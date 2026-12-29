@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // Messages to an agent's inbox in its run (DESIGN-COMPUTE §20.7): what waits is put before the next request the run makes
-// anyway. Only the person's own message to the agent by its name starts a run where it is idle (owner decision 1477,
-// startInboxRun). No other wakes an idle agent or keeps a finishing one at work.
+// anyway, and goes to a driven harness with the run's next message to it (harness_driven.go). Only the person's own
+// message to the agent by its name starts a run where it is idle (owner decision 1477, startInboxRun). No other wakes an
+// idle agent or keeps a finishing one at work.
 
 package sidecar
 
@@ -71,11 +72,12 @@ func (self *harnessAgent) startInboxRun(message *harnessInboxMessage, claim func
 	return true
 }
 
-// Puts the waiting messages before the request the run is about to make, none for a run whose taint did not persist. A
-// journal that fails ends the run, as for any message.
-func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*HarnessPiMessage) error {
+// Puts the waiting messages before the request the run is about to make, none for a run whose taint did not persist, and
+// answers each as the model reads it. A journal that fails ends the run, as for any message.
+func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*HarnessPiMessage) ([]string, error) {
+	texts := []string{}
 	if !self.hearsInbox() {
-		return nil
+		return texts, nil
 	}
 	for _, waiting := range self.harness.inbox.next(self) {
 		if waiting.untrusted {
@@ -86,10 +88,15 @@ func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*Harn
 		}
 		message := self.userMessage(&harnessInput{text: waiting.text})
 		if _, err := self.journalMessage(ctx, message, waiting.untrusted, waiting.sender); err != nil {
-			return err
+			return texts, err
 		}
 		waiting.delivered()
 		self.emitDeliveredMessage(message, newMessages)
+		text := waiting.text
+		if waiting.untrusted {
+			text = self.run.Untrusted(waiting.sender, text)
+		}
+		texts = append(texts, text)
 	}
-	return nil
+	return texts, nil
 }
