@@ -38,6 +38,8 @@ func TestStoreDidNotAnswer(t *testing.T) {
 		{name: "the holder is away", err: holder(fmt.Errorf("%w: %w", ErrStorageHolderOffline, ErrSocketNoListener)), want: true},
 		{name: "no token, the api not reached", err: fmt.Errorf("evs read: %w: %w", errEvsNoServiceToken, &net.DNSError{Err: "no such host"}), want: true},
 
+		{name: "no token, the api's connection ended", err: fmt.Errorf("evs read: %w: %w", errEvsNoServiceToken, fmt.Errorf("sidecar api: %w", sidecarApiUnanswered{error: io.EOF})), want: true},
+
 		{name: "nothing wrong", err: nil, want: false},
 		{name: "revoked", err: fmt.Errorf("%w: read", ErrEvsUnauthorized), want: false},
 		{name: "forbidden", err: refused(http.StatusForbidden, 0), want: false},
@@ -47,6 +49,8 @@ func TestStoreDidNotAnswer(t *testing.T) {
 		{name: "a gateway's page", err: &EvsError{Status: http.StatusBadGateway, OutcomeUnknown: true}, want: false},
 		{name: "a refusal beside a broken connection", err: errors.Join(refused(http.StatusForbidden, 0), &net.DNSError{}), want: false},
 		{name: "no token, the api refused", err: fmt.Errorf("evs read: %w: %w", errEvsNoServiceToken, &SidecarApiError{Status: http.StatusUnauthorized}), want: false},
+		{name: "no token, another error of the api's", err: fmt.Errorf("evs read: %w: %w", errEvsNoServiceToken, sidecarApiUnanswered{error: errors.New("another")}), want: false},
+		{name: "no token, an end that isn't the api's connection", err: fmt.Errorf("evs read: %w: %w", errEvsNoServiceToken, io.EOF), want: false},
 		{name: "no token, locked", err: fmt.Errorf("evs read: %w: %w", errEvsNoServiceToken, ErrSidecarServiceTokenLocked), want: false},
 		{name: "a reply out of its form", err: ErrEvsReplyInvalid, want: false},
 		{name: "the holder denies this device", err: holder(&net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketDenied}}), want: false},
@@ -86,5 +90,46 @@ func TestStoreDidNotAnswerOnTheWire(t *testing.T) {
 	server.Close()
 	if err := ask(); !storeDidNotAnswer(err) {
 		t.Errorf("a server that isn't there doesn't count as offline: %v", err)
+	}
+}
+
+type testNoAnswerTransport func(request *http.Request) (*http.Response, error)
+
+func (self testNoAnswerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return self(request)
+}
+
+// A device that was just started asks the api for the store's token first. A connection to the api that ends with no answer is no answer
+// of the store's either, and the api's refusal is one.
+func TestStoreDidNotAnswerForWantOfAToken(t *testing.T) {
+	refuses := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuses {
+			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+			return
+		}
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	api := newTestSidecarApi(t, testNoAnswerTransport(func(request *http.Request) (*http.Response, error) {
+		request.URL.Scheme, request.URL.Host = "http", server.Listener.Addr().String()
+		return transport.RoundTrip(request)
+	}))
+	installTestDpopSigner(t, api)
+	ask := func() error {
+		_, err := api.ExchangeToken(t.Context(), "https://evs.example", []string{"repo:synthetic:r"})
+		if err == nil {
+			t.Fatal("a token came")
+		}
+		return fmt.Errorf("evs read: %w: %w", errEvsNoServiceToken, err)
+	}
+	if err := ask(); !storeDidNotAnswer(err) || !errors.Is(err, io.EOF) {
+		t.Errorf("an api whose connection ended doesn't count as offline: %v", err)
+	}
+	refuses = true
+	if err := ask(); storeDidNotAnswer(err) || !storeAnswered(err) {
+		t.Errorf("a refused token counts as offline: %v", err)
 	}
 }

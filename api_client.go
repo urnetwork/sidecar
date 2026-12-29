@@ -528,6 +528,16 @@ func (self *SidecarApi) send(ctx context.Context, request *sidecarApiRequest) ([
 	return self.sendOnce(ctx, request)
 }
 
+// A request to the api that ended before any answer began, with the text of its cause (storeDidNotAnswer).
+type sidecarApiUnanswered struct {
+	error
+}
+
+// See sidecarApiUnanswered.
+func (self sidecarApiUnanswered) Unwrap() error {
+	return self.error
+}
+
 // Sends request, once: send's one request, or its second.
 func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest) ([]byte, error) {
 	var byJwt string
@@ -610,7 +620,7 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return nil, fmt.Errorf("sidecar api %s: %w", request.route, err)
+		return nil, fmt.Errorf("sidecar api %s: %w", request.route, sidecarApiUnanswered{error: err})
 	}
 	defer response.Body.Close()
 	if self.isApiOrigin(request.url) {
