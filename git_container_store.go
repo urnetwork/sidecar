@@ -1,9 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // The store inside an agents' container (DESIGN-COMPUTE §52.2, its enclave row; D-JJ-1): one packed store per repo at
-// gitContainerStoreRoot, borrowed by every worktree the container's agents make, as a device's is by its own. Its files
-// are reached by the frames of the call's worker (git_container_pipe.go), marked as the store's, so the daemon opens no
-// path of its own for them and the container none of the daemon's.
+// gitContainerStoreRoot (git_borrow.go), borrowed by every worktree the container's agents make, as a device's is by its
+// own. Its files are reached by the frames of the call's worker (git_container_pipe.go), marked as the store's, so the
+// daemon opens no path of its own for them and the container none of the daemon's.
 //
 //	trust     every run in a container is tainted before its worker starts, and the container's agents write its files as
 //	          they please, so the store is a guest's like the worktree: each object is held to its oid as it is read, and
@@ -21,9 +21,6 @@ import (
 	"path"
 	"time"
 )
-
-// Where the container keeps its stores.
-const gitContainerStoreRoot = "/var/lib/ur/git"
 
 // The most a frame may move a file's end or its place to.
 const gitPipeOffsetLimit = 1 << 50

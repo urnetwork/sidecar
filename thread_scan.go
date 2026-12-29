@@ -102,6 +102,20 @@ type ThreadScanSettings struct {
 	// The longest a scan in an enclave's container takes before its folder is filed unverified: 90 seconds, which leaves
 	// ThreadSettings.EndCheckTimeout time to file it and the run's questions.
 	ContainerScanTimeout time.Duration
+
+	// The container's own root on this host, which its worker sets for itself (serveThreadContainer) and no request
+	// carries: "/" in the container, "" for a repository of the host's own.
+	containerRoot string
+}
+
+// Where this host keeps the object directory that an alternates line names by its absolute path: a store of the
+// container's (git_container_store.go) lies beneath the container's root, every other where the line says.
+func (self *ThreadScanSettings) alternatePath(name string) string {
+	name = filepath.Clean(name)
+	if self.containerRoot != "" && strings.HasPrefix(filepath.ToSlash(name), gitContainerStoreRoot+"/") {
+		return filepath.Join(self.containerRoot, name)
+	}
+	return name
 }
 
 // The scan's defaults.
