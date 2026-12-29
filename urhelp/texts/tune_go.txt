@@ -1,0 +1,19 @@
+ur tune go: go on with a tuning that stands still
+
+Goes on where it stopped, after your yes. One that reached its limit needs a
+higher one.
+
+Options:
+  --limit=<usd>  a new limit in dollars, for the whole tuning; the one it has if
+      left out
+  --runs=<n>  a new limit on the tries, for the whole tuning; the one it has if
+      left out
+
+Examples:
+  ur tune go 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      goes on
+  ur tune go 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --limit=40
+      goes on with 40 dollars in all
+
+See also:
+  ur tune status

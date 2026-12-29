@@ -1,0 +1,22 @@
+ur claude: start Claude Code on the models that you have in ur
+
+Runs claude with your words and with the settings that ur install claude
+--gateway wrote, and ends with its status. claude by itself keeps the setup you
+had. ur models set --harness=claude chooses which model stands for opus, sonnet
+and haiku.
+
+Options:
+  <claude-argument>  Claude Code's own words and options, as claude takes them
+
+Examples:
+  ur claude
+      Claude Code, here in this folder
+  ur claude -p "What does this repository do?"
+      one question, answered and done
+  ur claude --continue
+      the last conversation in this folder
+
+See also:
+  ur install
+  ur gateway
+  ur models set

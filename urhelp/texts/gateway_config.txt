@@ -1,0 +1,20 @@
+ur gateway config: what to set in a tool so that it uses your models
+
+Prints the settings and the command that starts the tool. It changes nothing.
+
+Options:
+  <harness>  aider, cline, continue, goose, opencode, pi, roo or zed; for codex
+      and claude it names the ur install that sets them up
+  --model=<name>  the model to fill in; your default model if left out
+  --port=<port>  the port to fill in, for a tool whose settings need a fixed
+      address
+
+Examples:
+  ur gateway config aider --model=local-gemma-4-e4b-off
+      how to run Aider on that model
+  ur gateway config zed --port=8901
+      what to put into Zed's settings
+
+See also:
+  ur gateway run
+  ur models

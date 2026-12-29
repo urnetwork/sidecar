@@ -1,0 +1,27 @@
+ur tune: find the settings that suit a model best
+
+Tries a model on test tasks with different ways of running it, and tells which
+does most for its cost. ur shows the cost and the time first and asks you before
+it starts. It runs on this computer, goes on while you do other things, and
+never pays twice for the same try.
+
+Options:
+  <model>  the model, as ur tune models lists it
+  --estimate  only say what it would cost and how long it would take
+  --limit=<usd>  the most to spend, such as 25; what the estimate gives as its
+      most if left out
+  --runs=<n>  the most tries, for a model that costs nothing for each; what the
+      estimate gives if left out
+  <id>  the id that ur tune status shows
+
+Examples:
+  ur tune models
+      which models can be tuned here
+  ur tune chutes-qwen3.8-27b-tee-high --estimate
+      the cost and the time
+  ur tune chutes-qwen3.8-27b-tee-high --limit=25
+      starts it, after your yes
+
+See also:
+  ur models
+  ur models show

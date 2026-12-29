@@ -1,0 +1,20 @@
+ur gateway run: start a tool that uses your models
+
+Starts the command after -- with the address and a key in its environment, and
+renews the key while it runs. Only this tool and what it starts can use them. It
+ends with the tool's own status. ur gateway config says what to set in the tool.
+
+Options:
+  <harness>  the tool, by the name that ur gateway config takes
+  --port=<port>  the port that the tool's settings name; a free one if left out
+  <command>  the tool's own command and its words
+
+Examples:
+  ur gateway run aider -- aider --model openai/local-gemma-4-e4b-off
+      Aider on a local model
+  ur gateway run zed --port=8901 -- zed .
+      Zed, whose settings name port 8901
+
+See also:
+  ur gateway config
+  ur gateway grants

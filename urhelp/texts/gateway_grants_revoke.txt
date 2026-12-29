@@ -1,0 +1,16 @@
+ur gateway grants revoke: end a tool's use of your models
+
+Takes the grant and its keys away at once, without asking. The tool gets a new
+one when you set it up or start it through ur again.
+
+Options:
+  <grant>  the id that ur gateway grants shows
+
+Examples:
+  ur gateway grants revoke 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      that tool can't use your models any more
+  ur gateway grants revoke $GRANT && ur gateway grants
+      ends one, and shows the grants that are left
+
+See also:
+  ur gateway grants

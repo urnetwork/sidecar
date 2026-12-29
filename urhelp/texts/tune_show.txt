@@ -1,0 +1,13 @@
+ur tune show: what a tuning found
+
+Shows one tuning with its result: which settings did best, and by how much.
+
+Examples:
+  ur tune show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      that result
+  ur tune show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      the same, for a program
+
+See also:
+  ur tune use
+  ur tune send

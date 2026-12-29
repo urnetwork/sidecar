@@ -1,0 +1,14 @@
+ur gateway grants: which tools may use your models, and their budgets
+
+Lists each grant with its id, its tool, the models, the budget, when it ends and
+whether it is in use.
+
+Examples:
+  ur gateway grants
+      every grant, with its id
+  ur gateway grants --json
+      the same, for a program
+
+See also:
+  ur gateway grants revoke
+  ur compute budget raise

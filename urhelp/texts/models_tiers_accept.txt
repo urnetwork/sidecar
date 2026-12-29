@@ -1,0 +1,15 @@
+ur models tiers accept: say yes to who can read your work
+
+Shows the page of the privacy tiers in the terminal. There 1, 2 or 3 turns a
+tier on or off, y accepts, and anything else is not now. It is asked once for
+all models, and again when the page changes. Other commands ask it by themselves
+when they need it.
+
+Examples:
+  ur models tiers accept
+      the page, and your answer
+  ur models tiers accept --network=plum-home
+      the same for one of your networks
+
+See also:
+  ur models tiers

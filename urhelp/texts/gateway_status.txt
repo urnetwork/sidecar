@@ -1,0 +1,14 @@
+ur gateway status: whether the gateway runs, and what uses it
+
+Shows the address on this computer, which tools called it and how it went, and
+the grants.
+
+Examples:
+  ur gateway status
+      the state of the gateway
+  ur gateway status --json
+      the same, for a program
+
+See also:
+  ur gateway grants
+  ur status

@@ -1,0 +1,14 @@
+ur tune use: run a model with the settings that a tuning found
+
+New runs on all your devices use them for this model, after your yes. ur tune
+back undoes it.
+
+Examples:
+  ur tune use 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      your settings for the model of that tuning
+  ur tune use 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur tune show
+  ur tune back

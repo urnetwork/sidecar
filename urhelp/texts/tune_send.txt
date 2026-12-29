@@ -1,0 +1,18 @@
+ur tune send: give URnetwork a tuning's result, so that others gain by it
+
+Shows everything that would go, and asks you before it sends it to URnetwork's
+support. Your work isn't in it: the tries are on test tasks.
+
+Options:
+  --text=<words>  something to say with it, in quotes
+  --out=<file>  write what would go to this new file, and send nothing
+
+Examples:
+  ur tune send 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      sends the result, after your yes
+  ur tune send 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --out=tuning.json
+      the same in a file, to read
+
+See also:
+  ur tune show
+  ur support

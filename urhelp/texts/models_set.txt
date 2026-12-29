@@ -1,0 +1,55 @@
+ur models set: choose models, and what they may see
+
+Changes how models are picked for you on all your devices. ur shows what
+changes from what to what, and asks you in the terminal. An agent can't do this.
+ur models settings shows how things stand.
+
+Options:
+  --task=<type>  the kind of work that --pick is for: chat, quick_fix, hard_bug,
+      build, files, ops or research
+  --pick=<id>
+      the model for this --task: a name, or a name with a stronger model that
+      helps it, as in name+mentor:name
+  --default=<name>  the model that is used where none is named
+  --allow=<glob>
+      only models whose name fits this pattern may be used, such as "local-*";
+      give it again for another. "*" allows every model again
+  --alternate=<model_entries>
+      other sellers of a model to try, as in model=name,name; model= takes them
+      away
+  --any-seller=<name>  buy this model, by its full name, from whichever seller
+      ur can verify, where that is cheaper
+  --residency=<rule>
+      where models may run: anywhere, custodian for machines whose keeper is
+      known by name, or a list of places such as '{"allow":["EU/EEA","US"]}';
+      anywhere at first
+  --tee-only=<on_off>  on turns the privacy tier not_private off, as ur models
+      tiers does; off turns it on
+  --sign-in-mail=<mode>
+      whether models get the codes and links in sign-in mail: withhold or
+      allow; withhold at first
+  --mcp-mail=<on_off>  off keeps your mail and calendar from every program that
+      works with ur over MCP; on at first
+  --search-engine=<engine>  who may answer web searches: brave, parallel, or
+      auto, which asks Brave first; auto at first
+  --harness=<h>  codex or claude, whose model you choose with --tier
+  --tier=<t>  for codex: model. For claude: opus, sonnet or haiku
+  --egress=<choice>
+      which address a model's seller sees: device for this computer's, auto for
+      one of the network's exits, auto:nl for one in that country, exit:<name>
+      or enclave:<name>; at first device for your own plans and auto for others
+  --provider=<p>  --egress for this seller alone; for every one if left out
+
+Examples:
+  ur models set --task=build --pick=chutes-kimi-k3-tee-high
+      the model for big builds
+  ur models set --harness=claude --tier=haiku local-gemma-4-e4b-off
+      what Claude Code gets through ur where it asks for haiku
+  ur models set --egress=auto:nl --provider=chutes
+      Chutes sees an address in the Netherlands
+  ur models set --mcp-mail=off
+      your mail stays away from programs that use MCP
+
+See also:
+  ur models settings
+  ur models tiers

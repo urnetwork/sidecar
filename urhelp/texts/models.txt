@@ -1,0 +1,32 @@
+ur models: the models you can use here, and which work gets which
+
+Lists the models for a kind of work, best first, with what each costs and who
+can read what you send: local ones run on this computer and cost nothing. A
+name is the seller, the model and how long it thinks, as in
+chutes-qwen3.8-27b-tee-high.
+
+Options:
+  --local  only models that run on this computer
+  --tee  only models in protected hardware, which its owner can't read
+  --provider=<p>  only one seller's, such as chutes
+  --harness  the models in your open Codex, Claude Code and other sessions
+  --task=<type>
+      the kind of work: chat, quick_fix, hard_bug, build, files, ops or
+      research; chat if left out
+  --all  also those that the list hides as a poor fit for the work
+  <name>  a model's name, as the list shows it
+
+Examples:
+  ur models
+      the best models for chat, and what they cost
+  ur models --local
+      what can run on this computer, and what is here already
+  ur models --task=build
+      the best ones for a big build
+  ur models set --default=local-gemma-4-e4b-off
+      the model that is used where none is named, after your yes
+
+See also:
+  ur infer
+  ur harness
+  ur plan

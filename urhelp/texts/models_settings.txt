@@ -1,0 +1,13 @@
+ur models settings: how models are picked for you now
+
+Shows your default model, the ones for each kind of work, what is allowed, which
+tiers are on, and which address a seller can see. ur models set changes it.
+
+Examples:
+  ur models settings
+      the settings
+  ur models settings --json
+      the same without the choices of address, for a program
+
+See also:
+  ur models set
