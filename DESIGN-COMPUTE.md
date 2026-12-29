@@ -261,6 +261,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-244 | "also each /evs/<name> should have a generated .git dir that allows git to be used from that dir" (2026-12-28) | §61.2; SHL-14, SHL-15 |
 | CO-245 | "Fully implement the new sections added here in DESIGN-THIRD-PASS.md" (2026-12-28) | §60, §61 |
 | CO-246 | Answered one at a time (2026-12-29), after "please prompt open questions one at a time": Q-SKL-2 again "Off (Recommended)"; Q-SKL-10 "Only once it's wanted (Recommended)"; Q-SHL-6 "Yes, include it (Recommended)"; whether the builder gets a switch for a pack alone, "Yes, add it (Recommended)" | §60.4, §60.9, §61.9; SKL-14, SKL-16 |
+| CO-249 | "agree with teh general direction of moving work into the tools rather than asking the model to do it" (2026-12-29, on `ask_person` refusing a question for a title of more than 12 characters) | §31.5, §33.5, §60.7a; SKL-19 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -12779,6 +12780,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 ### 31.5 Wave 1: guardrails (M11, both strengths)
 
 - **Calls checked first.** Before its tier, approvals and taint, every tool call is checked against the agent's tools and the tool's schema. A call to a tool that doesn't exist, or with arguments that don't fit, never runs: its result is an error of at most 1 KiB naming what was wrong and the valid choices, the agent's tools, the argument's allowed values or the nearest match, the nearest existing path. In a weak harness, a call to a tool of the profile not yet loaded gets an error naming it and `tools_load`; in a strong harness, a call to a tool outside the agent's set names the set.
+- **The tool does what it can** (CO-249). A refusal costs the model a turn, and a small model may not find its way back. So a tool puts the form of a call right itself where only one meaning is possible, and goes on: a title too long for its card, a repository's name given for its id. It never guesses a target, a yes from the person or contents, and never cuts what the person decides by without saying so. Such a limit isn't in the tool's schema, where it would refuse the call first. The call stays in the record as the model made it.
 - **Loops.** The Harness counts identical calls in a row, the same tool with the same arguments, and cycles of 2 to 5 calls that repeat. In a strong harness, at 3 identical calls or a cycle repeated 3 times, it adds a trusted note to the last result: what repeated, the last error, and that the same call will get the same answer. At a second detection it restores the context to the turn before the loop began, as a new branch of the record, with a note listing what was tried. At a third it stops the run with the stop reason `loop`, making §7.4's model-failure offer. In a weak harness only the stop applies, at 5 identical calls or a cycle repeated 5 times. Each detection is an event (§7.6) and a bench rate (31.4).
 - **Cut responses.** A response cut by length still fails every call it carries (§7.4), and the failure now says the response was cut at the output limit and to shorten or split the call. A final answer cut by length is continued, at most twice, rather than ending the run.
 - **Result caps.** A tool result larger than the model's result cap, an eighth of its working budget (31.8) and at most 256 KiB, reaches the model as its first and last lines with a trusted notice: how much was left out, the result's record id, and how to get the rest, `result_read(id, from, lines)` or a narrower call. The whole result stays in the record (§24.4). `result_read` is a new R tool of both profiles and modes, in the small set (§7.5); it reads only results of the agent's own run, and what it returns keeps the trust of the result it reads.
@@ -13580,7 +13582,8 @@ Most of this is one run per result, on public benchmarks, with models older than
 ### 33.5 Asking: `ask_person`
 
 ```text
-call      ask_person(questions): 1 to 4 questions, each {question, at most 300 characters; header, at most 12;
+call      ask_person(questions): 1 to 4 questions, each {question, at most 300 characters; header, a title of which
+          the card shows the whole words that fit in 12 characters (CO-249);
           options: 2 to 4 of {label, at most 60; description, at most 200; preview, plain text, at most 2 KiB,
           optional}; multi_select, optional; recommended: an option's index, or none}; the Harness adds
           "Other", an answer the person types, to every question
@@ -26423,7 +26426,7 @@ A model has to choose to open a skill, and often doesn't: with our skills instal
   > - **To bring in a project that isn't here yet:** making one is the person's, with `ur repo create plum`. Then `ur evs import <id> <dir>` brings a project in with its history, or `git push` to its `ur://` address. It is at `/evs/plum` from then on.
   > - **A folder that isn't a Git repository** saves each change as you make it: `echo done >> /evs/notes/today.md`. There is nothing to commit, and `git log` shows the history.
 
-- **The tool comes first.** Where a tool can take what a model gives it, that beats a line of text. Two found so far: the `evs_*` tools refuse a repository's name, and `tls_publish` doesn't say which audiences it knows.
+- **The tool comes first** (CO-249). Where a tool can take what a model gives it, that beats a line of text (§31.5). Found by watching models: the `evs_*` tools refused a repository's name, and take it now; `ask_person` refused a long title, and fits it now; `tls_publish` doesn't say which audiences it knows.
 - **It is measured** on tasks its writer hasn't seen, for passes, calls, tokens and time, and on ordinary work that doesn't need `ur`, where it must do no harm. It ships for a model only where it helps (§42.9).
 - **Where it goes:** Claude Code and Codex get it from sidecar's hook as a session starts, before the folder's open threads (`skill_standing.md`). It is the release's own text and taints nothing. Our own Harness doesn't have it yet, since only Codex was measured.
 
@@ -29268,6 +29271,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-242 to CO-244 | mail as folders by thread, and git in every folder; e.g. `cd /evs/plum && git log` | §61.2; SHL-13 to SHL-15 | supported |
 | CO-245 | both sections built | §60, §61 | being built, 2026-12-28 |
 | CO-246 | the library starts off, and comes to a device once somebody wants it; e.g. Dana types `ur skillhub search tax form`, waits once for 50 MB, and has the answer | §60.4; SKL-14, SKL-16 | supported once a pack is published |
+| CO-249 | a tool does what it can for the model; e.g. an agent titles a question "Warranty Information", and Dana's card says "Warranty" | §31.5, §33.5; SKL-19 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

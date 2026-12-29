@@ -25,7 +25,7 @@ const harnessAskPersonSchema = `{
       "type": "object", "additionalProperties": false, "required": ["question", "header", "options"],
       "properties": {
         "question": {"type": "string", "minLength": 1, "maxLength": 300},
-        "header": {"type": "string", "minLength": 1, "maxLength": 12},
+        "header": {"type": "string", "minLength": 1, "description": "A title of a word or two."},
         "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {
           "type": "object", "additionalProperties": false, "required": ["label", "description"],
           "properties": {
@@ -142,6 +142,9 @@ func decodeHarnessQuestions(args []byte) ([]HarnessQuestion, error) {
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, ErrHarnessQuestionInvalid
+	}
+	for i := range request.Questions {
+		request.Questions[i].Header = harnessQuestionHeader(request.Questions[i].Header)
 	}
 	if err := validateHarnessQuestions(request.Questions); err != nil {
 		return nil, err

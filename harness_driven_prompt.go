@@ -32,7 +32,6 @@ const (
 
 	// What a question card takes (validateHarnessQuestions).
 	harnessDrivenQuestionCharCount    = 300
-	harnessDrivenHeaderCharCount      = 12
 	harnessDrivenLabelCharCount       = 60
 	harnessDrivenDescriptionCharCount = 200
 )
@@ -223,7 +222,7 @@ func newHarnessDrivenQuestions(id string, asked []harnessDrivenQuestion, check f
 	}}
 	for _, one := range asked {
 		question := HarnessQuestion{
-			Header:      harnessDrivenCut(harnessDrivenLine(check(cmp.Or(strings.TrimSpace(one.header), "Question"))), harnessDrivenHeaderCharCount),
+			Header:      harnessQuestionHeader(harnessDrivenLine(check(cmp.Or(strings.TrimSpace(one.header), "Question")))),
 			Question:    harnessDrivenCut(harnessDrivenLine(check(one.question)), harnessDrivenQuestionCharCount),
 			MultiSelect: one.multi,
 		}
