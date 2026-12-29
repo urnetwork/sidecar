@@ -177,8 +177,8 @@ func (self *storageComponent) sourceBlockedWithLock(directoryGenesis []byte) boo
 	return self.service != nil && bytes.Equal(self.directoryGenesis, directoryGenesis) || 0 < self.source.currentOpening
 }
 
-// Opens store/<network_id>/, or a restored store this device moved on from at its own directory, for this device's own
-// calls alone, with the person's cap.
+// Opens the store at this device's place, or a restored store this device moved on from at its own directory, for this
+// device's own calls alone, with the person's cap.
 func (self *storageComponent) openSourceService(networkId Id, ref StorageStoreRef) (*StorageService, error) {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
@@ -193,9 +193,16 @@ func (self *storageComponent) openSourceService(networkId Id, ref StorageStoreRe
 			return nil, errStorageNoDisk
 		}
 	}
+	directoryGenesis, placeId := record.storeDirectoryGenesis(ref.GenesisSha256), Id{}
+	if len(directoryGenesis) == 0 {
+		// a store with no directory of its own is where this device had it: one that started over beside a storage it can't
+		// join has a place of its own (storage_place.go), and the old device's storage is at the other
+		placeId = self.storePlaceId(networkId)
+	}
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:      networkId,
-		GenesisSha256:  record.storeDirectoryGenesis(ref.GenesisSha256),
+		PlaceId:        placeId,
+		GenesisSha256:  directoryGenesis,
 		Fs:             self.fs,
 		StateDirectory: stateDirectory,
 		Engines:        self.engines,

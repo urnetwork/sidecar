@@ -206,6 +206,55 @@ func TestANewDeviceStartsAStorageBesideAnOldOneItCantJoin(t *testing.T) {
 	}
 }
 
+// A new device whose storage stands beside an old one's joins the network's store. What it moves from is its own storage, at
+// its own place, never the old device's.
+func TestANewDeviceMovesFromItsOwnStorageBesideAnOldOne(t *testing.T) {
+	world := newTestStorePlaceWorld(t)
+	old := filepath.Join(world.directory, storePlaceName(world.record.NetworkId, Id{}))
+	if err := os.MkdirAll(filepath.Join(old, "seg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "seg", "object"), []byte("the old device's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	world.requirePlace(t, world.open(), world.record.SidecarId)
+	names := func() []string {
+		t.Helper()
+		entries, err := os.ReadDir(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	// the look at whether this device can join it has been there
+	before := names()
+	sidecar, holderId := world.component.sidecar, NewId()
+	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &world.record.SidecarId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	if _, err := sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Source: source,
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setTestStorageMode(t, sidecar, StorageModeNetwork, holderId)
+	world.component.reconcile()
+	opened := world.component.sourceService(source)
+	if opened == nil || world.component.Service() != nil {
+		t.Fatalf("the source is open: %t, a store in use: %t", opened != nil, world.component.Service() != nil)
+	}
+	if want := storePlaceName(world.record.NetworkId, world.record.SidecarId); opened.Directory() != want {
+		t.Fatalf("the move's source is %s, want this device's own storage at %s", opened.Directory(), want)
+	}
+	if after := names(); !slices.Equal(after, before) {
+		t.Fatalf("the old device's storage holds %q, and held %q before the move", after, before)
+	}
+}
+
 // A sign-out left a storage that couldn't be read. The next sign-in there, a new device, isn't held up by it: it starts its
 // own, the old one stays listed with its key, and only the person's delete takes it, and it alone. One that never began is
 // the new device's again, and its note goes.
