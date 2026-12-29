@@ -424,9 +424,34 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 // A read of the vault that its other writers overtook is made again (evsReadAgain): the claim is written by then, so an
 // occurrence that gave up here would be used up with nothing run, and a run at work would end as refused.
 func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduledStart, error) {
-	return evsReadAgain(ctx, self.Standing.program.ScheduleReadAttemptCount, func() (*ProgramScheduledStart, error) {
-		return self.checkedOnce(ctx, scheduleId, result, activation)
+	return evsReadAgain(ctx, self.Standing.program.ScheduleReadAttemptCount, func() (start *ProgramScheduledStart, err error) {
+		err = programProved(ctx, func(ctx context.Context) error {
+			start, err = self.checkedOnce(ctx, scheduleId, result, activation)
+			return err
+		})
+		return start, err
 	})
+}
+
+// One proof of what a run may do. It looks at the person's record at each of its steps, and a run proves itself before
+// and after everything it does, so the proof reads the record from the store once, at its first look: every step goes by
+// what the store held as the proof began or later (record_sync_once.go). prove writes nothing. What it refuses is proved
+// again with a look for each step, since an entry this device pushed after that first look is in no journal any more, and
+// the look doesn't show it. A store that is away or overtaken refused nothing, and its caller reads again. A proof
+// inside another goes by the other's look.
+func programProved(ctx context.Context, prove func(ctx context.Context) error) error {
+	if recordSyncOnceOf(ctx) != nil {
+		return prove(ctx)
+	}
+	err := func() error {
+		once, end := withRecordSyncOnce(ctx)
+		defer end()
+		return prove(once)
+	}()
+	if err == nil || ctx.Err() != nil || evsReadOvertaken(err) || harnessStoreAway(err) {
+		return err
+	}
+	return prove(withoutRecordSyncOnce(ctx))
 }
 
 // One such check.

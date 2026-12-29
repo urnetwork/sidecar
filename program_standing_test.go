@@ -317,6 +317,8 @@ type testStandingWorld struct {
 	program  *sidecar.Program
 	// the program's newest version
 	ref *sidecar.RecordEntryRef
+	// the member's second device, nil for none
+	phone *testRecordDevice
 }
 
 // A world whose program has two agents, one on a none-labeled provider, observed as a Prompt's first version.
