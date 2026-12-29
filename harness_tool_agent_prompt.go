@@ -2,7 +2,8 @@
 
 // agent_prompt to an agent of another Harness of the member's, an enclave's among them (DESIGN-COMPUTE §7.10's
 // agent_prompt row, §20.7's managed work row; ENC-2). An agent of this Harness takes its prompt directly
-// (harness_tool_agents.go); any other gets a message in a thread of its inbox, which wakes it as every message does.
+// (harness_tool_agents.go); any other gets a message in a thread of its inbox, which it reads at its next turn: no message
+// but the person's own starts one in this release (owner decision 1477).
 //
 //	thread    the one named, else the caller's open thread with that agent, else a new one
 //	reply_to  the person's me where a person started the calling run, so the report goes to them on every device and
@@ -205,6 +206,10 @@ func (self *AgentsTools) promptElsewhere(ctx context.Context, caller *AgentsTool
 // What a prompt to an agent elsewhere answers the caller.
 func agentPromptAnswer(sent *AgentSendResult) *AgentsToolAnswer {
 	result := agentSendToolResultOf(sent)
+	if sent.RecipientState == AgentStateIdle && !sent.RecipientStopped && !sent.Duplicate && sent.Waits == "" {
+		// nobody else's message starts a turn in this release (§20.7, owner decision 1477)
+		result.Waits = fmt.Sprintf("%s's next turn, which your person starts by writing to it", result.To)
+	}
 	text := result.text()
 	if sent.Message.ReplyTo != nil {
 		text += " Its report goes to your person in that thread."
