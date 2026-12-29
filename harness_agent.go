@@ -783,7 +783,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, sessionStartFailure(err)
 	}
 	// a prompt program's definition names its agents as they registered, and any other names the agent its caller asked for
 	definedName := spec.Name
