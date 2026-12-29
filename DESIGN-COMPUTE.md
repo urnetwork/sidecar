@@ -6290,7 +6290,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program edit <program> [--agent=<name>]` | §29.13: rewrite what a program tells one of its agents, its entry agent unless named, in the person's editor on /dev/tty; saved after one yes there as a new version, whose schedule needs the person's approval again |
 | `ur program share <program> [--goal "<text>"] [--history] [--audience team\|anyone] [--description "<text>"]`, `unshare <share>\|--all`, `narrow <share>`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 for the network's members, or for any URnetwork account with `--audience anyone`, and prints the link; `narrow` leaves a share to the members, with no approval; schedule files kind 29; each is refused to a caller with a harness process among its ancestors, whatever it confirms (DESIGN §16.6) |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
-| `ur program new --template=<name> --repo=<repo> [--drafts=<model> [--teach=<library>]] [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json]` | §41.7, §54.6: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing. `--drafts` and `--teach` print what the drafting model costs a run, how many tasks there are and what the measurement costs, before anything is filed (§54.5, §54.6) |
+| `ur program new --template=<name> --repo=<repo> [--drafts=<model> [--teach=<library> \| --practice=<skill>]] [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json]` | §41.7, §54.6: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing. `--drafts` and `--teach` print what the drafting model costs a run, how many tasks there are and what the measurement costs, before anything is filed (§54.5, §54.6) |
 | `ur program pick <program> <model>` | §29.9, §40.14: the model of the program's entry agent for this person's runs, as Change on its page. A refused run names it as the way out |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
@@ -26183,7 +26183,7 @@ Not built, and not part of the first release.
 
 ## 60. A private library of skills
 
-**State.** Built on the sidecar branches on 2026-12-28: the pack and its build, signing and route, the download and the search on the device, `skill_find`, `ur skillhub`, the session's switch, and the text in every session. Practice tasks (60.5) are being written, and no enclave provider runs templates yet. No released app has any of it, and no pack is published. It is part of the first release (CO-220). What was read and tried for it is in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md).
+**State.** Built on the sidecar branches on 2026-12-28: the pack and its build, signing and route, the download and the search on the device, `skill_find`, `ur skillhub`, the session's switch, and the text in every session. Practice tasks (60.5) are built too, and have run on fakes alone: no enclave provider runs templates yet. No released app has any of it, and no pack is published. It is part of the first release (CO-220). What was read and tried for it is in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md).
 
 ### 60.1 Requirements
 
@@ -26352,6 +26352,10 @@ The eval suite needs nine tasks to judge a skill, and many repositories have too
 - **Too easy, too hard.** The report counts the tasks that every run passed without the skill, and those that none passed with it. Neither kind says anything about the skill.
 - **Which model.** Any that the person's tiers allow (Q-SKL-3). All tiers start on, so it may be one whose provider can read the repository. The preview names the model with its pill before anything is read.
 - **Money.** The estimate comes first, and a run past its budget asks once, as now (kind 21).
+- **As it was built** (2026-12-29). `ur program new --template=evals --repo=<repo> --drafts=<model> --practice=<skill>` starts it, by the template's own preview and approval. It drafts what is missing to nine tasks, and three to spare; merged changes and the person's own tasks count first. The first two gates come before the solving, so a bad task never pays for a second session. A solution that fails goes back once, with that fact alone.
+- **A check can't drift.** Its digest is kept. A merged task whose check was changed since it was tried doesn't count, and the report says so. Without its `skill` line it is the person's own task.
+- **One pull request at a time.** While it is open nothing runs. Closed without a merge, nothing runs for a month.
+- **It has run on fakes alone,** in no room of a real provider and with no real model.
 - **It needs an enclave provider that runs templates,** and none does yet (§41.19). Since this part is in the first release (Q-SKL-5), the release waits for one.
 
 ### 60.6 Part C: our own skills
@@ -27494,8 +27498,8 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-SKL-1 | §60 | The library is a signed pack with its own version, delivered whole by our api and searched on the device. No request names a skill, a person or the version held. *(decided; CO-219; built)* |
 | D-SKL-2 | §60 | None of Skill2Env's code, Harbor, Docker Hub or Codex is used for this on a person's device or enclave. *(proposed; built)* |
 | D-SKL-3 | §60 | An agent may open every skill in the pack, and the run carries no taint from it. *(decided; CO-220; built)* |
-| D-SKL-4 | §60 | A task's request and check are written without the skill's text, and its check is fixed before its solution. *(proposed; being built)* |
-| D-SKL-5 | §60 | A practice task passes three gates before the person sees it: nothing fails, wrong fails, right passes. *(proposed; being built)* |
+| D-SKL-4 | §60 | A task's request and check are written without the skill's text, and its check is fixed before its solution. *(proposed; built)* |
+| D-SKL-5 | §60 | A practice task passes three gates before the person sees it: nothing fails, wrong fails, right passes. *(proposed; built)* |
 | D-SKL-6 | §60 | No count of what people search, open or measure is collected. *(proposed; built)* |
 | D-SKL-7 | §60 | Skills have one place, the reserved `skills` repository, kept in full on each device. The index of own skills is made on the device, and the library's comes in the pack. *(decided; CO-218; built)* |
 | D-SKL-8 | §60 | `build/all/run.sh` builds the pack from the newest SkillHub, holds an unusual change, and can ship a pack alone. *(decided; CO-219, CO-220; built)* |
@@ -29255,7 +29259,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-212 | five answers on many agents, each as it was built | §53.10; MANY-7 | supported |
 | CO-213 | `ur jj` built now, new files snapshotted for everybody, and one history on a disk; e.g. Dana undoes an agent's last step with `ur jj undo` | §52.4, §52.8; JJ-13, JJ-14 | being built, 2026-12-25 |
 | CO-214 to CO-218 | SkillHub's skills in sidecar, none of it told to anyone; e.g. Dana's agent has to fill in a tax form, finds a guide to it among 2,233 on her laptop, and opens it | §60.4, §60.8; SKL-1, SKL-2, SKL-8, SKL-10, SKL-11 | supported once a pack is published |
-| CO-216 | practice tasks for a person's own skill; e.g. Dana presses "Practice this skill", reads nine drafted tasks, and learns whether her skill helps | §60.5; SKL-4 to SKL-7, SKL-9 | being built, 2026-12-28; waits for an enclave provider that runs templates |
+| CO-216 | practice tasks for a person's own skill; e.g. Dana presses "Practice this skill", reads nine drafted tasks, and learns whether her skill helps | §60.5; SKL-4 to SKL-7, SKL-9 | supported once an enclave provider runs templates |
 | CO-219 to CO-221 | the release builds the library and signs it; the apps take it from our api | §60.4, §60.7; SKL-3, SKL-12 to SKL-15 | supported once a pack is published |
 | CO-222, CO-223 | a switch on each session, and `ur skillhub`; e.g. Dana runs `ur skillhub get pdf-forms`, and every device of hers has the skill | §60.4; SKL-16, SKL-17 | supported |
 | CO-224 to CO-227, CO-237 | a short text in every session on how to use `ur`, and `ur grep`; e.g. Claude Code runs `ur publish` where it would have typed `python -m http.server` | §60.7a, §61.4; SKL-18, SHL-9 | supported |

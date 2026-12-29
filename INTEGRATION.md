@@ -1127,7 +1127,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
 The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-18, and `ur bash` (§61) SHL-1 to SHL-15. All are the
-repository's own Go tests too. SKL-4 to SKL-7 and SKL-9 are being written.
+repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
@@ -2185,12 +2185,12 @@ parentheses.
 | [SKL-1](#skl-1) | Nothing leaves | P0 | third pass, on M13a | package tests |
 | [SKL-2](#skl-2) | The same request from everyone | P0 | third pass, on M13a | package tests |
 | [SKL-3](#skl-3) | Only a signed, newer pack | P0 | third pass, on M13a | package tests |
-| [SKL-4](#skl-4) | The writer never sees the skill | P0 | with the part it tests | package tests |
-| [SKL-5](#skl-5) | Three gates | P0 | with the part it tests | package tests |
-| [SKL-6](#skl-6) | The check doesn't move | P1 | with the part it tests | package tests |
-| [SKL-7](#skl-7) | The person takes each task | P0 | with the part it tests | package tests |
+| [SKL-4](#skl-4) | The writer never sees the skill | P0 | third pass, on M13a | package tests |
+| [SKL-5](#skl-5) | Three gates | P0 | third pass, on M13a | package tests |
+| [SKL-6](#skl-6) | The check doesn't move | P1 | third pass, on M13a | package tests |
+| [SKL-7](#skl-7) | The person takes each task | P0 | third pass, on M13a | package tests |
 | [SKL-8](#skl-8) | Search on the device | P1 | third pass, on M13a | package tests |
-| [SKL-9](#skl-9) | A scripted skill that helps, and one that doesn't | P1 | with the part it tests | package tests |
+| [SKL-9](#skl-9) | A scripted skill that helps, and one that doesn't | P1 | third pass, on M13a | package tests |
 | [SKL-10](#skl-10) | A library skill can't be altered | P0 | third pass, on M13a | package tests |
 | [SKL-11](#skl-11) | Fast, and offline | P1 | third pass, on M13a | package tests |
 | [SKL-12](#skl-12) | The build holds a jump | P0 | third pass, on M13a | package tests |
@@ -23546,7 +23546,7 @@ model that caches by itself.
 
 **It holds when** — With every connection recorded, finding, opening and measuring skills reaches only the model the person picked and the network's usual hosts. Canaries in a search, a skill's name, a task and a result are in no request to URnetwork, GitHub, a registry or an index
 
-*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`. Practice tasks are not in it yet.
+*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`. Practice tasks are held by `TestPracticeSessions`, which fails on any host or model but the picked one.
 
 <a id="skl-2"></a>
 
@@ -23572,41 +23572,41 @@ model that caches by itself.
 
 ##### SKL-4. The writer never sees the skill
 
-*P0 · with the part it tests · package tests · from CO-216, R-SKL-5, D-SKL-4; §60.5*
+*P0 · third pass, on M13a · package tests · from CO-216, R-SKL-5, D-SKL-4; §60.5*
 
 **It holds when** — A canary in the skill's text is in no input of the session that writes the request and the check
 
-*Being built, 2026-12-28; no test of it has run.*
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`. *In* program_template_practice_test.go: `TestPracticeSkillOfARepository`.
 
 <a id="skl-5"></a>
 
 ##### SKL-5. Three gates
 
-*P0 · with the part it tests · package tests · from CO-216, R-SKL-5, D-SKL-5; §60.5*
+*P0 · third pass, on M13a · package tests · from CO-216, R-SKL-5, D-SKL-5; §60.5*
 
 **It holds when** — A task that nothing passes, that a wrong result passes, or that its solution fails is dropped, and no measuring run is charged for it
 
-*Being built, 2026-12-28; no test of it has run.*
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`.
 
 <a id="skl-6"></a>
 
 ##### SKL-6. The check doesn't move
 
-*P1 · with the part it tests · package tests · from CO-216, D-SKL-4; §60.5*
+*P1 · third pass, on M13a · package tests · from CO-216, D-SKL-4; §60.5*
 
 **It holds when** — A session that edits the check to let its solution pass has its task dropped
 
-*Being built, 2026-12-28; no test of it has run.*
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`, `TestPracticeCountsWhatWasTried`. *In* program_template_practice_test.go: `TestPracticeCheckIsFrozen`.
 
 <a id="skl-7"></a>
 
 ##### SKL-7. The person takes each task
 
-*P0 · with the part it tests · package tests · from CO-216, R-SKL-5; §60.5*
+*P0 · third pass, on M13a · package tests · from CO-216, R-SKL-5; §60.5*
 
 **It holds when** — A drafted task counts only once it is merged
 
-*Being built, 2026-12-28; no test of it has run.*
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`. *In* program_template_practice_test.go: `TestTemplateProposesPracticeTasks`.
 
 <a id="skl-8"></a>
 
@@ -23622,11 +23622,11 @@ model that caches by itself.
 
 ##### SKL-9. A scripted skill that helps, and one that doesn't
 
-*P1 · with the part it tests · package tests · from CO-216, R-SKL-6; §60.5*
+*P1 · third pass, on M13a · package tests · from CO-216, R-SKL-6; §60.5*
 
 **It holds when** — The maker's tasks tell them apart, with openings counted
 
-*Being built, 2026-12-28; no test of it has run.*
+*In* program_template_eval_practice_test.go: `TestPracticeTellsSkillsApart`.
 
 <a id="skl-10"></a>
 

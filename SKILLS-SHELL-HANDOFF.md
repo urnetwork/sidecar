@@ -41,7 +41,7 @@
 
 ## What isn't there
 
-- **Practice tasks** (60.5) wait for an enclave provider that runs templates.
+- **Practice tasks** (60.5) are built and have run on fakes alone. They wait for an enclave provider that runs templates.
 - **A first look in the library at the start of a run.** The library's own gain was within what chance explains, so nothing is added to a prompt unasked (60.7).
 - **The library in an enclave and on ur.io's page.** Agents there find the person's skills and ours.
 - **`/evs/mail` in our own agents' shell.** They read mail with their mail tools.

@@ -50,7 +50,7 @@ The other answers are the recommended ones.
 | §56, the tiers | §59 |
 | Its numbers for R-WASM, D-WASM, Q-WASM, D-PMT, Q-PMT and the tests | the same |
 
-**Entries 9 and 10 are folded, and their text here no longer governs the build.** They are a private library of skills, DESIGN-COMPUTE.md §60, and `ur bash`, §61. The owner asked for both on 2026-12-28: "Fully implement the new sections added here in DESIGN-THIRD-PASS.md" (CO-245). They stand there as they were built, and what was tried for them stays here. Practice tasks (60.5) and the apps' screens are being built (2026-12-28).
+**Entries 9 and 10 are folded, and their text here no longer governs the build.** They are a private library of skills, DESIGN-COMPUTE.md §60, and `ur bash`, §61. The owner asked for both on 2026-12-28: "Fully implement the new sections added here in DESIGN-THIRD-PASS.md" (CO-245). They stand there as they were built, and what was tried for them stays here. The apps' screens are being built (2026-12-29).
 
 **Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
 
@@ -846,6 +846,10 @@ The eval suite needs nine tasks to judge a skill, and many repositories have too
 - **Too easy, too hard.** The report counts the tasks that every run passed without the skill, and those that none passed with it. Neither kind says anything about the skill.
 - **Which model.** Any that the person's tiers allow (Q-SKL-3). All tiers start on, so it may be one whose provider can read the repository. The preview names the model with its pill before anything is read.
 - **Money.** The estimate comes first, and a run past its budget asks once, as now (kind 21).
+- **As it was built** (2026-12-29). `ur program new --template=evals --repo=<repo> --drafts=<model> --practice=<skill>` starts it, by the template's own preview and approval. It drafts what is missing to nine tasks, and three to spare; merged changes and the person's own tasks count first. The first two gates come before the solving, so a bad task never pays for a second session. A solution that fails goes back once, with that fact alone.
+- **A check can't drift.** Its digest is kept. A merged task whose check was changed since it was tried doesn't count, and the report says so. Without its `skill` line it is the person's own task.
+- **One pull request at a time.** While it is open nothing runs. Closed without a merge, nothing runs for a month.
+- **It has run on fakes alone,** in no room of a real provider and with no real model.
 - **It needs an enclave provider that runs templates,** and none does yet (§41.19). Since this part is in the first release (Q-SKL-5), the release waits for one.
 
 #### 60.6 Part C: our own skills
