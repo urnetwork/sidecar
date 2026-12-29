@@ -18058,11 +18058,14 @@ A card shows enough to know the file without opening it (R-OPEN-1; D-OPEN-2):
 card      the file's name; its path or `ur://` name; where it lives, this device, a repo, dana-laptop or the
           enclave build1; its size; when it last changed and by whom, you, build-helper, Claude Code on
           dana-laptop or another device; and its first 5 lines, at most 400 characters, as plain text
-can't     a file the editor can't take, binary, past 16 MiB or not UTF-8, shows its kind and size and "Can't
-          be edited here", with Share and Export where they apply, on the card itself, since an
-          image or an archive opens in no editor: its bytes go whole, with no text, draft or save, and are
-          recorded as 39.19 says; past 16 MiB there is neither, since ur reads no more of a file; a file the
-          person can't read shows no card
+can't     a file the editor can't take, past 16 MiB, not UTF-8 or, at a terminal, binary, shows its kind and
+          size and "Can't be edited here", with Share and Export where they apply, on the card itself, since
+          no editor opens for it: its bytes go whole, with no text, draft or save, and are recorded as 39.19
+          says; past 16 MiB there is neither, since ur reads no more of a file; a file the person can't read
+          shows no card
+binary    in the apps and on ur.io a picture, a workbook, a document or a PDF file opens in the editor in its
+          own form, and any other file there with its facts (owner decision 1593; DESIGN-UI.md T44), with
+          Share and Export in the editor's menu
 state     "You have unsaved changes" where a draft waits (39.16); "Open in vim on dana-laptop" while the
           person's own editor has it, as the device the file is opened on knows it: its own cards say it, and
           those another device asks it for (39.18); an EVS file open on another device doesn't, as nothing
@@ -24239,7 +24242,7 @@ One helper joins identical work in flight, by key (`WorkJoin`). The first caller
 | Page | run, URL | As §22.4: nothing crosses runs (Q-MANY-3). Fetches of one URL by one run at once are one fetch, counted once. The 32 MiB limit governs, not a count of pages |
 | Calendar file | link | Kept parsed for its 15 minutes; calls that need it at once wait for one read |
 | A program's proof | one proof | A program's run proves that it may go on before and after each of its steps. One proof reads the member's vault from the store once, and each step of it judges by that look. The next proof looks again, so a revocation holds from there. What a proof refuses, it proves once more with a look for each step |
-| Harness file | member, vault | Every read asks the vault which version is newest, and fetches the content only where that is not the one last read. An agents' enclave reads its sponsor's so too |
+| Harness file | member, vault | Every read asks the vault which version is newest, and fetches the content only where that is not the one last read. An agents' enclave reads its sponsor's so too, once for each check of the reviewers that a program's agents have |
 | Mail body | message | Parsed once and kept 2 minutes, after the erasure check, which every call makes. All bodies share one device limit of 32 MiB, reads in flight counted |
 
 **A shared read is never worse than one's own.** This holds for EVS heads, files and push records. A caller joins only work that evs has sent something of within the last 2 s (`EvsSettings.ReadJoinTimeout`), counted from its start, and leaves it once nothing has come for that long. It then asks for itself, once, with its own deadline and its own number of tries, while the request it left goes on for the others. The first caller's cancel ends its own wait alone. A failure is shared only where it is evs's judgment of the request, a 4xx other than 401 and 429; after any other the caller asks for itself. Until 2026-12-23 a read beside one that got no answer, as when the device had just changed networks, waited until that request timed out.

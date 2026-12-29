@@ -192,6 +192,10 @@ func TestProgramRunProofReadsTheVaultOnce(t *testing.T) {
 	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams, between: func(int) {}}
 	world.device.tap.RecordStreams = listings
 	phone := newTestStandingDevice(t, world.records, world.phone)
+	phone.record.Bind(world.phone.tap, world.auth)
+	if err := phone.record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
 	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: clock, RunnerId: world.device.sidecarId,
 		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
 		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
@@ -214,6 +218,9 @@ func TestProgramRunProofReadsTheVaultOnce(t *testing.T) {
 			t.Errorf("the proof after this device sent an entry: %v", err)
 		}
 		if _, err := sidecar.NewProgramSchedules(phone.standing, clock, nil, nil).Unschedule(ctx, installed.Program); err != nil {
+			return err
+		}
+		if err := phone.record.Flush(ctx); err != nil {
 			return err
 		}
 		if err := prove(); !errors.Is(err, sidecar.ErrProgramScheduleRefused) {
@@ -260,7 +267,7 @@ func newTestInstalledTemplate(t *testing.T) (*testStandingWorld, *sidecar.Progra
 	device, phone := records.device(true), records.device(true)
 	signed := sidecar.NewProgramFinishWorldForTest(t, records.memberId, records.vaultId, device.sidecarId, phone.sidecarId, device.key, phone.key, records.clock)
 	world := &testStandingWorld{t: t, records: records, device: device, gate: &testStandingGate{approvalId: sidecar.NewId(), approved: true},
-		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}, phone: phone}
+		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}, phone: phone, auth: signed.Auth}
 	world.open()
 	world.record.Bind(device.tap, signed.Auth)
 	if err := world.record.PrepareDirectWrites(ctx); err != nil {
