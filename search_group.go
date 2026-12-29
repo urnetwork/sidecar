@@ -7,7 +7,7 @@
 //	        fields (the writer as the hit's signer, 8 agent_id, 9 the label) or a directory announcement's (the
 //	        sidecar_id as its signer, 8, 9); a hit with no signer, label or agent_id is in no agent's group
 //	run     key run:<run_id> (field 10)
-//	repo    key repo:<repo_id>
+//	repo    key repo_id
 //	shows   the label, the sidecar, its member or sponsor, last_activity (its newest hit), active, runs (run_id,
 //	        title, started, last activity, ended), claims (the claim's name, text, expires, state), hit_count and its
 //	        newest TopHitCount hits; active groups first, then the newest, then by key
