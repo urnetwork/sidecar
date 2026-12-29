@@ -11860,6 +11860,14 @@
   }
  },
  {
+  "script": "du -t x a.txt; echo $?; du --threshold=x a.txt; echo $?",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "du: invalid -t argument 'x'\ndu: invalid --threshold argument 'x'\n",
+   "status": 0
+  }
+ },
+ {
   "script": "du a.txt a.txt",
   "real": {
    "stdout": "4\ta.txt\n",
@@ -12272,6 +12280,13 @@
   "script": "df /evs/keys | wc -l",
   "real": {
    "stdout": "2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "df --output=file a.txt dir/in.txt; for b in 1024 1M 1MB 512 2000 1k KB 1 5M 3K; do df -B $b . | head -1 | tr -s ' ' | cut -d' ' -f2; done",
+  "real": {
+   "stdout": "File\na.txt\ndir/in.txt\n1K-blocks\n1M-blocks\n1MB-blocks\n512B-blocks\n2kB-blocks\n1K-blocks\n1kB-blocks\n1B-blocks\n5M-blocks\n3K-blocks\n",
    "status": 0
   }
  },
@@ -15304,6 +15319,27 @@
   }
  },
  {
+  "script": "tree --matchdirs -P 'dir*'; tree -P 'dir*'; tree --matchdirs -P 'src'; tree --matchdirs -I 'dir*' -d; tree --matchdirs -P 'src' --prune; tree --matchdirs -P 'src|*.md' --prune",
+  "real": {
+   "stdout": ".\n|-- dir\n|   |-- deep\n|   `-- in.txt\n|-- docs\n|-- logs\n`-- src\n    `-- pkg\n\n7 directories, 1 file\n.\n|-- dir\n|   `-- deep\n|-- docs\n|-- logs\n`-- src\n    `-- pkg\n\n7 directories, 0 files\n.\n|-- dir\n|   `-- deep\n|-- docs\n|-- logs\n`-- src\n    |-- main.go\n    `-- pkg\n\n7 directories, 1 file\n.\n|-- docs\n|-- logs\n`-- src\n    `-- pkg\n\n5 directories\n.\n`-- src\n    `-- main.go\n\n2 directories, 1 file\n.\n|-- docs\n|   `-- readme.md\n`-- src\n    `-- main.go\n\n3 directories, 2 files\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a/b/c\\na/d\\ne\\n./f/g/\\n/h/i\\na/b/c\\n\\n' | tree --fromfile; printf 'a/b\\n' > list; tree --fromfile list; printf 'x/y\\n' | tree --fromfile . ; tree --fromfile nofile; echo $?; printf 'a/b\\na/c\\n' | tree --fromfile -J; printf 'a/b\\na/c\\n' | tree --fromfile -a -f -i --noreport; rm list",
+  "real": {
+   "stdout": ".\n|-- .\n|   `-- f\n|       `-- g\n|-- a\n|   |-- b\n|   |   `-- c\n|   `-- d\n|-- e\n`-- h\n    `-- i\n\n7 directories, 4 files\nlist\n`-- a\n    `-- b\n\n2 directories, 1 file\n.\n`-- x\n    `-- y\n\n2 directories, 1 file\nnofile  [error opening dir]\n\n0 directories, 0 files\n2\n[\n  {\"type\":\"directory\",\"name\":\".\",\"contents\":[\n    {\"type\":\"directory\",\"name\":\"a\",\"contents\":[\n      {\"type\":\"file\",\"name\":\"b\"},\n      {\"type\":\"file\",\"name\":\"c\"}\n    ]}\n  ]}\n,\n  {\"type\":\"report\",\"directories\":2,\"files\":2}\n]\n.\n./a\n./a/b\n./a/c\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "find src -type f | sort | tree --fromfile; find . -name '*.go' | tree --fromfile --noreport",
+  "real": {
+   "stdout": ".\n`-- src\n    |-- main.go\n    `-- pkg\n        `-- add.go\n\n3 directories, 2 files\n.\n`-- .\n    `-- src\n        |-- main.go\n        `-- pkg\n            `-- add.go\n",
+   "status": 0
+  }
+ },
+ {
   "script": "tree /tmp/work/hollow",
   "real": {
    "stdout": "/tmp/work/hollow\n\n0 directories, 0 files\n",
@@ -15412,6 +15448,14 @@
   "real": {
    "stdout": "  [error opening dir]\n\n0 directories, 0 files\n",
    "status": 2
+  }
+ },
+ {
+  "script": "tree --sort=x src; echo $?",
+  "real": {
+   "stdout": "name,version,size,mtime,ctime,none\n1\n",
+   "stderr": "tree: Sort type 'x' not valid, should be one of: ",
+   "status": 0
   }
  },
  {
@@ -15527,6 +15571,13 @@
   "script": "tree -aL 1 dir",
   "real": {
    "stdout": "dir\n|-- .hid\n|-- deep\n`-- in.txt\n\n2 directories, 2 files\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a/.h/b\\n.x\\nq\\n./.y\\n./z\\n' | tree --fromfile; printf 'a/.h/b\\n.x\\nq\\n./.y\\n' | tree -a --fromfile; printf 'a/b\\na\\nc/\\nc/d\\ne//f\\n../g\\n' | tree --fromfile; printf 'b\\na\\nB\\n' | tree --fromfile -F; printf 'a/b\\nc\\n' | tree --fromfile -d; printf 'a/b\\nc.go\\nd/e.go\\n' | tree --fromfile -P '*.go' --prune; printf 'a/b\\nc.go\\nd/e.go\\n' | tree --fromfile -I 'a|e*' -L 1; printf '' | tree --fromfile; printf 'a/b/c\\n' | tree --fromfile -X",
+  "real": {
+   "stdout": ".\n|-- .\n|   `-- z\n|-- .x\n|-- a\n`-- q\n\n3 directories, 3 files\n.\n|-- .\n|   `-- .y\n|-- .x\n|-- a\n|   `-- .h\n|       `-- b\n`-- q\n\n4 directories, 4 files\n.\n|-- ..\n|   `-- g\n|-- a\n|   `-- b\n|-- c\n|   `-- d\n`-- e\n    `-- f\n\n5 directories, 4 files\n./\n|-- B\n|-- a\n`-- b\n\n1 directory, 3 files\n.\n`-- a\n\n2 directories\n.\n|-- a\n|-- c.go\n`-- d\n    `-- e.go\n\n3 directories, 2 files\n.\n|-- a\n|-- c.go\n`-- d\n\n3 directories, 1 file\n.\n\n1 directory, 0 files\n<?xml version=\"1.0\"?>\n<tree>\n  <directory name=\".\">\n    <directory name=\"a\">\n      <directory name=\"b\">\n        <file name=\"c\"></file>\n      </directory>\n    </directory>\n  </directory>\n  <report>\n    <directories>3</directories>\n    <files>1</files>\n  </report>\n</tree>\n",
    "status": 0
   }
  },

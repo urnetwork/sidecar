@@ -1331,6 +1331,7 @@ error: du --block-size=nope a.txt
 error: du --no-such-option
 error: du -y a.txt
 error: du a.txt/x
+error: du -t x a.txt; echo $?; du --threshold=x a.txt; echo $?
 corner: du a.txt a.txt
 corner: du src src/pkg
 corner: du src/pkg src
@@ -1392,6 +1393,7 @@ corner: df /tmp /evs | wc -l
 corner: df 'with space.txt' | wc -l
 corner: df -- -dash.txt | wc -l
 corner: df /evs/keys | wc -l
+corner: df --output=file a.txt dir/in.txt; for b in 1024 1M 1MB 512 2000 1k KB 1 5M 3K; do df -B $b . | head -1 | tr -s ' ' | cut -d' ' -f2; done
 
 ## chmod
 normal: chmod +x a.txt; stat -c %a a.txt
@@ -1835,6 +1837,9 @@ normal: tree -v logs
 normal: tree --sort=size logs
 normal: tree --filelimit 1 src
 normal: tree -o /tmp/work/out src; cat /tmp/work/out
+normal: tree --matchdirs -P 'dir*'; tree -P 'dir*'; tree --matchdirs -P 'src'; tree --matchdirs -I 'dir*' -d; tree --matchdirs -P 'src' --prune; tree --matchdirs -P 'src|*.md' --prune
+normal: printf 'a/b/c\na/d\ne\n./f/g/\n/h/i\na/b/c\n\n' | tree --fromfile; printf 'a/b\n' > list; tree --fromfile list; printf 'x/y\n' | tree --fromfile . ; tree --fromfile nofile; echo $?; printf 'a/b\na/c\n' | tree --fromfile -J; printf 'a/b\na/c\n' | tree --fromfile -a -f -i --noreport; rm list
+normal: find src -type f | sort | tree --fromfile; find . -name '*.go' | tree --fromfile --noreport
 empty: tree /tmp/work/hollow
 empty: tree -d logs
 empty: tree -P nothing src/pkg
@@ -1850,6 +1855,7 @@ error: tree -L x
 error: tree -L
 error: tree -P
 error: tree ''
+error: tree --sort=x src; echo $?
 corner: tree /tmp/work
 corner: tree /tmp/work/tree
 corner: tree -l /tmp/work
@@ -1865,6 +1871,7 @@ corner: tree src | head -2
 corner: cd src/pkg; tree ..
 corner: tree -L1 -d
 corner: tree -aL 1 dir
+corner: printf 'a/.h/b\n.x\nq\n./.y\n./z\n' | tree --fromfile; printf 'a/.h/b\n.x\nq\n./.y\n' | tree -a --fromfile; printf 'a/b\na\nc/\nc/d\ne//f\n../g\n' | tree --fromfile; printf 'b\na\nB\n' | tree --fromfile -F; printf 'a/b\nc\n' | tree --fromfile -d; printf 'a/b\nc.go\nd/e.go\n' | tree --fromfile -P '*.go' --prune; printf 'a/b\nc.go\nd/e.go\n' | tree --fromfile -I 'a|e*' -L 1; printf '' | tree --fromfile; printf 'a/b/c\n' | tree --fromfile -X
 
 ## file
 normal: file a.txt

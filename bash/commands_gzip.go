@@ -68,7 +68,7 @@ func (self *Call) gzip(ctx context.Context) int {
 	self.Name = "gzip"
 	parsed, status := self.options(optionSpec{short: "ab:cdfhklLmMnNqrS:tvZ123456789", order: "ascii to-stdout stdout decompress uncompress force keep list no-name name quiet silent synchronous recursive suffix test no-time verbose fast best bits rsyncable",
 		long: map[string]string{"ascii": "a", "to-stdout": "c", "stdout": "c", "decompress": "d", "uncompress": "d", "force": "f", "keep": "k", "list": "l", "no-name": "n", "name": "N",
-			"quiet": "q", "silent": "q", "synchronous": "a", "recursive": "r", "suffix=": "S", "test": "t", "no-time": "m", "verbose": "v", "fast": "1", "best": "9", "bits=": "b", "rsyncable": ""}})
+			"quiet": "q", "silent": "q", "synchronous": "a", "recursive": "r", "suffix=": "S", "test": "t", "no-time": "m", "verbose": "v", "fast": "1", "best": "9", "bits=": "b", "rsyncable": "a"}})
 	if parsed == nil {
 		fmt.Fprintln(self.Stderr, "Try `gzip --help' for more information.")
 		return status

@@ -428,7 +428,11 @@ func diskUsage(ctx context.Context, call *Call) int {
 			text, isLess := strings.CutPrefix(given.value, "-")
 			value, err := parseSize(text)
 			if err != nil {
-				return call.Fail("invalid --threshold argument %s", call.quoteWord(given.value))
+				name := "-t"
+				if strings.HasPrefix(call.Args[given.word], "--") {
+					name = "--threshold"
+				}
+				return call.Fail("invalid %s argument %s", name, call.quoteWord(given.value))
 			}
 			if isLess && value == 0 {
 				return call.Fail("invalid --threshold argument '-0'")
@@ -624,7 +628,7 @@ type spaceColumn struct {
 
 var spaceColumns = []spaceColumn{{name: "source", title: "Filesystem", width: 14, left: true}, {name: "fstype", title: "Type", width: 4, left: true}, {name: "itotal", title: "Inodes", width: 5},
 	{name: "iused", title: "IUsed", width: 5}, {name: "iavail", title: "IFree", width: 5}, {name: "ipcent", title: "IUse%", width: 4}, {name: "size", title: "blocks", width: 5}, {name: "used", title: "Used", width: 5},
-	{name: "avail", title: "Available", width: 5}, {name: "pcent", title: "Use%", width: 4}, {name: "file", title: "File"}, {name: "target", title: "Mounted on", left: true}}
+	{name: "avail", title: "Available", width: 5}, {name: "pcent", title: "Use%", width: 4}, {name: "file", title: "File", left: true}, {name: "target", title: "Mounted on", left: true}}
 
 func freeSpace(ctx context.Context, call *Call) int {
 	parsed, status := call.options(optionSpec{short: "aB:iF:hHklmPTt:vx:",
@@ -656,7 +660,7 @@ func freeSpace(ctx context.Context, call *Call) int {
 			if form = call.blockSize(option, given.value); form == nil {
 				return 1
 			}
-			if sizeTitle, availTitle = strings.TrimSuffix(blockTitle(form), "B")+"-blocks", "Available"; form.human != 0 {
+			if sizeTitle, availTitle = blockTitle(form)+"-blocks", "Available"; form.human != 0 {
 				sizeTitle, availTitle = "Size", "Avail"
 			}
 		case "t", "F":
@@ -822,7 +826,7 @@ func blockTitle(form *sizeForm) string {
 		}
 	}
 	if form.unit%1000 == 0 {
-		return humanSize(form.unit, 1000) + "B"
+		return strings.Replace(humanSize(form.unit, 1000), ".0", "", 1) + "B"
 	}
 	return strconv.FormatInt(form.unit, 10) + "B"
 }

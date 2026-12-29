@@ -41,6 +41,11 @@ type treeNode struct {
 	problem string
 	// With --du, the sizes of all below it too.
 	size int64
+	// It is of a list of names, with those below it.
+	isListed bool
+	listed   []*treeNode
+	// A folder that --matchdirs shows all the files of.
+	isWanted bool
 }
 
 func (self *treeNode) isFolder() bool {
@@ -92,7 +97,7 @@ func tree(ctx context.Context, call *Call) int {
 	parsed := call.treeOptions(optionSpec{short: "acdfghilnpqrstuvxACDFJQNSUXL:P:I:o:H:T:R",
 		long: map[string]string{"noreport": "quiet", "dirsfirst": "folders", "filesfirst": "files", "prune": "prune", "charset=": "charset", "sort=": "sort", "filelimit=": "limit", "timefmt=": "timefmt",
 			"du": "du", "si": "si", "inodes": "inodes", "device": "device", "matchdirs": "matchdirs", "ignore-case": "ignore-case", "nolinks": "nolinks", "metafirst": "metafirst", "gitignore": "",
-			"gitfile=": "", "fromfile": "", "fromtabfile": "", "info": "", "infofile=": "", "hintro=": "", "houtro=": "", "hyperlink": "", "fflinks": ""}})
+			"gitfile=": "", "fromfile": "fromfile", "fromtabfile": "", "info": "", "infofile=": "", "hintro=": "", "houtro=": "", "hyperlink": "", "fflinks": ""}})
 	if parsed == nil {
 		return 1
 	}
@@ -124,7 +129,8 @@ func tree(ctx context.Context, call *Call) int {
 			draws.sortsBy = "none"
 		case "sort":
 			if !slices.Contains([]string{"name", "version", "size", "mtime", "ctime", "none"}, given.value) {
-				call.Fail("Sort type '%s' not valid, should be one of: name,version,size,mtime,ctime,none", given.value)
+				fmt.Fprintf(call.Stderr, "tree: Sort type '%s' not valid, should be one of: ", given.value)
+				call.print("name,version,size,mtime,ctime,none\n")
 				return 1
 			}
 			draws.sortsBy = given.value
@@ -155,7 +161,12 @@ func tree(ctx context.Context, call *Call) int {
 	}
 	tops := []*treeNode{}
 	for _, name := range names {
-		top := draws.top(ctx, name)
+		top := (*treeNode)(nil)
+		if parsed.has("fromfile") {
+			top = draws.topOfList(ctx, name)
+		} else {
+			top = draws.top(ctx, name)
+		}
 		if top.info == nil {
 			status = 2
 		}
@@ -192,30 +203,78 @@ func (self *treeDrawer) top(ctx context.Context, name string) *treeNode {
 	return top
 }
 
-func (self *treeDrawer) open(ctx context.Context, node *treeNode, depth int, above []any) {
-	call, parsed := self.call, self.parsed
-	node.opens, node.size = true, sizeOf(node.info)
+// The names that a list has, a file's or standard input's, as if they were files: --fromfile.
+func (self *treeDrawer) topOfList(ctx context.Context, name string) *treeNode {
+	call := self.call
+	folder := func(name string, whole string) *treeNode {
+		return &treeNode{name: name, whole: whole, info: &Info{EntryName: name, FileMode: fs.ModeDir}, isListed: true}
+	}
+	top := folder(name, name)
+	reader := io.NopCloser(call.Stdin)
+	if name != "." {
+		file, err := call.openStream(ctx, name, readOnly)
+		if err != nil {
+			return &treeNode{name: name, whole: name, problem: "error opening dir"}
+		}
+		reader = file
+	}
+	content, err := call.hold(reader)
+	reader.Close()
+	if err != nil {
+		call.Fail("%s", errorText(err))
+		return &treeNode{name: name, whole: name, problem: "error opening dir"}
+	}
+	wholeNodes := map[string]*treeNode{}
+	for line := range strings.Lines(string(content)) {
+		if ctx.Err() != nil {
+			break
+		}
+		line = strings.TrimRight(line, "\r\n")
+		at := top
+		parts := slices.DeleteFunc(strings.Split(line, "/"), func(part string) bool { return part == "" })
+		for i, part := range parts {
+			whole := at.whole + "/" + part
+			node := wholeNodes[whole]
+			if node == nil {
+				node = folder(part, whole)
+				node.info = &Info{EntryName: part}
+				wholeNodes[whole] = node
+				at.listed = append(at.listed, node)
+			}
+			if i < len(parts)-1 || strings.HasSuffix(line, "/") {
+				node.info = &Info{EntryName: part, FileMode: fs.ModeDir}
+			}
+			at = node
+		}
+	}
+	self.open(ctx, top, 1, nil)
+	self.folderCount += 1
+	return top
+}
+
+// The entries of a folder that may be drawn, before any is left out.
+func (self *treeDrawer) entries(ctx context.Context, node *treeNode) ([]*treeNode, error) {
+	call := self.call
+	if node.isListed {
+		return node.listed, nil
+	}
 	entries, err := call.Files.ReadDir(ctx, call.Path(node.whole))
 	if err != nil {
-		node.problem = "error opening dir"
-		return
+		return nil, err
 	}
-	if folder, err := call.look(ctx, node.whole, true); err == nil {
-		above = append(above, call.fileOf(ctx, node.whole, folder))
-	}
+	children := []*treeNode{}
 	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") && !parsed.has("a") {
+		if strings.HasPrefix(entry.Name(), ".") && !self.parsed.has("a") {
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		child := &treeNode{name: name, whole: joinName(node.whole, name), info: info}
+		child := &treeNode{name: entry.Name(), whole: joinName(node.whole, entry.Name()), info: info}
 		if child.size = info.Size(); info.IsDir() {
 			child.size = sizeOf(info)
 		}
@@ -223,11 +282,38 @@ func (self *treeDrawer) open(ctx context.Context, node *treeNode, depth int, abo
 			child.link, _ = call.Files.Readlink(ctx, call.Path(child.whole))
 			child.linked, _ = call.look(ctx, child.whole, true)
 		}
-		isFolder := info.IsDir() || parsed.has("l") && child.isFolder()
-		if parsed.has("d") && !isFolder || self.matches(self.unwanted, child, isFolder) {
+		children = append(children, child)
+	}
+	return children, nil
+}
+
+func (self *treeDrawer) open(ctx context.Context, node *treeNode, depth int, above []any) {
+	call, parsed := self.call, self.parsed
+	node.opens = true
+	if !node.isListed {
+		node.size = sizeOf(node.info)
+	}
+	children, err := self.entries(ctx, node)
+	if err != nil {
+		node.problem = "error opening dir"
+		return
+	}
+	if folder, err := call.look(ctx, node.whole, true); err == nil && !node.isListed {
+		above = append(above, call.fileOf(ctx, node.whole, folder))
+	}
+	for _, child := range children {
+		if ctx.Err() != nil {
+			return
+		}
+		isFolder := child.info.IsDir() || parsed.has("l") && child.isFolder()
+		if parsed.has("d") && !isFolder {
 			continue
 		}
-		if 0 < len(self.wanted) && (!isFolder || parsed.has("matchdirs")) && !self.matches(self.wanted, child, isFolder) {
+		child.isWanted = isFolder && parsed.has("matchdirs") && self.matches(self.wanted, child, isFolder)
+		// tree leaves nothing out of a list's first names
+		isKept := node.isListed && depth == 1
+		if !isKept && (node.isListed && strings.HasPrefix(child.name, ".") && !parsed.has("a") || self.matches(self.unwanted, child, isFolder) ||
+			0 < len(self.wanted) && !isFolder && !node.isWanted && !self.matches(self.wanted, child, isFolder)) {
 			continue
 		}
 		node.entries = append(node.entries, child)
@@ -248,7 +334,7 @@ func (self *treeDrawer) open(ctx context.Context, node *treeNode, depth int, abo
 		}
 		self.open(ctx, child, depth+1, above)
 	}
-	if parsed.has("prune") {
+	if parsed.has("prune") && !(node.isListed && depth == 1) {
 		node.entries = slices.DeleteFunc(node.entries, func(child *treeNode) bool { return child.opens && len(child.entries) == 0 && child.problem == "" })
 	}
 	for _, child := range node.entries {
