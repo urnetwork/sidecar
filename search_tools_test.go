@@ -840,11 +840,13 @@ func TestSearchGroupKeysReadAsNoSecret(t *testing.T) {
 	tools := &SearchTools{}
 	bare := 0
 	for range 64 {
-		repoId, runId := NewId(), NewId()
-		if matcher.Matches([]byte(`{"key":"` + repoId.String() + `"}`)) {
+		repoId, run := NewId(), NewId()
+		// a hit's field holds a run's id as the index's row does
+		runId := indexRecordHex(run[:])
+		if matcher.Matches([]byte(`{"key":"` + runId + `"}`)) {
 			bare += 1
 		}
-		for by, want := range map[SearchGroupBy]string{SearchGroupByRepo: "repo:" + repoId.String(), SearchGroupByRun: "run:" + runId.String(), SearchGroupByAgent: "hidden:"} {
+		for by, want := range map[SearchGroupBy]string{SearchGroupByRepo: repoId.String(), SearchGroupByRun: "run:" + runId, SearchGroupByAgent: "hidden:"} {
 			// a tainted run's claim names no agent
 			hidden := by == SearchGroupByAgent
 			signer := evsTestId("my laptop")
@@ -852,7 +854,7 @@ func TestSearchGroupKeysReadAsNoSecret(t *testing.T) {
 				signer = NewId()
 			}
 			hits := []SearchHit{{Repo: repoId, Path: "r/claim/9", Signer: signer, Tainted: hidden, Time: now,
-				Fields: []SearchField{testHitField(searchFieldKind, "claim"), testHitField(searchFieldAgentLabel, "scraper"), testHitField(searchFieldRunId, runId.String())}}}
+				Fields: []SearchField{testHitField(searchFieldKind, "claim"), testHitField(searchFieldAgentLabel, "scraper"), testHitField(searchFieldRunId, runId)}}}
 			searchJudgeTrust(hits, reader)
 			withheld, err := searchWithhold(t.Context(), hits, &searchWithholdArgs{reader: reader})
 			if err != nil {
@@ -876,6 +878,6 @@ func TestSearchGroupKeysReadAsNoSecret(t *testing.T) {
 		}
 	}
 	if bare == 0 {
-		t.Error("an id alone reads as no secret any more, so this test shows nothing")
+		t.Error("a run's id alone reads as no secret any more, so this test shows nothing")
 	}
 }
