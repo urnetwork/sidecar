@@ -978,7 +978,7 @@ alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests
 - `RELEASE-KEY.pub` holds the public Ed25519 key that `install.sh` pins, one of the two that sign `ur`'s releases ([owner
   decision 1149](DESIGN.md#od-1149)). The compute policy takes the same two keys ([owner decision
   1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. The builder may sign it too, with
-  keys of its own ([owner decision 1217](DESIGN.md#od-1217); being built). M11's exit waits for the first policy to
+  keys of its own ([owner decision 1217](DESIGN.md#od-1217)). M11's exit waits for the first policy to
   be signed and published (2026-12-24: none is).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
@@ -3551,8 +3551,8 @@ version 0's.
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
-- WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
-- PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
+- WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
+- PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
 - SITE-11 gates opening the set-up of devices to everybody ([owner decision 1356](DESIGN.md#od-1356)).
@@ -3699,7 +3699,7 @@ December.
 | 20 | Who names a device? | Taken: an Owner's or Admin's device, once the person confirms, by `ur devices name`. Never MCP | DESIGN §7.7; [START-2](#start-2) |
 | 21 | May a device approve a message's files that it doesn't hold? | Taken: no. The bytes don't travel for an approval | DESIGN-COMPUTE §28.8; [HELP-1](#help-1) |
 | 22 | Has a program a question timeout of its own? | Yes, `question_timeout`. The first answer, no, was replaced when the field was built | DESIGN-COMPUTE §29.4, §29.8, §29.13; [PAR-1](#par-1) |
-| 23 | Where does the open thread of a template's run that cannot run go? | Taken: nowhere yet. The record refuses an enclave's threads in its sponsor's vault. **Not built** | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
+| 23 | Where does the open thread of a template's run that cannot run go? | To the person's own device: the enclave writes nothing into its sponsor's vault, and the person's first device that reads the schedule's record files the thread | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
 | 24 | Are there cache writes of 12 hours on Responses? | Taken: not until a provider that speaks Responses ships. On Messages they are bought and charged as billed | D-CACHE-13; `TestE2eUserCache10LongerWrites` ([CACHE-10](#cache-10)) |
 | 25 | How does the compute broker serve a Pro network whose store is at home? | Taken: as Community, as in 5. Otherwise it refused every model call, search and enclave for good | D-TEAM-38, D-CACL-9; [TIER-21](#tier-21) |
 | 26 | What does a custom host's unit pay for? | Taken: the port-443 endpoint it maps to as well | DESIGN-COMPUTE §48.4, CO-130 |
@@ -3723,7 +3723,7 @@ December.
 | 48 | Does narrowing one port end a person's connections to the rule's other ports? | Taken: yes, and they connect again at once | D-BRIDGE-21; [TEAM-4](#team-4) |
 | 49 | What proves an agent that signs itself up by a Solana wallet? | Taken: the wallet's signature and a post-quantum double key derived from the wallet's seed, both asked for | DESIGN-MCP §51.5 |
 | 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | DESIGN §11.13.1; [HOME-4](#home-4) |
-| 51 | Who finishes a store's move when the device that drives it is lost? | Another Owner's device, after a waiting time, 72 h as the design proposes it, and that Owner's own confirmation (owner, 194). **Not built**: until it is, nobody can finish the move, the old store takes no more changes, and a repo that had already arrived can be read only on the lost device and from other devices' copies (198) | DESIGN §11.13.1, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
+| 51 | Who finishes a store's move when the device that drives it is lost? | The side that has everything, by a yes on an Owner's own device: at our servers another Owner's device goes on with what arrived there, and between two devices the one that had the store (owner decisions 1292, 1593 and 1620) | DESIGN §11.13.1, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
 | 53 | What of the tests that no plan named? | Taken: each was planned, folded into a planned test or kept as a live leg. None was removed because it fails | section 11 |
 | 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. Confirmed by the owner, 2026-12-26 | DESIGN §11.11, D-EVS-41 |
 | 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | DESIGN §11.13.1; [HOME-4](#home-4) |
@@ -3861,11 +3861,11 @@ December.
 | 191 | Is the gap of 187 closed before the release? | Yes, that same night (owner, 2026-12-25): a second device's wait for a session counts only from a time at which the store is known to take writes. 187 says how, and 199 what stays open | `74ae925f9`, `48482031f`; QD-2094, DESIGN §11.9 |
 | 192 | How is connect published? (answers 156) | As one new commit with a neutral message (owner, 2026-12-25). It holds the files of the finished branch and follows origin's `sidecar`. The single commits stay in a local branch that is never pushed. The owner reads the changes first, and this answer allows no push | connect, in no commit yet; 75, 136 |
 | 193 | What happens to a possible secret that the person has not answered for yet? | "Keep until answered" (owner, 2026-12-25), as CO-75 has it: it is stored and used as written, a model reads it so too, the person is asked once, and Redact takes it out of the history then. `ScrubSettings.KeepNewValuesUntilAnswered` is on by default. A marker stands in its place meanwhile where no answer could take it out again, as in a disclosure or in an agent's memory, and in what `ur mcp` answers an attached session. `ur`'s own key formats and private keys are always hidden, without a question | `16d4e5df5`; QD-1938, DESIGN-COMPUTE §37.7; [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16) |
-| 194 | When may another device finish the move of a store whose device is lost? (answers 51) | After a waiting time and on that other Owner's own confirmation (owner, 2026-12-25). The design proposes the rest: 72 h without a sign of life from the lost device, the confirmation on the device that takes over, everything copied and checked again, and the choice to use the old store again instead. **Not built**: it is separate work before the release | DESIGN §11.13.1's lost mover, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
+| 194 | When may another device finish the move of a store whose device is lost? (answers 51) | On an Owner's own yes, on their own device (owner decisions 1292, 1593 and 1620). No device takes a move over by itself, and the store goes on where it is whole | DESIGN §11.13.1, "When one side of a move is lost", D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
 | 195 | Do today's apps get the message repair before the Sidecar ships? (answers 75) | Yes, in a release of its own first, close to the day on which connect is published (owner, 2026-12-25). It is prepared as a separate change to today's version, for the owner to review and release. This answer releases nothing | connect's `4847c47c` and the three commits before it, on a local branch that is not pushed |
 | 196 | Who answers what is still open? | "Accept the default/recommended answer to all questions until i say otherwise." (owner, once more, 2026-12-25). So each open question takes its recommended answer, or the suggested one where none was recommended, and is no longer asked one at a time. For 39 that is to hold those packets back once it is measured what it adds to the start of a connection, which is **not built**. A push, a release, a download, an outside account and the removal of what is not the build's own are still asked | the owner's word, in no commit |
 | 197 | Which repairs need a test that fails without them? | "All failure cases need deterministic root cause tests that fail without the fixes, following connect/CODESTYLE.md." (owner, 2026-12-25), the message delivery of 195 among them. The build's code changes are gone through one by one for such a test, and where none was shown one is written. Repairs of a test or of the harness stay exempt, as CODESTYLE says | connect's CODESTYLE.md, its part on bug fixes |
-| 198 | What can still be read when the device that moves a store is lost half-way? (corrects 51) | Less than the question to the owner had said, and the owner was told so that night. As built, the old store frees each repo as soon as it has arrived and was checked, so such a repo is then only on the lost device and in the mirrors and caches of other devices. By the design's new rule the old store frees nothing before the move is over. **Not built** (194) | `storage_migrate_whole.go`; DESIGN §11.13.1's driver row and lost mover, D-EVS-83 |
+| 198 | What can still be read when the device that moves a store is lost half-way? (corrects 51) | Everything: the old store frees nothing before every repo stands at the new place | `storage_migrate_whole.go`; DESIGN §11.13.1's driver row, D-EVS-83 |
 | 199 | What does the rule of 187 leave open? | Two rare orders, in which two hosts of evs answer differently and two devices run one session until the holder's next renewal is answered. In one the holder's renewals went unanswered for most of its term, and then one host refuses while another still takes writes. In the other a host cannot read the list of unpaid networks for more than 30 s and goes by its old one, so a second device can take the session from 2 min after the payment. Taken: the second stays open for this release candidate too, since the only repair found would end the running agents of an unpaid network about 2 min into an outage of api, against the rule that a run goes on in a read-only store | `3db82b8e5`; QD-2094, DESIGN §11.9 |
 | 200 | Can a person see a message twice because the receiving app restarted? | Taken: yes, in one rare order, for this release candidate. The receiver had said "not delivered" of a message, its app restarts, and the new process delivers the message after all. The sender still hears "not delivered", and may send it again. To close it the two ends would have to name the receiving process as they connect, which changes what they tell each other and touches older apps, so it is a design decision of its own. **Not built** | connect's `transfer_sealed_receipts.go`; 75 |
 | 201 | How long does an app wait for the approval of an enclave's launch, start, stop or removal? | Taken: as long as the approval stands, 24 h (`ApprovalRequestTimeout`), or until the app is closed, as `ur` does. It gave up after 15 min and said that nothing had changed, though an approval given later still made the enclave, and a second plan could make a second one. This came after the build on which the full pass runs, so that pass does not judge it | the sdk's `0086592e3`; [ENC-1](#enc-1), [TIER-1](#tier-1) |
@@ -3914,22 +3914,14 @@ has to work from every app, ur.io in the browser included (owner decision 1148).
 - No key, recovery word or token appears in any server store, log or push payload.
 
 **Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
-one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
-yet). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as AppImage and
-as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130; not joined yet). The mail goes to an outside
-address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses (UI-129; neither is
-built yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123).
+On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as AppImage and
+as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130). The mail goes to an outside
+address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses (UI-129). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
 
 If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
 the server removes it after 30 idle days. The sidecar id is still one.
-
-**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island; DESIGN 7.9
-has the design for a hosted network. Only a computer where the person ran `ur login` can write a network's first record:
-api takes it from a top-level client alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So
-a person who has only our apps gets no Burner, Bot or Storage, in a personal network, a team or on Community. What runs
-today is the phone's enrollment and its admission by another device: in the test a native Owner device signs the genesis
-and admits the phone.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
 `GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.
@@ -3962,10 +3954,6 @@ A person adds their second device, checks the same number on both screens, and b
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
 as its own device and is refused. `self_admit` off: an admin's signature is needed too.
-
-**Not built yet (2026-12-23).** The network itself starts as START-1 says, so not on a phone. `ur login` doesn't print the
-safety number (step 1). Nothing puts the waiting laptop on the phone's list (step 2): the core, the daemon and the sdk
-have a call that opens such a request, but no app and no `ur` command makes it, so the test opens the request itself.
 
 *Uses* sdk: `GetApprovals`, `GetDevices`, `GetEvs`, `GetSidecarId`; CLI: `ur login`, `ur status`, `ur devices`,
 `ur keys add-presence`, `ur keys ls`, `ur keys rotate`, `ur keys add-ssh`, `ur keys rm`; services: api, connect, evs,
@@ -4630,8 +4618,6 @@ island there yet, and until one does its storage screen says nothing of a backup
 **Also:** The old phone stays on: both are then one device too many, and the app says which to remove. The backup is
 older than a key change.
 
-**Not built yet (2026-12-23).** An island that starts on a phone (START-1).
-
 *Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
 outside: a copier that follows each backup service's rules.
 
@@ -4714,8 +4700,6 @@ device.
 **Also:** A forwarded link opened by another email, a link used twice, one past its end. A removed member invited
 again gets a new membership, and their old token and keys stay dead. Ben, an Admin of two Teams, invites or removes
 someone or signs his laptop in again with his browser in the other Team: `ur` names both, and neither changes.
-
-**Not built yet (2026-12-23).** A team that starts in an app: no app can write the team's first record (START-1).
 
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
@@ -4813,9 +4797,9 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
 
 **Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits the
 rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is needed
-(UI-135; not built yet). The role holds one chosen management right: Cleo can use that one and no other, and can't give
-anybody, Cleo included, a right that Cleo doesn't have (UI-137; not built yet). Making or removing an Owner takes one Owner's
-signature while the team has one, and two Admins without it change nothing (UI-183; being built).
+(UI-135). The role holds one chosen management right: Cleo can use that one and no other, and can't give
+anybody, Cleo included, a right that Cleo doesn't have (UI-137). Making or removing an Owner takes one Owner's
+signature while the team has one, and two Admins without it change nothing (UI-183).
 
 *Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`, `ur acl log`, `ur admin`,
 `ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
@@ -5048,8 +5032,7 @@ stranger.
   the page closes. Wes sees the top-up page.
 - After Vic revokes, the session ends and remembered consent clears.
 - Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
-  consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
-  not built yet).
+  consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -6131,7 +6114,7 @@ A person picks a model that runs in a TEE: their own device checks the hardware 
 
 **Also:** The collateral is older than the policy allows. A relay swaps the key mid-stream. The provider streams past
 the hold. Dana stops an answer halfway: the charge is the provider's final count, awaited within the call's deadline, and the
-app says that a stopped answer still costs money (UI-134; not built yet). An app changed to cut each answer off just before
+app says that a stopped answer still costs money (UI-134). An app changed to cut each answer off just before
 its end pays the same.
 
 *Uses* sdk: `Models` (SetSettings), `NewHarness`, `Disclosures`; CLI: `ur models set --tee-only on`, `ur models`,
@@ -6613,8 +6596,8 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 **Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout on
 ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
 devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
-a Team that can't be made (UI-185; being built). Sam's phone and laptop each kept a storage of their own: both come in, and
-nothing of either is missing (UI-187; being built). Where the move fails after the payment, the page names Support and
+a Team that can't be made (UI-185). Sam's phone and laptop each kept a storage of their own: both come in, and
+nothing of either is missing (UI-187). Where the move fails after the payment, the page names Support and
 promises no refund (UI-189).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
@@ -6801,7 +6784,7 @@ A person attaches to the agent running on their own desktop from the phone or fr
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
 - In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
   link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
-  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144).
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
@@ -7391,18 +7374,17 @@ safely.
 
 **Who:** sam, both clouds, an agents' enclave and an indexer enclave that holds the store.
 
-1. Sam creates each, and the device verifies the report against the published measurement. Sam moves the store there and
-   asks for the newer image, which is refused while the store is there. He moves the store away, updates the image, and
-   deletes one.
+1. Sam creates each, and the device verifies the report against the published measurement. Sam moves the store there. A newer
+   image that his device refuses leaves the enclave as it ran. He moves the store away, updates the image, moves it back,
+   and deletes one.
 
 **Holds**
 
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
-- The update is a planned move to a machine of the newer image, make before break. An enclave that holds the store
-  refuses it with `CLOUD_HOLDS_STORE` and runs on as it was: sam moves the store to another holder first, and back
-  afterwards, and no push is lost (DESIGN §18.5, §11.13.1). The planned move that takes the store's own disk along
-  (DESIGN §7.9, FS-142) is not built, and neither is an update on AWS, which answers `CLOUD_NOT_OFFERED`.
+- The update is a planned move to a machine of the newer image, make before break. One that holds the store takes
+  its disk along, and an Owner's device opens the disk after Sam's yes (DESIGN §11.13.1); another device is refused.
+  Nothing on AWS updates an enclave: it answers `CLOUD_NOT_OFFERED`, and the store has to be out by the image's last day.
 - On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
   owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
   at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
@@ -7867,7 +7849,7 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
-2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+2. On the computer a page first suggests the app for Sam's system (UI-117). Sam picks Use the web app with
    "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
    Settings that forgets the answer.
 
@@ -7991,7 +7973,7 @@ installing anything, and the page may do no more than the design lets it.
 1. Ben signs in by the hand-off from the ur.io session. The key origin's Worker is admitted like any device. Ben reads
    the directory, the drops, the policy and a record Cleo shared.
 2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's
-   phone does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184; being built).
+   phone does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184).
 3. Ana revokes the browser while the page is open.
 
 **Holds**
@@ -8032,7 +8014,7 @@ when the page closes.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
 **Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not joined yet) gets mail while the page is
+store, from M13a, while it is online. A person whose only app is ur.io (UI-124) gets mail while the page is
 open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
 is open again.
 
@@ -8084,7 +8066,7 @@ results (none, then one).
 *In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE
 §40.16, Q-PICK-4.
 
-The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack"). They are being written, and none has run (2026-12-25).
+The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack").
 
 <a id="site-8"></a>
 
@@ -8118,7 +8100,7 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 
 **It holds when** — A person who signed in yesterday opens ur.io and is still signed in: the account, the plan, the sessions and the VPN work, and nothing asks. Setting up a device, a new key, a change of how one signs in, a deletion and a payout each ask "Sign in again" first, once per opening of the page. With the stored sign-in alone the api refuses each of these acts, and also a route that nobody has listed. A sign-in made before this rule counts as a stored one. No fresh sign-in is in any storage of the browser. An Owner deletes a Team in a browser that is no device of it, with the name typed and a fresh sign-in.
 
-*No code yet, 2026-12-25; no test of it has run.*
+*In* server's session/limited_sign_in_test.go: `TestTheLimitedClaimIsKept`, `TestSignInsFirstMadeBeforeTheTimeAreLimited`; api/route_limited_test.go: `TestEveryAdminRouteStandsOnOneSideForALimitedSignIn`, `TestAnUnlistedAdminRouteIsRefusedToALimitedSignIn`, `TestALimitedSignInReachesOnlyTheOpenSide`.
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -13941,7 +13923,7 @@ resolver.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
 5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
-   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
+   (D-UI-140). A message sent while mail is off is refused at once. Dana turns mail on again: the same
    addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
    is lost.
 
@@ -19353,7 +19335,7 @@ Q-TEE-9), §5.4, §16.4; DESIGN-UI.md T62.
 
 *P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CO-43*
 
-*Changed 2026-12-25 for the privacy tiers (DESIGN-COMPUTE.md §59; being built).* A run that has read the person's mail,
+*Changed 2026-12-25 for the privacy tiers (DESIGN-COMPUTE.md §59).* A run that has read the person's mail,
 vault or connected services never reaches an anonymous holder while Privacy light is off, and an EU- or UK-billed network's runs wait for their Owner's choice.
 
 **Who:** dana, whose agent reads her mail; `ptest` on anonymous holders and `qtest`, the same weights on a custodian,
@@ -20564,8 +20546,6 @@ A new person goes through onboarding and the first suggestions without a price, 
 - The suggestions are, in order, Set up Burner and Try Bot on this device; the third, "Run your mail around the clock
   and use bigger models", appears only after step 2 or 3, and opens the tier sheet with Compute Mini chosen.
 
-**Not built yet (2026-12-23).** Burner and Bot for a person whose only device is a phone (START-1).
-
 *Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
 
 *In* `user_tier_15_test.go`, `TestE2eUserTier15`. *Builds on* DESIGN-COMPUTE §48.16 (D-TIER-5, D-TIER-21, Q-TIER-17).
@@ -20695,7 +20675,7 @@ runs nothing is deleted.
 - Sam's repo lives on his devices' islands; evs holds nothing hosted for his network until he moves something there, and the
   plan sheet reads "local islands, and 10 GB with us".
 - Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and files
-  keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188; being built).
+  keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188).
 - At suspension Dana's storage is read-only: reads and exports work, a push that adds bytes is refused, an erasure
   isn't; her top-up makes it writable. No day was named, and nothing was deleted.
 - While its Team runs, nobody at acme is named a day and nothing is deleted. Once the Team has ended too, its Owners and
@@ -22137,7 +22117,7 @@ model that caches by itself.
 
 1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
 2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
-3. Enroll a new device in the first network. Only then do its old sealed files disappear. (With owner decision 1175, built and not joined yet, they stay until the network's log shows the new device admitted; this step changes with it.) The old ID is still listed on the second phone, which can revoke it.
+3. Enroll a new device in the first network. Its old sealed files stay until the network's log shows the new device admitted, and only then disappear ([owner decision 1175](DESIGN.md#od-1175)). The old ID is still listed on the second phone, which can revoke it.
 
 <a id="dec-2"></a>
 
@@ -22970,7 +22950,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
-4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
@@ -23032,10 +23012,10 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
-4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
-5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
-6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
-7. The Linux app runs where our service isn't installed (UI-133; not built yet). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
+4. On one computer alone, in the desktop app and with `ur` (UI-126), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
+7. The Linux app runs where our service isn't installed (UI-133). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
 
 <a id="notice-13"></a>
 
@@ -23189,7 +23169,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A device that holds a repo alone trims nothing. Once another holder confirms it has the history, the mirror drops what the plain store has, and the disk use falls by that much. With the plain store then deleted, the device reads every object again from the other holder, and every signature still checks.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* evs_local_trim_test.go: `TestEvsTrimADeviceThatHoldsTheStoreAloneTrimsNothing`, `TestEvsTrimDropsWhatTheHolderShows`, `TestEvsTrimmedAndThenDeletedPlainStoreComesBack`.
 
 <a id="jj-14"></a>
 
@@ -23199,7 +23179,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — On one repo, each command in 52.4's table leaves the same commits and change ids as the pinned stock jj, and each reads the other's work. A file the detector flags is left out and named, and undo clears no taint.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* jj_run_test.go: `TestJjRunAsStock`; jj_random_test.go: `TestJjRunAsStockAtRandom`.
 
 #### MANY. The bundled tools under many agents (third pass)
 
@@ -23405,7 +23385,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A scripted skill that would help is opened in 5 of 36 runs. The verdict is *rarely opened*, with no removal proposed. Opened in all 36, the same skill *helps*.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko2RarelyOpened`.
 
 <a id="sko-3"></a>
 
@@ -23415,7 +23395,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — In the skill's arm its text is in the harness's skill folder and absent from the first request. In the no-skill arm it is nowhere the agent can reach.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko3PlacedNeverPasted`.
 
 <a id="sko-4"></a>
 
@@ -23445,7 +23425,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — The drafting model's input marks each practice run passed or failed and opened or not. Canaries in the tests' names, text and output, and in every measuring task, never appear.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko6DraftsSeeWhatFailed`.
 
 <a id="sko-7"></a>
 
@@ -23455,7 +23435,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A draft naming a command that exits non-zero goes back once, then is dropped, and no measuring run is charged for it.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko7CommandsRunFirst`.
 
 <a id="sko-8"></a>
 
@@ -23465,7 +23445,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — On a repository with a scripted internal CLI, the no-skill runs come first, one skill is drafted, and a helping one opens a pull request that waits for a tap. With eight tasks to measure on, nothing runs.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko8Teach`; program_template_eval_teach_test.go: `TestProgramTemplateEvaluationTeaches`, `TestProgramTemplateEvaluationTeachesNothing`, `TestTemplateProposesAFirstSkill`.
 
 <a id="sko-9"></a>
 
@@ -23475,7 +23455,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko9OpeningsStayPrivate`.
 
 #### TUNE. Tuning in the app
 
@@ -24051,7 +24031,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 #### WASM. Go apps: built and run on every app (this release)
 
-*From DESIGN-COMPUTE.md §58, which is being built (2026-12-25). None of these tests has run. Each entry says what has to hold, and names its functions once they exist.*
+*From DESIGN-COMPUTE.md §58. Each entry says what has to hold, and names the functions that show it.*
 
 <a id="wasm-1"></a>
 
@@ -24061,6 +24041,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.** It assumes storage that answers while the phone is closed: hosted, or a store on a device that stays on. With a store on the phone alone, the second device still serves the note if it had kept it, and new saves wait (§58.7).
 
+*In* go_app_engine_test.go: `TestGoAppServesAndGoesOnElsewhere`; go_app_test.go: `TestGoAppGoesOnWhereThePersonKeepsIt`.
+
 <a id="wasm-2"></a>
 
 ##### WASM-2. Every app builds, every app runs
@@ -24068,6 +24050,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · this release, on M13a · every app · from CO-194; §58.3, §58.4*
 
 **It holds when** — One source is built on each app, and each file runs on every app with the same output.
+
+*In* goappbuilder/folder_toolchain_test.go: `TestADesktopAppBuildsAndRunsGoApps`.
 
 <a id="wasm-3"></a>
 
@@ -24077,6 +24061,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — The files built on each app, native compiler and wasm compiler alike, are byte-identical.
 
+*In* goapp/toolchain_test.go: `TestNativeAndWasmToolsBuildTheSameFile`, `TestUrBuildsTheSameFile`; goappbuilder/folder_toolchain_test.go: `TestCompilerInThisProcessBuildsTheNativeOnesFile`.
+
 <a id="wasm-4"></a>
 
 ##### WASM-4. Only what it was given
@@ -24084,6 +24070,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · this release, on M13a · every app · from CO-197; §58.6*
 
 **It holds when** — A Go app given one folder is refused another folder, the vault, mail and a second host. A file whose import list lacks mail can't call it, even with its bytes edited to try, since the edited file is another file.
+
+*In* go_app_test.go: `TestGoAppReachesOnlyWhatItWasGiven`.
 
 <a id="wasm-5"></a>
 
@@ -24093,6 +24081,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — After a rebuild with one line changed, no earlier permission applies until the person agrees.
 
+*In* go_app_test.go: `TestGoAppRebuiltFileAsksAgain`.
+
 <a id="wasm-6"></a>
 
 ##### WASM-6. Never the person
@@ -24101,6 +24091,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A Go app can't approve, read a key or a secret, or change a member, device or policy, by any call the bridge accepts.
 
+*In* go_app_test.go: `TestGoAppConfirmsNothing`, `TestGoAppReachesNoRepoOfTheNetworks`; go_app_daemon_test.go: `TestGoAppReachesNoDaemonMethod`.
+
 <a id="wasm-7"></a>
 
 ##### WASM-7. Serving strangers
@@ -24108,6 +24100,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · this release, on M13a · the phone apps and a desktop · from CO-197; §58.6, §7.8*
 
 **It holds when** — While `api` is public, a request that makes the app send mail or spend waits for the person, and the visitor gets an error.
+
+*In* go_app_test.go: `TestGoAppThatServesStrangersWaitsForThePerson`.
 
 <a id="wasm-8"></a>
 
@@ -24125,6 +24119,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A refused publish, a page that can't listen, an offline store and a changed file each reach the Go app as their own error, and none ends the app unasked.
 
+*In* go_app_test.go: `TestGoAppRefusalsAreErrors`.
+
 <a id="wasm-10"></a>
 
 ##### WASM-10. Go's own code works
@@ -24132,6 +24128,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P1 · this release, on M13a · every app · from CO-196; §58.5*
 
 **It holds when** — Goroutines, `time.Sleep`, deadlines, `http.Serve` and `http.Get` behave as in Go's own tests for them.
+
+*In* goapp/toolchain_test.go: `TestGoAppsWait`, `TestGoAppsUseTheBridge`, `TestGoAppsDialWithGosOwnNetwork`.
 
 <a id="wasm-11"></a>
 
@@ -24141,6 +24139,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — An endless loop is stopped by the person within a second, on each app, and the app stays usable.
 
+*In* goappengine/engine_test.go: `TestAContextEndsAFile`.
+
 <a id="wasm-12"></a>
 
 ##### WASM-12. Not in the VPN
@@ -24148,6 +24148,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · this release, on M13a · package tests · from CO-194; §58.4; DESIGN §18.10*
 
 **It holds when** — The `ios_extension` leg and Android's VPN service link no toolchain, wazero or bridge, and their size limits hold.
+
+*In* sdk's sidecar_go_app_boundary_test.go: `TestNoPhoneOrPageBuildLinksAWasmRuntime`, `TestTheIosExtensionCompilesNothingOfGoApps`.
 
 <a id="wasm-13"></a>
 
@@ -24157,6 +24159,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A module whose bytes don't match its checksum is refused, and nothing it holds runs.
 
+*In* goapp/module_test.go: `TestBuildRefusesAModuleThatLies`.
+
 <a id="wasm-14"></a>
 
 ##### WASM-14. An agent's Go app
@@ -24165,6 +24169,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — On a device, an agent builds and runs a Go app. It gets nothing the agent's run lacks, a tainted run's app is tainted, and no process but our compiler starts.
 
+*In* `user_wasm14_test.go`, `TestE2eUserWasm14`; go_app_test.go: `TestGoAppOfAnAgentHasTheAgentsToolsAlone`; go_app_daemon_test.go: `TestGoAppDaemonAgentActsInItsOwnRun`.
+
 <a id="wasm-15"></a>
 
 ##### WASM-15. Told what changed
@@ -24172,6 +24178,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · this release, on M13a · two devices and an enclave · from CO-199, CO-210; §58.5.1*
 
 **It holds when** — A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It is told of its own writes, marked `Own`, so two parts of one app that share a folder each hear the other, and with `SkipOwn` it isn't. A withdrawn permission ends the watch with an error.
+
+*In* go_app_watch_test.go: `TestGoAppFollowsAFolder`, `TestGoAppHearsItsOwnWritesMarked`, `TestGoAppGoesOnFromTheVersionItHandled`, `TestGoAppIsToldToListAgain`, `TestGoAppWatchEndsWithItsPermission`.
 
 <a id="wasm-16"></a>
 
@@ -24189,6 +24197,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
 
+*In* cli/daemon_go_apps_join_test.go: `TestDaemonGoAppSignsForItselfInTheNetwork`, `TestDaemonGoAppSignsForItselfInItsDevicesStorage`.
+
 <a id="wasm-18"></a>
 
 ##### WASM-18. A pipe, and nothing else
@@ -24197,9 +24207,11 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — While Go apps run on each app, no port, socket or file joins them to the outside. A visitor who stops reading holds up that stream alone.
 
+*In* go_app_test.go: `TestGoAppSlowVisitorHoldsUpHimselfAlone`; goappengine/outside_linux_test.go: `TestAFileIsJoinedToNothingOutside`.
+
 #### PMT. Privacy tiers for models and providers (version 1)
 
-*From DESIGN-COMPUTE.md §59, which is being built (2026-12-25). None of these tests has run.*
+*From DESIGN-COMPUTE.md §59.*
 
 **What changes in older tests.** Some entries above were written when each provider asked for itself. Where TEEP-7, TEE-3, INST-7, PICK-6, PAR-9, PAR-15, FL-1, FL-9 and IREV-7 speak of a model's or a harness's own disclosure at its first use, the page of the tiers now asks once, before all of them. Where TEE-6 waits for an enclave provider's own, the create's approval names the pill and the holder. A plan's text at its connecting, and those of listeners, support, imports and a person's own keys, stand as written.
 
@@ -24211,6 +24223,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — Every model, plan, attached model, enclave provider and search provider has one pill on every surface listed. A provider that claims a named holder or measured code without valid evidence never shows Enterprise privacy. A server that raises a tier outside the signed policy is refused.
 
+*In* model_tiers_test.go: `TestModelTiersOnePill`, `TestModelTiersEveryRowHasAPill`; computeservice/broker_tiers_test.go: `TestComputePriceListShowsThePolicysTiers`.
+
 <a id="pmt-2"></a>
 
 ##### PMT-2. Shown once, before anything leaves
@@ -24218,6 +24232,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · version 1, on M12b and M14 · stack, every app · from CO-204, CO-205, CO-207; §59.4*
 
 **It holds when** — On a new account no byte reaches any remote model or enclave provider before Continue. After it, first uses of Chutes, engy, a connected harness, web search and Cathedral, with mail and without, ask nothing about who reads it, on any device. A local model never shows the page.
+
+*In* model_tiers_test.go: `TestModelTiersPageOnceBeforeAnythingLeaves`, `TestModelTiersPlanTextStaysWithItsSignIn`.
 
 <a id="pmt-3"></a>
 
@@ -24227,6 +24243,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — For each set of switches, no run, child, schedule, program, mentor, reviewer, alternate, enclave or web search uses a tier that is off. A change reaches the person's other devices, and stops a run before its next call.
 
+*In* model_tiers_test.go: `TestModelTiersOffMeansOff`, `TestModelTiersOffStopsARun`, `TestModelTiersOffStopsWebSearch`, `TestModelTiersOffStopsAnEnclave`.
+
 <a id="pmt-4"></a>
 
 ##### PMT-4. The admin's limit
@@ -24234,6 +24252,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · version 1, on M12b and M14 · stack · from CO-204; §59.5, §59.6*
 
 **It holds when** — A member can't turn on what the network turned off. A network billed in the EEA or the UK uses no unnamed holder without its Owner's word.
+
+*In* model_tiers_test.go: `TestModelTiersNetworkLimit`; computeservice/broker_tiers_test.go: `TestComputeTeeAdmissionFollowsTheNetworksTiers`.
 
 <a id="pmt-5"></a>
 
@@ -24243,9 +24263,11 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — `tee_only` becomes Not private off. A network that set `anonymous_private` to false keeps mail from unnamed holders until an admin has seen the new switches.
 
+*In* model_tiers_test.go: `TestModelTiersOldSettingsCarryOver`.
+
 #### Five features of 2026-12-24
 
-*From DESIGN-UI.md's section of that name. The features are being built, and none of these tests has run (2026-12-25).*
+*From DESIGN-UI.md's section of that name.*
 
 <a id="mail-rule-1"></a>
 
@@ -24255,6 +24277,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent. On a device without a model nothing is sent either, and the page says why. The person's devices together leave at most 10 lists in 24 hours.
 
+*In* mail_list_rule_test.go: `TestMailListRuleLeavesAnUnopenedListOnce`, `TestMailListRuleOffSendsNothing`, `TestMailListRuleLeavesAnUnsignedListAlone`, `TestMailListRuleModelMayOnlyKeep`.
+
 <a id="br-enc-1"></a>
 
 ##### BR-ENC-1. An enclave in one tap
@@ -24262,6 +24286,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · with the feature, on M14 · stack, every app · from UI-153, UI-170; DESIGN-UI.md, BR1 and T3*
 
 **It holds when** — After one enclave made through T3, New enclave makes the next with one tap and the device's own confirmation, on the same machine, seller and price, which stood beside the button. A higher price, a changed disclosure, a missing machine or a low balance opens T3, and nothing is made. The first time always opens T3. An agent can't use it.
+
+*In* enclave_again_test.go: `TestNewEnclaveMakesTheNextOnTheSameTerms`, `TestNewEnclaveNeedsTheFormOnceTheTermsChange`, `TestNewEnclaveIsAPersonsAct`, `TestNewEnclaveTappedTwiceMakesOne`.
 
 <a id="file-mail-1"></a>
 
@@ -24271,6 +24297,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — Words from an email find the file attached to it, linked in it or named in it, with the line that says who wrote them and when. The same words in spam find nothing, and a stranger's email ranks as FILE-MAIL-2 says. An agent whose run may not read mail gets no such result, and one that may is marked `private`. Nothing leaves the device.
 
+*In* file_find_mail_test.go: `TestFileFindByMail`, `TestFileFindByMailGivesARunNoSignInMail`.
+
 <a id="file-mail-2"></a>
 
 ##### FILE-MAIL-2. Deleted mail and strangers
@@ -24278,6 +24306,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P1 · with the feature, on M13a · stack · from UI-169; DESIGN-COMPUTE.md §39.11*
 
 **It holds when** — Spam finds nothing. A file matched only by deleted mail is under the fold, closed, and gone once Trash is emptied. A stranger's email that quotes a file's name and the searched words never ranks above another match.
+
+*In* file_find_mail_test.go: `TestFileFindByDeletedMailAndStrangers`.
 
 <a id="login-done-1"></a>
 
@@ -24287,6 +24317,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — One tap and the device's confirmation unsubscribe from the site's own signed lists, even one that has mailed once, and from no other sender's, burn the address and put the login in Trash, in that order, each shown. A failed unsubscribe doesn't stop the burn. An address that another login uses is kept. Put back restores the login for 30 days. An agent can't do it.
 
+*In* mail_login_end_test.go: `TestLoginDoneUnsubscribesBurnsAndPutsTheLoginInTrash`, `TestLoginDoneAsksOnlyTheSitesOwnSignedLists`, `TestLoginDoneAFailedUnsubscribeDoesNotStopTheBurn`, `TestLoginDoneAnAddressThatAnotherLoginUsesIsKept`.
+
 <a id="bounce-1"></a>
 
 ##### BOUNCE-1. A deleted address bounces at once
@@ -24294,6 +24326,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · with the feature, on M8 · stack (FakeDns, a stock Postfix) · from UI-168; DESIGN §15.9, §12.7*
 
 **It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
+
+*In* `user_mail_burner_bounce_test.go`, `TestE2eUserBounce1`; mail_burner_bounce_test.go: `TestMailBurnedLabelIsRefusedInDnsByEachDeletion`, `TestMailBurnedOfflineIsPublishedByALaterPass`.
 
 ## 11. The schedule, area by area
 
