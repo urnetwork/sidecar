@@ -1842,7 +1842,9 @@ reader    checks each returned statement's signature against its config's writer
           record, a directory's by its newest delta's commit, is still refused, gap or not (owner decision 600);
           a head below its pin is refused unless a verified EvsReseed covers it (11.13, §19.10), which it shows
           as a loss
-judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin: at or below this
+judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin, the `admin` that
+          a push takes (11.8) as evs honors it there, by the repo's row, its kind or the policy (8.6, 8.12), so a
+          branch that a person's other device deletes under the implicit document is no tampering: at or below this
           device's pin for the ref it stands as verified, judged when it was new, I-16 still refusing a lower
           pin; above the reader's own config state it waits for the log to reach the pin, within
           EvsSettings.AuthPinWaitTimeout (60 s), on every walk, and is judged there, withheld past the bound,
