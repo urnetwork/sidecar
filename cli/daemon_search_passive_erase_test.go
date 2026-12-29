@@ -394,14 +394,31 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	}
 	erase := erasures[0]
 	if erase.Version == 0 || erase.PushId == (sidecar.Id{}) || erase.ErasureId == (sidecar.Id{}) ||
-		erase.EraserSidecarId != writerId || !erase.Complete || erase.Completion || len(erase.Keys) != 1 ||
+		erase.EraserSidecarId != writerId || erase.Completion || len(erase.Keys) != 1 ||
 		erase.Keys[0] == nil || erase.Keys[0].SlotId != targetCopy.SlotId || uint32(erase.Keys[0].KeyIndex) != targetCopy.KeyIndex {
 		t.Fatal("the sole signed erasure did not destroy only the requested note's key")
 	}
+	if erase.Complete {
+		// the search index's part of it is still to come (DESIGN-DETAILS 15.2.10)
+		t.Fatal("the erasure says complete before the index was cut")
+	}
 	live(target, targetText)
 	live(control, controlText)
-	if topicVersion() != controlHint {
-		t.Fatal("the reader's topic advanced before the erasure's hint was released")
+	// the writer's part of the search index follows what it wrote, by pushes of its own that move the reader's topic too:
+	// of these alone the reader may have heard since the control note
+	indexRef, err := writerRepo.RefIdOf(ctx, []byte("ur/index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for isDrained := false; !isDrained; {
+		select {
+		case change := <-changes:
+			if change.RefId != indexRef {
+				t.Fatalf("the reader heard of ref %s version %d before the erasure's hint was released", change.RefId, change.Version)
+			}
+		default:
+			isDrained = true
+		}
 	}
 	// The cursor's one-hit internal page fills before it can report EOF. The
 	// normal wait lets this continuation collect the terminal empty page too.
@@ -414,6 +431,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		t.Fatal("the control cursor did not retain the other original hit")
 	}
 	t.Log("the target erasure committed while both the cached body and control cursor remained live")
+	heldHint := topicVersion()
 	if err := barriers.Release(beforeHint); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +439,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	// The writer remains held before its later record publication. Observe
 	// the verified commit and cached removal without a fresh reader query.
 	awaitChange(eraseRef, erase.Version, erase.PushId)
-	if topicVersion() <= controlHint {
+	if topicVersion() <= heldHint {
 		t.Fatal("the signed erasure did not advance the reader's actual hint topic")
 	}
 	awaitPassiveVault(t, ctx, "passive erasure in the record cache", func(context.Context) (bool, error) {
@@ -459,8 +477,18 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		t.Fatalf("waiting for the writer's finished erasure: %v", ctx.Err())
 	}
 	if eraseErr != nil || eraseResult == nil || eraseResult.LogId != vault || eraseResult.ErasureId != erase.ErasureId ||
-		!slices.Equal(eraseResult.Erased, []sidecar.Id{target.EntryId}) || len(eraseResult.Missing) != 0 || eraseResult.Index != nil {
-		t.Fatalf("the writer did not finish the same format-1 erasure: %v", eraseErr)
+		!slices.Equal(eraseResult.Erased, []sidecar.Id{target.EntryId}) || len(eraseResult.Missing) != 0 {
+		t.Fatalf("the writer did not finish the same erasure: %+v, %v", eraseResult, eraseErr)
+	}
+	if index := eraseResult.Index; index == nil || index.DocumentCount != 1 || !index.Fenced || !index.Completed || index.Unproven || index.Waiting {
+		t.Fatalf("the erasure did not end in the search index: %+v", index)
+	}
+	erasures, err = writerRepo.ReadErasures(ctx, 0)
+	if err != nil || len(erasures) < 2 {
+		t.Fatalf("reading the finished erasure's %d parts: %v", len(erasures), err)
+	}
+	if last := erasures[len(erasures)-1]; last.ErasureId != erase.ErasureId || !last.Complete {
+		t.Fatalf("the erasure's last part does not say complete: %+v", last)
 	}
 	t.Log("verified the passive signed ERASE, old cursor expiry, and the surviving signed note")
 }
