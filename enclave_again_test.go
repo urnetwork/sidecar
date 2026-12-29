@@ -104,6 +104,7 @@ func (self *testEnclaveAgain) Decide(ctx context.Context, canonical []byte) (*br
 
 // One room, saved as admitted with the terms the launch carries.
 func (self *testEnclaveAgain) Run(ctx context.Context, review EnclaveLaunchReview, canonical []byte, effectKey []byte) ([]byte, error) {
+	enclaveSellerAsked(ctx)
 	if self.making != nil {
 		<-self.making
 	}
