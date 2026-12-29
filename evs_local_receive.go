@@ -20,7 +20,7 @@
 //	               `non-fast-forward` only when the tip moved and no attempt is in the history, `remote outcome
 //	               pending` with the outcome unknown, `busy` past ReceiveWaitTimeout with nothing live, `too slow` at
 //	               ReceivePublishTimeout, `storage full` where the store's device has no room, `storage is moving` on
-//	               the device that holds a store on its way to another one, and `<CODE>` otherwise
+//	               the device that holds a store on its way elsewhere, and `<CODE>` otherwise
 //	an owned ref   ur/<this sidecar>/...: accepted at once: the journal's RECEIVED, git update-ref new old, LOCAL, ok;
 //	               then the queue, QueueFirstDelay after and once per QueueInterval, one push for everything queued;
 //	               a final refusal, evs's or the token exchange's refusal of the push's scope for good, holds the
@@ -710,9 +710,9 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 // shows which.
 const evsGitStorageFullRefusal = "storage full: the device that holds the store has no room, see ur storage status"
 
-// What git says on the device that holds the store while the store goes to another one: that device keeps no write queue
-// to hold the push in (§11.11), so the person sends it again, and the command shows when.
-const evsGitStorageMovingRefusal = "storage is moving to another device: push again once ur storage status shows it there"
+// What git says on the device that holds the store while the store goes to another one or to our servers: it keeps no
+// write queue to hold the push in (§11.11), so the person sends it again, and the command shows when.
+const evsGitStorageMovingRefusal = "storage is moving: push again once ur storage status shows it at its new place"
 
 // A publish's error as git hears it (DESIGN-DETAILS 8.2.8's answers): non-fast-forward only when the tip moved and no
 // attempt is in the history; an unknown outcome pending, the update kept SENT; storage full where the store's device has

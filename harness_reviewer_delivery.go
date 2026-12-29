@@ -27,9 +27,12 @@ type harnessReviewStart struct {
 	workers  []string
 }
 
-// Both switches come from the same verified read of the current member's config.
+// Both switches come from the same verified read of the current member's config. While the store doesn't answer they are as
+// this device last read them: every prompt asks first whether its run has a reviewer, and a session that the person works
+// on goes on without a network (DESIGN-COMPUTE 7.10, owner decision 1142). A reviewer that is a remote model is still
+// checked against the vault as it is picked.
 func (self *Sidecar) deliveryReviewSettings(ctx context.Context) (*harnessReviewSettings, error) {
-	read, err := self.ModelsKey(ctx)
+	read, err := self.ModelsKeyOnDevice(ctx)
 	if err != nil || read == nil || read.Unreadable {
 		return nil, ErrHarnessReviewUnavailable
 	}

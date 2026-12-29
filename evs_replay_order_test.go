@@ -30,6 +30,10 @@ type evsReplayOrderTest struct {
 	// the most paths that the order keeps, 0 for a million, and how many it kept at the end
 	maxAheadCount int
 	aheadCount    int
+	// a ref that stops at a version, and how many paths the order kept then
+	stoppedId        Id
+	stoppedVersion   uint64
+	aheadCountAtStop int
 	// kept from round to round, as a move's rows
 	entryVersions map[evsReseedOrderPath]uint64
 	// keeps them as a re-seed does, nil for the map
@@ -218,7 +222,17 @@ func (self *evsReplayOrderTest) list(commitCount int) []*evsReplayOrderTestRef {
 func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
 	self.t.Helper()
 	self.order = newEvsReplayOrder(self, isFinal, cmp.Or(self.maxAheadCount, 1<<20))
-	defer func() { self.aheadCount = self.order.aheadCount }()
+	defer func() {
+		self.aheadCount = self.order.aheadCount
+		for _, ref := range self.order.refs {
+			for _, pair := range ref.names {
+				if pair.ahead != nil {
+					// room for at least one that it no longer needs
+					self.aheadCount += 1
+				}
+			}
+		}
+	}()
 	settled := map[Id]uint64{}
 	if !isFinal {
 		for _, ref := range self.list(commitCount) {
@@ -258,7 +272,7 @@ func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
 		return err
 	}
 	for _, ref := range self.order.refs {
-		if isFinal && ref.sent != ref.through {
+		if isFinal && ref.sent != ref.through && !ref.isStopped {
 			return fmt.Errorf("ref %s stands at %d of %d", ref.refId, ref.sent, ref.through)
 		}
 	}
@@ -306,6 +320,10 @@ func (self *evsReplayOrderTest) orderPush(ref *evsReplayOrderRef, version uint64
 
 // See evsReplayOrderWalk.
 func (self *evsReplayOrderTest) orderSend(ctx context.Context, ref *evsReplayOrderRef, version uint64) (bool, error) {
+	if ref.refId == self.stoppedId && version == self.stoppedVersion {
+		self.aheadCountAtStop = self.order.aheadCount
+		return true, nil
+	}
 	push := self.source[ref.refId].pushes[version-1]
 	if err := self.take(self.arrived, push); err != nil {
 		return false, fmt.Errorf("ref %s, version %d: %w", ref.refId, version, err)
@@ -357,7 +375,7 @@ func TestEvsReplayOrderSendsWhatEachVersionNamesFirst(t *testing.T) {
 }
 
 // The paths that the order keeps in memory are those of the versions still to come, however long the histories are: each is
-// forgotten once the version that cites it was sent.
+// forgotten once the version that cites it was sent, or its ref stopped, and the room of a pair's paths goes with them.
 func TestEvsReplayOrderForgetsWhatWasSent(t *testing.T) {
 	for seed := range uint64(100) {
 		for _, commitCount := range []int{400, 1200} {
@@ -370,6 +388,42 @@ func TestEvsReplayOrderForgetsWhatWasSent(t *testing.T) {
 				t.Fatalf("seed %d, %d commits: %d paths are kept at the end: %v", seed, commitCount, test.aheadCount, err)
 			}
 		}
+	}
+}
+
+// A ref that stops, as one does in a re-seed whose version evs refuses, holds back no ref any more, and what its versions
+// cite is forgotten with it, so that it takes none of the room of the others. Here main is held back for a citing ref, that
+// one waits for a third, and the third for main.
+func TestEvsReplayOrderForgetsWhatAStoppedRefCites(t *testing.T) {
+	test := &evsReplayOrderTest{
+		t: t, source: map[Id]*evsReplayOrderTestRef{}, arrived: map[Id]*evsReplayOrderTestRef{},
+		entryVersions: map[evsReseedOrderPath]uint64{},
+	}
+	mainId, thirdId, citingId := Id{1}, Id{2}, Id{3}
+	entry := func(path int, version uint64) evsReplayOrderTestEntry {
+		return evsReplayOrderTestEntry{at: evsReplayOrderTestPath{epoch: 1, path: path}, version: version}
+	}
+	for _, push := range []*evsReplayOrderTestPush{
+		{refId: mainId, version: 1, writes: []evsReplayOrderTestEntry{entry(0, 1)}},
+		{refId: mainId, version: 2, writes: []evsReplayOrderTestEntry{entry(1, 2)}},
+		{refId: thirdId, version: 1, writes: []evsReplayOrderTestEntry{entry(0, 1)}, cites: []*evsReplayOrderTestCite{{refId: mainId, entry: entry(1, 2)}}},
+		{
+			refId: citingId, version: 1, writes: []evsReplayOrderTestEntry{entry(0, 1)},
+			cites: []*evsReplayOrderTestCite{{refId: mainId, entry: entry(0, 1)}, {refId: thirdId, entry: entry(0, 1)}},
+		},
+	} {
+		push.epoch = 1
+		if err := test.take(test.source, push); err != nil {
+			t.Fatal(err)
+		}
+	}
+	test.stoppedId, test.stoppedVersion = citingId, 1
+	err := test.replay(0, true)
+	if test.aheadCountAtStop == 0 {
+		t.Fatal("CONTROL FAILED: nothing that the ref cites was read ahead")
+	}
+	if err != nil || test.aheadCount != 0 {
+		t.Fatalf("%d paths are kept at the end: %v", test.aheadCount, err)
 	}
 }
 

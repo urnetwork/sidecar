@@ -97,11 +97,11 @@ type SidecarProtocolSettings struct {
 	// exit.
 	PeerSilenceTimeout time.Duration
 	// How long after a Ping with no answer the peer gets a new contract asked for, and between two such asks
-	// until PeerSilenceTimeout: 10 s, so the last leaves connect's longest resend, 8 s, to pass. 0 asks for none.
+	// until PeerSilenceTimeout: 10 s, so the last leaves connect's longest resend, 8 s, to pass. Zero asks for none.
 	ContractRenewTimeout time.Duration `settings:"zero"`
 	// How long a frame of a call, a Hello or an open waits for the peer's client to acknowledge it before the peer gets
 	// a new contract asked for: 1 s, so that connect's resend at some 2 s goes under it, well within DialAcceptTimeout;
-	// then again each ContractRenewTimeout (rpc_contract_ack.go). 0 asks for none.
+	// then again each ContractRenewTimeout (rpc_contract_ack.go). Zero asks for none.
 	ContractAckTimeout time.Duration `settings:"zero"`
 	// How long a sidecar stream holds frames that came at an epoch of its session no Hello has proved yet, before it
 	// resets with IDENTITY: 30 s, twice DefaultCallTimeout, so a fresh Hello that runs its whole time still proves the
