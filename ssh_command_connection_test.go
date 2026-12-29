@@ -133,16 +133,18 @@ func (self *testSshShared) conn(index int) *testSshSharedConn {
 	return self.conns[index]
 }
 
+// Told once the enclave has seen the end of the connection.
+func (self *testSshShared) end(index int) <-chan error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.ends[index]
+}
+
 // Waits until the enclave has seen the end of the connection.
 func (self *testSshShared) ended(index int) {
 	self.t.Helper()
-	end := func() <-chan error {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.ends[index]
-	}()
 	select {
-	case <-end:
+	case <-self.end(index):
 	case <-self.t.Context().Done():
 		self.t.Fatalf("connection %d stands", index)
 	}
@@ -396,20 +398,28 @@ func TestSshCommandConnectionEndsWithItsRight(t *testing.T) {
 	world := newTestSshShared(t)
 	first := world.running("first")
 	t.Cleanup(world.core.InstallAuthority(nil))
-	for ended := false; !ended; {
+	// The command can end first, at the enclave's next padding, which comes in real time. The connection asks for its own right at an
+	// interval of the clock, which goes on, but never as far as an unused connection is kept.
+	interval, left := world.core.settings.Ssh.CommandRecheckInterval, world.core.settings.Ssh.ConnectionKeepTimeout/2
+	answered, over := first.done, world.end(0)
+	for answered != nil || over != nil {
 		select {
-		case err := <-first.done:
+		case err := <-answered:
 			if err == nil {
 				t.Error("a command of a device without its network answered")
 			}
-			ended = true
+			answered = nil
+		case <-over:
+			over = nil
 		case <-time.After(20 * time.Millisecond):
-			world.clock.Advance(world.core.settings.Ssh.CommandRecheckInterval)
+			if interval <= left {
+				left -= interval
+				world.clock.Advance(interval)
+			}
 		case <-t.Context().Done():
 			t.Fatal("the connection stands")
 		}
 	}
-	world.ended(0)
 }
 
 // A command that says nothing ends once its own right is over, though its device's stands, and leaves the others alone.
