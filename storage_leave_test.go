@@ -172,6 +172,9 @@ func TestADeviceThatLeftReadsItsIslandsLogAtHome(t *testing.T) {
 	if _, inUse := device.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeIsland, &phoneId) {
 		t.Fatalf("the island it began: %+v", inUse)
 	}
+	if !device.hostedRepos().goesOver {
+		t.Error("our servers are asked about repos by the log of the store left, until the device reads its island's")
+	}
 	// also once it starts again before the island has its Genesis
 	for _, running := range []*Sidecar{device, newTestStorageSidecar(t, instance, phoneId)} {
 		if repos := running.hostedRepos(); repos.has(repoId) || repos.hasLog() {
@@ -229,9 +232,13 @@ func TestALeftDeviceNamedAtOnceEndsItsGoingOver(t *testing.T) {
 			identity: device.currentIdentity(), follower: follower, start: func() error { return nil }, selected: true, started: true,
 		}
 		join.rebinding.Store(true)
+		device.hostedRepos().goOver()
 		device.pauseStoreJoinSealing()
 		if stands := device.leaveNetworkStore(t.Context()); stands != c.stands || join.rebinding.Load() == c.stands || (join.leaving == nil) != c.stands {
 			t.Errorf("%+v: ended %t, still going over %t", c, stands, join.rebinding.Load())
+		}
+		if goesOver := device.hostedRepos().goesOver; goesOver == c.stands {
+			t.Errorf("%+v: our servers are asked nothing about its repos: %t", c, goesOver)
 		}
 		device.headCheckStatuses.stateLock.Lock()
 		if device.headCheckStatuses.sealPaused == c.stands {
