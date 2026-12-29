@@ -184,8 +184,11 @@ type pushAttempt struct {
 	tokenNetworkId sidecar.Id
 
 	// step 4's reads, kept across reruns of 5 (b-h)
-	reads  *pushReads
-	pushes *RecordPushSource
+	reads *pushReads
+	// the entries of a run whose step 7 found its window past (windowPassed), which the next run of step 4 takes in
+	// place of reading them again; nil otherwise
+	keptEntries map[string]*EvsPathRead
+	pushes      *RecordPushSource
 	// the head the next step 7 writes on
 	head *EvsStoredHead
 
