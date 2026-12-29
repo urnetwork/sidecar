@@ -531,6 +531,37 @@ func TestEnclaveFirstStartRefused(t *testing.T) {
 	}
 }
 
+// What the device refuses after the approval, before it asks the seller, was never a launch: without the policy's daily
+// ticket nothing is asked for, no list shows an enclave that failed, and its name is free. One that the seller was asked
+// for and that failed is in the list.
+func TestEnclaveRefusedBeforeTheSellerIsAsked(t *testing.T) {
+	test := newTestFirstStart(t)
+	ticketed := test.gate
+	unticketed := newTestAttestGateWorld(t, false)
+	unticketed.clock.Set(time.Date(2026, time.December, 3, 1, 0, 0, 0, time.UTC))
+	test.gate = unticketed.gate
+	test.boot()
+	var lapsed *ComputeRemoteLapsedError
+	if stopped, err := test.start(testFirstSpec); stopped || !errors.As(err, &lapsed) || lapsed.Reason != ComputeRemoteLapseTicketUnavailable {
+		t.Fatalf("a start without a ticket: %t, %v", stopped, err)
+	}
+	if card := test.listed(); card != nil || len(test.asked) != 0 {
+		t.Fatalf("the seller was asked %d times, saved: %+v", len(test.asked), card)
+	}
+	if cards := test.launch.startCards(nil, ""); len(cards) != 0 {
+		t.Fatalf("the list shows a launch that was never made: %+v", cards[0])
+	}
+
+	test.gate, test.does = ticketed, testFirstForbids
+	test.boot()
+	if stopped, err := test.start(testFirstSpec); stopped || err == nil || len(test.asked) != 1 {
+		t.Fatalf("a start that the seller refuses: %t, %v, asked %d times", stopped, err, len(test.asked))
+	}
+	if cards := test.launch.startCards(nil, ""); len(cards) != 1 || cards[0].State != EnclaveStartFailed || cards[0].Name != testFirstSpec.Name {
+		t.Fatalf("the list after the seller's refusal: %+v", cards)
+	}
+}
+
 // A refusal takes back only a file that the same attempt made: one that stood in the person's list stays there.
 func TestEnclaveFirstStartAgainRefusedStays(t *testing.T) {
 	test := newTestFirstStart(t)

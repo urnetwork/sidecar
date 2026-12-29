@@ -1035,7 +1035,7 @@ func TestApprovalLinesOfDeviceActions(t *testing.T) {
 	// code, and what it may do for how long
 	address := "https://" + assistantHostPrefix + strings.Repeat("a", assistantHostHashCharCount) + ".net.example/mcp"
 	assistant := func(reads string, changes string) []string {
-		return []string{"assistant outside | content Claude", "assistant_site outside | content claude.ai", "assistant_code | content 123456",
+		return []string{"assistant outside | content Claude", "assistant_site outside | content assistant.example", "assistant_code | content 123456",
 			"assistant_reads" + reads, "assistant_changes | word " + changes, "assistant_days | count 30", "assistant_address | content " + address}
 	}
 	for name, each := range map[string]struct {

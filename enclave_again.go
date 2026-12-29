@@ -254,6 +254,17 @@ func enclaveAcceptedTerms(ctx context.Context, review EnclaveLaunchReview, nowMs
 	}
 }
 
+// Tells a launch that its seller is asked now.
+type enclaveAskedContextKey struct{}
+
+// Calls the launch's own function, where ctx carries one. A host calls it once nothing on this device refuses the launch
+// any more, just before it asks the seller: one that ends without it made nothing, and no list shows it.
+func enclaveSellerAsked(ctx context.Context) {
+	if asked, ok := ctx.Value(enclaveAskedContextKey{}).(func()); ok {
+		asked()
+	}
+}
+
 // Tells a launch which request its approval was filed as.
 type enclaveFiledContextKey struct{}
 
@@ -695,8 +706,8 @@ func (self *EnclaveLauncher) startCards(cards []*EnclaveSummary, name string) []
 		}
 		if i := slices.IndexFunc(cards, func(card *EnclaveSummary) bool { return card.EnclaveId == review.EnclaveId }); 0 <= i {
 			// saved just before the broker is asked, which has no answer for a moment
-			if card := cards[i]; card.unsaved && card.State == "unavailable" && start.state == EnclaveStartCreating {
-				card.State = start.state
+			if card := cards[i]; card.unsaved && card.State == "unavailable" && start.endMs == 0 {
+				card.State = EnclaveStartCreating
 			}
 			continue
 		}
