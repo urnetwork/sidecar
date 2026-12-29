@@ -4415,7 +4415,8 @@ settings  the two configs meet as a clash too, merge or skip, on the same device
           cut. The writer signs only over the policy the items were planned on: one another writer signed meanwhile,
           or a name another device took, is read and planned again, never written over. A policy the writer
           refuses, one that names people by email included, reopens the clash with that reason. The source's config
-          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar
+          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar, nor
+          does the list of what each device listens on, which each device writes again in the store it uses
 grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
           else of the source's log is carried: no repo admin, versioning rule, or policy or tag the settings row did
           not have approved, each of which an Owner sets in the destination, and never a grant for a subject the
