@@ -288,9 +288,10 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	}
 	var sets []*fileNameSet
 	var coverage []string
+	var away *FileReposAway
 	if !local || args.Path == "" || strings.HasPrefix(args.Path, "ur://") {
 		var err error
-		sets, coverage, err = fileRepoSets(ctx, args, repos)
+		sets, coverage, away, err = fileRepoSets(ctx, args, repos)
 		if err != nil {
 			return nil, err
 		}
@@ -336,6 +337,6 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	if local && args.Path == "" {
 		coverage = fileHostsCoverage(coverage, self.fileHosts())
 	}
-	out.Coverage = coverage
+	out.Coverage, out.Away = coverage, away
 	return out, nil
 }
