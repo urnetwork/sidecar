@@ -1,0 +1,17 @@
+ur bridge share: share a printer or another device of this place
+
+Your network's devices then find it and can use it from anywhere. ur says what
+they can reach and asks you, and its route waits for an approval.
+
+Options:
+  <device>  the device, by the name that ur bridge devices shows after lan
+
+Examples:
+  ur bridge share printer
+      shares that printer, after your yes
+  ur bridge share printer --network=plum-home
+      with the network plum-home
+
+See also:
+  ur bridge unshare
+  ur bridge devices

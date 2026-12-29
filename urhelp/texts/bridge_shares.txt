@@ -1,0 +1,14 @@
+ur bridge shares: what your network shares with others, and takes from them
+
+Shows each share with its id, the other network, what is reached, how it stands
+and until when.
+
+Examples:
+  ur bridge shares
+      every share, given and taken
+  ur bridge shares --json
+      the same, for a program
+
+See also:
+  ur bridge invite
+  ur bridge end

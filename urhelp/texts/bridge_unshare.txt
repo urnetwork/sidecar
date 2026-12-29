@@ -1,0 +1,15 @@
+ur bridge unshare: stop sharing a device of this place
+
+Asks you first. The others find and reach it no more.
+
+Options:
+  <device>  the device, by the name that ur bridge devices shows after lan
+
+Examples:
+  ur bridge unshare printer
+      ends it, after your yes
+  ur bridge unshare printer --network=plum-home
+      for the network plum-home
+
+See also:
+  ur bridge share

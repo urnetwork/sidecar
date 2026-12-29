@@ -1,0 +1,24 @@
+ur bridge discovery: choose what others find of this device by itself
+
+Programs find services by Bonjour, as they find a printer. With this you say
+whether this device's own services are found, and which are not. Only unhide
+asks you.
+
+Options:
+  <setting>  on or off, for this device's own services; hide or unhide, for one of
+      them; proxy, for whether this computer shows its programs what other places
+      share
+  <value>  with hide and unhide a port, such as 3000 or 5353/udp, a service by its
+      whole name, or device for all of this device; with proxy on or off
+
+Examples:
+  ur bridge discovery off
+      nothing of this device is found by itself
+  ur bridge discovery hide 3000
+      all but port 3000
+  ur bridge discovery proxy on
+      programs here find what other places share
+
+See also:
+  ur bridge devices
+  ur listeners hide

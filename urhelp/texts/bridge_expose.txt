@@ -1,0 +1,27 @@
+ur bridge expose: let your devices reach a network or a port through this one
+
+A range such as 192.168.7.0/24 lets them reach the network that this computer
+is in. A port lets them reach one service at this computer's address in the
+network. 0.0.0.0/0 alone lets them go out to the internet from here. It waits
+for an approval, and stays until ur bridge close.
+
+Options:
+  <ranges>  IPv4 ranges; or one port, as :8080, which leads to that port of this
+      computer, or :8080=192.168.7.20:80 for another one that it reaches
+  --remap  give the range another one in your network, where two places use the same
+  --site=<site>  the place that the range is at: several computers that name the
+      same place stand in for each other
+  --udp  the port is a UDP one
+
+Examples:
+  ur bridge expose 192.168.7.0/24 --site=home
+      the home network, through this computer
+  ur bridge expose :8080
+      port 8080 of this computer
+  ur bridge expose 0.0.0.0/0
+      this computer as a way out, for those who choose it
+
+See also:
+  ur bridge close
+  ur bridge egress
+  ur tun

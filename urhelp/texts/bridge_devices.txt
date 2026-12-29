@@ -1,0 +1,15 @@
+ur bridge devices: printers, speakers and others in the networks you joined
+
+Shows the devices that this computer finds in its own network, each with
+whether it is shared, and those that other places of your network share, with
+their services and addresses.
+
+Examples:
+  ur bridge devices
+      what is here, and what the others share
+  ur bridge devices --json
+      the same, for a program
+
+See also:
+  ur bridge share
+  ur bridge discovery

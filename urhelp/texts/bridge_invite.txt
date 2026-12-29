@@ -1,0 +1,20 @@
+ur bridge invite: let another network reach something of yours
+
+For an admin. Prints a code, once: give it to the other network's admin, who
+takes it with ur bridge accept-invite. Nothing is reached until you then allow
+it with ur bridge activate. ur asks you first.
+
+Options:
+  <target>  what they reach: a device of yours, the address or range behind it, and
+      a port where only one is meant, as house-server=192.168.7.20/32,tcp:443
+
+Examples:
+  ur bridge invite house-server=192.168.7.20/32,tcp:443
+      one web server behind house-server
+  ur bridge invite house-server=192.168.7.0/24
+      the whole network that house-server is in
+
+See also:
+  ur bridge activate
+  ur bridge shares
+  ur bridge end

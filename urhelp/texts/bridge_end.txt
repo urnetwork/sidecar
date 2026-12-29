@@ -1,0 +1,14 @@
+ur bridge end: end a share with another network
+
+Either side can end it, at once, also while the other one is offline. An invite
+that nobody took yet is withdrawn, and its code works no more. ur asks you
+first.
+
+Examples:
+  ur bridge end 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends that share, after your yes
+  ur bridge end 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur bridge shares

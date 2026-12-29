@@ -1,0 +1,14 @@
+ur bridge use: reach a share of another network from this device
+
+ur asks you first. It lets this device use a share that your network took, and
+the other network can't reach this device. It waits for an approval where one
+is needed.
+
+Examples:
+  ur bridge use 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      this device may use that share
+  ur bridge use 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur bridge shares

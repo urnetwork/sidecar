@@ -1,0 +1,19 @@
+ur bridge block: show or change the addresses that the network uses
+
+Every device has its address in one block, such as 100.80.0.0/16. An admin can
+change it, for instance where another network uses the same. Every device's
+address changes with it, so ur asks first.
+
+Options:
+  <block>  cycle for another one that ur picks, or a range that ends in /16; shown
+      if left out
+
+Examples:
+  ur bridge block
+      the block in use
+  ur bridge block 100.80.0.0/16
+      moves the network to this one, after your yes
+
+See also:
+  ur bridge
+  ur tun ip
