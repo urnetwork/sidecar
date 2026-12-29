@@ -8095,6 +8095,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 | `sidecar-connections` | connected services (§25) | 400 | M13b |
 | `sidecar-support` | support (§28), formerly `support` | 600 | M13a |
 | `sidecar-enclaves` | enclaves and cloud setup (§11; [owner decision 817](DESIGN.md#od-817)): what an enclave holds, its egress, and the person's own data there | 500 | DESIGN's M8, the providers' parts at M14 |
+| `sidecar-go` | Go apps (§58): writing one with the `ur` package, building and running it, and handing it over | 500 | with Go apps, in the third pass |
 
 **`sidecar-go`,** for writing Go apps with the `ur` package (§58.5), stands in the set with its text (2026-12-29). The skills' opening check has its six requests, and hasn't been run on it yet.
 
