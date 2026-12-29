@@ -122,7 +122,7 @@ func TestUrHarnessListRefusedToAnAgentsTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		for _, method := range daemon.HarnessMethods() {
+		for _, method := range append(daemon.HarnessMethods(), urHarnessListMethods(&urDaemonNetwork{daemon: daemon})...) {
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
 			}
