@@ -356,3 +356,53 @@ func TestAForwardClosedAMomentAgoAsks(t *testing.T) {
 		t.Fatalf("one forward waits for two requests, %s and %s", request.ApprovalId(), pending.ApprovalId)
 	}
 }
+
+// An approved request for a port is presented again without the person where, and only where, a person's confirmed act
+// asked for it on this device in exactly those bytes: a program's request, another port, end or action is none. Presented
+// so, it files its one grant.
+func TestAPersonsApprovedPortRequestIsPresentedAgain(t *testing.T) {
+	world, _ := newTestBridgeStandsWorld(t)
+	world.net.log.settings.AclSpendCheck = NewSpendCheck(nil)
+	until := world.clock.Now().Add(time.Hour)
+	forwardOf := func(origin *BridgeFileOrigin, request *BridgeForwardRequest) *testStandingFiling {
+		return &testStandingFiling{name: "the port", do: func() error {
+			_, err := world.filer.Forward(t.Context(), origin, request)
+			return err
+		}}
+	}
+	port := &BridgeForwardRequest{Target: world.laptop.sidecarId, Protocol: bridgeProtocolTcp, Port: 5432, ExpiresAt: until}
+	person := world.asks(forwardOf(world.confirmed(), port))
+	program := world.asks(forwardOf(world.mcp(), &BridgeForwardRequest{Target: port.Target, Protocol: port.Protocol, Port: 5433, ExpiresAt: until}))
+	for _, c := range []struct {
+		name    string
+		origin  *BridgeFileOrigin
+		request BridgeForwardRequest
+		filed   *StoredApprovalRequest
+		want    bool
+	}{
+		{name: "the person's", origin: world.confirmed(), request: *port, filed: person, want: true},
+		{name: "as a program's", origin: world.mcp(), request: *port, filed: person},
+		{name: "another port", origin: world.confirmed(), request: BridgeForwardRequest{Target: port.Target, Protocol: port.Protocol, Port: 22, ExpiresAt: until}, filed: person},
+		{name: "a later end", origin: world.confirmed(), request: BridgeForwardRequest{Target: port.Target, Protocol: port.Protocol, Port: 5432, ExpiresAt: until.Add(time.Hour)}, filed: person},
+		{name: "another action's bytes", origin: world.confirmed(), request: *port, filed: program},
+		{name: "a program's request as the person's", origin: world.confirmed(),
+			request: BridgeForwardRequest{Target: port.Target, Protocol: port.Protocol, Port: 5433, ExpiresAt: until}, filed: program},
+	} {
+		if asked, err := world.filer.askedForward(c.origin, &c.request, c.filed.Action); err != nil || asked != c.want {
+			t.Errorf("%s: %v, %v", c.name, asked, err)
+		}
+	}
+	// presented before the answer it waits as it did, and files nothing
+	posts := world.api.postCount()
+	if _, err := world.filer.presentForward(t.Context(), world.confirmed(), port, person.Action); !errors.As(err, new(*ApprovalPendingError)) || world.api.postCount() != posts {
+		t.Fatalf("presented before its answer: %v, %d posts", err, world.api.postCount()-posts)
+	}
+	world.approve(person)
+	filing, err := world.filer.presentForward(t.Context(), world.confirmed(), port, person.Action)
+	if err != nil || len(filing.GrantId) == 0 || world.api.postCount() != posts+1 {
+		t.Fatalf("presented once approved: %+v, %v, %d posts", filing, err, world.api.postCount()-posts)
+	}
+	if want := AclGrantId(person.ApprovalId(), person.Action.PayloadSha256()); !bytes.Equal(filing.GrantId, want[:]) {
+		t.Errorf("the grant %x, want the request's %x", filing.GrantId, want)
+	}
+}

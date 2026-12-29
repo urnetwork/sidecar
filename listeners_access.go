@@ -426,6 +426,11 @@ func (self *ListenersComponent) AskAccess(ctx context.Context, origin SidecarAct
 	if err != nil {
 		return nil, err
 	}
+	return self.askAccess(ctx, question, request)
+}
+
+// AskAccess for its question, in its turn.
+func (self *ListenersComponent) askAccess(ctx context.Context, question *listenersAccessQuestion, request *ListenersAccessAsk) (*ListenersAccess, error) {
 	access, err := self.planAccess(ctx, question)
 	switch {
 	case err != nil:
@@ -468,6 +473,11 @@ func (self *ListenersComponent) CancelAccess(ctx context.Context, origin Sidecar
 	if err != nil {
 		return nil, err
 	}
+	return self.cancelAccess(ctx, question)
+}
+
+// CancelAccess for its question, in its turn.
+func (self *ListenersComponent) cancelAccess(ctx context.Context, question *listenersAccessQuestion) (*ListenersAccess, error) {
 	access, err := self.planAccess(ctx, question)
 	if err != nil {
 		return nil, err

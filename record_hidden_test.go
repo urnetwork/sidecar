@@ -188,6 +188,57 @@ func TestRecordEraseNobodyVouchesForHidesAndDestroysNothing(t *testing.T) {
 	}
 }
 
+// A run's page says which of its nodes an ERASE hides that nobody vouches for, and whose it is, with no text of it. The
+// person's own erasure of that node ends it for good, and the page then says so.
+func TestSessionPageNamesWhoseErasureHidesANode(t *testing.T) {
+	ctx := t.Context()
+	world := newTestHiddenWorld(t)
+	record := world.laptop.open()
+	burnt := testRecordAppend(t, record, testRecordNote(nil, "burnt")).EntryId
+	runId := sidecar.NewId()
+	hidden := testRecordAppend(t, record, testSessionDraft(&runId, "what the phone erased")).EntryId
+	shown := testRecordAppend(t, record, testSessionDraft(&runId, "what it left")).EntryId
+	if err := record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.erase(burnt, burnt, hidden)
+
+	record = world.laptop.open()
+	nodes := func() map[sidecar.Id]*sidecar.SessionPageNode {
+		t.Helper()
+		if err := record.Reader().Sync(ctx, world.vaultId); err != nil {
+			t.Fatal(err)
+		}
+		page, err := record.SessionReader().Page(ctx, &sidecar.SessionPageArgs{RunId: runId, NodeCount: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodes := map[sidecar.Id]*sidecar.SessionPageNode{}
+		for _, node := range page.Nodes {
+			nodes[node.EntryId] = node
+		}
+		if len(nodes) != 2 {
+			t.Fatalf("the page has %d nodes", len(nodes))
+		}
+		return nodes
+	}
+	read := nodes()
+	if node := read[hidden]; node.State != sidecar.RecordEntryHidden || node.HiddenBy == nil || *node.HiddenBy != world.phone.sidecarId || node.Item != nil {
+		t.Errorf("the node that the phone erased reads %+v", node)
+	}
+	if node := read[shown]; node.State != sidecar.RecordEntryLive || node.HiddenBy != nil {
+		t.Errorf("the node beside it reads %+v", node)
+	}
+	if result, err := record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{hidden}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); err != nil || len(result.Erased) != 1 {
+		t.Fatalf("the person's erasure: %+v, %v", result, err)
+	}
+	if node := nodes()[hidden]; node.State != sidecar.RecordEntryErased || node.HiddenBy != nil || node.Item != nil {
+		t.Errorf("the node that the person erased reads %+v", node)
+	}
+}
+
 // Whether ids are want, in any order.
 func testSameIds(ids []sidecar.Id, want ...sidecar.Id) bool {
 	return len(ids) == len(want) && !slices.ContainsFunc(want, func(id sidecar.Id) bool { return !slices.Contains(ids, id) })
