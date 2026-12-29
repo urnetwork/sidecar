@@ -87,6 +87,22 @@ func TestMigrateHoldsAReuseUntilItsSourcesCopyEnded(t *testing.T) {
 	requireRefusal(t, unknown.migrate(unknown.reusingBody(commitment, 2, 3)), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE)
 }
 
+// The cache can still show that a copy is to come after it has ended. A re-seed into a repo at rest reads its sources' heads there
+// first, and waits for no copy that the store's own head no longer needs.
+func TestReseedOfAReuseWaitsForNoCopyThatTheCacheAloneShows(t *testing.T) {
+	fixture, commitment := newMigrateEpochFixture(t)
+	if result, err := fixture.runCopy(nil); err != nil || !result.SourcesDropped {
+		t.Fatalf("the copy: %+v, %v", result, err)
+	}
+	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+	fixture.gate(true)
+	cached, ok := fixture.engine.heads.cache.Read(fixture.ctx, fixture.check.repoId, fixture.check.refId, 0)
+	if !ok || len(cached.Head.GetPathEpoch().GetSources()) == 0 {
+		t.Fatalf("the cached head lists no source: %t, %v", ok, cached)
+	}
+	requireRefusal(t, fixture.reseed(fixture.reusingBody(commitment, 2, 3)), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE)
+}
+
 // An ordinary push that reuses a path whose copy is under way gets the answer that its writer plans again on.
 func TestPushOfAReuseWhoseCopyRunsIsNoWait(t *testing.T) {
 	fixture := newMigrateFixture(t)
