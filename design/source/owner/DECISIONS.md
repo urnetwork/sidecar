@@ -9514,3 +9514,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1692. **Who restores a vault that was finished while another of the person's devices put it away?**
     - Answer: The device that put it away, alone. If it doesn't come back within 7 days, the vault goes. A rare case of seconds.
     - Taken by the lead, 2026-12-29.
+
+1696. **Does a chat that began without a network go on without one after the phone closed its app?**
+    - Answer: “In this release”. The app reads the chat back from what the device still has to send. Only a chat that the network's store was told nothing of goes on so, and any other asks first who has it, as before.
+    - Statement: the owner's own answer, 2026-12-29.
