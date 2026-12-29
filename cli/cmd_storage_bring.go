@@ -13,9 +13,6 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// How long ur waits after a join for what comes along to be listed. It comes along after that too.
-const urStorageBringWait = time.Minute
-
 type urStorageBring struct {
 	cli     *urCli
 	network string
@@ -74,10 +71,10 @@ func (self *urStorageBring) answer(ctx context.Context, page *sidecar.StorageJoi
 	return self.cli.callDaemon(ctx, urMethodStorageJoin, params, true, &urStorageJoinReply{})
 }
 
-// Once the device uses the store: what it kept comes along, to its end. comes says that there is something, which can take a moment
-// to be listed.
-func (self *urStorageBring) follow(ctx context.Context, comes bool) error {
-	until := time.Now().Add(urStorageBringWait)
+// Once the device uses the store: what it kept comes along, to its end. The join records what comes before the device uses the store,
+// so a page that has nothing of it now has nothing to wait for, whatever came along by the question: a vault that did not say whether
+// it holds anything is named there, and an empty one stays behind.
+func (self *urStorageBring) follow(ctx context.Context) error {
 	for {
 		page, err := self.page(ctx)
 		if err != nil {
@@ -95,20 +92,11 @@ func (self *urStorageBring) follow(ctx context.Context, comes bool) error {
 			if err := self.askReaders(ctx, open); err != nil {
 				return err
 			}
-			comes = false
 			self.teller.progress("bringing your files in", page.Progress, page.HolderName)
 		case sidecar.StorageJoinPageDone:
 			return self.done(ctx, page)
 		default:
-			if !comes {
-				// nothing of its own waits
-				return nil
-			}
-			if !time.Now().Before(until) {
-				self.cli.printf("your files come along by themselves: ur storage join says how far they are\n")
-				return nil
-			}
-			self.teller.tell("bringing your files in")
+			return nil
 		}
 		if err := urStorageSleep(ctx, max(self.cli.settings.StorageExportPollInterval, 10*time.Millisecond)); err != nil {
 			return err
@@ -202,5 +190,5 @@ func (self *urStorageBring) done(ctx context.Context, page *sidecar.StorageJoinP
 		return err
 	}
 	clear(self.answered)
-	return self.follow(ctx, false)
+	return self.follow(ctx)
 }

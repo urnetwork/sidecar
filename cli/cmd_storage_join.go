@@ -161,7 +161,7 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 	}
 	if reply.Joined != nil {
 		cli.printf("%s\n", urStorageJoinUses(reply))
-		return bring.follow(ctx, false)
+		return bring.follow(ctx)
 	}
 	if candidate == nil {
 		offline := false
@@ -183,14 +183,12 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		}
 		return errors.New("no store to join: its device is offline, or the network has none (`ur indexer add --store` on a daemon makes one)")
 	}
-	comes := false
 	if !candidate.Confirmed {
 		page, err := bring.page(ctx)
 		if err != nil {
 			return err
 		}
 		along := urStorageBroughtText(page.Parts, page.ByteCount)
-		comes = along != ""
 		tty, err := cli.openTty()
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -228,7 +226,7 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		return err
 	}
 	cli.printf("%s\n", urStorageJoinUses(joined))
-	return bring.follow(ctx, comes)
+	return bring.follow(ctx)
 }
 
 // What a device that joined says of the store it uses.

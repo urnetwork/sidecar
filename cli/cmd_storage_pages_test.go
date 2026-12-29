@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,9 @@ type testUrStoragePages struct {
 	pages     []any
 	reads     bool
 	acts      []json.RawMessage
+	// how often the page is answered, 0 for as often as it is read
+	most int
+	read int
 }
 
 func (self *testUrStoragePages) start(t *testing.T, page string, act string, more ...*sidecar.DaemonMethod) *testUrDaemon {
@@ -34,6 +38,9 @@ func (self *testUrStoragePages) start(t *testing.T, page string, act string, mor
 		{Name: page, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.read += 1; 0 < self.most && self.most < self.read {
+				return nil, fmt.Errorf("the page was read %d times", self.read)
+			}
 			if self.reads {
 				return next(), nil
 			}
@@ -209,6 +216,38 @@ func TestUrStorageJoinBringsTheDevicesFilesAlong(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "Everything is in") {
 		t.Errorf("something stayed, and all is said to be there: %q", stdout.String())
+	}
+}
+
+// What the question names may stay behind: a vault that could not say whether it holds anything, and holds nothing. The device that
+// joined has recorded what comes along by then, so ur ends at the first page that has none of it.
+func TestUrStorageJoinWaitsForNothingThatStaysBehind(t *testing.T) {
+	holder, number := sidecar.NewId(), strings.Repeat("123456", 10)
+	pages := &testUrStoragePages{most: 2, pages: []any{
+		&sidecar.StorageJoinPage{Stage: sidecar.StorageJoinPageCompare, HolderId: &holder, Number: number, Parts: []*sidecar.StorageBroughtPart{
+			{Kind: sidecar.StorageBroughtVault, Count: 1}}},
+		&sidecar.StorageJoinPage{Stage: sidecar.StorageJoinPageNone},
+	}}
+	asked := &urStorageJoinReply{SidecarId: sidecar.NewId(), Candidates: []*urStorageJoinCandidate{{Holder: holder, SafetyNumber: number}}}
+	started := pages.start(t, sidecar.DaemonMethodStorageJoinPage, sidecar.DaemonMethodStorageJoinAct,
+		&sidecar.DaemonMethod{Name: urMethodStorageJoinStatus, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			pages.stateLock.Lock()
+			defer pages.stateLock.Unlock()
+			reply := *asked
+			if 0 < len(pages.acts) {
+				reply.Joined = &holder
+			}
+			return &reply, nil
+		}})
+	cli, stdout, tty, stderr := newTestMigrateUrCli(started.socketPath, "y")
+	if code := cli.main(t.Context(), []string{"ur", "storage", "join"}); code != urExitOk {
+		t.Fatalf("exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "Comes along: logins, secrets and sessions") || pages.read != 2 {
+		t.Errorf("after %d reads of the page the terminal: %q", pages.read, shown)
+	}
+	if strings.Contains(stdout.String(), "bringing your files in") {
+		t.Errorf("nothing comes along, and ur says so: %q", stdout.String())
 	}
 }
 
