@@ -233,6 +233,37 @@ func TestReadByNumberOfARemovedPathAcrossACutOver(t *testing.T) {
 	check("the marker collected")
 }
 
+// A file of epoch 1 whose directory goes in epoch 2, before a fold or the copy has met either. The new epoch shows the removal of a
+// directory that held nothing there, so the search below it begins at the head and finds what the removal ended.
+func TestReadByNumberOfAFileWhoseDirectoryWentAfterACutOver(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	commitment := fixture.crossRemove(false)
+	creation := fixture.planAtTwo(commitment)
+	rows := []*protocol.EvsName{{Token: checkTestPath("dir", "f").Last().Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("sealed f")}}
+	creation.Changes = append(creation.Changes, fixture.check.change(creation, checkTestPath("dir", "f"), 0, 3), &sidecar.EvsPlannedChange{
+		TokenPath: checkTestPath("dir"), EntryVersion: fixture.check.directoryEntry(creation, 3, rows, nil),
+	})
+	fixture.requireCommitted(fixture.push(creation), 3)
+	fixture.awaitStepEights()
+	moves := []*protocol.EvsPathMove{
+		pathEpochTestMoveAt(2, []uint64{1}, "a"), pathEpochTestMoveAt(2, []uint64{1}, "dir"), pathEpochTestMoveAt(2, []uint64{1}, "dir", "f"),
+	}
+	slices.SortFunc(moves, func(a *protocol.EvsPathMove, b *protocol.EvsPathMove) int {
+		return epochTestTokenPath(a.GetNewTokenPath()).Compare(epochTestTokenPath(b.GetNewTokenPath()))
+	})
+	fixture.cutOverToEpochTwo(commitment, moves...)
+	removal := fixture.planOnHead(2, commitment)
+	change := fixture.check.change(removal, epochPath(2, "dir"), 3, 0)
+	change.SourcePaths = [][]byte{epochSourcePath(t, 1, "dir")}
+	removal.Changes = append(removal.Changes, change)
+	fixture.requireCommitted(fixture.push(removal), 5)
+	fixture.awaitStepEights()
+
+	reply := fixture.read(fixture.token(fixture.check.signerId), fixture.epochRead(2, 4, "dir", "f"))
+	requireNumberedRemoval(t, "the directory's removal", reply, reply.paths[0], epochPath(2, "dir"), removal.PushId, 5, 4)
+	fixture.requireNumberInEpoch("below the removal", 2, 3, 3, 1, "dir", "f")
+}
+
 // Two cut-overs, the second's map in several parts and naming epoch 2 alone: each path's versions of epoch 1 answer a read
 // that names epoch 3, whichever part moves it.
 func TestReadByNumberAcrossTwoCutOversSearchesTheParts(t *testing.T) {

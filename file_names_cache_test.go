@@ -197,6 +197,49 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 	}
 }
 
+// A person's own search, at the shell and in a session, says of how many repos the names were put away, and reads them too
+// once the person presses Search more (DESIGN-COMPUTE §39.5, §39.20).
+func TestFileCardsSearchMore(t *testing.T) {
+	device := NewFileMentionDeviceForTest(t)
+	writer := newEvsTestWriterOf(t, newEvsTestWorldOf(t, device.RepoId))
+	if _, err := writer.write(t, "notes/plan.md", []byte("one\n")); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		writer.world.config.stateLock.Lock()
+		defer writer.world.config.stateLock.Unlock()
+		writer.world.config.readers = append(writer.world.config.readers, device.SidecarId)
+	}()
+	client := writer.test.client
+	client.settings.NamesCacheByteCount, client.settings.NamesCacheWhere = 1024*1024, "on this phone"
+	device.Attach(client)
+	_, agentId := newTestFileAgent(t, device.core)
+	shelf, key, err := writer.repo.namesShelf(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []struct{ what, agentId string }{{what: "the shell"}, {what: "a session", agentId: agentId.String()}} {
+		// put away, and nobody asked for the repo since
+		away := &fileNamesShelf{AwayMs: map[string]int64{key: client.clock.Now().UnixMilli()}}
+		if err := evsCacheWriteJson(shelf, fileNamesShelfName, away); err != nil {
+			t.Fatal(err)
+		}
+		for _, more := range []bool{false, true} {
+			found, err := device.core.FileCards(t.Context(), FileOpenArgs{AgentId: from.agentId, Query: "plan", NamesOnly: true, More: more})
+			if err != nil {
+				t.Fatalf("%s, more %t: %v", from.what, more, err)
+			}
+			if more {
+				if len(found.Cards) != 1 || !strings.HasSuffix(found.Cards[0].Path, "/notes/plan.md") || found.Away != nil {
+					t.Errorf("%s with Search more shows %d files, and says %+v and %q", from.what, len(found.Cards), found.Away, found.Coverage)
+				}
+			} else if len(found.Cards) != 0 || found.Away == nil || found.Away.Count != 1 || !slices.Contains(found.Coverage, found.Away.Line) {
+				t.Errorf("%s shows %d files, and says of the repo that was put away %+v and %q", from.what, len(found.Cards), found.Away, found.Coverage)
+			}
+		}
+	}
+}
+
 // Search more asks for the repos that were away when it began. A device with room for two puts one away to read the third,
 // and must not take that one for a repo the person asked for.
 func TestFileFindSearchesMoreOnlyWhatWasAway(t *testing.T) {
