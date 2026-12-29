@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -52,9 +53,13 @@ func TestUrAclShowNamesEachRule(t *testing.T) {
 
 func TestUrAclShowGivesTheFile(t *testing.T) {
 	target := &testUrAclTarget{source: "{\n\t// theirs\x1b[2J\n\t\"grants\": []\n}\n"}
-	cli, stdout, _ := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+	cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "acl", "show", "--file"}); code != urExitOk || stdout.String() != target.source {
 		t.Errorf("exit %d, the file is %q", code, stdout)
+	}
+	// what it is stands beside the file and never in it
+	if said := fmt.Sprintf("config version %d;", testUrAclSourceVersion); !strings.Contains(stderr.String(), said) {
+		t.Errorf("a saved policy comes without %q: %q", said, stderr)
 	}
 	stdout.Reset()
 	cli.stdoutIsTerminal = func() bool { return true }
