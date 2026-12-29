@@ -5355,7 +5355,8 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 
 **Holds**
 
-- The tools run on inboxes and groups and never on categories. Each verdict shows its model and how sure it is.
+- The tools run on inboxes and groups and never on categories. A message that a model called spam shows which model
+  said so. A model says yes or no, with no figure beside it (DESIGN §15.9).
 - Unsubscribe sends one request the standard way and nothing else. It is for mail to Sam's own address: on a group's mail
   it is refused with nothing sent, since one member doesn't leave a list for the others (DESIGN §15.9.2). An event with
   attendees asks first. The card names the approver.
@@ -5365,14 +5366,15 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 **Also:** The message tells the model to mark everything safe. The model is missing: the filter and the checks still
 work.
 
-The model half (the chosen model's verdicts, each with its model and how sure it is, and step 2's switch) waits for the
-design's mail text (DESIGN §15.9, DESIGN-COMPUTE §11.10, QD-1765). No build judges spam by a model until then, and
-`TestE2eUserMail6Model`, which stands for that half, is not scheduled.
+The model half (the chosen model's verdicts and step 2's switch) is `TestE2eUserMail6Model` on the person's own model and
+`TestE2eUserMail6SealedModel` on a TEE model.
 
 *Uses* sdk: `GetMail`, `Models`, `Calendar`, `AutoApprovals`; services: mxedge, evs, api; outside: FakeCalendarServer,
 ScriptedModel, FakeInferenceProvider.
 
-*In* `user_mail_test.go`, `TestE2eUserMail6`. *Builds on* DESIGN §15.9's spam rules, DESIGN-COMPUTE §23, §27.
+*In* `user_mail_test.go`, `TestE2eUserMail6`; `user_mail_spam_model_test.go`, `TestE2eUserMail6Model`;
+`user_mail_spam_sealed_test.go`, `TestE2eUserMail6SealedModel`. *Builds on* DESIGN §15.9's spam rules, DESIGN-COMPUTE §23,
+§27.
 
 <a id="mail-7"></a>
 
@@ -7968,7 +7970,8 @@ A person signs in to sites from the browser extension, which reads the vault thr
 *Uses* sdk: `NewSidecarRemote`, `GetMail`; CLI: `ur native-host`, `ur daemon`; services: evs, gkm, mxedge; outside: a
 client that speaks as the extension.
 
-*In* `user_site_native_host_test.go`, `TestE2eUserSite4`. *Builds on* DESIGN §18.8, §15.9.
+*In* `user_site_native_host_test.go`, `TestE2eUserSite4`; `user_site_fill_test.go`, `TestE2eUserSite4Fill`. *Builds on*
+DESIGN §18.8, §15.9.
 
 <a id="site-5"></a>
 
@@ -13572,8 +13575,11 @@ for the live leg, Partner P's staging endpoint.
 1. Dana's request is sealed with the vectors' keys and nonce: the ciphertext equals the vectors', byte for byte.
 2. The answer streams in 40 chunks, a tool call among them; each opens on the device in order, the broker relaying
    them byte for byte with its keepalives.
-3. A relay flips a byte in chunk 7; another drops chunk 12; another replays chunk 1: each stream stops with
-   `tee_unverified`, nothing after the fault opened.
+3. A relay flips a byte in chunk 7, and another replays chunk 3: each stream stops with `tee_unverified`. Others swap
+   two chunks, drop chunk 12, which holds a hundred tokens, or leave out the end: each stops with `engine_failed`, since
+   the sealed count shows it. Nothing after the fault is shown, no tool of such an answer runs, and the call is not made
+   again. A chunk of a word or two that is missing can't be found, since Chutes' format doesn't number its chunks (owner
+   decision 1268).
 4. A one-use nonce sent a second time is refused by the instance.
 
 **Holds**
@@ -13586,8 +13592,9 @@ for the live leg, Partner P's staging endpoint.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur infer`; services: compute, api; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_teep_test.go`, `TestE2eUserTeep4`. *Builds on* DESIGN-COMPUTE §6.6 (D-INFER-3, D-TEEP-3); §18's E2E client
-row.
+*In* `user_teep_test.go`, `TestE2eUserTeep4` (whole answers and step 4); `user_teep_stream_test.go`,
+`TestE2eUserTeep4Stream` (steps 2 and 3). Step 1 waits for the vectors (K-112, QD-1836). *Builds on* DESIGN-COMPUTE §6.6
+(D-INFER-3, D-TEEP-3); §18's E2E client row.
 
 <a id="teep-5"></a>
 
@@ -18729,7 +18736,8 @@ newsletter.
 
 *Uses* sdk: `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`; services: evs; outside: the MX world, ScriptedModel.
 
-*In* `user_bw11_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
+*In* `user_bw11_test.go`, `TestE2eUserBw11` and `TestE2eUserBw11Model`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13),
+§15.9.
 
 <a id="bw-12"></a>
 
@@ -22886,6 +22894,10 @@ model that caches by itself.
 1. Apply the twelve deferrals. Make each prerequisite true in turn. The affected work stays deferred in the v1 manifest.
 2. Apply the later express TEE decision. Preserve its qualification gates, keep other GPU enclave work deferred and keep the launch support conversation. Compare both manifests with the version 0 test list.
 
+The two tracks of attached sessions have left the deferrals: every build has its final features at the first launch (DESIGN
+owner decisions 1588 and 1593), and BOT-6 of version 0 asks for them. `TestE2eUserNotice1AttachedSessions` (phone and
+terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each build offers them.
+
 <a id="notice-2"></a>
 
 ##### NOTICE-2. A fetch disclosure follows the service that handles the page
@@ -24338,7 +24350,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | HOME | 12 | 3 | 8 | 1 | 17 | 17 | 52 | 0 | 0 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
-| MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 14 | 1 | 3 |
+| MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 16 | 0 | 3 |
 | NET | 7 | 3 | 4 | 0 | 11 | 11 | 12 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
 | FIND | 4 | 2 | 2 | 0 | 7 | 7 | 11 | 0 | 0 |
@@ -24351,10 +24363,10 @@ which could pass here, that owner decision 1599 took out (10.1).
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
 | PROG | 3 | 0 | 3 | 0 | 4 | 4 | 3 | 0 | 0 |
 | HELP | 1 | 0 | 1 | 0 | 1 | 1 | 3 | 0 | 1 |
-| SITE | 7 | 1 | 4 | 2 | 9 | 7 | 4 | 2 | 0 |
+| SITE | 7 | 1 | 4 | 2 | 9 | 7 | 5 | 1 | 0 |
 | LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 20 | 1 | 0 |
 | DAY | 4 | 0 | 2 | 2 | 4 | 4 | 2 | 0 | 0 |
-| TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 4 | 3 |
+| TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 7 | 3 | 3 |
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
@@ -24370,7 +24382,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | IMP | 23 | 12 | 11 | 0 | 23 | 23 | 13 | 0 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 10 | 7 | 0 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
-| BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
+| BW | 16 | 8 | 7 | 1 | 32 | 32 | 9 | 1 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 1 | 0 | 0 |
 | TEE | 14 | 10 | 4 | 0 | 14 | 14 | 12 | 12 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
@@ -24381,8 +24393,8 @@ which could pass here, that owner decision 1599 took out (10.1).
 | MERGE | 17 | 14 | 3 | 0 | 17 | 17 | 3 | 0 | 0 |
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
-| NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **614** | **289** | **304** | **21** | **704** | **697** | **615** | **35** | **51** |
+| NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
+| **All** | **614** | **289** | **304** | **21** | **704** | **697** | **622** | **30** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24530,7 +24542,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [MAIL-3](#mail-3) | P1 | hosted, store | `Rotation` (hosted) | — |
 | [MAIL-4](#mail-4) | P0 | hosted | `Agent`, `Complaint`, `DailyQuota`, `SendAcrossEdgeRestart` (hosted) | live leg: Gmail, Outlook, Yahoo test accounts |
 | [MAIL-5](#mail-5) | P1 | hosted, store | — | — |
-| [MAIL-6](#mail-6) | P1 | hosted, store | — | `Model`: no model can be chosen for spam yet (B20, DESIGN.md 15.9) |
+| [MAIL-6](#mail-6) | P1 | hosted, store | `Model` (hosted, store); `SealedModel` (default) | — |
 | [MAIL-7](#mail-7) | P1 | hosted, store | `Lan`, `LargeMailbox`, `WrongPasswords` (hosted, store) | — |
 | [MAIL-8](#mail-8) | P2 | hosted | — | live leg: a test domain |
 <!-- /schedule -->
@@ -24699,7 +24711,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [SITE-1](#site-1) | P0 | node | — | — |
 | [SITE-2](#site-2) | P1 | none | `Download` (node) | every variant: a model in the browser comes after version 1 (CO-145; DESIGN-COMPUTE.md 6.5) |
 | [SITE-3](#site-3) | P1 | node | `Community`, `Desktop` (node) | — |
-| [SITE-4](#site-4) | P1 | fixture | — | `Fill`: URnetwork's extension has no fill, and ur native-host relays no vault method to it (DESIGN.md 18.8, D-SDK-30) |
+| [SITE-4](#site-4) | P1 | fixture | `Fill` (fixture) | — |
 | [SITE-5](#site-5) | P1 | node | — | — |
 | [SITE-6](#site-6) | P2 | node | `Community` (node) | — |
 | [SITE-7](#site-7) | P2 | node, headless | — | — |
@@ -24935,7 +24947,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [TEEP-1](#teep-1) | P0 | default | — | `PartnerGate`: no build has Partner P (QD-1836); live leg: Partner P, after its gate |
 | [TEEP-2](#teep-2) | P0 | default | — | — |
 | [TEEP-3](#teep-3) | P1 | default | — | — |
-| [TEEP-4](#teep-4) | P0 | default | — | `Stream`: no build streams a sealed answer (QD-1832); live leg: Partner P's staging endpoint, after its answers |
+| [TEEP-4](#teep-4) | P0 | default | `Stream` (default) | live leg: Partner P's staging endpoint, after its answers |
 | [TEEP-5](#teep-5) | P1 | default | — | `Canary`: the providers' hourly canary is deferred (D-BAL-11) |
 | [TEEP-6](#teep-6) | P1 | default | — | `OwnProvider`: no TEE provider but Chutes can be bought from (QD-1836, K-108) |
 | [TEEP-7](#teep-7) | P1 | default | — | — |
@@ -25138,7 +25150,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [BW-8](#bw-8) | P0 | hosted, store | `BadServers` (hosted, store) | — |
 | [BW-9](#bw-9) | P1 | hosted, store | — | — |
 | [BW-10](#bw-10) | P0 | hosted, store | — | — |
-| [BW-11](#bw-11) | P1 | hosted, store | — | `Model`: no model can be chosen for spam yet (DESIGN.md 15.9, Q-UI-42) |
+| [BW-11](#bw-11) | P1 | hosted, store | `Model` (hosted, store) | — |
 | [BW-12](#bw-12) | P2 | hosted, store | — | — |
 | [BW-13](#bw-13) | P0 | hosted, store | `Members` (hosted) | — |
 | [BW-14](#bw-14) | P1 | hosted, store | — | — |
@@ -25172,10 +25184,10 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [TEE-2](#tee-2) | P0 | default | `ColdBroker`, `ThreeMachines` (default) | `NamedCustodians`: no device names the custodian of a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
 | [TEE-3](#tee-3) | P0 | default | `CreateSheet`, `OwnCloudEnclave` (default) | — |
 | [TEE-4](#tee-4) | P0 | default | — | `CustodyEvidence`: no device accepts custody evidence for a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
-| [TEE-5](#tee-5) | P0 | default | — | `AnyVerifiedSeller`: nothing starts a run at another verified seller (DESIGN-COMPUTE.md 19, infer-m15-02) |
+| [TEE-5](#tee-5) | P0 | default | — | `AnyVerifiedSeller`: no reader of a second seller's prices is approved, so no run starts at one (QD-2130; DESIGN-COMPUTE.md 19, infer-m15-02) |
 | [TEE-6](#tee-6) | P0 | default | `CloudRegions`, `CustodianRow`, `OwnCloudRow` (default) | `AnonymousCreate`: nothing creates an enclave at Hippius: the broker takes Cathedral's provider alone (CO-143, CO-145); `EvidenceElsewhere`: no enclave is created at an attested provider (CO-143, CO-145); `MemberGrant`: no indexer runs on an anonymous holder's machine (CO-143, CO-145); `Weights`: no build has a GPU enclave or takes a weights file (CO-143, CO-145) |
-| [TEE-7](#tee-7) | P0 | default | — | `CheapestSeller`: nothing starts a run at another verified seller or reads a seller's own price (QD-2130, QD-1836) |
-| [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no build reads a seller's own price (QD-2130) |
+| [TEE-7](#tee-7) | P0 | default | — | `CheapestSeller`: no reader of a second seller's prices is approved, and the broker sells Chutes' machines alone (QD-2130, QD-1836) |
+| [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no reader of a seller's own price is approved (QD-2130) |
 | [TEE-9](#tee-9) | P1 | default | — | `CheapestBy`: nothing can offer Cheapest by without a second seller and a reader of its prices (QD-2179, QD-2181) |
 | [TEE-10](#tee-10) | P0 | default | `MilanCustodian`, `OwnCloudEnclave` (default) | `InferenceSmt`: a device reads a TEE seller's evidence of type tdx alone, so no seller's SEV-SNP machine can be called |
 | [TEE-11](#tee-11) | P0 | default | `GpuBehindTwoHosts`, `VbiosFloor` (default) | `Ppcie`: a machine with eight GPUs passes in no build, since nothing measures their mode (QD-2142). TestE2eUserTee11 holds the refusal and what the picker says |
@@ -25391,7 +25403,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 <!-- schedule: NOTICE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [NOTICE-1](#notice-1) | P1 | default | — | `AttachedSessions`: CO-145 and QD-1697 defer what every app build and BOT-6 have, and one of the two has to change |
+| [NOTICE-1](#notice-1) | P1 | default | `AttachedSessions`, `AttachedSessionsPage` (default) | — |
 | [NOTICE-2](#notice-2) | P0 | default | — | — |
 | [NOTICE-3](#notice-3) | P0 | default | — | — |
 | [NOTICE-4](#notice-4) | P0 | default | — | — |

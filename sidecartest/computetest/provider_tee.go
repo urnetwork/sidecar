@@ -31,9 +31,9 @@
 // Nonces expire on the clock (NonceLifetime) and each opens one call: a spent, late, foreign or unknown one is refused.
 //
 // Limits a user of this must know: an instance with one GPU passes the device once its profile has its floors
-// (FakeTeeEvidence.GpuFloor), and one with several never does (QD-2142). The product seals and opens the
-// buffered envelope alone, so a streamed call is refused here with ErrFakeTeeStream. Nothing here has met a live
-// provider.
+// (FakeTeeEvidence.GpuFloor), and one with several never does (QD-2142). A service answers whole or, with Streams, chunk by
+// chunk, as its policy line pins, and refuses a call that asks for the other form with ErrFakeTeeStream. Nothing here has
+// met a live provider.
 //
 // Safe for concurrent use.
 
@@ -74,8 +74,8 @@ var (
 	ErrFakeTeeUnserved = errors.New("computetest: the TEE provider serves no such model or instance")
 	// A sealed request the instance cannot open.
 	ErrFakeTeeEnvelope = errors.New("computetest: the sealed request does not open")
-	// A streamed call: no build seals one, so the fake has none to answer.
-	ErrFakeTeeStream = errors.New("computetest: the TEE provider answers buffered calls alone")
+	// A call that asks for the other form of answer than the service's.
+	ErrFakeTeeStream = errors.New("computetest: the TEE provider answers in the other form than the call asks for")
 	// A signed call whose hotkey has nothing left to pay with.
 	ErrFakeTeeBalance = errors.New("computetest: the hotkey's balance at the TEE provider has run out")
 	// A request signed by a hotkey the provider stopped (FakeInferenceProvider.StopHotkey).
@@ -246,6 +246,8 @@ type FakeTeeServeArgs struct {
 	GpuModel string
 	// A prompt cache, each instance's its own: where set, a call's input and cache reads come from it.
 	Cache *FakePrefixCache
+	// Whether it answers in Chutes' streamed form (provider_tee_stream.go) rather than whole.
+	Streams bool
 }
 
 // One read of the evidence endpoint.
@@ -296,6 +298,7 @@ type FakeTeeService struct {
 	image     string
 	gpuModel  string
 	cache     *FakePrefixCache
+	streams   bool
 	seed      string
 	clock     sidecar.Clock
 	start     time.Time
@@ -412,6 +415,7 @@ func (self *FakeInferenceProvider) ServeTee(args *FakeTeeServeArgs) (*FakeTeeSer
 		image:       or(args.Image, slug+" vm"),
 		gpuModel:    or(args.GpuModel, "b200"),
 		cache:       args.Cache,
+		streams:     args.Streams,
 		seed:        seed,
 		clock:       self.clock,
 		start:       self.clock.Now(),
@@ -706,6 +710,10 @@ func (self *FakeTeeService) Refusals() []*FakeInferenceRefusal {
 func (self *FakeTeeService) PolicyProvider() *sidecar.ComputePolicyProvider {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	envelope := fakeTeeEnvelopeBuffered
+	if self.streams {
+		envelope = fakeTeeEnvelopeStreamed
+	}
 	line := &sidecar.ComputePolicyProvider{
 		Id:      self.slug,
 		Cpus:    []string{sidecar.ComputePolicyCpuTdx},
@@ -717,7 +725,7 @@ func (self *FakeTeeService) PolicyProvider() *sidecar.ComputePolicyProvider {
 			InstanceList:  sidecar.ComputePolicyTeeEndpoint{Host: self.apiHost, Path: "/e2e/instances/{model}"},
 			Invoke:        sidecar.ComputePolicyTeeEndpoint{Host: self.apiHost, Path: fakeTeeInvokePath},
 			BindingScheme: sidecar.ComputePolicySchemeChutesE2e,
-			Envelope:      "chutes-e2e-buffered-v1",
+			Envelope:      envelope,
 			InvokeHeaders: []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"},
 		},
 	}
