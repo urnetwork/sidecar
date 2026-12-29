@@ -1,0 +1,22 @@
+ur socket: connect programs of your network by a name
+
+A program on one device offers a port under a name, such as build/cache, and
+others reach it by that name from wherever they are, encrypted from device to
+device. No address or open port is needed. ur keeps running while it holds one.
+Without another word this shows what it holds here.
+
+Options:
+  <addr>  the name, such as build/cache, with a network before it where this
+      computer is in several: plum-home:build/cache
+
+Examples:
+  ur socket
+      the names that this computer offers and dials
+  ur socket listen build/cache 6379
+      offers port 6379 of this computer as build/cache
+  ur socket dial build/cache --listen=127.0.0.1:6379
+      reaches it on another device, as if it were there
+
+See also:
+  ur bridge
+  ur listeners

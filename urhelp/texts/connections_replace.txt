@@ -1,0 +1,20 @@
+ur connections replace: keep a removed device out of your services
+
+A device that you removed may still be signed in to services and calendars.
+This lists them, with what to do about each. With a label it ends every old
+sign-in of that service and signs you in anew in the browser, after your yes.
+
+Options:
+  --done  you ended the old sign-in yourself: list it no more
+
+Examples:
+  ur connections replace
+      what a removed device could still sign in to
+  ur connections replace google
+      ends the old sign-ins, and signs you in again
+  ur connections replace family --done
+      you reset that calendar's password yourself
+
+See also:
+  ur connections keep
+  ur devices

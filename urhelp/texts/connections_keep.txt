@@ -1,0 +1,13 @@
+ur connections keep: leave a connection as it is after a device was removed
+
+You accept that the removed device may use its sign-in until that ends by
+itself. ur asks you first, and lists it no more on this computer.
+
+Examples:
+  ur connections keep google
+      leaves the connection google alone
+  ur connections keep google --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur connections replace

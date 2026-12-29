@@ -1,0 +1,16 @@
+ur listeners unhide: show a hidden port again
+
+Asks you first: every device of the network sees it, and may connect to it
+unless the network's rules say otherwise.
+
+Options:
+  <port>  a port such as 3000 or 5353/udp, or device for all of this device
+
+Examples:
+  ur listeners unhide 3000
+      shows that port again
+  ur listeners unhide device
+      shows this device again, but for the ports that you hid one by one
+
+See also:
+  ur listeners hide

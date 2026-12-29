@@ -1,0 +1,20 @@
+ur listeners label: say what a port of this device is
+
+The others read your words beside the port. ur asks you first, and an agent
+can't set it.
+
+Options:
+  <text>  what it is, in quotes
+  --type=<service>  the kind that Bonjour browsers find it by, such as _http, or
+      none to keep it from them
+  --clear  take your words away again
+
+Examples:
+  ur listeners label 3000 "Photo album"
+      names port 3000
+  ur listeners label 3000 --clear
+      takes the name away
+
+See also:
+  ur listeners
+  ur bridge discovery

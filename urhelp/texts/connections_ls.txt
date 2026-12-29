@@ -1,0 +1,15 @@
+ur connections ls: your connected services
+
+One line for each: its label, the service, your account there, whether it
+works, what it may do, and how ur reaches it. It also says when a device that
+you removed may still sign in to some.
+
+Examples:
+  ur connections ls
+      each connection, one line each
+  ur connections ls --json
+      the same, for a program
+
+See also:
+  ur connections show
+  ur connections replace

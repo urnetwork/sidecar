@@ -1,0 +1,24 @@
+ur listeners: what your network's devices offer, and what you can reach
+
+Shows each device with its services, as address, port and a description, and
+whether this device may connect: reachable, or blocked and why. The first time
+ur says what such a list tells the others and asks you, and then shows this
+device's own list before any of it is seen.
+
+Options:
+  <port>  a port of this device, such as 3000 or 5353/udp; TCP unless it says udp
+  --all  ask each of your other devices anew first, and show what is hidden too
+  --device=<name>  one device alone, by its name or id
+
+Examples:
+  ur listeners
+      every device, with what it offers
+  ur listeners --device=dana-laptop
+      one of them
+  ur listeners hide 3000
+      takes a port of this device out of the list
+
+See also:
+  ur bridge
+  ur devices
+  ur tun
