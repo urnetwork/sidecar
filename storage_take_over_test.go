@@ -38,7 +38,9 @@ func newStorageTakeTestCopy(t *testing.T, readsPastCopy bool) *storageTakeTestCo
 // The same on a device whose person has role by now.
 func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.MemberRole) *storageTakeTestCopy {
 	t.Helper()
-	world := newStorageJoinTestWorld(t)
+	// of the last minutes: the stores here take statements by the clock, and none that expires more than 7 days on
+	startMs := time.Now().Add(-10 * time.Minute).UnixMilli()
+	world := newStorageJoinTestWorldOf(t, newStorageJoinTestNetAt(t, "joined network", "designating device", startMs))
 	log := world.net
 	memberId := log.ownerMemberId
 	if role != bridge.MemberRole_MEMBER_ROLE_OWNER {

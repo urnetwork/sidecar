@@ -3526,7 +3526,8 @@ upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at on
           parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
-          current head in version order, as reseed records, and last, after every ref's history, the slots; the
+          current head in version order, a git-mode ref's versions after what they name of other refs (11.13.1's
+          order row), as reseed records, and last, after every ref's history, the slots; the
           route takes one EvsReseedRequest a call, {statement 1, payload 2, parts 3, slot_id 4, slot 5, part_number
           6, part_places 7, drops 8, end 9}: a one-part push, one part of a push in parts (answered with its reseed
           record's place),
@@ -4018,6 +4019,28 @@ copy      per repo, the source's committed history in version order through the 
           in the destination's log first (§7.9's merge row); the source keeps serving and taking
           pushes while rounds copy what is new, and a cut-over moves its repo/ to moving, refusing pushes, while the
           last versions copy, so a write the source took mid-run moves before the source frees the repo
+order     a git-mode ref's version names what stood in other refs when it was written: a ref's first push the version
+          of its base (11.8's overlays), any push entry versions of other refs (11.8's reuse list). The destination
+          takes the first only while the base is in the path epoch that the push names, and finds the second only
+          while the cited ref's index of its current epoch or its head's window still has the entry. So neither the
+          refs' ids nor whole refs in turn make an order: two refs may each need the other. No object says when a
+          version was committed beside another ref's, so the mover makes the order from what the versions name. It
+          sends a version once every ref that it names holds what it names, begins a ref's next path epoch only once
+          every version that names the ref as it stands is sent, and holds the ref back for such versions before
+          anything else too. Where refs wait for each other in a ring, a hold gives way whose ref's next version
+          changes no path that the versions behind the hold cite. In the order of the commits every ring has one,
+          except where a push cited a file while another wrote it: there the last hold gives way, and the destination
+          judges what comes. In a round before the last one a version that names what the round's list lacks waits for
+          the next round, and so does a path epoch that the round before hadn't listed, since the list is not of one
+          moment. What nothing brings is sent as it is, and the destination judges it. What the versions name is read
+          from the mirror once and sealed beside each ref's cursor, with the newest entry version at each path of a
+          cited ref; held in memory are a few words for each version that names another ref and for each git-mode ref,
+          and once a ring was met, the paths that a ref is held back for, up to ReplayOrderMaxPathCount (1,048,576;
+          under 64 MiB). A copy that an earlier program left half way goes on from its cursors. Where it is past what
+          a version was written on, the destination refuses that version with PATH_EPOCH or SEGMENT_GONE: the way
+          home, a second device's hidden copy and an upgrade begin again with a new copy, and any other move stays
+          failed, with everything at its source. An ordinary re-seed (11.13) sends its git-mode refs in the same order
+          in one walk, the entry versions in memory
 epochs    a version written after a path epoch (11.6), once the source's own copy had ended, names its paths in the new
           epoch alone, and says so signed: its source_paths_sha256 is empty. Where the head it is replayed on still
           lists a source, such a version can't be judged yet: a path it changes may stand under its old token only,

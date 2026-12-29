@@ -36,12 +36,18 @@ import (
 // and other owners are an honest store and a forged one.
 func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string, genesisFields ...[]byte) *testConfigNet {
 	t.Helper()
+	return newStorageJoinTestNetAt(t, networkLabel, ownerLabel, testConfigStartMs, genesisFields...)
+}
+
+// newStorageJoinTestNet's network, begun at startMs.
+func newStorageJoinTestNetAt(t testing.TB, networkLabel string, ownerLabel string, startMs int64, genesisFields ...[]byte) *testConfigNet {
+	t.Helper()
 	self := &testConfigNet{
 		t:             t,
 		networkId:     testConfigId(networkLabel),
 		ownerMemberId: testConfigId("owner member"),
 		source:        newTestConfigRowsSource(),
-		timeMs:        testConfigStartMs,
+		timeMs:        startMs,
 		statesAt:      map[uint64]*ConfigState{},
 		verdicts:      map[uint64]ConfigVerdict{},
 	}
@@ -52,7 +58,7 @@ func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string,
 		OwnerMemberId:          self.ownerMemberId.Bytes(),
 		OwnerSidecarId:         self.owner.sidecarId.Bytes(),
 		OwnerIdentityPublicKey: self.owner.publicKey(),
-		TimeMs:                 testConfigStartMs,
+		TimeMs:                 startMs,
 	}
 	self.signedGenesis = self.sign(self.owner, bridge.SignedType_SIGNED_GENESIS, genesis)
 	for _, fields := range genesisFields {
@@ -549,7 +555,12 @@ type storageJoinTestWorld struct {
 
 func newStorageJoinTestWorld(t *testing.T, genesisFields ...[]byte) *storageJoinTestWorld {
 	t.Helper()
-	net := newStorageJoinTestNet(t, "joined network", "designating device", genesisFields...)
+	return newStorageJoinTestWorldOf(t, newStorageJoinTestNet(t, "joined network", "designating device", genesisFields...))
+}
+
+// A world of net, whose store's indexer is the first device after the owner's.
+func newStorageJoinTestWorldOf(t *testing.T, net *testConfigNet) *storageJoinTestWorld {
+	t.Helper()
 	holder := net.device("store indexer", net.ownerMemberId)
 	net.admitDevice(net.owner, holder, 0)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
