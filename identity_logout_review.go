@@ -73,11 +73,13 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 			kinds[repoId] = row.GetKind()
 		}
 	}
-	migrations := []*SidecarMigration{}
-	if engine := self.StorageMigrations(); engine != nil {
-		if migrations, err = engine.List(); err != nil {
-			return nil, err
-		}
+	migrations, err := func() ([]*SidecarMigration, error) {
+		ctx, cancel := context.WithTimeout(self.ctx, self.inboxKeyWait())
+		defer cancel()
+		return self.logoutMigrations(ctx)
+	}()
+	if err != nil {
+		return nil, err
 	}
 	status := self.StorageStatus()
 	review := &SidecarLogoutReview{
@@ -87,6 +89,30 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	}
 	review.ReviewSha256 = review.digest(identity.Generation)
 	return review, nil
+}
+
+// The moves that say what a store of this device's still has, oldest first. One by which this device gave its whole storage
+// to another one names no folder that went, so it is left out once nothing is left here (gaveAll).
+func (self *Sidecar) logoutMigrations(ctx context.Context) ([]*SidecarMigration, error) {
+	engine, component := self.StorageMigrations(), self.storageComponent()
+	if engine == nil {
+		return nil, nil
+	}
+	migrations, err := engine.List()
+	if err != nil || component == nil {
+		return migrations, err
+	}
+	gave, err := component.gaveAll(ctx)
+	if err != nil {
+		// they stay named
+		self.log.Infof("[identity]what is left of the storage that this device gave away was not read: %s", err)
+	}
+	if !gave {
+		return migrations, nil
+	}
+	return slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool {
+		return migration.State == SidecarMigrationDone && migration.home() && migration.Home.Elsewhere
+	}), nil
 }
 
 // Signs this device out as LogoutWith does, once the person has confirmed the review args names. ErrSidecarActMode for any
