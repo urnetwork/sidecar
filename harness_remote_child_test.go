@@ -332,12 +332,12 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 }
 
 // A Harness on core, whose device is caller, and an agent of it that was asked for work in 20 minutes.
-func (self *testRemoteChildParent) plan(t *testing.T, core *Sidecar, caller Id) {
+func (self *testRemoteChildParent) plan(t *testing.T, core *Sidecar, caller Id, changes ...func(args *HarnessArgs)) {
 	t.Helper()
 	cards := newTestAgentCardsWorld(t)
 	cards.members[caller], cards.consented[caller] = cards.member, true
 	client := cards.client(caller)
-	agents := newTestAgentsHarness(t, client)
+	agents := newTestAgentsHarness(t, client, changes...)
 	entry, err := agents.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
 	if err != nil {
 		t.Fatal(err)
