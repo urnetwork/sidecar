@@ -267,6 +267,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-251 | "the user time is much more valuable" (2026-12-29, next to the cost of `ur` commands) | §33.5, §60.7a; SKL-18 |
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
+| CO-254 | "I think the `ur bash` tool `ifconfig` should show the ur tunnel configuration" (2026-12-29) | §61.4; SHL-17 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -26689,6 +26690,30 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
 
 **`go` is the bundled Go** (CO-241, §58): `go build` and `go run` are `ur go build` and `ur go run`. They take the forms a model types from habit: `go run .`, `go run main.go`, `go build -o app.wasm ./cmd/app`, with `/evs` and `/tmp` paths. What ours doesn't do yet, such as `go test`, says so and names `--enclave`.
 
+**`ifconfig` shows ur's tunnel** (CO-254), in the layout of Debian's net-tools for a tunnel, so that what reads the real one reads this one. With made-up addresses:
+
+```text
+ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280
+        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7
+        RX packets 5120  bytes 4193280 (3.9 MiB)
+        RX errors 0  dropped 0  overruns 0  frame 0
+        TX packets 3001  bytes 412009 (402.3 KiB)
+        TX errors 0  dropped 2 overruns 0  carrier 0  collisions 0
+        network plum-home
+        block 100.72.0.0/16  replaces 100.65.0.0/16
+        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa
+        route 100.72.0.0/16
+        default via lantern
+        bridge enforcing_doc  waits for link
+```
+
+- **What isn't known has no line.** With the tunnel down it shows this device's address and the network's block without `UP`, and that `ur tun` brings it up. In no network it says that. Default traffic goes `via` an exit, `by this computer's own way`, or is `refused`.
+- **Only ur's own.** No other interface, address or MAC address of the computer is ever in it, not even `lo`: a script reaches nothing of the computer, and doesn't learn it here either. `--help` says so.
+- **It changes nothing.** `ifconfig ur-main down` names `ur tun down`, which a person runs. `up` names `ur tun`, and an address `ur tun ip`.
+- **An agent sees what it could ask before.** Its shell on a computer is told what `ur bridge`, `ur tun ip` and `ur bridge devices` tell it: the address, the blocks, the egress mode, the bridge's state, and whether the tunnel is up. Our own agents, on any device, have what the tool `bridge_list` answers of these, which doesn't say whether the tunnel is up. The routes, the resolver, the exits and the counts are for the person.
+- **The daemon answers it by `tun.status`,** which only reads. A reason that may name an interface of the computer stays with `ur tun`.
+- **`ip`, `netstat` and `route` aren't here,** and name `ifconfig`.
+
 **The person's own commands stay theirs.** `login`, `approve`, `keychain` and the like are found, and answer as they do for an agent today.
 
 **A missing command can be reported** (CO-235), so that we know what to add. `ur bash --missing=on` turns it on, for the session or, from the person's own terminal, for new ones. `ur bash --missing` shows what waits and what was sent. It starts off. The first time a command is missing, the person is offered it in one line: "Tell URnetwork which commands were missing? Only their names." An agent can't turn it on.
@@ -29318,6 +29343,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-251 | an agent spends commands rather than the person's time; e.g. it reads ten of Dana's files before it asks Dana one question | §33.5, §60.7a; SKL-18 | supported |
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | being built, 2026-12-29 |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | being built, 2026-12-29 |
+| CO-254 | `ifconfig` shows ur's tunnel, and nothing of the computer's own network; e.g. Dana can't reach her other laptop, runs `ur bash ifconfig`, and reads that the tunnel is down and that `ur tun` brings it up | §61.4; SHL-17 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

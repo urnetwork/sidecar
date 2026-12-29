@@ -151,7 +151,7 @@ func urTunMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok || network.bridges == nil {
 		return nil
 	}
-	return urTunDaemonMethods(network.bridges)
+	return append(urTunDaemonMethods(network.bridges), urTunStatusMethod(network.bridges, network.daemon.NetworkName))
 }
 
 // The tun's methods over bridges.

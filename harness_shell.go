@@ -9,6 +9,7 @@
 //	          agent's workspace, with git
 //	commands  bash's and Unix's own, and those of the ur tool by their names, each a call of its typed tool with that tool's
 //	          tier, checks, gate and record of taint
+//	ifconfig  this device's address in the network, as bridge_list has it (tunnel_view.go)
 //	waits     a command that the person has to allow parks as any call does (§34.6), and the script ends there: what came
 //	          before it is done, and what comes after it didn't run
 //	taint     what any command reads marks the run before the script sees it. The result is then untrusted as a whole
@@ -54,6 +55,8 @@ type HarnessScript struct {
 	Command func(ctx context.Context, words []string, stdin *string) (*HarnessScriptAnswer, error)
 	// The first words of those commands.
 	CommandNames []string
+	// What ifconfig shows, nil where the network can't tell.
+	Tunnel func(ctx context.Context) (*TunnelView, error)
 	// /tmp of this agent, as the shell made it for an earlier script, nil for its first.
 	Temporary any
 	Now       func() time.Time
@@ -160,9 +163,13 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		}
 		files.names = names
 	}
+	var tunnel func(ctx context.Context) (*TunnelView, error)
+	if tunneled, ok := self.harness.network.(harnessTunnelNetwork); ok {
+		tunnel = tunneled.tunnelView
+	}
 	var stopped atomic.Pointer[harnessShellParked]
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
-		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
+		Text: in.Command, CommandNames: harnessShellCommandNames(), Tunnel: tunnel, Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount,
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			return files.serve(withEvsContentGuard(ctx, guard), method, params, result)
@@ -241,6 +248,15 @@ type harnessNamedNetwork interface {
 
 func (self *harnessSidecarNetwork) repoNames(ctx context.Context) (map[Id]string, error) {
 	return self.sidecar.PersonRepoNames(ctx)
+}
+
+// A network that knows this device's address in it. Numbers and our own words alone, so that reading them taints nothing.
+type harnessTunnelNetwork interface {
+	tunnelView(ctx context.Context) (*TunnelView, error)
+}
+
+func (self *harnessSidecarNetwork) tunnelView(ctx context.Context) (*TunnelView, error) {
+	return self.sidecar.agentTunnelView(ctx)
 }
 
 // One call of a script's files, by the method that ur bash in a terminal would call.

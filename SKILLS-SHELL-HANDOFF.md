@@ -30,12 +30,13 @@
 
 ## For whoever tests
 
-- **The plan:** INTEGRATION.md, SKL-1 to SKL-18 and SHL-1 to SHL-15. Each names the functions that hold it. They are Go tests on fakes, with no model and no network.
+- **The plan:** INTEGRATION.md, SKL-1 to SKL-18 and SHL-1 to SHL-17. Each names the functions that hold it. They are Go tests on fakes, with no model and no network.
 - **SKL-8 needs SkillHub on the disk:** set `UR_SKILLHUB` to its `SkillHub` folder and `UR_SKILLHUB_TASKS` to Skill2Env's tasks. It is skipped without them.
 - **On a real network, by hand,** since no test does it yet:
   - `ur bash 'ls /evs; cd /evs/<name>; git log | head'` on a repository that is Git and on one that isn't
   - `ur bash 'buffer; echo a > /evs/<name>/a; echo b > /evs/<name>/b; sync'`: one new version, not two
   - a script of an agent that sends mail: it stops at that command, and a yes sends one message
+  - `ur bash ifconfig` with `ur tun` up and after `ur tun down`, on Linux, macOS and Windows: the name, the routes and the counts are the tunnel's, and nothing of the computer's own network is there
   - `ur ls /evs` with a repository of passwords: its name is there and nothing in it opens
   - the library on a phone without Wi-Fi: it waits, and the page says so
   - with "Report missing commands" on, `ur bash ffmpeg` a day before: `bringyourctl bash missing-commands` has it once

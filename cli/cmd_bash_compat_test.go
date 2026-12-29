@@ -130,6 +130,13 @@ func testCompatTree(ctx context.Context, t *testing.T) (tree map[string]*testCom
 
 const testCompatFolder = "../bash/testdata/compat"
 
+// compat.Interfaces as a daemon has it.
+func testCompatTunnel() *sidecar.TunnelView {
+	return &sidecar.TunnelView{Name: "ur-main", Mtu: 1280, Tunnel: sidecar.TunnelUp, Network: "plum-home", State: "enforcing_doc", Block: "100.72.0.0/16", Addresses: []string{"100.72.3.7"}, EgressMode: "exits",
+		Carried: &sidecar.TunnelCarried{Routes: []string{"100.72.0.0/16"}, Resolver: "100.72.0.53", Zones: []string{"plum-home.example", "72.100.in-addr.arpa"}, DefaultTraffic: "egress", Exits: []string{"lantern"},
+			Received: sidecar.TunnelTraffic{PacketCount: 5120, ByteCount: 4193280}, Sent: sidecar.TunnelTraffic{PacketCount: 3001, ByteCount: 412009}}}
+}
+
 // The repository of a name below /evs, and its path there.
 func testCompatPlace(name string) (repo string, inner string) {
 	repo, inner, _ = strings.Cut(strings.TrimPrefix(name, "/evs/"), "/")
@@ -195,7 +202,7 @@ func newTestCompatNetwork(t *testing.T, ctx context.Context, net *sidecartest.Ne
 		empty := func(name string, reply any) *sidecar.DaemonMethod {
 			return &sidecar.DaemonMethod{Name: name, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) { return reply, nil }}
 		}
-		for _, method := range slices.Concat(sidecar.DaemonScriptMethods(sidecar.DefaultScriptSettings()), urBashMissingMethods(target), []*sidecar.DaemonMethod{sidecar.DaemonRgMethod(), empty(urMethodIdList, &urIdListReply{}), empty(urMethodBurnerList, &urBurnerListReply{})}) {
+		for _, method := range slices.Concat(sidecar.DaemonScriptMethods(sidecar.DefaultScriptSettings()), urBashMissingMethods(target), []*sidecar.DaemonMethod{sidecar.DaemonRgMethod(), empty(urMethodIdList, &urIdListReply{}), empty(urMethodBurnerList, &urBurnerListReply{}), empty(urMethodTunStatus, testCompatTunnel())}) {
 			if err := daemon.RegisterMethod(self.watched(method)); err != nil {
 				t.Fatal(err)
 			}

@@ -117,7 +117,7 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
-		Commands: session.commands(), Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
+		Commands: session.commands(), Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
 		Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}, script)
 	if err != nil && ctx.Err() == nil {
@@ -224,6 +224,20 @@ func (self *urScript) missing(name string) string {
 		self.missingNames = append(self.missingNames, name)
 	}()
 	return urScriptHints[path.Base(name)]
+}
+
+// The tunnel as the daemon shows it to whoever runs the script.
+func (self *urScript) interfaces(ctx context.Context) ([]*bash.Interface, error) {
+	view := &sidecar.TunnelView{}
+	err := self.cli.callDaemon(ctx, urMethodTunStatus, &urTunParams{Network: self.network}, false, view)
+	if refused, ok := errors.AsType[*sidecar.DaemonRpcError](err); ok {
+		// the reason alone, as that this device is in no network
+		return nil, errors.New(refused.Message)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return scriptevs.Interfaces(view), nil
 }
 
 // Commands that take a ur:// url where they take a file or a repo.
