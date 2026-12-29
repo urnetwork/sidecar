@@ -328,18 +328,21 @@ type ComputeTierReview struct {
 	AtRenewal bool `json:"at_renewal,omitempty"`
 }
 
-// Whether other is the same change, field by field. Each read of the plans makes its own copy of the id of the device
-// whose app reported a store's plan, so two reviews are never compared with ==. No review is the same as none.
+// Whether other is the same change, field by field and never with ==, since each read of the plans makes its own copy of the
+// id of the device whose app reported a store's plan. The service answers that id to a member who may buy alone, and only
+// once an app has reported it (§48.6), so a review without it says nothing of the device. The device's name is what the
+// config of whoever read the plans calls it, and no part of the change.
 func (self *ComputeTierReview) Same(other *ComputeTierReview) bool {
 	if self == nil || other == nil {
 		return false
 	}
 	a, b := *self, *other
 	aDevice, bDevice := a.Current.StoreSidecarId, b.Current.StoreSidecarId
-	if (aDevice == nil) != (bDevice == nil) || aDevice != nil && *aDevice != *bDevice {
+	if aDevice != nil && bDevice != nil && *aDevice != *bDevice {
 		return false
 	}
 	a.Current.StoreSidecarId, b.Current.StoreSidecarId = nil, nil
+	a.Current.StoreDevice, b.Current.StoreDevice = "", ""
 	return a == b
 }
 
