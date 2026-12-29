@@ -1102,10 +1102,16 @@ type programScheduleVersion struct {
 	actionId []byte
 }
 
-// Whether the person took back some of what was approved, by turning the schedule off or narrowing it. Only an act of
-// theirs starts it again (§29.10). nil is a schedule that never was.
+// Whether the person took back some of what was approved, by turning the schedule off or narrowing it, or the schedule is
+// paused for a reason that an approval doesn't change, such as its budget. Only an act of theirs starts it again (§29.10).
+// One that the runner paused because no approval covered its program waits for just that approval. nil is a schedule that
+// never was.
 func (self *programScheduleVersion) withdrawn() bool {
-	return self != nil && (self.body.GetState() != programScheduleStateActive || len(self.body.GetNarrowedScopeJson()) != 0)
+	if self == nil {
+		return false
+	}
+	awaited := self.body.GetState() == programScheduleStatePaused && self.body.GetOffReason() == ProgramScheduleReasonApproval
+	return self.body.GetState() != programScheduleStateActive && !awaited || len(self.body.GetNarrowedScopeJson()) != 0
 }
 
 // One session entry in the writer's journal, as far as a scheduled run's root is told by it (scheduledRoot).
