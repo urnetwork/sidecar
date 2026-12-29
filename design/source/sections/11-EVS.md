@@ -1138,9 +1138,10 @@ place     PUT /evs/v1/repos/<id> first creates place/<repo_id> {cluster id, crea
           sidecar whose admin of the repo evs's guard honored (in config every config writer, owner decision 352),
           place/ keeping the cluster and creator it names, so another admin places such a repo whose creator is
           gone with its repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought
-          back place/ alone (owner decision 567); a whole move's driver, a repo admin,
-          continues any repo's, since a store coming back meets the placements it left, whichever device created
-          the repo, and repo/ takes it only into its own tombstone (11.13.1); any other gets 409 REPO_PLACED and picks
+          back place/ alone (owner decision 567); a move's driver, a repo admin, continues any repo's, moved whole or
+          one after the other, since a storage coming back meets the placements it left, whichever device created
+          the repo, and repo/ takes it only into its own tombstone (11.13.1); a store that merges brings repos of
+          another log, which left no placement, and continues none; any other gets 409 REPO_PLACED and picks
           another id (owner decision 411); only then does it write
           repo/<id> there (If-None-Match), so of two racing creates exactly one places the repo, and a retry never
           moves it

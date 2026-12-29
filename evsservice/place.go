@@ -15,8 +15,9 @@
 //     repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought back place/ alone.
 //     The same goes for the listeners repo, and for a Team's directory and team record, whose ids the network's log
 //     names and no other admin may replace with its own (§8.8): any of their admins continues them.
-//     A whole move's place continues too, whichever device created the repo, for the admin that runs the move: a store
-//     coming back meets the placements it left, and repo/ takes it only into its own tombstone.
+//     A move's place continues too, of a whole store or of one repo after the other, whichever device created the repo,
+//     for the admin that runs the move: a storage coming back meets the placements it left, and repo/ takes it only
+//     into its own tombstone. A store that merges brings repos of another log, which left no placement here.
 //     Any other gets 409 REPO_PLACED and picks another id (owner decision 411), so of two racing creates exactly one
 //     writes place/, and a retry never moves it. An unknown outcome whose read finds no place/ never landed and
 //     never will (§19.6's settle rule), and the same bytes go once more.
@@ -241,8 +242,8 @@ func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts, migra
 }
 
 // A placement is resumed by its creator. Any admin can also resume the config, the listeners repo or a Team's directory
-// or record, each the network's one at its signed id, and the admin that brings a store back whole any repo's, which is
-// the one that left under that id.
+// or record, each the network's one at its signed id, and the admin that moves a storage back any repo's, which is the one
+// that left under that id.
 // The saved cluster and creator stay fixed, and If-None-Match leaves racing writers one repo object.
 func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, migration evsMigrationPlacement, held *sidecar.EvsRepoPlace) (*sidecar.EvsRepoPlace, bool) {
 	creator := held.CreatorSidecarId == request.SidecarId
@@ -250,7 +251,8 @@ func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, m
 	singleton := (facts.Kind == protocol.RepoKind_REPO_KIND_CONFIG || facts.Kind == protocol.RepoKind_REPO_KIND_LISTENERS ||
 		sidecar.EvsRepoKindTeams(facts.Kind)) && request.Rights.Has(sidecar.AclEvsAdmin)
 	// what stands there still decides: only the tombstone it left, or its own arrival, takes it (createRepoObject)
-	returns := migration.whole && request.Rights.Has(sidecar.AclEvsAdmin)
+	merges := len(migration.sourceGenesis) != 0
+	returns := (migration.whole || migration.id != (sidecar.Id{}) && !merges) && request.Rights.Has(sidecar.AclEvsAdmin)
 	if !creator && !singleton && !returns {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return nil, false
