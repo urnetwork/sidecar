@@ -119,6 +119,8 @@ type InferPullArgs struct {
 	Log Logger
 	// The bytes free to this process on a directory's volume; nil reads the OS's.
 	FreeByteCount func(directory string) (int64, error)
+	// Told each time a pull left a model's files whole. It returns promptly. Nil for nobody.
+	Installed func()
 }
 
 // Pulls local models and removes them (see the file comment).
@@ -131,6 +133,7 @@ type InferPull struct {
 	clock           Clock
 	log             Logger
 	freeByteCount   func(directory string) (int64, error)
+	installed       func()
 	// the engine's release's client: no jar, no credential, its redirects held to https and the release's hosts
 	engineClient *http.Client
 
@@ -183,6 +186,7 @@ func NewInferPull(args *InferPullArgs) (*InferPull, error) {
 		clock:           clockOrReal(args.Clock),
 		log:             loggerOrDefault(args.Log),
 		freeByteCount:   freeByteCount,
+		installed:       args.Installed,
 		engineLocks:     map[string]*sync.Mutex{},
 	}
 	engineTransport := args.EngineTransport
@@ -343,6 +347,9 @@ func (self *InferPull) Pull(ctx context.Context, name string, listener func(*Inf
 			FileIndex:      fileCount,
 		})
 	})
+	if err == nil && self.installed != nil {
+		self.installed()
+	}
 	return err
 }
 

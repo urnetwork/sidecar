@@ -40,6 +40,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/urnetwork/connect"
 )
 
 // The key's name in the harness config's object.
@@ -934,6 +936,19 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			failed: func(err error) {
 				sidecar.log.Warningf("[models]the settings were not kept for offline use: %v", err)
 			},
+			awaitClients: sidecar.awaitConfigClients,
+			awaitReadable: func(ctx context.Context) error {
+				if err := sidecar.awaitStartRead(ctx); err != nil {
+					return err
+				}
+				_, err := sidecar.awaitMemberVaultKey(ctx)
+				return err
+			},
+			readAheadEnded: func(err error) {
+				if err != nil && sidecar.ctx.Err() == nil {
+					sidecar.log.Infof("[models]the settings were not read ahead of a start without a network: %v", err)
+				}
+			},
 		},
 		Saver: sidecar,
 	})
@@ -1124,6 +1139,33 @@ func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRe
 		return nil, err
 	}
 	return readHarnessModelsKey(config, models.settings, models.infer), nil
+}
+
+// Reads the person's settings once in the background where this device keeps no copy of them yet, so that a chat with a model on it can
+// start without a network (models_member_held.go): when the Harness starts, and when a local model's install ends. Returns at once.
+func (self *Sidecar) ReadSettingsAhead() {
+	models, err := self.models()
+	if err != nil || self.enclaveInferenceSponsor() != nil || self.webFetchEnclave() {
+		return
+	}
+	go connect.HandleError(func() { models.store.readAhead(self.ctx) })
+}
+
+// Waits until the network's verified state and its file client stand, which after a start they do once the app is unlocked. Only ctx ends
+// the wait before.
+func (self *Sidecar) awaitConfigClients(ctx context.Context) error {
+	for {
+		// armed before the look, so what lands between them wakes the wait
+		_, changed := self.WatchMemberReplica()
+		if _, ok := self.authority().(*ConfigAuthority); ok && self.EvsClient() != nil {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // The models key store holds now, as Sidecar.ModelsKey reads it.

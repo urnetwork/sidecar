@@ -196,6 +196,12 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		Settings: inferSettings,
 		Clock:    settings.Clock,
 		Log:      log,
+		// the files are every network's here, so each one's settings may be missing for a start without a network
+		Installed: func() {
+			for _, hosted := range daemon.Sidecars() {
+				hosted.Sidecar.ReadSettingsAhead()
+			}
+		},
 	})
 	if err != nil {
 		log.Warningf("[ur]no local model pulls here: %s", err)

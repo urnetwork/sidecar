@@ -146,6 +146,8 @@ func TestPullModelThroughChunkedDownload(t *testing.T) {
 	world.settings.ModelChunkFetchConcurrency = 1
 	device := testInferDevice("android/arm64", InferDeviceClassPhone, 8, false)
 	pull, _ := newTestInferPull(t, world, testInferPullManifest(world, nil), device, false)
+	installs := 0
+	pull.installed = func() { installs += 1 }
 	// the connection is cut at chunk 2: its answer is held until the pull has given up on it
 	ctx, cancel := context.WithCancel(context.Background())
 	released := make(chan struct{})
@@ -166,10 +168,16 @@ func TestPullModelThroughChunkedDownload(t *testing.T) {
 	if _, err := pull.WholePath(context.Background(), world.file); !errors.Is(err, ErrInferModelNotWhole) {
 		t.Errorf("a part opened: %v", err)
 	}
+	if installs != 0 {
+		t.Error("a pull stopped mid-file told of an install")
+	}
 	world.setGate(nil)
 	heard := &testInferPullHeard{}
 	if err := pull.Pull(context.Background(), "local-test-model", heard.listener); err != nil {
 		t.Fatal(err)
+	}
+	if installs != 1 {
+		t.Errorf("the pull that left the file whole told of %d installs", installs)
 	}
 	counts := world.chunkCounts("api")
 	for chunk := range 5 {

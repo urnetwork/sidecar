@@ -807,8 +807,10 @@ func (self *storageLeaving) noteQueue(running *Sidecar) error {
 }
 
 // Has the store join look again at what waits for this device's own store, once the host made its evs client: a daemon
-// makes it only after its follower stands, which the pass that went over does not wait for.
+// makes it only after its follower stands, which the pass that went over does not wait for. What waits for the client
+// itself looks again too (WatchMemberReplica).
 func (self *Sidecar) StoreClientsStand() {
+	self.memberReplicaChanged()
 	if self.queueLeftWaits() {
 		self.storageJoin().signal(false)
 	}
