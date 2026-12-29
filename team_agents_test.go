@@ -529,8 +529,13 @@ func TestTeamAgentGrantIsGivenUp(t *testing.T) {
 		world.api.answers = append(world.api.answers, "dropped")
 	}
 	world.gate.approve(t, world.asked(t, TeamAgentLevelPrompt), world.net.owner, world.net.ownerMemberId)
-	if again, _ := keeper.presentGranted(t.Context()); again != teamAgentTryWait || len(world.api.posts) == 0 {
+	again, err := keeper.presentGranted(t.Context())
+	if again != teamAgentTryWait || len(world.api.posts) == 0 {
 		t.Fatalf("%d posts, the next in %s", len(world.api.posts), again)
+	}
+	// what the log is told of the wait names its cause
+	if unconfirmed := (*AclGrantUnconfirmedError)(nil); !errors.As(err, &unconfirmed) {
+		t.Errorf("an access that isn't filed yet is said to wait for %v", err)
 	}
 	world.clock.advance(48 * time.Hour)
 	posts := len(world.api.posts)

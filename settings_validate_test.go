@@ -279,6 +279,8 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 	}
 
 	want := []string{
+		"settings.ProtocolSettings.ContractRenewTimeout",
+		"settings.ProtocolSettings.ContractAckTimeout",
 		"settings.ProtocolSettings.UnhintedRefetchInterval",
 		"settings.KeychainSettings.AutoLockTimeout",
 		"settings.LocalSettings.AppGroupLookInterval",
