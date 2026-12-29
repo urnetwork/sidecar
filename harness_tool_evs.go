@@ -420,6 +420,8 @@ type harnessEvsRepoOut struct {
 // evs_repos' data, MCP's.
 type harnessEvsReposOut struct {
 	Repos []*harnessEvsRepoOut `json:"repos"`
+	// What a query picked of them.
+	Note string `json:"note,omitempty"`
 }
 
 // evs_list's arguments, MCP's.
@@ -582,7 +584,11 @@ func (self harnessQueuedReads) ReadHead(ctx context.Context, args *EvsReadArgs, 
 // evs_repos: the repos the sidecar may read, by id and kind, and whether it may write each, each but the config repo with
 // its url and main's ref mode where they can be told; then the secret repos, locked, as ls /evs shows them.
 func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
-	if err := harnessDesignArgs(args, &struct{}{}); err != nil {
+	in := &struct {
+		// taken and not declared (harnessToolTaken)
+		Query string `json:"query"`
+	}{}
+	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, err
 	}
 	if network.Identity() == nil {
@@ -635,6 +641,7 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 			}
 		}
 	}
+	out.Repos, out.Note = PickRepos(out.Repos, in.Query, func(row *harnessEvsRepoOut) (string, string) { return row.RepoId, row.Name })
 	return result.toolResult(network, out, nil)
 }
 

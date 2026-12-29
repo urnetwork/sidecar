@@ -58,7 +58,7 @@ func harnessCrossingResult(fields *protocol.ContextFields, node *sessionContinue
 				Changes []json.RawMessage `json:"changes"`
 				Items   []json.RawMessage `json:"items"`
 			}
-			if json.Unmarshal(call.Arguments, &named) != nil {
+			if json.Unmarshal(call.recordedArguments(), &named) != nil {
 				return false
 			}
 			count := len(named.Events) + len(named.Changes) + len(named.Items)

@@ -216,9 +216,15 @@ func (self *harnessAgent) reviewTool(ctx context.Context, tc *HarnessPiToolCall)
 	if !ok {
 		return nil, ErrHarnessReviewBlocked
 	}
+	// what the call will do, as it was read and as the invocation gets it
+	args, _, err := harnessJobArguments(tc)
+	if err != nil {
+		return nil, errHarnessAgentArguments
+	}
 	resolved := *tc
+	resolved.Arguments, resolved.reading = args, nil
 	if tc.Name == harnessToolUr {
-		command, err := self.urInvocation(ctx, spec, tc.Arguments)
+		command, err := self.urInvocation(ctx, spec, args)
 		if err != nil {
 			return nil, err
 		}

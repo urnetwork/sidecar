@@ -49,7 +49,7 @@ func (*harnessProblemTool) Description() string {
 
 // Bound the report before the handler sees it.
 func (*harnessProblemTool) Schema() []byte {
-	return []byte(`{"type":"object","properties":{"what":{"type":"string","minLength":1,"maxLength":120},"why":{"type":"string","minLength":1,"maxLength":300},"blocks":{"type":"boolean"}},"required":["what","why"],"additionalProperties":false}`)
+	return []byte(`{"type":"object","properties":{"what":{"type":"string","minLength":1},"why":{"type":"string","minLength":1},"blocks":{"type":"boolean"}},"required":["what","why"],"additionalProperties":false}`)
 }
 
 // Order writes with the other tools in the turn.

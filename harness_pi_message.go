@@ -78,6 +78,9 @@ type HarnessPiToolCall struct {
 	Id        string
 	Name      string
 	Arguments json.RawMessage
+	// What Arguments are read as (harness_tool_reading.go), once the call was read. It stands beside the model's words, which
+	// the record keeps, and counts only while Arguments are the ones it was made of.
+	reading *ToolReading
 }
 
 // One content block, its members in Pi's order.

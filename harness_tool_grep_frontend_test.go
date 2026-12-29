@@ -11,6 +11,12 @@ import (
 
 const harnessGnuGrepInvalidEnvelope = `grep: invalid argv envelope: rg expects an object with an "args" array of strings`
 
+// What the reading of a call answers before the tool runs, for a member that no grep has and for a second way to search.
+const (
+	harnessGrepUnknownMember = `Arguments accepts only "args", "background", "context", "glob", "ignoreCase", "limit", "literal", "path", "pattern".`
+	harnessGrepBothWays      = `"args" and "ignoreCase" both say how to search. Give "args" alone, or "pattern" with the other members.`
+)
+
 type harnessGnuGrepFrontendTestCall struct {
 	id      string
 	input   string
@@ -33,7 +39,7 @@ func TestHarnessGnuGrepFrontendNative(t *testing.T) {
 		{
 			id:    "nested-args",
 			input: `{"pattern":"a+b","path":"notes.txt","literal":true,"ignoreCase":true,"previous":{"args":["absent"]}}`,
-			text:  piText,
+			text:  harnessGrepUnknownMember, isError: true,
 		},
 		{
 			id: "argv", input: `{"\u0061rgs":["-Fn","a+b","notes.txt"]}`,
@@ -65,17 +71,17 @@ func TestHarnessGnuGrepFrontendNative(t *testing.T) {
 			input: `{"args":["-HnF","a+b","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt"]}`,
 			text:  strings.Repeat("notes.txt:3:a+b\n", 6) + outputStop, details: `{"exit_code":0,"stop":"output byte limit"}`,
 		},
-		// The call admission checks each word against the declaration before the tool runs; the tool's own envelope
-		// check, which refuses the same call, is TestHarnessGnuGrepFrontendRawEnvelope's.
+		// The call is read and each word checked against the declaration before the tool runs; the tool's own envelope
+		// check, which refuses the same calls, is TestHarnessGnuGrepFrontendRawEnvelope's.
 		{
 			id: "malformed", input: `{"args":["-F",null,"notes.txt"]}`,
-			text: `Arguments member "args" item must have type string.`, isError: true,
+			text: `Arguments member "args" item 2 must have type string.`, isError: true,
 		},
-		{id: "mixed", input: mixedInput, text: harnessGnuGrepInvalidEnvelope, isError: true},
+		{id: "mixed", input: mixedInput, text: harnessGrepBothWays, isError: true},
 		{id: "pi-no-pattern", input: `{"path":"notes.txt","literal":true}`, text: harnessGnuGrepNoPattern, isError: true},
 		{
 			id: "extra-member", input: `{"args":["-F","a+b","notes.txt"],"unused":true}`,
-			text: harnessGnuGrepInvalidEnvelope, isError: true,
+			text: harnessGrepUnknownMember, isError: true,
 		},
 		{
 			id: "evs", input: `{"args":["-f","missing-pattern","notes.txt","ur://fixture/opaque"]}`,
@@ -88,7 +94,7 @@ func TestHarnessGnuGrepFrontendNative(t *testing.T) {
 	})
 	testHarnessGnuGrepFrontend(t, nil, []harnessGnuGrepFrontendTestCall{
 		{id: "pi", input: piInput, text: piText},
-		{id: "pi-extra", input: mixedInput, text: piText},
+		{id: "pi-mixed", input: mixedInput, text: harnessGrepBothWays, isError: true},
 		// Pi's grep declares no args and requires a pattern, so the call admission refuses an args call to it before
 		// any search runs.
 		{

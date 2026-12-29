@@ -187,7 +187,7 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, result
 				Path    string `json:"path"`
 				Command string `json:"command"`
 			}
-			if json.Unmarshal(call.Arguments, &in) != nil {
+			if json.Unmarshal(call.recordedArguments(), &in) != nil {
 				continue
 			}
 			considered = true

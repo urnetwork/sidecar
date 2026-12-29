@@ -114,7 +114,7 @@ func TestHarnessWorkPlanReminderCadence(t *testing.T) {
 		case 3:
 			calls = append(calls, harnessToolsCall([3]string{"absent_clear", AgentToolWorkPlan, `{"goal":null}`}))
 		case 4:
-			calls = append(calls, harnessToolsCall([3]string{"invalid_report", AgentToolWorkPlan, `{"goal":42}`}))
+			calls = append(calls, harnessToolsCall([3]string{"invalid_report", AgentToolWorkPlan, `{"goal":["plum","pear"]}`}))
 		default:
 			calls = append(calls, harnessToolsCall([3]string{fmt.Sprintf("lookup_%d", i), "lookup", fmt.Sprintf(`{"example":%d}`, i)}))
 		}

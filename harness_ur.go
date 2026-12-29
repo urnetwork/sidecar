@@ -291,7 +291,7 @@ func harnessUrCard(event *HarnessEvent, call *HarnessPiToolCall, commandTool str
 		var args struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(call.Arguments, &args) == nil {
+		if json.Unmarshal(call.readArguments(), &args) == nil {
 			event.SetField("command", args.Command)
 			event.SetField("commandTool", commandTool)
 		}
@@ -304,7 +304,7 @@ func (self *harnessAgent) toolStartEvent(ctx context.Context, call *HarnessPiToo
 	event := NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments)
 	if call.Name == harnessToolUr {
 		if _, spec, ok := self.toolSet.tool(call.Name); ok {
-			if resolved, err := self.urInvocation(ctx, spec, call.Arguments); err == nil {
+			if resolved, err := self.urInvocation(ctx, spec, call.readArguments()); err == nil {
 				return harnessUrCard(event, call, resolved.spec.Name)
 			}
 		}

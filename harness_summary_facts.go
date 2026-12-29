@@ -35,7 +35,7 @@ func (self *harnessSummaryFacts) completed(writtenPath string, call *HarnessPiTo
 		return
 	}
 	var in harnessBashArgs
-	if json.Unmarshal(call.Arguments, &in) == nil && in.Command != nil {
+	if json.Unmarshal(call.recordedArguments(), &in) == nil && in.Command != nil {
 		self.commands = harnessNewestOnce(self.commands, *in.Command, self.count)
 	}
 }
@@ -70,9 +70,9 @@ func harnessWrittenName(call *HarnessPiToolCall) string {
 	}{}
 	switch call.Name {
 	case "write", "edit":
-		json.Unmarshal(call.Arguments, &written)
+		json.Unmarshal(call.recordedArguments(), &written)
 	case "apply_patch":
-		if patch, err := harnessParsePatch(call.Arguments); err == nil {
+		if patch, err := harnessParsePatch(call.readArguments()); err == nil {
 			written.Path = patch.Path
 		}
 	}

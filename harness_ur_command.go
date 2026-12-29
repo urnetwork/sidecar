@@ -179,8 +179,8 @@ func harnessUrRefusal(words []string) error {
 	return nil
 }
 
-// A command argument by the handler's declared type. Validate the full payload again against the schema
-// after converting argv. No option is copied through unless the handler actually declares it.
+// A command argument by the handler's declared type, or the word itself where it isn't JSON. The full payload is read and
+// checked by the schema after converting argv. No option is copied through unless the handler actually declares it.
 func harnessUrValue(property *harnessToolSchema, word string) (any, bool) {
 	if property == nil {
 		return nil, false
@@ -191,7 +191,10 @@ func harnessUrValue(property *harnessToolSchema, word string) (any, bool) {
 	}) {
 		return word, true
 	}
-	return readHarnessToolSchemaJSON([]byte(word))
+	if value, ok := readHarnessToolSchemaJSON([]byte(word)); ok {
+		return value, true
+	}
+	return word, true
 }
 
 // Convert the arguments after the command name to the same JSON its typed tool takes. Reject duplicates,
@@ -342,8 +345,11 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 	if err != nil {
 		return nil, invalid
 	}
-	if issue := schema.checkArguments(data, limit); issue != "" {
+	// a word has no type, so nothing of how it was read is worth a note
+	reader := &ToolArguments{name: self.tool, schema: schema, limit: limit, reads: func() bool { return false }}
+	reading := reader.Read(data)
+	if issue := reading.Refusal(); issue != "" {
 		return nil, fmt.Errorf("%w. %s", invalid, issue)
 	}
-	return data, nil
+	return reading.Arguments(), nil
 }

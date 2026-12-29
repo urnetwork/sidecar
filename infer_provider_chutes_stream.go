@@ -34,7 +34,8 @@
 // held until the whole answer has passed every check, since a tool acts: then each call's arguments must read as one
 // JSON object, as they came, and nothing is filled in or repaired. The Harness holds them to the tool's schema before the
 // tool runs, and shows them where a person has to agree, as it does for every model; for a program outside, which runs
-// its own tools, the schema is checked here.
+// its own tools and gets the words as they came, the schema is checked here, by what the Harness itself would take
+// (harness_tool_reading.go).
 //
 // Safe for concurrent use as the half is: an opener and a reader belong to one call.
 
@@ -377,7 +378,13 @@ func inferChutesCheckCalls(request *InferRequest, calls []*InferEvent) error {
 		if !outside {
 			continue
 		}
-		if schema := offered.schemas[call.Name]; schema != nil && schema.checkArguments([]byte(call.Arguments), 0) != "" {
+		schema := offered.schemas[call.Name]
+		if schema == nil {
+			continue
+		}
+		// a call that the Harness would take, written another way, is no broken stream (harness_tool_reading.go)
+		reader := &ToolArguments{schema: schema, reads: func() bool { return false }}
+		if reader.Read([]byte(call.Arguments)).Refusal() != "" {
 			return inferOpenAiStreamFailed("a tool call's arguments do not fit the tool")
 		}
 	}
