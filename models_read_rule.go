@@ -45,6 +45,40 @@ func (self *Sidecar) McpModelFloor(ctx context.Context, networkId Id) (ComputeMo
 	return rule, err
 }
 
+// Whether the store that holds this person's settings gives no answer now, for an act of an agent on this device's own
+// files, which needs no network (DESIGN 16.7's restore): it goes on, and is told nothing of what it did, since nothing
+// says what rule holds. The store has the time a turn on this device gives it (DESIGN-COMPUTE 7.10). Settings that are
+// refused or don't read are an answer, and no reason to go on.
+func (self *Sidecar) McpModelFloorAway(ctx context.Context, networkId Id) bool {
+	identity := self.Identity()
+	if identity == nil || identity.NetworkId != networkId || networkId == (Id{}) {
+		return false
+	}
+	models, err := self.models()
+	if err != nil {
+		return false
+	}
+	limit := DefaultModelsKeySettings().ConfigOfflineAfter
+	if models.settings != nil {
+		limit = models.settings.ConfigOfflineAfter
+	}
+	// a hosted store that is down is refused by its front, again and again until the limit
+	var refusal error
+	silent, err := askStore(ctx, clockOrReal(self.clock), limit, func(ctx context.Context) error {
+		ctx, answers := withStoreAnswers(ctx)
+		_, err := self.ModelsKey(ctx)
+		refusal = answers.refused()
+		return err
+	})
+	switch {
+	case err == nil:
+		return false
+	case refusal != nil:
+		return harnessStoreAway(refusal)
+	}
+	return silent || harnessStoreAway(err)
+}
+
 // currentMcpReadRule for a read that goes ahead or not by it. Every statement moves the head a moment before its policy
 // is installed, and that moment is no answer about the rule: this waits it out, within ReadRuleMovedTimeout. A device
 // that has no policy, or no head, is refused at once. Nil settings are the defaults.

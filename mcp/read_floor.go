@@ -22,6 +22,12 @@ type mcpReadSource interface {
 	McpModelFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error)
 }
 
+// A network that says soon whether its person's settings can't be read at all now. One that doesn't say it is asked by
+// McpModelFloor alone.
+type mcpReadAway interface {
+	McpModelFloorAway(ctx context.Context, networkId sidecar.Id) bool
+}
+
 // Only a network hosting the gateway can prove a live grant for this process.
 type mcpReadGateway interface {
 	McpReadGrant(process sidecar.ProcessIdentity, harness string) (sidecar.Id, error)
@@ -44,6 +50,10 @@ var errMcpFloorCommandRan = NewMcpError(McpCodeRefused, "model_refused: the comm
 // An apply of run_restore that ran while the floor or the handle changed: the same preview_id answers the recorded
 // result again, and moves nothing twice.
 var errMcpFloorRestoreRan = NewMcpError(McpCodeRefused, "model_refused: the restore ran, and what it did is not returned, because the model policy or this session changed while it ran. The same preview_id answers it once this session may read again.", false)
+
+// An apply of run_restore while the store that holds the person's settings is away (DESIGN §16.7: a restore needs no
+// network): it ran, and its session hears no more until the rule can be read.
+var errMcpFloorRestoreRanAway = NewMcpError(McpCodeRefused, "model_refused: the restore ran, and what it did is not returned, because the model policy cannot be read while the network's storage does not answer. The same preview_id answers it once this session may read again.", false)
 
 // Replacing a grant, process, network or sidecar while a tool is computing a result must not transfer that result.
 type mcpReadBinding struct {
@@ -71,32 +81,53 @@ func (self *McpSession) readProcess() (sidecar.ProcessIdentity, bool) {
 	return now.harness, true
 }
 
-// Inspect the current session for an R result or a private resource.
-func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
+// The network whose rule binds the call: one with an installed policy, whose sidecar is still the session's own and may
+// act. Every other is refused before any rule is read.
+func mcpFloorNetwork(call *McpCall) (McpToolNetwork, *sidecar.SidecarIdentity, error) {
 	network, ok := mcpToolNetworkOf(call)
 	if !ok || !network.PolicyInstalled() {
-		return mcpReadBinding{}, errMcpFloorUnknown
+		return nil, nil, errMcpFloorUnknown
 	}
 	if hosted, ok := network.(*mcpSidecarNetwork); ok && hosted.follow {
 		if call.Session == nil || call.Session.server == nil {
-			return mcpReadBinding{}, errMcpFloorUnknown
+			return nil, nil, errMcpFloorUnknown
 		}
 		current, found := call.Session.server.daemon.Network(call.NetworkId)
 		live, known := current.(*mcpSidecarNetwork)
 		if !found || !known || live.Sidecar != hosted.Sidecar {
-			return mcpReadBinding{}, errMcpFloorUnknown
+			return nil, nil, errMcpFloorUnknown
 		}
 		switch hosted.Status().State {
 		case sidecar.SidecarStateLocked, sidecar.SidecarStateUnenrolled, sidecar.SidecarStateRevoked:
-			return mcpReadBinding{}, errMcpFloorUnknown
+			return nil, nil, errMcpFloorUnknown
 		}
-	}
-	source, ok := network.(mcpReadSource)
-	if !ok {
-		return mcpReadBinding{}, errMcpFloorUnknown
 	}
 	identity := network.Identity()
 	if identity == nil {
+		return nil, nil, errMcpFloorUnknown
+	}
+	return network, identity, nil
+}
+
+// Whether the person's settings can't be read now because their store is away, on a network and for a session that a
+// read would be judged for.
+func mcpFloorAway(ctx context.Context, call *McpCall) bool {
+	network, _, err := mcpFloorNetwork(call)
+	if err != nil {
+		return false
+	}
+	source, ok := network.(mcpReadAway)
+	return ok && source.McpModelFloorAway(ctx, call.NetworkId)
+}
+
+// Inspect the current session for an R result or a private resource.
+func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
+	network, identity, err := mcpFloorNetwork(call)
+	if err != nil {
+		return mcpReadBinding{}, err
+	}
+	source, ok := network.(mcpReadSource)
+	if !ok {
 		return mcpReadBinding{}, errMcpFloorUnknown
 	}
 	rule, err := source.McpModelFloor(ctx, call.NetworkId)

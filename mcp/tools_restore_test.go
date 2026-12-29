@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -572,6 +573,66 @@ func TestMcpFloorHoldsARestore(t *testing.T) {
 	env.network.setReadFloor("", harness, none, nil)
 	if again := env.data(apply()); !slices.Equal(again.Restored, []string{"committed.txt"}) || len(env.writer.restores()) != 1 {
 		t.Fatalf("the same preview answers %+v with %d entries", again, len(env.writer.restores()))
+	}
+}
+
+// DESIGN §16.7: a restore needs no network, and a model that isn't on this device is told nothing that the person's
+// settings, read now, don't let it hear (DESIGN-COMPUTE §7.10, §47.6). So with their store away an apply that needs no
+// decision restores the files and is recorded, and its session hears only that it ran, also when it asks again. Once the
+// store answers, the same preview says what it did. A dry run, and an apply that a person must decide, wait for the store.
+func TestARestoreRunsWhileThePersonsStoreIsAway(t *testing.T) {
+	const version = "2025-06-18"
+	env := newTestRestoreToolEnv(t)
+	env.work.hookedWrite("toolu_1", "committed.txt", "edited\n")
+	conn := env.conn(version)
+	harness, none := env.claude.Process().Identity, sidecar.Id{}
+	call := func(arguments map[string]any) *testMcpResponse {
+		arguments["run_id"] = env.runId.String()
+		return env.call(conn, version, arguments)
+	}
+	refused := func(response *testMcpResponse, fragment string) {
+		t.Helper()
+		wantMcpError(t, response, McpCodeRefused, fragment)
+		if answer, err := json.Marshal(response); err != nil || bytes.Contains(answer, []byte("committed.txt")) {
+			t.Fatalf("with the store away a restore answered %s %v", answer, err)
+		}
+	}
+	preview := env.data(call(map[string]any{"dry_run": true}))
+	apply := func() *testMcpResponse {
+		return call(map[string]any{"dry_run": false, "preview_id": preview.PreviewId})
+	}
+	away := func() {
+		env.network.setReadFloor("", harness, none, fmt.Errorf("the models key: %w", sidecar.ErrStorageHolderOffline))
+	}
+
+	away()
+	refused(call(map[string]any{"dry_run": true}), "cannot verify")
+	for range 2 {
+		refused(apply(), "the restore ran")
+		if string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" || len(env.writer.restores()) != 1 {
+			t.Fatal("the apply did not restore, or is not recorded once")
+		}
+	}
+	// a rule that came on meanwhile holds, and no rule lets the session hear it
+	env.network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, none, nil)
+	refused(apply(), "turn Not private on")
+	env.network.setReadFloor("", harness, none, nil)
+	if told := env.data(apply()); !slices.Equal(told.Restored, []string{"committed.txt"}) || len(env.writer.restores()) != 1 {
+		t.Fatalf("the same preview answers %+v with %d entries", told, len(env.writer.restores()))
+	}
+
+	// a tainted run's restore is a person's to decide
+	env = newTestRestoreToolEnv(t)
+	env.work.hookedWrite("toolu_1", "committed.txt", "edited\n")
+	if err := env.hookTestEnv.network.runs.Taint(t.Context(), env.runId, sidecar.RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	conn, harness = env.conn(version), env.claude.Process().Identity
+	preview = env.data(call(map[string]any{"dry_run": true}))
+	away()
+	refused(apply(), "cannot verify")
+	if string(env.work.read("committed.txt")) != "edited\n" || len(env.writer.restores()) != 0 || len(env.network.actions()) != 0 {
+		t.Fatal("with the store away a restore that a person must decide moved a file, recorded an apply or asked them")
 	}
 }
 
