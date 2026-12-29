@@ -1,8 +1,8 @@
 //go:build !ios_extension
 
 // Several small files read together, for a reader of hundreds of them (a mail app's FETCH of a folder,
-// mail_imap_session.go): two round trips, one head, one raise of the read records and one look at the erasures for them
-// all, where ReadHead takes as many for each. The files of one push share a segment, of which evs sends a block of
+// mail_imap_session.go; an index's builder, evs_index_evs_content.go): two round trips, one head, one raise of the read
+// records and one look at the erasures for them all, where ReadHead takes as many for each. The files of one push share a segment, of which evs sends a block of
 // 64 KiB at least for any record in it, so what one read brought of it is kept for the reader's next: a segment's bytes
 // never change, while a slot is read again by each read, since an erasure takes a key out of it. Each file is verified
 // and released as ReadHead's one is, its erasure looked for after its key was fetched. It answers the plain case alone,
@@ -23,6 +23,10 @@ import (
 type evsTogether struct {
 	repo    *EvsRepo
 	refName []byte
+	// the ref itself, for a reader that knows it by its id; nil goes by refName
+	refId *Id
+	// whether each file comes with its push's provenance, each push's read once a read
+	provenance bool
 	// the segments the last read's files lie in, as far as reads brought them, nil before the first
 	segments *evsReadObjects
 	// the names of the segment ranges the cache kept for this reader
@@ -32,6 +36,11 @@ type evsTogether struct {
 // A reader of refName's small files, which the caller closes.
 func (self *EvsRepo) together(refName []byte) *evsTogether {
 	return &evsTogether{repo: self, refName: refName, keptRanges: map[string]bool{}}
+}
+
+// A reader of refId's small files and their provenance, which the caller closes.
+func (self *EvsRepo) togetherOf(refId Id) *evsTogether {
+	return &evsTogether{repo: self, refId: &refId, provenance: true, keptRanges: map[string]bool{}}
 }
 
 // Lets go of the segments held between reads.
@@ -55,7 +64,7 @@ func (self *evsTogether) read(ctx context.Context, paths []string, maxByteCount 
 	if ok, err := plain(); err != nil || !ok || len(paths) == 0 {
 		return err
 	}
-	refId, err := repo.resolveRefId(ctx, self.refName, nil)
+	refId, err := repo.resolveRefId(ctx, self.refName, self.refId)
 	if err != nil {
 		return err
 	}
@@ -63,6 +72,10 @@ func (self *evsTogether) read(ctx context.Context, paths []string, maxByteCount 
 	var keep evsReadCacheFunction
 	if evsReadCache != nil {
 		keep = evsReadCache(repo)
+	}
+	keepTexts := make([]func(version uint64, content *Blob), len(paths))
+	for index, path := range paths {
+		keepTexts[index] = repo.searchTextKeeper(refId, path)
 	}
 	result, err := repo.readWithin(ctx, refId, paths, 0, false, self.segments.blobBudget())
 	if err != nil {
@@ -92,19 +105,24 @@ func (self *evsTogether) read(ctx context.Context, paths []string, maxByteCount 
 	}
 	erasures := sync.OnceValues(func() ([]*EvsErasure, error) { return repo.ReadErasures(ctx, 0) })
 	keptSlots := map[string]bool{}
+	var provenances *evsProvenanceReads
+	if self.provenance {
+		provenances = newEvsProvenanceReads(repo, result.refId, result.head, result.keys)
+	}
+	observe, shown := repo.searchReadsObserver(), []*evsSearchRead{}
 	for index, verified := range result.replies {
 		if !evsReadsTogether(verified) {
 			continue
 		}
 		visit(index, func(out io.Writer) (*EvsFileInfo, error) {
-			args := &EvsReadArgs{RefName: self.refName, Path: paths[index], MaxByteCount: maxByteCount}
-			observe := repo.searchReadObserver(args)
+			args := &EvsReadArgs{RefName: self.refName, RefId: self.refId, Path: paths[index], MaxByteCount: maxByteCount}
 			out, opened := repo.searchOpenedReader(refId, args, out)
 			// the one file's own result, so the cache keeps none of the others' objects with it
 			one := &evsReadResult{
 				refId: result.refId, head: result.head, keys: result.keys, paths: result.paths[index : index+1],
 				replies: result.replies[index : index+1], objects: result.objects.of(verified.Entry), maxByteCount: maxByteCount,
 				erasures: func(context.Context, uint64) ([]*EvsErasure, error) { return erasures() }, keptRanges: self.keptRanges, keptSlots: keptSlots,
+				searchText: keepTexts[index],
 			}
 			defer one.objects.closeBeside(result.objects)
 			info, err := repo.reconstruct(ctx, one, verified, out)
@@ -112,17 +130,23 @@ func (self *evsTogether) read(ctx context.Context, paths []string, maxByteCount 
 				return nil, err
 			}
 			info.Path = paths[index]
+			if provenances != nil {
+				if info.Provenance, err = provenances.of(ctx, &EvsVerifiedStatement{Version: verified.CommitVersion, Statement: verified.Statement}); err != nil {
+					return nil, err
+				}
+			}
 			if keep != nil {
 				keep(ctx, one, verified, args, info)
 			}
-			if observe != nil {
-				observe(info)
-			}
+			shown = append(shown, &evsSearchRead{args: args, info: info})
 			if opened != nil {
 				opened(info)
 			}
 			return info, nil
 		})
+	}
+	if observe != nil && len(shown) != 0 {
+		observe(shown)
 	}
 	return nil
 }
