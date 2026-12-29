@@ -891,6 +891,7 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 // postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
 // EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+	pinAsked := self.importPinAsked(repoId, request)
 	reply, objects, err := self.sendReadResumed(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
@@ -905,7 +906,7 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
 	self.acceptMovedServed(repoId, request, reply)
 	// and an import's older history is taken before a pin past it refuses the head (evs_imported.go)
-	fell, err := self.takeImportServed(ctx, repoId, request, reply)
+	fell, err := self.takeImportServed(ctx, repoId, request, pinAsked, reply)
 	if err == nil && evsImportedErasuresAgain != nil {
 		evsImportedErasuresAgain(ctx, self, repoId)
 	}
