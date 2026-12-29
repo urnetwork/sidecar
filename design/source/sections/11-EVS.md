@@ -4288,7 +4288,10 @@ vouch     where the log has a merge entry of the source store, that entry judges
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands, which delays no turn in another repo and no device that ends meanwhile.
-                    A signer who goes in turn is signed for the same way
+                    A signer who goes in turn is signed for the same way. A repo that the store has yet to open, as
+                    one a merge is still bringing, is looked at again after 10 s, doubled to 10 min, until it opens:
+                    nothing in the log says when it does, and once its mover is gone a device that never looked can
+                    prove nothing of it
           keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
                     turns the repo's key once on the ladder the form carried (§10.5's merge row). It asks who vouches
                     for them apart from the history, again once whoever does may form the group no more, and turns the
