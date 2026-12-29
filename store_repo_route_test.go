@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -28,6 +29,8 @@ type testRepoStore struct {
 	// The first answers it gives, before any other.
 	statuses []int
 	asked    []string
+	// The devices whose keys its gkm serves.
+	readerKeys map[Id]*bridge.Signed
 }
 
 func (self *testRepoStore) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -52,6 +55,10 @@ func (self *testRepoStore) RoundTrip(request *http.Request) (*http.Response, err
 			writer.WriteHeader(http.StatusForbidden)
 			return
 		}
+		if request.URL.Path == "/gkm/reader-keys" {
+			self.serveReaderKeys(writer, request)
+			return
+		}
 		if strings.HasPrefix(request.URL.Path, "/gkm/") {
 			return
 		}
@@ -62,6 +69,33 @@ func (self *testRepoStore) RoundTrip(request *http.Request) (*http.Response, err
 		writer.WriteHeader(http.StatusConflict)
 		writer.Write(body)
 	})}).RoundTrip(request)
+}
+
+// The keys it has of the devices asked about, an empty one for each other. The caller holds the lock.
+func (self *testRepoStore) serveReaderKeys(writer http.ResponseWriter, request *http.Request) {
+	asked, reply := &protocol.GkmReaderKeysRequest{}, &protocol.GkmReaderKeysReply{}
+	body, err := io.ReadAll(request.Body)
+	if err == nil {
+		err = proto.Unmarshal(body, asked)
+	}
+	if err != nil {
+		self.t.Error(err)
+	}
+	for _, sidecarId := range asked.GetSidecarIds() {
+		id, err := IdFromBytes(sidecarId)
+		if err != nil {
+			self.t.Error(err)
+		}
+		readerKey := self.readerKeys[id]
+		if readerKey == nil {
+			readerKey = &bridge.Signed{}
+		}
+		reply.ReaderKeys = append(reply.ReaderKeys, readerKey)
+	}
+	if body, err = proto.Marshal(reply); err != nil {
+		self.t.Error(err)
+	}
+	writer.Write(body)
 }
 
 // What it was asked since the last time.
@@ -251,6 +285,48 @@ func TestStoreRouteForKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	stores.requireAsked(t, 1, 0)
+}
+
+// A device that was let in while the storage moves has its key with the hosted store alone, and one that uses the store at
+// home may have it there alone. What is sealed to either finds it, whichever store has the repo, and where both serve a key
+// it is the one of the repo's store, whose gkm takes no delivery to another.
+func TestStoreRouteReadsADevicesKeyAtBothStores(t *testing.T) {
+	moved, stays, phone, laptop, both, nobody := NewId(), NewId(), NewId(), NewId(), NewId(), NewId()
+	stores := newTestTwoStores(t, []Id{stays}, []Id{moved})
+	stores.gkm.SetRepoScopes([]GkmRepoScope{{RepoId: moved, Role: GkmScopeRoleRead}, {RepoId: stays, Role: GkmScopeRoleRead}})
+	key := func(name string) *bridge.Signed { return &bridge.Signed{Body: []byte(name)} }
+	stores.home.readerKeys = map[Id]*bridge.Signed{laptop: key("laptop"), both: key("at home")}
+	stores.hosted.readerKeys = map[Id]*bridge.Signed{phone: key("phone"), both: key("hosted")}
+	devices := []Id{phone, laptop, both, nobody}
+	requireKeys := func(when string, ctx context.Context, want ...string) {
+		t.Helper()
+		readerKeys, err := stores.gkm.ReaderKeys(ctx, devices)
+		if err != nil || len(readerKeys) != len(devices) {
+			t.Fatalf("%s: %d keys, %v", when, len(readerKeys), err)
+		}
+		for i, readerKey := range readerKeys {
+			if string(readerKey.GetBody()) != want[i] {
+				t.Errorf("%s: device %d is sealed to %q, not %q", when, i, readerKey.GetBody(), want[i])
+			}
+		}
+	}
+	// nothing has moved yet: home alone is asked
+	requireKeys("before the move", withGkmReaderRepo(t.Context(), stays), "", "laptop", "at home", "")
+	stores.requireAsked(t, 1, 0)
+	stores.repos.add(moved)
+	requireKeys("a repo that moved", withGkmReaderRepo(t.Context(), moved), "phone", "laptop", "hosted", "")
+	stores.requireAsked(t, 1, 1)
+	requireKeys("a repo still at home", withGkmReaderRepo(t.Context(), stays), "phone", "laptop", "at home", "")
+	stores.requireAsked(t, 1, 1)
+	// a late delivery reads one device's
+	readerKey, err := stores.gkm.ReaderKey(withGkmReaderRepo(t.Context(), moved), phone)
+	if err != nil || string(readerKey.GetBody()) != "phone" {
+		t.Errorf("a wrap for the new device is sealed to %q, %v", readerKey.GetBody(), err)
+	}
+	stores.requireAsked(t, 0, 1)
+	// the second store's silence leaves what the first one served
+	stores.home.set(func() { stores.home.silent = true })
+	requireKeys("with home silent", withGkmReaderRepo(t.Context(), moved), "phone", "", "hosted", "")
 }
 
 // The hosted store's log client while home is in use: only api's word that it has no log sends the device back.

@@ -174,7 +174,7 @@ func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView,
 	readerKeysBatchCount := max(1, client.settings.ReaderKeysBatchCount)
 	for first := 0; first < len(readerIds); first += readerKeysBatchCount {
 		batch := readerIds[first:min(first+readerKeysBatchCount, len(readerIds))]
-		readerKeys, err := client.args.Api.ReaderKeys(ctx, batch)
+		readerKeys, err := client.args.Api.ReaderKeys(withGkmReaderRepo(ctx, self.repoId), batch)
 		if err != nil {
 			return nil, err
 		}
@@ -949,7 +949,7 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 			// the reader list at this state does not show the audit reader (gkm_audit.go)
 			return gkmLatePassed, nil
 		}
-		signedKey, err := client.args.Api.ReaderKey(ctx, sidecarId)
+		signedKey, err := client.args.Api.ReaderKey(withGkmReaderRepo(ctx, self.repoId), sidecarId)
 		if err != nil {
 			return 0, err
 		}
