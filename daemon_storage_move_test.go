@@ -251,5 +251,10 @@ func TestDaemonShowsAMoveThatOnlyCleansAsEnded(t *testing.T) {
 		close(arrives)
 		shows(SidecarMigrationDone, false)
 		requireStorageMoveStage(t, moves, move.MigrationId, SidecarMigrationRunning, StorageMoveStageCleaning)
+		status := &SidecarStorageState{}
+		moves.sidecar.StorageMigrations().FillStorageStatus(status)
+		if status.Migration != string(SidecarMigrationDone) || status.Migrations != 0 || status.MigrationBytes != 0 {
+			t.Fatalf("ur storage status shows %d migrations of %d bytes, the newest %q", status.Migrations, status.MigrationBytes, status.Migration)
+		}
 	})
 }

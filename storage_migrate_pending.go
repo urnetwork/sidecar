@@ -38,6 +38,15 @@ func (self *StorageMigrationEngine) Pending() []*SidecarMigrationBarRepo {
 	return storageMigrationPending(migrations)
 }
 
+// The state a person sees: a move of which everything has moved is done, though its run stands for as long as something is
+// left to clean on this device, which may be days (§11.13.1).
+func (self *SidecarMigration) shownState() SidecarMigrationState {
+	if self.State == SidecarMigrationRunning && self.Stage == StorageMoveStageCleaning {
+		return SidecarMigrationDone
+	}
+	return self.State
+}
+
 // The bar's repos of migrations, listed oldest id first.
 func storageMigrationPending(migrations []*SidecarMigration) []*SidecarMigrationBarRepo {
 	// a repo a later migration freed shows no bar for an earlier one's skip
@@ -63,11 +72,11 @@ func storageMigrationPending(migrations []*SidecarMigration) []*SidecarMigration
 				if freed, ok := freedAfter[repo.RepoId]; ok && i < freed {
 					continue
 				}
-			case migration.State == SidecarMigrationDone:
+			case migration.shownState() == SidecarMigrationDone:
 				continue
 			}
 			pending = append(pending, &SidecarMigrationBarRepo{
-				MigrationId: migration.MigrationId, Reason: migration.Reason, State: migration.State, Repo: *repo,
+				MigrationId: migration.MigrationId, Reason: migration.Reason, State: migration.shownState(), Repo: *repo,
 			})
 		}
 	}
@@ -117,14 +126,14 @@ func (self *StorageMigrationEngine) fillLoadedMigrationStatus(state *SidecarStor
 		shown[repo.MigrationId] = true
 	}
 	for _, migration := range migrations {
-		if migration.State != SidecarMigrationDone {
+		if migration.shownState() != SidecarMigrationDone {
 			shown[migration.MigrationId] = true
 		}
 	}
 	state.MigrationBytes = byteCount
 	state.Migrations = max(state.Migrations, len(shown))
 	// ids grow with their time (id.go), so the last listed is the newest
-	state.Migration = string(migrations[len(migrations)-1].State)
+	state.Migration = string(migrations[len(migrations)-1].shownState())
 }
 
 // Names each store of migrations that has no name yet as the network's config names its holder now: a move is recorded
