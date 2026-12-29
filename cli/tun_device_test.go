@@ -562,7 +562,8 @@ func TestTunRoutesEachBurstThroughTheBridge(t *testing.T) {
 		}
 	}
 	status := tun.status()
-	if status.ReadCount != 5 || status.SentCount != 2 || status.DefaultCount != 2 || status.RefusedCount != 1 {
+	byteCount := 2*len(toLink) + 2*len(toDefault) + len(toBuilding)
+	if status.ReadCount != 5 || status.ReadByteCount != uint64(byteCount) || status.SentCount != 2 || status.DefaultCount != 2 || status.RefusedCount != 1 {
 		t.Fatalf("counts %+v", status)
 	}
 }
@@ -594,8 +595,8 @@ func TestTunWritesRepliesBehindTheHeadroom(t *testing.T) {
 			t.Fatalf("a write left %d bytes of headroom", offset)
 		}
 	}
-	if status := tun.status(); status.WrittenCount != 2 {
-		t.Fatalf("written %d", status.WrittenCount)
+	if status := tun.status(); status.WrittenCount != 2 || status.WrittenByteCount != uint64(len(written)+len(reject)) {
+		t.Fatalf("written %d packets, %d bytes", status.WrittenCount, status.WrittenByteCount)
 	}
 }
 

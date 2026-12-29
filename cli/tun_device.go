@@ -463,6 +463,9 @@ type urTunStatus struct {
 	RefusedCount      uint64 `json:"refused_count"`
 	WrittenCount      uint64 `json:"written_count"`
 	WriteErrorCount   uint64 `json:"write_error_count,omitempty"`
+	// The bytes of the packets read and of those written back.
+	ReadByteCount    uint64 `json:"read_byte_count"`
+	WrittenByteCount uint64 `json:"written_byte_count"`
 	// Why the last sync failed, when it did; it is tried again.
 	SyncError string `json:"sync_error,omitempty"`
 	// §17.5's translator while it runs (tun_translator.go): the instances' /96 and the tun's own IPv6 address on the
@@ -538,6 +541,9 @@ type urTun struct {
 	writtenCount    atomic.Uint64
 	writeErrorCount atomic.Uint64
 	withheldCount   atomic.Uint64
+	// the bytes of readCount's packets and of writtenCount's
+	readByteCount    atomic.Uint64
+	writtenByteCount atomic.Uint64
 	// the IPv6 the bridge had rejected under exits when the tun came up, which the status counts from
 	ipv6RejectedBase uint64
 
@@ -742,10 +748,13 @@ func (self *urTun) runRead() {
 		n, err := self.iface.Read(bufs, sizes, headroom)
 		if 0 < n {
 			packets = packets[:0]
+			byteCount := 0
 			for i := range n {
 				packets = append(packets, connect.MessagePoolCopy(bufs[i][headroom:headroom+sizes[i]]))
+				byteCount += sizes[i]
 			}
 			self.readCount.Add(uint64(n))
+			self.readByteCount.Add(uint64(byteCount))
 			if withheld := self.withheldPrefixes.Load(); withheld != nil {
 				packets = self.dropWithheld(packets, *withheld)
 			}
@@ -965,6 +974,7 @@ func (self *urTun) writeDevice(packet []byte) error {
 		return err
 	}
 	self.writtenCount.Add(1)
+	self.writtenByteCount.Add(uint64(packetByteCount))
 	return nil
 }
 
@@ -1264,6 +1274,9 @@ func (self *urTun) status() *urTunStatus {
 		WrittenCount:    self.writtenCount.Load(),
 		WriteErrorCount: self.writeErrorCount.Load(),
 		WithheldCount:   self.withheldCount.Load(),
+
+		ReadByteCount:    self.readByteCount.Load(),
+		WrittenByteCount: self.writtenByteCount.Load(),
 	}
 	if self.ipv6RejectedBase < bridgeStatus.Ipv6RejectedCount {
 		status.Ipv6RejectedCount = bridgeStatus.Ipv6RejectedCount - self.ipv6RejectedBase
