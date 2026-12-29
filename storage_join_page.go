@@ -222,6 +222,10 @@ func (self *Sidecar) StorageJoinPage(ctx context.Context) (*StorageJoinPage, err
 				if err != nil {
 					return nil, err
 				}
+				// the join leaves a vault that holds nothing behind (proposeIslandMerge), so nobody is told of it, nor waits for it
+				repos = slices.DeleteFunc(repos, func(repo *SidecarMigrationRepo) bool {
+					return repo.Vault && self.logoutVaultEmpty(repo.RepoId) && !self.recordWroteTo([]*SidecarMigrationRepo{repo})
+				})
 				// each part's bytes are counted as the merge is recorded; until then the storage's own count stands for all
 				page.Parts, _ = storageBroughtParts(repos)
 				page.ByteCount = self.StorageStatus().StoreBytes

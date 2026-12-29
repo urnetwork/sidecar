@@ -154,8 +154,9 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 		t.Fatalf("the store indexer once the log took its designation: %+v, %v", indexer, ok)
 	}
 
+	// the person's word is all that a store another device holds needs to come here, so nobody is told to start its move
 	code, shown := command("add", "--store")
-	if code != urExitOk || !strings.Contains(shown, "store indexer") {
+	if code != urExitOk || !strings.Contains(shown, "store indexer") || !strings.Contains(shown, "moves here by itself") || strings.Contains(shown, "you start") {
 		t.Fatalf("the store designation: %d %s", code, shown)
 	}
 	if questions := asked(); len(questions) != 1 || !strings.Contains(questions[0], "store indexer") || !strings.Contains(questions[0], "keeping the services") ||
