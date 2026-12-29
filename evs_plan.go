@@ -377,6 +377,8 @@ type EvsPlanArgs struct {
 	Flags uint32
 	// Every planning round's head must equal this when writing a device-seal update.
 	secretHead *evsSecretWriteHead
+	// EvsWritePathsArgs.withoutIndex.
+	withoutIndex bool
 
 	// the write's one blob budget (EvsWritePathsArgs), which the plan's reads of its paths and its diffs share; nil for
 	// one of the plan's own
@@ -933,7 +935,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 		return nil, newEvsPlannedConflict(paths, tokenPaths)
 	}
 	ordered := slices.Clone(args.Writes)
-	if hook := self.client.writePlanHook(); hook != nil {
+	if hook := self.client.writePlanHook(); hook != nil && !args.withoutIndex {
 		// M10's index writer sees the content planned and adds its own writes to the same push (§11.20, §11.14)
 		plan.writes = writes
 		plan.Paths = nil
