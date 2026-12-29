@@ -62,7 +62,10 @@ func statFiles(ctx context.Context, call *Call) int {
 				continue
 			}
 		}
-		call.print("%s", statText(layout, field))
+		text, wrong := statText(layout, field)
+		if call.print("%s", text); wrong != "" {
+			return call.Fail("'%s': invalid directive", wrong)
+		}
 	}
 	return status
 }
@@ -116,7 +119,8 @@ type statLetter struct {
 	precision int
 }
 
-func statText(layout string, field func(asked statLetter) string) string {
+// Fills a layout in. wrong is the first field that says how wide it is and no more, where the text ends.
+func statText(layout string, field func(asked statLetter) string) (filled string, wrong string) {
 	text := strings.Builder{}
 	for i := 0; i < len(layout); i++ {
 		if layout[i] != '%' {
@@ -149,11 +153,16 @@ func statText(layout string, field func(asked statLetter) string) string {
 			asked.half = layout[end]
 			end += 1
 		}
-		if end == len(layout) || layout[end] == '\n' && end == len(layout)-1 && end == i+1 {
+		if end == len(layout) || layout[end] == '\n' && end == len(layout)-1 {
+			if end != i+1 {
+				return text.String(), layout[i:end]
+			}
 			// a percent sign at the end is itself
-			text.WriteString(layout[i:end])
-			i = end - 1
+			text.WriteByte('%')
 			continue
+		}
+		if layout[end] == '%' && end != i+1 {
+			return text.String(), layout[i : end+1]
 		}
 		asked.letter = layout[end]
 		i = end
@@ -163,10 +172,17 @@ func statText(layout string, field func(asked statLetter) string) string {
 		}
 		value := field(asked)
 		isNumber := strings.IndexByte("abBdDfghiosStTuWXYZcl", asked.letter) >= 0
-		if !isNumber && 0 <= asked.precision && asked.precision < len(value) {
-			value = value[:asked.precision]
+		if value == "?" {
+			// a letter that means nothing
+			width = 0
 		}
-		if strings.Contains(flags, "+") && isNumber && isDigits(value) {
+		if cut := max(0, asked.precision); !isNumber && asked.precision != -1 && cut < len(value) {
+			value = value[:cut]
+		}
+		if isNumber && isDigits(value) && len(value) < asked.precision {
+			value = strings.Repeat("0", asked.precision-len(value)) + value
+		}
+		if strings.Contains(flags, "+") && strings.IndexByte("WXYZ", asked.letter) >= 0 {
 			value = "+" + value
 		}
 		switch missing := strings.Repeat(" ", max(0, width-len(value))); {
@@ -178,7 +194,7 @@ func statText(layout string, field func(asked statLetter) string) string {
 			text.WriteString(missing + value)
 		}
 	}
-	return text.String()
+	return text.String(), ""
 }
 
 // What stat says of a file. followed is set where a link was gone through, and isOwn for a form of stat's own, which has

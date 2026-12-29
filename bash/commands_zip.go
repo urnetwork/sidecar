@@ -335,7 +335,7 @@ func (self *zipCall) run(ctx context.Context) int {
 	if 0 < self.unread {
 		self.status = zipStatusUnread
 	}
-	if len(fresh.entries) == 0 {
+	if len(fresh.entries) == 0 && !self.options["q"] {
 		self.say("\tzip warning: zip file empty\n")
 	}
 	if self.options["v"] && !self.options["q"] {

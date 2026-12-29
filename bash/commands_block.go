@@ -687,7 +687,7 @@ func (self *Call) shred(ctx context.Context, name string, how *shredded) error {
 		return errors.New("overwriting doesn't erase a repository's files, whose history is kept; ur evs erase does")
 	}
 	if how.parsed.has("f") && info.Mode()&mayWrite == 0 {
-		_ = self.setModeOf(ctx, name, info.Mode()|mayWrite)
+		_ = self.setModeOf(ctx, name, mayWrite)
 	}
 	size := how.size
 	if size < 0 {

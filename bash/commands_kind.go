@@ -31,6 +31,8 @@ const (
 	binaryCharset = "binary"
 	// A line of a text that is longer than this is worth a word.
 	longLineByteCount = 300
+	// Where a page's first tag is looked for.
+	nearByteCount = 4096
 	// How many lines of a table are looked at.
 	tableLineCount = 10
 )
@@ -690,6 +692,8 @@ type textMark struct {
 	mime    string
 	// The words end with "executable", or are all there is to say.
 	runs, alone bool
+	// It is only looked for near the beginning.
+	near bool
 }
 
 var textMarks = []textMark{
@@ -718,12 +722,22 @@ var textMarks = []textMark{
 	{pattern: `^(From|Subject|Date|To|Cc):`, text: "news or mail", mime: "message/rfc822"},
 	{pattern: `^(Path|Xref):`, text: "news", mime: "message/news"},
 	{pattern: `^\.(TH|SH|Dd|\\") `, text: "troff or preprocessor input", mime: "text/troff"},
+	{pattern: `(?m)^(export (default|class|const|function|let)\s|module\.exports|import .* from ["'])`, text: "JavaScript source", mime: "application/javascript"},
+	{pattern: `(?m)^(const|var|let) .*= require\(`, text: "JavaScript source", mime: "application/javascript"},
+	{pattern: `(?m)^namespace\s+[A-Za-z_]\w*\s*\{`, text: "C++ source", mime: "text/x-c++"},
+	{pattern: `(?m)^\s*(template\s*<|virtual\s|public:|private:|protected:)`, text: "C++ source", mime: "text/x-c++"},
+	{pattern: `(?m)^using namespace\s`, text: "C++ source", mime: "text/x-c++"},
+	{pattern: `(?m)^\s*(class|module)\s+[A-Z]\w*[^:{]*$[\s\S]*^\s*end\s*$`, text: "Ruby script", mime: "text/x-ruby"},
+	{pattern: `(?m)^package\s+[\w:]+;`, text: "Perl5 module source", mime: "text/plain"},
+	{pattern: `(?i)<(html|head|title|body|script|style|table|a href=)`, text: "HTML document", mime: "text/html", near: true},
+	{pattern: `(?m)^["']use strict["'];`, text: "JavaScript source", mime: "application/javascript"},
+	{pattern: `(?m)^#include`, text: "C source", mime: "text/x-c"},
 	{pattern: `(?m)^\s*\\documentclass`, text: "LaTeX 2e document", mime: "text/x-tex"},
 	{pattern: `(?m)^\s*\\(section|chapter|input|begin)\{`, text: "LaTeX document", mime: "text/x-tex"},
 	{pattern: `(?m)^(\.PHONY|\.SUFFIXES|all:)`, text: "makefile script", mime: "text/x-makefile"},
-	{pattern: `(?m)^\s*package\s+[\w.]+;\s*$[\s\S]*^\s*import\s+[\w.*]+;`, text: "Java source", mime: "text/x-java"},
-	{pattern: `(?m)^\s*(public|private|abstract|final)\s+(class|interface|enum)\s+\w+[\s\S]*\{`, text: "Java source", mime: "text/x-java"},
-	{pattern: `(?m)^#include`, text: "C source", mime: "text/x-c"},
+	{pattern: `(?m)^\s*public\s+class\s[\s\S]*public static void main`, text: "Java source", mime: "text/x-java"},
+	{pattern: `(?m)^\s*class\s+[\w:]+\s*\{[\s\S]*\};?\n`, text: "C++ source", mime: "text/x-c++"},
+	{pattern: `(?m)^import.*;$`, text: "Java source", mime: "text/x-java"},
 	{pattern: `(?m)^#[ \t]*pragma`, text: "C source", mime: "text/x-c"},
 	{pattern: `(?m)^#[ \t]*ifn?def[\s\S]*^#[ \t]*(define|endif)`, text: "C source", mime: "text/x-c"},
 	{pattern: `(?m)^\s*(char|double|float)( \*|\*).+;\s*$`, text: "C source", mime: "text/x-c"},
@@ -731,19 +745,14 @@ var textMarks = []textMark{
 	{pattern: `(?m)^struct\s+\w+`, text: "C source", mime: "text/x-c"},
 	{pattern: `(?m)^union\s+\w+`, text: "C source", mime: "text/x-c"},
 	{pattern: `main\([\s\S]*?\)\s*\{`, text: "C source", mime: "text/x-c"},
-	{pattern: `(?m)^namespace\s+[A-Za-z_]\w*\s*\{`, text: "C++ source", mime: "text/x-c++"},
-	{pattern: `(?m)^\s*(template\s*<|virtual\s|public:|private:|protected:)`, text: "C++ source", mime: "text/x-c++"},
 	{pattern: `(?m)^from\s+(\w|\.)+\s+import\s`, text: "Python script", mime: "text/x-script.python", runs: true},
-	{pattern: `^("""|''')`, text: "Python script", mime: "text/x-script.python", runs: true},
+	{pattern: `^"""`, text: "Python script", mime: "text/x-script.python", runs: true},
 	{pattern: `(?m)^if __name__ == ["']__main__["']:`, text: "Python script", mime: "text/x-script.python", runs: true},
 	{pattern: `(?m)^try:[\s\S]*^\s*(except.*|finally):$`, text: "Python script", mime: "text/x-script.python", runs: true},
 	{pattern: `(?m)^class [_A-Za-z]\w*(\(.*\))? *:([ \t]+pass)?$`, text: "Python script", mime: "text/x-script.python", runs: true},
 	{pattern: `(?m)^\s{0,50}def {1,50}[_a-zA-Z]{1,100}\([A-Za-z*_, ]{0,255}\):$`, text: "Python script", mime: "text/x-script.python", runs: true},
-	{pattern: `(?m)^\s*(class|module)\s+[A-Z]\w*[^:{]*$[\s\S]*^\s*end\s*$`, text: "Ruby script", mime: "text/x-ruby"},
 	{pattern: `(?m)^\s*def\s+[a-z]\w*[^:{]*$[\s\S]*^\s*end\s*$`, text: "Ruby script", mime: "text/x-ruby"},
-	{pattern: `(?m)^package\s+[\w:]+;`, text: "Perl5 module source", mime: "text/plain"},
-	{pattern: `(?m)^(export default|module\.exports|import .* from ["'])`, text: "JavaScript source", mime: "application/javascript"},
-	{pattern: `(?m)^(const|var|let) .*= require\(`, text: "JavaScript source", mime: "application/javascript"},
+	{pattern: `^\s*<!--`, text: "exported SGML document", mime: "text/html"},
 }
 
 var compiledTextMarks = sync.OnceValue(func() []*regexp.Regexp {
@@ -842,7 +851,9 @@ func textKind(head []byte, isWhole bool) *fileKind {
 			return &fileKind{text: "New Line Delimited JSON text data", mime: "application/x-ndjson", charset: charset.name}
 		}
 	}
-	if version := regexpXml().FindStringSubmatch(text); version != nil && !strings.Contains(strings.ToLower(text), "<svg") {
+	if version := regexpXml().FindStringSubmatch(text); version != nil && strings.Contains(text, "<html xmlns=") {
+		return &fileKind{text: "XHTML document text (version " + version[1] + "), " + words + ends, mime: "text/html", charset: charset.name}
+	} else if version != nil && !strings.Contains(strings.ToLower(text), "<svg") {
 		return &fileKind{text: "XML " + version[1] + " document, " + words + ends, mime: "text/xml", charset: charset.name}
 	}
 	if strings.HasPrefix(text, "%!PS-Adobe-") {
@@ -852,11 +863,18 @@ func textKind(head []byte, isWhole bool) *fileKind {
 	if text, mime := recordText(text); text != "" {
 		return &fileKind{text: text, mime: mime, charset: charset.name}
 	}
+	isTable := isTable(head)
 	for i, matcher := range compiledTextMarks() {
-		if !matcher.MatchString(text) {
+		mark, looked := textMarks[i], text
+		if mark.near {
+			if isTable {
+				break
+			}
+			looked = text[:min(nearByteCount, len(text))]
+		}
+		if !matcher.MatchString(looked) {
 			continue
 		}
-		mark := textMarks[i]
 		if kind.mime = mark.mime; mark.alone {
 			kind.text = mark.text
 			return kind
@@ -868,7 +886,7 @@ func textKind(head []byte, isWhole bool) *fileKind {
 		kind.text = mark.text + ", " + said + ends
 		return kind
 	}
-	if isTable(head) {
+	if isTable {
 		kind.text, kind.mime = "CSV "+words+ends, "text/csv"
 	}
 	return kind
