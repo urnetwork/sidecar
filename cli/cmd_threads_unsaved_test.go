@@ -21,8 +21,11 @@ type testUrKept struct {
 	listErr  error
 	requests []*sidecar.DaemonApprovalsAppItem
 	heldErr  error
-	push     *sidecar.HarnessKeptPush
-	refusal  *sidecar.GitHostRefusal
+	// The daemon answers for the requests and says that it couldn't read them.
+	requestsUnread bool
+
+	push    *sidecar.HarnessKeptPush
+	refusal *sidecar.GitHostRefusal
 	// How often each was asked, and the acts it took: the method, the folder, the repository and the digest.
 	asked map[string]int
 	acts  [][4]string
@@ -49,7 +52,7 @@ func newTestUrKept(t *testing.T) *testUrKept {
 func (self *testUrKept) answer(name string, call *sidecar.DaemonCall) (any, error) {
 	self.asked[name] += 1
 	if name == sidecar.DaemonMethodApprovalsAppRequests {
-		return &sidecar.DaemonApprovalsAppReply{Items: self.requests}, self.heldErr
+		return &sidecar.DaemonApprovalsAppReply{Items: self.requests, Unread: self.requestsUnread}, self.heldErr
 	}
 	params, reply := &sidecar.DaemonKeptParams{}, &sidecar.DaemonKeptReply{}
 	act := name == sidecar.DaemonMethodKeptSend || name == sidecar.DaemonMethodKeptDelete
@@ -139,7 +142,14 @@ func TestUrThreadsNeverSaysNothingIsLeftUnread(t *testing.T) {
 	if strings.Contains(out, nothing) {
 		t.Errorf("a message that waits: %q", out)
 	}
-	kept.heldErr = errors.New("synthetic")
+	// a daemon that couldn't read them says so in its answer, whose list is empty then
+	kept.requests, kept.requestsUnread = nil, true
+	_, out, _ = kept.run("")
+	kept.wants("requests that the daemon couldn't read", out, "Couldn't check for messages")
+	if strings.Contains(out, nothing) {
+		t.Errorf("requests that the daemon couldn't read: %q", out)
+	}
+	kept.requestsUnread, kept.heldErr = false, errors.New("synthetic")
 	_, out, _ = kept.run("")
 	kept.wants("requests that can't be read", out, "Couldn't check for messages")
 	if strings.Contains(out, nothing) {
