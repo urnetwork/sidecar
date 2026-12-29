@@ -82,7 +82,9 @@ func (self *SidecarRecord) vaultSent(ctx context.Context) error {
 		return nil
 	}
 	// another log's failure, or an entry recorded since, is not this question's
-	sendErr := recordUntil(ctx, func() error { return self.writer.flushUntil(ctx, landed) })
+	sendErr := recordUntil(ctx, func() error {
+		return self.writer.flushReplanned(ctx, []Id{route.logId}, landed, func() error { return self.writer.flushUntil(ctx, landed) })
+	})
 	if landed() {
 		return nil
 	}

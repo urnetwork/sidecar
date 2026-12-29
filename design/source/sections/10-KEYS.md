@@ -501,9 +501,12 @@ late wraps         a recipient whose GET wraps/<g> finds no delivery of g, the n
                    at most every 30 s for one recipient and generation, half the asker's minute, so that an
                    ask that arrives a moment early is not passed over for another minute,
                    hints wrap-pending naming it on the per-client gkm topic of R's writers (in the directory
-                   group, the config writers) and, once since is 15 min old, of up to 64 other holders, the
-                   recipient's member's (an agent's sponsor's) devices first, then by identity bytes; a hinted
-                   holder waits 0-15 s at random and, only if its newest verified state lists the recipient in
+                   group, the config writers) and of the device that let it in, where that reads R, and, once
+                   since is 15 min old, of up to 64 other holders, the recipient's member's (an agent's
+                   sponsor's) devices first, then by identity bytes; the device that let it in, which may write
+                   nothing of R (a member's laptop writes no Team's config) and may have found no ReaderKey as
+                   it did so, answers at once (KF2), any other hinted holder waits 0-15 s at random, and each,
+                   only if its newest verified state lists the recipient in
                    KeyHolders (10.5), GETs the recipient's ReaderKey, checks it (10.5's readerkey) and PUTs a
                    LATE delivery to it at that state (10.9's late row); a 412 returns the winner, which it judges
                    (10.9), and an unknown outcome repeats the PUT, which then answers 201 or 412

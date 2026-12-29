@@ -82,12 +82,19 @@ var errTeamAgentLinkClosed = errors.New("the way to this session opens with this
 // The permission that stands for links to a teammate's device, nil for none.
 type teamAgentPermits func(ctx context.Context, device Id) *harnessLinkPermit
 
+// The context key of a call's teamAgentPermits.
 type teamAgentPermitsKey struct{}
 
 // ctx, in which each link to a teammate's device is opened by a permission of permits and by nothing else: ur daemon's
 // (daemon_team_agents_link.go). An app that runs its own core needs none.
 func withTeamAgentPermits(ctx context.Context, permits teamAgentPermits) context.Context {
 	return context.WithValue(ctx, teamAgentPermitsKey{}, permits)
+}
+
+// Whether a permission for links to device stands in ctx. Never where links need none.
+func teamAgentPermitted(ctx context.Context, device Id) bool {
+	permits, ok := ctx.Value(teamAgentPermitsKey{}).(teamAgentPermits)
+	return ok && permits(ctx, device) != nil
 }
 
 // The link to one device, held while it is opened.

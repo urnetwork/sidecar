@@ -236,7 +236,9 @@ func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChild
 	if result.Marks != 0 && parent.run.Mark(ctx, result.Marks) != nil {
 		return "", false
 	}
-	if parent.run.Taint(ctx, RunTaintUntrustedData) != nil {
+	// Its words are one of the inputs that the automatic check reads (§27.6), and no call of the parent's is open here that
+	// would register them as its result.
+	if parent.run.taintReading(ctx, result.Text) != nil {
 		return "", false
 	}
 	text := result.Text

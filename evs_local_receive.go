@@ -35,6 +35,9 @@
 //	               EvsSettings.QueueRetryInterval meanwhile, an owned ref's queue alike, and a tip another device moved
 //	               meanwhile answers 412 TIP, settle moving the commits to a conflict branch. Their count is the write
 //	               queue's status's git updates (evs_queue.go)
+//	moved          an update that is on its way as the device goes over to another store, nothing of it taken by the one it was
+//	               for, which may answer no more by then, is taken again for the store now in use, by the row that applies there: git hears `ok` where that
+//	               one is another device's and away, and never that the store changed (§11.13)
 //	removed        a device that knows it is out of the network can deliver nothing it queues, so no row above takes a push
 //	               there, and one that its own removal cut off as it was sent is refused, in the words of the device's next
 //	               push: `this computer is no longer one of the network's devices` (§11.11's queue row). The store that the
@@ -295,6 +298,8 @@ type evsGitReceiveCommand struct {
 	lines  []string
 	// True once this command durably joined the Community queue, before its remote outcome is known.
 	queued bool
+	// The device went over to another store while this command was on its way, and the store it was for took nothing of it.
+	storeLeft bool
 	// The writing run's tainted bit and its agent, which the push's sealed provenance carries
 	// (EvsLocalPublishArgs.RunTainted, AgentId): WriteAtTip's. A git client's push names no agent, and the bit is that of
 	// the runs the daemon found above the client (EvsGitReceiveSession.runs).
@@ -442,7 +447,34 @@ func (self *EvsGitReceiver) receive(ctx context.Context, session *EvsGitReceiveS
 	if _, _, _, ok := ParseEvsImportHelperRefName(refName); ok && command.new != nil {
 		return ng("import helper")
 	}
-	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	for {
+		// each take is for the store in use as it begins. One that the device leaves meanwhile, as when it moves to another
+		// device, took nothing: the next one goes to the store now in use, which holds or queues it as any other push
+		bound, _ := self.client.http.withQueueEndpoint(ctx)
+		command.storeLeft = false
+		answer := self.receiveAt(bound, session, refName, owned, command)
+		if !command.storeLeft || bound == ctx || ctx.Err() != nil {
+			return answer
+		}
+	}
+}
+
+// Whether err says that the device went over to another store since ctx was bound to one, which command then waits for. The
+// one it left can also just answer no more.
+func (self *EvsGitReceiver) leftStore(ctx context.Context, command *evsGitReceiveCommand, err error) bool {
+	_, away := EvsHolderOfflineOf(err)
+	if !away && !errors.Is(err, errEvsQueueStoreChanged) || !self.client.http.queueEndpointLeft(ctx) {
+		return false
+	}
+	command.storeLeft = true
+	return true
+}
+
+// receive's update at the store that ctx is bound to.
+func (self *EvsGitReceiver) receiveAt(ctx context.Context, session *EvsGitReceiveSession, refName []byte, owned bool, command *evsGitReceiveCommand) string {
+	ng := func(reason string) string {
+		return "ng " + command.gitRef + " " + reason
+	}
 	refId, err := self.repo.resolveRefId(ctx, refName, nil)
 	if err != nil {
 		return ng("the repo's keys are not held")
@@ -472,6 +504,9 @@ func (self *EvsGitReceiver) receive(ctx context.Context, session *EvsGitReceiveS
 		if err != nil {
 			return ng("tag of a non-commit")
 		}
+	}
+	if err := evsLocalKilled(evsLocalReceiveKillHook, "receive.bound"); err != nil {
+		return ng("killed")
 	}
 	if owned {
 		return self.receiveOwned(ctx, refId, refName, command)
@@ -512,6 +547,9 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	defer releasePublish()
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	source, err := self.client.gitJournalSource(ctx)
+	if self.leftStore(ctx, command, err) {
+		return ng(evsGitStorageMovingRefusal)
+	}
 	if err != nil {
 		return ng(evsOneLine(err.Error()))
 	}
@@ -585,6 +623,9 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		}
 		return err
 	})
+	if self.leftStore(ctx, command, err) {
+		return ng(evsGitStorageMovingRefusal)
+	}
 	if err != nil {
 		return ng("the ref's state cannot be read")
 	}
@@ -610,7 +651,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		return ng(evsLfsTipCheckRefusal)
 	}
 	checked, err := self.lfsTipCheck(ctx, checkOld, command.new)
-	if self.queuesAway(err) {
+	if self.queuesAway(ctx, update, err) {
 		// the check runs again before the queue's push
 		return self.receiveAway(ctx, refId, update, command)
 	}
@@ -620,6 +661,9 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	}
 	if err != nil {
 		self.dropReceived(ctx, refId, update)
+		if self.leftStore(ctx, command, err) {
+			return ng(evsGitStorageMovingRefusal)
+		}
 		return ng("lfs objects unchecked: " + evsOneLine(err.Error()))
 	}
 	if checked != nil && 0 < len(checked.Missing) {
@@ -644,6 +688,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 				return err
 			}
 			checked = again
+			first := !sent
 			sent = true
 			if err := self.journalAttempt(ctx, refId, attempt); err != nil {
 				return err
@@ -653,7 +698,11 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 				return err
 			}
 			if update.Queue != nil {
-				return self.client.checkQueuedSend(publishCtx)
+				if err := self.client.checkQueuedSend(publishCtx); err != nil && first {
+					return &evsUnsentPushError{cause: err}
+				} else if err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -665,11 +714,11 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	if killErr := evsLocalKilled(evsLocalReceiveKillHook, "publish.answer"); killErr != nil {
 		return ng("killed")
 	}
-	if !sent && self.queuesAway(err) {
+	if !sent && self.queuesAway(ctx, update, err) {
 		// nothing of it reached the holder: accepted as an owned ref's update is (the file header's away row)
 		return self.receiveAway(ctx, refId, update, command)
 	}
-	if evsQueueStoreCutover(err) && self.client.queueApplies() {
+	if evsQueueStoreCutover(err) && update.Queue != nil {
 		// the store took nothing of it, as it is changing hands: the queue holds it for the next holder (the same row)
 		if err := self.takeBack(ctx, refId, update, EvsJournalReceived); err != nil {
 			return ng("the ref's state cannot be written")
@@ -734,6 +783,7 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 	}
 	evsError, isEvs := EvsErrorOf(err)
 	var ruleErr *EvsPrefixRuleError
+	var unsent *evsUnsentPushError
 	switch {
 	case !sent && self.client.checkPushNotOut() != nil:
 		// whatever ended it, no later try of this device's lands either
@@ -765,8 +815,11 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 		// no wait ends it: the store's device has to get room first
 		drop()
 		return ng(evsGitStorageFullRefusal)
-	case evsQueueStoreCutover(err):
+	case evsQueueStoreCutover(err), errors.Is(err, errEvsQueueStoreChanged) && (!sent || errors.As(err, &unsent)),
+		!sent && self.leftStore(ctx, command, err):
+		// the store took nothing of it: where the device has gone over to the next one by now, it is taken there (receive)
 		drop()
+		command.storeLeft = self.client.http.queueEndpointLeft(ctx)
 		return ng(evsGitStorageMovingRefusal)
 	case isEvs && evsError.RefusesNothing():
 		drop()
@@ -926,13 +979,14 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 	}
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	source, err := self.client.gitJournalSource(ctx)
+	if err == nil && source != nil {
+		err = self.recoverGitTransfer(ctx, refId, source)
+	}
+	if self.leftStore(ctx, command, err) {
+		return ng(evsGitStorageMovingRefusal)
+	}
 	if err != nil {
 		return ng(evsOneLine(err.Error()))
-	}
-	if source != nil {
-		if err := self.recoverGitTransfer(ctx, refId, source); err != nil {
-			return ng(evsOneLine(err.Error()))
-		}
 	}
 	answer := ""
 	err = self.withApply(ctx, refId, func() error {
@@ -986,6 +1040,9 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 		command.queued = err == nil && update.Queue != nil
 		return err
 	})
+	if self.leftStore(ctx, command, err) {
+		return ng(evsGitStorageMovingRefusal)
+	}
 	if err != nil {
 		return ng("the ref's state cannot be written")
 	}
@@ -995,11 +1052,12 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 	return answer
 }
 
-// Whether err leaves an update to the queue: the store's holder is away. One that is there and refuses this device would
-// refuse it later too, so git hears that now, and not `ok` for a push that no store takes.
-func (self *EvsGitReceiver) queuesAway(err error) bool {
+// Whether err leaves update to the queue: the holder of the store it was made for is away. One that is there and refuses this
+// device would refuse it later too, so git hears that now, and not `ok` for a push that no store takes. Where the device
+// has gone over to another store since, which may be ours and keep no queue, the update is taken there instead (receive).
+func (self *EvsGitReceiver) queuesAway(ctx context.Context, update *EvsJournalUpdate, err error) bool {
 	_, away := EvsHolderOfflineOf(err)
-	return away && !evsHolderRefuses(err) && self.client.queueApplies()
+	return away && !evsHolderRefuses(err) && update.Queue != nil && !self.client.http.queueEndpointLeft(ctx)
 }
 
 // A shared ref's update the store's holder was away for, nothing of it sent, or that a store changing hands refused (the

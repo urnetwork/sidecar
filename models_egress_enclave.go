@@ -341,24 +341,32 @@ func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHar
 	if !ok {
 		return nil, ErrPlanEnclave
 	}
-	file, err := self.planEnclaveFile(ctx, admission)
+	listing, err := self.planEnclaveSettings()
+	if err != nil {
+		return nil, err
+	}
+	place, err := listing.place()
+	if err != nil {
+		return nil, err
+	}
+	enclaveId, err := place.planEnclaveListed(ctx, admission)
 	if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
 		return nil, err
 	}
 	// a vault that lists no enclave names this one no more than a file of another incarnation does
-	if !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
+	if enclaveId == nil {
 		return nil, ErrPlanEnclave
 	}
-	read, err := self.enclaveDaemonSponsorReadOnce(file.EnclaveId, device)
+	stores, err := self.enclaveSponsorStores(*enclaveId, device)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := read(ctx)
+	enclave, err := stores.enclave.Read(ctx, *enclaveId)
 	if err != nil {
 		return nil, err
 	}
-	if !planEnclaveIncarnation(settings.Enclave, admission.EnclaveTagId, device) {
+	if !planEnclaveIncarnation(enclave.File, admission.EnclaveTagId, device) {
 		return nil, ErrPlanEnclave
 	}
-	return settings.Harness, nil
+	return readSponsorHarnessConfig(ctx, stores.harness)
 }

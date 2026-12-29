@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -148,21 +149,21 @@ func (self *evsTestExportRefs) madeAgainBetweenTwoKeys() EvsGitOid {
 	return tip
 }
 
-// Pushes a branch the store holds no name of.
-func (self *evsTestExportRefs) nameless() *evsTestWorld {
+// Pushes the ref of name, which the store holds no name of.
+func (self *evsTestExportRefs) unnamed(name string) *evsTestWorld {
 	self.t.Helper()
-	nameless := self.other("nameless")
-	nameless.stateLock.Lock()
-	defer nameless.stateLock.Unlock()
-	nameless.sealedRefName = nil
-	return nameless
+	unnamed := self.other(name)
+	unnamed.stateLock.Lock()
+	defer unnamed.stateLock.Unlock()
+	unnamed.sealedRefName = nil
+	return unnamed
 }
 
 // A branch that was deleted and made again seals its name under the key of that day. An export with no ref named finds it
 // though the repo's key rotated before and since, and says of a ref the store holds no name of how it is exported.
 func TestEvsExportNamesABranchMadeAgainBetweenTwoKeys(t *testing.T) {
 	refs := newEvsTestExportRefs(t)
-	tip, nameless := refs.madeAgainBetweenTwoKeys(), refs.nameless()
+	tip, nameless := refs.madeAgainBetweenTwoKeys(), refs.unnamed("nameless")
 	result, err := refs.export(filepath.Join(t.TempDir(), "again.git"))
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +173,38 @@ func TestEvsExportNamesABranchMadeAgainBetweenTwoKeys(t *testing.T) {
 	}
 	if len(result.LeftOut) != 1 || result.LeftOut[0].GitRef != "ref "+nameless.refId.String() || !strings.Contains(result.LeftOut[0].Reason, "--ref") {
 		t.Errorf("left out %+v", result.LeftOut)
+	}
+}
+
+// Every ref that a device goes through is called by its name: a branch by the one it sealed under the key of the day that it
+// was made, though the repo's key rotated since, and the index and the git-lfs store, which seal none, by their ids. So the
+// rules' list names the branch, and the index covers it.
+func TestEvsRefsAreNamedByTheirIdsAndByEveryKeyOfTheRepo(t *testing.T) {
+	refs := newEvsTestExportRefs(t)
+	refs.madeAgainBetweenTwoKeys()
+	index, lfs := refs.unnamed(string(EvsIndexRefName)), refs.unnamed(string(EvsLfsRefName))
+	again := refs.world.otherRef([]byte("again"))
+	reader := refs.world.reader(t, evsTestId("reader of the names")).client
+	repo, ctx := reader.Repo(refs.world.repoId), context.Background()
+	for _, row := range []struct {
+		name  []byte
+		refId Id
+	}{{name: EvsMainRefName, refId: refs.world.refId}, {name: EvsIndexRefName, refId: index.refId}, {name: EvsLfsRefName, refId: lfs.refId},
+		{name: []byte("again"), refId: again.refId}} {
+		if name, err := repo.prefixRefName(ctx, row.refId); err != nil || !bytes.Equal(name, row.name) {
+			t.Errorf("%s is called %q, %v", row.name, name, err)
+		}
+	}
+	if covered, _, err := repo.indexedRefs(ctx, nil); err != nil || len(covered) != 2 || !slices.Contains(covered, again.refId) {
+		t.Errorf("the index covers %v, %v", covered, err)
+	}
+	ruled, err := reader.prefixRefs(ctx, &evsPrefixJudge{client: reader, reserved: map[Id]*evsReservedRefIds{}}, refs.world.repoId, 0)
+	if err != nil || !slices.ContainsFunc(ruled, func(ref *EvsPrefixRef) bool { return ref.RefId == again.refId && string(ref.Name) == "again" }) {
+		t.Errorf("the rules' refs: %+v, %v", ruled, err)
+	}
+	nameless := refs.unnamed("nameless")
+	if name, err := repo.prefixRefName(ctx, nameless.refId); name != nil || !errors.Is(err, ErrEvsSealInvalid) {
+		t.Errorf("a branch that the store holds no name of is called %q, %v", name, err)
 	}
 }
 

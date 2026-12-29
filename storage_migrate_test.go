@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -261,5 +262,33 @@ func TestStorageMigrateBarFillsTheStorageStatus(t *testing.T) {
 	final.FillStorageStatus(state)
 	if state.Migrations != 0 || state.MigrationBytes != 0 || state.Migration != string(sidecar.SidecarMigrationDone) {
 		t.Fatalf("the bar's status once done %+v", state)
+	}
+}
+
+// A person who leaves the settings and the list of what their devices listen on behind, which is all the wizard lets them
+// do with that list, has the bar for their files alone: each device writes its list again in the store it uses, and nothing
+// would ever end a bar for it (HOME-4).
+func TestStorageMigrateBarCountsNoListThatEachDeviceWritesAgain(t *testing.T) {
+	store := sidecartest.NewFakeStore().Root()
+	holderId, phoneId, films := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	network := sidecar.StorageStoreRef{Mode: sidecar.StorageModeNetwork, HolderId: &holderId}
+	storageMigrateTestRecord(t, store, &sidecar.SidecarMigration{
+		MigrationId: sidecar.NewId(), Reason: sidecar.SidecarMigrationDesignated, State: sidecar.SidecarMigrationDone,
+		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &phoneId},
+		Destinations: []sidecar.StorageStoreRef{network}, Destination: &network,
+		Repos: []*sidecar.SidecarMigrationRepo{
+			{RepoId: films, Kind: protocol.RepoKind_REPO_KIND_GENERAL, Admin: true, ByteCount: 300, Step: sidecar.SidecarMigrationStepSkipped},
+			{RepoId: sidecar.NewId(), Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admin: true, ByteCount: 40, Step: sidecar.SidecarMigrationStepSkipped},
+			{RepoId: sidecar.NewId(), Kind: protocol.RepoKind_REPO_KIND_LISTENERS, Admin: true, ByteCount: 4, Step: sidecar.SidecarMigrationStepSkipped},
+		},
+	})
+	engine := storageMigrateTestEngine(t, store)
+	if pending := engine.Pending(); len(pending) != 1 || pending[0].Repo.RepoId != films {
+		t.Errorf("the bar shows %d repos, want the films alone", len(pending))
+	}
+	state := &sidecar.SidecarStorageState{}
+	engine.FillStorageStatus(state)
+	if state.Migrations != 1 || state.MigrationBytes != 300 {
+		t.Errorf("the bar's status %+v", state)
 	}
 }

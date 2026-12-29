@@ -545,14 +545,23 @@ func (self *storageRemoteStore) announce() {
 			}
 			if sidecar := self.sidecar.Value(); sidecar != nil {
 				sidecar.StorageChanged()
+				_, silentFor := sidecar.silentNetworkStore()
+				if silentFor != nil {
+					// a holder that goes off while it moves the storage to our servers falls silent, with a plan or without. They
+					// know of such a move, and may have said a moment ago that there is none
+					sidecar.StorageMoves().elsewhereOutdated()
+				}
 				if _, remote := sidecar.remoteStoreBeforeUpgrade(); remote != nil {
 					// the plan names the hosted store, so the one this device uses may have moved there, and a holder that
 					// is back from an older copy of it does not say so
 					sidecar.storageJoin().signal(false)
 					sidecar.startStorageJoin()
-				} else if _, silentFor := sidecar.silentNetworkStore(); silentFor != nil {
+				} else if silentFor != nil {
 					// its holder may have taken it back into its own island, which only its list shows
 					sidecar.storageJoin().signal(false)
+					// or it left the store as the last of it went to our servers, which no call may meet: a device that reads
+					// there by now what it uses asks nothing at home, and hears nothing from there any more
+					sidecar.hostedRepos().wakeFor(true)
 				}
 			}
 		}

@@ -289,6 +289,10 @@ func TestEvsLocalPushThatTheHolderRefuses(t *testing.T) {
 			}
 		} else {
 			receiver := newEvsTestReceiver(t, publisher)
+			// the mirror holds main before the clone, or the commit would be a new root beside it, which no push may land
+			if err := receiver.mount.sync.Replay(t.Context(), publisher.ref("main").refId); err != nil {
+				t.Fatal(err)
+			}
 			dir := receiver.clone()
 			tip = receiver.commit(dir, map[string]string{"b.txt": "made after the removal\n"})
 			push = func() (string, bool) {

@@ -903,10 +903,17 @@ func (self *Sidecar) closeApprovalItem(item *sidecarApprovalRecord, decision str
 // confirmation, never MCP, a hook or an unconfirmed control call (D-CORE-13), and check the presence check a covered
 // act runs. The item closes once its decision's statement is signed and kept, or at once for a dismissal; a post whose
 // answer was lost answers ErrSidecarActPending, its statement going again with the same bytes (identity_pending.go).
-// Where that statement is then refused or lapses, the person is asked again (askAgainAfter).
+// Where that statement is then refused or lapses, the person is asked again (askAgainAfter). A yes soon after a start
+// waits until the log is read to its end (§7.9's Authorization features): what the network did while this device was off
+// can hold it, which then approves nothing.
 func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
+	}
+	if decision == SidecarDecisionApprove {
+		if err := self.awaitStartRead(ctx); err != nil {
+			return err
+		}
 	}
 	kind, item, authority, err := self.decidableApproval(approvalId, decision)
 	if err != nil {

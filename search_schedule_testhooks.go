@@ -422,11 +422,24 @@ func (self *SearchTestWorld) commitShards(ctx context.Context, store indexRefSto
 	if err != nil {
 		return err
 	}
-	files = append(files, &indexPushFile{path: manifestPath, plaintext: encoded})
 	head, err := store.Head(ctx)
 	if err != nil {
 		return err
 	}
+	manifestFile := &indexPushFile{path: manifestPath, plaintext: encoded}
+	if partition.All {
+		// an index built whole has all's manifest already, over no shard where nothing it holds is old
+		listing, err := store.List(ctx, head.version)
+		if err != nil {
+			return err
+		}
+		for _, file := range listing.files {
+			if file.path == manifestPath {
+				manifestFile.replaces = file.version
+			}
+		}
+	}
+	files = append(files, manifestFile)
 	_, err = store.Commit(ctx, &indexPush{
 		pushId: NewId(), baseVersion: head.version, indexEpoch: head.indexEpoch, signedTimeMs: at.UnixMilli(), files: files,
 	})

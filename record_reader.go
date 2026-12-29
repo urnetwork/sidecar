@@ -65,9 +65,10 @@
 // entry.
 //
 // A search view of a log (search_member_scan.go) opens on the log as its last sync left it, waiting out a sync or a
-// body fetch that is reading it (viewSynced), and reads on while the log's search revision stands. The revision rises
+// body fetch that is reading it (viewSynced), and reads on while the log's view revision stands. The revision rises
 // with each change to what such a view reads, and with each erasure or expiry noted. A sync that reads nothing new
-// leaves it, and so ends no view (D-MCP-25, QD-1718).
+// leaves it, and so does one that reads new entries which say nothing of an older one (searchGrewWithLock): a view reads
+// on over what it opened on, and ends with neither (D-MCP-25, QD-1718).
 //
 // Safe for concurrent use: one Sync a log at a time, one answering for each asked for before it began, and Entries any
 // time. Barriers, keyed by the log:
@@ -508,6 +509,9 @@ type recordReadLog struct {
 	// lock and with the change: an entry or a copy read, a state, body or erasure change, a stream's ref or pushes, a
 	// stream found wound back. A sync that changes none of them leaves it.
 	searchRevision uint64
+	// Rises with the search revision but for what the log only gained (searchGrewWithLock): what a search has shown or may
+	// still show stands as it read it until this rises.
+	viewRevision uint64
 	// A redaction review stopped because a sync was under way (scrub_review.go), under the reader's state lock: the end
 	// of a sync that read nothing new wakes it all the same.
 	reviewStopped bool
@@ -996,8 +1000,13 @@ func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			if head.RefId != (Id{}) && log.streamRefIds[head.SidecarId] != head.RefId {
+				isNew := log.streamRefIds[head.SidecarId] == (Id{})
 				log.streamRefIds[head.SidecarId] = head.RefId
-				log.searchChangedWithLock()
+				if isNew {
+					log.searchGrewWithLock()
+				} else {
+					log.searchChangedWithLock()
+				}
 			}
 			return log.streamVersions[head.SidecarId]
 		}()
@@ -1694,7 +1703,8 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 	if err := self.publishVersion(ctx, func() *Blob {
 		orphans = log.takeBodyFilesWithLock(streamId, version)
 		if orphans < len(version.Bodies) {
-			log.searchChangedWithLock()
+			// a body that no view showed can be fetched now
+			log.searchGrewWithLock()
 		}
 		return nil
 	}); err != nil {
@@ -1712,7 +1722,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		if 0 < refusedCount {
 			log.refusedCounts[streamId] += refusedCount
 		}
-		log.searchChangedWithLock()
+		log.searchGrewWithLock()
 		return nil
 	})
 }
@@ -1820,7 +1830,11 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 			// its replacement was read first
 			log.showRedactedWithLock(entry.EntryId)
 		}
-		log.searchChangedWithLock()
+		if recordKindStandsAlone(entry.Kind()) {
+			log.searchGrewWithLock()
+		} else {
+			log.searchChangedWithLock()
+		}
 		kept = true
 		return discard
 	}
@@ -1920,8 +1934,13 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			if log.streamRefIds[streamId] != head.RefId {
+				isNew := log.streamRefIds[streamId] == (Id{})
 				log.streamRefIds[streamId] = head.RefId
-				log.searchChangedWithLock()
+				if isNew {
+					log.searchGrewWithLock()
+				} else {
+					log.searchChangedWithLock()
+				}
 			}
 			log.mergeVouched[streamId] = vouched
 			return log.streamVersions[streamId]
@@ -2797,6 +2816,9 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 				if p.entry.State != RecordEntryDeferred {
 					return
 				}
+				// no view showed a body that was still to be fetched
+				isGain := p.entry.State == RecordEntryDeferred && opened.State == RecordEntryLive && !opened.BodyInvalid && !opened.BodyGeneric &&
+					recordKindStandsAlone(p.entry.Kind())
 				p.entry.State = opened.State
 				p.entry.Body = opened.Body
 				p.entry.BodyBlob = opened.BodyBlob
@@ -2806,7 +2828,11 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 				p.entry.BodyInvalid = opened.BodyInvalid
 				p.entry.BodyGeneric = opened.BodyGeneric
 				p.entry.AgentProvenance = opened.AgentProvenance
-				log.searchChangedWithLock()
+				if isGain {
+					log.searchGrewWithLock()
+				} else {
+					log.searchChangedWithLock()
+				}
 				kept = true
 			})
 		}()
@@ -3204,6 +3230,31 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 // Ends every search view of the log opened before now (the searchRevision row), with the reader's state lock held.
 func (self *recordReadLog) searchChangedWithLock() {
 	self.searchRevision++
+	self.viewRevision++
+}
+
+// The log gained what no search view opened before now shows, and nothing that one shows changed: each reads on without
+// it (D-MCP-25), with the reader's state lock held. A person's agents write to their vault all the time, each search's
+// own call among it.
+func (self *recordReadLog) searchGrewWithLock() {
+	self.searchRevision++
+}
+
+// Whether an entry of kind says nothing of the entries before it, so that none of them reads otherwise once it is there:
+// what agents and people write as they work. An erasure, a redaction, a coverage entry's drops, a retention policy and
+// what this build doesn't know may.
+func recordKindStandsAlone(kind RecordKind) bool {
+	switch kind {
+	case RecordKindClaim, RecordKindHandoff, RecordKindAsk, RecordKindAnswer, RecordKindCheck, RecordKindNote, RecordKindAnnounce,
+		RecordKindRequest, RecordKindDecision, RecordKindContext, RecordKindChange, RecordKindPermission, RecordKindApproval,
+		RecordKindApprovalDecision, RecordKindApprovalCancel, RecordKindApprovalUse, RecordKindRoute, RecordKindPublish, RecordKindReach,
+		RecordKindModel, RecordKindCost, RecordKindAttestation, RecordKindTranscript, RecordKindToolCall, RecordKindHookEvent,
+		RecordKindFileEvent, RecordKindBlob, RecordKindModelCall, RecordKindSessionEntry, RecordKindSessionBlob, RecordKindAutoVerdict,
+		RecordKindRead, RecordKindDisclosure, RecordKindEnclave, RecordKindProgram, RecordKindProgramSchedule, RecordKindProgramShare,
+		RecordKindThread, RecordKindRun, RecordKindWorker, RecordKindRepo:
+		return true
+	}
+	return false
 }
 
 // Release only the in-memory bytes owned by this entry. A spilled body's lifetime is separate.

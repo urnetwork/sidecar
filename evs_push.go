@@ -508,7 +508,7 @@ func (self *EvsRepo) postPushBody(
 	err := self.client.retryRefusingNothingExcept(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
 		err := self.client.http.callMessage(ctx, call, reply)
-		if err != nil && queued {
+		if err != nil && bound {
 			if evsRefusalSettlesPush(err, pushId) || scope != evsScopeDeposit && evsRefusalEndsSends(err, pushId) {
 				unsettled = false
 			} else if evsPushMayHaveCommitted(err) {
@@ -518,10 +518,12 @@ func (self *EvsRepo) postPushBody(
 		return err
 	}, (*EvsError).noWindowLocalCapacity)
 	if err != nil {
-		if unsettled {
+		if queued && unsettled {
 			return nil, &evsUnsettledPushError{cause: err}
 		}
-		if queued && (errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, errEvsQueueStoreChanged)) {
+		// the device's own store, which keeps no queue, can go to another device too between two sends it refused
+		if queued && (errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueFirst)) ||
+			bound && !unsettled && errors.Is(err, errEvsQueueStoreChanged) {
 			return nil, &evsUnsentPushError{cause: err}
 		}
 		return nil, err

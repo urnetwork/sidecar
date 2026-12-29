@@ -2,9 +2,9 @@
 
 // The bar's pending state (§11.13.1's bar row; FS-141): every repo of a migration not done, with its migration's
 // state, which the apps show as the storage bar until the repo is freed and its keys arrive, and every repo the
-// person skipped, which stays
-// where it is with its bar standing (question storage-plan-skipped-repos, QD-1572; FS-133) until a later migration
-// frees it. A repo past its free shows nothing.
+// person skipped, which stays where it is with its bar standing (question storage-plan-skipped-repos, QD-1572; FS-133)
+// until a later migration frees it, but for the kinds that hold nothing a person misses (SidecarMigrationKindKeepsBar).
+// A repo past its free shows nothing.
 //
 // The engine fills the bar's fields of §5.4's SidecarStorageState as one of its sources ("migrate";
 // FillStorageStatus), a Sidecar's own engine registering it when it is built (Sidecar.StorageMigrations), so `ur
@@ -47,6 +47,35 @@ func (self *SidecarMigration) shownState() SidecarMigrationState {
 	return self.State
 }
 
+// Whether a repo of kind that the person skipped is content that waits, for which the bar stands. The settings they left
+// behind are none, nor is the list of what each device listens on, which each writes again in the store it uses.
+func SidecarMigrationKindKeepsBar(kind protocol.RepoKind) bool {
+	return kind != protocol.RepoKind_REPO_KIND_CONFIG && kind != protocol.RepoKind_REPO_KIND_LISTENERS
+}
+
+// The repos' key clients ask the migrations too.
+func init() {
+	storageMoveNamesRepo = func(sidecar *Sidecar, repoId Id) bool {
+		engine := sidecar.StorageMigrations()
+		return engine != nil && engine.brings(repoId)
+	}
+}
+
+// Whether the newest migration that names the repo has not freed it in its source, or left it there: the destination's
+// log may name it by then, while this device's keys of it are the source's still. False where the records can't be read.
+func (self *StorageMigrationEngine) brings(repoId Id) bool {
+	if err := self.load(); err != nil {
+		return false
+	}
+	brings := false
+	for _, migration := range self.migrationSnapshot() {
+		if repo := migration.repo(repoId); repo != nil {
+			brings = repo.Step != SidecarMigrationStepFreed
+		}
+	}
+	return brings
+}
+
 // The bar's repos of migrations, listed oldest id first.
 func storageMigrationPending(migrations []*SidecarMigration) []*SidecarMigrationBarRepo {
 	// a repo a later migration freed shows no bar for an earlier one's skip
@@ -65,8 +94,7 @@ func storageMigrationPending(migrations []*SidecarMigration) []*SidecarMigration
 			case repo.Step == SidecarMigrationStepFreed:
 				continue
 			case repo.Step == SidecarMigrationStepSkipped:
-				if repo.Kind == protocol.RepoKind_REPO_KIND_CONFIG {
-					// settings a person left behind are no content that waits
+				if !SidecarMigrationKindKeepsBar(repo.Kind) {
 					continue
 				}
 				if freed, ok := freedAfter[repo.RepoId]; ok && i < freed {

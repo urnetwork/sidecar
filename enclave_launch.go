@@ -633,7 +633,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	}
 	if verdict == nil || verdict.Id != disclosure || !verdict.Asks || verdict.Version == 0 ||
 		verdict.Scope != ComputeDisclosureScopePerson ||
-		(quote.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
+		(quote.Provider == EnclaveProviderCathedral && verdict.Version < enclaveCathedralOfferedVersion) {
 		return nil, &DisclosureRequiredError{Id: disclosure, Scope: ComputeDisclosureScopePerson}
 	}
 	if verdict.Page != nil && !verdict.Covered {
@@ -922,7 +922,9 @@ func (self *enclaveLaunchEffect) Run(ctx context.Context, effectKey []byte) ([]b
 		ctx = context.WithValue(ctx, enclaveAcceptedContextKey{}, true)
 		if self.spec.StartId == (Id{}) {
 			// a start of an enclave made before is no launch under way: its settings file shows it, and nothing would end it here
-			self.launch.starts.update(self.review.EnclaveId, func(start *enclaveStart) { start.state = EnclaveStartCreating })
+			ctx = context.WithValue(ctx, enclaveAskedContextKey{}, func() {
+				self.launch.starts.update(self.review.EnclaveId, func(start *enclaveStart) { start.state = EnclaveStartCreating })
+			})
 		}
 	}
 	ref, err := self.launch.host.Run(ctx, self.review, bytes.Clone(self.canonical), bytes.Clone(effectKey))

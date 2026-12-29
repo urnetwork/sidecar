@@ -13,9 +13,6 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// How long ur waits after a join for what comes along to be listed. It comes along after that too.
-const urStorageBringWait = time.Minute
-
 type urStorageBring struct {
 	cli     *urCli
 	network string
@@ -74,10 +71,10 @@ func (self *urStorageBring) answer(ctx context.Context, page *sidecar.StorageJoi
 	return self.cli.callDaemon(ctx, urMethodStorageJoin, params, true, &urStorageJoinReply{})
 }
 
-// Once the device uses the store: what it kept comes along, to its end. comes says that there is something, which can take a moment
-// to be listed.
+// Once the device uses the store: what it kept comes along, to its end. comes says that ur named something before the join. The daemon
+// records what comes along before it says that the device joined, so a page with nothing then has nothing later either: a vault that
+// was named while the device's own storage could not say yet that nobody had written to it stays behind, empty.
 func (self *urStorageBring) follow(ctx context.Context, comes bool) error {
-	until := time.Now().Add(urStorageBringWait)
 	for {
 		page, err := self.page(ctx)
 		if err != nil {
@@ -100,15 +97,10 @@ func (self *urStorageBring) follow(ctx context.Context, comes bool) error {
 		case sidecar.StorageJoinPageDone:
 			return self.done(ctx, page)
 		default:
-			if !comes {
-				// nothing of its own waits
-				return nil
+			if comes {
+				self.cli.printf("This device had nothing of its own to bring in.\n")
 			}
-			if !time.Now().Before(until) {
-				self.cli.printf("your files come along by themselves: ur storage join says how far they are\n")
-				return nil
-			}
-			self.teller.tell("bringing your files in")
+			return nil
 		}
 		if err := urStorageSleep(ctx, max(self.cli.settings.StorageExportPollInterval, 10*time.Millisecond)); err != nil {
 			return err

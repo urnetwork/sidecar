@@ -240,9 +240,9 @@ func (self *testUrNamedTarget) saveAclPolicy(ctx context.Context, hello *sidecar
 	return &bridge.AuthPin{Version: 42}, nil, nil
 }
 
-func (self *testUrNamedTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error) {
+func (self *testUrNamedTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, uint64, error) {
 	self.named("acl source", network)
-	return []byte("{}"), nil
+	return []byte("{}"), 1, nil
 }
 
 func (self *testUrNamedTarget) aclLog(hello *sidecar.DaemonHello, network string) ([]sidecar.AclLogEntry, error) {

@@ -248,13 +248,13 @@ func (self *evsFormat2Rules) verifyVersion(verifier *EvsVerifier, repoId Id, ref
 	return err
 }
 
-// The format-2 rules for a signature verified at a retained pin. A CUT requires a repo admin. An enclave cannot sign
-// a DROP or its cancel.
+// The format-2 rules for a signature verified at a retained pin. A CUT requires admin on the repo (evsRefAdmin). An
+// enclave cannot sign a DROP or its cancel.
 func (self *evsFormat2Rules) checkRefRules(state GkmAuthView, statement *EvsStatement, repoId Id, signerId Id) error {
 	push := statement.Push
 	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_CUT) != 0 {
 		repo := state.Repo(repoId)
-		if repo == nil || !evsRepoAdmin(state, repo, signerId) {
+		if repo == nil || !evsRefAdmin(state, repo, repoId, signerId) {
 			return fmt.Errorf("%w: a CUT by a non-admin", ErrEvsStatementRefused)
 		}
 	}

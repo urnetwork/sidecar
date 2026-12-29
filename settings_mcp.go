@@ -23,7 +23,8 @@ type SidecarMcpSettings struct {
 	// resource: 256 KiB (D-MCP-13).
 	ResultByteCount int
 	// When a call times out: 30 s, under Codex's 60 s tool_timeout_sec default. A call awaiting a
-	// person returns pending at once, but for an import's, which waits outside this time (mcp/limits.go).
+	// person returns pending at once, but for an import's and one for a private input, which wait outside this time
+	// (mcp/limits.go).
 	CallTimeout time.Duration
 	// The most of one file a read through MCP holds in memory, evs_read's and ur://evs's: 16 MiB, a reading, since
 	// §16.4 bounds a result, not a resource, and an over-limit result links to its resource. A larger file is refused,
@@ -428,6 +429,11 @@ type SidecarRecordSettings struct {
 	// for it: no device shows the request before it lands, and the one that answered shows it until then
 	// (plan-RECORD-small-readings#1).
 	AnswerRetryInterval time.Duration
+	// How often an act that waits until its entry is in evs, as a run's end and the removal of an import do, has the entry
+	// planned again at once after evs refused its push for the paths alone: 2. evs so refuses a push built before another
+	// push of this device moved the stream, a new path epoch's among them. Zero never: the act fails, and the writer's loop
+	// sends the entry later.
+	LandReplanCount int
 	// What keeps entries from evs is said in the log, and shown by ur status, once it has for this long: 15 s, past a
 	// push's first four attempts and as long as AnswerRetryInterval, so a push that goes at its second or third is no
 	// news. Zero says nothing (record_hold.go; plan-RECORD-small-readings#1).
@@ -650,6 +656,7 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		TeamRecordSearchableDays:   90,
 		DepositInterval:            5 * time.Minute,
 		AnswerRetryInterval:        15 * time.Second,
+		LandReplanCount:            2,
 		HoldNoticeAfter:            15 * time.Second,
 		HoldNoticeInterval:         1 * time.Hour,
 		HoldReasonByteCount:        240,

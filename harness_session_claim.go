@@ -36,6 +36,8 @@ var (
 	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
 	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
 	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
+	// The store gave no answer to a start's read or write of the agent's card (DESIGN-COMPUTE 7.5), so nothing began.
+	errSessionStartUnanswered = fmt.Errorf("%w: the store gave no answer, and an agent starts only once it does. Try again then", ErrSessionClaimUnavailable)
 	// The session's claim is of another version than the write was made for. Whose that is only a read tells.
 	errSessionClaimMoved = fmt.Errorf("%w: it was written since it was read", ErrSessionClaimUnavailable)
 )
@@ -76,6 +78,16 @@ func (self *sessionClaimError) Is(target error) bool {
 // The underlying cause.
 func (self *sessionClaimError) Unwrap() error {
 	return self.cause
+}
+
+// Why an agent did not start whose registration failed with err. The person reads that their store gave no answer, not
+// which request it was, and whoever starts agents by itself asks again as for a claim. A holder that is away says so
+// itself (EvsHolderOfflineError), and a refusal is the store's answer.
+func sessionStartFailure(err error) error {
+	if _, offline := EvsHolderOfflineOf(err); offline || !StoreUnanswered(err) {
+		return err
+	}
+	return &sessionClaimError{kind: errSessionStartUnanswered, cause: err}
 }
 
 // The signed push identifies the holder independently of these sealed bytes.

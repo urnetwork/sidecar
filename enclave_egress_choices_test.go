@@ -203,7 +203,7 @@ func TestEnclaveEgressChoicesSignedWarning(t *testing.T) {
 	}
 	test.world.specs = nil
 	direct, err := test.choices.Plan(t.Context(), id, "direct")
-	if err != nil || direct.TookTainted || !strings.Contains(direct.Warning, "metadata") {
+	if err != nil || direct.TookTainted || direct.Warning != "Direct reaches the internet from the enclave's own address. Its provider can observe connection metadata. This requires a separate signed approval." {
 		t.Fatal("direct review", direct, err)
 	}
 	if err := test.choices.Confirm(t.Context(), *direct, SidecarActConfirmed); err != nil || len(test.world.actions) != 1 || len(test.world.filed) != 1 {

@@ -463,13 +463,13 @@ func aclPolicyFailedChecks(source []byte, edited *AclPolicyEdited, save *AclSave
 
 // Compares what the plan gives everybody with the rules in force.
 func (self *Sidecar) aclPolicyEditEffects(state *ConfigState, save *AclSavePlan, plan *AclPolicyEditPlan) error {
-	rows := ConfigCompileRowsOf(state)
-	numbers := map[Id]int{}
-	before, err := newAclPolicyEffectSideOf(state, save.ref.published, rows, nil, nil, numbers)
+	rows, details := ConfigCompileRowsOf(state), newAclStateGrantDetails(state, save.ref.published, self.aclRepoKeyAt())
+	numbers := map[string]int{}
+	before, err := newAclPolicyEffectSideOf(state, save.ref.published, rows, nil, nil, details, numbers)
 	if err != nil {
 		return err
 	}
-	after, err := newAclPolicyEffectSideOf(state, save.Head, rows, save.Rows, save.Local, numbers)
+	after, err := newAclPolicyEffectSideOf(state, save.Head, rows, save.Rows, save.Local, details, numbers)
 	if err != nil {
 		return err
 	}
@@ -485,8 +485,10 @@ func (self *Sidecar) aclPolicyEditEffects(state *ConfigState, save *AclSavePlan,
 	return nil
 }
 
-// A head's side of the comparison: the rows in force where rows is nil, else rows with their local policy.
-func newAclPolicyEffectSideOf(state *ConfigState, head *ConfigHead, compile *ConfigCompileRows, rows *protocol.AclRows, local *AclLocalPolicy, numbers map[Id]int) (*aclPolicyEffectSide, error) {
+// A head's side of the comparison: the rows in force where rows is nil, else rows with their local policy. details opens
+// what approvals activated.
+func newAclPolicyEffectSideOf(state *ConfigState, head *ConfigHead, compile *ConfigCompileRows, rows *protocol.AclRows, local *AclLocalPolicy,
+	details AclGrantDetails, numbers map[string]int) (*aclPolicyEffectSide, error) {
 	input, err := NewAclCompileInput(head, compile)
 	if err != nil {
 		return nil, err
@@ -503,5 +505,5 @@ func newAclPolicyEffectSideOf(state *ConfigState, head *ConfigHead, compile *Con
 	if err != nil {
 		return nil, err
 	}
-	return newAclPolicyEffectSide(input, acl, local, numbers)
+	return newAclPolicyEffectSide(input, acl, local, details, numbers)
 }

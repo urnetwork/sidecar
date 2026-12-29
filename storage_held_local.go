@@ -354,6 +354,16 @@ func (self *StorageService) FilePairingRevoke(ctx context.Context, holderId Id, 
 }
 
 // See StorageHeld.
+func (self *StorageService) RepoHasRefs(ctx context.Context, repoId Id) (bool, error) {
+	cluster, err := self.backend.BlobStore().Cluster(StorageMetadataClusterId)
+	if err != nil {
+		return false, err
+	}
+	heads, _, err := cluster.List(ctx, storageExportHeadKeyPrefix+EvsKeyId(repoId)+"/", "", 1)
+	return 0 < len(heads), err
+}
+
+// See StorageHeld.
 func (self *StorageService) AloneWaitsFor(ctx context.Context) (*StorageRecoverAlone, error) {
 	return self.alone.waitsFor(), nil
 }

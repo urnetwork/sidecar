@@ -116,6 +116,7 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 	phone.api.SetLogMoveGate(func(step string, after bool) bool {
 		if after && step == "adopt" && adopted() {
 			limits("pro", true)
+			phone.api.SetStorageMoves(networkId, &sidecar.StorageServedMoves{Log: sidecar.StorageServedLogHosted, Files: sidecar.StorageServedFilesGo})
 		}
 		return true
 	})
@@ -185,6 +186,7 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 		t.Fatalf("the yes to the move: %v", err)
 	}
 
+	offeredNothing := 0
 	for done := false; !done; {
 		select {
 		case at := <-stops:
@@ -215,8 +217,18 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		cleaned := false
+		if engine := running.StorageMigrations(); engine != nil {
+			migration, err := engine.Get(started.MigrationId)
+			cleaned = err == nil && migration.Stage == sidecar.StorageMoveStageCleaning
+		}
 		// the page is open, and asks again
-		_, _ = running.StorageMoves().Look(phone.ctx)
+		if look, err := running.StorageMoves().Look(phone.ctx); cleaned && err == nil {
+			if look != nil {
+				t.Fatalf("a storage that has moved, and is only cleaned up here, is offered to move: %+v", look)
+			}
+			offeredNothing += 1
+		}
 		if engine := running.StorageMigrations(); engine != nil {
 			migration, err := engine.Get(started.MigrationId)
 			switch {
@@ -252,6 +264,9 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 
 	if waited == 0 {
 		t.Error("the emptied store was never seen in its wait")
+	}
+	if offeredNothing == 0 {
+		t.Error("nobody looked at the storage while it was cleaned up")
 	}
 
 	// everything is with the hosted store now, and nothing in the phone's folder

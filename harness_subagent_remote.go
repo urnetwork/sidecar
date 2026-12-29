@@ -229,8 +229,15 @@ func (self *Harness) remoteSubagentTarget(ctx context.Context, on string) (Remot
 	}
 	name, code := harnessRemoteSubagentNamed(list.Harnesses, on)
 	if code != "" {
+		looked := "devices"
+		if strings.HasPrefix(strings.TrimSpace(on), "enclave:") {
+			looked = "enclaves"
+		}
 		if identity := network.sidecar.currentIdentity(); identity != nil && strings.TrimPrefix(strings.TrimSpace(on), "device:") == identity.SidecarId.String() {
 			code = HarnessRemoteSubagentHere
+		} else if code == HarnessRemoteSubagentUnknown && slices.Contains(list.NotBuilt, looked) {
+			// ur daemon has no list of the devices to look for the name in, and the enclaves could not be read now
+			code = HarnessRemoteSubagentUnavailable
 		}
 		return refuse(code, "")
 	}

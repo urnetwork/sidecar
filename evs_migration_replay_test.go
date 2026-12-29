@@ -623,46 +623,81 @@ func TestEvsMirrorPassesTheSlotOfARemovedVersionlessFile(t *testing.T) {
 	}
 }
 
-// A versionless file's later version may go on with segments that an earlier one wrote (§11.7's cite and on rows). The copy
-// passes one that its source lacks where no version names it any more, and stops where one does.
-func TestStorageMigrationStopsAtASegmentThatALaterVersionStillNames(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		// how the second version goes on with the first one's segment, and whether the file is removed then
-		kind       protocol.EvsLocatorKind
-		versioning protocol.EvsVersioning
-		removed    bool
-		passes     bool
-	}{
+// A versionless file whose second version goes on with a segment that its first one wrote (§11.7's cite and on rows).
+type evsTestCitedAgain struct {
+	name string
+	// how the second version names the segment, and whether the file is removed then
+	kind       protocol.EvsLocatorKind
+	versioning protocol.EvsVersioning
+	removed    bool
+	// no version names the segment any more
+	passes bool
+}
+
+func evsTestCitedAgainHistories() []*evsTestCitedAgain {
+	return []*evsTestCitedAgain{
 		{name: "it stands", kind: protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT, versioning: protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS},
 		{name: "it is removed", kind: protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT, versioning: protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS, removed: true, passes: true},
 		{name: "it is versioned", kind: protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT, versioning: protocol.EvsVersioning_EVS_VERSIONING_KEPT, removed: true},
-	} {
-		world := newEvsTestWorld(t)
-		var first *protocol.EvsLocator
-		world.push(&evsTestChange{path: "a", content: []byte("1"), segment: true, introduced: true, format2: func(entry *protocol.EvsEntryVersion) {
-			entry.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
-			first = entry.GetChain()[0]
-			first.Kind = uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT)
-		}})
-		world.push(&evsTestChange{path: "a", content: []byte("2"), segment: true, introduced: true, format2: func(entry *protocol.EvsEntryVersion) {
-			entry.Versioning = uint32(c.versioning)
-			entry.GetChain()[0].Kind = uint32(c.kind)
-			next := proto.Clone(first).(*protocol.EvsLocator)
-			next.Kind = uint32(c.kind)
-			entry.Chain = append(entry.Chain, next)
-		}})
-		if c.removed {
-			world.push(&evsTestChange{path: "a"})
-		}
-		delete(world.segments, string(first.GetId()))
-		mirror, err := newEvsMigrationMirror(world.reader(t, evsTestId("migration reader")).client, world.repoId, evsTestId("migration"), DefaultEvsMirrorSettings())
-		if err != nil {
-			t.Fatal(err)
-		}
+	}
+}
+
+// A repo with that history, a mirror of it for a move, and the segment.
+func (self *evsTestCitedAgain) mirror(t *testing.T, migrationId Id) (world *evsTestWorld, mirror *EvsMirror, segmentId []byte) {
+	t.Helper()
+	world = newEvsTestWorld(t)
+	var first *protocol.EvsLocator
+	world.push(&evsTestChange{path: "a", content: []byte("1"), segment: true, introduced: true, format2: func(entry *protocol.EvsEntryVersion) {
+		entry.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
+		first = entry.GetChain()[0]
+		first.Kind = uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT)
+	}})
+	world.push(&evsTestChange{path: "a", content: []byte("2"), segment: true, introduced: true, format2: func(entry *protocol.EvsEntryVersion) {
+		entry.Versioning = uint32(self.versioning)
+		entry.GetChain()[0].Kind = uint32(self.kind)
+		next := proto.Clone(first).(*protocol.EvsLocator)
+		next.Kind = uint32(self.kind)
+		entry.Chain = append(entry.Chain, next)
+	}})
+	if self.removed {
+		world.push(&evsTestChange{path: "a"})
+	}
+	mirror, err := newEvsMigrationMirror(world.reader(t, evsTestId("migration reader")).client, world.repoId, migrationId, DefaultEvsMirrorSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return world, mirror, first.GetId()
+}
+
+// A later version may go on with segments that an earlier one wrote. The copy passes one that its source lacks where no
+// version names it any more, and stops where one does.
+func TestStorageMigrationStopsAtASegmentThatALaterVersionStillNames(t *testing.T) {
+	for _, c := range evsTestCitedAgainHistories() {
+		world, mirror, segmentId := c.mirror(t, evsTestId("migration"))
+		delete(world.segments, string(segmentId))
 		result, err := mirror.syncMigration(t.Context())
 		if c.passes && (err != nil || result.ReplacedMissingCount != 1) || !c.passes && !errors.Is(err, ErrEvsReseedMirrorPartial) {
 			t.Errorf("%s: %+v, %v", c.name, result, err)
+		}
+	}
+}
+
+// The replay asks the same of a segment that the device's disk lost after the copy: no version arrives without content that a
+// later one still names.
+func TestStorageMigrationReplayStopsAtASegmentThatALaterVersionStillNames(t *testing.T) {
+	for _, c := range evsTestCitedAgainHistories() {
+		migrationId := evsTestId("migration")
+		world, mirror, segmentId := c.mirror(t, migrationId)
+		if _, err := mirror.syncMigration(t.Context()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if err := mirror.store.Remove(EvsMirrorSegmentKey(segmentId)); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		destination := newEvsTestMigrationArrival(t)
+		result, err := destination.client.Repo(world.repoId).reseedMigration(t.Context(), mirror.store, migrationId, true)
+		if isWhole := err == nil && result.Whole(); isWhole != c.passes || c.passes != (destination.versionCount == 3) || !c.passes && destination.versionCount != 0 {
+			t.Errorf("%s: %d versions arrived: %+v, %v", c.name, destination.versionCount, result, err)
 		}
 	}
 }
@@ -705,7 +740,7 @@ func TestStorageMigrationSendsNoSlotThatWasReplacedBetweenRounds(t *testing.T) {
 	}
 }
 
-// A store that a move's replay arrives at, which takes what it is sent and keeps the slots' ids.
+// A store that a move's replay arrives at, which takes what it is sent, any segment, and keeps the slots' ids.
 type evsTestMigrationArrival struct {
 	*evsTestClient
 	versionCount int
@@ -716,6 +751,12 @@ func newEvsTestMigrationArrival(t *testing.T) *evsTestMigrationArrival {
 	t.Helper()
 	arrival := &evsTestMigrationArrival{slotIds: []Id{}}
 	arrival.evsTestClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPut && strings.Contains(request.URL.Path, "/segments/") {
+			io.Copy(io.Discard, request.Body)
+			receipt, _ := proto.Marshal(&protocol.EvsUploadReceipt{})
+			writer.Write(receipt)
+			return
+		}
 		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/migrate") {
 			writer.WriteHeader(http.StatusNotFound)
 			return

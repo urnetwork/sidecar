@@ -40,6 +40,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -794,6 +795,11 @@ func ComputeMoneyText(nanoUsd int64) string {
 		return "-" + text
 	}
 	return text
+}
+
+// ComputeMoneyText of an amount that is never below zero, as a budget's room and the most a call may cost are.
+func computeBudgetMoneyText(nanoUsd uint64) string {
+	return ComputeMoneyText(int64(min(nanoUsd, math.MaxInt64)))
 }
 
 // The view's window as a person reads it: its UTC days, and their bounds in location beside, as the apps show them

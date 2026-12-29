@@ -125,6 +125,31 @@ func (self *storageUpgradeFollowTest) pass(t *testing.T) (wait time.Duration, as
 	return wait, self.asked - before, inUse.Mode == StorageModeHosted
 }
 
+// A holder that goes off while it moves the storage up falls silent, and a device with the plan asks our servers about the
+// move once more: their answer from before, that nobody moves the storage, is no longer kept for its minute.
+func TestAHolderThatGoesOffOnItsWayUpHasItsMoveShown(t *testing.T) {
+	follow := newStorageUpgradeFollowTest(t, newTestConfigNet(t), false)
+	follow.answers(t)
+	moves := follow.device.StorageMoves()
+	func() {
+		moves.stateLock.Lock()
+		defer moves.stateLock.Unlock()
+		moves.elsewhere, moves.elsewhereAt, moves.elsewhereOld = &StorageServedMoves{}, follow.clock.Now(), false
+	}()
+	old := func() bool {
+		moves.stateLock.Lock()
+		defer moves.stateLock.Unlock()
+		return moves.elsewhereOld
+	}
+	if _, remote := follow.device.remoteStoreBeforeUpgrade(); remote == nil || old() {
+		t.Fatalf("CONTROL FAILED: a device with a plan at another's store %t, its answer is old %t", remote != nil, old())
+	}
+	follow.goesAway(t)
+	if !old() {
+		t.Error("the holder fell silent, and this device goes on for a minute saying that nobody moves the storage")
+	}
+}
+
 // §11.13.1's switch row for another device of a store that moved up: it takes the hosted store once that has the network's
 // log, whether the holder is silent or answers, and for neither a holder's silence alone nor a hosted copy a move down left.
 func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
@@ -249,5 +274,54 @@ func TestAnotherDeviceLeavesAHolderBackFromAnOlderCopy(t *testing.T) {
 	follow.logStatus = http.StatusOK
 	if _, asked, hosted := follow.pass(t); !hosted || asked == 0 {
 		t.Fatalf("once api answers the hosted store is in use %t, api asked %d times", hosted, asked)
+	}
+}
+
+// A device that was away saved a file for the store another device holds, and that store moved up meanwhile. Back again it
+// looks at a start, and as a person opens the app: the hosted store is taken only once the file went, to where its repo is by
+// now, since nothing delivers it from there.
+func TestAnotherDeviceSendsWhatWaitsBeforeItTakesTheHostedStore(t *testing.T) {
+	net := newStorageJoinTestNet(t, "moved up with a queue", "store owner")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.owner))
+	follow := newStorageUpgradeFollowTest(t, net, false)
+	writer := newEvsTestWriter(t)
+	client := writer.test.client
+	follow.device.leg = &sidecarConnectLeg{sidecar: follow.device, components: []SidecarComponent{&EvsComponent{client: client}}}
+	repos := follow.device.hostedRepos()
+	repos.args.View = func() *storageHostedView { return nil }
+	repos.args.Evs = func() (StorageEndpoint, error) {
+		return StorageEndpoint{
+			Url: client.args.EvsUrl, Transport: client.args.Transport,
+			Token: client.args.ServiceToken, ForgetToken: client.args.ForgetServiceToken,
+		}, nil
+	}
+	handle := storageCurrentRemoteTestUse(t, writer.test, follow.device)
+	follow.holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	if result, err := writer.write(t, "docs/plan.md", []byte("written on the way")); err != nil || result.Queued == nil {
+		t.Fatalf("a file saved away from the store: %+v, %v", result, err)
+	}
+
+	follow.logStatus, follow.log = http.StatusOK, storageUpgradeFollowTestLog(t, net, net.log.Pin())
+	repos.add(writer.world.repoId)
+	for _, opened := range []bool{false, true} {
+		if opened {
+			follow.device.RefreshStoreJoin()
+		}
+		if _, asked, hosted := follow.pass(t); hosted || asked == 0 {
+			t.Fatalf("with %d changes waiting the hosted store is in use %t, and api asked %d times", client.QueueCount(), hosted, asked)
+		}
+	}
+	if err := client.SetStoreEndpoint(follow.device.CurrentStore().Evs()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Errorf("what waited, now that our servers have the storage: %v", err)
+	}
+	if version, _ := writer.world.head(); version != 1 || client.QueueCount() != 0 {
+		t.Errorf("our servers are at version %d, and %d changes wait", version, client.QueueCount())
+	}
+	if _, asked, hosted := follow.pass(t); !hosted || asked == 0 {
+		t.Fatalf("with nothing waiting the hosted store is in use %t, and api asked %d times", hosted, asked)
 	}
 }

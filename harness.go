@@ -538,9 +538,11 @@ type Harness struct {
 	// (harness_trial.go). Set before its first run.
 	trialSettings *HarnessTunedSettings
 	// Seams a test build sets before the first prompt (harness_outcome_testhooks.go): each check of finished work as it
-	// starts and ends, and each mentor finding once it is ready to deliver.
+	// starts and ends, each mentor finding once it is ready to deliver, and each call whose limit runs, before its tool
+	// does.
 	outcomeCheck  func(ctx context.Context, name string, ended bool)
 	mentorFinding func(agentId Id, advice string)
+	callBegan     func(ctx context.Context, tool string)
 	// Shared claims are installed on every Sidecar before activation.
 	sessionClaims *harnessSessionClaims
 	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)
@@ -638,6 +640,8 @@ type Harness struct {
 	// the open questions whether a program keeps its approved plan (program_kept_work.go)
 	followCtx    context.Context
 	followCancel context.CancelFunc
+	// how many follow each run (Harness.followLost)
+	followedRuns map[Id]int
 	followers    sync.WaitGroup
 }
 
@@ -708,6 +712,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
+		followedRuns:    map[Id]int{},
 		hostSet:         make(chan struct{}),
 	}
 	harness.followCtx, harness.followCancel = context.WithCancel(context.Background())

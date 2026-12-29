@@ -516,8 +516,8 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	Clearable          bool   // a browser holds it, which its browser may clear (18.8)
 	Backup             bool   // a phone holds it and it goes into the phone's iCloud or Google backup, sealed objects
 	                          // only: the person's switch, on by default (SetBackup)
-	BackupRecovery     bool   // the member's recovery binding stands, so a restored island opens with the recovery
-	                          // code (§10.5's RecoveryWraps travel in it); with neither it nor a platform keychain
+	BackupRecovery     bool   // the member's recovery binding and its wraps stand, so a restored island opens with the
+	                          // recovery code (§10.5's RecoveryWraps travel in it); with neither it nor a platform keychain
 	                          // backup carrying the keys, a restored island is unreadable, as the storage screen says
 	StoreByteCount     int64  // the store on its holder; hosted: the network's storage (§20.7)
 	CapByteCount       int64  // the holder's cap, 0 none; hosted: the plan's (§20.4)
@@ -1224,9 +1224,9 @@ confirmed 401 for generation g    -> unenrolled(session_ended if its cause is se
 strict_exp passed unrefreshed     -> unenrolled(expired)
 parent client removed or reaped   -> the child's confirmed 401 above, unenrolled(parent_lost): no server signal
                                      tells it from a refusal, and the remedy is the same
-a confirmed 401 for generation g  -> ask for the log once more with the refused credential, whose refusal carries the
-  not of an expired credential         signed entry that removed this device (D-CORE-29): revoked(signed) only if it
-                                       verifies, else as below
+a confirmed 401 for generation g  -> ask for the log again with the refused credential, for 2 min while no refusal
+  not of an expired credential         carries the signed entry that removed this device (D-CORE-29): revoked(signed)
+                                       only if it verifies, else as below
 a core revocation hint, or a bind -> fetch the config: revoked(signed) only if a SidecarRevoke{sidecar_id}
   refused with sidecar_revoked       verifies against it, else unenrolled(refused) and an alarm
 re-enrollment (EnrollWithDevice,  -> offline, binding generation n+1 under the same sidecar_id

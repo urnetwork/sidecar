@@ -261,13 +261,18 @@ func (self *recordVaultMember) storeKept(ctx context.Context, state *ConfigState
 	return evsStoreKept(ctx, self.evs.Repo(configRepoId), genesis, vault)
 }
 
-// Files RepoAdmin{add} for this device in its member's vault.
+// Files RepoAdmin{add} for this device in its member's vault, once: one it signed before it stopped, which the state it
+// starts with may not hold yet, is found on the log or posted again (Sidecar.fileVaultAdmin).
 func (self *recordVaultMember) fileAdmin(ctx context.Context, vaultId Id) error {
-	if self.evs.args.FileStatement == nil {
+	file := self.evs.args.fileVaultAdmin
+	if file == nil {
+		file = self.evs.args.FileStatement
+	}
+	if file == nil {
 		return ErrEvsNoStatementPoster
 	}
 	statement := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
-	if err := self.evs.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
+	if err := file(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
 		return fmt.Errorf("record vault: RepoAdmin: %w", err)
 	}
 	return nil

@@ -14,7 +14,7 @@
 // How it is found:
 //
 //	bytes    the request's body as the path sent it (inferObserveCacheBody, from the direct path's send and the TEE
-//	         path's seal), never a parse of the router's request, so a byte a half writes differently counts too
+//	         path's seal; inferObserveClearedCacheBody, from a plan's send), never a parse of the router's request, so a byte a half writes differently counts too
 //	prefix   that body in the order its API puts it, as a provider's cache reads it: first the settings a provider
 //	         counts in the prefix (D-CACHE-27), each member as sent, in a fixed order; then Chat Completions' system
 //	         message, its tools and its other messages; Responses' tools, instructions and input items; Messages'
@@ -558,6 +558,8 @@ func (self *InferCacheMissLabeler) Observe(prefix *InferCachePrefix, breaks []In
 type inferCacheBodyWatch struct {
 	stateLock sync.Mutex
 	body      []byte
+	// what a path read of a body that it clears once the call ends, in place of body
+	cleared *InferCachePrefix
 }
 
 // The context key a watch rides under.
@@ -577,16 +579,31 @@ func inferObserveCacheBody(ctx context.Context, body []byte) {
 	}
 	watch.stateLock.Lock()
 	defer watch.stateLock.Unlock()
-	watch.body = body
+	watch.body, watch.cleared = body, nil
+}
+
+// As inferObserveCacheBody for a path that clears body once the call ends: its prefix is read now, which holds no text.
+func inferObserveClearedCacheBody(ctx context.Context, body []byte) {
+	watch, ok := ctx.Value(inferCacheBodyWatchKey{}).(*inferCacheBodyWatch)
+	if !ok || watch == nil {
+		return
+	}
+	prefix, err := InferCachePrefixOfBody(body)
+	if err != nil {
+		prefix = nil
+	}
+	watch.stateLock.Lock()
+	defer watch.stateLock.Unlock()
+	watch.body, watch.cleared = nil, prefix
 }
 
 // The prefix of the body the call sent, nil where no path recorded one or it does not read.
 func (self *inferCacheBodyWatch) prefix() *InferCachePrefix {
 	self.stateLock.Lock()
-	body := self.body
+	body, cleared := self.body, self.cleared
 	self.stateLock.Unlock()
 	if body == nil {
-		return nil
+		return cleared
 	}
 	prefix, err := InferCachePrefixOfBody(body)
 	if err != nil {

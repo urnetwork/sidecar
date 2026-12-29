@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -26,18 +27,23 @@ const storageLimitsHostTestInterval = 7*time.Hour + 13*time.Minute + 17*time.Sec
 type storageLimitsHostTestClock struct {
 	fixedClock
 	armed *MonitorValue[int]
+	// the shorter waits that count as the refresh interval's do, none where empty
+	shorter []time.Duration
 
 	stateLock sync.Mutex
 	waits     []chan time.Time
+	// how long each armed wait is, released or not
+	lengths []time.Duration
 }
 
 func (self *storageLimitsHostTestClock) After(timeout time.Duration) <-chan time.Time {
-	if timeout != storageLimitsHostTestInterval {
+	if timeout != storageLimitsHostTestInterval && !slices.Contains(self.shorter, timeout) {
 		return self.fixedClock.After(timeout)
 	}
 	fire := make(chan time.Time, 1)
 	self.stateLock.Lock()
 	self.waits = append(self.waits, fire)
+	self.lengths = append(self.lengths, timeout)
 	self.stateLock.Unlock()
 	self.armed.Update(func(count int) int { return count + 1 })
 	return fire
@@ -76,7 +82,16 @@ func (self *storageLimitsHostTestClock) release(t *testing.T) {
 type storageLimitsHostTestApi struct {
 	stateLock sync.Mutex
 	tier      string
-	asks      int
+	// whether the network's storage is with our servers, unsaid while nil
+	hosted *bool
+	asks   int
+}
+
+// Answers tier, with the network's storage at our servers or at home.
+func (self *storageLimitsHostTestApi) setStored(tier string, hosted bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.tier, self.hosted = tier, &hosted
 }
 
 func (self *storageLimitsHostTestApi) setTier(tier string) {
@@ -100,7 +115,7 @@ func (self *storageLimitsHostTestApi) RoundTrip(request *http.Request) (*http.Re
 		self.stateLock.Lock()
 		self.asks += 1
 		if self.tier != "" {
-			status, answer = http.StatusOK, &QuotaLimits{Tier: self.tier, Limits: map[string]int64{}}
+			status, answer = http.StatusOK, &QuotaLimits{Tier: self.tier, Limits: map[string]int64{}, StorageHosted: self.hosted}
 		}
 		self.stateLock.Unlock()
 	}

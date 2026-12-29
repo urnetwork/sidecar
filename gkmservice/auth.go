@@ -77,6 +77,8 @@ type GkmSidecarFacts struct {
 	MemberId *sidecar.Id
 	// The live Delegation that admitted and covers it, whose d: deliveries it reads (§10.6's read row); nil for none.
 	CoveringDelegationId []byte
+	// The sidecars that signed its admission (KF2), whom its late delivery's ask hints beside the repo's writers.
+	AdmissionSignerIds []sidecar.Id
 }
 
 // What gkm's newest verified state holds of one Delegation's reader key (§10.5; DESIGN-DETAILS 4.2.2), as the
