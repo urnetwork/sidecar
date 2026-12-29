@@ -28,12 +28,21 @@ type inferEngineMemoryStatus struct {
 	availExtendedVirtual uint64
 }
 
-// This device's capabilities, as its OS reports them.
-func inferEngineDeviceCapabilities() (*InferDeviceCapabilities, error) {
+// The computer's memory as it is now.
+func readInferEngineMemoryStatus() (*inferEngineMemoryStatus, error) {
 	status := &inferEngineMemoryStatus{}
 	status.length = uint32(unsafe.Sizeof(*status))
 	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 	if ok, _, err := proc.Call(uintptr(unsafe.Pointer(status))); ok == 0 {
+		return nil, err
+	}
+	return status, nil
+}
+
+// This device's capabilities, as its OS reports them.
+func inferEngineDeviceCapabilities() (*InferDeviceCapabilities, error) {
+	status, err := readInferEngineMemoryStatus()
+	if err != nil {
 		return nil, err
 	}
 	capabilities := &InferDeviceCapabilities{
