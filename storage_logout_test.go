@@ -7,6 +7,7 @@ package sidecar
 // short anywhere is finished by the next start, and that a session api ended takes nothing. Synthetic values only.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -736,4 +738,99 @@ func TestAnEndedSessionTakesNoStore(t *testing.T) {
 	if len(instance.Networks()) != 1 {
 		t.Fatal("a restart dropped the network")
 	}
+}
+
+// The store a device left stays open here as its move's source, after the move too. A sign-out reads it through that
+// opening, and once every repo has moved the store is nobody's: it goes unasked, with a vault of the app's that nothing was
+// saved in, which no move takes. One that anything was saved in is still here alone. Until the move is finished no sign-out
+// goes on, and it names the move.
+func TestASignOutReadsTheStoreThatStaysOpenAsItsMovesSource(t *testing.T) {
+	ctx := t.Context()
+	net := newStorageJoinTestNet(t, "network of the move", "the device that moved")
+	notesId, vaultId := net.createGeneralRepo("notes"), NewId()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	thisId, holderId := net.owner.sidecarId, NewId()
+	// no limits are read, so the mode is the recorded one
+	sidecar := newStorageJoinTestDeviceWith(t, net.networkId, net.owner, nil).sidecar
+	setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
+	component := newTestStorageComponent(t, sidecar, false)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	open := func() { component.Opened(&SidecarStoreEnv{NetworkId: net.networkId, Log: sidecar.log}) }
+	open()
+	island := component.Service()
+	if island == nil {
+		t.Fatal("the island did not open")
+	}
+	written := map[string][]byte{ConfigEntryKey(net.networkId, 0): net.signedGenesis}
+	for digest, rows := range net.source.rows {
+		written[ConfigRowsKey(net.networkId, digest[:])] = rows
+	}
+	for i, entry := range net.entries {
+		written[ConfigEntryKey(net.networkId, uint64(i)+1)] = entry
+	}
+	for key, body := range written {
+		if err := island.ConfigSequencer().putImmutable(ctx, net.networkId, key, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := func(when string, want SidecarLogoutStorage) {
+		t.Helper()
+		held, err := component.logoutStorage(ctx, net.networkId)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if held.State != want.State || held.Moving != want.Moving || held.FolderCount != want.FolderCount || held.VaultCount != want.VaultCount {
+			t.Errorf("%s a sign-out reads %+v", when, held)
+		}
+	}
+	reads("while it is in use", SidecarLogoutStorage{State: SidecarLogoutStorageOwn, FolderCount: 1, VaultCount: 1})
+
+	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: storageJoinTestGenesis(net)}
+	migration, err := sidecar.StorageMigrations().Propose(ctx, &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Source: source,
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: notesId, Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setTestStorageMode(t, sidecar, StorageModeNetwork, holderId)
+	component.reconcile()
+	requireSource := func(want bool) {
+		t.Helper()
+		if inUse, asSource := component.Service() != nil, component.sourceService(source) != nil; inUse || asSource != want {
+			t.Fatalf("the island is open as the store in use: %t, as the move's source: %t", inUse, asSource)
+		}
+	}
+	requireSource(true)
+	moving := SidecarLogoutStorage{State: SidecarLogoutStorageUnknown, Moving: true}
+	none := SidecarLogoutStorage{State: SidecarLogoutStorageNone}
+	reads("before the move", moving)
+	component.Locked()
+	requireSource(false)
+	reads("before the move, with no store open", moving)
+	open()
+	requireSource(true)
+
+	migration.State, migration.Repos[0].Step = SidecarMigrationDone, SidecarMigrationStepFreed
+	if err := sidecar.StorageMigrations().save(migration); err != nil {
+		t.Fatal(err)
+	}
+	reads("after the move", none)
+	component.Locked()
+	requireSource(false)
+	reads("after the move, with no store open", none)
+	open()
+	requireSource(true)
+
+	cluster, err := component.sourceService(source).Backend().BlobStore().Cluster(StorageMetadataClusterId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cluster.PutIfNoneMatch(ctx, storageExportHeadKeyPrefix+EvsKeyId(vaultId)+"/"+EvsKeyId(NewId()), []byte("a login's head"), nil); err != nil {
+		t.Fatal(err)
+	}
+	reads("with a login that is only here", SidecarLogoutStorage{State: SidecarLogoutStorageOwn, FolderCount: 1, VaultCount: 1})
 }
