@@ -536,7 +536,7 @@ type agentSummaryRecord struct {
 // agent_summary: the agent's own words as its newest summary, its push sealing the run's taint.
 func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, args *AgentSummaryToolArgs) (*AgentsToolAnswer, error) {
 	if args == nil || strings.TrimSpace(args.Text) == "" {
-		return nil, fmt.Errorf("%w: agent_summary takes its text", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_summary takes its text")
 	}
 	client, err := self.client()
 	if err != nil {
@@ -571,7 +571,7 @@ func agentToolInclude(untrusted string) (bool, error) {
 	case agentToolUntrustedInclude:
 		return true, nil
 	}
-	return false, fmt.Errorf("%w: untrusted is withhold or include", ErrAgentToolArguments)
+	return false, refusalOfMember(ErrAgentToolArguments, "untrusted", ToolTakesUntrusted)
 }
 
 // The caller's taint as a list's or a find's TaintFirst; nil where the caller has none, which refuses include.
@@ -1042,10 +1042,10 @@ func (self *agentsToolSend) reach(reach *agentsSendReach, tainted bool) {
 // agent_send's arguments resolved (see agent_send).
 func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCaller, args *AgentSendToolArgs) (*agentsToolSend, error) {
 	if args == nil || args.Body == "" {
-		return nil, fmt.Errorf("%w: agent_send takes a body", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_send takes a body")
 	}
 	if args.To == "" && args.Thread == "" {
-		return nil, fmt.Errorf("%w: agent_send names to, or a thread to continue", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_send takes to, an agent's name, or thread, a thread to go on with")
 	}
 	refs, err := agentToolRefs(args.Refs)
 	if err != nil {
@@ -1073,7 +1073,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	if args.Thread != "" {
 		thread, err := ParseAgentThreadId(args.Thread)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread)
 		}
 		repoId, read, err := agentsThreadRepo(ctx, client, from, thread)
 		if err != nil {
@@ -1083,7 +1083,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		inTeamInbox = repoId == place.teamInboxId
 		toAllRepo := repoId == place.agentsRepoId || inTeamInbox
 		if toAll && !toAllRepo {
-			return nil, fmt.Errorf("%w: to \"*\" continues a thread to every agent", ErrAgentToolArguments)
+			return nil, refusalSaying(ErrAgentToolArguments, "to \"*\" continues a thread to every agent")
 		}
 		if args.To == "" {
 			target, err := agentsReplyRecipient(ctx, client, from, false, read, toAllRepo)
@@ -1106,11 +1106,11 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 			resolved.outward = outward
 		}
 	} else if toAll {
-		return nil, fmt.Errorf("%w: to \"*\" continues a thread; open one with agent_broadcast", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "to \"*\" continues a thread; open one with agent_broadcast")
 	}
 	if !toAll && send.To == "" && send.ToAddress == nil {
 		if send.To, err = ParseAgentName(args.To, client.settings); err != nil {
-			return nil, fmt.Errorf("%w: to is an agent's name", ErrAgentToolArguments)
+			return nil, refusalOfMember(ErrAgentToolArguments, "to", "an agent's name, as agent_list wrote it")
 		}
 		if inTeamInbox {
 			// in the Team inbox a named recipient is this member's agent, by its address
@@ -1133,7 +1133,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		}
 	}
 	if send.To == from || (send.ToAddress != nil && send.ToAddress.MemberId == place.memberId && send.ToAddress.Name == from) {
-		return nil, fmt.Errorf("%w: a message to yourself", ErrAgentToolArguments)
+		return nil, refusalOfMember(ErrAgentToolArguments, "to", "another agent's name, not your own")
 	}
 	switch {
 	case toAll:
@@ -1240,7 +1240,7 @@ func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, arg
 // A send's error as a tool answers it: a message out of its bounds is the arguments'.
 func agentToolSendError(err error) error {
 	if errors.Is(err, ErrAgentMessageInvalid) {
-		return fmt.Errorf("%w: a subject of at most 120 characters on one line and a body of at most 32 KiB", ErrAgentToolArguments)
+		return refusalSaying(ErrAgentToolArguments, "a subject of at most 120 characters on one line and a body of at most 32 KiB")
 	}
 	return err
 }
@@ -1255,7 +1255,7 @@ type AgentBroadcastToolArgs struct {
 // agent_broadcast's arguments resolved.
 func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToolCaller, args *AgentBroadcastToolArgs) (*agentsToolSend, error) {
 	if args == nil || args.Body == "" {
-		return nil, fmt.Errorf("%w: agent_broadcast takes a body", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_broadcast takes a body")
 	}
 	if err := agentsCheckBroadcastScope(args.Scope, true); err != nil {
 		return nil, err
@@ -1326,11 +1326,11 @@ type AgentCloseToolArgs struct {
 // agent_close: kind close in a thread, to the thread's other side, or to all in a thread to all.
 func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, args *AgentCloseToolArgs) (*AgentsToolAnswer, error) {
 	if args == nil {
-		return nil, fmt.Errorf("%w: agent_close takes a thread", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_close takes a thread")
 	}
 	thread, err := ParseAgentThreadId(args.Thread)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread)
 	}
 	client, err := self.client()
 	if err != nil {
@@ -1402,6 +1402,9 @@ type AgentInboxMessage struct {
 	// Its subject and body were withheld from a caller that may feed a model (the person's inbox off a terminal).
 	Withheld bool `json:"withheld,omitempty"`
 }
+
+// What a tool that goes on with a thread takes for it.
+const agentToolTakesThread = "thread takes the id of a thread between agents, as agent_inbox or agent_send wrote it"
 
 // agent_inbox's answer.
 type AgentInboxResult struct {
@@ -1563,7 +1566,7 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 	if args.Thread != "" {
 		thread, err := ParseAgentThreadId(args.Thread)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread+". For your person's mail, use mail_list")
 		}
 		_, read, err := agentsThreadRepo(ctx, client, name, thread)
 		if err != nil {
@@ -1626,7 +1629,11 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 // labeled with its verified sender; a support notice's enumerated fields alone.
 func (self *AgentInboxResult) ModelText(fence func(sender string, text string) string) string {
 	if len(self.Messages) == 0 {
-		return "No messages."
+		text := "No messages from other agents. For your person's mail, use mail_list."
+		if self.Closed {
+			text += " The thread is closed."
+		}
+		return text
 	}
 	builder := strings.Builder{}
 	for i, message := range self.Messages {
