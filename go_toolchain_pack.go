@@ -30,7 +30,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -78,7 +77,7 @@ func ReleaseGoToolchainPin() *GoToolchainPin {
 }
 
 // How a release's source names protocol/wire, whose path has the release's version in it, and how the library does.
-var goToolchainWirePath = regexp.MustCompile(`"github\.com/urnetwork/sidecar(/v[0-9]+)?/protocol/wire"`)
+var goToolchainWirePath = &lazyRegexp{expression: `"github\.com/urnetwork/sidecar(/v[0-9]+)?/protocol/wire"`}
 
 // Split, so that a release's rewrite of this repository's import paths leaves it.
 const goToolchainWireLibraryPath = `"github.com/urnetwork/` + `sidecar/ur/wire"`
