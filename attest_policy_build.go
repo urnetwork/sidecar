@@ -689,7 +689,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	}
 	if changes.Direct != nil {
 		policy.Direct = *changes.Direct
-		note("direct replaced: %d providers, %d limited_use models", len(changes.Direct.Providers), len(changes.Direct.LimitedUse))
+		note("direct replaced: %d providers, %d limited_use entries", len(changes.Direct.Providers), len(changes.Direct.LimitedUse))
 	}
 	for _, line := range []struct {
 		name  string

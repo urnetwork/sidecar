@@ -170,6 +170,26 @@ type testInferMarks struct {
 	runs      map[Id][]string
 	bindings  map[string][]string
 	err       error
+	// the session of a run below another, and those of a binding's marked runs
+	sessions        map[Id]Id
+	bindingSessions map[string][]Id
+}
+
+// See InferMarkSource.
+func (self *testInferMarks) RunSession(ctx context.Context, runId Id) (Id, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if session, ok := self.sessions[runId]; ok {
+		return session, self.err
+	}
+	return runId, self.err
+}
+
+// See InferMarkSource.
+func (self *testInferMarks) BindingLimitedSessions(ctx context.Context, binding *InferBinding) ([]Id, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.bindingSessions[binding.Handle]), self.err
 }
 
 // See InferMarkSource.

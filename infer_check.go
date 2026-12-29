@@ -20,7 +20,8 @@
 //     insufficient_quota, reason budget;
 //  4. a run carrying a connected service's limited_use mark reaches only a model the policy's limited_use line lists,
 //     whatever its label, AP included; a gateway call checks the union of the marks of every run its binding may name
-//     (§25.10, §8.9): else service_model (infer_check_marks.go);
+//     (§25.10, §8.9): else service_model (infer_check_marks.go); a person's own key of a company that line names waits for
+//     the person's yes for the session (limited_use_yes.go);
 //  5. a model labeled none waits for its provider's disclosure to be acknowledged (CO-34, infer_check_disclosure.go),
 //     asking where a person is attached to the run, else disclosure_required.
 //
@@ -158,6 +159,12 @@ type InferMarkSource interface {
 	// harness process's above it, ended runs included; an unbound token's, every run of its grant's live harness
 	// processes. Fails closed: an error where it cannot say.
 	BindingMarks(ctx context.Context, binding *InferBinding) ([]string, error)
+	// The session the run is of, by the run at its top (RunStore.Session): what a person's yes to their key's use on
+	// limited_use data is given for.
+	RunSession(ctx context.Context, runId Id) (Id, error)
+	// The sessions of the runs binding may name that carry limited_use or a mark this build doesn't know, each once, the
+	// zero Id for a run no yes here covers. Fails closed as BindingMarks does.
+	BindingLimitedSessions(ctx context.Context, binding *InferBinding) ([]Id, error)
 }
 
 // What the router asks the person attached to a run (§2.8's prompt, §7.6's disclosure ui_request).
