@@ -366,3 +366,21 @@ func TestAnAgentsSkillWaitsForThePerson(t *testing.T) {
 		t.Errorf("%d and %d writes", len(skills.written()), len(other.written()))
 	}
 }
+
+// SKL-19. skill_find is left out where the device can't search skills, and stands where it can.
+func TestSkillFindIsOfferedWhereSkillsAre(t *testing.T) {
+	skills, _, host := newTestSkills(t)
+	tool := &harnessSkillFindTool{network: testHarnessSkills{skills}}
+	if !tool.Available(t.Context()) {
+		t.Error("a device that searches skills does not offer the tool")
+	}
+	skills.SetHost(nil)
+	if tool.Available(t.Context()) {
+		t.Error("a device without skills offers the tool")
+	}
+	skills.SetHost(host)
+}
+
+type testHarnessSkills struct{ held *Skills }
+
+func (self testHarnessSkills) skills() (*Skills, error) { return self.held, nil }

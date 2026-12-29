@@ -54,7 +54,7 @@ const (
 
 var (
 	// This device has no host for skills.
-	ErrSkillsUnavailable = errors.New("skills can't be searched on this device")
+	ErrSkillsUnavailable = errors.New("this device has no skills to search")
 	// No skill of that name, or none that this session may open.
 	ErrSkillAbsent = errors.New("there is no skill with this name")
 	// The skill has no such file.
