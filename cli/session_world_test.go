@@ -293,8 +293,34 @@ func (self *testSessionWorld) makeLocked(name string, repo *testSessionRepo) {
 	if err != nil {
 		self.t.Fatalf("%s: %v", name, err)
 	}
-	if err := self.running.SetRepoNames(self.ctx, map[sidecar.Id]string{repo.id: name}, sidecar.SidecarActConfirmed); err != nil {
-		self.t.Fatalf("%s: %v", name, err)
+	// from another device of the Owner's, since this one saves no config of the network's in a test
+	network := self.world.networks[0]
+	network.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		names, err := head.Names()
+		if err != nil {
+			return nil, err
+		}
+		edited := proto.Clone(names).(*protocol.ConfigNameTable)
+		edited.Repos = append(edited.Repos, &protocol.ConfigRepoName{RepoId: repo.id.Bytes(), Name: name})
+		slices.SortFunc(edited.Repos, func(a *protocol.ConfigRepoName, b *protocol.ConfigRepoName) int {
+			return bytes.Compare(a.GetRepoId(), b.GetRepoId())
+		})
+		data, err := proto.MarshalOptions{Deterministic: true}.Marshal(edited)
+		if err != nil {
+			return nil, err
+		}
+		return head.WithFile(sidecar.ConfigHeadNamesPath, data)
+	})
+	self.world.standing(self.running, network)
+	for {
+		if names, _ := self.running.StandingRepoNames(); names[repo.id] == name {
+			return
+		}
+		select {
+		case <-self.ctx.Done():
+			self.t.Fatalf("the person's device doesn't learn the name %s", name)
+		case <-time.After(testSessionClockInterval):
+		}
 	}
 }
 
