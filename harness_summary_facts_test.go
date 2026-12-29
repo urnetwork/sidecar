@@ -20,6 +20,46 @@ type testSummaryCall struct {
 	failed  bool
 }
 
+// The reminder of a due summary reaches the model as the Harness's own words. The person's last request stays what it
+// was, for the summary that the Harness writes after the reminders went unanswered and for all else that reads their words.
+func TestHarnessSummaryReminderIsNotThePersonsRequest(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{TurnHooks: map[string]HarnessTurnHook{agentsTurnHookName: agentsHarnessTurnHook}})
+	release := make(chan struct{})
+	first := harnessTextCall("On it.")
+	first.release = release
+	router.script(first, harnessTextCall("Still on it."), harnessTextCall("Nearly there."))
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.controls.SummaryReminders = HarnessSwitchOn
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "Look after the limiter.", nil); err != nil {
+		t.Fatal(err)
+	}
+	<-router.called
+	agentsHarnessTurnHook.summaryClock(agent, nil).Due()
+	close(release)
+	log.until(t, HarnessEventAgentSettled)
+
+	requests := router.made()
+	if len(requests) != 1+DefaultSkillSettings().SummaryReminderCount {
+		t.Fatalf("%d requests, want the prompt's and one for each reminder", len(requests))
+	}
+	for _, request := range requests[1:] {
+		if last := request.Messages[len(request.Messages)-1]; last.Role != InferRoleUser || last.Text() != AgentSummaryReminderText {
+			t.Fatalf("a reminder reached the model as %q", last.Text())
+		}
+	}
+	if agent.run.Tainted() {
+		t.Fatal("the Harness's own words tainted the run")
+	}
+	if facts := agent.SummaryFacts(); facts.LastUserRequest != "Look after the limiter." {
+		t.Fatalf("the person's last request is %q", facts.LastUserRequest)
+	}
+	if sections := agent.intentSections(); strings.Contains(sections, AgentSummaryReminderText) {
+		t.Fatalf("the person's words hold the Harness's: %q", sections)
+	}
+}
+
 // A mechanical summary lists what a run's calls completed, newest last and each once, with the person's last request and
 // no secret in it. A run reopened from its record lists the same.
 func TestHarnessSummaryFactsOfCompletedCalls(t *testing.T) {
