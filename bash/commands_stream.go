@@ -693,7 +693,11 @@ func (self *endsOfFiles) follow(ctx context.Context, names []string) int {
 			lasting = true
 			status = self.call.Fail("error reading %s: %s", self.call.quoteFile(inputTitle(name)), errorText(err))
 			if errors.Is(err, ErrIsDirectory) {
-				self.call.Fail("%s: cannot follow end of this type of file", self.call.quoteName(name))
+				lasts := "; giving up on this name"
+				if self.byName && self.retries {
+					lasts = ""
+				}
+				self.call.Fail("%s: cannot follow end of this type of file%s", self.call.quoteName(name), lasts)
 			}
 		case file.full != "":
 			// a pipe ends by itself, and there is nothing after that
@@ -878,11 +882,14 @@ func tac(ctx context.Context, call *Call) int {
 		if separator == "" {
 			return call.Fail("separator cannot be empty")
 		}
-		pattern, err := compileRegex(emacsRegex(separator), regexBasic, false, true)
-		if err != nil {
-			return call.Fail("%s", regexText(emacsRegex(separator), err))
+		pattern := emacsRegex(separator)
+		_, err := compileRegex(pattern, regexBasic, false, true)
+		if err == nil {
+			find, err = lastMatch(ctx, pattern)
 		}
-		find = lastMatch(ctx, pattern)
+		if err != nil {
+			return call.Fail("%s", regexText(pattern, err))
+		}
 	} else if separator == "" {
 		separator = "\x00"
 	}
@@ -931,15 +938,20 @@ func tac(ctx context.Context, call *Call) int {
 }
 
 // Finds where a pattern matches last in a text: from the last place that any match begins at, as long as it goes there.
-func lastMatch(ctx context.Context, pattern *regexp.Regexp) func(text []byte) (from int, to int) {
-	// held to its place, with the character before it for what looks back
-	here, after := regexp.MustCompile(`\A(?:`+pattern.String()+`)`), regexp.MustCompile(`\A(?s:.)((?:`+pattern.String()+`))`)
-	here.Longest()
-	after.Longest()
+func lastMatch(ctx context.Context, pattern string) (func(text []byte) (from int, to int), error) {
+	// held to the text's begin, and with the character before it, for what looks back
+	here, err := compileRegex("\\`\\("+moveReferences(pattern, 1)+`\)`, regexBasic, false, true)
+	if err != nil {
+		return nil, err
+	}
+	after, err := compileRegex("\\`\\(.\\|\n\\)\\("+moveReferences(pattern, 2)+`\)`, regexBasic, false, true)
+	if err != nil {
+		return nil, err
+	}
 	return func(text []byte) (int, int) {
 		for at := len(text) - 1; 0 <= at; at-- {
 			if at == 0 {
-				if match := here.FindIndex(text); match != nil {
+				if match := here.FindSubmatchIndex(text); match != nil {
 					return 0, match[1]
 				}
 				break
@@ -956,7 +968,21 @@ func lastMatch(ctx context.Context, pattern *regexp.Regexp) func(text []byte) (f
 			}
 		}
 		return -1, -1
+	}, nil
+}
+
+// A pattern whose \1 and on mean groups that have moved by a count, since others came before them.
+func moveReferences(pattern string, count int) string {
+	out := []byte(pattern)
+	for at := 0; at+1 < len(out); at++ {
+		if out[at] != '\\' {
+			continue
+		}
+		if at += 1; '1' <= out[at] && int(out[at])+count <= '9' {
+			out[at] += byte(count)
+		}
 	}
+	return string(out)
 }
 
 // A pattern as emacs writes it, which tac and ptx take, as a basic one: + and ? repeat by themselves, and braces are

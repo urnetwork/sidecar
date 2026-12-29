@@ -95,7 +95,7 @@ func (self *indexer) passOthers(at int, end int) int {
 // Passes a word, or one character that is in none.
 func (self *indexer) pass(at int, end int) int {
 	if self.word != nil {
-		if match := self.word.FindIndex(self.text[at:end]); match != nil && match[0] == 0 {
+		if match := self.word.FindSubmatchIndex(self.text[at:end]); match != nil && match[0] == 0 {
 			return at + match[1]
 		}
 		return at + 1
@@ -171,7 +171,7 @@ func (self *indexer) scan(file *indexFile) error {
 	for at := file.begin; at < file.end; at = next {
 		begin := at
 		if next = file.end; self.context != nil {
-			match := self.context.FindIndex(self.text[at:file.end])
+			match := self.context.FindSubmatchIndex(self.text[at:file.end])
 			if match != nil && match[0] == 0 {
 				return errEmptySentence
 			}
@@ -189,7 +189,7 @@ func (self *indexer) scan(file *indexFile) error {
 				if end < at {
 					break
 				}
-				match := self.word.FindIndex(self.text[at:end])
+				match := self.word.FindSubmatchIndex(self.text[at:end])
 				if match == nil {
 					break
 				}

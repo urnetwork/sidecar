@@ -69,9 +69,10 @@ type splitter struct {
 	said strings.Builder
 }
 
-const splitStop = -1
+// The status of a part after which split goes on with the next one.
+const splitGoesOn = -1
 
-// Writes one part to its file, or gives it to the filter. The status is splitStop to go on.
+// Writes one part to its file, or gives it to the filter. It answers the status to end with, or splitGoesOn.
 func (self *splitter) put(part []byte) int {
 	call := self.call
 	if self.ctx.Err() != nil {
@@ -91,7 +92,7 @@ func (self *splitter) put(part []byte) int {
 			call.Fail("with FILE=%s, exit %d from command: %s", call.quoteName(name), status, self.filter)
 			return status
 		}
-		return splitStop
+		return splitGoesOn
 	}
 	if self.verbose {
 		call.print("creating file %s\n", call.quoteFile(name))
@@ -102,7 +103,7 @@ func (self *splitter) put(part []byte) int {
 	if err := call.writeFile(self.ctx, name, part); err != nil {
 		return call.FailFile(name, err)
 	}
-	return splitStop
+	return splitGoesOn
 }
 
 // A number of split's, which may be more than there is.
@@ -302,7 +303,7 @@ func split(ctx context.Context, call *Call) int {
 			}
 		}
 	}
-	status = splitStop
+	status = splitGoesOn
 	number := int64(0)
 	parts(func(part []byte) bool {
 		if number += 1; chunk != 0 {
@@ -315,7 +316,7 @@ func split(ctx context.Context, call *Call) int {
 			return ctx.Err() == nil
 		}
 		status = self.put(part)
-		return status == splitStop
+		return status == splitGoesOn
 	})
 	call.print("%s", self.said.String())
 	return max(0, status)

@@ -93,6 +93,7 @@ corner: cat /tmp/work/broken
 corner: cat -n - < b.txt
 corner: yes | cat | head -n 3
 corner: yes a | cat -n | head -n 2; echo ${PIPESTATUS[@]}
+differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: head -c 100000 /dev/zero | tr '\0' x | cat -n | wc -c
 corner: seq 1000000 1000002 | cat -n
 corner: cat nums.txt nums.txt nums.txt | cat -n | tail -n 2
@@ -103,6 +104,16 @@ corner: cat *b.txt
 corner: cat /dev/stdin < b.txt
 corner: cat dir/
 corner: cat ./dir//in.txt
+error: cat a:b 'a?b' 'a"b' "it's\$x" '~x' '{' 'a[b' $'\t' 'a=b'
+error: cat < dir; echo $?
+error: cat nums.txt a.txt > a.txt; cat a.txt | wc -l
+corner: cat < a.txt >> a.txt; cat < a.txt > a.txt; cat a.txt
+corner: LC_ALL=C.UTF-8 cat 'café.txt'
+corner: set -o pipefail; yes | cat -n | head -n 1; echo $?
+corner: printf 'a\r' > x; printf '\nb' | cat -E x - | od -c; cat -E x
+corner: printf 'a\r\r\n\rb\n' | cat -E | od -c
+corner: cat dir/../a.txt dir/./../b.txt
+error: cat a.txt/../b.txt
 
 ## tac
 normal: tac a.txt
@@ -148,6 +159,17 @@ corner: tac bin.dat | od -c
 corner: seq 100000 | tac | head -n 2
 corner: tac crlf.txt | od -c
 corner: tac -b -s : colon.txt
+error: tac < missing.txt; echo $?
+error: tac -r -s '\(' b.txt; tac -r -s 'a\' b.txt; tac -r -s '[a' b.txt; tac -r -s '\1' b.txt
+corner: printf 'aXbXXc' | tac -b -s X; echo; printf 'aXbXXc' | tac -b -s XX
+corner: printf 'a.b.c' | tac -r -s '\.'; echo; printf 'aabbc' | tac -r -s 'b*'
+corner: printf 'x1y22z' | tac -r -s '[0-9]+'; echo; printf 'x1y22z' | tac -b -r -s '[0-9]+'
+corner: printf 'one\ntwo\nthree\n' | tac -r -s '^t'; printf 'one\ntwo\nthree\n' | tac -b -r -s '^t'
+corner: printf 'a b c' | tac -r -s '[[:space:]]'
+corner: tac a.txt - b.txt < nums.txt
+corner: printf 'x{2}y' | tac -r -s '{2}'
+corner: printf 'ab abab' | tac -r -s '\(ab\)\1'
+differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
 
 ## rev
 normal: rev a.txt
@@ -181,6 +203,9 @@ corner: rev 'with space.txt'
 corner: rev - < b.txt
 corner: printf 'level\n' | rev
 corner: head -c 70000 /dev/zero | tr '\0' x | sed 's/$/end/' | rev | cut -c1-5
+error: rev b.txt utf8.txt nums.txt; echo $?
+error: rev dir b.txt; echo $?
+corner: rev -0 b.txt | od -c
 
 ## head
 normal: head rows.txt
@@ -261,6 +286,7 @@ corner: (head -n 1; tail -n 1) < rows.txt
 corner: { head -n 2 > /dev/null; cat; } < b.txt; { head -n 1; cat; } < nums.txt
 corner: { head -c 3; echo; cat; } < a.txt
 corner: seq 300000 | head -n 1; echo ${PIPESTATUS[@]}
+differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: yes | head -n 3 | tail -n 1
 corner: head -2 -3 nums.txt
 corner: head -5q a.txt b.txt
@@ -270,6 +296,21 @@ corner: head -n 1 ./*.txt | grep -c '==>'
 corner: head -c 100000 /dev/zero | head -n 1 | wc -c
 corner: head -c 20 /dev/urandom | wc -c
 corner: printf '1\n2\n3\n' | (head -n 1; cat)
+error: head -n "it's" a.txt; head -n $'a\nb' a.txt; head -n 'a\b"é' a.txt
+error: head -n 1k5 a.txt; head -n '' a.txt; head -n -x a.txt; head -n +x a.txt
+error: head -n 2 -5 nums.txt
+error: head < dir
+error: head -z --x; head --b; head --l
+corner: head -n 1 -c 2 a.txt; echo; head -c 2 -n 1 a.txt; head -5 -n 2 nums.txt
+corner: head -1k a.txt; head -1b a.txt; head -2l a.txt; head -1v a.txt; head -1qv a.txt; head -1vz a.txt; head -1kc a.txt
+corner: head -c 99999999999999999999Y a.txt | wc -c; head -n -99999999999999999999999 a.txt
+corner: (head -c 3; echo; cat) < nums.txt
+corner: (head -n -8; echo; cat) < nums.txt
+corner: (head -c -8; echo; cat) < nums.txt
+corner: (head -n 2; head -n 2 | tac; head -n 1) < nums.txt
+corner: (read x; head -n 1; read y; echo "$x $y") < nums.txt
+corner: seq 5 | (head -n 1; cat)
+corner: set -o pipefail; seq 300000 | head -n 1; echo $?
 
 ## tail
 normal: tail rows.txt
@@ -354,6 +395,25 @@ corner: yes | head -n 100000 | tail -n 1
 corner: { read x; tail -n 1; } < nums.txt
 corner: head -c 100000 /dev/zero | tr '\0' x | tail -n 1 | wc -c
 corner: tail +2 -n 1 nums.txt
+normal: tail -5 nums.txt; tail +8 nums.txt; tail -2l nums.txt; tail +2c b.txt; tail -3 - < nums.txt
+error: tail -2x b.txt; tail -12 nums.txt b.txt; tail -1 -n 2 nums.txt
+error: tail +2 a.txt; tail -- +2
+error: tail -s -1 b.txt; tail --pid=x b.txt; tail --max-unchanged-stats=x b.txt
+error: timeout 1 tail -f missing.txt; echo $?
+error: timeout 1 tail -f dir; echo $?
+error: tail --s; tail --lines
+corner: echo hi | tail -f; echo $?
+corner: timeout 0.4 tail -1f b.txt; echo $?; timeout 0.4 tail +2f b.txt; echo $?
+corner: (sleep 0.3; echo three >> b.txt; sleep 0.3; echo -n four >> b.txt) & timeout 1.5 tail -s 0.05 -n 1 -f b.txt
+corner: (sleep 0.3; echo new > b.txt) & timeout 1 tail -s 0.05 -n 1 -f b.txt; echo $?
+corner: (sleep 0.3; echo new > n.txt; sleep 0.4; rm n.txt; sleep 0.4; echo again > n.txt) & timeout 2 tail -s 0.05 -n 1 -F n.txt; echo $?
+corner: (sleep 0.3; echo new >> b.txt; sleep 0.3; echo again >> a.txt; echo more >> a.txt) & timeout 1.2 tail -s 0.05 -n 1 -f a.txt b.txt; echo $?
+corner: timeout 0.3 tail -F missing.txt b.txt; echo $?
+corner: tail --pid=99999 -f b.txt; echo $?; tail --pid=1 b.txt
+corner: tail -f --pid=99999 --retry b.txt
+corner: tail -c 3 -n 1 b.txt; tail -n 1 -c 3 b.txt; tail -n +0 b.txt; tail -n +99999999999999999999999 b.txt
+corner: tail -q b.txt a.txt -n 1; tail -v -n 1 < b.txt; tail -b < a.txt
+corner: (tail -n 1; cat) < nums.txt
 
 ## wc
 normal: wc a.txt
@@ -428,6 +488,20 @@ corner: wc -l $'new\nline' b.txt
 corner: wc -c /tmp/work/link
 corner: wc -l a.txt a.txt
 error: wc -l *.txt
+error: wc ''; echo $?
+error: wc < dir; echo $?; wc -c < dir
+error: printf -- '-\0' | wc --files0-from=-; wc --files0-from=dir
+error: printf 'missing.txt\0a.txt\0' | wc --files0-from=-
+error: wc --total=a a.txt; wc --total= a.txt; wc --total
+corner: printf 'a.txt\0b.txt' > l0; wc --files0-from=l0; wc -c --files0-from=l0; wc --files0-from=empty.txt
+corner: LC_ALL=C.UTF-8 wc -m utf8.txt; LC_ALL=C.UTF-8 wc -L utf8.txt; LC_ALL=C.UTF-8 wc -mwL bin.dat
+corner: printf '\343\201\202\343\201\204 e\314\201\n' | LC_ALL=C.UTF-8 wc -L -m -w -c
+corner: printf '\302\240 \342\200\203x \302\205\n' | LC_ALL=C.UTF-8 wc -w
+corner: printf 'a\vb\fcc\rddd\n' | wc -Lw
+corner: wc - - < a.txt; wc a.txt < b.txt
+corner: seq 100000 > big; (head -n 1 >/dev/null; wc -l) < big; wc -l big a.txt; rm big
+corner: wc -c --total=only a.txt dir
+corner: cat a.txt | wc - b.txt; wc -l < empty.txt; wc /dev/null a.txt
 
 ## nl
 normal: nl a.txt
@@ -496,6 +570,17 @@ corner: printf 'a\n%%%%\nb\n' | nl -d %
 corner: printf 'a\nxyxy\nb\n' | nl -d xy
 corner: printf '\n\n\nx\n\n\n' | nl -ba -l3
 corner: nl -v 9223372036854775807 b.txt
+error: nl -hx a.txt; nl -fx a.txt; nl -n x a.txt; nl -b '' a.txt; nl -bx -hx a.txt
+error: nl -b 'p\(' b.txt; nl -b 'pa\{2,1\}' b.txt; nl -b 'p[[:foo:]]' b.txt; nl -b 'pa\' b.txt; nl -b 'p[a' b.txt; nl -b 'p\1' b.txt
+error: nl -w 99999999999999999999 a.txt; nl -v 1x a.txt; nl -w -1 a.txt
+error: nl --s; nl --n; nl b.txt missing.txt noend.txt
+corner: nl -i -1 b.txt; nl -v -3 -i 2 nums.txt; nl -v -5 -n rz b.txt; nl -v 99999 -w 2 b.txt
+corner: nl -ba -l2 blank.txt; nl -ba -l 3 -n rz -w 3 -s: blank.txt; nl -bp blank.txt
+corner: printf 'a\nxx\nb\nx\nc\nxxx\nd\n' | nl -d x -ha -fa; printf 'a\nx:x:\nb\nx:\nc\n' | nl -d x -fa
+corner: printf 'a\nabcabc\nb\nabc\nc\n' | nl -d abc -fa; nl -d '' a.txt
+corner: nl -v 9223372036854775807 -bn b.txt
+corner: nl -b 'p\(a\)p\1' words.txt
+differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
 
 ## pr
 normal: pr a.txt
@@ -576,6 +661,33 @@ corner: pr -t -- -dash.txt
 corner: pr -t - < b.txt
 corner: pr 'with space.txt' | head -n 3
 corner: pr a.txt b.txt | grep -c Page
+normal: pr -2 -l 20 nums.txt | cat -A
+normal: pr -a -4 -l 30 rows.txt | head -n 40
+normal: pr -n -3 -l 30 rows.txt | head -n 40
+normal: pr -t -n, b.txt; pr -t -n,2 rows.txt | tail -n 2; pr -t -n0 b.txt; pr -t -nx9y b.txt; pr -t -N -5 -n b.txt
+normal: pr -n -m -t a.txt b.txt | cat -A; pr -n:3 -a -2 -t nums.txt | cat -A
+normal: pr -s, -2 -t nums.txt; pr -sab -m -t a.txt b.txt; pr -S, -2 -t nums.txt | cat -A; pr -S -m -t -w 20 a.txt b.txt | cat -A
+normal: pr -J -m -t a.txt b.txt | cat -A; pr -S' x ' -3 -t nums.txt | cat -A; pr --sep-string=-- -2 -t nums.txt | cat -A
+normal: pr -o 5 -t b.txt; pr -o 3 -2 -t nums.txt | cat -A; pr -o 3 -n -t b.txt | cat -A; pr -o 5 -d -t b.txt
+normal: pr -h '' b.txt | head -n 4; pr -D '%d/%m/%y %H' b.txt | head -n 3; pr -w 40 b.txt | head -n 3; pr -2 -w 100 b.txt | head -n 6
+normal: pr -T rows.txt | cmp - rows.txt; pr -b -4 nums.txt -t; pr -a -b -4 nums.txt -t; pr -d -3 -l 30 rows.txt | md5sum
+error: pr +x a.txt; pr +1:x a.txt; pr --pages=x a.txt; pr --pages=0 a.txt; pr --pages=3:2 a.txt; pr +99999999999999999999 a.txt
+error: pr -t -N x b.txt; pr -t -e0 tabs.txt; pr -t -e9999999999 tabs.txt; pr -t -ezz tabs.txt; pr -2x a.txt
+error: pr -o -1 b.txt; pr -l 99999999999 a.txt; pr -l -5 a.txt; pr -w 2 -2 -t a.txt; pr -37 -t nums.txt
+error: pr dir; echo $?; pr dir b.txt; echo $?; pr -m dir a.txt; pr ''
+error: pr -r missing.txt b.txt -t; echo $?; pr -m -r -t missing.txt; echo $?
+error: pr --x; pr --s a.txt; pr --o a.txt
+corner: printf 'a\n\fb\n' | pr -l 13 -h x -D y | cat -A; printf '\fa\n' | pr -l 13 -h x -D y | cat -A
+corner: printf 'a\f\n\fb' | pr -t | cat -A; printf 'a\fb' | pr -T | cat -A; printf 'a\nb\n\fc\n' | pr -2 -t | cat -A
+corner: printf 'a\nb\n\fc\nd\n' | pr -2 -l 14 -h x -D y | cat -A
+corner: printf 'a\fb\nc\n' > f1; printf '1\n2\n3\n4\n5\n' > f2; pr -m -t f1 f2 | cat -A; pr -m -l 13 -h x -D y f1 f2 | cat -A
+corner: pr -m -t empty.txt nums.txt | cat -A; pr -m -t b.txt empty.txt a.txt | cat -A; pr -m -n -t empty.txt b.txt a.txt | cat -A
+corner: pr --pages=2:2 -3 -l 13 rows.txt; pr +2 -t rows.txt | head -n 1; pr --pages 2 -t -l 3 nums.txt; pr --pages=99 a.txt; echo $?
+corner: pr -v -t utf8.txt; pr -c -t utf8.txt; pr -t -ex3 <<< 'axbxc'; pr -t -i+4 spaces.txt; pr -v -2 -t bin.dat | cat -A
+corner: printf 'ab\bc\td\n' | pr -t -e | cat -A; printf '\b\ba\n' | pr -t -e -v | cat -A; pr -2 -t tabs.txt | cat -A
+corner: pr -l 5 -2 nums.txt; pr -l 4 -d -t nums.txt; pr -2 -t -3 nums.txt | head -n 2; pr --columns=2 -3 -t nums.txt
+corner: pr -f -3 rows.txt | md5sum; pr -5 -l 40 -w 100 rows.txt | md5sum; pr -5 -a -w 100 -s rows.txt | md5sum; pr -J -5 rows.txt | md5sum
+corner: pr -n -5 -o 3 -w 90 -F rows.txt | md5sum; pr +3:4 -5 -l 20 rows.txt | md5sum; pr -t -a -7 -n:4 rows.txt | md5sum; pr -i -e -n -3 rows.txt | md5sum
 
 ## fold
 normal: fold -w 10 long.txt
@@ -626,6 +738,10 @@ corner: fold -w 3 -- -dash.txt
 corner: fold -w 3 - < b.txt
 corner: head -c 100000 /dev/zero | tr '\0' x | fold -w 100 | wc
 corner: fold -w 1000000 a.txt
+error: fold -w '' a.txt; fold -w 99999999999999999999 a.txt; fold -5x a.txt; fold -5s long.txt
+corner: fold -w 9223372036854775807 a.txt; fold -s5 long.txt; fold -5 -s long.txt
+corner: printf 'ab\bcdef\rghij\n' | fold -w 3 | od -c; fold -w 4 -s <<< $'a\tb c d e'
+corner: LC_ALL=C.UTF-8 fold -w 3 utf8.txt | od -c
 
 ## fmt
 normal: fmt long.txt
@@ -680,6 +796,22 @@ corner: fmt -- -dash.txt
 corner: fmt - < b.txt
 corner: seq 300 | fmt | tail -n 2
 corner: printf 'x y\n' | fmt -w 2500
+normal: fmt -c <<< $'  one two\n    three\n    four\nfive'; fmt -t <<< $'  one two\n    three\n    four\nfive'
+normal: fmt -t <<< $'one two\n  three\n  four\nfive\n  six'; fmt -t <<< $'one\ntwo\nthree'; fmt -t <<< $'  one\n\n    two'
+normal: fmt -w 12 -c <<< $'  one two three four\n    five six seven eight'; fmt -t -w 12 <<< $'one two three four five'
+normal: fmt -w 20 <<< $'One. Two three four. Five six (seven) eight, nine: ten; eleven.'
+normal: fmt -w 30 <<< $'a.b.c d.  e f. g h i j k l m n o p q r s t u v w x y z.'
+normal: fmt -p ' * ' <<< $' * a\n * b\n *\n * c'; fmt -p '//' -w 20 <<< $'// one two three four five six\n//   seven\n// eight nine\ncode();'
+normal: for i in 5 13 23 31 47 61; do fmt -w $i long.txt; done
+error: fmt -w -1 a.txt; fmt -w x a.txt; fmt -w '' a.txt; fmt -g 76 a.txt; fmt -20x long.txt; fmt -s20 a.txt
+error: fmt ''; fmt /evs/keys/secret; fmt --x
+corner: fmt -g 10 -w 20 long.txt; fmt -g 20 long.txt; fmt -g 0 a.txt; fmt -w 2 a.txt
+corner: fmt -s -w 10 <<< $'aaa bbb ccc ddd\n  eee fff ggg hhh'; fmt -u <<< $'One.\nTwo. (Three.) Four?" Five! x'
+corner: fmt -p '> ' <<< $'> a\n> b\nc\n> d\n>e\n>  f'; fmt -p '  #' <<< $'  # a b\n  # c d\n# e'
+corner: fmt -w 10 <<< 'aaaaaaaaaaaaaaaaaaaa bb cc'; fmt -w 20 <<< $'\taaa bbb ccc ddd eee fff' | cat -A; fmt <<< $'        aaa\n\tbbb' | cat -A
+corner: yes 'word and more words here.' | head -n 400 | fmt -w 60 | md5sum; seq 3000 | tr '\n' ' ' | fmt | md5sum; seq 3000 | fmt -w 200 | md5sum
+corner: yes "Dr. Smith went (home); he said: \"no.\"  Then 'left'" | head -n 50 | fmt -w 50 | md5sum
+corner: fmt bin.dat | od -c; fmt <<< $'a\n\n\n\nb'; fmt <<< $'   \nb' | cat -A; fmt src/main.go
 
 ## expand
 normal: expand tabs.txt
@@ -727,6 +859,11 @@ corner: expand - < tabs.txt
 corner: printf 'a\0\tb\n' | expand | od -c
 corner: printf 'one\ttwo\nthree\tfour\n' | expand -t 5,8 | cat -A
 corner: printf '\r\tx\n' | expand | od -c
+normal: expand -3,5 tabs.txt | cat -A; expand -3 -5 tabs.txt | cat -A; expand -t 3 -t 5 tabs.txt | cat -A
+normal: expand -t 2,/4 tabs.txt | cat -A; expand -t +4 tabs.txt | cat -A; expand -t /4 tabs.txt | cat -A; expand -t 2,+3 tabs.txt | cat -A
+error: expand -t 2,+3,5 tabs.txt; expand -t 1x tabs.txt; expand -t 4+ tabs.txt; expand -t 99999999999999999999 tabs.txt; expand -3i tabs.txt; expand -t 2,/3,+4 tabs.txt
+corner: printf ab > n1; printf '\ty\n' | expand n1 - | cat -A
+corner: printf 'a\bb\tc\n' | expand | cat -A; expand -t , tabs.txt | cat -A; expand -i3 tabs.txt | cat -A
 
 ## unexpand
 normal: unexpand spaces.txt | cat -A
@@ -767,6 +904,10 @@ corner: unexpand -a tabs.txt | cat -A
 corner: unexpand -- -dash.txt
 corner: unexpand -a - < spaces.txt | cat -A
 corner: unexpand -8 spaces.txt | cat -A
+normal: unexpand -a -t 3 spaces.txt | cat -A; unexpand -2,4,20 spaces.txt | cat -A; unexpand -t 2,/4 spaces.txt | cat -A
+corner: printf '    \t  x   \t y\n' | unexpand -a | cat -A; printf 'abcdefg h\n' | unexpand -a | cat -A; printf 'abcdef  h\n' | unexpand -a | cat -A
+corner: printf '1234567 x\n123456  x\n12345678 x\n1234567 \tx\n' | unexpand -a | cat -A; printf 'a  b  c  d\n' | unexpand -t 3,6 | cat -A
+corner: printf 'a \bb        c\n' | unexpand -a | cat -A; printf '  \n        \n' | unexpand | cat -A
 
 ## cut
 normal: cut -d: -f1 colon.txt
@@ -862,6 +1003,13 @@ corner: cut -d ' ' -f1 crlf.txt | od -c
 corner: head -c 100000 /dev/zero | tr '\0' x | cut -c 99999- | wc -c
 corner: yes a:b | cut -d: -f2 | head -n 2
 corner: cut -c1 b.txt > b.txt; wc -c < b.txt
+normal: cut -c 1-2,3-4 --output-delimiter=: a.txt; cut -c 1-3,2-5 --output-delimiter=: a.txt; cut -c 2,4 --complement --output-delimiter=: a.txt
+error: cut -d é -f 1 utf8.txt; cut -d: a.txt; cut -f 1a a.txt; cut -f a-1 a.txt; cut -f1-2-3 a.txt; cut -f 1- -f 2 a.txt
+error: cut -c 1-99999999999999999999 a.txt; cut -c 'a b' a.txt; cut -c -a a.txt; cut --c 1 a.txt; cut --o
+corner: cut -d $'\n' -f 1,2 b.txt noend.txt; cut -d $'\n' -s -f 1 nums.txt; cut -d $'\n' -f 2-3 --output-delimiter=, nums.txt; cut -z -d $'\n' -f 1 b.txt | od -c
+corner: printf one | cut -d $'\n' -f 2; printf one | cut -d $'\n' -s -f 1; cut -d $'\n' -f 1 <<< one; cut -d $'\n' -f 2 <<< one; cut -d $'\n' -s -f 1 <<< one; cut -d $'\n' -f 5 b.txt
+corner: cut -c '1 3' a.txt; cut -c $'1\t3' a.txt; cut -c 1,3 --output-delimiter= a.txt | od -c
+corner: cut -d ' ' -f 1- --complement a.txt; cut -s -d ' ' -f 9 a.txt; cut -d: -f3 <<< 'a:b:' | od -c
 
 ## paste
 normal: paste b.txt sorted.txt
@@ -925,6 +1073,9 @@ corner: paste -- -dash.txt 'with space.txt' 'a*b.txt'
 corner: seq 4 | paste - b.txt -
 corner: paste crlf.txt b.txt | od -c
 corner: paste bin.dat b.txt | od -c
+error: paste -d 'x\' b.txt b.txt; paste -s missing.txt b.txt; paste dir b.txt; paste -s dir b.txt
+corner: paste -d '\b\f\r\v\\\q' b.txt b.txt b.txt b.txt b.txt b.txt b.txt | od -c; paste -d é b.txt b.txt | od -c
+corner: paste -z b.txt b.txt | od -c; paste -sz b.txt b.txt | od -c; paste - b.txt - < nums.txt
 
 ## join
 normal: join sorted.txt sorted2.txt
@@ -998,6 +1149,16 @@ corner: join <(printf '9 a\n10 b\n') <(printf '9 x\n10 y\n')
 corner: printf 'a 1\0b 2\0' > /tmp/z; join -z /tmp/z /tmp/z | od -c
 corner: join -- -dash.txt -dash.txt
 corner: join -t: -a1 -e none colon.txt colon2.txt
+normal: join -o 0,1.1 -o 2.1 sorted.txt sorted2.txt; join -o '0 1.1' sorted.txt sorted2.txt; join -o 0 1.1 sorted.txt sorted2.txt
+normal: join -t: -a1 -a2 -o auto -e - <(printf 'a:1:2\nb:3\n') <(printf 'a:x\nc:y:z\n')
+normal: join --header -a1 -a2 <(printf 'id n\nb 1\nc 2\n') <(printf 'id m\nb x\n'); join --header -a 2 empty.txt sorted.txt
+error: join -o 1.0 sorted.txt sorted2.txt; join -o 0.1 sorted.txt sorted2.txt; join -o 1.2.3 sorted.txt sorted2.txt; join -o 0,,1.1 sorted.txt sorted2.txt; join -o '' sorted.txt sorted2.txt
+error: join -t: -t, colon.txt colon2.txt; join -e x -e y sorted.txt sorted2.txt; join -j 1 -j 2 sorted.txt sorted2.txt; join -t é utf8.txt utf8.txt
+error: join -1 0 a.txt b.txt; join -1 '' a.txt b.txt; join -a '' a.txt b.txt; join sorted.txt sorted2.txt x y
+error: join -v1 words.txt sorted.txt; echo $?; join -t: -1 2 colon.txt colon.txt; echo $?
+corner: join words.txt words.txt; echo $?; join --nocheck-order words.txt sorted.txt; echo $?; join <(printf 'b 1\na 2\n') empty.txt; echo $?
+corner: join <(printf ' a  1 \n') <(printf 'a\tx\n') | cat -A; join -t ' ' <(printf 'a  1\n') <(printf 'a x \n') | cat -A; join -t $'\n' sorted.txt sorted2.txt
+corner: join -z <(printf 'a 1\0b 2\0') <(printf 'a x\0') | od -c; join -v 1 -a 2 sorted.txt sorted2.txt; join -i <(printf 'A 1\nb 2\n') <(printf 'a x\nB y\n')
 
 ## comm
 normal: comm sorted.txt sorted2.txt
@@ -1047,6 +1208,11 @@ corner: comm -z <(printf 'a\0b\0') <(printf 'b\0c\0') | od -c
 corner: comm <(printf 'B\na\n') <(printf 'a\nb\n')
 corner: comm -- -dash.txt -dash.txt
 corner: comm crlf.txt b.txt
+error: comm words.txt sorted.txt; echo $?; comm sorted.txt words.txt; echo $?; comm words.txt empty.txt; echo $?
+error: comm --check-order sorted.txt words.txt; echo $?; comm --total words.txt sorted.txt; echo $?
+corner: comm words.txt words.txt; echo $?; comm --nocheck-order words.txt sorted.txt; echo $?
+corner: comm <(printf 'a\nc\nb\n') <(printf 'a\nc\nb\nd'); echo $?; comm --total -123 sorted.txt sorted2.txt; comm --total -z sorted.txt sorted2.txt | od -c
+corner: comm --output-delimiter=a --output-delimiter=a -3 sorted.txt sorted2.txt; comm --output-delimiter=, --total sorted.txt sorted2.txt
 
 ## column
 normal: column -t a.txt
@@ -1122,6 +1288,30 @@ corner: column -t crlf.txt | od -c
 corner: column -t -s: -N NAME colon.txt
 corner: column -J -s: -N name,id colon.txt
 corner: printf '1 "a\\b"\n' | column -J -N n,v
+normal: column -t -N A,B -O B table.txt; column -t -O 2 a.txt; column -t -N A,B,C -H - a.txt; column -t -N A -H - a.txt
+normal: column -t -C name=X,right -C name=Y table.txt; column -t -C name=A -C name=B,hidden table.txt
+normal: column -J -C name=a,json=string -C name=b,json=number table.txt; column -J -C name=a -C name=b,json=boolean <<< $'x 1\ny 0\nz true'
+normal: column -J -N a,b -O b table.txt; column -J -N a,b -H a table.txt; column -J -N a,b -n x blank.txt; column -J -s: -N p,q <<< $'a:b\n:d\nx'
+normal: column -t -m -c 30 a.txt | cat -A; column -t -m -c 31 -R 0 a.txt | cat -A
+normal: printf '1:0:root\n2:1:kid\n3:1:kid2\n4:2:grand\n' | column -t -s: -N ID,P,NAME --tree NAME --tree-id ID --tree-parent P
+normal: printf '1:0:root\n2:1:kid\n3:1:kid2\n4:2:grand\n5:9:lone\n' | column -t -s: -N ID,P,NAME -r NAME -i ID -p P -O NAME
+normal: printf '1:0:root\n2:1:kid\n3:1:kid2\n4:2:grand\n' | column -J -s: -N ID,P,NAME -r NAME -i ID -p P
+empty: column -J -N a,b empty.txt; column -t missing.txt empty.txt; echo $?
+error: column missing.txt b.txt; echo $?; column -t missing.txt b.txt; echo $?
+error: column -c x words.txt; column -c -5 words.txt; column -c '' words.txt; column -t -l 0 a.txt; column -t -l x a.txt
+error: column -N A a.txt; column -O 1 a.txt; column -J; column -t -x a.txt; column -t -N A -C name=B a.txt; column -t -r 1 a.txt
+error: column -J -N a a.txt; column -J -N a,b a.txt; column -t -R 9 a.txt; column -t -O 0 a.txt; column -t -N A,B -O X table.txt
+corner: column -t -R 1-9 a.txt; column -t -R 1-2 a.txt; column -t -H -1 a.txt | cat -A; column -t -H 0 a.txt | cat -A
+corner: column -t -N '' a.txt; column -t -N A,,C a.txt; column -t -N ' A,B ' table.txt | cat -A; column -t -s '' a.txt; column -t -s ':x' colon.txt
+corner: printf 'a\x01b x\nlonger y\n' | column -t | cat -A; printf 'a\033[1mb x\nlonger y\n' | column -t | cat -A
+corner: printf '\346\227\245 x\nlonger y\n' | LC_ALL=C.UTF-8 column -t; printf '\377 x\nlonger y\n' | LC_ALL=C.UTF-8 column -t; LC_ALL=C.UTF-8 column utf8.txt b.txt
+corner: column -c unlimited words.txt; column -c 16 -x nums.txt; column -L blank.txt; COLUMNS=x column words.txt; COLUMNS=0 column words.txt
+corner: printf 'a b\n\nc d\n' | column -t -L | cat -A; column -t -d -N A,B,C a.txt; column -t -N x,y -N a table.txt
+corner: column -t -c 15 -N A,B,C -T B a.txt
+differs: not yet: util-linux shares out the room among columns that are too wide by a rule of its own; ours takes from the widest first
+corner: column -t -c 15 -N A,B,C -W 0 a.txt
+differs: not yet: util-linux shares out the room among columns that are too wide by a rule of its own; ours takes from the widest first
+corner: column -t -c 30 -s: -N A,B,C -W C <<< $'1:2:the quick brown fox jumps over\n3:4:x'; column -t -c 30 -s: -N A,B,C -T C <<< $'1:2:the quick brown fox jumps over\n3:4:x'
 
 ## tr
 normal: tr a-z A-Z < a.txt
@@ -1221,6 +1411,18 @@ corner: tr '\a\b\f\n\r\t\v' 1234567 < <(printf '\a\b\f\n\r\t\v')
 corner: yes abc | tr -d '\n' | head -c 10
 corner: head -c 100000 /dev/zero | tr '\0' 'x' | tr -s x
 corner: tr -dc 'a-z' < /dev/urandom | head -c 8 | wc -c
+normal: tr '[:lower:][:upper:]' '[:upper:][:lower:]' <<< aBc; tr '[:digit:][:lower:]' '0-9[:upper:]' <<< ab1; tr -s '[:lower:]' '[:upper:]' <<< aabbC
+normal: tr -cs '[:alnum:]' '\n' <<< 'ab  cd'; tr -ds a '[:digit:]' <<< aab1122; tr -s a '[:digit:]' <<< aab1122
+error: tr '[::]' x < a.txt; tr '[==]' x < a.txt; tr a '[=b=]' < a.txt; tr '\z-\a' x < a.txt; tr '\n-\0' x < a.txt
+error: tr '[a*]' x < a.txt; tr abc '[x*08]' <<< abc; tr ab '[x*-1]' <<< ab; tr -d '[a*]' <<< 'a[*]'; tr abc '[x*]y[z*]' <<< abc
+error: tr '[:alpha:]' '[:upper:]' <<< abc; tr '[:lower:]1' '[:upper:]' <<< abc1; tr '[:lower:]a' 'a[:upper:]' <<< abc; tr -c '\n' '[:upper:]' <<< ab
+error: tr -d; tr -s a b c; tr -t a <<< a; tr -ds a <<< a; tr -d '[:lower:]' '[:upper:]' <<< ab
+corner: tr abcde '[x*2]yz' <<< abcde; tr abcde 'x[y*]z' <<< abcde; tr abcdefghijk '[x*010]y' <<< abcdefghijk; tr abc 'x[y*]zw' <<< abc
+corner: tr abc '[\n*]' <<< abc | od -c; tr abc '[x*' <<< abc; tr abc '[]*2]z' <<< abc; tr '[a-b' xyz <<< '[ab'
+corner: tr '\777' x <<< '?7'; tr '\1012' x <<< A2; tr '\8' x <<< a8; tr '\q' x <<< 'aq\'; tr '\x41' z <<< xA41
+corner: tr 'a[:lower:]' 'x[:upper:]' <<< abc; tr '[:lower:]' '[:upper:]x' <<< ab; tr -t '[:lower:]' '[:upper:]' <<< ab; tr '[a*3]' x < a.txt
+corner: tr '' x <<< abc; tr '' '' <<< abc; tr -t abc '' <<< abc; tr -c '[:alnum:]\n' _ <<< 'a b!c'; tr -c 'a\n' xy <<< abc
+corner: tr é e < utf8.txt | od -c; LC_ALL=C.UTF-8 tr é e < utf8.txt | od -c; tr '\200-\377' '?' < utf8.txt
 
 ## split
 normal: split -l 4 nums.txt; head xa*
@@ -1305,6 +1507,24 @@ corner: seq 10 | split -n 2 -; cat xab
 corner: split -t '\0' -l 1 bin.dat; ls x*
 corner: split -u -n r/2 nums.txt; cat xab
 corner: split -n l/1 nums.txt; ls x*; tail -n 1 xaa
+normal: split -d -l 1 rows.txt; ls x* | sed -n '89,92p'; ls x* | wc -l; rm x*
+normal: split --numeric-suffixes=5 -l 5 nums.txt; ls x*; rm x*; split -x -l 5 nums.txt; ls x*; rm x*; split -a 0 -l 5 nums.txt; ls x*
+normal: split --verbose -l 5 nums.txt; split -n l/3/3 nums.txt; split -n r/2/3 nums.txt; cat nums.txt | split -n 2/3
+normal: split -C 5 nums.txt; tail -n +1 x*; rm x*; split -C 12 a.txt; tail -n +1 x* | cat -A
+normal: split -b 3 --filter='cat; echo' b.txt; split -n r/2 --filter='wc -l' nums.txt; split --verbose --filter=cat -l 5 nums.txt
+error: split -n 3/ nums.txt; split -n 1/2/3 nums.txt; split -n l/4/3 nums.txt; split -n l/x nums.txt; split -n -1 nums.txt; split -n '' nums.txt
+error: split -a x nums.txt; split -l 1k nums.txt; split -b 1.5 nums.txt; split -l '' nums.txt; split -0 nums.txt; split -C x a.txt
+error: split -t '' -l 1 b.txt; split -t : -t , nums.txt; split -t é a.txt; split -n 1/2 --filter=cat nums.txt
+error: split --numeric-suffixes=x -l 5 nums.txt; split --hex-suffixes=1F -l 5 nums.txt; split --numeric-suffixes=100 -l 5 nums.txt; split -n 30 -a 1 rows.txt; ls x*
+error: split --numeric-suffixes=99 -l 5 nums.txt; echo $?; ls x*
+error: split -l 5 --filter='exit 3' nums.txt; echo $?; split -l 1 --filter='head -n 1 >/dev/null; false' nums.txt; echo $?
+error: split dir; split ''; split nums.txt no/x; mkdir xaa; split -l 5 nums.txt; ls -d x*
+error: split --l nums.txt; split -b 5 -b 6 nums.txt; split -5 -n 2 nums.txt; split -b
+corner: split -n l/4 noend.txt; wc -c x*; rm x*; split -e -n l/4 noend.txt; wc -c x*; rm x*; split -n r/3 noend.txt; wc -c x*
+corner: split -n 700 rows.txt; ls x* | tail -n 2; ls x* | wc -l; rm x*; seq 300 | split -x -l 1; ls x* | tail -n 2; rm x*
+corner: split -n 3 empty.txt; ls x*; rm x*; split -n 2/3 empty.txt; split -n l/5/9 b.txt; split -n 4/5 b.txt
+corner: split -t : -C 7 colon.txt; tail -n +1 x* | cat -A; split -5 -5 nums.txt y; ls y*; split -5d nums.txt z; ls z*
+corner: echo old > xaa; echo old > xab; echo old > xac; split -l 5 nums.txt; cat xac
 
 ## csplit
 normal: csplit nums.txt 4; head xx*
@@ -1373,6 +1593,23 @@ corner: csplit nums.txt '/^1/' '/^1/'; head xx*
 corner: csplit -s docs/readme.md '/todo/' ; cat xx01
 corner: csplit words.txt '/^a.*e$/' ; cat xx00
 corner: csplit nums.txt %3% /6/; head xx*
+normal: csplit nums.txt /3/1 5; csplit nums.txt /3/-1 /3/; head xx*
+normal: csplit nums.txt %3% /5/; head xx*; csplit nums.txt %5%-2; cat xx00
+normal: csplit --suppress-matched nums.txt 3 '{2}'; head xx*; csplit --suppress-matched nums.txt /3/1; head xx*
+normal: csplit -b '%-5dz' nums.txt 5; csplit -b '%%%d' nums.txt 5; csplit -b '%#x' nums.txt 5; csplit -b '%.3d' nums.txt 5; csplit -b '%i' nums.txt 5; ls xx*
+normal: csplit logs/two.log '/ERROR/' '{*}'; csplit words.txt '/^a\|^b/' '{*}'; csplit nums.txt '/[0-9]\{2\}/'
+empty: csplit empty.txt 2; csplit empty.txt /x/ '{*}'; echo $?; csplit -z empty.txt /x/ '{*}'; ls xx*
+error: csplit nums.txt ''; csplit nums.txt -5; csplit nums.txt x; csplit nums.txt 1x; csplit nums.txt 99999999999999999999; csplit nums.txt '{*}'
+error: csplit nums.txt 5 '{'; csplit nums.txt 5 '{}'; csplit nums.txt 5 '{1'; csplit nums.txt 5 '{**}'; csplit nums.txt 5 '{-1}'
+error: csplit nums.txt '/\(/'; csplit nums.txt '/a\{2/'; csplit nums.txt '/[a/'; csplit nums.txt '/a\{x\}/'; csplit nums.txt '/\1/'
+error: csplit -b '%' nums.txt 5; csplit -b '%5' nums.txt 5; csplit -b '%ld' nums.txt 5; csplit -b '%#d' nums.txt 5; csplit -b "%'x" nums.txt 5; csplit -b '' nums.txt 5
+error: csplit -n x nums.txt 5; csplit -n -1 nums.txt 5; csplit; csplit --s nums.txt 1; csplit '' 5; csplit dir /x/; csplit dir %x%
+error: csplit nums.txt %nothing%; csplit nums.txt /5/ 5; csplit nums.txt /5/ 3; csplit nums.txt /9/5; csplit --suppress-matched nums.txt 11; ls xx*
+corner: csplit -k nums.txt /2/ '{9}'; ls xx*; csplit nums.txt 2 '{*}'; echo $?; csplit nums.txt 5 /5/
+corner: csplit -n 0 nums.txt 5; ls xx*; rm xx*; csplit -f '' nums.txt 5; ls 0*; csplit -kz nums.txt 1 /x/; ls xx*
+corner: csplit nums.txt '//'; csplit crlf.txt '/^dos/'; csplit bin.dat /tail/; csplit words.txt '/\bfig\b/'; csplit utf8.txt '/é/'
+corner: csplit words.txt '/\(a\)p\1/'
+differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
 
 ## shuf
 normal: shuf words.txt | sort | cmp - <(sort words.txt); echo $?
@@ -1431,6 +1668,14 @@ corner: shuf - < 'with space.txt'
 corner: shuf -r -i 1-2 | head -n 3 | wc -l
 corner: shuf -i 1-1000000000 -n 1 | wc -l
 corner: shuf --random-source=rows.txt -r -n 6 -i 1-6
+error: shuf -i 1-10x; shuf -i x-1; shuf -i 1; shuf -i 1-; shuf -i 3-1; shuf -i 1-99999999999999999999
+error: shuf -i 1-3 -n x; shuf -i 1-3 -n -1; shuf -o x -o y a.txt; shuf --random-source=a.txt --random-source=b.txt a.txt; shuf -o no/x a.txt; shuf ''
+error: shuf --random-source=empty.txt sorted.txt; shuf --random-source=dir b.txt; shuf -r empty.txt
+corner: shuf --random-source=rows.txt rows.txt | md5sum; shuf --random-source=rows.txt -n 5 rows.txt; cat rows.txt | shuf --random-source=rows.txt -n 5
+corner: shuf --random-source=rows.txt -i 1-1000000 -n 4; shuf --random-source=rows.txt -i 100-355 -n 4; shuf --random-source=rows.txt -i 1-257 -n 4; shuf --random-source=<(yes) -i 1-65536 -n 4
+corner: shuf -r --random-source=rows.txt -n 9 words.txt; shuf --random-source=rows.txt -r -i 5-9 -n 6; shuf --random-source=rows.txt -z -e a b c | od -c
+corner: shuf --random-source=empty.txt 'with space.txt'; shuf -r -n 0 empty.txt; shuf -i 1-3 -n 99999999999999999999 | wc -l; shuf -n 5 -n 1 nums.txt | wc -l; shuf -i 0-18446744073709551615 -n 1
+corner: cat words.txt | shuf --random-source=rows.txt -n 20; seq 3000 | shuf --random-source=rows.txt -n 3000 | md5sum
 
 ## tsort
 normal: printf 'a b\nb c\n' | tsort
@@ -1465,6 +1710,11 @@ corner: seq 8 | tsort
 corner: seq 20 | sed 's/.*/& root/' | tsort | tail -n 1
 corner: printf 'B a\na C\n1 a\n' | tsort
 corner: tsort -- -dash.txt
+normal: printf 'b a\nc a\nd a\na e\na f\n' | tsort; printf 'a b\nc d\nb d\na c\n' | tsort
+error: printf 'a b\nb a\nc d\nd c\n' | tsort; printf 'a b\nb c\nc a\na d\nd b\n' | tsort
+error: printf 'x y\ny z\nz y\nq x\n' | tsort; tsort a b c; tsort ''
+corner: printf 'a b\na b\nb c\n' | tsort; printf 'a\tb\n\n c \n d' | tsort; printf 'B a\na C\n' | tsort; tsort --
+corner: for i in 1 2 3 4 5 6; do echo "$i $((i%6+1))"; echo "$((i*2%7)) $i"; done | tsort
 
 ## ptx
 normal: ptx b.txt
@@ -1509,6 +1759,19 @@ corner: ptx -M XX -O b.txt
 corner: ptx 'with space.txt'
 corner: ptx -G b.txt out.txt; cat out.txt
 corner: ptx -- -dash.txt
+normal: ptx -A a.txt b.txt; ptx -A < b.txt; ptx -r -R a.txt; ptx -A -R b.txt
+normal: ptx -G a.txt; ptx -G -A a.txt; ptx -G -w 40 long.txt; ptx -r -O a.txt; ptx -r -T a.txt
+normal: ptx -o <(printf 'the\ndog\n') long.txt; ptx -f -i <(printf 'THE\n') long.txt; ptx -b <(printf 'e') b.txt; ptx -b <(printf ' \n') tabs.txt
+normal: ptx <(printf 'One two. Three four? Five!  Six seven.\nEight nine (ten.) eleven\n'); ptx docs/readme.md
+normal: ptx -O <(printf 'say "hi" now\n'); ptx -T <(printf 'a_b $5 {x} \\y ~ 50%% &c #d\n')
+error: ptx -S 'x*' b.txt; ptx -r docs/readme.md; printf '\nab\n' | ptx -S '\n'
+error: ptx -G a.txt b.txt c d; ls b.txt; ptx -G a.txt no/x; ptx --f; ptx --w=5x a.txt; ptx -g 0 b.txt; ptx -w 1x b.txt; ptx -w -1 b.txt
+error: ptx -W '\(' b.txt; ptx -W '[a' b.txt; ptx -W '\1' b.txt; ptx -b missing.txt b.txt; ptx -o dir b.txt
+corner: ptx -F '' -w 30 long.txt | head -n 3; ptx -F '\x41' -w 30 long.txt | head -n 2; ptx -F '\0101' -w 30 long.txt | head -n 2; ptx -F 'a\cb' -w 30 long.txt | head -n 2
+corner: ptx -w 7 a.txt; ptx -w 1 a.txt; ptx -w 3 -g 1 a.txt; ptx -w 0x20 long.txt | head -n 2; ptx -g 1 b.txt
+corner: ptx -W 'x*' b.txt; ptx -W '[[:alpha:]]' b.txt; ptx -W '\w+' a.txt | head -n 2; ptx -S '' a.txt; ptx nums.txt; ptx -G nums.txt | head -n 2
+corner: ptx rows.txt | md5sum; ptx -r rows.txt | md5sum; ptx -G -w 60 rows.txt | md5sum; ptx -f -T logs/*.log | md5sum; ptx -w 45 -g 2 -A logs/*.log docs/* | md5sum
+corner: ptx utf8.txt | od -c | head -n 4; ptx bin.dat | od -c; ptx '' < b.txt
 
 ## tee
 normal: echo hi | tee out.txt; cat out.txt
@@ -1534,6 +1797,7 @@ empty: printf '' | tee -a b.txt; wc -c b.txt
 empty: : | tee /dev/null; echo $?
 error: echo hi | tee dir
 error: echo hi | tee dir out.txt; echo ${PIPESTATUS[1]}; cat out.txt
+differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 error: echo hi | tee /evs/out.txt
 error: echo hi | tee no/such/folder/out.txt
 error: echo hi | tee /evs/keys/out.txt
@@ -1551,12 +1815,18 @@ corner: tee b.txt < b.txt; wc -c b.txt
 corner: tee < bin.dat > out.dat; cmp bin.dat out.dat; echo $?
 corner: seq 200000 | tee out.txt | tail -n 1; wc -l out.txt; rm out.txt
 corner: seq 200000 | tee all.txt | head -n 1; echo ${PIPESTATUS[1]}; rm all.txt
+differs: not yet: a script has no PIPESTATUS, and is refused before it begins; the language's part of this work adds it
 corner: seq 200000 | tee -p all.txt | head -n 1; wc -l all.txt; rm all.txt
 corner: echo hi | tee /tmp/work/link; cat /tmp/work/t.txt
 corner: echo hi | tee .new; cat .new
 corner: echo hi | tee -a new.txt new.txt; cat new.txt
 corner: echo hi | tee /dev/stdout | cat
 corner: echo hi | tee out.txt > out2.txt; cat out.txt out2.txt
+error: tee x < dir; echo $?; echo hi | tee no/x; echo $?; echo hi | tee x/; echo hi | tee dir/
+error: echo hi | tee --output-error=e x; echo hi | tee --output-error=exit dir x; echo $?; ls x
+corner: echo hi | tee x y; cat x y; echo hi | tee -a x x; cat x; echo hi | tee -; ls ./-
+corner: set -o pipefail; seq 100000 | tee -p x | head -n 1; echo $?; wc -l x
+corner: set -o pipefail; seq 100000 | tee --output-error=warn x | head -n 1; echo $?; wc -l x; seq 100000 | tee --output-error=exit x | head -n 1; echo $?; rm x
 
 ## strings
 # The real one is in Debian's binutils, so the image needs that to record these again.
@@ -1614,3 +1884,11 @@ corner: printf 'abcd\001abc\002abcde' | strings
 corner: printf 'abcd\001abc\002abcde' | strings -t d
 corner: head -c 100000 /dev/zero | tr '\0' x | strings | wc
 corner: strings -n 3 -n 6 b.txt sorted.txt
+normal: strings -f -t x a.txt; strings -o a.txt; strings -s : -t d a.txt; echo; printf 'abc\0abcd\0ab\0abcde' | strings -t d
+normal: printf 'a\0\0\0b\0\0\0c\0\0\0d\0\0\0' | strings -e L; printf '\0\0\0a\0\0\0b\0\0\0c\0\0\0d' | strings -e B; printf 'xa\0b\0c\0d\0e\0' | strings -e l -t d
+normal: strings -U e utf8.txt; strings -Ux utf8.txt; strings -Ui -n 3 utf8.txt; strings -U l utf8.txt | od -c
+error: strings -n -1 a.txt; strings -n '' a.txt; strings -n 5x a.txt; strings -0 a.txt; strings -n 99999999999999999999 a.txt; strings -U q utf8.txt
+error: strings ''; strings missing.txt a.txt; echo $?; strings /evs/keys; strings < dir; echo $?
+corner: strings -n 0x5 a.txt; strings -n 010 a.txt; strings -n 3 -5 a.txt; strings - a.txt; printf 'abcd' | strings -f
+corner: printf 'abcd\r\nefgh\x7fijkl\x1bmnop\vqr\n' | strings -w | cat -A; printf 'abcd\r\nefgh\x7fijkl\x1bmnop\nab\tcd\n' | strings | cat -A
+corner: echo a.txt > opts; strings @opts; strings @nothing

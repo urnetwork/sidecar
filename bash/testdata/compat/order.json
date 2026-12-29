@@ -1225,6 +1225,11 @@
   "real": {
    "stdout": "1\n2\n0 141 0\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
+   "status": 2
   }
  },
  {
@@ -1232,6 +1237,11 @@
   "real": {
    "stdout": "1\n10\n100\n141\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
+   "status": 2
   }
  },
  {
@@ -1327,6 +1337,183 @@
   "real": {
    "stdout": "TWO\ninner\none\nthree\n",
    "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -k2,2 -k1,1r colon.txt; sort -t: -k3,3nr colon.txt; sort -k2.2b spaces.txt; sort -k1b,1 spaces.txt; sort -k2nr,2 table.txt; sort -r -k2,2n table.txt",
+  "real": {
+   "stdout": "cat:x:100\nann:x:30\nbob:y:4\ndan:z:25\ncat:x:100\nann:x:30\ndan:z:25\nbob:y:4\n   lead\na  b    c\n        eight  spaces\na  b    c\n        eight  spaces\n   lead\ndan 100\nbob 30\ncat 30\nann 25\nann 4\nann 4\nann 25\ncat 30\nbob 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -m sorted.txt sorted2.txt; sort -mu sorted.txt sorted2.txt; sort -mr words.txt sorted.txt; sort -mn nums.txt mixed.txt",
+  "real": {
+   "stdout": "apple\napple\nbanana\ncherry\nfig\nfig\npear\napple\nbanana\ncherry\nfig\npear\npear\napple\napple\nbanana\nfig\npear\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n10\n9\n-3\n2.5\nabc\n007\n1e3\n\n 4\n-3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug table.txt; sort --debug -s -k2,2 table.txt; sort --debug -n nums.txt | head -n 6; sort --debug -t: -k2,2 -k3,3n colon.txt | head -n 8",
+  "real": {
+   "stdout": "ann 25\n______\nann 4\n_____\nbob 30\n______\ncat 30\n______\ndan 100\n_______\ndan 100\n   ____\nann 25\n   ___\nbob 30\n   ___\ncat 30\n   ___\nann 4\n   __\n1\n_\n_\n2\n_\n_\nann:x:30\n    _\n      __\n________\ncat:x:100\n    _\n      ___\n_________\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug -M months.txt; sort --debug -h sizes.txt; sort --debug -g mixed.txt; sort --debug tabs.txt",
+  "real": {
+   "stdout": "xyz\n^ no match for key\n___\njan\n___\n___\nFeb\n___\n___\nMar\n___\n___\nDEC\n___\n___\n0\n_\n_\n500\n___\n___\n1K\n__\n__\n3K\n__\n__\n10K\n___\n___\n2M\n__\n__\n1G\n__\n__\n\n^ no match for key\n^ no match for key\nabc\n^ no match for key\n___\n-3\n__\n__\n-3\n__\n__\n2.5\n___\n___\n 4\n _\n__\n007\n___\n___\n9\n_\n_\n10\n__\n__\n1e3\n___\n___\n>lead>trail>\n____________\na>b>c\n_____\nlong word>x\n___________\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -o new.txt a.txt; cat new.txt; sort -o a.txt a.txt b.txt; cat a.txt",
+  "real": {
+   "stdout": "alpha beta\ndelta epsilon zeta\ngamma\nalpha beta\ndelta epsilon zeta\ngamma\none\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 6198a8ad3e79270a /evs/plum/a.txt",
+    "file 411a2392e51e6eba /evs/plum/new.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort -k 1.a a.txt; sort -k 1, a.txt; sort -k .1 a.txt; sort -k 1,2,3 a.txt; sort -k 0.1 a.txt; sort -k1nx a.txt; sort +1 -2x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid number after '.': invalid count at start of 'a'\nsort: invalid number after ',': invalid count at start of ''\nsort: invalid number at field start: invalid count at start of '.1'\nsort: stray character in field spec: invalid field specification '1,2,3'\nsort: field number is zero: invalid field specification '0.1'\nsort: stray character in field spec: invalid field specification '1nx'\nsort: stray character in field spec: invalid field specification '-2x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -t '' a.txt; sort -t é a.txt; sort -S 1x a.txt; sort -S 1Y a.txt; sort -S '' a.txt; sort --parallel=x a.txt; sort --batch-size=x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: empty tab\nsort: multi-character tab '\\303\\251'\nsort: invalid suffix in -S argument '1x'\nsort: -S argument '1Y' too large\nsort: invalid -S argument ''\nsort: invalid --parallel argument 'x'\nsort: invalid --batch-size argument 'x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -dn a.txt; sort -Rn a.txt; sort -k1,1fn a.txt; sort -nMh a.txt; sort -ig a.txt; sort -bdfirn a.txt; sort -n --sort=month a.txt; sort -Co x a.txt",
+  "real": {
+   "stdout": "alpha beta\ndelta epsilon zeta\ngamma\n",
+   "stderr": "sort: options '-dn' are incompatible\nsort: options '-nR' are incompatible\nsort: options '-hMn' are incompatible\nsort: options '-gi' are incompatible\nsort: options '-dfn' are incompatible\nsort: options '-Mn' are incompatible\nsort: options '-Co' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -c - < words.txt; sort -cu <(printf 'a\\na\\n') 2>/dev/null; echo $?; sort --check=q words.txt; echo $?; sort -cr words.txt; sort -c -k2n table.txt; sort -c dir",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "sort: -:2: disorder: apple\nsort: words.txt:4: disorder: fig\nsort: table.txt:2: disorder: ann 4\nsort: read failed: dir: Is a directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort ''; sort -o '' a.txt; sort -o dir a.txt; sort -o no/x a.txt; sort a.txt missing.txt b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: cannot read: '': No such file or directory\nsort: open failed: '': No such file or directory\nsort: open failed: dir: Is a directory\nsort: open failed: no/x: No such file or directory\nsort: cannot read: missing.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort dir -o x; ls x; sort missing.txt -o y; ls y",
+  "real": {
+   "stdout": "x\n",
+   "stderr": "sort: read failed: dir: Is a directory\nsort: cannot read: missing.txt: No such file or directory\nls: cannot access 'y': No such file or directory\n",
+   "status": 2,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/x"
+   ]
+  }
+ },
+ {
+  "script": "sort --files0-from=empty.txt; printf '\\0b.txt\\0' | sort --files0-from=-; printf -- '-\\0' | sort --files0-from=-; sort --files0-from=dir",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: no input from 'empty.txt'\nsort: -:1: invalid zero-length file name\nsort: when reading file names from stdin, no file name of '-' allowed\nsort: cannot read file names from 'dir'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -R --random-source=empty.txt a.txt; sort -R --random-source=dir a.txt; sort --r; sort --sort= a.txt; sort --debug -c a.txt; sort --debug -o x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: 'empty.txt': end of file\nsort: 'dir': read error: Is a directory\nsort: option '--r' is ambiguous; possibilities: '--random-sort' '--random-source' '--reverse'\nTry 'sort --help' for more information.\nsort: ambiguous argument '' for '--sort'\nValid arguments are:\n  - 'general-numeric'\n  - 'human-numeric'\n  - 'month'\n  - 'numeric'\n  - 'random'\n  - 'version'\nTry 'sort --help' for more information.\nsort: options '-c --debug' are incompatible\nsort: options '-o --debug' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort +0 -1 table.txt; sort +1n table.txt; sort +0.1 table.txt; sort +1 -2r table.txt; sort +1.1 -1.2 table.txt",
+  "real": {
+   "stdout": "ann 25\nann 4\nbob 30\ncat 30\ndan 100\nann 4\nann 25\nbob 30\ncat 30\ndan 100\ndan 100\ncat 30\nann 25\nann 4\nbob 30\nann 4\nbob 30\ncat 30\nann 25\ndan 100\ndan 100\nann 25\nbob 30\ncat 30\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug +1 -2 table.txt | head -n 3; sort --debug -k 3,2 table.txt | head -n 3; sort --debug -k 9 a.txt; sort --debug -k1.2,1.3 table.txt | head -n 3",
+  "real": {
+   "stdout": "dan 100\n   ____\n_______\nann 25\n      ^ no match for key\n______\nalpha beta\n          ^ no match for key\n__________\ndelta epsilon zeta\n                  ^ no match for key\n__________________\ngamma\n     ^ no match for key\n_____\ndan 100\n __\n_______\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: obsolescent key '+1 -2' used; consider '-k 2,2' instead\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: text ordering performed using simple byte comparison\nsort: key 1 has zero width and will be ignored\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: text ordering performed using simple byte comparison\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug -k2,2n -r table.txt | head -n 4; sort --debug -k2,2nr -k1,1 -d table.txt | head -n 5; sort --debug -t. -k1n versions.txt | head -n 3; sort --debug -rs -k1,1 table.txt | head -n 4",
+  "real": {
+   "stdout": "ann 4\n    _\n_____\nann 25\ndan 100\n    ___\n___\n_______\nbob 30\nv1.10\n^ no match for key\n_____\ndan 100\n___\ncat 30\n___\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: option '-r' only applies to last-resort comparison\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 2; consider also specifying 'b'\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: key 1 is numeric and spans multiple fields\nsort: field separator '.' is treated as a decimal point in numbers\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -g <<< $'0x1p4\\n15\\n0x\\n1e5\\n.5\\n5.\\n-.5\\n1e\\ninfinity\\nnan(12)\\n-nan\\n9007199254740993\\n9007199254740992\\n--3\\n1_000\\n1e400\\n1e401'",
+  "real": {
+   "stdout": "--3\n-nan\nnan(12)\n-.5\n0x\n.5\n1_000\n1e\n5.\n15\n0x1p4\n1e5\n9007199254740992\n9007199254740993\n1e400\n1e401\ninfinity\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -h <<< $'1k\\n1M\\n1.5K\\n-1K\\n-2M\\n0K\\n0\\n5\\n1Ki\\n1m\\n.5G\\n5.K\\nabc\\n 2K\\n1R\\n1Q'; sort -n <<< $'-0\\n0\\n-\\n.\\n.5\\n-.5\\n+1\\n1,000\\n00012\\n12\\n1e3\\n-00.10\\n-0.1'",
+  "real": {
+   "stdout": "-2M\n-1K\n0\n0K\nabc\n1m\n5\n1Ki\n1k\n1.5K\n 2K\n5.K\n1M\n.5G\n1R\n1Q\n-.5\n-0.1\n-00.10\n+1\n-\n-0\n.\n0\n.5\n1,000\n1e3\n00012\n12\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -V <<< $'a.b\\na\\na.1\\na1.b.c\\na~\\na.tar.gz\\n..\\n.\\n.a\\n.b1\\n.b01\\n1.0a\\n1.0\\n1.00\\n1-0\\nab\\naB\\nfoo.10x\\nfoo.9x\\nx.1.2~\\nx.1.2'; sort -Vu <<< $'1.0\\n1.00\\n1.000'",
+  "real": {
+   "stdout": ".\n..\n.a\n.b01\n.b1\n1-0\n1.0\n1.00\n1.0a\na~\na\na.b\na.tar.gz\na1.b.c\naB\nab\na.1\nfoo.9x\nfoo.10x\nx.1.2~\nx.1.2\n1.0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -d <<< $'a-b\\nab\\na b\\n_a\\nA'; sort -df <<< $'B\\na_\\nA\\nb-'; sort -fu <<< $'b\\nB\\na\\nA'; sort -r -k1,1f <<< $'b\\nB\\na\\nA'; sort -f <<< $'\\303\\251\\n\\303\\211'",
+  "real": {
+   "stdout": "A\n_a\na b\na-b\nab\nA\na_\nB\nb-\na\nb\na\nA\nb\nB\nÉ\né\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -R -k2 --random-source=rows.txt table.txt; sort -R -u --random-source=rows.txt words.txt; sort -Rf --random-source=rows.txt words.txt; sort -Rr --random-source=rows.txt words.txt",
+  "real": {
+   "stdout": "dan 100\nann 4\nann 25\nbob 30\ncat 30\nfig\nApple\nbanana\nBanana\napple\npear\npear\npear\nApple\napple\nfig\nfig\nfig\nBanana\nbanana\npear\npear\napple\nBanana\nbanana\nApple\nfig\nfig\nfig\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort b.txt > b.txt; cat b.txt; sort -m a.txt a.txt -o a.txt; cat a.txt; sort -c -z <(printf 'b\\0a\\0') 2>/dev/null; echo $?",
+  "real": {
+   "stdout": "alpha beta\nalpha beta\ngamma\ndelta epsilon zeta\ngamma\ndelta epsilon zeta\n1\n",
+   "status": 0,
+   "changes": [
+    "file 2eee31a824a5af64 /evs/plum/a.txt",
+    "file e3b0c44298fc1c14 /evs/plum/b.txt"
+   ]
   }
  },
  {
@@ -1922,6 +2109,70 @@
   "real": {
    "stdout": "1\n141\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "uniq -c -d words.txt; uniq --group=append -w1 words.txt; uniq --all-repeated=separate -z <(printf 'a\\0a\\0b\\0b\\0') | od -c",
+  "real": {
+   "stdout": "      2 fig\npear\n\napple\n\nApple\n\nfig\n\npear\n\nbanana\n\nfig\nfig\n\nBanana\n\n0000000   a  \\0   a  \\0  \\0   b  \\0   b  \\0\n0000011\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -f x a.txt; uniq -f -1 a.txt; uniq -s 1x a.txt; uniq -w '' a.txt; uniq a.txt b c; uniq words.txt no/x; uniq --s",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: x: invalid number of fields to skip\nuniq: -1: invalid number of fields to skip\nuniq: 1x: invalid number of bytes to skip\nuniq: : invalid number of bytes to compare\nuniq: extra operand 'c'\nTry 'uniq --help' for more information.\nuniq: no/x: No such file or directory\nuniq: option '--s' is ambiguous; possibilities: '--skip-fields' '--skip-chars'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq --group= words.txt; uniq --group -u words.txt; uniq --all-repeated -c words.txt; uniq < dir",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: ambiguous argument '' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\nuniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\nuniq: printing all duplicated lines and repeat counts is meaningless\nTry 'uniq --help' for more information.\nuniq: error reading '-': Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq dir out; ls out; uniq missing.txt out2; ls out2",
+  "real": {
+   "stdout": "out\n",
+   "stderr": "uniq: error reading 'dir': Is a directory\nuniq: missing.txt: No such file or directory\nls: cannot access 'out2': No such file or directory\n",
+   "status": 2,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/out"
+   ]
+  }
+ },
+ {
+  "script": "uniq -1 -2 table.txt; uniq -12 table.txt; uniq +1 -c table.txt; uniq +1 +2 table.txt; uniq -- +1",
+  "real": {
+   "stdout": "bob 30\nbob 30\n      1 bob 30\n      1 ann 4\n      1 cat 30\n      1 ann 25\n      1 dan 100\nbob 30\nann 4\ncat 30\nann 25\ndan 100\n",
+   "stderr": "uniq: +1: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -D -u words.txt; uniq -d -u words.txt; uniq -D -d words.txt; uniq -f 99999999999999999999 words.txt; uniq -w 0 words.txt; uniq -f 1 -c blank.txt",
+  "real": {
+   "stdout": "fig\nfig\nfig\npear\npear\n      7 x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -c <(printf 'a\\na') | od -c; uniq words.txt words.txt; cat words.txt; uniq -cz <(printf 'a\\0a') | od -c",
+  "real": {
+   "stdout": "0000000                           2       a  \\n\n0000012\n0000000                           2       a  \\0\n0000012\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/words.txt"
+   ]
   }
  }
 ]

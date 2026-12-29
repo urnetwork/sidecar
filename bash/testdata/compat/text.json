@@ -650,6 +650,11 @@
   "real": {
    "stdout": "     1\ta\n     2\ta\n141 141 0\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
+   "status": 2
   }
  },
  {
@@ -722,6 +727,91 @@
   "real": {
    "stdout": "inner\n",
    "status": 0
+  }
+ },
+ {
+  "script": "cat a:b 'a?b' 'a\"b' \"it's\\$x\" '~x' '{' 'a[b' $'\\t' 'a=b'",
+  "real": {
+   "stdout": "",
+   "stderr": "cat: 'a:b': No such file or directory\ncat: 'a?b': No such file or directory\ncat: 'a\"b': No such file or directory\ncat: 'it'\\''s$x': No such file or directory\ncat: '~x': No such file or directory\ncat: '{': No such file or directory\ncat: 'a[b': No such file or directory\ncat: ''$'\\t': No such file or directory\ncat: 'a=b': No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "cat < dir; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "cat: -: Is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat nums.txt a.txt > a.txt; cat a.txt | wc -l",
+  "real": {
+   "stdout": "10\n",
+   "stderr": "cat: a.txt: input file is output file\n",
+   "status": 0,
+   "changes": [
+    "file bf794518e35d7f1c /evs/plum/a.txt"
+   ]
+  }
+ },
+ {
+  "script": "cat < a.txt >> a.txt; cat < a.txt > a.txt; cat a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "cat: -: input file is output file\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/a.txt"
+   ]
+  }
+ },
+ {
+  "script": "LC_ALL=C.UTF-8 cat 'café.txt'",
+  "real": {
+   "stdout": "",
+   "stderr": "cat: café.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -o pipefail; yes | cat -n | head -n 1; echo $?",
+  "real": {
+   "stdout": "     1\ty\n141\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\r' > x; printf '\\nb' | cat -E x - | od -c; cat -E x",
+  "real": {
+   "stdout": "0000000   a   ^   M   $  \\n   b\n0000006\na\r",
+   "status": 0,
+   "changes": [
+    "file 961a57df036f6c4f /evs/plum/x"
+   ]
+  }
+ },
+ {
+  "script": "printf 'a\\r\\r\\n\\rb\\n' | cat -E | od -c",
+  "real": {
+   "stdout": "0000000   a  \\r   ^   M   $  \\n  \\r   b   $  \\n\n0000012\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat dir/../a.txt dir/./../b.txt",
+  "real": {
+   "stdout": "alpha beta\ngamma\ndelta epsilon zeta\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat a.txt/../b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "cat: a.txt/../b.txt: Not a directory\n",
+   "status": 1
   }
  },
  {
@@ -1037,6 +1127,83 @@
   }
  },
  {
+  "script": "tac < missing.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tac -r -s '\\(' b.txt; tac -r -s 'a\\' b.txt; tac -r -s '[a' b.txt; tac -r -s '\\1' b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "tac: Unmatched ( or \\(\ntac: Trailing backslash\ntac: Unmatched [, [^, [:, [., or [=\ntac: Invalid back reference\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf 'aXbXXc' | tac -b -s X; echo; printf 'aXbXXc' | tac -b -s XX",
+  "real": {
+   "stdout": "XcXXba\nXXcaXb",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a.b.c' | tac -r -s '\\.'; echo; printf 'aabbc' | tac -r -s 'b*'",
+  "real": {
+   "stdout": "cb.a.\ncbaba",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'x1y22z' | tac -r -s '[0-9]+'; echo; printf 'x1y22z' | tac -b -r -s '[0-9]+'",
+  "real": {
+   "stdout": "z2y2x1\n2z21yx",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'one\\ntwo\\nthree\\n' | tac -r -s '^t'; printf 'one\\ntwo\\nthree\\n' | tac -b -r -s '^t'",
+  "real": {
+   "stdout": "hree\nwo\ntone\ntthree\ntwo\none\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a b c' | tac -r -s '[[:space:]]'",
+  "real": {
+   "stdout": "a b c",
+   "status": 0
+  }
+ },
+ {
+  "script": "tac a.txt - b.txt < nums.txt",
+  "real": {
+   "stdout": "delta epsilon zeta\ngamma\nalpha beta\n10\n9\n8\n7\n6\n5\n4\n3\n2\n1\ntwo\none\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'x{2}y' | tac -r -s '{2}'",
+  "real": {
+   "stdout": "yx{2}",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'ab abab' | tac -r -s '\\(ab\\)\\1'",
+  "real": {
+   "stdout": "ab abab",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "tac: a back-reference in a pattern isn't supported here\n",
+   "status": 1
+  }
+ },
+ {
   "script": "rev a.txt",
   "real": {
    "stdout": "ateb ahpla\nammag\natez nolispe atled\n",
@@ -1259,6 +1426,29 @@
   "script": "head -c 70000 /dev/zero | tr '\\0' x | sed 's/$/end/' | rev | cut -c1-5",
   "real": {
    "stdout": "dnexx\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "rev b.txt utf8.txt nums.txt; echo $?",
+  "real": {
+   "stdout": "eno\nowt\n1\n",
+   "stderr": "rev: fgetwc() failed: Invalid or incomplete multibyte or wide character\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "rev dir b.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "rev: fgetwc() failed: Is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "rev -0 b.txt | od -c",
+  "real": {
+   "stdout": "0000000  \\n   o   w   t  \\n   e   n   o\n0000010\n",
    "status": 0
   }
  },
@@ -1825,6 +2015,11 @@
   "real": {
    "stdout": "1\n141 0\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
+   "status": 2
   }
  },
  {
@@ -1891,6 +2086,116 @@
   "script": "printf '1\\n2\\n3\\n' | (head -n 1; cat)",
   "real": {
    "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "head -n \"it's\" a.txt; head -n $'a\\nb' a.txt; head -n 'a\\b\"é' a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "head: invalid number of lines: 'it\\'s'\nhead: invalid number of lines: 'a\\nb'\nhead: invalid number of lines: 'a\\\\b\"\\303\\251'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "head -n 1k5 a.txt; head -n '' a.txt; head -n -x a.txt; head -n +x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "head: invalid number of lines: '1k5'\nhead: invalid number of lines: ''\nhead: invalid number of lines: 'x'\nhead: invalid number of lines: '+x'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "head -n 2 -5 nums.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "head: invalid trailing option -- 5\nTry 'head --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "head < dir",
+  "real": {
+   "stdout": "",
+   "stderr": "head: error reading 'standard input': Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "head -z --x; head --b; head --l",
+  "real": {
+   "stdout": "",
+   "stderr": "head: unrecognized option '--x'\nTry 'head --help' for more information.\nhead: option '--bytes' requires an argument\nTry 'head --help' for more information.\nhead: option '--lines' requires an argument\nTry 'head --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "head -n 1 -c 2 a.txt; echo; head -c 2 -n 1 a.txt; head -5 -n 2 nums.txt",
+  "real": {
+   "stdout": "al\nalpha beta\n1\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "head -1k a.txt; head -1b a.txt; head -2l a.txt; head -1v a.txt; head -1qv a.txt; head -1vz a.txt; head -1kc a.txt",
+  "real": {
+   "stdout": "alpha beta\ngamma\ndelta epsilon zeta\nalpha beta\ngamma\ndelta epsilon zeta\nalpha beta\ngamma\n==> a.txt <==\nalpha beta\n==> a.txt <==\nalpha beta\n==> a.txt <==\nalpha beta\ngamma\ndelta epsilon zeta\na",
+   "status": 0
+  }
+ },
+ {
+  "script": "head -c 99999999999999999999Y a.txt | wc -c; head -n -99999999999999999999999 a.txt",
+  "real": {
+   "stdout": "36\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(head -c 3; echo; cat) < nums.txt",
+  "real": {
+   "stdout": "1\n2\n\n3\n4\n5\n6\n7\n8\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(head -n -8; echo; cat) < nums.txt",
+  "real": {
+   "stdout": "1\n2\n\n3\n4\n5\n6\n7\n8\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(head -c -8; echo; cat) < nums.txt",
+  "real": {
+   "stdout": "1\n2\n3\n4\n5\n6\n7\n\n8\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(head -n 2; head -n 2 | tac; head -n 1) < nums.txt",
+  "real": {
+   "stdout": "1\n2\n4\n3\n5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(read x; head -n 1; read y; echo \"$x $y\") < nums.txt",
+  "real": {
+   "stdout": "2\n1 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 5 | (head -n 1; cat)",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -o pipefail; seq 300000 | head -n 1; echo $?",
+  "real": {
+   "stdout": "1\n141\n",
    "status": 0
   }
  },
@@ -2493,6 +2798,163 @@
   }
  },
  {
+  "script": "tail -5 nums.txt; tail +8 nums.txt; tail -2l nums.txt; tail +2c b.txt; tail -3 - < nums.txt",
+  "real": {
+   "stdout": "6\n7\n8\n9\n10\n8\n9\n10\n9\n10\nne\ntwo\n8\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tail -2x b.txt; tail -12 nums.txt b.txt; tail -1 -n 2 nums.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "tail: option used in invalid context -- 2\ntail: option used in invalid context -- 1\ntail: option used in invalid context -- 1\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "tail +2 a.txt; tail -- +2",
+  "real": {
+   "stdout": "gamma\ndelta epsilon zeta\n",
+   "stderr": "tail: cannot open '+2' for reading: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "tail -s -1 b.txt; tail --pid=x b.txt; tail --max-unchanged-stats=x b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "tail: invalid number of seconds: '-1'\ntail: invalid PID: 'x'\ntail: invalid maximum number of unchanged stats between opens: 'x'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "timeout 1 tail -f missing.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "tail: cannot open 'missing.txt' for reading: No such file or directory\ntail: no files remaining\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "timeout 1 tail -f dir; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "tail: error reading 'dir': Is a directory\ntail: dir: cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tail --s; tail --lines",
+  "real": {
+   "stdout": "",
+   "stderr": "tail: option '--s' is ambiguous; possibilities: '--silent' '--sleep-interval'\nTry 'tail --help' for more information.\ntail: option '--lines' requires an argument\nTry 'tail --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo hi | tail -f; echo $?",
+  "real": {
+   "stdout": "hi\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "timeout 0.4 tail -1f b.txt; echo $?; timeout 0.4 tail +2f b.txt; echo $?",
+  "real": {
+   "stdout": "two\n124\ntwo\n124\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(sleep 0.3; echo three >> b.txt; sleep 0.3; echo -n four >> b.txt) & timeout 1.5 tail -s 0.05 -n 1 -f b.txt",
+  "real": {
+   "stdout": "two\nthree\nfour",
+   "status": 124,
+   "changes": [
+    "file c2fa7d384065e108 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "(sleep 0.3; echo new > b.txt) & timeout 1 tail -s 0.05 -n 1 -f b.txt; echo $?",
+  "real": {
+   "stdout": "two\nnew\n124\n",
+   "stderr": "tail: b.txt: file truncated\n",
+   "status": 0,
+   "changes": [
+    "file 7aa7a5359173d05b /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "(sleep 0.3; echo new > n.txt; sleep 0.4; rm n.txt; sleep 0.4; echo again > n.txt) & timeout 2 tail -s 0.05 -n 1 -F n.txt; echo $?",
+  "real": {
+   "stdout": "new\nagain\n124\n",
+   "stderr": "tail: cannot open 'n.txt' for reading: No such file or directory\ntail: 'n.txt' has appeared;  following new file\ntail: 'n.txt' has become inaccessible: No such file or directory\ntail: 'n.txt' has appeared;  following new file\n",
+   "status": 0,
+   "changes": [
+    "file 9252a75c942da16f /evs/plum/n.txt"
+   ]
+  }
+ },
+ {
+  "script": "(sleep 0.3; echo new >> b.txt; sleep 0.3; echo again >> a.txt; echo more >> a.txt) & timeout 1.2 tail -s 0.05 -n 1 -f a.txt b.txt; echo $?",
+  "real": {
+   "stdout": "==> a.txt <==\ndelta epsilon zeta\n\n==> b.txt <==\ntwo\nnew\n\n==> a.txt <==\nagain\nmore\n124\n",
+   "status": 0,
+   "changes": [
+    "file 4763f15e393a65a2 /evs/plum/a.txt",
+    "file 163b3c311085d7c4 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "timeout 0.3 tail -F missing.txt b.txt; echo $?",
+  "real": {
+   "stdout": "==> b.txt <==\none\ntwo\n124\n",
+   "stderr": "tail: cannot open 'missing.txt' for reading: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tail --pid=99999 -f b.txt; echo $?; tail --pid=1 b.txt",
+  "real": {
+   "stdout": "one\ntwo\n0\none\ntwo\n",
+   "stderr": "tail: warning: PID ignored; --pid=PID is useful only when following\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tail -f --pid=99999 --retry b.txt",
+  "real": {
+   "stdout": "one\ntwo\n",
+   "stderr": "tail: warning: --retry only effective for the initial open\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tail -c 3 -n 1 b.txt; tail -n 1 -c 3 b.txt; tail -n +0 b.txt; tail -n +99999999999999999999999 b.txt",
+  "real": {
+   "stdout": "two\nwo\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tail -q b.txt a.txt -n 1; tail -v -n 1 < b.txt; tail -b < a.txt",
+  "real": {
+   "stdout": "two\ndelta epsilon zeta\n==> standard input <==\ntwo\nalpha beta\ngamma\ndelta epsilon zeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(tail -n 1; cat) < nums.txt",
+  "real": {
+   "stdout": "10\n",
+   "status": 0
+  }
+ },
+ {
   "script": "wc a.txt",
   "real": {
    "stdout": " 3  6 36 a.txt\n",
@@ -3013,6 +3475,113 @@
   }
  },
  {
+  "script": "wc ''; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "wc: invalid zero-length file name\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "wc < dir; echo $?; wc -c < dir",
+  "real": {
+   "stdout": "      0       0       0\n1\n0\n",
+   "stderr": "wc: 'standard input': Is a directory\nwc: 'standard input': Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf -- '-\\0' | wc --files0-from=-; wc --files0-from=dir",
+  "real": {
+   "stdout": "",
+   "stderr": "wc: when reading file names from stdin, no file name of '-' allowed\nwc: dir: read error: Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf 'missing.txt\\0a.txt\\0' | wc --files0-from=-",
+  "real": {
+   "stdout": "3 6 36 a.txt\n3 6 36 total\n",
+   "stderr": "wc: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "wc --total=a a.txt; wc --total= a.txt; wc --total",
+  "real": {
+   "stdout": "",
+   "stderr": "wc: ambiguous argument 'a' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\nwc: ambiguous argument '' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\nwc: option '--total' requires an argument\nTry 'wc --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf 'a.txt\\0b.txt' > l0; wc --files0-from=l0; wc -c --files0-from=l0; wc --files0-from=empty.txt",
+  "real": {
+   "stdout": " 3  6 36 a.txt\n 2  2  8 b.txt\n 5  8 44 total\n36 a.txt\n 8 b.txt\n44 total\n",
+   "status": 0,
+   "changes": [
+    "file 6e3425ae47dc2bcf /evs/plum/l0"
+   ]
+  }
+ },
+ {
+  "script": "LC_ALL=C.UTF-8 wc -m utf8.txt; LC_ALL=C.UTF-8 wc -L utf8.txt; LC_ALL=C.UTF-8 wc -mwL bin.dat",
+  "real": {
+   "stdout": "13 utf8.txt\n12 utf8.txt\n 2  9  4 bin.dat\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '\\343\\201\\202\\343\\201\\204 e\\314\\201\\n' | LC_ALL=C.UTF-8 wc -L -m -w -c",
+  "real": {
+   "stdout": "      2       6      11       6\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '\\302\\240 \\342\\200\\203x \\302\\205\\n' | LC_ALL=C.UTF-8 wc -w",
+  "real": {
+   "stdout": "2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\vb\\fcc\\rddd\\n' | wc -Lw",
+  "real": {
+   "stdout": "      4       3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "wc - - < a.txt; wc a.txt < b.txt",
+  "real": {
+   "stdout": " 3  6 36 -\n 0  0  0 -\n 3  6 36 total\n 3  6 36 a.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 100000 > big; (head -n 1 >/dev/null; wc -l) < big; wc -l big a.txt; rm big",
+  "real": {
+   "stdout": "99999\n100000 big\n     3 a.txt\n100003 total\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "wc -c --total=only a.txt dir",
+  "real": {
+   "stdout": "36\n",
+   "stderr": "wc: dir: Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "cat a.txt | wc - b.txt; wc -l < empty.txt; wc /dev/null a.txt",
+  "real": {
+   "stdout": "      3       6      36 -\n      2       2       8 b.txt\n      5       8      44 total\n0\n      0       0       0 /dev/null\n      3       6      36 a.txt\n      3       6      36 total\n",
+   "status": 0
+  }
+ },
+ {
   "script": "nl a.txt",
   "real": {
    "stdout": "     1\talpha beta\n     2\tgamma\n     3\tdelta epsilon zeta\n",
@@ -3487,6 +4056,85 @@
   "real": {
    "stdout": "9223372036854775807\tone\n",
    "stderr": "nl: line number overflow\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "nl -hx a.txt; nl -fx a.txt; nl -n x a.txt; nl -b '' a.txt; nl -bx -hx a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "nl: invalid header numbering style: 'x'\nTry 'nl --help' for more information.\nnl: invalid footer numbering style: 'x'\nTry 'nl --help' for more information.\nnl: invalid line numbering format: 'x'\nTry 'nl --help' for more information.\nnl: invalid body numbering style: ''\nTry 'nl --help' for more information.\nnl: invalid body numbering style: 'x'\nnl: invalid header numbering style: 'x'\nTry 'nl --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "nl -b 'p\\(' b.txt; nl -b 'pa\\{2,1\\}' b.txt; nl -b 'p[[:foo:]]' b.txt; nl -b 'pa\\' b.txt; nl -b 'p[a' b.txt; nl -b 'p\\1' b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "nl: Unmatched ( or \\(\nnl: Invalid content of \\{\\}\nnl: Invalid character class name\nnl: Trailing backslash\nnl: Unmatched [, [^, [:, [., or [=\nnl: Invalid back reference\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "nl -w 99999999999999999999 a.txt; nl -v 1x a.txt; nl -w -1 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "nl: invalid line number field width: '99999999999999999999': Value too large for defined data type\nnl: invalid starting line number: '1x'\nnl: invalid line number field width: '-1': Numerical result out of range\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "nl --s; nl --n; nl b.txt missing.txt noend.txt",
+  "real": {
+   "stdout": "     1\tone\n     2\ttwo\n     3\tfirst\n     4\tlast\n",
+   "stderr": "nl: option '--s' is ambiguous; possibilities: '--starting-line-number' '--section-delimiter'\nTry 'nl --help' for more information.\nnl: option '--n' is ambiguous; possibilities: '--no-renumber' '--number-separator' '--number-width' '--number-format'\nTry 'nl --help' for more information.\nnl: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "nl -i -1 b.txt; nl -v -3 -i 2 nums.txt; nl -v -5 -n rz b.txt; nl -v 99999 -w 2 b.txt",
+  "real": {
+   "stdout": "     1\tone\n     0\ttwo\n    -3\t1\n    -1\t2\n     1\t3\n     3\t4\n     5\t5\n     7\t6\n     9\t7\n    11\t8\n    13\t9\n    15\t10\n-00005\tone\n-00004\ttwo\n99999\tone\n100000\ttwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "nl -ba -l2 blank.txt; nl -ba -l 3 -n rz -w 3 -s: blank.txt; nl -bp blank.txt",
+  "real": {
+   "stdout": "     1\tx\n       \n     2\t\n       \n     3\ty\n       \n     4\tz\n001:x\n    \n    \n002:\n003:y\n    \n004:z\n     1\tx\n     2\t\n     3\t\n     4\t\n     5\ty\n     6\t\n     7\tz\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\nxx\\nb\\nx\\nc\\nxxx\\nd\\n' | nl -d x -ha -fa; printf 'a\\nx:x:\\nb\\nx:\\nc\\n' | nl -d x -fa",
+  "real": {
+   "stdout": "     1\ta\n     2\txx\n     3\tb\n     4\tx\n     5\tc\n     6\txxx\n     7\td\n     1\ta\n\n     1\tb\n\n     1\tc\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\nabcabc\\nb\\nabc\\nc\\n' | nl -d abc -fa; nl -d '' a.txt",
+  "real": {
+   "stdout": "     1\ta\n\n     1\tb\n\n     1\tc\n     1\talpha beta\n     2\tgamma\n     3\tdelta epsilon zeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "nl -v 9223372036854775807 -bn b.txt",
+  "real": {
+   "stdout": "       one\n       two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "nl -b 'p\\(a\\)p\\1' words.txt",
+  "real": {
+   "stdout": "       pear\n       apple\n       Apple\n       fig\n       pear\n       banana\n       fig\n       fig\n       Banana\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "nl: a back-reference in a pattern isn't supported here\n",
    "status": 1
   }
  },
@@ -4055,6 +4703,206 @@
   }
  },
  {
+  "script": "pr -2 -l 20 nums.txt | cat -A",
+  "real": {
+   "stdout": "$\n$\n2026-12-01 10:00                     nums.txt                     Page 1$\n$\n$\n1^I^I^I^I    6$\n2^I^I^I^I    7$\n3^I^I^I^I    8$\n4^I^I^I^I    9$\n5^I^I^I^I    10$\n$\n$\n$\n$\n$\n$\n$\n$\n$\n$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -a -4 -l 30 rows.txt | head -n 40",
+  "real": {
+   "stdout": "\n\n2026-12-01 10:00                     rows.txt                     Page 1\n\n\nrow 1 7\t\t  row 2 14\t    row 3 21\t      row 4 28\nrow 5 35\t  row 6 42\t    row 7 49\t      row 8 56\nrow 9 63\t  row 10 70\t    row 11 77\t      row 12 84\nrow 13 91\t  row 14 98\t    row 15 4\t      row 16 11\nrow 17 18\t  row 18 25\t    row 19 32\t      row 20 39\nrow 21 46\t  row 22 53\t    row 23 60\t      row 24 67\nrow 25 74\t  row 26 81\t    row 27 88\t      row 28 95\nrow 29 1\t  row 30 8\t    row 31 15\t      row 32 22\nrow 33 29\t  row 34 36\t    row 35 43\t      row 36 50\nrow 37 57\t  row 38 64\t    row 39 71\t      row 40 78\nrow 41 85\t  row 42 92\t    row 43 99\t      row 44 5\nrow 45 12\t  row 46 19\t    row 47 26\t      row 48 33\nrow 49 40\t  row 50 47\t    row 51 54\t      row 52 61\nrow 53 68\t  row 54 75\t    row 55 82\t      row 56 89\nrow 57 96\t  row 58 2\t    row 59 9\t      row 60 16\nrow 61 23\t  row 62 30\t    row 63 37\t      row 64 44\nrow 65 51\t  row 66 58\t    row 67 65\t      row 68 72\nrow 69 79\t  row 70 86\t    row 71 93\t      row 72 100\nrow 73 6\t  row 74 13\t    row 75 20\t      row 76 27\nrow 77 34\t  row 78 41\t    row 79 48\t      row 80 55\n\n\n\n\n\n\n\n2026-12-01 10:00                     rows.txt                     Page 2\n\n\nrow 81 62\t  row 82 69\t    row 83 76\t      row 84 83\nrow 85 90\t  row 86 97\t    row 87 3\t      row 88 10\nrow 89 17\t  row 90 24\t    row 91 31\t      row 92 38\nrow 93 45\t  row 94 52\t    row 95 59\t      row 96 66\nrow 97 73\t  row 98 80\t    row 99 87\t      row 100 94\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -n -3 -l 30 rows.txt | head -n 40",
+  "real": {
+   "stdout": "\n\n2026-12-01 10:00                     rows.txt                     Page 1\n\n\n    1\trow 1 7\t\t   21\trow 21 46\t   41\trow 41 85\n    2\trow 2 14\t   22\trow 22 53\t   42\trow 42 92\n    3\trow 3 21\t   23\trow 23 60\t   43\trow 43 99\n    4\trow 4 28\t   24\trow 24 67\t   44\trow 44 5\n    5\trow 5 35\t   25\trow 25 74\t   45\trow 45 12\n    6\trow 6 42\t   26\trow 26 81\t   46\trow 46 19\n    7\trow 7 49\t   27\trow 27 88\t   47\trow 47 26\n    8\trow 8 56\t   28\trow 28 95\t   48\trow 48 33\n    9\trow 9 63\t   29\trow 29 1\t   49\trow 49 40\n   10\trow 10 70\t   30\trow 30 8\t   50\trow 50 47\n   11\trow 11 77\t   31\trow 31 15\t   51\trow 51 54\n   12\trow 12 84\t   32\trow 32 22\t   52\trow 52 61\n   13\trow 13 91\t   33\trow 33 29\t   53\trow 53 68\n   14\trow 14 98\t   34\trow 34 36\t   54\trow 54 75\n   15\trow 15 4\t   35\trow 35 43\t   55\trow 55 82\n   16\trow 16 11\t   36\trow 36 50\t   56\trow 56 89\n   17\trow 17 18\t   37\trow 37 57\t   57\trow 57 96\n   18\trow 18 25\t   38\trow 38 64\t   58\trow 58 2\n   19\trow 19 32\t   39\trow 39 71\t   59\trow 59 9\n   20\trow 20 39\t   40\trow 40 78\t   60\trow 60 16\n\n\n\n\n\n\n\n2026-12-01 10:00                     rows.txt                     Page 2\n\n\n   61\trow 61 23\t   81\trow 81 62\t  101\trow 101 0\n   62\trow 62 30\t   82\trow 82 69\t  102\trow 102 7\n   63\trow 63 37\t   83\trow 83 76\t  103\trow 103 14\n   64\trow 64 44\t   84\trow 84 83\t  104\trow 104 21\n   65\trow 65 51\t   85\trow 85 90\t  105\trow 105 28\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -t -n, b.txt; pr -t -n,2 rows.txt | tail -n 2; pr -t -n0 b.txt; pr -t -nx9y b.txt; pr -t -N -5 -n b.txt",
+  "real": {
+   "stdout": "    1,one\n    2,two\n99,row 299 73\n00,row 300 80\n   -5\tone\n   -4\ttwo\n",
+   "stderr": "pr: '-n' extra characters or invalid number in the argument: '0'\nTry 'pr --help' for more information.\npr: '-n' extra characters or invalid number in the argument: '9y'\nTry 'pr --help' for more information.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -n -m -t a.txt b.txt | cat -A; pr -n:3 -a -2 -t nums.txt | cat -A",
+  "real": {
+   "stdout": "    1^Ialpha beta^I^I^Ione$\n    2^Igamma^I^I^I^Itwo$\n    3^Idelta epsilon zeta^I^I$\n  1:1^I^I^I^I      2:2$\n  3:3^I^I^I^I      4:4$\n  5:5^I^I^I^I      6:6$\n  7:7^I^I^I^I      8:8$\n  9:9^I^I^I^I     10:10$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -s, -2 -t nums.txt; pr -sab -m -t a.txt b.txt; pr -S, -2 -t nums.txt | cat -A; pr -S -m -t -w 20 a.txt b.txt | cat -A",
+  "real": {
+   "stdout": "1,6\n2,7\n3,8\n4,9\n5,10\nalpha betaabone\ngammaabtwo\ndelta epsilon zetaab\n1^I^I^I^I   ,6$\n2^I^I^I^I   ,7$\n3^I^I^I^I   ,8$\n4^I^I^I^I   ,9$\n5^I^I^I^I   ,10$\nalpha betaone$\ngamma^I  two$\ndelta epsi$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -J -m -t a.txt b.txt | cat -A; pr -S' x ' -3 -t nums.txt | cat -A; pr --sep-string=-- -2 -t nums.txt | cat -A",
+  "real": {
+   "stdout": "alpha beta^Ione$\ngamma^Itwo$\ndelta epsilon zeta^I$\n1^I^I       x 5^I^I^Ix 8$\n2^I^I       x 6^I^I^Ix 9$\n3^I^I       x 7^I^I^Ix 10$\n4$\n1^I^I^I^I   --6$\n2^I^I^I^I   --7$\n3^I^I^I^I   --8$\n4^I^I^I^I   --9$\n5^I^I^I^I   --10$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -o 5 -t b.txt; pr -o 3 -2 -t nums.txt | cat -A; pr -o 3 -n -t b.txt | cat -A; pr -o 5 -d -t b.txt",
+  "real": {
+   "stdout": "     one\n     two\n   1^I^I^I^I       6$\n   2^I^I^I^I       7$\n   3^I^I^I^I       8$\n   4^I^I^I^I       9$\n   5^I^I^I^I       10$\n       1^Ione$\n       2^Itwo$\n     one\n\n     two\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -h '' b.txt | head -n 4; pr -D '%d/%m/%y %H' b.txt | head -n 3; pr -w 40 b.txt | head -n 3; pr -2 -w 100 b.txt | head -n 6",
+  "real": {
+   "stdout": "\n\n2026-11-15 08:30                                                  Page 1\n\n\n\n15/11/26 08                         b.txt                         Page 1\n\n\n2026-11-15 08:30      b.txt       Page 1\n\n\n2026-11-15 08:30                                    b.txt                                     Page 1\n\n\none\t\t\t\t\t\t  two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -T rows.txt | cmp - rows.txt; pr -b -4 nums.txt -t; pr -a -b -4 nums.txt -t; pr -d -3 -l 30 rows.txt | md5sum",
+  "real": {
+   "stdout": "1\t\t  4\t\t    7\t\t      9\n2\t\t  5\t\t    8\t\t      10\n3\t\t  6\n1\t\t  2\t\t    3\t\t      4\n5\t\t  6\t\t    7\t\t      8\n9\t\t  10\n16927405c844af8ac5bd29ffd7efa6bb  -\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr +x a.txt; pr +1:x a.txt; pr --pages=x a.txt; pr --pages=0 a.txt; pr --pages=3:2 a.txt; pr +99999999999999999999 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "pr: invalid + argument 'x'\npr: invalid + argument '1:x'\npr: invalid --pages argument 'x'\npr: invalid page range '0'\npr: invalid page range '3:2'\npr: + argument '99999999999999999999' too large\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "pr -t -N x b.txt; pr -t -e0 tabs.txt; pr -t -e9999999999 tabs.txt; pr -t -ezz tabs.txt; pr -2x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "pr: '-N NUMBER' invalid starting line number: 'x'\npr: '-e' extra characters or invalid number in the argument: '0'\nTry 'pr --help' for more information.\npr: '-e' extra characters or invalid number in the argument: '9999999999': Value too large for defined data type\nTry 'pr --help' for more information.\npr: '-e' extra characters or invalid number in the argument: 'z'\nTry 'pr --help' for more information.\npr: invalid option -- 'x'\nTry 'pr --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "pr -o -1 b.txt; pr -l 99999999999 a.txt; pr -l -5 a.txt; pr -w 2 -2 -t a.txt; pr -37 -t nums.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "pr: '-o MARGIN' invalid line offset: '-1': Value too large for defined data type\npr: '-l PAGE_LENGTH' invalid number of lines: '99999999999': Value too large for defined data type\npr: '-l PAGE_LENGTH' invalid number of lines: '-5': Numerical result out of range\npr: page width too narrow\npr: page width too narrow\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "pr dir; echo $?; pr dir b.txt; echo $?; pr -m dir a.txt; pr ''",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "pr: dir: Is a directory\npr: dir: Is a directory\npr: dir: Is a directory\npr: '': No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "pr -r missing.txt b.txt -t; echo $?; pr -m -r -t missing.txt; echo $?",
+  "real": {
+   "stdout": "one\ntwo\n1\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr --x; pr --s a.txt; pr --o a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "pr: unrecognized option '--x'\nTry 'pr --help' for more information.\npr: option '--s' is ambiguous; possibilities: '--show-control-chars' '--separator' '--sep-string' '--show-nonprinting'\nTry 'pr --help' for more information.\npr: option '--o' is ambiguous; possibilities: '--output-tabs' '--omit-header' '--omit-pagination'\nTry 'pr --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf 'a\\n\\fb\\n' | pr -l 13 -h x -D y | cat -A; printf '\\fa\\n' | pr -l 13 -h x -D y | cat -A",
+  "real": {
+   "stdout": "$\n$\ny                                x                                Page 1$\n$\n$\na$\n$\n$\n$\n$\n$\n$\n$\n$\n$\ny                                x                                Page 2$\n$\n$\nb$\n$\n$\n$\n$\n$\n$\n$\n$\n$\ny                                x                                Page 1$\n$\n$\n$\n$\n$\n$\n$\n$\n$\n$\n$\n$\ny                                x                                Page 2$\n$\n$\na$\n$\n$\n$\n$\n$\n$\n$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\f\\n\\fb' | pr -t | cat -A; printf 'a\\fb' | pr -T | cat -A; printf 'a\\nb\\n\\fc\\n' | pr -2 -t | cat -A",
+  "real": {
+   "stdout": "a$\n^L^Lb$\na$\nb$\na^I^I^I^I    b$\n^Lc$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\nb\\n\\fc\\nd\\n' | pr -2 -l 14 -h x -D y | cat -A",
+  "real": {
+   "stdout": "$\n$\ny                                x                                Page 1$\n$\n$\na^I^I^I^I    b$\n$\n$\n$\n$\n$\n$\n$\n$\n$\n$\ny                                x                                Page 2$\n$\n$\nc^I^I^I^I    d$\n$\n$\n$\n$\n$\n$\n$\n$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\fb\\nc\\n' > f1; printf '1\\n2\\n3\\n4\\n5\\n' > f2; pr -m -t f1 f2 | cat -A; pr -m -l 13 -h x -D y f1 f2 | cat -A",
+  "real": {
+   "stdout": "a^I^I^I^I    1$\n^I^I^I^I    2$\n^I^I^I^I    3$\n^I^I^I^I    4$\n^I^I^I^I    5$\n^Lb^I^I^I^I    $\nc^I^I^I^I    $\n$\n$\ny                                x                                Page 1$\n$\n$\na^I^I^I^I    1$\n^I^I^I^I    2$\n^I^I^I^I    3$\n$\n$\n$\n$\n$\n$\n$\ny                                x                                Page 2$\n$\n$\nb^I^I^I^I    4$\nc^I^I^I^I    5$\n$\n$\n$\n$\n$\n$\n",
+   "status": 0,
+   "changes": [
+    "file 4ce7d6ff9da6c083 /evs/plum/f1",
+    "file f6b49467f595b1a4 /evs/plum/f2"
+   ]
+  }
+ },
+ {
+  "script": "pr -m -t empty.txt nums.txt | cat -A; pr -m -t b.txt empty.txt a.txt | cat -A; pr -m -n -t empty.txt b.txt a.txt | cat -A",
+  "real": {
+   "stdout": "^I^I^I^I    1$\n^I^I^I^I    2$\n^I^I^I^I    3$\n^I^I^I^I    4$\n^I^I^I^I    5$\n^I^I^I^I    6$\n^I^I^I^I    7$\n^I^I^I^I    8$\n^I^I^I^I    9$\n^I^I^I^I    10$\none^I^I^I^I^I^Ialpha beta$\ntwo^I^I^I^I^I^Igamma$\n^I^I^I^I^I^Idelta epsilon zeta$\n    1^I^I^I     one^I^I  alpha beta$\n    2^I^I^I     two^I^I  gamma$\n    3^I^I^I     ^I^I^I  delta epsilon zeta$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr --pages=2:2 -3 -l 13 rows.txt; pr +2 -t rows.txt | head -n 1; pr --pages 2 -t -l 3 nums.txt; pr --pages=99 a.txt; echo $?",
+  "real": {
+   "stdout": "\n\n2026-12-01 10:00                     rows.txt                     Page 2\n\n\nrow 10 70\t\trow 13 91\t\trow 16 11\nrow 11 77\t\trow 14 98\t\trow 17 18\nrow 12 84\t\trow 15 4\t\trow 18 25\n\n\n\n\n\nrow 67 65\n4\n5\n6\n7\n8\n9\n10\n0\n",
+   "stderr": "pr: starting page number 99 exceeds page count 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -v -t utf8.txt; pr -c -t utf8.txt; pr -t -ex3 <<< 'axbxc'; pr -t -i+4 spaces.txt; pr -v -2 -t bin.dat | cat -A",
+  "real": {
+   "stdout": "caf\\303\\251 na\\303\\257ve \\342\\202\\254\ncaf\\303\\251 na\\303\\257ve \\342\\202\\254\na  b  c\na  b+c\n   lead\n++eight  spaces\na\\000b\\001\\377^I^I^I    \\200tail$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'ab\\bc\\td\\n' | pr -t -e | cat -A; printf '\\b\\ba\\n' | pr -t -e -v | cat -A; pr -2 -t tabs.txt | cat -A",
+  "real": {
+   "stdout": "ab^Hc      d$\n\\010\\010a$\na^Ib^Ic^I^I    long word^I    x$\n^Ilead^Itrail$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -l 5 -2 nums.txt; pr -l 4 -d -t nums.txt; pr -2 -t -3 nums.txt | head -n 2; pr --columns=2 -3 -t nums.txt",
+  "real": {
+   "stdout": "1\t\t\t\t    6\n2\t\t\t\t    7\n3\t\t\t\t    8\n4\t\t\t\t    9\n5\t\t\t\t    10\n1\n\n2\n\n3\n\n4\n\n5\n\n6\n\n7\n\n8\n\n9\n\n10\n\n1\t\t\t5\t\t\t8\n2\t\t\t6\t\t\t9\n1\t\t\t5\t\t\t8\n2\t\t\t6\t\t\t9\n3\t\t\t7\t\t\t10\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -f -3 rows.txt | md5sum; pr -5 -l 40 -w 100 rows.txt | md5sum; pr -5 -a -w 100 -s rows.txt | md5sum; pr -J -5 rows.txt | md5sum",
+  "real": {
+   "stdout": "bc55fabfdb8b3831939221bd80e77d72  -\n21439e67a9b477a8aef63c1d51d30f41  -\n3c786f7217b83dd352d80dfec1b6638e  -\n03e81e6adc22058b19086208e29257cd  -\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pr -n -5 -o 3 -w 90 -F rows.txt | md5sum; pr +3:4 -5 -l 20 rows.txt | md5sum; pr -t -a -7 -n:4 rows.txt | md5sum; pr -i -e -n -3 rows.txt | md5sum",
+  "real": {
+   "stdout": "621e50d67b22f77dae4f8adf2f44092a  -\n8125dff3411ee09840751016ee5c534e  -\n12bd1241e3a218b0124e5d8ff2c7a791  -\n98a6fa277ffc0f1aa894429a72d8e9ae  -\n",
+   "status": 0
+  }
+ },
+ {
   "script": "fold -w 10 long.txt",
   "real": {
    "stdout": "the quick \nbrown fox \njumps over\n the lazy \ndog and ru\nns\n",
@@ -4398,6 +5246,35 @@
   "script": "fold -w 1000000 a.txt",
   "real": {
    "stdout": "alpha beta\ngamma\ndelta epsilon zeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fold -w '' a.txt; fold -w 99999999999999999999 a.txt; fold -5x a.txt; fold -5s long.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "fold: invalid number of columns: ''\nfold: invalid number of columns: '99999999999999999999': Numerical result out of range\nfold: invalid number of columns: '5x'\nfold: invalid number of columns: '5s'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "fold -w 9223372036854775807 a.txt; fold -s5 long.txt; fold -5 -s long.txt",
+  "real": {
+   "stdout": "alpha beta\ngamma\ndelta epsilon zeta\nthe \nquick\n \nbrown\n fox \njumps\n \nover \nthe \nlazy \ndog \nand \nruns\nthe \nquick\n \nbrown\n fox \njumps\n \nover \nthe \nlazy \ndog \nand \nruns\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'ab\\bcdef\\rghij\\n' | fold -w 3 | od -c; fold -w 4 -s <<< $'a\\tb c d e'",
+  "real": {
+   "stdout": "0000000   a   b  \\b   c   d  \\n   e   f  \\r   g   h   i  \\n   j  \\n\n0000017\na\n\t\nb c \nd e\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "LC_ALL=C.UTF-8 fold -w 3 utf8.txt | od -c",
+  "real": {
+   "stdout": "0000000   c   a   f  \\n 303 251      \\n   n   a 303  \\n 257   v   e  \\n\n0000020     342 202  \\n 254  \\n\n0000026\n",
    "status": 0
   }
  },
@@ -4778,6 +5655,120 @@
   }
  },
  {
+  "script": "fmt -c <<< $'  one two\\n    three\\n    four\\nfive'; fmt -t <<< $'  one two\\n    three\\n    four\\nfive'",
+  "real": {
+   "stdout": "  one two three four\nfive\n  one two three four\nfive\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -t <<< $'one two\\n  three\\n  four\\nfive\\n  six'; fmt -t <<< $'one\\ntwo\\nthree'; fmt -t <<< $'  one\\n\\n    two'",
+  "real": {
+   "stdout": "one two three four\nfive six\none\ntwo\nthree\n  one\n\n    two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -w 12 -c <<< $'  one two three four\\n    five six seven eight'; fmt -t -w 12 <<< $'one two three four five'",
+  "real": {
+   "stdout": "  one two\n    three\n    four\n    five\n    six\n    seven\n    eight\none two\n   three\n   four\n   five\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -w 20 <<< $'One. Two three four. Five six (seven) eight, nine: ten; eleven.'",
+  "real": {
+   "stdout": "One. Two three\nfour. Five six\n(seven) eight,\nnine: ten; eleven.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -w 30 <<< $'a.b.c d.  e f. g h i j k l m n o p q r s t u v w x y z.'",
+  "real": {
+   "stdout": "a.b.c d.  e f. g h i j k l m\nn o p q r s t u v w x y z.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -p ' * ' <<< $' * a\\n * b\\n *\\n * c'; fmt -p '//' -w 20 <<< $'// one two three four five six\\n//   seven\\n// eight nine\\ncode();'",
+  "real": {
+   "stdout": " * a b\n *\n * c\n// one two three\n// four five six\n//   seven\n// eight nine\ncode();\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 5 13 23 31 47 61; do fmt -w $i long.txt; done",
+  "real": {
+   "stdout": "the\nquick\nbrown\nfox\njumps\nover\nthe\nlazy\ndog\nand\nruns\nthe quick\nbrown fox\njumps over\nthe lazy dog\nand runs\nthe quick brown fox\njumps over the lazy\ndog and runs\nthe quick brown fox jumps over\nthe lazy dog and runs\nthe quick brown fox jumps over the lazy dog\nand runs\nthe quick brown fox jumps over the lazy dog and runs\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -w -1 a.txt; fmt -w x a.txt; fmt -w '' a.txt; fmt -g 76 a.txt; fmt -20x long.txt; fmt -s20 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "fmt: invalid width: '-1'\nfmt: invalid width: 'x'\nfmt: invalid width: ''\nfmt: invalid width: '76': Value too large for defined data type\nfmt: invalid width: '20x'\nfmt: invalid option -- 2; -WIDTH is recognized only when it is the first\noption; use -w N instead\nTry 'fmt --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "fmt ''; fmt /evs/keys/secret; fmt --x",
+  "real": {
+   "stdout": "",
+   "stderr": "fmt: cannot open '' for reading: No such file or directory\nfmt: cannot open '/evs/keys/secret' for reading: Permission denied\nfmt: unrecognized option '--x'\nTry 'fmt --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "fmt -g 10 -w 20 long.txt; fmt -g 20 long.txt; fmt -g 0 a.txt; fmt -w 2 a.txt",
+  "real": {
+   "stdout": "the quick\nbrown fox\njumps over the\nlazy dog and runs\nthe quick brown fox jumps\nover the lazy dog and runs\nalpha\nbeta\ngamma\ndelta\nepsilon\nzeta\nalpha\nbeta\ngamma\ndelta\nepsilon\nzeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -s -w 10 <<< $'aaa bbb ccc ddd\\n  eee fff ggg hhh'; fmt -u <<< $'One.\\nTwo. (Three.) Four?\" Five! x'",
+  "real": {
+   "stdout": "aaa bbb\nccc ddd\n  eee fff\n  ggg hhh\nOne.  Two. (Three.) Four?\" Five! x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -p '> ' <<< $'> a\\n> b\\nc\\n> d\\n>e\\n>  f'; fmt -p '  #' <<< $'  # a b\\n  # c d\\n# e'",
+  "real": {
+   "stdout": "> a b\nc\n> d\n>e\n>  f\n  # a b c d\n# e\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt -w 10 <<< 'aaaaaaaaaaaaaaaaaaaa bb cc'; fmt -w 20 <<< $'\\taaa bbb ccc ddd eee fff' | cat -A; fmt <<< $'        aaa\\n\\tbbb' | cat -A",
+  "real": {
+   "stdout": "aaaaaaaaaaaaaaaaaaaa\nbb cc\n^Iaaa bbb ccc$\n^Iddd eee fff$\n^Iaaa bbb$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "yes 'word and more words here.' | head -n 400 | fmt -w 60 | md5sum; seq 3000 | tr '\\n' ' ' | fmt | md5sum; seq 3000 | fmt -w 200 | md5sum",
+  "real": {
+   "stdout": "6521d0298fd6e98be12c88a2065a18a7  -\n1718c85f74f57f461268352aa6c50f0e  -\n58973c48d4b63831838c219ef4862564  -\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "yes \"Dr. Smith went (home); he said: \\\"no.\\\"  Then 'left'\" | head -n 50 | fmt -w 50 | md5sum",
+  "real": {
+   "stdout": "5481d60ee10a8d215a92353002bf3fab  -\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fmt bin.dat | od -c; fmt <<< $'a\\n\\n\\n\\nb'; fmt <<< $'   \\nb' | cat -A; fmt src/main.go",
+  "real": {
+   "stdout": "0000000   a  \\0   b 001 377     200   t   a   i   l  \\n\n0000014\na\n\n\n\nb\n$\nb$\npackage main\n\nfunc main() {\n\tprintln(\"hello\")\n}\n",
+   "status": 0
+  }
+ },
+ {
   "script": "expand tabs.txt",
   "real": {
    "stdout": "a       b       c\n        lead    trail   \nlong word       x\n",
@@ -5106,6 +6097,45 @@
   }
  },
  {
+  "script": "expand -3,5 tabs.txt | cat -A; expand -3 -5 tabs.txt | cat -A; expand -t 3 -t 5 tabs.txt | cat -A",
+  "real": {
+   "stdout": "a  b c$\n   lead trail $\nlong word x$\na  b c$\n   lead trail $\nlong word x$\na  b c$\n   lead trail $\nlong word x$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "expand -t 2,/4 tabs.txt | cat -A; expand -t +4 tabs.txt | cat -A; expand -t /4 tabs.txt | cat -A; expand -t 2,+3 tabs.txt | cat -A",
+  "real": {
+   "stdout": "a b c$\n  lead  trail   $\nlong word   x$\na   b   c$\n    lead    trail   $\nlong word   x$\na   b   c$\n    lead    trail   $\nlong word   x$\na b  c$\n  lead  trail $\nlong word  x$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "expand -t 2,+3,5 tabs.txt; expand -t 1x tabs.txt; expand -t 4+ tabs.txt; expand -t 99999999999999999999 tabs.txt; expand -3i tabs.txt; expand -t 2,/3,+4 tabs.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "expand: '+' specifier only allowed with the last value\nexpand: tab size contains invalid character(s): 'x'\nexpand: '+' specifier not at start of number: '+'\nexpand: tab stop is too large '99999999999999999999'\nexpand: tab size contains invalid character(s): 'i'\nexpand: '/' specifier is mutually exclusive with '+'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf ab > n1; printf '\\ty\\n' | expand n1 - | cat -A",
+  "real": {
+   "stdout": "ab      y$\n",
+   "status": 0,
+   "changes": [
+    "file fb8e20fc2e4c3f24 /evs/plum/n1"
+   ]
+  }
+ },
+ {
+  "script": "printf 'a\\bb\\tc\\n' | expand | cat -A; expand -t , tabs.txt | cat -A; expand -i3 tabs.txt | cat -A",
+  "real": {
+   "stdout": "a^Hb       c$\na       b       c$\n        lead    trail   $\nlong word       x$\na^Ib^Ic$\n   lead^Itrail^I$\nlong word^Ix$\n",
+   "status": 0
+  }
+ },
+ {
   "script": "unexpand spaces.txt | cat -A",
   "real": {
    "stdout": "a  b    c$\n   lead$\n^Ieight  spaces$\n",
@@ -5378,6 +6408,34 @@
   "script": "unexpand -8 spaces.txt | cat -A",
   "real": {
    "stdout": "a  b    c$\n   lead$\n^Ieight  spaces$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "unexpand -a -t 3 spaces.txt | cat -A; unexpand -2,4,20 spaces.txt | cat -A; unexpand -t 2,/4 spaces.txt | cat -A",
+  "real": {
+   "stdout": "a^Ib^I  c$\n^Ilead$\n^I^I  eight^Ispaces$\na  b    c$\n^I lead$\n^I^I    eight  spaces$\na^I b^Ic$\n^I lead$\n^I^I^Ieight  spaces$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '    \\t  x   \\t y\\n' | unexpand -a | cat -A; printf 'abcdefg h\\n' | unexpand -a | cat -A; printf 'abcdef  h\\n' | unexpand -a | cat -A",
+  "real": {
+   "stdout": "^I  x^I y$\nabcdefg h$\nabcdef^Ih$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '1234567 x\\n123456  x\\n12345678 x\\n1234567 \\tx\\n' | unexpand -a | cat -A; printf 'a  b  c  d\\n' | unexpand -t 3,6 | cat -A",
+  "real": {
+   "stdout": "1234567 x$\n123456^Ix$\n12345678 x$\n1234567^I^Ix$\na^Ib^Ic  d$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a \\bb        c\\n' | unexpand -a | cat -A; printf '  \\n        \\n' | unexpand | cat -A",
+  "real": {
+   "stdout": "a ^Hb^I  c$\n  $\n^I$\n",
    "status": 0
   }
  },
@@ -6064,6 +7122,57 @@
   }
  },
  {
+  "script": "cut -c 1-2,3-4 --output-delimiter=: a.txt; cut -c 1-3,2-5 --output-delimiter=: a.txt; cut -c 2,4 --complement --output-delimiter=: a.txt",
+  "real": {
+   "stdout": "al:ph\nga:mm\nde:lt\nalpha\ngamma\ndelta\na:p:a beta\ng:m:a\nd:l:a epsilon zeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cut -d é -f 1 utf8.txt; cut -d: a.txt; cut -f 1a a.txt; cut -f a-1 a.txt; cut -f1-2-3 a.txt; cut -f 1- -f 2 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\ncut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\ncut: invalid field value 'a'\nTry 'cut --help' for more information.\ncut: invalid field value 'a-1'\nTry 'cut --help' for more information.\ncut: invalid field range\nTry 'cut --help' for more information.\ncut: only one list may be specified\nTry 'cut --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "cut -c 1-99999999999999999999 a.txt; cut -c 'a b' a.txt; cut -c -a a.txt; cut --c 1 a.txt; cut --o",
+  "real": {
+   "stdout": "",
+   "stderr": "cut: byte/character offset '99999999999999999999' is too large\nTry 'cut --help' for more information.\ncut: invalid byte/character position 'a b'\nTry 'cut --help' for more information.\ncut: invalid byte/character position 'a'\nTry 'cut --help' for more information.\ncut: option '--c' is ambiguous; possibilities: '--characters' '--complement'\nTry 'cut --help' for more information.\ncut: option '--o' is ambiguous; possibilities: '--only-delimited' '--output-delimiter'\nTry 'cut --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "cut -d $'\\n' -f 1,2 b.txt noend.txt; cut -d $'\\n' -s -f 1 nums.txt; cut -d $'\\n' -f 2-3 --output-delimiter=, nums.txt; cut -z -d $'\\n' -f 1 b.txt | od -c",
+  "real": {
+   "stdout": "one\ntwo\nfirst\nlast\n1\n2,3\n0000000   o   n   e  \\0\n0000004\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf one | cut -d $'\\n' -f 2; printf one | cut -d $'\\n' -s -f 1; cut -d $'\\n' -f 1 <<< one; cut -d $'\\n' -f 2 <<< one; cut -d $'\\n' -s -f 1 <<< one; cut -d $'\\n' -f 5 b.txt",
+  "real": {
+   "stdout": "one\none\n\none\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cut -c '1 3' a.txt; cut -c $'1\\t3' a.txt; cut -c 1,3 --output-delimiter= a.txt | od -c",
+  "real": {
+   "stdout": "ap\ngm\ndl\nap\ngm\ndl\n0000000   a  \\0   p  \\n   g  \\0   m  \\n   d  \\0   l  \\n\n0000014\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cut -d ' ' -f 1- --complement a.txt; cut -s -d ' ' -f 9 a.txt; cut -d: -f3 <<< 'a:b:' | od -c",
+  "real": {
+   "stdout": "\ngamma\n\n\n\n0000000  \\n\n0000001\n",
+   "status": 0
+  }
+ },
+ {
   "script": "paste b.txt sorted.txt",
   "real": {
    "stdout": "one\tapple\ntwo\tbanana\n\tfig\n\tpear\n",
@@ -6498,6 +7607,28 @@
   "script": "paste bin.dat b.txt | od -c",
   "real": {
    "stdout": "0000000   a  \\0   b 001 377  \\t   o   n   e  \\n 200   t   a   i   l  \\t\n0000020   t   w   o  \\n\n0000024\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "paste -d 'x\\' b.txt b.txt; paste -s missing.txt b.txt; paste dir b.txt; paste -s dir b.txt",
+  "real": {
+   "stdout": "one\ttwo\n\tone\n\ttwo\n\none\ttwo\n",
+   "stderr": "paste: delimiter list ends with an unescaped backslash: x\\\npaste: missing.txt: No such file or directory\npaste: dir: Is a directory\npaste: dir: Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "paste -d '\\b\\f\\r\\v\\\\\\q' b.txt b.txt b.txt b.txt b.txt b.txt b.txt | od -c; paste -d é b.txt b.txt | od -c",
+  "real": {
+   "stdout": "0000000   o   n   e  \\b   o   n   e  \\f   o   n   e  \\r   o   n   e  \\v\n0000020   o   n   e   \\   o   n   e   q   o   n   e  \\n   t   w   o  \\b\n0000040   t   w   o  \\f   t   w   o  \\r   t   w   o  \\v   t   w   o   \\\n0000060   t   w   o   q   t   w   o  \\n\n0000070\n0000000   o   n   e 303   o   n   e  \\n   t   w   o 303   t   w   o  \\n\n0000020\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "paste -z b.txt b.txt | od -c; paste -sz b.txt b.txt | od -c; paste - b.txt - < nums.txt",
+  "real": {
+   "stdout": "0000000   o   n   e  \\n   t   w   o  \\n  \\t   o   n   e  \\n   t   w   o\n0000020  \\n  \\0\n0000022\n0000000   o   n   e  \\n   t   w   o  \\n  \\0   o   n   e  \\n   t   w   o\n0000020  \\n  \\0\n0000022\n1\tone\t2\n3\ttwo\t4\n5\t\t6\n7\t\t8\n9\t\t10\n",
    "status": 0
   }
  },
@@ -7025,6 +8156,80 @@
   }
  },
  {
+  "script": "join -o 0,1.1 -o 2.1 sorted.txt sorted2.txt; join -o '0 1.1' sorted.txt sorted2.txt; join -o 0 1.1 sorted.txt sorted2.txt",
+  "real": {
+   "stdout": "apple apple apple\nfig fig fig\napple apple\nfig fig\napple apple\nfig fig\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "join -t: -a1 -a2 -o auto -e - <(printf 'a:1:2\\nb:3\\n') <(printf 'a:x\\nc:y:z\\n')",
+  "real": {
+   "stdout": "a:1:2:x\nb:3:-:-\nc:-:-:y\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "join --header -a1 -a2 <(printf 'id n\\nb 1\\nc 2\\n') <(printf 'id m\\nb x\\n'); join --header -a 2 empty.txt sorted.txt",
+  "real": {
+   "stdout": "id n m\nb 1 x\nc 2\napple\nbanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "join -o 1.0 sorted.txt sorted2.txt; join -o 0.1 sorted.txt sorted2.txt; join -o 1.2.3 sorted.txt sorted2.txt; join -o 0,,1.1 sorted.txt sorted2.txt; join -o '' sorted.txt sorted2.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "join: invalid field number: '0'\njoin: invalid field specifier: '0.1'\njoin: invalid field number: '2.3'\njoin: invalid file number in field spec: ''\njoin: invalid file number in field spec: ''\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "join -t: -t, colon.txt colon2.txt; join -e x -e y sorted.txt sorted2.txt; join -j 1 -j 2 sorted.txt sorted2.txt; join -t é utf8.txt utf8.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "join: incompatible tabs\njoin: conflicting empty-field replacement strings\njoin: incompatible join fields 0, 1\njoin: multi-character tab '\\303\\251'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "join -1 0 a.txt b.txt; join -1 '' a.txt b.txt; join -a '' a.txt b.txt; join sorted.txt sorted2.txt x y",
+  "real": {
+   "stdout": "",
+   "stderr": "join: invalid field number: '0'\njoin: invalid field number: ''\njoin: invalid file number: ''\njoin: extra operand 'x'\nTry 'join --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "join -v1 words.txt sorted.txt; echo $?; join -t: -1 2 colon.txt colon.txt; echo $?",
+  "real": {
+   "stdout": "apple\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n1\n1\n",
+   "stderr": "join: words.txt:2: is not sorted: apple\njoin: input is not in sorted order\njoin: colon.txt:3: is not sorted: cat:x:100\njoin: input is not in sorted order\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "join words.txt words.txt; echo $?; join --nocheck-order words.txt sorted.txt; echo $?; join <(printf 'b 1\\na 2\\n') empty.txt; echo $?",
+  "real": {
+   "stdout": "pear\napple\nApple\nfig\npear\nbanana\nfig\nfig\nfig\nfig\nBanana\n0\npear\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "join <(printf ' a  1 \\n') <(printf 'a\\tx\\n') | cat -A; join -t ' ' <(printf 'a  1\\n') <(printf 'a x \\n') | cat -A; join -t $'\\n' sorted.txt sorted2.txt",
+  "real": {
+   "stdout": "a 1 x$\na  1 x $\napple\nfig\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "join -z <(printf 'a 1\\0b 2\\0') <(printf 'a x\\0') | od -c; join -v 1 -a 2 sorted.txt sorted2.txt; join -i <(printf 'A 1\\nb 2\\n') <(printf 'a x\\nB y\\n')",
+  "real": {
+   "stdout": "0000000   a       1       x  \\0\n0000006\nbanana\ncherry\npear\nA 1 x\nb 2 y\n",
+   "status": 0
+  }
+ },
+ {
   "script": "comm sorted.txt sorted2.txt",
   "real": {
    "stdout": "\t\tapple\nbanana\n\tcherry\n\t\tfig\npear\n",
@@ -7367,6 +8572,43 @@
    "stdout": "\tone\n\ttwo\nwin\r\ndos\r\n",
    "stderr": "comm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
    "status": 1
+  }
+ },
+ {
+  "script": "comm words.txt sorted.txt; echo $?; comm sorted.txt words.txt; echo $?; comm words.txt empty.txt; echo $?",
+  "real": {
+   "stdout": "\tapple\n\tbanana\n\tfig\n\t\tpear\napple\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n1\napple\nbanana\nfig\n\t\tpear\n\tapple\n\tApple\n\tfig\n\tpear\n\tbanana\n\tfig\n\tfig\n\tBanana\n1\npear\napple\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n1\n",
+   "stderr": "comm: file 1 is not in sorted order\ncomm: input is not in sorted order\ncomm: file 2 is not in sorted order\ncomm: input is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "comm --check-order sorted.txt words.txt; echo $?; comm --total words.txt sorted.txt; echo $?",
+  "real": {
+   "stdout": "apple\nbanana\nfig\n\t\tpear\n1\n\tapple\n\tbanana\n\tfig\n\t\tpear\napple\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n8\t3\t1\ttotal\n1\n",
+   "stderr": "comm: file 2 is not in sorted order\ncomm: file 1 is not in sorted order\ncomm: input is not in sorted order\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "comm words.txt words.txt; echo $?; comm --nocheck-order words.txt sorted.txt; echo $?",
+  "real": {
+   "stdout": "\t\tpear\n\t\tapple\n\t\tApple\n\t\tfig\n\t\tpear\n\t\tbanana\n\t\tfig\n\t\tfig\n\t\tBanana\n0\n\tapple\n\tbanana\n\tfig\n\t\tpear\napple\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "comm <(printf 'a\\nc\\nb\\n') <(printf 'a\\nc\\nb\\nd'); echo $?; comm --total -123 sorted.txt sorted2.txt; comm --total -z sorted.txt sorted2.txt | od -c",
+  "real": {
+   "stdout": "\t\ta\n\t\tc\n\t\tb\n\td\n0\n2\t1\t2\ttotal\n0000000   a   p   p   l   e  \\n   b   a   n   a   n   a  \\n   f   i   g\n0000020  \\n   p   e   a   r  \\n  \\0  \\t   a   p   p   l   e  \\n   c   h\n0000040   e   r   r   y  \\n   f   i   g  \\n  \\0   1  \\t   1  \\t   0  \\t\n0000060   t   o   t   a   l  \\0\n0000066\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "comm --output-delimiter=a --output-delimiter=a -3 sorted.txt sorted2.txt; comm --output-delimiter=, --total sorted.txt sorted2.txt",
+  "real": {
+   "stdout": "banana\nacherry\npear\n,,apple\nbanana\n,cherry\n,,fig\npear\n2,1,2,total\n",
+   "status": 0
   }
  },
  {
@@ -7892,6 +9134,173 @@
   "script": "printf '1 \"a\\\\b\"\\n' | column -J -N n,v",
   "real": {
    "stdout": "{\n   \"table\": [\n      {\n         \"n\": \"1\",\n         \"v\": \"\\\"a\\\\b\\\"\"\n      }\n   ]\n}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -N A,B -O B table.txt; column -t -O 2 a.txt; column -t -N A,B,C -H - a.txt; column -t -N A -H - a.txt",
+  "real": {
+   "stdout": "B    A\n30   bob\n4    ann\n30   cat\n25   ann\n100  dan\nbeta     alpha  \n         gamma  \nepsilon  delta  zeta\nA      B        C\nalpha  beta     \ngamma           \ndelta  epsilon  zeta\nA\nalpha\ngamma\ndelta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -C name=X,right -C name=Y table.txt; column -t -C name=A -C name=B,hidden table.txt",
+  "real": {
+   "stdout": "  X  Y\nbob  30\nann  4\ncat  30\nann  25\ndan  100\nA\nbob\nann\ncat\nann\ndan\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -J -C name=a,json=string -C name=b,json=number table.txt; column -J -C name=a -C name=b,json=boolean <<< $'x 1\\ny 0\\nz true'",
+  "real": {
+   "stdout": "{\n   \"table\": [\n      {\n         \"a\": \"bob\",\n         \"b\": 30\n      },{\n         \"a\": \"ann\",\n         \"b\": 4\n      },{\n         \"a\": \"cat\",\n         \"b\": 30\n      },{\n         \"a\": \"ann\",\n         \"b\": 25\n      },{\n         \"a\": \"dan\",\n         \"b\": 100\n      }\n   ]\n}\n{\n   \"table\": [\n      {\n         \"a\": \"x\",\n         \"b\": true\n      },{\n         \"a\": \"y\",\n         \"b\": false\n      },{\n         \"a\": \"z\",\n         \"b\": true\n      }\n   ]\n}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -J -N a,b -O b table.txt; column -J -N a,b -H a table.txt; column -J -N a,b -n x blank.txt; column -J -s: -N p,q <<< $'a:b\\n:d\\nx'",
+  "real": {
+   "stdout": "{\n   \"table\": [\n      {\n         \"b\": \"30\",\n         \"a\": \"bob\"\n      },{\n         \"b\": \"4\",\n         \"a\": \"ann\"\n      },{\n         \"b\": \"30\",\n         \"a\": \"cat\"\n      },{\n         \"b\": \"25\",\n         \"a\": \"ann\"\n      },{\n         \"b\": \"100\",\n         \"a\": \"dan\"\n      }\n   ]\n}\n{\n   \"table\": [\n      {\n         \"b\": \"30\"\n      },{\n         \"b\": \"4\"\n      },{\n         \"b\": \"30\"\n      },{\n         \"b\": \"25\"\n      },{\n         \"b\": \"100\"\n      }\n   ]\n}\n{\n   \"x\": [\n      {\n         \"a\": \"x\",\n         \"b\": null\n      },{\n         \"a\": \"y\",\n         \"b\": null\n      },{\n         \"a\": \"z\",\n         \"b\": null\n      }\n   ]\n}\n{\n   \"table\": [\n      {\n         \"p\": \"a\",\n         \"q\": \"b\"\n      },{\n         \"p\": null,\n         \"q\": \"d\"\n      },{\n         \"p\": \"x\",\n         \"q\": null\n      }\n   ]\n}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -m -c 30 a.txt | cat -A; column -t -m -c 31 -R 0 a.txt | cat -A",
+  "real": {
+   "stdout": "alpha     beta                $\ngamma                         $\ndelta     epsilon      zeta   $\n   alpha         beta          $\n   gamma                       $\n   delta      epsilon      zeta$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '1:0:root\\n2:1:kid\\n3:1:kid2\\n4:2:grand\\n' | column -t -s: -N ID,P,NAME --tree NAME --tree-id ID --tree-parent P",
+  "real": {
+   "stdout": "ID  P  NAME\n1   0  root\n2   1  |-kid\n4   2  | `-grand\n3   1  `-kid2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '1:0:root\\n2:1:kid\\n3:1:kid2\\n4:2:grand\\n5:9:lone\\n' | column -t -s: -N ID,P,NAME -r NAME -i ID -p P -O NAME",
+  "real": {
+   "stdout": "NAME       ID  P\nroot       1   0\n|-kid      2   1\n| `-grand  4   2\n`-kid2     3   1\nlone       5   9\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '1:0:root\\n2:1:kid\\n3:1:kid2\\n4:2:grand\\n' | column -J -s: -N ID,P,NAME -r NAME -i ID -p P",
+  "real": {
+   "stdout": "{\n   \"table\": [\n      {\n         \"id\": \"1\",\n         \"p\": \"0\",\n         \"name\": \"root\",\n         \"children\": [\n            {\n               \"id\": \"2\",\n               \"p\": \"1\",\n               \"name\": \"kid\",\n               \"children\": [\n                  {\n                     \"id\": \"4\",\n                     \"p\": \"2\",\n                     \"name\": \"grand\"\n                  }\n               ]\n            },{\n               \"id\": \"3\",\n               \"p\": \"1\",\n               \"name\": \"kid2\"\n            }\n         ]\n      }\n   ]\n}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -J -N a,b empty.txt; column -t missing.txt empty.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "column: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column missing.txt b.txt; echo $?; column -t missing.txt b.txt; echo $?",
+  "real": {
+   "stdout": "one\ttwo\n1\none\ntwo\n0\n",
+   "stderr": "column: missing.txt: No such file or directory\ncolumn: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -c x words.txt; column -c -5 words.txt; column -c '' words.txt; column -t -l 0 a.txt; column -t -l x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "column: invalid columns argument: 'x'\ncolumn: invalid columns argument: '-5': Numerical result out of range\ncolumn: invalid columns argument: ''\ncolumn: columns limit must be greater than zero\ncolumn: invalid columns limit argument: 'x'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "column -N A a.txt; column -O 1 a.txt; column -J; column -t -x a.txt; column -t -N A -C name=B a.txt; column -t -r 1 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "column: option --table required for all --table-*\ncolumn: option --table required for all --table-*\ncolumn: option --table-columns or --table-column required for --json\ncolumn: mutually exclusive arguments: --table --fillrows\ncolumn: mutually exclusive arguments: --table-column --table-columns\ncolumn: options --tree-id and --tree-parent are required for tree formatting\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "column -J -N a a.txt; column -J -N a,b a.txt; column -t -R 9 a.txt; column -t -O 0 a.txt; column -t -N A,B -O X table.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "column: line 2: for JSON the name of the column 2 is required\ncolumn: line 4: for JSON the name of the column 3 is required\ncolumn: undefined column name '9'\ncolumn: undefined column name '0'\ncolumn: undefined column name 'X'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "column -t -R 1-9 a.txt; column -t -R 1-2 a.txt; column -t -H -1 a.txt | cat -A; column -t -H 0 a.txt | cat -A",
+  "real": {
+   "stdout": "alpha     beta  \ngamma           \ndelta  epsilon  zeta\nalpha     beta  \ngamma           \ndelta  epsilon  zeta\nalpha  beta$\ngamma  $\ndelta  epsilon$\n$\n$\n$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -N '' a.txt; column -t -N A,,C a.txt; column -t -N ' A,B ' table.txt | cat -A; column -t -s '' a.txt; column -t -s ':x' colon.txt",
+  "real": {
+   "stdout": "                \nalpha  beta     \ngamma           \ndelta  epsilon  zeta\nA      C        \nalpha  beta     \ngamma           \ndelta  epsilon  zeta\n A   B $\nbob  30$\nann  4$\ncat  30$\nann  25$\ndan  100$\nalpha beta\ngamma\ndelta epsilon zeta\nann         30\nbob  y  4   \ncat         100\ndan  z  25  \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\x01b x\\nlonger y\\n' | column -t | cat -A; printf 'a\\033[1mb x\\nlonger y\\n' | column -t | cat -A",
+  "real": {
+   "stdout": "a^Ab      x$\nlonger  y$\na^[[1mb      x$\nlonger  y$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '\\346\\227\\245 x\\nlonger y\\n' | LC_ALL=C.UTF-8 column -t; printf '\\377 x\\nlonger y\\n' | LC_ALL=C.UTF-8 column -t; LC_ALL=C.UTF-8 column utf8.txt b.txt",
+  "real": {
+   "stdout": "日      x\nlonger  y\n\\xff    x\nlonger  y\ncafé naïve €\tone\t\ttwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -c unlimited words.txt; column -c 16 -x nums.txt; column -L blank.txt; COLUMNS=x column words.txt; COLUMNS=0 column words.txt",
+  "real": {
+   "stdout": "pear\napple\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n1\t2\n3\t4\n5\t6\n7\t8\n9\t10\nx\t\t\t\ty\t\tz\npear\tapple\tApple\tfig\tpear\tbanana\tfig\tfig\tBanana\npear\tapple\tApple\tfig\tpear\tbanana\tfig\tfig\tBanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a b\\n\\nc d\\n' | column -t -L | cat -A; column -t -d -N A,B,C a.txt; column -t -N x,y -N a table.txt",
+  "real": {
+   "stdout": "a  b$\n   $\nc  d$\nalpha  beta     \ngamma           \ndelta  epsilon  zeta\na    \nbob  30\nann  4\ncat  30\nann  25\ndan  100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -c 15 -N A,B,C -T B a.txt",
+  "real": {
+   "stdout": "A      B     C\nalpha  beta  \ngamma        \ndelta  epsi  zeta\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "A      B   C\nalpha  be  \ngamma      \ndelta  ep  zeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -c 15 -N A,B,C -W 0 a.txt",
+  "real": {
+   "stdout": "A      B     C\nalpha  beta  \ngamma        \ndelta  epsi  ze\n       lon   ta\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "A    B     C\nalp  beta  \nha         \ngam        \nma         \ndel  epsi  zeta\nta   lon   \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -c 30 -s: -N A,B,C -W C <<< $'1:2:the quick brown fox jumps over\\n3:4:x'; column -t -c 30 -s: -N A,B,C -T C <<< $'1:2:the quick brown fox jumps over\\n3:4:x'",
+  "real": {
+   "stdout": "A  B  C\n1  2  the quick brown fox jump\n      s over\n3  4  x\nA  B  C\n1  2  the quick brown fox jump\n3  4  x\n",
    "status": 0
   }
  },
@@ -8597,6 +10006,96 @@
   "script": "tr -dc 'a-z' < /dev/urandom | head -c 8 | wc -c",
   "real": {
    "stdout": "8\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr '[:lower:][:upper:]' '[:upper:][:lower:]' <<< aBc; tr '[:digit:][:lower:]' '0-9[:upper:]' <<< ab1; tr -s '[:lower:]' '[:upper:]' <<< aabbC",
+  "real": {
+   "stdout": "AbC\nAB1\nABC\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr -cs '[:alnum:]' '\\n' <<< 'ab  cd'; tr -ds a '[:digit:]' <<< aab1122; tr -s a '[:digit:]' <<< aab1122",
+  "real": {
+   "stdout": "ab\ncd\nb12\n",
+   "stderr": "tr: when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "tr '[::]' x < a.txt; tr '[==]' x < a.txt; tr a '[=b=]' < a.txt; tr '\\z-\\a' x < a.txt; tr '\\n-\\0' x < a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "tr: missing character class name '[::]'\ntr: missing equivalence class character '[==]'\ntr: [=c=] expressions may not appear in string2 when translating\ntr: range-endpoints of 'z-\\007' are in reverse collating sequence order\ntr: range-endpoints of '\\012-\\000' are in reverse collating sequence order\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "tr '[a*]' x < a.txt; tr abc '[x*08]' <<< abc; tr ab '[x*-1]' <<< ab; tr -d '[a*]' <<< 'a[*]'; tr abc '[x*]y[z*]' <<< abc",
+  "real": {
+   "stdout": "",
+   "stderr": "tr: the [c*] repeat construct may not appear in string1\ntr: invalid repeat count '08' in [c*n] construct\ntr: invalid repeat count '-1' in [c*n] construct\ntr: the [c*] repeat construct may not appear in string1\ntr: only one [c*] repeat construct may appear in string2\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "tr '[:alpha:]' '[:upper:]' <<< abc; tr '[:lower:]1' '[:upper:]' <<< abc1; tr '[:lower:]a' 'a[:upper:]' <<< abc; tr -c '\\n' '[:upper:]' <<< ab",
+  "real": {
+   "stdout": "",
+   "stderr": "tr: misaligned [:upper:] and/or [:lower:] construct\ntr: when translating with string1 longer than string2,\nthe latter string must not end with a character class\ntr: misaligned [:upper:] and/or [:lower:] construct\ntr: when translating with string1 longer than string2,\nthe latter string must not end with a character class\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "tr -d; tr -s a b c; tr -t a <<< a; tr -ds a <<< a; tr -d '[:lower:]' '[:upper:]' <<< ab",
+  "real": {
+   "stdout": "",
+   "stderr": "tr: missing operand\nTry 'tr --help' for more information.\ntr: extra operand 'c'\nTry 'tr --help' for more information.\ntr: missing operand after 'a'\nTwo strings must be given when translating.\nTry 'tr --help' for more information.\ntr: missing operand after 'a'\nTwo strings must be given when both deleting and squeezing repeats.\nTry 'tr --help' for more information.\ntr: extra operand '[:upper:]'\nOnly one string may be given when deleting without squeezing repeats.\nTry 'tr --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "tr abcde '[x*2]yz' <<< abcde; tr abcde 'x[y*]z' <<< abcde; tr abcdefghijk '[x*010]y' <<< abcdefghijk; tr abc 'x[y*]zw' <<< abc",
+  "real": {
+   "stdout": "xxyzz\nxyyyz\nxxxxxxxxyyy\nxzw\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr abc '[\\n*]' <<< abc | od -c; tr abc '[x*' <<< abc; tr abc '[]*2]z' <<< abc; tr '[a-b' xyz <<< '[ab'",
+  "real": {
+   "stdout": "0000000  \\n  \\n  \\n  \\n\n0000004\n[x*\n]]z\nxyz\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr '\\777' x <<< '?7'; tr '\\1012' x <<< A2; tr '\\8' x <<< a8; tr '\\q' x <<< 'aq\\'; tr '\\x41' z <<< xA41",
+  "real": {
+   "stdout": "xx\nxx\nax\nax\\\nzAzz\n",
+   "stderr": "tr: warning: the ambiguous octal escape \\777 is being\n\tinterpreted as the 2-byte sequence \\077, 7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr 'a[:lower:]' 'x[:upper:]' <<< abc; tr '[:lower:]' '[:upper:]x' <<< ab; tr -t '[:lower:]' '[:upper:]' <<< ab; tr '[a*3]' x < a.txt",
+  "real": {
+   "stdout": "ABC\nAB\nAB\nxlphx betx\ngxmmx\ndeltx epsilon zetx\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr '' x <<< abc; tr '' '' <<< abc; tr -t abc '' <<< abc; tr -c '[:alnum:]\\n' _ <<< 'a b!c'; tr -c 'a\\n' xy <<< abc",
+  "real": {
+   "stdout": "abc\nabc\nabc\na_b_c\nayy\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr é e < utf8.txt | od -c; LC_ALL=C.UTF-8 tr é e < utf8.txt | od -c; tr '\\200-\\377' '?' < utf8.txt",
+  "real": {
+   "stdout": "0000000   c   a   f   e   e       n   a   e 257   v   e     342 202 254\n0000020  \\n\n0000021\n0000000   c   a   f   e   e       n   a   e 257   v   e     342 202 254\n0000020  \\n\n0000021\ncaf?? na??ve ???\n",
    "status": 0
   }
  },
@@ -9467,6 +10966,183 @@
   }
  },
  {
+  "script": "split -d -l 1 rows.txt; ls x* | sed -n '89,92p'; ls x* | wc -l; rm x*",
+  "real": {
+   "stdout": "x88\nx89\nx9000\nx9001\n300\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "split --numeric-suffixes=5 -l 5 nums.txt; ls x*; rm x*; split -x -l 5 nums.txt; ls x*; rm x*; split -a 0 -l 5 nums.txt; ls x*",
+  "real": {
+   "stdout": "x05\nx06\nx00\nx01\nxaa\nxab\n",
+   "status": 0,
+   "changes": [
+    "file f6b49467f595b1a4 /evs/plum/xaa",
+    "file 73f41aed9d77c163 /evs/plum/xab"
+   ]
+  }
+ },
+ {
+  "script": "split --verbose -l 5 nums.txt; split -n l/3/3 nums.txt; split -n r/2/3 nums.txt; cat nums.txt | split -n 2/3",
+  "real": {
+   "stdout": "creating file 'xaa'\ncreating file 'xab'\n8\n9\n10\n2\n5\n8\n\n5\n6\n7\n",
+   "status": 0,
+   "changes": [
+    "file f6b49467f595b1a4 /evs/plum/xaa",
+    "file 73f41aed9d77c163 /evs/plum/xab"
+   ]
+  }
+ },
+ {
+  "script": "split -C 5 nums.txt; tail -n +1 x*; rm x*; split -C 12 a.txt; tail -n +1 x* | cat -A",
+  "real": {
+   "stdout": "==> xaa <==\n1\n2\n\n==> xab <==\n3\n4\n\n==> xac <==\n5\n6\n\n==> xad <==\n7\n8\n\n==> xae <==\n9\n10\n==> xaa <==$\nalpha beta$\n$\n==> xab <==$\ngamma$\n$\n==> xac <==$\ndelta epsilo$\n==> xad <==$\nn zeta$\n",
+   "status": 0,
+   "changes": [
+    "file 87de0dca21b24293 /evs/plum/xaa",
+    "file ae9a6306a205417a /evs/plum/xab",
+    "file 1da1d817de28ca8b /evs/plum/xac",
+    "file 9b38136e0aef2256 /evs/plum/xad"
+   ]
+  }
+ },
+ {
+  "script": "split -b 3 --filter='cat; echo' b.txt; split -n r/2 --filter='wc -l' nums.txt; split --verbose --filter=cat -l 5 nums.txt",
+  "real": {
+   "stdout": "one\n\ntw\no\n\n5\n5\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\nexecuting with FILE=xaa\nexecuting with FILE=xab\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "split -n 3/ nums.txt; split -n 1/2/3 nums.txt; split -n l/4/3 nums.txt; split -n l/x nums.txt; split -n -1 nums.txt; split -n '' nums.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "split: invalid number of chunks: ''\nsplit: invalid number of chunks: '2/3'\nsplit: invalid chunk number: '4'\nsplit: invalid number of chunks: 'x'\nsplit: invalid number of chunks: '-1'\nsplit: invalid number of chunks: ''\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "split -a x nums.txt; split -l 1k nums.txt; split -b 1.5 nums.txt; split -l '' nums.txt; split -0 nums.txt; split -C x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "split: invalid suffix length: 'x'\nsplit: invalid number of lines: '1k'\nsplit: invalid number of bytes: '1.5'\nsplit: invalid number of lines: ''\nsplit: invalid number of lines: '0'\nTry 'split --help' for more information.\nsplit: invalid number of lines: 'x'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "split -t '' -l 1 b.txt; split -t : -t , nums.txt; split -t é a.txt; split -n 1/2 --filter=cat nums.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "split: empty record separator\nsplit: multiple separator characters specified\nsplit: multi-character separator '\\303\\251'\nsplit: --filter does not process a chunk extracted to stdout\nTry 'split --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "split --numeric-suffixes=x -l 5 nums.txt; split --hex-suffixes=1F -l 5 nums.txt; split --numeric-suffixes=100 -l 5 nums.txt; split -n 30 -a 1 rows.txt; ls x*",
+  "real": {
+   "stdout": "",
+   "stderr": "split: 'x': invalid start value for numerical suffix\nTry 'split --help' for more information.\nsplit: '1F': invalid start value for hexadecimal suffix\nTry 'split --help' for more information.\nsplit: numerical suffix start value is too large for the suffix length\nTry 'split --help' for more information.\nsplit: the suffix length needs to be at least 2\nls: cannot access 'x*': No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "split --numeric-suffixes=99 -l 5 nums.txt; echo $?; ls x*",
+  "real": {
+   "stdout": "1\nx99\n",
+   "stderr": "split: output file suffixes exhausted\n",
+   "status": 0,
+   "changes": [
+    "file f6b49467f595b1a4 /evs/plum/x99"
+   ]
+  }
+ },
+ {
+  "script": "split -l 5 --filter='exit 3' nums.txt; echo $?; split -l 1 --filter='head -n 1 >/dev/null; false' nums.txt; echo $?",
+  "real": {
+   "stdout": "3\n1\n",
+   "stderr": "split: with FILE=xaa, exit 3 from command: exit 3\nsplit: with FILE=xaa, exit 1 from command: head -n 1 >/dev/null; false\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "split dir; split ''; split nums.txt no/x; mkdir xaa; split -l 5 nums.txt; ls -d x*",
+  "real": {
+   "stdout": "xaa\n",
+   "stderr": "split: dir: Is a directory\nsplit: cannot open '' for reading: No such file or directory\nsplit: no/xaa: No such file or directory\nsplit: xaa: Is a directory\n",
+   "status": 0,
+   "changes": [
+    "folder /evs/plum/xaa"
+   ]
+  }
+ },
+ {
+  "script": "split --l nums.txt; split -b 5 -b 6 nums.txt; split -5 -n 2 nums.txt; split -b",
+  "real": {
+   "stdout": "",
+   "stderr": "split: option '--l' is ambiguous; possibilities: '--lines' '--line-bytes'\nTry 'split --help' for more information.\nsplit: cannot split in more than one way\nTry 'split --help' for more information.\nsplit: cannot split in more than one way\nTry 'split --help' for more information.\nsplit: option requires an argument -- 'b'\nTry 'split --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "split -n l/4 noend.txt; wc -c x*; rm x*; split -e -n l/4 noend.txt; wc -c x*; rm x*; split -n r/3 noend.txt; wc -c x*",
+  "real": {
+   "stdout": " 6 xaa\n 0 xab\n 4 xac\n 0 xad\n10 total\n 6 xaa\n 4 xab\n10 total\n 6 xaa\n 4 xab\n 0 xac\n10 total\n",
+   "status": 0,
+   "changes": [
+    "file b640e840b19d3786 /evs/plum/xaa",
+    "file 3547cb112ac4489a /evs/plum/xab",
+    "file e3b0c44298fc1c14 /evs/plum/xac"
+   ]
+  }
+ },
+ {
+  "script": "split -n 700 rows.txt; ls x* | tail -n 2; ls x* | wc -l; rm x*; seq 300 | split -x -l 1; ls x* | tail -n 2; rm x*",
+  "real": {
+   "stdout": "xbaw\nxbax\n700\nxf03a\nxf03b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "split -n 3 empty.txt; ls x*; rm x*; split -n 2/3 empty.txt; split -n l/5/9 b.txt; split -n 4/5 b.txt",
+  "real": {
+   "stdout": "xaa\nxab\nxac\ntwo\no",
+   "status": 0
+  }
+ },
+ {
+  "script": "split -t : -C 7 colon.txt; tail -n +1 x* | cat -A; split -5 -5 nums.txt y; ls y*; split -5d nums.txt z; ls z*",
+  "real": {
+   "stdout": "==> xaa <==$\nann:x:$\n==> xab <==$\n30$\nbob:$\n==> xac <==$\ny:$\n==> xad <==$\n4$\ncat:$\n==> xae <==$\nx:$\n==> xaf <==$\n100$\ndan$\n==> xag <==$\n:z:25$\nyaa\nyab\nz00\nz01\n",
+   "status": 0,
+   "changes": [
+    "file 4b4708af5552e7ec /evs/plum/xaa",
+    "file d566eed7a73d124f /evs/plum/xab",
+    "file c8e5028930762f76 /evs/plum/xac",
+    "file 8314f25fd86f9e68 /evs/plum/xad",
+    "file 51e33c7c7efbc350 /evs/plum/xae",
+    "file 4ac6bbc2d8d32312 /evs/plum/xaf",
+    "file adfc4c5df8813c75 /evs/plum/xag",
+    "file f6b49467f595b1a4 /evs/plum/yaa",
+    "file 73f41aed9d77c163 /evs/plum/yab",
+    "file f6b49467f595b1a4 /evs/plum/z00",
+    "file 73f41aed9d77c163 /evs/plum/z01"
+   ]
+  }
+ },
+ {
+  "script": "echo old > xaa; echo old > xab; echo old > xac; split -l 5 nums.txt; cat xac",
+  "real": {
+   "stdout": "old\n",
+   "status": 0,
+   "changes": [
+    "file f6b49467f595b1a4 /evs/plum/xaa",
+    "file 73f41aed9d77c163 /evs/plum/xab",
+    "file 01d09d19c2139a46 /evs/plum/xac"
+   ]
+  }
+ },
+ {
   "script": "csplit nums.txt 4; head xx*",
   "real": {
    "stdout": "6\n15\n==> xx00 <==\n1\n2\n3\n\n==> xx01 <==\n4\n5\n6\n7\n8\n9\n10\n",
@@ -10119,6 +11795,182 @@
   }
  },
  {
+  "script": "csplit nums.txt /3/1 5; csplit nums.txt /3/-1 /3/; head xx*",
+  "real": {
+   "stdout": "6\n2\n13\n2\n19\n5\n6\n7\n8\n9\n10\n",
+   "stderr": "csplit: '/3/': match not found\n",
+   "status": 0,
+   "changes": [
+    "file 4cd66a4d48e4225e /evs/plum/xx02"
+   ]
+  }
+ },
+ {
+  "script": "csplit nums.txt %3% /5/; head xx*; csplit nums.txt %5%-2; cat xx00",
+  "real": {
+   "stdout": "4\n13\n==> xx00 <==\n3\n4\n\n==> xx01 <==\n5\n6\n7\n8\n9\n10\n17\n3\n4\n5\n6\n7\n8\n9\n10\n",
+   "status": 0,
+   "changes": [
+    "file 9135f9bb3a0b179b /evs/plum/xx00",
+    "file 4cd66a4d48e4225e /evs/plum/xx01"
+   ]
+  }
+ },
+ {
+  "script": "csplit --suppress-matched nums.txt 3 '{2}'; head xx*; csplit --suppress-matched nums.txt /3/1; head xx*",
+  "real": {
+   "stdout": "4\n4\n4\n3\n==> xx00 <==\n1\n2\n\n==> xx01 <==\n4\n5\n\n==> xx02 <==\n7\n8\n\n==> xx03 <==\n10\n6\n13\n==> xx00 <==\n1\n2\n3\n\n==> xx01 <==\n5\n6\n7\n8\n9\n10\n\n==> xx02 <==\n7\n8\n\n==> xx03 <==\n10\n",
+   "status": 0,
+   "changes": [
+    "file 14c5e74c4b96ccef /evs/plum/xx00",
+    "file 4cd66a4d48e4225e /evs/plum/xx01",
+    "file adddb5146a8578f6 /evs/plum/xx02",
+    "file 917df3320d778ddb /evs/plum/xx03"
+   ]
+  }
+ },
+ {
+  "script": "csplit -b '%-5dz' nums.txt 5; csplit -b '%%%d' nums.txt 5; csplit -b '%#x' nums.txt 5; csplit -b '%.3d' nums.txt 5; csplit -b '%i' nums.txt 5; ls xx*",
+  "real": {
+   "stdout": "8\n13\n8\n13\n8\n13\n8\n13\n8\n13\nxx%0\nxx%1\nxx0\nxx0    z\nxx000\nxx001\nxx0x1\nxx1\nxx1    z\n",
+   "status": 0,
+   "changes": [
+    "file 16fbd7d1f18d2fed /evs/plum/xx%0",
+    "file 4cd66a4d48e4225e /evs/plum/xx%1",
+    "file 16fbd7d1f18d2fed /evs/plum/xx0",
+    "file 16fbd7d1f18d2fed /evs/plum/xx0    z",
+    "file 16fbd7d1f18d2fed /evs/plum/xx000",
+    "file 4cd66a4d48e4225e /evs/plum/xx001",
+    "file 4cd66a4d48e4225e /evs/plum/xx0x1",
+    "file 4cd66a4d48e4225e /evs/plum/xx1",
+    "file 4cd66a4d48e4225e /evs/plum/xx1    z"
+   ]
+  }
+ },
+ {
+  "script": "csplit logs/two.log '/ERROR/' '{*}'; csplit words.txt '/^a\\|^b/' '{*}'; csplit nums.txt '/[0-9]\\{2\\}/'",
+  "real": {
+   "stdout": "55\n31\n30\n5\n21\n22\n18\n3\n",
+   "status": 0,
+   "changes": [
+    "file 90cdaf13f564e4d2 /evs/plum/xx00",
+    "file 917df3320d778ddb /evs/plum/xx01",
+    "file 97ea154cd178f850 /evs/plum/xx02"
+   ]
+  }
+ },
+ {
+  "script": "csplit empty.txt 2; csplit empty.txt /x/ '{*}'; echo $?; csplit -z empty.txt /x/ '{*}'; ls xx*",
+  "real": {
+   "stdout": "0\n0\n0\n",
+   "stderr": "csplit: '2': line number out of range\nls: cannot access 'xx*': No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "csplit nums.txt ''; csplit nums.txt -5; csplit nums.txt x; csplit nums.txt 1x; csplit nums.txt 99999999999999999999; csplit nums.txt '{*}'",
+  "real": {
+   "stdout": "",
+   "stderr": "csplit: '': invalid pattern\ncsplit: invalid option -- '5'\nTry 'csplit --help' for more information.\ncsplit: 'x': invalid pattern\ncsplit: '1x': invalid pattern\ncsplit: '99999999999999999999': invalid pattern\ncsplit: '{*}': invalid pattern\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "csplit nums.txt 5 '{'; csplit nums.txt 5 '{}'; csplit nums.txt 5 '{1'; csplit nums.txt 5 '{**}'; csplit nums.txt 5 '{-1}'",
+  "real": {
+   "stdout": "",
+   "stderr": "csplit: '{': '}' is required in repeat count\ncsplit: '{'}: integer required between '{' and '}'\ncsplit: '{1': '}' is required in repeat count\ncsplit: '{**'}: integer required between '{' and '}'\ncsplit: '{-1'}: integer required between '{' and '}'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "csplit nums.txt '/\\(/'; csplit nums.txt '/a\\{2/'; csplit nums.txt '/[a/'; csplit nums.txt '/a\\{x\\}/'; csplit nums.txt '/\\1/'",
+  "real": {
+   "stdout": "",
+   "stderr": "csplit: '/\\\\(/': invalid regular expression: Unmatched ( or \\(\ncsplit: '/a\\\\{2/': invalid regular expression: Unmatched \\{\ncsplit: '/[a/': invalid regular expression: Unmatched [, [^, [:, [., or [=\ncsplit: '/a\\\\{x\\\\}/': invalid regular expression: Invalid content of \\{\\}\ncsplit: '/\\\\1/': invalid regular expression: Invalid back reference\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "csplit -b '%' nums.txt 5; csplit -b '%5' nums.txt 5; csplit -b '%ld' nums.txt 5; csplit -b '%#d' nums.txt 5; csplit -b \"%'x\" nums.txt 5; csplit -b '' nums.txt 5",
+  "real": {
+   "stdout": "",
+   "stderr": "csplit: missing conversion specifier in suffix\ncsplit: missing conversion specifier in suffix\ncsplit: invalid conversion specifier in suffix: l\ncsplit: invalid flags in conversion specification: %#d\ncsplit: invalid flags in conversion specification: %'x\ncsplit: missing % conversion specification in suffix\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "csplit -n x nums.txt 5; csplit -n -1 nums.txt 5; csplit; csplit --s nums.txt 1; csplit '' 5; csplit dir /x/; csplit dir %x%",
+  "real": {
+   "stdout": "0\n",
+   "stderr": "csplit: invalid number: 'x'\ncsplit: invalid number: '-1': Value too large for defined data type\ncsplit: missing operand\nTry 'csplit --help' for more information.\ncsplit: option '--s' is ambiguous; possibilities: '--silent' '--suffix-format' '--suppress-matched'\nTry 'csplit --help' for more information.\ncsplit: cannot open '' for reading: No such file or directory\ncsplit: read error: Is a directory\ncsplit: read error: Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "csplit nums.txt %nothing%; csplit nums.txt /5/ 5; csplit nums.txt /5/ 3; csplit nums.txt /9/5; csplit --suppress-matched nums.txt 11; ls xx*",
+  "real": {
+   "stdout": "8\n0\n13\n8\n0\n13\n21\n21\n0\nxx00\nxx01\nxx02\n",
+   "stderr": "csplit: '%nothing%': match not found\ncsplit: '/9/5': line number out of range\n",
+   "status": 0,
+   "changes": [
+    "file bf794518e35d7f1c /evs/plum/xx00",
+    "file e3b0c44298fc1c14 /evs/plum/xx01",
+    "file 4cd66a4d48e4225e /evs/plum/xx02"
+   ]
+  }
+ },
+ {
+  "script": "csplit -k nums.txt /2/ '{9}'; ls xx*; csplit nums.txt 2 '{*}'; echo $?; csplit nums.txt 5 /5/",
+  "real": {
+   "stdout": "2\n19\nxx00\nxx01\n2\n4\n4\n4\n4\n3\n1\n8\n0\n13\n",
+   "stderr": "csplit: '/2/': match not found on repetition 1\ncsplit: '2': line number out of range on repetition 5\n",
+   "status": 0,
+   "changes": [
+    "file 16fbd7d1f18d2fed /evs/plum/xx00",
+    "file e3b0c44298fc1c14 /evs/plum/xx01",
+    "file 4cd66a4d48e4225e /evs/plum/xx02"
+   ]
+  }
+ },
+ {
+  "script": "csplit -n 0 nums.txt 5; ls xx*; rm xx*; csplit -f '' nums.txt 5; ls 0*; csplit -kz nums.txt 1 /x/; ls xx*",
+  "real": {
+   "stdout": "8\n13\nxx0\nxx1\n8\n13\n00\n01\n21\nxx00\n",
+   "stderr": "csplit: '/x/': match not found\n",
+   "status": 0,
+   "changes": [
+    "file 16fbd7d1f18d2fed /evs/plum/00",
+    "file 4cd66a4d48e4225e /evs/plum/01",
+    "file bf794518e35d7f1c /evs/plum/xx00"
+   ]
+  }
+ },
+ {
+  "script": "csplit nums.txt '//'; csplit crlf.txt '/^dos/'; csplit bin.dat /tail/; csplit words.txt '/\\bfig\\b/'; csplit utf8.txt '/é/'",
+  "real": {
+   "stdout": "0\n21\n5\n5\n6\n5\n17\n31\n0\n17\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/xx00",
+    "file 9cbc6d91d66820fb /evs/plum/xx01"
+   ]
+  }
+ },
+ {
+  "script": "csplit words.txt '/\\(a\\)p\\1/'",
+  "real": {
+   "stdout": "48\n",
+   "stderr": "csplit: '/\\\\(a\\\\)p\\\\1/': match not found\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "csplit: '/\\\\(a\\\\)p\\\\1/': invalid regular expression: a back-reference in a pattern isn't supported here\n",
+   "status": 1
+  }
+ },
+ {
   "script": "shuf words.txt | sort | cmp - <(sort words.txt); echo $?",
   "real": {
    "stdout": "0\n",
@@ -10531,6 +12383,67 @@
   }
  },
  {
+  "script": "shuf -i 1-10x; shuf -i x-1; shuf -i 1; shuf -i 1-; shuf -i 3-1; shuf -i 1-99999999999999999999",
+  "real": {
+   "stdout": "",
+   "stderr": "shuf: invalid input range: '1-10x'\nshuf: invalid input range: 'x-1'\nshuf: invalid input range: '1'\nshuf: invalid input range: '1-'\nshuf: invalid input range: '3-1'\nshuf: invalid input range: '1-99999999999999999999': Value too large for defined data type\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "shuf -i 1-3 -n x; shuf -i 1-3 -n -1; shuf -o x -o y a.txt; shuf --random-source=a.txt --random-source=b.txt a.txt; shuf -o no/x a.txt; shuf ''",
+  "real": {
+   "stdout": "",
+   "stderr": "shuf: invalid line count: 'x'\nshuf: invalid line count: '-1'\nshuf: multiple output files specified\nshuf: multiple random sources specified\nshuf: no/x: No such file or directory\nshuf: '': No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "shuf --random-source=empty.txt sorted.txt; shuf --random-source=dir b.txt; shuf -r empty.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "shuf: 'empty.txt': end of file\nshuf: 'dir': read error: Is a directory\nshuf: no lines to repeat\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "shuf --random-source=rows.txt rows.txt | md5sum; shuf --random-source=rows.txt -n 5 rows.txt; cat rows.txt | shuf --random-source=rows.txt -n 5",
+  "real": {
+   "stdout": "e5226253ec11ce8d3c0fecddfe0d3033  -\nrow 196 59\nrow 136 43\nrow 125 67\nrow 112 77\nrow 261 9\nrow 265 37\nrow 87 3\nrow 128 88\nrow 111 70\nrow 20 39\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shuf --random-source=rows.txt -i 1-1000000 -n 4; shuf --random-source=rows.txt -i 100-355 -n 4; shuf --random-source=rows.txt -i 1-257 -n 4; shuf --random-source=<(yes) -i 1-65536 -n 4",
+  "real": {
+   "stdout": "499640\n466995\n111249\n160371\n214\n212\n221\n135\n255\n121\n116\n36\n30987\n30988\n30989\n30990\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shuf -r --random-source=rows.txt -n 9 words.txt; shuf --random-source=rows.txt -r -i 5-9 -n 6; shuf --random-source=rows.txt -z -e a b c | od -c",
+  "real": {
+   "stdout": "fig\nfig\nfig\npear\npear\nApple\npear\npear\nbanana\n9\n7\n9\n6\n7\n9\n0000000   a  \\0   b  \\0   c  \\0\n0000006\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shuf --random-source=empty.txt 'with space.txt'; shuf -r -n 0 empty.txt; shuf -i 1-3 -n 99999999999999999999 | wc -l; shuf -n 5 -n 1 nums.txt | wc -l; shuf -i 0-18446744073709551615 -n 1",
+  "real": {
+   "stdout": "spaced\n3\n1\n",
+   "stderr": "shuf: invalid input range: '0-18446744073709551615'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "cat words.txt | shuf --random-source=rows.txt -n 20; seq 3000 | shuf --random-source=rows.txt -n 3000 | md5sum",
+  "real": {
+   "stdout": "fig\nbanana\napple\nfig\nfig\nBanana\npear\nApple\npear\nd41d8cd98f00b204e9800998ecf8427e  -\n",
+   "stderr": "shuf: 'rows.txt': end of file\n",
+   "status": 0
+  }
+ },
+ {
   "script": "printf 'a b\\nb c\\n' | tsort",
   "real": {
    "stdout": "a\nb\nc\n",
@@ -10766,6 +12679,44 @@
   "real": {
    "stdout": "",
    "stderr": "tsort: -dash.txt: input contains an odd number of tokens\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf 'b a\\nc a\\nd a\\na e\\na f\\n' | tsort; printf 'a b\\nc d\\nb d\\na c\\n' | tsort",
+  "real": {
+   "stdout": "b\nc\nd\na\nf\ne\na\nc\nb\nd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a b\\nb a\\nc d\\nd c\\n' | tsort; printf 'a b\\nb c\\nc a\\na d\\nd b\\n' | tsort",
+  "real": {
+   "stdout": "a\nb\nc\nd\na\nd\nb\nc\n",
+   "stderr": "tsort: -: input contains a loop:\ntsort: a\ntsort: b\ntsort: -: input contains a loop:\ntsort: c\ntsort: d\ntsort: -: input contains a loop:\ntsort: a\ntsort: d\ntsort: b\ntsort: c\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf 'x y\\ny z\\nz y\\nq x\\n' | tsort; tsort a b c; tsort ''",
+  "real": {
+   "stdout": "q\nx\ny\nz\n",
+   "stderr": "tsort: -: input contains a loop:\ntsort: y\ntsort: z\ntsort: extra operand 'b'\nTry 'tsort --help' for more information.\ntsort: '': No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf 'a b\\na b\\nb c\\n' | tsort; printf 'a\\tb\\n\\n c \\n d' | tsort; printf 'B a\\na C\\n' | tsort; tsort --",
+  "real": {
+   "stdout": "a\nb\nc\na\nc\nb\nd\nB\na\nC\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3 4 5 6; do echo \"$i $((i%6+1))\"; echo \"$((i*2%7)) $i\"; done | tsort",
+  "real": {
+   "stdout": "1\n2\n3\n4\n5\n6\n",
+   "stderr": "tsort: -: input contains a loop:\ntsort: 1\ntsort: 4\ntsort: 2\ntsort: -: input contains a loop:\ntsort: 3\ntsort: 5\ntsort: 6\ntsort: -: input contains a loop:\ntsort: 1\ntsort: 4\ntsort: 2\ntsort: 3\ntsort: 5\ntsort: 6\ntsort: -: input contains a loop:\ntsort: 2\ntsort: 3\ntsort: 4\n",
    "status": 1
   }
  },
@@ -11078,6 +13029,103 @@
   }
  },
  {
+  "script": "ptx -A a.txt b.txt; ptx -A < b.txt; ptx -r -R a.txt; ptx -A -R b.txt",
+  "real": {
+   "stdout": "a.txt:1:  epsilon zeta                   alpha beta gamma delta\na.txt:1:                         alpha   beta gamma delta epsilon zeta\na.txt:3:              alpha beta gamma   delta epsilon zeta\na.txt:3:        alpha beta gamma delta   epsilon zeta\na.txt:2:                    alpha beta   gamma delta epsilon zeta\nb.txt:1:                                 one two\nb.txt:2:                           one   two\na.txt:3:      beta gamma delta epsilon   zeta                      alpha\n:1:                                   one two\n:2:                             one   two\n                                    beta                                   alpha\n                                    epsilon zeta                           delta\n                          epsilon   zeta                                   delta\n                                    one two                                b.txt:1\n                              one   two                                    b.txt:2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx -G a.txt; ptx -G -A a.txt; ptx -G -w 40 long.txt; ptx -r -O a.txt; ptx -r -T a.txt",
+  "real": {
+   "stdout": ".xx \"\" \"\" \"alpha beta\" \"\"\n.xx \"\" \"alpha\" \"beta\" \"\"\n.xx \"\" \"\" \"delta epsilon zeta\" \"\"\n.xx \"\" \"delta\" \"epsilon zeta\" \"\"\n.xx \"\" \"\" \"gamma\" \"\"\n.xx \"\" \"delta epsilon\" \"zeta\" \"\"\n.xx \"\" \"\" \"alpha beta\" \"\" \"a.txt:1\"\n.xx \"\" \"alpha\" \"beta\" \"\" \"a.txt:1\"\n.xx \"\" \"\" \"delta epsilon zeta\" \"\" \"a.txt:3\"\n.xx \"\" \"delta\" \"epsilon zeta\" \"\" \"a.txt:3\"\n.xx \"\" \"\" \"gamma\" \"\" \"a.txt:2\"\n.xx \"\" \"delta epsilon\" \"zeta\" \"\" \"a.txt:3\"\n.xx \"\" \"over the lazy dog\" \"and runs\" \"/jumps\"\n.xx \"over/\" \"the quick\" \"brown fox jumps\" \"\"\n.xx \"\" \"/over the lazy\" \"dog and runs\" \"\"\n.xx \"\" \"the quick brown\" \"fox jumps over/\" \"\"\n.xx \"\" \"/quick brown fox\" \"jumps over the/\" \"\"\n.xx \"\" \"/jumps over the\" \"lazy dog and runs\" \"\"\n.xx \"\" \"/brown fox jumps\" \"over the lazy dog/\" \"\"\n.xx \"jumps over/\" \"the\" \"quick brown fox\" \"\"\n.xx \"\" \"the lazy dog and\" \"runs\" \"/over\"\n.xx \"fox jumps/\" \"\" \"the quick brown\" \"\"\n.xx \"\" \"/fox jumps over\" \"the lazy dog and/\" \"\"\n.xx \"\" \"\" \"beta\" \"\" \"alpha\"\n.xx \"\" \"\" \"epsilon zeta\" \"\" \"delta\"\n.xx \"\" \"epsilon\" \"zeta\" \"\" \"delta\"\n\\xx {}{}{beta}{}{}{alpha}\n\\xx {}{}{epsilon}{ zeta}{}{delta}\n\\xx {}{epsilon}{zeta}{}{}{delta}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx -o <(printf 'the\\ndog\\n') long.txt; ptx -f -i <(printf 'THE\\n') long.txt; ptx -b <(printf 'e') b.txt; ptx -b <(printf ' \\n') tabs.txt",
+  "real": {
+   "stdout": "       brown fox jumps over the lazy   dog and runs               the quick\n   lazy dog and runs                   the quick brown fox jumps over the\n      the quick brown fox jumps over   the lazy dog and runs\n         fox jumps over the lazy dog   and runs                /quick brown\n   and runs                the quick   brown fox jumps over the lazy dog\n       brown fox jumps over the lazy   dog and runs               the quick\n   runs              the quick brown   fox jumps over the lazy dog and\n                 the quick brown fox   jumps over the lazy dog and runs\n      quick brown fox jumps over the   lazy dog and runs                the\n           the quick brown fox jumps   over the lazy dog and runs\n   lazy dog and runs             the   quick brown fox jumps over the\n     fox jumps over the lazy dog and   runs                          /brown\n                                 one    two\n                                       one two\n                               a b c    lead trail  long word x\n                                       a b c  lead trail  long word x\n                   a b c  lead trail   long word x\n             a b c  lead trail  long   word x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx <(printf 'One two. Three four? Five!  Six seven.\\nEight nine (ten.) eleven\\n'); ptx docs/readme.md",
+  "real": {
+   "stdout": "                                       Eight nine (ten.) eleven\n                One two. Three four?   Five!\n                                       One two. Three four? Five!\n                                       Six seven.\n                            One two.   Three four? Five!\n                   Eight nine (ten.)   eleven\n                      One two. Three   four? Five!\n                               Eight   nine (ten.) eleven\n                                 Six   seven.\n                        Eight nine (   ten.) eleven\n                                 One   two. Three four? Five!\n   example).                 # Title   Hello world, see [link](http://x.\n                                       TODO one todo two\n   http://x.example).              #   Title  Hello world, see [link](\n         world, see [link](http://x.   example).             # Title  Hello\n     Title  Hello world, see [link](   http://x.example).                 #\n         # Title  Hello world, see [   link](http://x.example).\n                                TODO   one todo two\n               # Title  Hello world,   see [link](http://x.example).\n                            TODO one   todo two\n                       TODO one todo   two\n   ).                 # Title  Hello   world, see [link](http://x.example\n     Hello world, see [link](http://   x.example).                  # Title\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx -O <(printf 'say \"hi\" now\\n'); ptx -T <(printf 'a_b $5 {x} \\\\y ~ 50%% &c #d\\n')",
+  "real": {
+   "stdout": ".xx \"\" \"say \"\"\" \"hi\"\" now\" \"\"\n.xx \"\" \"say \"\"hi\"\"\" \"now\" \"\"\n.xx \"\" \"\" \"say \"\"hi\"\" now\" \"\"\n\\xx {}{}{a}{\\_b \\$5 $\\{$x$\\}$ \\backslash{}y ~ 50\\% \\&c \\#d}{}\n\\xx {}{a\\_}{b}{ \\$5 $\\{$x$\\}$ \\backslash{}y ~ 50\\% \\&c \\#d}{}\n\\xx {}{a\\_b \\$5 $\\{$x$\\}$ \\backslash{}y ~ 50\\% \\&}{c}{ \\#d}{}\n\\xx {}{a\\_b \\$5 $\\{$x$\\}$ \\backslash{}y ~ 50\\% \\&c \\#}{d}{}{}\n\\xx {}{a\\_b \\$5 $\\{$}{x}{$\\}$ \\backslash{}y ~ 50\\% \\&c \\#d}{}\n\\xx {}{a\\_b \\$5 $\\{$x$\\}$ \\backslash{}}{y}{ ~ 50\\% \\&c \\#d}{}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx -S 'x*' b.txt; ptx -r docs/readme.md; printf '\\nab\\n' | ptx -S '\\n'",
+  "real": {
+   "stdout": "",
+   "stderr": "ptx: error: regular expression has a match of length zero: 'x*'\nptx: error: regular expression has a match of length zero: '\\n'\nptx: error: regular expression has a match of length zero: '\\n'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ptx -G a.txt b.txt c d; ls b.txt; ptx -G a.txt no/x; ptx --f; ptx --w=5x a.txt; ptx -g 0 b.txt; ptx -w 1x b.txt; ptx -w -1 b.txt",
+  "real": {
+   "stdout": "b.txt\n",
+   "stderr": "ptx: extra operand 'c'\nTry 'ptx --help' for more information.\nptx: no/x: No such file or directory\nptx: option '--f' is ambiguous; possibilities: '--flag-truncation' '--format'\nTry 'ptx --help' for more information.\nptx: option '--w=5x' is ambiguous; possibilities: '--width' '--word-regexp'\nTry 'ptx --help' for more information.\nptx: invalid gap width: '0'\nptx: invalid line width: '1x'\nptx: invalid line width: '-1'\n",
+   "status": 1,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "ptx -W '\\(' b.txt; ptx -W '[a' b.txt; ptx -W '\\1' b.txt; ptx -b missing.txt b.txt; ptx -o dir b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "ptx: Unmatched ( or \\( (for regexp '\\\\(')\nptx: Unmatched [, [^, [:, [., or [= (for regexp '[a')\nptx: Invalid back reference (for regexp '\\\\1')\nptx: missing.txt: No such file or directory\nptx: dir: Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ptx -F '' -w 30 long.txt | head -n 3; ptx -F '\\x41' -w 30 long.txt | head -n 2; ptx -F '\\0101' -w 30 long.txt | head -n 2; ptx -F 'a\\cb' -w 30 long.txt | head -n 2",
+  "real": {
+   "stdout": "   the lazy dog   and runs   over\n      the quick   brown fox jumps\n       the lazy   dog and runs\n      Alazy dog   and runs\n      the quick   brown foxA\n      Alazy dog   and runs\n      the quick   brown foxA\n      alazy dog   and runs\n      the quick   brown foxa\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx -w 7 a.txt; ptx -w 1 a.txt; ptx -w 3 -g 1 a.txt; ptx -w 0x20 long.txt | head -n 2; ptx -g 1 b.txt",
+  "real": {
+   "stdout": "      alpha/\n   /   beta/\n   /   delta/\n   /   epsilon/\n   /   gamma/\n   /   zeta\n      alpha/\n   /   beta/\n   /   delta/\n   /   epsilon/\n   /   gamma/\n   /   zeta\n  alpha/\n / beta/\n / delta/\n / epsilon/\n / gamma/\n / zeta\n        lazy dog   and runs    /the\n       the quick   brown fox/\n                                     one two\n                                 one two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx -W 'x*' b.txt; ptx -W '[[:alpha:]]' b.txt; ptx -W '\\w+' a.txt | head -n 2; ptx -S '' a.txt; ptx nums.txt; ptx -G nums.txt | head -n 2",
+  "real": {
+   "stdout": "   zeta                                alpha beta gamma delta epsilon\n                               alpha   beta gamma delta epsilon zeta\n   zeta                                alpha beta gamma delta epsilon\n                               alpha   beta gamma delta epsilon zeta\n                    alpha beta gamma   delta epsilon zeta\n              alpha beta gamma delta   epsilon zeta\n                          alpha beta   gamma delta epsilon zeta\n      alpha beta gamma delta epsilon   zeta\n.xx \"\" \"\" \"1\" \"\"\n.xx \"\" \"\" \"10\" \"\"\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx rows.txt | md5sum; ptx -r rows.txt | md5sum; ptx -G -w 60 rows.txt | md5sum; ptx -f -T logs/*.log | md5sum; ptx -w 45 -g 2 -A logs/*.log docs/* | md5sum",
+  "real": {
+   "stdout": "84ab77b5752934f84fef7c3bfea08aa8  -\nd41d8cd98f00b204e9800998ecf8427e  -\na5ef6af0cac0a56d5eb5b3818852c04b  -\n56a5f55503a45e42254e7ed979353de4  -\n1261531a6151826168101095e58905c4  -\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ptx utf8.txt | od -c | head -n 4; ptx bin.dat | od -c; ptx '' < b.txt",
+  "real": {
+   "stdout": "0000000                                                                \n*\n0000040                               c   a   f 303 251       n   a 303\n0000060 257   v   e     342 202 254  \\n                                \n0000000                                                                \n*\n0000040                               a  \\0   b 001 377     200   t   a\n0000060   i   l  \\n                                                    \n0000100                                                                \n0000120                       a  \\0               b 001 377     200   t\n0000140   a   i   l  \\n                                                \n0000160                                                                \n0000200       a  \\0   b 001 377     200               t   a   i   l  \\n\n0000220\n                                       one two\n                                 one   two\n",
+   "status": 0
+  }
+ },
+ {
   "script": "echo hi | tee out.txt; cat out.txt",
   "real": {
    "stdout": "hi\nhi\n",
@@ -11254,6 +13302,11 @@
    "changes": [
     "file 98ea6e4f216f2fb4 /evs/plum/out.txt"
    ]
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
+   "status": 2
   }
  },
  {
@@ -11402,6 +13455,11 @@
   "real": {
    "stdout": "1\n141\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "bash: line 1: PIPESTATUS isn't supported here; use set -o pipefail and $?\n",
+   "status": 2
   }
  },
  {
@@ -11457,6 +13515,55 @@
     "file 98ea6e4f216f2fb4 /evs/plum/out.txt",
     "file 98ea6e4f216f2fb4 /evs/plum/out2.txt"
    ]
+  }
+ },
+ {
+  "script": "tee x < dir; echo $?; echo hi | tee no/x; echo $?; echo hi | tee x/; echo hi | tee dir/",
+  "real": {
+   "stdout": "1\nhi\n1\nhi\nhi\n",
+   "stderr": "tee: read error: Is a directory\ntee: no/x: No such file or directory\ntee: x/: Is a directory\ntee: dir/: Is a directory\n",
+   "status": 1,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/x"
+   ]
+  }
+ },
+ {
+  "script": "echo hi | tee --output-error=e x; echo hi | tee --output-error=exit dir x; echo $?; ls x",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "tee: ambiguous argument 'e' for '--output-error'\nValid arguments are:\n  - 'warn'\n  - 'warn-nopipe'\n  - 'exit'\n  - 'exit-nopipe'\nTry 'tee --help' for more information.\ntee: dir: Is a directory\nls: cannot access 'x': No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo hi | tee x y; cat x y; echo hi | tee -a x x; cat x; echo hi | tee -; ls ./-",
+  "real": {
+   "stdout": "hi\nhi\nhi\nhi\nhi\nhi\nhi\nhi\n./-\n",
+   "status": 0,
+   "changes": [
+    "file 98ea6e4f216f2fb4 /evs/plum/-",
+    "file 9a294a3cd37e909d /evs/plum/x",
+    "file 98ea6e4f216f2fb4 /evs/plum/y"
+   ]
+  }
+ },
+ {
+  "script": "set -o pipefail; seq 100000 | tee -p x | head -n 1; echo $?; wc -l x",
+  "real": {
+   "stdout": "1\n0\n100000 x\n",
+   "status": 0,
+   "changes": [
+    "file b2bc7d3f8b652d2e /evs/plum/x"
+   ]
+  }
+ },
+ {
+  "script": "set -o pipefail; seq 100000 | tee --output-error=warn x | head -n 1; echo $?; wc -l x; seq 100000 | tee --output-error=exit x | head -n 1; echo $?; rm x",
+  "real": {
+   "stdout": "1\n1\n100000 x\n1\n1\n",
+   "stderr": "tee: 'standard output': Broken pipe\ntee: 'standard output': Broken pipe\n",
+   "status": 0
   }
  },
  {
@@ -11842,6 +13949,68 @@
   "real": {
    "stdout": "banana\n",
    "status": 0
+  }
+ },
+ {
+  "script": "strings -f -t x a.txt; strings -o a.txt; strings -s : -t d a.txt; echo; printf 'abc\\0abcd\\0ab\\0abcde' | strings -t d",
+  "real": {
+   "stdout": "a.txt:       0 alpha beta\na.txt:       b gamma\na.txt:      11 delta epsilon zeta\n      0 alpha beta\n     13 gamma\n     21 delta epsilon zeta\n      0 alpha beta:     11 gamma:     17 delta epsilon zeta:\n      4 abcd\n     12 abcde\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\0\\0\\0b\\0\\0\\0c\\0\\0\\0d\\0\\0\\0' | strings -e L; printf '\\0\\0\\0a\\0\\0\\0b\\0\\0\\0c\\0\\0\\0d' | strings -e B; printf 'xa\\0b\\0c\\0d\\0e\\0' | strings -e l -t d",
+  "real": {
+   "stdout": "abcd\nabcd\n      1 abcde\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "strings -U e utf8.txt; strings -Ux utf8.txt; strings -Ui -n 3 utf8.txt; strings -U l utf8.txt | od -c",
+  "real": {
+   "stdout": "caf\\u00e9 na\\u00efve \\u20ac\ncaf<0xc3a9> na<0xc3af>ve <0xe282ac>\ncaf\n na\nve \n0000000   c   a   f 303       n   a 303   v   e     342  \\n\n0000015\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "strings -n -1 a.txt; strings -n '' a.txt; strings -n 5x a.txt; strings -0 a.txt; strings -n 99999999999999999999 a.txt; strings -U q utf8.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "strings: minimum string length is too big: -1\nstrings: minimum string length is too small: \nstrings: invalid integer argument 5x\nstrings: minimum string length is too small: 0\nstrings: minimum string length is too big: 99999999999999999999\nstrings: invalid argument to -U/--unicode: q\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "strings ''; strings missing.txt a.txt; echo $?; strings /evs/keys; strings < dir; echo $?",
+  "real": {
+   "stdout": "alpha beta\ngamma\ndelta epsilon zeta\n1\n0\n",
+   "stderr": "strings: '': No such file\nstrings: 'missing.txt': No such file\nstrings: Warning: '/evs/keys' is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "strings -n 0x5 a.txt; strings -n 010 a.txt; strings -n 3 -5 a.txt; strings - a.txt; printf 'abcd' | strings -f",
+  "real": {
+   "stdout": "alpha beta\ngamma\ndelta epsilon zeta\nalpha beta\ndelta epsilon zeta\nalpha beta\ngamma\ndelta epsilon zeta\nalpha beta\ngamma\ndelta epsilon zeta\n{standard input}: abcd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'abcd\\r\\nefgh\\x7fijkl\\x1bmnop\\vqr\\n' | strings -w | cat -A; printf 'abcd\\r\\nefgh\\x7fijkl\\x1bmnop\\nab\\tcd\\n' | strings | cat -A",
+  "real": {
+   "stdout": "abcd^M$\nefgh$\nijkl$\nmnop^Kqr$\n$\nabcd$\nefgh$\nijkl$\nmnop$\nab^Icd$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a.txt > opts; strings @opts; strings @nothing",
+  "real": {
+   "stdout": "alpha beta\ngamma\ndelta epsilon zeta\n",
+   "stderr": "strings: '@nothing': No such file\n",
+   "status": 1,
+   "changes": [
+    "file 10fbdce5d5e2ba7e /evs/plum/opts"
+   ]
   }
  }
 ]

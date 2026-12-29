@@ -705,7 +705,7 @@ func sortLines(ctx context.Context, call *Call) int {
 			_, taken, err := parseOldSortKey(words)
 			if err != nil {
 				keyErr = cmp.Or(keyErr, err)
-				return 1
+				return 2
 			}
 			if 0 < taken {
 				parsed.given = append(parsed.given, option{name: "old", value: strings.Join(words[:taken], " ")})

@@ -348,8 +348,8 @@ func cut(ctx context.Context, call *Call) int {
 	}
 	out := bufio.NewWriterSize(call.Stdout, call.Settings.CopyByteCount)
 	defer out.Flush()
-	cutFields := func(line []byte, fields [][]byte) error {
-		if len(fields) < 2 {
+	cutFields := func(line []byte, fields [][]byte, delimited bool) error {
+		if !delimited {
 			if !parsed.has("s") {
 				out.Write(line)
 				return out.WriteByte(end)
@@ -375,12 +375,13 @@ func cut(ctx context.Context, call *Call) int {
 			if err != nil || len(content) == 0 {
 				return err
 			}
-			lines, _ := splitLines(content, end)
-			return errors.Join(cutFields(lines[0], lines), out.Flush())
+			lines, ended := splitLines(content, end)
+			return errors.Join(cutFields(lines[0], lines, ended || 1 < len(lines)), out.Flush())
 		}
 		return errors.Join(call.lines(reader, end).each(func(line []byte, _ bool) error {
 			if unit == "f" {
-				return cutFields(line, bytes.Split(line, []byte(delimiter)))
+				fields := bytes.Split(line, []byte(delimiter))
+				return cutFields(line, fields, 1 < len(fields))
 			}
 			for i, one := range ranges {
 				if len(line) < one[0] {

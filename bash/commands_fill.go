@@ -47,6 +47,8 @@ type filler struct {
 	reader *bufio.Reader
 	out    *bufio.Writer
 	err    error
+	// Nobody reads any more, or the time is over.
+	stopped bool
 
 	crown, tagged, splits, uniform bool
 	width, goal                    int
@@ -72,6 +74,9 @@ type filler struct {
 const endOfInput = -1
 
 func (self *filler) read() int {
+	if self.stopped {
+		return endOfInput
+	}
 	c, err := self.reader.ReadByte()
 	if err != nil {
 		if err != io.EOF {
@@ -275,6 +280,7 @@ func (self *filler) describe(word *fillWord) {
 
 // Makes room in a paragraph that is too long: writes it up to a break that costs little. word is the one being read.
 func (self *filler) flush(word *fillWord) {
+	defer func() { self.stopped = self.stopped || self.out.Flush() != nil || self.ctx.Err() != nil }()
 	if len(self.words) == 0 {
 		self.out.Write(word.text)
 		word.text = nil
