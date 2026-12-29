@@ -928,6 +928,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"record.erase.plan":                       methodAsksAncestry,
 	"record.export":                           methodContent | methodTaints,
 	"record.export.follow":                    methodContent | methodTaints | methodConfirm,
+	"record.hidden":                           methodPlain,
+	"record.hidden.show":                      methodAsksAncestry | methodConfirm,
 	"record.log.checkpoint":                   methodPlain,
 	"record.log.off":                          methodConfirm,
 	"record.log.on":                           methodConfirm,

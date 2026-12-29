@@ -134,6 +134,19 @@ func (self *configRecordAuth) approverMember(sidecarId Id) (Id, bool) {
 	return sidecar.memberId, true
 }
 
+// See recordPersonAnswerAuth: a device a person answers approvals from, in a vault its owner's, elsewhere a log admin's.
+func (self *configRecordAuth) PersonAnswers(repoId Id, sidecarId Id) bool {
+	memberId, ok := self.approverMember(sidecarId)
+	repo := self.acl.repos[repoId]
+	if !ok || repo == nil || repo.deleted {
+		return false
+	}
+	if repo.kind == protocol.RepoKind_REPO_KIND_VAULT {
+		return repo.ownerId == memberId
+	}
+	return self.Admins(repoId, sidecarId)
+}
+
 // Whether the sidecar's admission stands at this view's time. Member and Sponsor go on naming whose a revoked or lapsed
 // one was, for what it signed; one that is suspended or parked may come back.
 func (self *configRecordAuth) WriterStands(sidecarId Id) bool {

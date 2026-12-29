@@ -10,6 +10,7 @@
 //	erased   an entry whose key is gone reads erased, whatever named it; and an ERASE that counts, or the person's own
 //	         erasure of a hidden entry, erases it as any other
 //	listed   HiddenCounts names each such eraser once, with what it hides
+//	answered a person's "Show them again" (record_hidden_answer.go) has a named eraser's hide a named entry no more
 //
 // An erasure entry of a writer removed as compromised hides in the same way: its pin is the writer's to pick.
 // A log read into reserved storage (record_payload_generation.go) drops the text of a hidden entry as of an erased one.
@@ -44,39 +45,56 @@ func (self RecordEntryState) TextGone() bool {
 	return self.KeyGone() || self == RecordEntryHidden
 }
 
-// What the ERASEs a device can't vouch for name in one log, each by the first eraser.
+// What the ERASEs a device can't vouch for name in one log, each with its erasers in the order read, and what a person
+// answered to them.
 type recordHidden struct {
-	keys     map[RecordSlotKey]Id
-	entryIds map[Id]Id
+	keyErasers     map[RecordSlotKey][]Id
+	entryIdErasers map[Id][]Id
+	// a person's answers (record_hidden_answer.go), which outlast what was read of the log: they hold whichever of the
+	// two is read first
+	shown map[recordShownText]bool
+	// the entries an answer shows whose bodies were dropped as they were hidden, for this sync to read again
+	again []*RecordReadEntry
 }
 
-// Takes what an ERASE by eraserId names. A key or an entry named twice stays its first eraser's.
-func (self *recordReadLog) hideNamedWithLock(eraserId Id, keys []*RecordSlotKey, entryIds [][]byte) {
+// The log's, made at its first use.
+func (self *recordReadLog) hiddenWithLock() *recordHidden {
 	if self.hidden == nil {
-		self.hidden = &recordHidden{keys: map[RecordSlotKey]Id{}, entryIds: map[Id]Id{}}
+		self.hidden = &recordHidden{keyErasers: map[RecordSlotKey][]Id{}, entryIdErasers: map[Id][]Id{}, shown: map[recordShownText]bool{}}
 	}
+	return self.hidden
+}
+
+// Takes what an ERASE by eraserId names.
+func (self *recordReadLog) hideNamedWithLock(eraserId Id, keys []*RecordSlotKey, entryIds [][]byte) {
+	hidden := self.hiddenWithLock()
 	for _, key := range keys {
-		if _, held := self.hidden.keys[*key]; !held {
-			self.hidden.keys[*key] = eraserId
+		if !slices.Contains(hidden.keyErasers[*key], eraserId) {
+			hidden.keyErasers[*key] = append(hidden.keyErasers[*key], eraserId)
 		}
 	}
 	for _, entryId := range entryIds {
-		if len(entryId) != len(Id{}) {
-			continue
-		}
-		if _, held := self.hidden.entryIds[Id(entryId)]; !held {
-			self.hidden.entryIds[Id(entryId)] = eraserId
+		if len(entryId) == len(Id{}) && !slices.Contains(hidden.entryIdErasers[Id(entryId)], eraserId) {
+			hidden.entryIdErasers[Id(entryId)] = append(hidden.entryIdErasers[Id(entryId)], eraserId)
 		}
 	}
 }
 
-// The eraser of an ERASE that names entry, by its id or by a copy's key.
+// The first eraser of an ERASE that names entry, by its id or by a copy's key, whom no person answered for it.
 func (self *recordHidden) eraserOf(entry *RecordReadEntry) (Id, bool) {
-	if eraserId, ok := self.entryIds[entry.EntryId]; ok {
+	unanswered := func(eraserIds []Id) (Id, bool) {
+		for _, eraserId := range eraserIds {
+			if !self.shown[recordShownText{eraserId: eraserId, entryId: entry.EntryId}] {
+				return eraserId, true
+			}
+		}
+		return Id{}, false
+	}
+	if eraserId, ok := unanswered(self.entryIdErasers[entry.EntryId]); ok {
 		return eraserId, true
 	}
 	for _, entryCopy := range entry.Copies {
-		if eraserId, ok := self.keys[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}]; ok {
+		if eraserId, ok := unanswered(self.keyErasers[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}]); ok {
 			return eraserId, true
 		}
 	}
@@ -93,11 +111,12 @@ func (self *recordReadLog) hideWithLock(entry *RecordReadEntry) bool {
 	if !named {
 		return false
 	}
+	before := entry.State
 	recordEraseEntryWithLock(entry)
 	if self.withdrawWithLock == nil {
 		entry.State = RecordEntryHidden
 	}
-	entry.HiddenBy = eraserId
+	entry.HiddenBy, entry.hiddenState = eraserId, before
 	return true
 }
 

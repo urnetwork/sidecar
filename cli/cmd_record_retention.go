@@ -286,7 +286,7 @@ func runUrRecordRetention(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err := cli.callDaemon(ctx, urMethodRecordRetentionShow, params, false, reply); err != nil {
 			return err
 		}
-		cli.printf("log %s: class 7 (retention, log_settings, checkpoint, ledger_scope) lasts as long as the log\n", reply.LogId)
+		cli.printf("log %s: class 7 (retention, log_settings, checkpoint, ledger_scope, redaction_confirm, shown_again) lasts as long as the log\n", reply.LogId)
 		for _, policy := range reply.Policies {
 			printUrRecordRetentionPolicy(cli.printed(), policy)
 		}
