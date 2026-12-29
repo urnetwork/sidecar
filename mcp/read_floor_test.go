@@ -23,6 +23,13 @@ func (self *fakeMcpToolNetwork) McpModelFloor(ctx context.Context, networkId sid
 	return self.floorRule, self.floorErr
 }
 
+// The settings can't be read, and their store gave no answer.
+func (self *fakeMcpToolNetwork) McpModelFloorAway(ctx context.Context, networkId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return errors.Is(self.floorErr, sidecar.ErrStorageHolderOffline)
+}
+
 // Only the process the test's grant names holds it.
 func (self *fakeMcpToolNetwork) McpReadGrant(process sidecar.ProcessIdentity, harness string) (sidecar.Id, error) {
 	self.stateLock.Lock()
