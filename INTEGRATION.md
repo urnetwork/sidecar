@@ -6795,6 +6795,8 @@ A person attaches to the agent running on their own desktop from the phone or fr
 - In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
   link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
   it. Dana's devices still read Dana's synced sessions (owner decision 1144).
+- The second member can't ask for all of Dana's desktop. They ask for one session that Dana shows her team, and only once
+  she approves it do they see whether that session works; they learn nothing of her others. She can take it back.
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
