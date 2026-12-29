@@ -7,6 +7,8 @@ their own account.
 Examples:
   ur team delete plum-team
       deletes plum-team, once you typed its name again
+  ur team delete "Garden friends"
+      a Team whose name has a space in it
 
 See also:
   ur takeout

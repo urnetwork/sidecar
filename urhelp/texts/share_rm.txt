@@ -8,9 +8,9 @@ Options:
       the part of the link between share/ and #
 
 Examples:
-  ur share rm 7f3k9q2m
+  ur share rm mzxw6ytboi4dsnrqgeztinbvgy
       that link works no more
-  ur share rm 7f3k9q2m --network=plum-home
+  ur share rm mzxw6ytboi4dsnrqgeztinbvgy --network=plum-home
       the same, where this computer is in several networks
 
 See also:

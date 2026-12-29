@@ -11,7 +11,7 @@ Examples:
       the links that still work
   ur share add plan.pdf
       a link that gets plan.pdf once, within a day
-  ur share rm 7f3k9q2m
+  ur share rm mzxw6ytboi4dsnrqgeztinbvgy
       ends a link before its time
 
 See also:
