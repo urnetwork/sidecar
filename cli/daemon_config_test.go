@@ -337,8 +337,9 @@ func TestUrTunIpClaimsAnAddressInTheLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
 	world.standing(running, network)
+	// after the follower's own, which it installs before it stands and which has no key to seal with here
+	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
 	daemon := world.daemon(running)
 
 	client, err := sidecar.DialDaemon(world.ctx, daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
