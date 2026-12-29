@@ -2,8 +2,9 @@
 
 // Which callers may take the member scope over ur daemon's own follower, by name, and no other: its team.read.* and
 // member.review.* methods, its listing of the member's other devices, its search of the member's sessions, and its
-// program.export and program.share methods, each once it checked the person's control session. Everything else an app
-// calls keeps the refusal it has where no member replica is registered.
+// program.export and program.share methods, each once it checked the person's control session, and what reaches the
+// member's own agents' enclaves. Everything else an app calls keeps the refusal it has where no member replica is
+// registered.
 
 package sidecar
 
@@ -75,8 +76,9 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	}
 }
 
-// An enclave's tools stop at the scope without a member replica: what follows it asks whether the run is live again.
-func TestMemberTeamScopeRefusesEnclaveToolsWithoutAReplica(t *testing.T) {
+// The enclaves' tools of an agent that ur daemon hosts pass the scope with no member replica, as an app's do: what follows
+// it asks whether the run is live again. No scope stands once the daemon's generation has ended.
+func TestMemberTeamScopeServesEnclaveToolsWithoutAReplica(t *testing.T) {
 	core, _, net, _ := newTestMemberTeamScope(t)
 	testConsentRowsRepo(net, net.owner, "enclave tools vault", protocol.RepoKind_REPO_KIND_VAULT)
 	core.settings = testDefaultSettings()
@@ -109,8 +111,53 @@ func TestMemberTeamScopeRefusesEnclaveToolsWithoutAReplica(t *testing.T) {
 		t.Fatalf("with a member replica the run was asked %d times", count)
 	}
 	requireTestDaemonMemberScope(t, core, net.ownerMemberId)
-	if count := asked(); count != 1 {
+	if count := asked(); count < 2 {
 		t.Fatalf("without one the run was asked %d times", count)
+	}
+	if scope, err := core.settledMemberScope(t.Context(), net.ownerMemberId); err != nil || !scope.Current() {
+		t.Fatalf("the scope behind a command or a continued run in an enclave: %v", err)
+	}
+	core.generationRefused(core.Identity().Generation)
+	if count := asked(); count != 1 {
+		t.Fatalf("with its generation ended the run was asked %d times", count)
+	}
+	if scope, err := core.settledMemberScope(t.Context(), net.ownerMemberId); scope != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("the scope of an ended generation: %v", err)
+	}
+}
+
+// The names behind which the daemon's form stands, and an agent's own list there: another device is left out of it.
+func TestRemoteHarnessScopeWithoutAReplica(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	memberId, ok := configRowMember(core.MemberReplica().follower.VerifiedState().SidecarRow(devices.local.device))
+	if !ok {
+		t.Fatal("the fixture has no member")
+	}
+	if list, _, _, err := core.remoteHarnessTargets(t.Context(), ""); err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Id != name {
+		t.Fatalf("an agent's list with a member replica: %v", err)
+	}
+	dials := count.Load()
+	requireTestDaemonMemberScope(t, core, memberId)
+	if scope, err := core.remoteHarnessScope("enclave:studio")(t.Context(), memberId); err != nil || !scope.Current() {
+		t.Errorf("the scope behind an enclave: %v", err)
+	}
+	for _, other := range []string{name, ""} {
+		if scope, err := core.remoteHarnessScope(other)(t.Context(), memberId); scope != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Errorf("the scope behind %q: %v", other, err)
+		}
+	}
+	if list, _, _, err := core.remoteHarnessTargets(t.Context(), name); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Errorf("another device named by an agent: %v", err)
+	}
+	list, targets, _, err := core.remoteHarnessTargets(t.Context(), "")
+	if err != nil || len(list.Harnesses) != 0 || len(targets) != 0 || !slices.Contains(list.NotBuilt, "devices") {
+		t.Errorf("an agent's list without one: %v, %v", list, err)
+	}
+	if session, err := core.openRemoteHarness(t.Context(), name, Id{}); session != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Errorf("another device opened: %v", err)
+	}
+	if count.Load() != dials {
+		t.Errorf("%d dials", count.Load()-dials)
 	}
 }
 
@@ -188,14 +235,16 @@ func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
 	}
 }
 
-// Only the daemon's own reads name the forms that work without a member replica.
+// Only the daemon's own reads, and what reaches the member's enclaves, name the forms that work without a member replica.
 func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
-		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
-		"withDaemonMemberTeamScope":    {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
-		"memberTeamScopeCaptureOf":     {"member_team_scope.go", "program_export_sheet.go"},
-		"memberTeamFollower":           {"member_team_scope.go"},
-		"safetyApprovalSourceHere":     {"member_review_daemon.go", "safety_modes_native.go"},
+		"captureDaemonMemberTeamScope":         {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
+		"withDaemonMemberTeamScope":            {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
+		"captureEnclaveMemberTeamScope":        {"harness_remote_controller.go", "harness_remote_roster.go", "member_team_scope.go"},
+		"captureSettledEnclaveMemberTeamScope": {"enclave_tools.go", "harness_remote_roster.go", "member_team_scope.go"},
+		"memberTeamScopeCaptureOf":             {"member_team_scope.go", "program_export_sheet.go"},
+		"memberTeamFollower":                   {"member_team_scope.go"},
+		"safetyApprovalSourceHere":             {"member_review_daemon.go", "safety_modes_native.go"},
 	}
 	found := map[string]map[string]bool{}
 	for goFile, file := range parseRootFiles(t) {
