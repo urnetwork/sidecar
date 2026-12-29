@@ -331,3 +331,27 @@ func TestEvsReplayOrderSendsWhatEachVersionNamesFirst(t *testing.T) {
 		}
 	}
 }
+
+// While nothing is written during a list, no round goes past an entry that a version still to come cites: such a version
+// can wait for the next round behind a path epoch of its own ref. Here a cited entry isn't found any more once it was
+// written over.
+func TestEvsReplayOrderRoundsHoldWhatAWaitingVersionCites(t *testing.T) {
+	for seed := range uint64(300) {
+		for _, betweenCount := range []int{0, 40} {
+			test := &evsReplayOrderTest{
+				t: t, random: rand.New(rand.NewPCG(seed, 2)), source: map[Id]*evsReplayOrderTestRef{}, arrived: map[Id]*evsReplayOrderTestRef{},
+				entryVersions: map[evsReseedOrderPath]uint64{}, listed: map[Id]uint64{},
+			}
+			test.commit(400)
+			for round := range 3 {
+				if err := test.replay(0, false); err != nil {
+					t.Fatalf("seed %d, round %d, %d commits between rounds: %v", seed, round, betweenCount, err)
+				}
+				test.commit(betweenCount)
+			}
+			if err := test.replay(0, true); err != nil {
+				t.Fatalf("seed %d, the last round, %d commits between rounds: %v", seed, betweenCount, err)
+			}
+		}
+	}
+}

@@ -16,7 +16,8 @@
 //	          judges what is sent, as it does in a ring that has no hold
 //	round     while the source still takes pushes, a round's list isn't of one moment. A version that names what isn't
 //	          listed yet waits for the next round, and so does a path epoch that the round before hadn't listed, since a
-//	          version from before it may be missing in this list
+//	          version from before it may be missing in this list. A ref that is held back for a version of one that
+//	          waits, waits with it
 //
 // What a ref's versions name is read once, before the first of them is sent. Held in memory are a few words for each
 // version that names another ref and for each git-mode ref, and once a ring was met, the paths that a held ref is held
@@ -460,7 +461,7 @@ func (self *evsReplayOrder) before(ref *evsReplayOrderRef) (*evsReplayOrderAsk, 
 	}
 	for _, pair := range ref.namedBy {
 		namingVersion := pair.version()
-		if namingVersion == 0 || pair.unheldVersion == version || pair.ref.isStopped || pair.ref.isWaiting && !beginsEpoch {
+		if namingVersion == 0 || pair.unheldVersion == version || pair.ref.isStopped {
 			continue
 		}
 		isMet, err := self.meets(pair)
