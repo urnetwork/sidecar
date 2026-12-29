@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -428,10 +429,17 @@ func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, 
 	return nil, ErrStorageStoreUnreachable
 }
 
+// The requests of a retired client that may still write (RetireStorageClientEndpoints).
+type RetiredStorageWrites struct {
+	// closed once each of them is answered or given up
+	ended <-chan struct{}
+	// their routes when the client was retired, sorted, without what a call puts into one
+	routes []string
+}
+
 // Prevents retained clients from contacting the store after the host retires it. What evs was sent before may still
-// write: the channel is closed once each such request is answered or given up, and nil where none is under way
-// (AwaitRetiredStorageWrites).
-func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) <-chan struct{} {
+// write: the answer names it, and is nil where none is under way (AwaitRetiredStorageWrites).
+func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) *RetiredStorageWrites {
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: retiredStorageEndpoint{}, PeerAuthenticated: true}
 	if gkm != nil {
 		_ = gkm.SetStoreEndpoint(endpoint)
@@ -445,8 +453,8 @@ func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) <-chan struct{} {
 
 // Waits until the writes a retired client had under way are over (RetireStorageClientEndpoints), with the join's status
 // saying so (StorageJoinStatus.FinishingWrites). Each is one request, a part of a large file and not the file, and ends
-// within EvsSettings.RequestTimeout. Called with no lock held.
-func (self *Sidecar) AwaitRetiredStorageWrites(writes <-chan struct{}) {
+// within EvsSettings.RequestTimeout. The log says how long it was, since a person waits for it. Called with no lock held.
+func (self *Sidecar) AwaitRetiredStorageWrites(writes *RetiredStorageWrites) {
 	if writes == nil {
 		return
 	}
@@ -461,5 +469,8 @@ func (self *Sidecar) AwaitRetiredStorageWrites(writes <-chan struct{}) {
 	}
 	finishing(true)
 	defer finishing(false)
-	<-writes
+	since := self.clock.Now()
+	<-writes.ended
+	self.log.Infof("[storage]the change of stores waited %s for what this device still sent: %s",
+		self.clock.Now().Sub(since).Round(time.Millisecond), strings.Join(writes.routes, ", "))
 }
