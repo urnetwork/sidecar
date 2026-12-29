@@ -1,0 +1,96 @@
+package urbash
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"time"
+
+	"github.com/urnetwork/sidecar/bash"
+)
+
+// What a script of `ur bash` runs with.
+type Args struct {
+	Evs Evs
+	// /tmp: this device's own folder, which is never in EVS.
+	Temporary bash.Files
+	// Where it starts, /tmp for "".
+	Dir string
+	Env map[string]string
+	// The bundled commands by name, each callable with or without `ur` in front, and rg.
+	Commands map[string]bash.Command
+	// Says more of a command there is none of.
+	Missing func(name string) string
+	// The person's name in the network and the device's, for whoami and hostname.
+	User string
+	Host string
+	Now  func() time.Time
+	Zone *time.Location
+	// Nil for the defaults.
+	Settings     *Settings
+	BashSettings *bash.Settings
+	Stdin        io.Reader
+	Stdout       io.Writer
+	Stderr       io.Writer
+}
+
+var errNoEvs = errors.New("ur bash needs a network, a folder for /tmp and a clock")
+
+// Runs a script and answers its exit status. An error is why it was stopped: a limit, its context, or that the person
+// has to allow something first.
+func Run(ctx context.Context, args *Args, script string) (int, error) {
+	if args == nil || args.Evs == nil || args.Temporary == nil || args.Now == nil {
+		return bash.StatusUsage, errNoEvs
+	}
+	settings, bashSettings, stderr := args.Settings, args.BashSettings, args.Stderr
+	if settings == nil {
+		settings = DefaultSettings()
+	}
+	if bashSettings == nil {
+		bashSettings = bash.DefaultSettings()
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	dir := args.Dir
+	if dir == "" {
+		dir = "/tmp"
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	evsFiles := NewEvsFiles(args.Evs, settings, args.Now, stop)
+	commands := maps.Clone(args.Commands)
+	if commands == nil {
+		commands = map[string]bash.Command{}
+	}
+	commands["buffer"] = func(_ context.Context, call *bash.Call) int {
+		if err := evsFiles.Buffer(); err != nil {
+			return call.Fail("%s", err)
+		}
+		return 0
+	}
+	commands["sync"] = func(ctx context.Context, call *bash.Call) int {
+		err := evsFiles.Sync(ctx)
+		if errors.Is(err, errNotBuffering) {
+			// everything is saved already, which is what the Unix command makes sure of
+			return 0
+		}
+		return call.FailFiles("/evs", err)
+	}
+	status, err := bash.Run(ctx, &bash.Args{
+		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, map[string]bash.Files{"evs": evsFiles, "tmp": args.Temporary}, args.Now),
+		Dir: dir, Env: args.Env, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
+	}, script)
+	if dropped := evsFiles.Drop(); 0 < dropped {
+		text := "changes weren't"
+		if dropped == 1 {
+			text = "change wasn't"
+		}
+		fmt.Fprintf(stderr, "bash: the script ended before sync, so %d %s saved\n", dropped, text)
+		status = max(status, 1)
+	}
+	return status, err
+}

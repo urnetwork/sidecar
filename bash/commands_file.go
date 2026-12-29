@@ -70,8 +70,10 @@ func changeMode(ctx context.Context, call *Call) int {
 }
 
 // Walks a file and, for a folder, all below it, a folder before what it holds. visit may skip a folder with
-// fs.SkipDir. after is called for a folder once it is done, and may be nil.
+// fs.SkipDir. after is called for a folder once it is done, and may be nil. It goes on past a folder that can't be read,
+// and answers each of those at its end, joined.
 func (self *Call) walk(ctx context.Context, name string, follow bool, visit func(name string, info fs.FileInfo, depth int) error, after func(name string, depth int) error) error {
+	unread := []error{}
 	var step func(name string, depth int) error
 	step = func(name string, depth int) error {
 		if err := ctx.Err(); err != nil {
@@ -99,7 +101,8 @@ func (self *Call) walk(ctx context.Context, name string, follow bool, visit func
 		}
 		entries, err := self.Files.ReadDir(ctx, self.Path(name))
 		if err != nil {
-			return err
+			unread = append(unread, pathError("open", name, systemCause(err)))
+			return nil
 		}
 		for _, entry := range entries {
 			if err := step(joinName(name, entry.Name()), depth+1); err != nil {
@@ -111,7 +114,23 @@ func (self *Call) walk(ctx context.Context, name string, follow bool, visit func
 		}
 		return nil
 	}
-	return step(name, 0)
+	if err := step(name, 0); err != nil {
+		return err
+	}
+	return errors.Join(unread...)
+}
+
+// Says each thing a walk couldn't read, after words for what the command would have done with it. The path is quoted
+// where %s stands in those words, and what went wrong comes last. It answers 1 where there was one.
+func (self *Call) failWalk(name string, err error, words string) int {
+	errs := separateErrors(err)
+	for _, err := range errs {
+		if file := (*fs.PathError)(nil); errors.As(err, &file) && file.Op == "open" {
+			name = file.Path
+		}
+		self.Fail(words+": %s", quoteOperand(name), errorText(err))
+	}
+	return min(1, len(errs))
 }
 
 // A name inside a folder as it was typed, so that messages keep the script's own words.
@@ -257,10 +276,7 @@ func (self *copier) copy(ctx context.Context, from string, to string) int {
 		}
 		return nil
 	})
-	if err != nil {
-		return call.Fail("cannot stat %s: %s", quoteOperand(from), errorText(err))
-	}
-	return status
+	return max(status, call.failWalk(from, err, "cannot access %s"))
 }
 
 // Where a source goes: into the folder under its own last name, or to the target itself.
@@ -394,7 +410,12 @@ func removeFiles(ctx context.Context, call *Call) int {
 				continue
 			}
 			err = call.Files.Remove(ctx, call.Path(name))
-		} else {
+		} else if err = call.Files.Remove(ctx, call.Path(name)); err == nil {
+			if parsed.has("v") {
+				call.print("removed %s%s\n", map[bool]string{true: "directory "}[info.IsDir()], quoteOperand(name))
+			}
+		} else if errors.Is(err, ErrNotEmpty) {
+			// one that may not be taken away at all, as a repository may not, has said so before its files are touched
 			err = call.removeAll(ctx, name, func(name string, folder bool) {
 				if parsed.has("v") {
 					call.print("removed %s%s\n", map[bool]string{true: "directory "}[folder], quoteOperand(name))

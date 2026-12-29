@@ -22,6 +22,38 @@ func NewTreeFiles(settings *Settings, nameFiles map[string]Files, now func() tim
 	return &TreeFiles{settings: settings, nameFiles: nameFiles, started: now()}
 }
 
+// Each part's files as one command sees them.
+func (self *TreeFiles) ForCommand() (files Files, save func(ctx context.Context) error) {
+	seen, saves := &TreeFiles{settings: self.settings, nameFiles: map[string]Files{}, started: self.started}, []func(ctx context.Context) error{}
+	for name, part := range self.nameFiles {
+		seen.nameFiles[name] = part
+		if inner, ok := part.(CommandFiles); ok {
+			partFiles, savePart := inner.ForCommand()
+			seen.nameFiles[name] = partFiles
+			saves = append(saves, func(ctx context.Context) error { return below("/"+name, savePart(ctx)) })
+		}
+	}
+	return seen, func(ctx context.Context) error {
+		errs := []error{}
+		for _, save := range saves {
+			errs = append(errs, separateErrors(save(ctx))...)
+		}
+		return errors.Join(errs...)
+	}
+}
+
+// Errors of a part under the names they have in the tree.
+func below(folder string, err error) error {
+	errs := []error{}
+	for _, err := range separateErrors(err) {
+		if inner := (*fs.PathError)(nil); errors.As(err, &inner) {
+			err = pathError(inner.Op, path.Join(folder, inner.Path), inner.Err)
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
 // The part a name is in and its name there. ok is false for the root, and for a name in none.
 func (self *TreeFiles) part(name string) (files Files, inner string, ok bool) {
 	first, rest, _ := strings.Cut(strings.TrimPrefix(name, "/"), "/")

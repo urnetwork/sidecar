@@ -282,7 +282,7 @@ func (self *grepper) name(ctx context.Context, name string, recursive bool, impl
 			return given.name == list && matched
 		})
 	}
-	return self.call.walk(ctx, name, self.parsed.has("R"), func(full string, info fs.FileInfo, depth int) error {
+	err = self.call.walk(ctx, name, self.parsed.has("R"), func(full string, info fs.FileInfo, depth int) error {
 		base := path.Base(full)
 		if info.IsDir() {
 			if 0 < depth && globbed("exclude-dir", base) {
@@ -304,6 +304,17 @@ func (self *grepper) name(ctx context.Context, name string, recursive bool, impl
 		say(shown, err)
 		return nil
 	}, nil)
+	if err == errGrepDone || err != nil && (isPipeClosed(err) || ctx.Err() != nil) {
+		return err
+	}
+	for _, err := range separateErrors(err) {
+		unread := name
+		if file := (*fs.PathError)(nil); errors.As(err, &file) {
+			unread = file.Path
+		}
+		say(unread, err)
+	}
+	return nil
 }
 
 func (self *grepper) file(ctx context.Context, name string, shown string) error {

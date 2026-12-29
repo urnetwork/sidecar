@@ -29,6 +29,15 @@ type Files interface {
 	SetTime(ctx context.Context, name string, changed time.Time) error
 }
 
+// Files that keep what one command changed together, once it has ended, are also this. A removed folder is then one
+// change and not one for each file.
+type CommandFiles interface {
+	Files
+	// The files as one command sees them. save keeps its changes, or answers why it couldn't, with each file's name in an
+	// fs.PathError.
+	ForCommand() (files Files, save func(ctx context.Context) error)
+}
+
 // An open file. Close reports whether what was written is kept.
 type File interface {
 	io.Reader

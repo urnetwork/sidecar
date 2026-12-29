@@ -2,6 +2,7 @@ package bash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -52,6 +53,20 @@ func (self *Call) Fail(format string, values ...any) int {
 // Says that a file can't be used, in GNU's words, and answers 1.
 func (self *Call) FailFile(name string, err error) int {
 	return self.Fail("%s: %s", quoteName(name), errorText(err))
+}
+
+// Says each of the errors that errors.Join put together, under its file's name below a folder, and answers 1 where there
+// is one.
+func (self *Call) FailFiles(folder string, err error) int {
+	errs := separateErrors(err)
+	for _, err := range errs {
+		if file := (*fs.PathError)(nil); errors.As(err, &file) {
+			self.FailFile(path.Join(folder, file.Path), err)
+		} else {
+			self.Fail("%s", errorText(err))
+		}
+	}
+	return min(1, len(errs))
 }
 
 // Reads the words' options. After a mistake it has said so, and the status is what the command ends with.

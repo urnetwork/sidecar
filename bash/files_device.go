@@ -15,14 +15,26 @@ import (
 // substitution's /dev/fd/N. A script's /dev/stdin, /dev/stdout and /dev/stderr are its own streams, which run.go opens.
 type deviceFiles struct {
 	Files
-	settings *Settings
+	pipes *substitutionPipes
+}
 
+// The pipes of a run's process substitutions by their names, for all of its commands.
+type substitutionPipes struct {
 	stateLock sync.Mutex
 	namePipes map[string]*substitutionPipe
 }
 
-func newDeviceFiles(files Files, settings *Settings) *deviceFiles {
-	return &deviceFiles{Files: files, settings: settings, namePipes: map[string]*substitutionPipe{}}
+func newDeviceFiles(files Files) *deviceFiles {
+	return &deviceFiles{Files: files, pipes: &substitutionPipes{namePipes: map[string]*substitutionPipe{}}}
+}
+
+// The files as one command sees them, and what saves its changes once it has ended.
+func (self *deviceFiles) forCommand() (files *deviceFiles, save func(ctx context.Context) error) {
+	if inner, ok := self.Files.(CommandFiles); ok {
+		seen, save := inner.ForCommand()
+		return &deviceFiles{Files: seen, pipes: self.pipes}, save
+	}
+	return self, func(context.Context) error { return nil }
 }
 
 const deviceFolder = "/dev"
@@ -95,9 +107,9 @@ func (self *deviceFiles) deviceInfo(name string) (info fs.FileInfo, ok bool, err
 }
 
 func (self *deviceFiles) pipe(name string) *substitutionPipe {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.namePipes[name]
+	self.pipes.stateLock.Lock()
+	defer self.pipes.stateLock.Unlock()
+	return self.pipes.namePipes[name]
 }
 
 // The devices are nobody's to change.

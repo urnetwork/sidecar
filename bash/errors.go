@@ -49,6 +49,25 @@ func errorText(err error) string {
 	return err.Error()
 }
 
+// An error without the path io/fs put before it.
+func systemCause(err error) error {
+	if inner := (*fs.PathError)(nil); errors.As(err, &inner) {
+		return inner.Err
+	}
+	return err
+}
+
+// The errors that errors.Join put together, one alone as itself.
+func separateErrors(err error) []error {
+	if err == nil {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return joined.Unwrap()
+	}
+	return []error{err}
+}
+
 // A system's error as one of this package's, for files that are on a disk.
 func systemError(err error) error {
 	for _, pair := range []struct {

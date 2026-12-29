@@ -206,7 +206,14 @@ func (self *script) exec(ctx context.Context, args []string) error {
 		}
 		return interp.ExitStatus(StatusNotFound)
 	}
+	files, save := self.files.forCommand()
+	call.Files = files
 	status := command(ctx, call)
+	if err := ctx.Err(); err != nil {
+		// stopped, and what it didn't finish isn't saved
+		return err
+	}
+	status = max(status, call.FailFiles("", save(ctx)))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -315,12 +322,12 @@ func (self *shell) substitute(ctx context.Context, operator syntax.ProcOperator)
 	reader, writer := io.Pipe()
 	pipe := &substitutionPipe{reader: reader, writer: writer, inward: operator == syntax.CmdIn}
 	name := func() string {
-		self.files.stateLock.Lock()
-		defer self.files.stateLock.Unlock()
+		self.files.pipes.stateLock.Lock()
+		defer self.files.pipes.stateLock.Unlock()
 		self.substitutionCount += 1
 		// above the numbers a script's own redirections take
 		name := deviceFolder + "/fd/" + strconv.Itoa(self.settings.SubstitutionNumber+self.substitutionCount)
-		self.files.namePipes[name] = pipe
+		self.files.pipes.namePipes[name] = pipe
 		return name
 	}()
 	// a command that never opens its end must not hold the other one up
@@ -334,9 +341,9 @@ func (self *shell) substitute(ctx context.Context, operator syntax.ProcOperator)
 		OpenConsumer: func(context.Context, int) (io.ReadWriteCloser, error) { return pipe.consumer(), nil },
 		Cleanup: func() error {
 			stop()
-			self.files.stateLock.Lock()
-			defer self.files.stateLock.Unlock()
-			delete(self.files.namePipes, name)
+			self.files.pipes.stateLock.Lock()
+			defer self.files.pipes.stateLock.Unlock()
+			delete(self.files.pipes.namePipes, name)
 			return nil
 		},
 	}, nil

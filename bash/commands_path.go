@@ -948,9 +948,7 @@ func diskUsage(ctx context.Context, call *Call) int {
 			}
 			return nil
 		})
-		if err != nil {
-			status = call.Fail("cannot access %s: %s", quoteOperand(name), errorText(err))
-		}
+		status = max(status, call.failWalk(name, err, "cannot access %s"))
 	}
 	if parsed.has("c") {
 		put(total, "total")
