@@ -132,7 +132,7 @@ const harnessEvsDropPendingWarning = "a drop lists this version: from not_before
 // The evs tools' refusals, each constant, MCP's meaning in the Harness's words.
 var (
 	errHarnessEvsUnavailable = errors.New("this sidecar holds no evs client for the network yet: the person can run ur status in their own terminal")
-	errHarnessEvsPath        = errors.New("path is names joined by /, with no empty name and no . or ..")
+	errHarnessEvsPath        = errors.New("path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is")
 	errHarnessEvsErased      = errors.New("this version was erased")
 	errHarnessEvsAbsent      = errors.New("nothing stands at that path")
 	errHarnessEvsConflict    = errors.New("the path moved past base_version: read it again and write on its version")
@@ -372,6 +372,11 @@ func harnessEvsError(err error) error {
 	case errors.Is(err, ErrEvsWriteInvalid):
 		return errHarnessEvsInvalid
 	}
+	if isFile, isDirectory := EvsOtherKind(err); isFile {
+		return errHarnessEvsFile
+	} else if isDirectory {
+		return errHarnessEvsFolder
+	}
 	return err
 }
 
@@ -420,6 +425,8 @@ type harnessEvsListIn struct {
 	IncludeIndex bool   `json:"include_index,omitempty"`
 	// ls's limit on a path of /evs; nil for every entry
 	limit *int
+	// what evs_read says of a folder that it lists
+	note string
 }
 
 // One child a listing names, MCP's.
@@ -441,6 +448,8 @@ type harnessEvsListOut struct {
 	Entries     []*harnessEvsEntryOut `json:"entries"`
 	// Entries past the limit that the call gave.
 	More int `json:"more,omitempty"`
+	// Why this is a list, where a read was asked for.
+	Note string `json:"note,omitempty"`
 }
 
 // evs_history's arguments, MCP's.
@@ -676,7 +685,7 @@ func harnessEvsPlaceOf(ctx context.Context, tool *harnessDesignTool, network har
 	}
 	switch {
 	case !isFolder && place.RepoId == (Id{}):
-		return nil, nil, ErrEvsPlaceRepo
+		return nil, nil, places.Explained(ErrEvsPlaceRepo, repo, path)
 	case !isFolder && place.Path == "":
 		return nil, nil, errHarnessEvsPath
 	}
@@ -702,12 +711,12 @@ func (self *EvsPlace) readArgs() *EvsReadArgs {
 }
 
 // The entries of /evs: the repositories, as evs_repos names them.
-func harnessEvsRootList(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, limit *int) (*HarnessToolResult, error) {
+func harnessEvsRootList(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, limit *int, note string) (*HarnessToolResult, error) {
 	repos, err := harnessEvsRepoRows(ctx, tool, network)
 	if err != nil {
 		return nil, err
 	}
-	out := &harnessEvsListOut{Path: evsPlaceRoot, Entries: []*harnessEvsEntryOut{}}
+	out := &harnessEvsListOut{Path: evsPlaceRoot, Entries: []*harnessEvsEntryOut{}, Note: note}
 	for _, repo := range repos {
 		entry := &harnessEvsEntryOut{Name: repo.Repo, Kind: "repo"}
 		if repo.Locked {
@@ -737,7 +746,7 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 		return nil, err
 	}
 	if place.RepoId == (Id{}) {
-		return harnessEvsRootList(ctx, tool, call, network, self.limit)
+		return harnessEvsRootList(ctx, tool, call, network, self.limit, self.note)
 	}
 	repoId, path := place.RepoId, place.Path
 	if err := harnessGuard([]harnessGuardTarget{harnessEvsPlaceTarget(ctx, network, place, harnessRepoList)}); err != nil {
@@ -762,14 +771,14 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 	listed.Settings, listed.IndexFiles = true, self.IncludeIndex
 	listing, err := repo.List(ctx, listed)
 	if err != nil {
-		return nil, harnessEvsError(err)
+		return nil, harnessEvsAbsentError(ctx, tool, network, repo, *place, err)
 	}
 	entries := harnessGuardOmit(listing.Entries, func(entry *EvsListEntry) harnessGuardTarget {
 		child := *place
 		child.Path = harnessEvsJoin(path, string(entry.Name))
 		return harnessEvsPlaceTarget(ctx, network, &child, harnessRepoList)
 	})
-	out := &harnessEvsListOut{Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: listing.HeadVersion, Entries: []*harnessEvsEntryOut{}}
+	out := &harnessEvsListOut{Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: listing.HeadVersion, Entries: []*harnessEvsEntryOut{}, Note: self.note}
 	out.Guidance, err = result.guidance(ctx, network, repo, repoId, place.Ref)
 	if err != nil {
 		return nil, err
@@ -828,7 +837,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	result.SetSource("evs:" + repoId.String())
 	history, err := repo.History(ctx, place.readArgs())
 	if err != nil {
-		return nil, harnessEvsError(err)
+		return nil, harnessEvsAbsentError(ctx, tool, network, repo, *place, err)
 	}
 	out := &harnessEvsHistoryOut{Held: history.Held, Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: history.HeadVersion,
 		Versions: []*harnessEvsVersionOut{}}
@@ -1006,6 +1015,9 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 
 // See harnessEvsReadCall.
 func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork) (*HarnessToolResult, error) {
+	if self.namesFolder(ctx, tool, network) {
+		return self.folder(ctx, tool, call, network)
+	}
 	ref, err := harnessEvsReadOf(ctx, tool, network, call, self)
 	if err != nil {
 		return nil, err
@@ -1066,7 +1078,16 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 		if errors.As(err, &dropped) {
 			return nil, errHarnessEvsDropped
 		}
-		return nil, harnessEvsError(err)
+		if self.Hit != "" {
+			return nil, harnessEvsError(err)
+		}
+		if _, isDirectory := EvsOtherKind(err); isDirectory {
+			return self.folder(ctx, tool, call, network)
+		}
+		if ref.Version != 0 && errors.Is(err, ErrEvsPathAbsent) {
+			return nil, errHarnessEvsNoVersion
+		}
+		return nil, harnessEvsAbsentError(ctx, tool, network, repo, EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}, err)
 	}
 	if self.Hit != "" {
 		current, err := harnessHitOfKind(network, call, self.Hit, IndexDocFile)

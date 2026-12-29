@@ -268,7 +268,8 @@ func TestHitToRefusedRepoRefused(t *testing.T) {
 		if named.Error == nil || byHit.Error == nil {
 			t.Fatalf("case %d: named %+v, by hit %+v", index, named.Error, byHit.Error)
 		}
-		if byHit.Error.Code != named.Error.Code || byHit.Error.Message != named.Error.Message {
+		// a path that the caller gave is answered with what stands near it too, which a hit's isn't
+		if byHit.Error.Code != named.Error.Code || !strings.HasPrefix(named.Error.Message, byHit.Error.Message) || 3 != index && named.Error.Message != byHit.Error.Message {
 			t.Errorf("case %d: by hit %d %q, named %d %q", index, byHit.Error.Code, byHit.Error.Message, named.Error.Code, named.Error.Message)
 		}
 	}

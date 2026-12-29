@@ -121,6 +121,8 @@ type fakeMcpEvsRepo struct {
 	cached    map[string]*sidecar.EvsOfflineRead
 	queue     []*fakeEvsQueued
 	writeCall []*sidecar.EvsWriteArgs
+	// What a list of a path is refused with.
+	listErrs map[string]error
 }
 
 // A change the fake's write queue holds: its queue_id, what its Write asked, and its content.
@@ -163,6 +165,9 @@ func (self *fakeMcpEvsRepo) List(ctx context.Context, args *sidecar.EvsReadArgs)
 	if self.away != nil {
 		// no cache answers a listing (evs_read_offline.go's header)
 		return nil, self.away
+	}
+	if err := self.listErrs[args.Path]; err != nil {
+		return nil, err
 	}
 	listing := &sidecar.EvsListing{Path: args.Path, HeadVersion: 9}
 	for _, name := range self.children[args.Path] {

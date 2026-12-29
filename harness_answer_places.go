@@ -1,14 +1,12 @@
 //go:build !ios_extension && !sidecar_http
 
-// What there is, for an answer that has nothing else to give (DESIGN-COMPUTE §31.5): the repositories that a call may read,
-// and where a search that found nothing looked.
+// What there is, for an answer that has nothing else to give (DESIGN-COMPUTE §31.5): the repositories that a call could
+// clone, and where a search that found nothing looked. evs_repo_named_words.go has the repositories that it can read.
 package sidecar
 
 import (
-	"cmp"
 	"context"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,70 +14,26 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A repository that a call may read, as the tools name it.
-type harnessReadableRepo struct {
-	repoId Id
-	// Its name, and id:<id> where it has none, where another has the same, and where the name is no part of a path.
-	name string
-	kind protocol.RepoKind
-}
-
-// The repositories with a person's files that a call may read at now, in the order of their names. Nothing else is told
-// of: not that another one stands, nor its name.
-func harnessReadableRepos(ctx context.Context, network harnessDesignNetwork, now time.Time) []*harnessReadableRepo {
-	repos := []*harnessReadableRepo{}
-	if network == nil {
-		return repos
-	}
-	names := map[Id]string{}
-	if named, ok := network.(harnessNamedNetwork); ok {
-		// without them the ids still open the repositories
-		if read, err := named.repoNames(ctx); err == nil {
-			names = read
-		}
-	}
-	nameCounts := map[string]int{}
-	for _, repoId := range network.RepoIds() {
-		kind := network.RepoKind(repoId)
-		if !slices.Contains(scriptOpenKinds, kind) || harnessDesignAllow(network, now, harnessDesignRepoAccess(repoId, scriptReads)) != nil ||
-			harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, repoId, harnessRepoName, "")}) != nil {
-			continue
-		}
-		repo := &harnessReadableRepo{repoId: repoId, name: names[repoId], kind: kind}
-		if repo.name == "" && kind != protocol.RepoKind_REPO_KIND_GENERAL {
-			repo.name = harnessRepoKindName(kind)
-		}
-		nameCounts[repo.name] += 1
-		repos = append(repos, repo)
-	}
-	for _, repo := range repos {
-		if repo.name == "" || 1 < nameCounts[repo.name] || strings.Contains(repo.name, "/") {
-			repo.name = "id:" + repo.repoId.String()
-		}
-	}
-	slices.SortFunc(repos, func(a *harnessReadableRepo, b *harnessReadableRepo) int {
-		// the ones that have a name first
-		return cmp.Or(cmp.Compare(strings.Count(a.name, "id:"), strings.Count(b.name, "id:")), strings.Compare(a.name, b.name))
-	})
-	return repos
-}
-
-// The names of the repositories that the call's agent can clone, git's own: none where it can't be told now.
+// The names of the repositories that a call could clone, git's own: none where it can't be told now.
 func harnessClonableRepoNames(ctx context.Context, network harnessDesignNetwork, now time.Time) []string {
 	names, kinds := []string{}, map[Id]protocol.RepoKind{}
-	repos := harnessReadableRepos(ctx, network, now)
-	for _, repo := range repos {
-		if EvsRepoKindHasRemote(repo.kind) {
-			kinds[repo.repoId] = repo.kind
+	if network == nil {
+		return names
+	}
+	places := harnessPlacesOf(ctx, network, now)
+	repoIds := places.readableIds()
+	for _, repoId := range repoIds {
+		if kind := network.RepoKind(repoId); EvsRepoKindHasRemote(kind) {
+			kinds[repoId] = kind
 		}
 	}
 	if len(kinds) == 0 {
 		return names
 	}
 	remotes := network.EvsRepoRemotes(kinds)
-	for _, repo := range repos {
-		if remotes[repo.repoId].RefMode == scriptRefModeGit {
-			names = append(names, repo.name)
+	for _, repoId := range repoIds {
+		if remotes[repoId].RefMode == scriptRefModeGit {
+			names = append(names, places.Repo(repoId))
 		}
 	}
 	return names
@@ -101,10 +55,7 @@ type harnessEmptySearch struct {
 
 // The lines after the search's own first one, none where that says it all. Only what this call may read is named.
 func (self *harnessEmptySearch) lines(ctx context.Context) []string {
-	lines := []string{}
-	if 1 < len(strings.Fields(self.query)) {
-		lines = append(lines, "Every word of the query has to fit, with OR between them too: try one word at a time.")
-	}
+	lines := findWordsNotice(self.query)
 	folders := harnessEvsFolders(ctx, self.harness)
 	workspace := ""
 	switch {
@@ -157,16 +108,20 @@ func harnessEmptyFolderText(ctx context.Context, held string) string {
 	return empty + "\nYour person's repositories are not in the workspace: " + harnessPlainNames(folders)
 }
 
+// How a search of names reads a query of more than one word, none for any other.
+func findWordsNotice(query string) []string {
+	if len(strings.Fields(query)) < 2 {
+		return []string{}
+	}
+	return []string{"Every word of the query has to fit, with OR between them too: try one word at a time."}
+}
+
 // The folders of /evs that the call may read, none for a Harness without a network.
 func harnessEvsFolders(ctx context.Context, harness *Harness) []string {
-	folders := []string{}
 	if harness == nil || harness.network == nil || harness.clock == nil {
-		return folders
+		return []string{}
 	}
-	for _, repo := range harnessReadableRepos(ctx, harness.network, harness.clock.Now()) {
-		folders = append(folders, "/evs/"+repo.name)
-	}
-	return folders
+	return harnessPlacesOf(ctx, harness.network, harness.clock.Now()).readableFolders()
 }
 
 // Whether a workspace holds nothing, false where that can't be read.

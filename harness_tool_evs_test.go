@@ -79,11 +79,28 @@ func (self *harnessTestEvsRepo) List(ctx context.Context, args *EvsReadArgs) (*E
 	for name := range names {
 		sorted = append(sorted, name)
 	}
+	if _, isFile := self.files[args.Path]; isFile {
+		return nil, errEvsListFile
+	} else if len(sorted) == 0 && args.Path != "" {
+		return nil, ErrEvsPathAbsent
+	}
 	slices.Sort(sorted)
 	for _, name := range sorted {
 		listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: names[name]})
 	}
 	return listing, nil
+}
+
+// Whether a file is under directory.
+func (self *harnessTestEvsRepo) holds(directory string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for path := range self.files {
+		if strings.HasPrefix(path, directory+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
@@ -110,6 +127,9 @@ func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs,
 	self.stateLock.Unlock()
 	if !ok && offline != nil {
 		return nil, offline
+	}
+	if !ok && self.holds(args.Path) {
+		return nil, errEvsReadFolder
 	}
 	if !ok {
 		return nil, ErrEvsPathAbsent

@@ -136,15 +136,21 @@ func TestReadableReposAreWrittenAsToolsTakeThem(t *testing.T) {
 	vaultId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_VAULT)
 	hidden, _ := network.addRepo(protocol.RepoKind_REPO_KIND_SECRET)
 	network.names[hidden] = "passwords"
-	names := []string{}
-	for _, repo := range harnessReadableRepos(context.Background(), network, testHarnessTime) {
-		names = append(names, repo.name)
-		if want := "id:" + repo.repoId.String(); repo.name != "lantern" && repo.repoId != vaultId && repo.name != want {
-			t.Errorf("%q is written for %s", repo.name, want)
+	places := harnessPlacesOf(t.Context(), network, testHarnessTime)
+	names, ids := []string{}, 0
+	for _, repoId := range places.readableIds() {
+		if name := places.Repo(repoId); name == "id:"+repoId.String() {
+			ids += 1
+		} else {
+			names = append(names, name)
+		}
+		if repoId == hidden {
+			t.Error("a repository that no tool opens is named")
 		}
 	}
-	if len(names) != 6 || !slices.Equal(names[:2], []string{"lantern", "vault"}) {
-		t.Errorf("the repositories: %q", names)
+	shown := evsShownName(network.repoNamed(t, "team/plans"), "team/plans")
+	if ids != 4 || !slices.Equal(names, []string{"lantern", shown}) || !slices.Contains(places.readableFolders(), "/evs/id:"+vaultId.String()) {
+		t.Errorf("the repositories: %q and %d by their ids", names, ids)
 	}
 	if clonable := harnessClonableRepoNames(context.Background(), network, testHarnessTime); !slices.Equal(clonable, []string{"lantern"}) {
 		t.Errorf("git can clone %q", clonable)

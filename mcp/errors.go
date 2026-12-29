@@ -39,7 +39,7 @@ const (
 // One tool error: a code, constant text, and whether the same call may be sent again.
 type McpError struct {
 	Code int64
-	// Constant: never a call's input or a value read for it.
+	// Constant but for names that the caller can read (named): never a call's input or another value read for it.
 	Message   string
 	Retryable bool
 	// The drop an EVS_DROPPED refusal names, which its data carries beside the constant text: ids only (I-13). Nil
@@ -56,6 +56,9 @@ type McpError struct {
 	Receiver *McpMailReceiver
 	// Why it failed isn't known, or isn't told, so the caller is told what to do next by the tool's tier (advised).
 	unexplained bool
+	// The text has names of the network's files or repositories, all of which the caller can read. So it goes out only
+	// once it was checked for secrets, as a result does (mcpCheckedError).
+	named bool
 }
 
 // The text, which is constant.
@@ -86,6 +89,13 @@ func (self *McpError) wire() *jsonrpc.Error {
 // A tool error of code with constant text.
 func NewMcpError(code int64, message string, retryable bool) *McpError {
 	return &McpError{Code: code, Message: message, Retryable: retryable}
+}
+
+// A refusal whose text has names in it (McpError.named).
+func newMcpNamedError(code int64, message string, retryable bool) *McpError {
+	refusal := NewMcpError(code, message, retryable)
+	refusal.named = true
+	return refusal
 }
 
 // The refusals the framework answers, each constant.
@@ -164,7 +174,7 @@ func (self *McpError) advised(tier McpTier) *McpError {
 // (sidecar.ToolArgumentError), else refusal as it is.
 func mcpRefusalSaid(err error, refusal *McpError) *McpError {
 	if text, ok := sidecar.ToolArgumentText(err); ok {
-		return NewMcpError(refusal.Code, text, refusal.Retryable)
+		return newMcpNamedError(refusal.Code, text, refusal.Retryable)
 	}
 	return refusal
 }
@@ -184,7 +194,7 @@ func mcpRefusalNaming(err error, refusal *McpError, member string, takes string)
 	case mcpError == refusal:
 		return mcpRefusalOfMember(refusal, member, takes)
 	case mcpError.Code == McpCodeInvalidArguments:
-		return NewMcpError(mcpError.Code, member+": "+mcpError.Message, mcpError.Retryable)
+		return newMcpNamedError(mcpError.Code, member+": "+mcpError.Message, mcpError.Retryable)
 	}
 	return err
 }

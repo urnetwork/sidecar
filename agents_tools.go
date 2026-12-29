@@ -1060,7 +1060,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	if args.Thread != "" {
 		thread, err := agentToolThread(args.Thread)
 		if err != nil {
-			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread)
+			return nil, err
 		}
 		repoId, read, err := agentsThreadRepo(ctx, client, from, thread)
 		if err != nil {
@@ -1317,7 +1317,7 @@ func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, ar
 	}
 	thread, err := agentToolThread(args.Thread)
 	if err != nil {
-		return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread)
+		return nil, err
 	}
 	client, err := self.client()
 	if err != nil {
@@ -1552,7 +1552,9 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 	var reads []*AgentMessageRead
 	if args.Thread != "" {
 		thread, err := self.threadRead(ctx, client, name, args.Thread)
-		if err != nil {
+		if errors.Is(err, ErrToolIdShared) {
+			return nil, err
+		} else if err != nil {
 			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread+". For your person's mail, use mail_list")
 		}
 		_, read, err := agentsThreadRepo(ctx, client, name, thread)

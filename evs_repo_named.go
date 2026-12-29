@@ -386,12 +386,14 @@ func evsPlacePath(text string) (string, error) {
 // The one place that a call's repo and path mean together: the repository in either, or in both where they agree. The zero
 // repository is /evs, which only a call that names no repository at all means.
 func (self *EvsPlaces) Place(repo string, path string) (*EvsPlace, error) {
-	return self.place(repo, path, false)
+	place, err := self.place(repo, path, false)
+	return place, self.Explained(err, repo, path)
 }
 
 // Place for a deletion, which takes no start of an id.
 func (self *EvsPlaces) PlaceWhole(repo string, path string) (*EvsPlace, error) {
-	return self.place(repo, path, true)
+	place, err := self.place(repo, path, true)
+	return place, self.Explained(err, repo, path)
 }
 
 func (self *EvsPlaces) place(repo string, path string, isWhole bool) (*EvsPlace, error) {
@@ -460,7 +462,7 @@ func (self *EvsPlaces) RepoId(text string) (Id, error) {
 		return Id{}, err
 	}
 	if place.RepoId == (Id{}) || place.Path != "" || place.Ref != "" {
-		return Id{}, ErrRepoNameUnknown
+		return Id{}, self.Explained(ErrRepoNameUnknown, text, "")
 	}
 	return place.RepoId, nil
 }
