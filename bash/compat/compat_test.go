@@ -39,7 +39,9 @@ func (self lockedFiles) ReadDir(_ context.Context, name string) ([]fs.DirEntry, 
 	return nil, self.refuse("open", name)
 }
 
-func (self lockedFiles) Mkdir(_ context.Context, name string) error { return self.refuse("mkdir", name) }
+func (self lockedFiles) Mkdir(_ context.Context, name string) error {
+	return self.refuse("mkdir", name)
+}
 
 func (self lockedFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
 	if name != "/" {
@@ -174,7 +176,8 @@ func TestEveryCommandHasCasesOfEachClass(t *testing.T) {
 			}
 		}
 	}
-	wanted := slices.Concat(bash.CommandNames(), languageParts)
+	// one whose name holds a space is the shell's own, which no script means
+	wanted := slices.DeleteFunc(slices.Concat(bash.CommandNames(), languageParts), func(name string) bool { return strings.Contains(name, " ") })
 	for _, name := range wanted {
 		for _, class := range Classes {
 			if commandClasses[name][class] == 0 {
