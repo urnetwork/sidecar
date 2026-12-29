@@ -69,6 +69,8 @@ type SessionReadNode struct {
 	Untrusted bool
 	// A different writer whose native Harness accounting this device cannot trust.
 	untrustedAccounting bool
+	// Seq is this device's guess, which keeps the order alone: the entry waits in the spool and gets its number as it is sealed.
+	unnumbered bool
 	// Each part's bytes assembled from its pieces and checked, by pointer; a part omitted or not held is absent.
 	PartBytes map[string][]byte
 }
@@ -97,6 +99,8 @@ type SessionReadCall struct {
 	TimeMillis      int64
 	// Nil while its body is not held.
 	Body *protocol.ModelCallBody
+	// SessionReadNode.unnumbered
+	unnumbered bool
 }
 
 // A run's session as one read found it.
@@ -290,7 +294,7 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			node := &SessionReadNode{
 				EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(),
 				TimeMillis: header.GetTimeMillis(), State: entry.State, Flagged: entry.Flagged, Source: RecordSource(header.GetSource()),
-				Right: entry.Right,
+				Right: entry.Right, unnumbered: entry.unnumbered,
 			}
 			taggedOther := recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
 			// a device's merge vouches for the writer, whatever the log says of its id since (record_merge_vouched.go)
@@ -325,7 +329,8 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			}
 			view.Blobs[entry.EntryId] = blob
 		case RecordKindModelCall:
-			call := &SessionReadCall{EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(), TimeMillis: header.GetTimeMillis()}
+			call := &SessionReadCall{EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(), TimeMillis: header.GetTimeMillis(),
+				unnumbered: entry.unnumbered}
 			if entry.BodySource() != nil && !entry.BodyInvalid {
 				body := &protocol.ModelCallBody{}
 				if proto.Unmarshal(entry.BodyBytes(), body) == nil {

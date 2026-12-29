@@ -236,6 +236,9 @@ type RecordReadEntry struct {
 	hiddenState RecordEntryState
 	// Every copy, first read first.
 	Copies []*RecordEntryCopy
+	// This device's own entry, read from its spool before it is sealed: it has no id, and its Header's seq keeps the order alone
+	// (session_untold.go).
+	unnumbered bool
 }
 
 // A copy, sharing nothing with the reader's.

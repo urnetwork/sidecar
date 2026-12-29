@@ -11,16 +11,22 @@
 //	        that a server checks is refused, with that reason. A no is kept as online, and its cancel is filed later
 //	memory  that an approval was given here while nothing answered, and when, is known to this process alone. After a restart
 //	        nobody can say it for certain, so the act waits for the claim (HarnessRun.actsAway)
+//	untold  in a run that the store was told nothing of (record_untold.go) nobody else could approve, and nobody before the network
+//	        went, so there an approval counts after a restart too (approvedIn)
 //
 // Another device's request takes its answer through the log, so deciding on one fails here as before. Safe for concurrent use.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // An approval that a server checks can't be given while none answers.
@@ -184,4 +190,22 @@ func (self *ApprovalInbox) approvedAway(approvalId Id, since time.Time) bool {
 	}
 	status, err := self.Status(approvalId)
 	return err == nil && status.State == ApprovalStatusApproved
+}
+
+// Whether the person approved this very request of the run and the approval still stands: at a device or with the computer's unlock, not
+// by a rule or a check of this device's own.
+func (self *ApprovalInbox) approvedIn(approvalId Id, runId Id) bool {
+	state, err := self.args.Ledger.State(approvalId)
+	if err != nil || state.Request == nil {
+		return false
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil || !bytes.Equal(request.Request.GetRunId(), runId[:]) {
+		return false
+	}
+	status := self.statusOf(state, request, self.args.Clock.Now())
+	return status.State == ApprovalStatusApproved && !slices.ContainsFunc(status.Channels, func(channel protocol.ApprovalChannel) bool {
+		return channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE && channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE &&
+			channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNLOCK
+	})
 }

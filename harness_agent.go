@@ -757,6 +757,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	defer func() {
 		if !published {
 			self.forgetRun(runId)
+			lease.forgetUntold()
 			lease.release()
 		}
 	}()

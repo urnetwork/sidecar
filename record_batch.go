@@ -776,9 +776,15 @@ func (self *recordWriter) pumpHeldBodies(ctx context.Context, logId Id, force bo
 	return self.dispatch(ctx, plan)
 }
 
-// Sends an installed plan by the binding's queue where it has one, else at once: true once it committed.
+// Sends an installed plan by the binding's queue where it has one, else at once: true once it committed. One that would tell the store of
+// a run it knows nothing of asks it something else first (record_untold.go).
 func (self *recordWriter) dispatch(ctx context.Context, plan *recordPushPlan) (bool, error) {
 	err := func() error {
+		if err := self.tellPlan(ctx, plan); err != nil {
+			// nothing of the plan went
+			self.backoff(plan.LogId)
+			return err
+		}
 		if binding, ok := self.boundStreams().(recordQueueBinding); ok {
 			return binding.dispatchRecord(ctx, self, plan)
 		}

@@ -13,7 +13,8 @@
 // device: its session is free once the claim lapses.
 //
 // A run that was open when the app ended learns first who has its session. Until this device could ask, it sends no prompt, calls no tool and
-// takes up nothing by itself. That is stricter than for a run that was open when the network went: that one had the session.
+// takes up nothing by itself. That is stricter than for a run that was open when the network went: that one had the session. A run that the
+// store was told nothing of has nobody to ask about, and goes on (harness_untold.go).
 
 package sidecar
 
