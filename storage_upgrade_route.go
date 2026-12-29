@@ -21,8 +21,11 @@ const (
 	storageHostedReposFileName     = "storage.hosted"
 	storageHostedReposVersion      = 1
 	storageHostedReposMaxByteCount = 4 * 1024 * 1024
-	// The hosted store is asked again at most once in this time, whatever asks.
+	// The hosted store is asked again at most once in this time, whatever asks, once it has answered.
 	storageHostedReposAskInterval = time.Minute
+	// The wait after a question that got no answer, twice as long after each further one, up to
+	// storageHostedReposAskInterval.
+	storageHostedReposRetryInterval = 2 * time.Second
 	// How long one question may take. A caller whose store at home does not answer waits for it.
 	storageHostedReposAskTimeout = 10 * time.Second
 )
@@ -89,8 +92,10 @@ type storageHostedRepos struct {
 	askedAt      time.Time
 	askedSources []Id
 	// The last question got no answer, or the store at home fell silent too soon after it: it is asked once more as soon as
-	// storageHostedReposAskInterval has passed.
+	// it has rested (restedWithLock).
 	askOwed bool
+	// The questions in a row that got no answer.
+	refusedCount int
 }
 
 // The list as it is on the disk.
@@ -364,13 +369,17 @@ func (self *storageHostedRepos) wakeFor(silent bool) {
 	}()
 }
 
-// Whether the last question is long enough ago.
+// Whether the last question is long enough ago: storageHostedReposAskInterval, or less while none is answered.
 func (self *storageHostedRepos) restedWithLock() bool {
-	return self.askedAt.IsZero() || storageHostedReposAskInterval <= self.args.Clock.Now().Sub(self.askedAt)
+	wait := storageHostedReposAskInterval
+	if 0 < self.refusedCount {
+		wait = min(wait, storageHostedReposRetryInterval<<min(self.refusedCount-1, 16))
+	}
+	return self.askedAt.IsZero() || wait <= self.args.Clock.Now().Sub(self.askedAt)
 }
 
-// Asks the hosted store and waits, for a call that the store at home didn't answer. Nothing where it was asked within
-// storageHostedReposAskInterval, or where no move is known of.
+// Asks the hosted store and waits, for a call that the store at home didn't answer. Nothing where it was asked too short a
+// time ago (restedWithLock), or where no move is known of.
 func (self *storageHostedRepos) ask(ctx context.Context) {
 	view := self.args.View()
 	if view == nil || !self.moving(view) {
@@ -407,12 +416,19 @@ func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHosted
 	defer self.args.Clock.AfterFunc(storageHostedReposAskTimeout, cancel)()
 	there, err := self.args.Ask(askCtx, view.configRepoId, view.repoIds)
 	if err != nil {
-		// as our servers refuse a device that asks before they took the log, at the start of a move
+		// as our servers refuse a device that asks before they took the log, at the start of a move. They take it seconds
+		// later, and until this device hears of that its person sees no move and reads nothing of what went
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.askOwed = true
+		self.refusedCount += 1
 		return err
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.refusedCount = 0
+	}()
 	if self.merging() {
 		// begun meanwhile
 		return nil
