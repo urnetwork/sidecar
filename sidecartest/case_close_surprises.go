@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // What kind of surprise it is.
@@ -37,6 +38,8 @@ type caseSurprise struct {
 	kind   CaseSurpriseKind
 	source string
 	text   string
+	// when the case heard it: a source that is read at the close alone has its own time in its text
+	at time.Time
 }
 
 func (self *caseSurprise) String() string {
@@ -93,7 +96,7 @@ func (self *CaseSurprises) add(kind CaseSurpriseKind, source string, text string
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.sourceCounts[source] += 1
-		self.surprises = append(self.surprises, &caseSurprise{kind: kind, source: source, text: text})
+		self.surprises = append(self.surprises, &caseSurprise{kind: kind, source: source, text: text, at: time.Now()})
 	}()
 	self.log.Add(source, string(kind), caseClip(text, 200), nil)
 }
@@ -182,7 +185,7 @@ func (self *CaseSurprises) read(ctx context.Context) (*CaseReading, error) {
 			reading.Findf("%s", surprise)
 			continue
 		}
-		matches[index] = append(matches[index], surprise.String())
+		matches[index] = append(matches[index], fmt.Sprintf("%s (at %s)", surprise, surprise.at.UTC().Format("15:04:05.000")))
 	}
 	for index, want := range self.wants {
 		count := len(matches[index])

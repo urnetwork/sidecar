@@ -46,6 +46,9 @@ type GkmSidecarStanding struct {
 	MemberId *Id
 	// Admitted by one of its member's recovery bindings (§10.8).
 	RecoveryAdmitted bool
+	// The sidecars that signed its admission, KF2's devices that let it in: none for a network's first device, nor for a
+	// signature by a recovery key or a Delegation, which is no sidecar's.
+	AdmissionSignerIds []Id
 	// The Delegation that admitted it, while that Delegation is live at the time asked (§10.5's live(d)); nil for
 	// none, and for one that ended, dropped its key, expired or rests on what a cascade voids.
 	CoveringDelegationId []byte
@@ -68,6 +71,11 @@ func GkmSidecarStandingAt(view GkmAuthView, sidecarId Id, at time.Time) *GkmSide
 		Enclave:           configRowEnclave(row),
 		MemberDevice:      gkmRowMemberDevice(row),
 		RecoveryAdmitted:  gkmRecoveryAdmitted(view, row),
+	}
+	for _, signer := range row.GetAdmissionSigners() {
+		if signerId, err := IdFromBytes(signer); err == nil && signerId != sidecarId && view.SidecarRow(signerId) != nil {
+			standing.AdmissionSignerIds = append(standing.AdmissionSignerIds, signerId)
+		}
 	}
 	if len(row.GetTagIds()) == 0 {
 		if memberId, err := IdFromBytes(row.GetMemberId()); err == nil && memberId != (Id{}) {

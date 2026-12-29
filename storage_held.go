@@ -46,6 +46,8 @@ type StorageHeld interface {
 
 	// The verified state of the store's own log, nil before it has one.
 	LogState(ctx context.Context) (*ConfigState, error)
+	// Whether the store has a ref of repoId: false where nothing was ever saved in the repo here, or all of it was freed.
+	RepoHasRefs(ctx context.Context, repoId Id) (bool, error)
 	// Files a paired device's removal, which holderId signed, in the store's log, and makes sure that it stands there. A
 	// repeat is no error.
 	FilePairingRevoke(ctx context.Context, holderId Id, peerId Id, signed []byte) error

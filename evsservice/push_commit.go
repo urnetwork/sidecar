@@ -100,7 +100,7 @@ func (self *pushAttempt) commit() (*pushOutcome, bool) {
 	conflicts := 0
 	for {
 		if !self.withinStepSeven() {
-			return nil, true
+			return self.windowPassed()
 		}
 		next, outcome := self.nextHead()
 		if outcome != nil {
@@ -122,7 +122,7 @@ func (self *pushAttempt) commit() (*pushOutcome, bool) {
 			return self.committed(written), false
 		case errors.Is(err, errHeadIssueWindow):
 			self.issued = false
-			return nil, true
+			return self.windowPassed()
 		case errors.Is(err, sidecar.ErrBlobPrecondition):
 			// another write came first: this PUT can never apply, since an ETag never repeats
 			self.issued = false
@@ -198,6 +198,16 @@ func (self *pushAttempt) raiseFormat() (*pushOutcome, bool) {
 // Whether step 7 may still issue: within PushStepSevenWindow of step 4's reads.
 func (self *pushAttempt) withinStepSeven() bool {
 	return self.engine.clock.Now().Before(self.reads.readAt.Add(self.settings.PushStepSevenWindow))
+}
+
+// Step 7's window passed with no head write standing: steps 4 and 5 again. The window bounds the age of the head,
+// repo/ and the authorization state, which the next run reads again; an entry has no age, since the rule for a path's
+// newest combines it with the statements after the folded_through it was read after, whatever head they stand in, as
+// it does after a 412. So the next run keeps this run's entries: a push of thousands of paths, whose entries alone
+// take a store longer than the window to answer, would otherwise read them at every run and never commit.
+func (self *pushAttempt) windowPassed() (*pushOutcome, bool) {
+	self.keptEntries = self.reads.entries
+	return nil, true
 }
 
 // The 200 for this attempt's own commit.

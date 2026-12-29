@@ -38,7 +38,7 @@
 // forwarding Delegations' d: ones, which its VPN component reads through its forwarding client, acting as the
 // sidecar (DESIGN-DETAILS 4.2.5's compile, step 2). A read asking
 // for a key (?want=<k8>&since=) that finds no delivery to it is a late delivery's ask: gkm hints wrap-pending naming
-// the recipient to the repo's writers, and once since is LateAskWidenAge (15 minutes) old to up to
+// the recipient to the repo's writers and to the device that let it in, and once since is LateAskWidenAge (15 minutes) old to up to
 // LateAskOtherHolderMaxCount other holders, the recipient's member's devices first (§10.6's late wraps), at most once
 // per LateAskHintInterval per recipient and generation in a process.
 
@@ -50,6 +50,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -663,9 +664,28 @@ func (self *GkmEngine) serveWrapsRead(request *GkmRequest) {
 	request.Reply(reply)
 }
 
-// A late delivery's ask: wrap-pending naming recipient to the repo's writers and, once since is LateAskWidenAge old,
-// to up to LateAskOtherHolderMaxCount other holders, at most once per LateAskHintInterval per recipient and
-// generation. A state that cannot answer now loses the hint, which the next ask, a minute later, sends again.
+// KF2's devices that let the asker in and read the repo at now, those of writerIds left out: none for a Delegation's
+// recipient, whose signer writes its wraps as it signs it.
+func (self *GkmEngine) lateAskGrantingIds(request *GkmRequest, writerIds []sidecar.Id, recipient string, now time.Time) []sidecar.Id {
+	if recipient != "s:"+sidecar.EvsKeyId(request.SidecarId) {
+		return nil
+	}
+	facts, answer := self.deps.AuthState.Sidecar(request.Principal, request.SidecarId)
+	if answer != GkmAuthAllowed {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(facts.AdmissionSignerIds), func(signerId sidecar.Id) bool {
+		return slices.Contains(writerIds, signerId) ||
+			self.deps.AuthState.Reads(request.Principal, request.RepoId, signerId, now) != GkmAuthAllowed
+	})
+}
+
+// A late delivery's ask: wrap-pending naming recipient to the repo's writers and to the device that let the asker in, and,
+// once since is LateAskWidenAge old, to up to LateAskOtherHolderMaxCount other holders, at most once per
+// LateAskHintInterval per recipient and generation. The device that let it in delivers at once (KF2), and it may have found
+// no ReaderKey as it did: a Team's member lets their own next device in and writes no config, whose writers answer after
+// their random wait, or not while none is online. A state that cannot answer now loses the hint, which the next ask, a
+// minute later, sends again.
 func (self *GkmEngine) hintLateAsk(request *GkmRequest, groupId sidecar.Id, generation uint64, recipient string, since time.Time) {
 	now := request.Now()
 	rate := GkmRate{Count: 1, Interval: self.settings.LateAskHintInterval}
@@ -677,7 +697,8 @@ func (self *GkmEngine) hintLateAsk(request *GkmRequest, groupId sidecar.Id, gene
 	if answer != GkmAuthAllowed {
 		return
 	}
-	self.hintWork(writerIds, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId, []byte(recipient))
+	hintedIds := slices.Concat(writerIds, self.lateAskGrantingIds(request, writerIds, recipient, now))
+	self.hintWork(hintedIds, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId, []byte(recipient))
 	if now.Sub(since) < self.settings.LateAskWidenAge {
 		return
 	}
@@ -686,8 +707,8 @@ func (self *GkmEngine) hintLateAsk(request *GkmRequest, groupId sidecar.Id, gene
 		return
 	}
 	hinted := map[sidecar.Id]bool{request.SidecarId: true}
-	for _, writerId := range writerIds {
-		hinted[writerId] = true
+	for _, hintedId := range hintedIds {
+		hinted[hintedId] = true
 	}
 	otherIds := []sidecar.Id{}
 	for _, holderId := range holderIds {

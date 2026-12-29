@@ -168,11 +168,23 @@ func StorageMoveClaimOf(err error) (StorageMoveClaim, bool) {
 	return StorageMoveClaim{}, false
 }
 
+// Whether the answer says that the storage went to our servers, or to a device, and whether it says either.
+func (self StorageMoveClaim) hosted() (hosted bool, named bool) {
+	switch {
+	case self.Mode != "":
+		return self.Mode == StorageModeHosted, true
+	case self.HolderId != nil:
+		// the zero id stands for the hosted store, which has no holder
+		return *self.HolderId == Id{}, true
+	}
+	return false, false
+}
+
 // Follows a moved answer of the store in use (the file header's moved row): re-reads Current, and makes it InUse
 // where it is another store than the one in use and agrees with claim, telling the listeners. The answer is InUse
 // after the call. ErrStorageMoveUnnamed where neither the tier nor the designation names such a store yet, which the
-// caller may ask again once it has read the limits or the log; ErrStorageMoveOpen while a move this device runs is
-// open.
+// caller may ask again once it has read the limits or the log: the limits are asked for again where they say otherwise.
+// ErrStorageMoveOpen while a move this device runs is open.
 func (self *Sidecar) FollowStoreMoved(claim StorageMoveClaim) (StorageStoreRef, error) {
 	return self.followStoreMoved(nil, claim)
 }
@@ -199,6 +211,9 @@ func (self *Sidecar) followStoreMoved(sourceSelection *uint64, claim StorageMove
 		if !active {
 			return inUse, fmt.Errorf("%w: the response came from an earlier store selection", ErrStorageMoveUnnamed)
 		}
+	}
+	if hosted, named := claim.hosted(); named && known && hosted != storageRefHosted(current) {
+		self.followStorageLimits(hosted)
 	}
 	if !known || storageSameStore(inUse, current) {
 		return inUse, fmt.Errorf("%w: the store in use is the one they name", ErrStorageMoveUnnamed)
@@ -284,6 +299,10 @@ func (self *Sidecar) CompleteStoreMoveTo(expected StorageStoreRef) (StorageStore
 	}
 	if !known || !target.valid() || len(expected.GenesisSha256) != sha256.Size || current.Mode != expected.Mode ||
 		!storageSameStore(current, expected) {
+		if hosted := storageRefHosted(expected); known && target.valid() && hosted != storageRefHosted(current) {
+			// the tier names the store that the storage left, or api says so no more
+			self.followStorageLimits(hosted)
+		}
 		tracker.stateLock.Lock()
 		defer tracker.stateLock.Unlock()
 		return tracker.inUse.clone(), fmt.Errorf("%w: the migration destination no longer agrees with Current", ErrStorageMoveUnnamed)

@@ -1378,7 +1378,9 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
        7  PUT head {v+1, C_{v+1}, P, the push's pins, window + P's entry (P, statement hash, place, digest, flags)
           - any paged out, window_base_chain, folded_through, written_ms, lease cleared, and for a CUT index_epoch
           v+1} If-Match step 4's ETag: the commit point; issued only within 5 s of step 4's reads, else steps 4
-          and 5 (a-h) run again first
+          and 5 (a-h) run again first, reading all but the entries again: 5g keeps those with the folded_through
+          they were read after, as after a 412 (11.7), so a push whose entries alone take a store more than the
+          5 s to answer still commits
        8  outcome (below): 200 -> reply 200 {v+1}, with EvsDepositHead on the caller's own deposit ref (11.12);
           then the push sequence and hints (11.10), usage events (11.13),
           the head cache entry (11.9), a DROP's or cancel's append to drops/<repo>/_ with the clock read after
@@ -2330,7 +2332,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           gets, unless its statement went out and only the answer was lost;
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
-          goes again there as it is; a device that took the store over itself delivers what it had waiting to its own
+          goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
+          it taken yet, is taken for that one, and git hears nothing of the change; a device that took the store over itself delivers what it had waiting to its own
           store, and the files, git pushes and record pushes it writes meanwhile go behind that until the last of
           it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
           record push that a device made while it held the store itself goes to the next holder too, once that
@@ -4059,9 +4062,9 @@ order     a git-mode ref's version names what stood in other refs when it was wr
           read from the mirror once and sealed beside each ref's cursor, with the newest entry version at each path of
           a cited ref; held in memory are a few words for each version that names another ref and for each git-mode
           ref, and once a ring was met, the paths that a ref is held back for, each until the version that cites it is
-          sent, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program left half way
-          goes on from its cursors. Where it is past what a version was written on, the destination refuses that
-          version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an upgrade begin
+          sent or its ref stops, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program
+          left half way goes on from its cursors. Where it is past what a version was written on, the destination refuses
+          that version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an upgrade begin
           again with a new copy, and any other move stays failed, with everything at its source. An ordinary re-seed
           (11.13) sends its git-mode refs in the same order in one walk. It keeps the entry versions in memory up to
           ReplayOrderMaxEntryCount (262,144; under 48 MiB), and past that in sealed scratch files that go with the walk

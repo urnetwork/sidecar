@@ -17050,6 +17050,13 @@ components:
                 again. Absent otherwise.
               type: integer
               format: int64
+            storage_offered:
+              description: |
+                Whether the network's plan has storage on URnetwork's servers while
+                the network's own devices still hold what it has, as after a compute
+                plan was bought. The apps offer the move then. Absent reads false,
+                on Community and on Pro without a compute plan among others.
+              type: boolean
     TeamSeatRoom:
       description: |
         A Team's paid seats, answered to `team_seats=true`. Absent without it,

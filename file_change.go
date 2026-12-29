@@ -398,7 +398,7 @@ func (self *Sidecar) fileTypedNames(ctx context.Context) (*fileTypedNames, error
 		return held, nil
 	}
 	// the holder is asked once for all that is typed; whether the person may read a name is asked at every letter
-	sets, _, err := fileRepoSets(ctx, FileFindArgs{}, harnessFindRepos(context.WithoutCancel(ctx), &harnessSidecarNetwork{sidecar: self}, self.clock))
+	sets, _, _, err := fileRepoSets(ctx, FileFindArgs{}, harnessFindRepos(context.WithoutCancel(ctx), &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if err != nil {
 		return nil, err
 	}

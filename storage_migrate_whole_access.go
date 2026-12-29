@@ -130,6 +130,8 @@ func (self *Sidecar) switchWholeStore(ctx context.Context, destination StorageSt
 		// the tier moved meanwhile, or the selection was not kept: the content stands at its destination
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
+	// api's last answer still names the store that the content left
+	self.followStorageLimits(storageRefHosted(destination))
 	if component := self.storageComponent(); component != nil {
 		// a run another device drives came through the store that closes here, whose close waits for the route's jobs
 		leaveStorageMigrateDriverRoute(ctx)

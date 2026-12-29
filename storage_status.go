@@ -384,7 +384,7 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	state := self.storageBaseState()
 	state.MoveVersion = self.storage.moveVersion.Load()
 	if limits, known := self.StorageLimits(); known {
-		state.readHosted(limits)
+		state.readHosted(limits, self.storageOffered())
 	}
 	self.storage.stateLock.Lock()
 	sources := slices.Clone(self.storage.sources)

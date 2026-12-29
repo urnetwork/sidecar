@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -955,6 +956,36 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	if memory, err := core.promptHarnessMemory(ctx); memory != nil || !errors.Is(err, errHarnessConfigLate) {
 		t.Errorf("a prompt's memory of a store that is slow reads %+v: %v", memory, err)
 	}
+}
+
+// Each prompt asks first whether its run has a reviewer. A session on this device goes on without a network (DESIGN-COMPUTE
+// 7.10, owner decision 1142), so the person's choice is then the one this device last read. A store that answers and
+// refuses gives no choice, and the prompt stops.
+func TestARunsReviewerIsAsLastReadWhileTheStoreIsSilent(t *testing.T) {
+	ctx := t.Context()
+	core := newTestSafetyApprovalWorld(t, `{"version":1,"agent_reviewers":{"sam":{"reviewer":{"model":"auto","on":true}}}}`).core
+	check := func(when string) {
+		t.Helper()
+		settings, err := core.deliveryReviewSettings(ctx)
+		if err != nil || len(settings.agents) != 1 || settings.agents["sam"].Reviewer != (HarnessReviewer{Model: "auto", On: true}) {
+			t.Errorf("%s, the reviewers read %+v: %v", when, settings, err)
+		}
+	}
+	check("with the store there")
+
+	transport := func(roundTrip evsTestRoundTripFunc) {
+		core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(roundTrip)
+	}
+	transport(func(request *http.Request) (*http.Response, error) {
+		return syntheticResponse(request, http.StatusServiceUnavailable, "the store is away", nil), nil
+	})
+	if settings, err := core.deliveryReviewSettings(ctx); settings != nil || !errors.Is(err, ErrHarnessReviewUnavailable) {
+		t.Errorf("with a store that refuses, the reviewers read %+v: %v", settings, err)
+	}
+	transport(func(request *http.Request) (*http.Response, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+	})
+	check("with a silent store")
 }
 
 // The prompt that opens a run goes on without the memory a slow store has not given: the store's answer comes only once

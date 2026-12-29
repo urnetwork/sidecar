@@ -26,13 +26,23 @@ func (self *FileFindResult) WithheldLine() string {
 	return fmt.Sprintf("%d files from untrusted writers withheld", self.Withheld)
 }
 
-// How many repos the find passed over because this device put their names away.
-// where is the device in words, "on this phone".
-func fileReposAway(count int, where string) string {
-	if count == 1 {
-		return "1 repo not searched " + where + ": Search more"
+// The repos that a find passed over because this device put their names away.
+// Search more searches them too.
+type FileReposAway struct {
+	Count int `json:"count"`
+	// The line of the find's Coverage that says so. A screen may draw its own in its place, with Search more on it.
+	Line string `json:"line"`
+}
+
+// where is the device in words, "on this phone". Nil for no repo.
+func newFileReposAway(count int, where string) *FileReposAway {
+	switch count {
+	case 0:
+		return nil
+	case 1:
+		return &FileReposAway{Count: count, Line: "1 repo not searched " + where + ": Search more"}
 	}
-	return fmt.Sprintf("%d repos not searched %s: Search more", count, where)
+	return &FileReposAway{Count: count, Line: fmt.Sprintf("%d repos not searched %s: Search more", count, where)}
 }
 
 // The moment a device last knew a ref's names were current, as its person

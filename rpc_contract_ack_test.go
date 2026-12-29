@@ -20,7 +20,9 @@ import (
 )
 
 // Drops all that the pair sends from here on, until from asks for a new contract with to; then what was dropped goes
-// again, in its order, and nothing more is dropped. Answers the asks.
+// again, in its order, and nothing more is dropped. A message of several frames may still be on its way out when the
+// contract comes: a frame dropped meanwhile goes again too, as connect sends each frame again until it is acknowledged.
+// Answers the asks.
 func testForgetContract(pair *testRpcPair, from *testRpcSide, to *testRpcSide) chan connect.Id {
 	type lostFrame struct {
 		from     *testRpcSide
@@ -29,11 +31,16 @@ func testForgetContract(pair *testRpcPair, from *testRpcSide, to *testRpcSide) c
 	}
 	var stateLock sync.Mutex
 	lost := []lostFrame{}
+	// all that was dropped went again
+	passes := false
 	pair.stateLock.Lock()
 	defer pair.stateLock.Unlock()
 	pair.deliver = func(sender *testRpcSide, receiver *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
 		stateLock.Lock()
 		defer stateLock.Unlock()
+		if passes {
+			return envelope
+		}
 		lost = append(lost, lostFrame{from: sender, to: receiver, envelope: envelope})
 		return nil
 	}
@@ -45,19 +52,18 @@ func testForgetContract(pair *testRpcPair, from *testRpcSide, to *testRpcSide) c
 		if peerId != to.clientId {
 			return
 		}
-		func() {
-			pair.stateLock.Lock()
-			defer pair.stateLock.Unlock()
-			pair.deliver = nil
-		}()
-		resent := func() []lostFrame {
+		next := func() (lostFrame, bool) {
 			stateLock.Lock()
 			defer stateLock.Unlock()
-			taken := lost
-			lost = nil
-			return taken
-		}()
-		for _, frame := range resent {
+			if len(lost) == 0 {
+				passes = true
+				return lostFrame{}, false
+			}
+			frame := lost[0]
+			lost = lost[1:]
+			return frame, true
+		}
+		for frame, dropped := next(); dropped; frame, dropped = next() {
 			frame.to.subprotocol.receive(connect.SourceId(frame.from.clientId), frame.envelope, frame.from.peerTo(frame.to))
 		}
 	}

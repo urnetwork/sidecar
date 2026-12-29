@@ -702,11 +702,12 @@ func TestKeysPresenceSaysWhatWaitsAndWhatWasRefused(t *testing.T) {
 		err     error
 		refused string
 		pending bool
+		said    string
 	}{
-		{fmt.Errorf("%w: %w", sidecar.ErrSidecarActPresence, &urPresenceRefusal{id: urPresenceLockedOutId, err: errUrFido}), "locked_out", false},
-		{sidecar.ErrPresenceUnavailable, "unsupported", false},
-		{fmt.Errorf("%w: %w", sidecar.ErrSidecarActPresence, sidecar.ErrPresenceNoKey), "lost", false},
-		{fmt.Errorf("the post: %w", sidecar.ErrSidecarActPending), "", true},
+		{fmt.Errorf("%w: %w", sidecar.ErrSidecarActPresence, &urPresenceRefusal{id: urPresenceLockedOutId, err: errUrFido}), "locked_out", false, "the authenticator signed nothing"},
+		{sidecar.ErrPresenceUnavailable, "unsupported", false, "no presence authenticator on this host"},
+		{fmt.Errorf("%w: %w", sidecar.ErrSidecarActPresence, sidecar.ErrPresenceNoKey), "lost", false, "the authenticator signed nothing"},
+		{fmt.Errorf("the post: %w", sidecar.ErrSidecarActPending), "", true, ""},
 	} {
 		target.addErr, target.removeErr = test.err, test.err
 		for method, params := range map[string]any{urMethodKeysAddPresence: nil, urMethodKeysRemove: &urKeysRemoveParams{KeyId: "aa01"}} {
@@ -721,7 +722,7 @@ func TestKeysPresenceSaysWhatWaitsAndWhatWasRefused(t *testing.T) {
 		}
 		for _, args := range [][]string{{"ur", "keys", "add-presence"}, {"ur", "keys", "rm", "aa01"}} {
 			stderr.Reset()
-			if code := cli.main(t.Context(), args); code != exit || !strings.Contains(stderr.String(), test.refused) {
+			if code := cli.main(t.Context(), args); code != exit || !strings.Contains(stderr.String(), test.refused) || !strings.Contains(stderr.String(), test.said) {
 				t.Errorf("%v, %v: exit %d, %q", args, test.err, code, stderr.String())
 			}
 		}

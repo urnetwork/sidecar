@@ -218,7 +218,7 @@ func (self *harnessAgent) rememberMentions(ctx context.Context, entry *HarnessPi
 	defer cancel()
 	repos := harnessFindRepos(limit, self.harness.network, self.harness.clock)
 	for _, name := range written {
-		sets, _, err := fileRepoSets(limit, FileFindArgs{Path: name}, repos)
+		sets, _, _, err := fileRepoSets(limit, FileFindArgs{Path: name}, repos)
 		if err != nil {
 			continue
 		}

@@ -301,6 +301,9 @@ func (self *StorageProgramStore) addStoreCalls() {
 	calls["file_pairing_revoke"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return nil, service.FilePairingRevoke(ctx, args.SidecarId, args.PeerId, args.Signed)
 	})
+	calls["repo_has_refs"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		return service.RepoHasRefs(ctx, args.RepoId)
+	})
 	calls["alone_waits_for"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return service.AloneWaitsFor(ctx)
 	})

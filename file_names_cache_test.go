@@ -177,6 +177,9 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if (out.Away == nil) != (len(out.Coverage) == 0) || out.Away != nil && (out.Away.Count != 2 || !slices.Contains(out.Coverage, out.Away.Line)) {
+			t.Errorf("a find of %+v says of the names put away %+v, and in all %q", args, out.Away, out.Coverage)
+		}
 		for _, file := range out.Files {
 			paths = append(paths, file.Path)
 		}

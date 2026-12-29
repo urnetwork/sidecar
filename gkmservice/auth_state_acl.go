@@ -145,6 +145,7 @@ func (self *AclGkmAuthState) Sidecar(principal *sidecar.Principal, sidecarId sid
 		Enclave:              standing.Enclave,
 		MemberId:             standing.MemberId,
 		CoveringDelegationId: standing.CoveringDelegationId,
+		AdmissionSignerIds:   standing.AdmissionSignerIds,
 	}, GkmAuthAllowed
 }
 
