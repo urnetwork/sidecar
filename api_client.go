@@ -131,7 +131,7 @@ type SidecarApiError struct {
 	// remove-client's refusal storage_taken: the device that went on with the network's storage before. Nil for any other.
 	SuccessorId *Id
 	// When the answer was read, on the api's clock: a refusal's words say its times from then.
-	toldAt time.Time
+	ToldAt time.Time
 }
 
 // The local-store-moved disposition (§7.9). The reply does not identify a verified holder or
@@ -748,7 +748,7 @@ func newSidecarApiError(route string, response *http.Response, body []byte, now 
 	apiErr := &SidecarApiError{
 		Route:  route,
 		Status: response.StatusCode,
-		toldAt: now(),
+		ToldAt: now(),
 	}
 	errorBody := &sidecarApiErrorBody{}
 	if json.Unmarshal(body, errorBody) == nil {

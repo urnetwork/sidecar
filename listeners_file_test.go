@@ -402,6 +402,9 @@ func TestDefaultListenersSettings(t *testing.T) {
 		RulePlanTimeout:               10 * time.Minute,
 		RulePlanMaxCount:              16,
 		RulePlanDeviceMaxCount:        4096,
+		AccessRefusalDuration:         time.Hour,
+		AccessDeciderMaxCount:         32,
+		AccessWaitingMaxCount:         20,
 		ModelTokenMaxCharCount:        32,
 		ModelDescriptionMaxByteCount:  2048,
 	}

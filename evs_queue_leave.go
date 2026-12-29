@@ -752,10 +752,10 @@ func evsQueueKept(store SidecarStore, clock Clock, log Logger, settings *EvsSett
 	return &evsQueue{client: client, wake: make(chan struct{}, 1)}
 }
 
-// This device's write queue as it is kept, nil before it is enrolled.
+// This device's write queue as it is kept, nil before it is enrolled and where the Sidecar keeps no files.
 func (self *Sidecar) keptWriteQueue() (*evsQueue, error) {
 	networkId := self.enrolledNetworkId()
-	if networkId == nil {
+	if self.instance == nil || networkId == nil {
 		return nil, nil
 	}
 	store, err := self.instance.Store(networkId).Directory(evsComponentName, evsComponentName)

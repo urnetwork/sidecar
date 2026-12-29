@@ -46,6 +46,7 @@ func (self *sshDeviceChannels) take() (ssh.RejectionReason, string, bool) {
 	return 0, "", true
 }
 
+// Gives back the place that take gave a channel.
 func (self *sshDeviceChannels) leave() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

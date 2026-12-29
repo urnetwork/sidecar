@@ -189,8 +189,8 @@ func TestHeadCheckStartRoundRunsAgainUntilAWitness(t *testing.T) {
 		refusedCount int
 		wantRounds   int
 	}{
-		{"refused once", 1, 2},
-		{"refused each time", headCheckStartRoundCount, headCheckStartRoundCount},
+		{name: "refused once", refusedCount: 1, wantRounds: 2},
+		{name: "refused each time", refusedCount: headCheckStartRoundCount, wantRounds: headCheckStartRoundCount},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			world := newTestHeadCheckWorldOf(t, 10)

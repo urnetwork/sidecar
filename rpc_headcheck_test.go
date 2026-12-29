@@ -523,7 +523,10 @@ func TestHeadCheckWhoWasBehindRepeatsTheCheck(t *testing.T) {
 				side          *testHeadCheckSide
 				want          bool
 				wantSentCount int
-			}{{"a", a, check.wantA, check.wantAsentCount}, {"b", b, check.wantB, check.wantBsentCount}} {
+			}{
+				{name: "a", side: a, want: check.wantA, wantSentCount: check.wantAsentCount},
+				{name: "b", side: b, want: check.wantB, wantSentCount: check.wantBsentCount},
+			} {
 				if at := side.side.stop.WitnessedAt(); !at.IsZero() != side.want {
 					t.Errorf("%s was witnessed at %s", side.name, at)
 				}

@@ -118,14 +118,14 @@ func TestHarnessGoAppRefusals(t *testing.T) {
 		tools []string
 		now   func(agent *harnessAgent)
 	}{
-		{"a guest's work", nil, func(agent *harnessAgent) { agent.takeWork(testGuestOrigin(1), true) }},
-		{"a run that only plans", nil, func(agent *harnessAgent) {
+		{what: "a guest's work", now: func(agent *harnessAgent) { agent.takeWork(testGuestOrigin(1), true) }},
+		{what: "a run that only plans", now: func(agent *harnessAgent) {
 			agent.stateLock.Lock()
 			defer agent.stateLock.Unlock()
 			agent.planning.required = true
 		}},
-		{"a ceiling without listing", []string{HarnessToolGoBuild, HarnessToolGoRun, HarnessToolEvsRead, HarnessToolEvsWrite}, func(agent *harnessAgent) {}},
-		{"a closed agent", nil, func(agent *harnessAgent) { agent.Close() }},
+		{what: "a ceiling without listing", tools: []string{HarnessToolGoBuild, HarnessToolGoRun, HarnessToolEvsRead, HarnessToolEvsWrite}, now: func(agent *harnessAgent) {}},
+		{what: "a closed agent", now: func(agent *harnessAgent) { agent.Close() }},
 	} {
 		world := newHarnessGoAppTestWorld(t, func(program *goAppTestProgram) {})
 		agent := world.agent(t, &HarnessAgentSpec{Tools: c.tools}).(*harnessAgent)
@@ -215,8 +215,8 @@ func TestHarnessGoAppCommands(t *testing.T) {
 		words []string
 		want  GoAppRunArgs
 	}{
-		"go build": {HarnessToolGoBuild, []string{folder}, GoAppRunArgs{Repo: id.String(), Path: "apps/notes"}},
-		"go run":   {HarnessToolGoRun, []string{folder, "--sha256", sha256, "--timeout-s", "5"}, GoAppRunArgs{Repo: id.String(), Path: "apps/notes", Sha256: sha256, TimeoutS: 5}},
+		"go build": {tool: HarnessToolGoBuild, words: []string{folder}, want: GoAppRunArgs{Repo: id.String(), Path: "apps/notes"}},
+		"go run":   {tool: HarnessToolGoRun, words: []string{folder, "--sha256", sha256, "--timeout-s", "5"}, want: GoAppRunArgs{Repo: id.String(), Path: "apps/notes", Sha256: sha256, TimeoutS: 5}},
 	} {
 		commands := harnessUrCommands()
 		at := slices.IndexFunc(commands, func(command harnessUrCommand) bool { return command.name == name })

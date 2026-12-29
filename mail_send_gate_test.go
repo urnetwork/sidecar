@@ -592,9 +592,9 @@ func TestMailSendAgainEndsOnlyTheSendThatThePersonWasToldOf(t *testing.T) {
 		done  time.Time
 		ended bool
 	}{
-		{0, at, false},
-		{at.UnixMilli(), at, true},
-		{at.UnixMilli(), at.Add(time.Second), false},
+		{again: 0, done: at, ended: false},
+		{again: at.UnixMilli(), done: at, ended: true},
+		{again: at.UnixMilli(), done: at.Add(time.Second), ended: false},
 	} {
 		draft := testMailSubmitDraft()
 		draft.AgainMillis = c.again

@@ -9,7 +9,6 @@ package sidecar
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -26,7 +25,7 @@ const (
 		"this computer's files."
 )
 
-var goAppSha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var goAppSha256Pattern = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
 
 // The folder that a call names, in one of the network's repos.
 type GoAppFolderArgs struct {

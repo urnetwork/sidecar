@@ -60,6 +60,8 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
+	// the device makes its member's vault by itself, and no agent reads while the settings in one that isn't finished are unknown
+	world.awaitVault(engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)

@@ -36,7 +36,7 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 			t.Errorf("%q isn't there once before the yes:\n%s%s", want, before, refusal)
 		}
 	}
-	if !strings.Contains(after, "sessions and folders of Kim. It follows") || strings.Contains(out, "Keep ") {
+	if !strings.Contains(after, "sessions and folders of Kim. It follows") || strings.Contains(out, " on until then.") {
 		t.Errorf("at the end:\n%s", after)
 	}
 

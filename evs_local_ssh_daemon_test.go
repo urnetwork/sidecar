@@ -25,7 +25,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/sidecartest/sshclient"
 )
 
 // A network with a repo two of its members may use, and the registry over its verified config.
@@ -179,7 +178,7 @@ func (self *testGitSshRights) follow(ctx context.Context, running *Sidecar, chan
 // serves stock git over the post-quantum exchange: a fetch for a key that may fetch, a push for one that may push, and
 // a key's right as it stands when each command starts. An implicit mount is not served.
 func TestDaemonGitSshOpensForAKeyAndServesWhatItMay(t *testing.T) {
-	sshPath := sshclient.Path(t)
+	sshPath := EvsTestSshClientPath(t)
 	started := startTestDaemon(t, func(settings *DaemonSettings) {
 		settings.Local.FirstPort = 0
 		settings.Listen = []string{"127.0.0.1"}

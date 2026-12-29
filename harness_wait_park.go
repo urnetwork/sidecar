@@ -1001,6 +1001,8 @@ func (self *harnessParkedCalls) settleUnknown(ctx context.Context, entry *harnes
 	self.settleAs(ctx, entry, outcome, what, nil)
 }
 
+// Ends entry with outcome, and tells its agent what in one message, which carries the results of the tool calls resultOf. The cards of
+// its approvals that nothing waits on any more close.
 func (self *harnessParkedCalls) settleAs(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, resultOf []string) {
 	self.stateLock.Lock()
 	approvalIds := entry.askedWithLock()

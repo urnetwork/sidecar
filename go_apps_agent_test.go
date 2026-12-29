@@ -59,24 +59,24 @@ func TestGoAppRefusesAnAgentWithoutTheRight(t *testing.T) {
 		// what a build and a run answer, "" for a yes
 		build, run string
 	}{
-		{"every right", func(agent *GoAppAgentRun, device *goAppTestDevice) {}, "", ""},
-		{"a run that is over", func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Over = func() error { return over } }, GoAppRefusedGone, GoAppRefusedGone},
-		{"a scheduled run", func(agent *GoAppAgentRun, device *goAppTestDevice) {
+		{what: "every right", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) {}},
+		{what: "a run that is over", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Over = func() error { return over } }, build: GoAppRefusedGone, run: GoAppRefusedGone},
+		{what: "a scheduled run", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) {
 			agent.Run = newHarnessTestRun(t, device.runs, nil)
 			agent.Run.scheduleRestricted = true
-		}, GoAppRefusedNotAllowed, GoAppRefusedNotAllowed},
-		{"no writing", func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Tools = files[:2] }, GoAppRefusedNotAllowed, ""},
-		{"no listing", func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Tools = []string{files[0], files[2]} }, GoAppRefusedNotAllowed, GoAppRefusedNotAllowed},
-		{"no reading", func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Tools = files[1:] }, GoAppRefusedNotAllowed, GoAppRefusedNotAllowed},
-		{"reading refused now", func(agent *GoAppAgentRun, device *goAppTestDevice) {
+		}, build: GoAppRefusedNotAllowed, run: GoAppRefusedNotAllowed},
+		{what: "no writing", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Tools = files[:2] }, build: GoAppRefusedNotAllowed},
+		{what: "no listing", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Tools = []string{files[0], files[2]} }, build: GoAppRefusedNotAllowed, run: GoAppRefusedNotAllowed},
+		{what: "no reading", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) { agent.Tools = files[1:] }, build: GoAppRefusedNotAllowed, run: GoAppRefusedNotAllowed},
+		{what: "reading refused now", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) {
 			agent.Refusal = func(ctx context.Context, tool string) error {
 				if tool == HarnessToolEvsRead {
 					return ErrHarnessGuardRefused
 				}
 				return nil
 			}
-		}, GoAppRefusedNotAllowed, GoAppRefusedNotAllowed},
-		{"Go apps switched off", func(agent *GoAppAgentRun, device *goAppTestDevice) { device.network.switchedOff.Store(true) }, GoAppRefusedNotAllowed, GoAppRefusedNotAllowed},
+		}, build: GoAppRefusedNotAllowed, run: GoAppRefusedNotAllowed},
+		{what: "Go apps switched off", agent: func(agent *GoAppAgentRun, device *goAppTestDevice) { device.network.switchedOff.Store(true) }, build: GoAppRefusedNotAllowed, run: GoAppRefusedNotAllowed},
 	} {
 		world := newGoAppTestWorld(t)
 		device := world.addDevice("laptop", world.host())

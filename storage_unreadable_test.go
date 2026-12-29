@@ -107,7 +107,7 @@ func TestStorageCopyKeepsWhatWasPutTogetherIntoWhatDoesNotRead(t *testing.T) {
 	}
 	erased := map[string]string{"slot/" + repo + "/a": "an erased record", "seg/" + other + "/a": "of a repo where everything reads"}
 	packKey, entryKey := "pack/"+repo+"/"+pack, "pidx/"+repo+"/"+ref+"/"+fmt.Sprintf("%020d", 1)+"-"+pack
-	for _, test := range []struct{ inHeader, first bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+	for _, test := range []struct{ inHeader, first bool }{{}, {inHeader: true}, {first: true}, {inHeader: true, first: true}} {
 		disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
 		maps.Copy(source.contents, made)
 		maps.Copy(source.contents, erased)

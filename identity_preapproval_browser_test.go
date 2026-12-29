@@ -29,7 +29,7 @@ func (self *testPreApprovalAuthority) configVerifiedState() *ConfigState {
 func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	world := newTestPreApprovalWorld(t, true)
 	key := newTestPresenceKey(t, "a browser's key", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	authority := &testPreApprovalAuthority{&testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}}
+	authority := &testPreApprovalAuthority{testBridgeFileAuthority: &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}}
 	authority.liveKeys = append(authority.liveKeys, key.row())
 	authority.covered[bridge.SignedType_SIGNED_DELEGATION] = true
 	t.Cleanup(world.sidecar.InstallAuthority(authority))

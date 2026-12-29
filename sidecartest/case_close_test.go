@@ -1317,7 +1317,7 @@ func TestCaseLogLineTimeOverTheYearsEnd(t *testing.T) {
 	for line, want := range map[string]time.Time{
 		"E1231 23:59:50.250000 1 run.go:1] no contract": time.Date(2026, 12, 31, 23, 59, 50, 250000000, time.Local),
 		"I0101 00:00:10.000001 1 run.go:1] ready":       time.Date(2027, 1, 1, 0, 0, 10, 1000, time.Local),
-		"E no contract":    {},
+		"E no contract":     {},
 		"E1399 no contract": {},
 	} {
 		if at := CaseLogLineTime(line, now); !at.Equal(want) {

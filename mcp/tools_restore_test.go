@@ -434,7 +434,8 @@ func TestDryRunWaitsForTheCaptureBeforeIt(t *testing.T) {
 		select {
 		case <-awaited:
 		case <-time.After(30 * time.Second):
-			scanned <- errors.New("run_restore never waited for the run's captures")
+			t.Error("run_restore never waited for the run's captures")
+			scanned <- nil
 			return
 		}
 		_, err := env.work.points.NoteEvent(ctx, env.work.network, env.networkId, env.runId, env.work.parse("claude", shell), shell)

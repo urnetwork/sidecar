@@ -40,7 +40,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/urnetwork/sidecar/sidecartest/caseexample"
+	"github.com/urnetwork/sidecar/caseexample"
 )
 
 const (
