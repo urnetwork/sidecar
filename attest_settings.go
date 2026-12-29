@@ -21,6 +21,7 @@
 package sidecar
 
 import (
+	"testing"
 	"time"
 )
 
@@ -97,7 +98,8 @@ type AttestSettings struct {
 	// <base>/tickets/<day>.bin (QD-1379): https://apt.ur.io/compute/policy/v1 (§5.4's Distribution), the bucket that
 	// factury/release's compute-policy publishes to beside the package repository, or staging's path there in a staging
 	// build, and any mirror after it. ur.io's page Worker takes the key origin's copy instead (sdk's leg_page_js.go). The
-	// signature is what is trusted, so a mirror widens nothing. Empty fetches nothing.
+	// signature is what is trusted, so a mirror widens nothing. Empty fetches nothing, and is the default in a program
+	// that go test built, which reaches no real host.
 	FetchBaseUrls []string
 	// The longest one fetch of one file takes: 30 s, a reading, room for a policy of PolicyMaxByteCount on a slow link.
 	// NewSidecar refuses a non-positive one, with which a source leaves a fetch to its caller's context alone.
@@ -305,6 +307,17 @@ type AttestSettings struct {
 	BeaconFutureSkew time.Duration
 }
 
+// FetchBaseUrls' default: where this build's policies are published. None in a program that go test built (isTest), whose
+// Sidecars fetch from the places alone that the test names: one that renders a request to approve, runs a plan or asks for
+// support would ask the real host otherwise. A released build has nothing that could turn this on: the linker marks a test's
+// program (testing.Testing).
+func computePolicyDefaultBaseUrls(isTest bool) []string {
+	if isTest {
+		return nil
+	}
+	return []string{computePolicyBuildServingUrl}
+}
+
 // The component's defaults, the only place one is set.
 func DefaultAttestSettings() *AttestSettings {
 	return &AttestSettings{
@@ -324,7 +337,7 @@ func DefaultAttestSettings() *AttestSettings {
 		TicketBatchMaxLifetime:   35 * 24 * time.Hour,
 		TicketEarlyAlarm:         time.Hour,
 		StagingPolicyLifetime:    7 * 24 * time.Hour,
-		FetchBaseUrls:            []string{computePolicyBuildServingUrl},
+		FetchBaseUrls:            computePolicyDefaultBaseUrls(testing.Testing()),
 		FetchTimeout:             30 * time.Second,
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
