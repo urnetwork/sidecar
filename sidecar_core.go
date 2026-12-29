@@ -16,6 +16,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -514,7 +515,8 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 
 // For what a person or a local request asks: counts as a use of the keychain, and opens one that the idle time closed, by
 // the key store alone (§5.9's auto-lock). Answers once the Sidecar has left Locked, or as ctx ends, with the instance's
-// error while it stays shut. Nothing that runs by itself calls this.
+// error while it stays shut, and with ErrSidecarStoreFailed where this network's own keychain fails (D-CORE-15). Nothing
+// that runs by itself calls this.
 func (self *Sidecar) Use(ctx context.Context) error {
 	if self.instance == nil || self.isClosed() {
 		return ErrSidecarClosed
@@ -526,7 +528,36 @@ func (self *Sidecar) Use(ctx context.Context) error {
 		return nil
 	}
 	self.wake()
-	return self.awaitState(ctx, func(state SidecarState) bool { return state != SidecarStateLocked })
+	return self.awaitOpened(ctx)
+}
+
+// Waits until the Sidecar has left Locked, or until the run loop has acted on everything it was told and leaves it there: a
+// keychain that fails opens for no wait, and what was asked, `ur status` above all, is answered at once.
+func (self *Sidecar) awaitOpened(ctx context.Context) error {
+	for {
+		pass, passed := self.passes.Get()
+		instanceState, instanceChanged := self.instance.State()
+		settled := pass == (sidecarPass{wakeCount: self.wakes.Value(), instanceState: instanceState})
+		// read after the pass, which sets it
+		state, stateChanged := self.state.Get()
+		switch {
+		case state != SidecarStateLocked:
+			return nil
+		case settled && instanceState == SidecarInstanceOpen:
+			return fmt.Errorf("%w: this network's keychain does not open", ErrSidecarStoreFailed)
+		case settled:
+			return ErrSidecarStoreLocked
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.ctx.Done():
+			return ErrSidecarClosed
+		case <-passed:
+		case <-instanceChanged:
+		case <-stateChanged:
+		}
+	}
 }
 
 // Keeps the keychain open over something the person started and watches, until release: an export, a restore, a move of
