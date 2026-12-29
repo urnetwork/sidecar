@@ -199,6 +199,8 @@ type testStandingGate struct {
 	// the action each approval was given for, by its id
 	decided   map[sidecar.Id][]byte
 	effectKey []byte
+	// the uses that ended with nothing done, by their effect keys: presented again, each answers that alone
+	ended map[string]bool
 	// what happens between the approval's use and its effect, nil for nothing
 	using func()
 }
@@ -219,6 +221,10 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 	actionId := sidecar.ApprovalActionId(self.approvalId, action.Canonical)
 	effectKey := sidecar.ApprovalEffectKey(self.approvalId, actionId)
 	self.effectKey = effectKey[:]
+	if self.ended[string(self.effectKey)] {
+		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeNotDone}
+		return nil
+	}
 	if self.using != nil {
 		self.using()
 	}
@@ -231,6 +237,10 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeDone, EffectRef: ref}
 	case errors.Is(err, sidecar.ErrSidecarEffectNotDone):
 		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeNotDone, Err: err}
+		if self.ended == nil {
+			self.ended = map[string]bool{}
+		}
+		self.ended[string(self.effectKey)] = true
 	default:
 		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeUncertain, Err: err}
 	}
