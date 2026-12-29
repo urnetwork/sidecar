@@ -64,9 +64,6 @@ func urEvsPlacesMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if place.RepoId == (sidecar.Id{}) {
-					return nil, sidecar.ErrRepoNameUnknown
-				}
 				reply.Places = append(reply.Places, &urEvsPlace{RepoId: place.RepoId, Ref: place.Ref, Path: place.Path})
 			}
 			return reply, nil
@@ -89,7 +86,7 @@ func (self *urCli) evsPlaces(ctx context.Context, network string, texts []string
 	if err := self.callDaemon(ctx, urMethodEvsPlaces, &urEvsPlacesParams{Network: network, Places: texts}, false, reply); err != nil {
 		return nil, fmt.Errorf("%s is no repo id: %w", strings.Join(texts, ", "), err)
 	}
-	if len(reply.Places) != len(texts) {
+	if len(reply.Places) != len(texts) || slices.ContainsFunc(reply.Places, func(place *urEvsPlace) bool { return place.RepoId == (sidecar.Id{}) }) {
 		return nil, sidecar.ErrRepoNameUnknown
 	}
 	return reply.Places, nil
