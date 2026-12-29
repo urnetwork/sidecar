@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -882,14 +881,11 @@ func tac(ctx context.Context, call *Call) int {
 		if separator == "" {
 			return call.Fail("separator cannot be empty")
 		}
-		pattern := emacsRegex(separator)
-		_, err := compileRegex(pattern, regexBasic, false, true)
-		if err == nil {
-			find, err = lastMatch(ctx, pattern)
-		}
+		pattern, err := call.compileRegex(ctx, emacsRegex(separator), regexBasic, false, true)
 		if err != nil {
-			return call.Fail("%s", regexText(pattern, err))
+			return call.Fail("%s", err)
 		}
+		find = pattern.last
 	} else if separator == "" {
 		separator = "\x00"
 	}
@@ -937,54 +933,6 @@ func tac(ctx context.Context, call *Call) int {
 	return status
 }
 
-// Finds where a pattern matches last in a text: from the last place that any match begins at, as long as it goes there.
-func lastMatch(ctx context.Context, pattern string) (func(text []byte) (from int, to int), error) {
-	// held to the text's begin, and with the character before it, for what looks back
-	here, err := compileRegex("\\`\\("+moveReferences(pattern, 1)+`\)`, regexBasic, false, true)
-	if err != nil {
-		return nil, err
-	}
-	after, err := compileRegex("\\`\\(.\\|\n\\)\\("+moveReferences(pattern, 2)+`\)`, regexBasic, false, true)
-	if err != nil {
-		return nil, err
-	}
-	return func(text []byte) (int, int) {
-		for at := len(text) - 1; 0 <= at; at-- {
-			if at == 0 {
-				if match := here.FindSubmatchIndex(text); match != nil {
-					return 0, match[1]
-				}
-				break
-			}
-			if !utf8.RuneStart(text[at]) {
-				continue
-			}
-			_, size := utf8.DecodeLastRune(text[:at])
-			if match := after.FindSubmatchIndex(text[at-size:]); match != nil {
-				return at, at - size + match[1]
-			}
-			if at%1024 == 0 && ctx.Err() != nil {
-				break
-			}
-		}
-		return -1, -1
-	}, nil
-}
-
-// A pattern whose \1 and on mean groups that have moved by a count, since others came before them.
-func moveReferences(pattern string, count int) string {
-	out := []byte(pattern)
-	for at := 0; at+1 < len(out); at++ {
-		if out[at] != '\\' {
-			continue
-		}
-		if at += 1; '1' <= out[at] && int(out[at])+count <= '9' {
-			out[at] += byte(count)
-		}
-	}
-	return string(out)
-}
-
 // A pattern as emacs writes it, which tac and ptx take, as a basic one: + and ? repeat by themselves, and braces are
 // plain.
 func emacsRegex(pattern string) string {
@@ -1028,77 +976,6 @@ func emacsRegex(pattern string) string {
 	}
 	return out.String()
 }
-
-// What is wrong with a pattern, as the C library says it. pattern is as compileRegex had it.
-func regexText(pattern string, err error) string {
-	depth, closedCount := 0, 0
-	for at := 0; at < len(pattern); at++ {
-		switch {
-		case pattern[at] == '[':
-			if at+1 == len(pattern) {
-				return "Invalid regular expression"
-			}
-			_, end, err := translateClass(pattern, at)
-			if err != nil {
-				return "Unmatched [, [^, [:, [., or [="
-			}
-			for class := pattern[at:end]; ; {
-				_, rest, ok := strings.Cut(class, "[:")
-				if !ok {
-					break
-				}
-				name, _, _ := strings.Cut(rest, ":]")
-				if classCharacters[name] == nil {
-					return "Invalid character class name"
-				}
-				class = rest
-			}
-			at = end - 1
-		case pattern[at] != '\\':
-		case at+1 == len(pattern):
-			return "Trailing backslash"
-		default:
-			at += 1
-			switch c := pattern[at]; {
-			case c == '(':
-				depth += 1
-			case c == ')':
-				if depth -= 1; depth < 0 {
-					return "Unmatched ) or \\)"
-				}
-				closedCount += 1
-			case c == '{':
-				bounds, _, closed := strings.Cut(pattern[at+1:], `\}`)
-				if !closed {
-					return `Unmatched \{`
-				}
-				low, high, ranged := strings.Cut(bounds, ",")
-				least, leastErr := strconv.Atoi(cmp.Or(low, "0"))
-				most, mostErr := strconv.Atoi(cmp.Or(high, low, "0"))
-				if errors.Join(leastErr, mostErr) != nil || ranged && high != "" && most < least {
-					return `Invalid content of \{\}`
-				}
-				if repeatLimit < most {
-					return "Regular expression too big"
-				}
-			case '1' <= c && c <= '9':
-				if closedCount < int(c-'0') {
-					return "Invalid back reference"
-				}
-			}
-		}
-	}
-	if 0 < depth {
-		return "Unmatched ( or \\("
-	}
-	if errors.Is(err, errBackreference) {
-		return err.Error()
-	}
-	return "Invalid regular expression"
-}
-
-// The most repeats the C library takes for \{ \}.
-const repeatLimit = 32767
 
 func rev(ctx context.Context, call *Call) int {
 	parsed, status := call.options(optionSpec{short: "0", long: map[string]string{"zero": "0"}})
@@ -1155,7 +1032,7 @@ func rev(ctx context.Context, call *Call) int {
 // those it matches.
 type lineStyle struct {
 	kind    byte
-	pattern *regexp.Regexp
+	pattern *regex
 }
 
 func nl(ctx context.Context, call *Call) int {
@@ -1174,9 +1051,9 @@ func nl(ctx context.Context, call *Call) int {
 		case "h", "b", "f":
 			switch {
 			case strings.HasPrefix(given.value, "p"):
-				pattern, err := compileRegex(given.value[1:], regexBasic, false, false)
+				pattern, err := call.compileRegex(ctx, given.value[1:], regexBasic, false, false)
 				if err != nil {
-					return call.Fail("%s", regexText(given.value[1:], err))
+					return call.Fail("%s", err)
 				}
 				styles[given.name] = &lineStyle{kind: 'p', pattern: pattern}
 			case given.value != "" && strings.IndexByte("atn", given.value[0]) >= 0:

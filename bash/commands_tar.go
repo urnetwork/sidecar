@@ -462,7 +462,7 @@ func nameChange(text string) (func(name string) string, error) {
 		changes = append(changes, func(name string) string {
 			out, at := strings.Builder{}, 0
 			for count := 1; at <= len(name); count++ {
-				places := matcher.FindStringSubmatchIndex(name[at:])
+				places := matcher.FindSubmatchIndex([]byte(name[at:]))
 				if places == nil || 0 < at && strings.HasPrefix(parts[0], "^") {
 					break
 				}

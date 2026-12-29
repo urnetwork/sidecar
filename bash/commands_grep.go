@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"path"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,9 +18,9 @@ import (
 // grep over a script's files and pipes. Where the caller has an index of its files, it adds a grep of its own for
 // what the index answers.
 var grepCommands = map[string]Command{
-	"grep":  grepAs(regexBasic),
-	"egrep": grepAs(regexExtended),
-	"fgrep": grepAs(regexFixed),
+	"grep":  grepAs(""),
+	"egrep": grepAs("E"),
+	"fgrep": grepAs("F"),
 }
 
 var errGrepDone = errors.New("grep has its answer")
@@ -29,34 +29,51 @@ type grepper struct {
 	call   *Call
 	parsed *options
 	out    *bufio.Writer
-	// Whether a line, without its end, is one to print, and where its matches are.
-	match func(line []byte) bool
-	find  func(line []byte) [][]int
+	// What a line is matched with, nil for no pattern at all.
+	pattern *regex
+	// Lines that are looked for as they are, which needs no pattern.
+	plain *plainPatterns
 
-	names, quiet, count, invert, only, numbers, offsets bool
-	list                                                string
-	before, after, most                                 int
-	end                                                 byte
-	nameEnd                                             string
+	names, quiet, count, invert, only, numbers, offsets, tabs bool
+	list                                                      string
+	before, after, most                                       int
+	end                                                       byte
+	// The words of the command line are files, and not folders, so that one needs no name.
+	single bool
+	colors *grepColors
 
 	matched, failed, printed bool
 }
 
-func grepAs(kind regexKind) Command {
+var grepOptions = optionSpec{usage: 2, short: "EFGPe:f:ivywxcLlm:oqsbHhnTZzA:B:C:ad:D:IrRUV", long: map[string]string{
+	"extended-regexp": "E", "fixed-strings": "F", "basic-regexp": "G", "perl-regexp": "P", "regexp=": "e", "file=": "f", "ignore-case": "i", "no-ignore-case": "case",
+	"invert-match": "v", "word-regexp": "w", "line-regexp": "x", "count": "c", "color?": "color", "colour?": "color", "files-without-match": "L", "files-with-matches": "l",
+	"max-count=": "m", "only-matching": "o", "quiet": "q", "silent": "q", "no-messages": "s", "byte-offset": "b", "with-filename": "H", "no-filename": "h", "line-number": "n",
+	"initial-tab": "T", "null": "Z", "null-data": "z", "after-context=": "A", "before-context=": "B", "context=": "C", "text": "a", "binary-files=": "binary", "directories=": "d",
+	"devices=": "D", "include=": "include", "exclude=": "exclude", "exclude-from=": "exclude-from", "exclude-dir=": "exclude-dir", "recursive": "r", "dereference-recursive": "R",
+	"label=": "label", "line-buffered": "buffered", "group-separator=": "separator", "no-group-separator": "no-separator", "binary": "U", "help": "help", "version": "V"},
+	order: "basic-regexp extended-regexp fixed-strings perl-regexp after-context before-context binary-files binary byte-offset context color colour count devices directories exclude exclude-from exclude-dir file files-with-matches files-without-match group-separator help include ignore-case no-ignore-case initial-tab label line-buffered line-number line-regexp max-count no-filename no-group-separator no-messages null null-data only-matching quiet recursive dereference-recursive regexp invert-match silent text version with-filename word-regexp"}
+
+const grepUsage = "Usage: grep [OPTION]... PATTERNS [FILE]..."
+
+func grepAs(kind string) Command {
 	return func(ctx context.Context, call *Call) int {
-		parsed, status := call.options(optionSpec{usage: 2, number: "C", short: "EFGPe:f:ivywxcLlm:oqsbHhnTZzA:B:C:ad:D:IrRU", long: map[string]string{
-			"extended-regexp": "E", "fixed-strings": "F", "basic-regexp": "G", "perl-regexp": "P", "regexp=": "e", "file=": "f", "ignore-case": "i", "no-ignore-case": "case",
-			"invert-match": "v", "word-regexp": "w", "line-regexp": "x", "count": "c", "color?": "color", "colour?": "color", "files-without-match": "L", "files-with-matches": "l",
-			"max-count=": "m", "only-matching": "o", "quiet": "q", "silent": "q", "no-messages": "s", "byte-offset": "b", "with-filename": "H", "no-filename": "h", "line-number": "n",
-			"initial-tab": "T", "null": "Z", "null-data": "z", "after-context=": "A", "before-context=": "B", "context=": "C", "text": "a", "binary-files=": "binary", "directories=": "d",
-			"devices=": "D", "include=": "include", "exclude=": "exclude", "exclude-from=": "", "exclude-dir=": "exclude-dir", "recursive": "r", "dereference-recursive": "R",
-			"label=": "label", "line-buffered": "buffered", "group-separator=": "separator", "no-group-separator": "no-separator", "binary": "U"}})
-		if parsed == nil {
-			return status
+		// egrep and fgrep are scripts that call it
+		inner := *call
+		inner.Name = "grep"
+		call = &inner
+		parsed, err := parseOptions(numbersAsOption(call.Args, grepOptions, "C"), grepOptions)
+		if err != nil {
+			call.Fail("%s", err)
+			fmt.Fprintln(call.Stderr, grepUsage)
+			return 2
 		}
-		search := &grepper{call: call, parsed: parsed, out: bufio.NewWriterSize(call.Stdout, call.Settings.CopyByteCount), end: '\n', nameEnd: "",
+		if parsed.has("help", "V") {
+			return call.about(parsed, grepOptions, grepUsage+"\nSearch for PATTERNS in each FILE.", "3.11")
+		}
+		search := &grepper{call: call, parsed: parsed, out: bufio.NewWriterSize(call.Stdout, call.Settings.CopyByteCount), end: '\n', tabs: parsed.has("T"),
 			quiet: parsed.has("q"), count: parsed.has("c"), invert: parsed.has("v"), only: parsed.has("o"), numbers: parsed.has("n"), offsets: parsed.has("b"), list: parsed.last("l", "L"), most: -1}
-		status = search.run(ctx, kind)
+		status := search.run(ctx, kind)
 		if err := search.out.Flush(); err != nil && !isPipeClosed(err) {
 			return 2
 		}
@@ -64,47 +81,108 @@ func grepAs(kind regexKind) Command {
 	}
 }
 
-func (self *grepper) run(ctx context.Context, kind regexKind) int {
+// Words of options with their numbers, as -5 and -n5 write them, as the option that they mean.
+func numbersAsOption(args []string, spec optionSpec, name string) []string {
+	out := []string{}
+	for i, word := range args {
+		if word == "--" {
+			return append(out, args[i:]...)
+		}
+		if len(word) < 2 || word[0] != '-' || word[1] == '-' || strings.IndexAny(word, "0123456789") < 0 || 0 < i && takesNext(args[:i], spec) {
+			out = append(out, word)
+			continue
+		}
+		rest := word[1:]
+		for rest != "" {
+			digits := len(rest) - len(strings.TrimLeft(rest, "0123456789"))
+			if 0 < digits {
+				out, rest = append(out, "-"+name+rest[:digits]), rest[digits:]
+				continue
+			}
+			at := strings.Index(spec.short, rest[:1])
+			if 0 <= at && strings.HasPrefix(spec.short[at+1:], ":") {
+				out, rest = append(out, "-"+rest), ""
+				continue
+			}
+			out, rest = append(out, "-"+rest[:1]), rest[1:]
+		}
+	}
+	return out
+}
+
+// Whether the last of some words is an option whose value is the next.
+func takesNext(args []string, spec optionSpec) bool {
+	word := args[len(args)-1]
+	if len(word) < 2 || word[0] != '-' || 1 < len(args) && takesNext(args[:len(args)-1], spec) {
+		return false
+	}
+	if strings.HasPrefix(word, "--") {
+		_, whole, err := spec.longOption(word)
+		return err == nil && strings.HasSuffix(whole, "=")
+	}
+	for i := 1; i < len(word); i++ {
+		at := strings.IndexByte(spec.short, word[i])
+		if 0 <= at && strings.HasPrefix(spec.short[at+1:], ":") {
+			return i == len(word)-1 && !strings.HasPrefix(spec.short[at+1:], "::")
+		}
+	}
+	return false
+}
+
+func (self *grepper) run(ctx context.Context, matcher string) int {
 	call, parsed := self.call, self.parsed
 	fail := func(format string, values ...any) int {
 		call.Fail(format, values...)
 		return 2
 	}
-	switch parsed.last("E", "F", "G", "P") {
-	case "E":
-		kind = regexExtended
-	case "F":
-		kind = regexFixed
-	case "G":
-		kind = regexBasic
-	case "P":
-		kind = regexPerl
-	}
-	for _, one := range []struct {
-		name  string
-		value *int
-	}{{"A", &self.after}, {"B", &self.before}, {"m", &self.most}} {
-		text := parsed.value(one.name, "")
-		if one.name != "m" && !parsed.has(one.name) {
-			text = parsed.value("C", "0")
-		}
-		if text == "" {
-			continue
-		}
-		value, err := strconv.Atoi(text)
-		if err != nil || value < 0 && one.name != "m" {
-			if one.name == "m" {
+	for _, given := range parsed.given {
+		switch given.name {
+		case "E", "F", "G", "P":
+			if matcher != "" && matcher != given.name {
+				return fail("conflicting matchers specified")
+			}
+			matcher = given.name
+		case "A", "B", "C":
+			value, ok := grepNumber(given.value)
+			if !ok || value < 0 {
+				return fail("%s: invalid context length argument", given.value)
+			}
+			if given.name != "C" {
+				*map[string]*int{"A": &self.after, "B": &self.before}[given.name] = value
+				continue
+			}
+			if !parsed.has("A") {
+				self.after = value
+			}
+			if !parsed.has("B") {
+				self.before = value
+			}
+		case "m":
+			value, ok := grepNumber(given.value)
+			if !ok {
 				return fail("invalid max count")
 			}
-			return fail("%s: invalid context length argument", text)
+			self.most = max(-1, value)
+		case "d":
+			if !slices.Contains([]string{"read", "recurse", "skip"}, given.value) {
+				call.Fail("invalid argument %s for '--directories'\nValid arguments are:\n  - 'read'\n  - 'recurse'\n  - 'skip'\n%s", quoteOperand(given.value), grepUsage)
+				return 1
+			}
+		case "D":
+			if given.value != "read" && given.value != "skip" {
+				return fail("unknown devices method")
+			}
+		case "binary":
+			if !slices.Contains([]string{"binary", "text", "without-match"}, given.value) {
+				return fail("unknown binary-files type")
+			}
 		}
-		*one.value = value
+	}
+	if err := self.setColors(); err != nil {
+		return call.about(&options{}, grepOptions, grepUsage+"\nSearch for PATTERNS in each FILE.", "")
 	}
 	if parsed.has("z") {
 		self.end = 0
-	}
-	if parsed.has("Z") {
-		self.nameEnd = "\x00"
 	}
 	patterns, given := []string{}, false
 	for _, one := range parsed.given {
@@ -132,32 +210,41 @@ func (self *grepper) run(ctx context.Context, kind regexKind) int {
 	files := parsed.operands
 	if !given {
 		if len(files) == 0 {
-			fmt.Fprintln(call.Stderr, "Usage: grep [OPTION]... PATTERNS [FILE]...")
+			fmt.Fprintln(call.Stderr, grepUsage)
 			return 2
 		}
 		patterns, files = strings.Split(files[0], "\n"), files[1:]
 	}
-	if err := self.compile(patterns, kind); err != nil {
+	if err := self.compile(ctx, patterns, matcher); err != nil {
 		return fail("%s", err)
 	}
-	recursive := parsed.has("r", "R") || parsed.value("d", "") == "recurse"
-	self.names = recursive || 1 < len(files)
-	if len(files) == 0 {
-		files = []string{"-"}
-		if recursive {
-			files = []string{"."}
+	if (self.most == 0 || self.pattern == nil && !self.invert) && self.list != "L" {
+		// nothing can match, so that nothing is read
+		return 1
+	}
+	chosen, err := self.chosenNames(ctx)
+	if err != nil {
+		return fail("%s", err)
+	}
+	recursive, implied := false, false
+	switch last := parsed.last("r", "R", "d"); last {
+	case "r", "R":
+		recursive = true
+	case "d":
+		recursive = parsed.value("d", "") == "recurse"
+	}
+	if self.single = len(files) < 2; len(files) == 0 {
+		if files = []string{"-"}; recursive {
+			files, implied = []string{"."}, true
 		}
 	}
-	switch parsed.last("H", "h") {
-	case "H":
-		self.names = true
-	case "h":
-		self.names = false
-	}
+	self.names = parsed.last("H", "h") == "H" || !self.single && !parsed.has("h", "H")
 	for _, name := range files {
-		if err := self.name(ctx, name, recursive, len(parsed.operands) == 0 || !given && len(parsed.operands) == 1); err == errGrepDone {
+		err := self.name(ctx, &grepWalk{chosen: chosen, recursive: recursive, implied: implied}, name)
+		if err == errGrepDone {
 			break
-		} else if err != nil {
+		}
+		if err != nil {
 			if isPipeClosed(err) {
 				return 0
 			}
@@ -173,148 +260,362 @@ func (self *grepper) run(ctx context.Context, kind regexKind) int {
 	return 1
 }
 
-func (self *grepper) compile(patterns []string, kind regexKind) error {
-	folds := self.parsed.last("i", "y", "case") == "i" || self.parsed.last("i", "y", "case") == "y"
-	words, whole := self.parsed.has("w"), self.parsed.has("x")
-	finds := []func(line []byte) [][]int{}
-	matches := []func(line []byte) bool{}
-	for _, pattern := range patterns {
-		if kind == regexFixed && !folds && !words && !whole {
-			text := []byte(pattern)
-			matches = append(matches, func(line []byte) bool { return bytes.Contains(line, text) })
-		}
-		compiled, err := compileRegex(pattern, kind, folds, false)
-		if err != nil {
-			return err
-		}
-		if whole {
-			if compiled, err = compileRegex(`^(?:`+strings.TrimPrefix(compiled.String(), "(?i)")+`)$`, regexPerl, folds, false); err != nil {
-				return err
-			}
-		}
-		if kind == regexFixed && !folds && !words && !whole {
-			finds = append(finds, func(line []byte) [][]int { return compiled.FindAllIndex(line, -1) })
-			continue
-		}
-		if !words {
-			matches = append(matches, compiled.Match)
-			finds = append(finds, func(line []byte) [][]int { return compiled.FindAllIndex(line, -1) })
-			continue
-		}
-		find := func(line []byte) [][]int {
-			return slices.DeleteFunc(compiled.FindAllIndex(line, -1), func(at []int) bool { return !isWord(line, at) })
-		}
-		finds = append(finds, find)
-		matches = append(matches, func(line []byte) bool { return 0 < len(find(line)) })
+// A count of lines, the most there can be for one that is larger.
+func grepNumber(text string) (int, bool) {
+	value, err := strconv.ParseInt(text, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		err = nil
 	}
-	self.match = func(line []byte) bool {
-		return slices.ContainsFunc(matches, func(match func([]byte) bool) bool { return match(line) }) != self.invert
+	const most = 1<<31 - 1
+	return int(min(max(value, -most), most)), err == nil && !strings.HasPrefix(text, "+")
+}
+
+func (self *grepper) compile(ctx context.Context, patterns []string, matcher string) error {
+	call, parsed := self.call, self.parsed
+	kind := map[string]regexKind{"": regexGrepBasic, "G": regexGrepBasic, "E": regexGrepExtended, "F": regexFixed, "P": regexPerl}[matcher]
+	last := parsed.last("i", "y", "case")
+	args := regexArgs{kind: kind, ignoreCase: last == "i" || last == "y", words: parsed.has("w"), whole: parsed.has("x"), bytes: !call.unicode(), ctx: ctx, settings: call.Settings}
+	switch {
+	case kind == regexPerl && len(patterns) != 1:
+		return errors.New("the -P option only supports a single pattern")
+	case len(patterns) == 0:
+		return nil
 	}
-	self.find = func(line []byte) [][]int {
-		all := [][]int{}
-		for _, find := range finds {
-			all = append(all, find(line)...)
-		}
-		slices.SortStableFunc(all, func(a []int, b []int) int {
-			if a[0] != b[0] {
-				return a[0] - b[0]
-			}
-			return b[1] - a[1]
-		})
-		kept, end := [][]int{}, 0
-		for _, at := range all {
-			if end <= at[0] && at[0] < at[1] {
-				kept, end = append(kept, at), at[1]
-			}
-		}
-		return kept
+	if kind == regexFixed && !args.ignoreCase && !args.words {
+		self.plain = newPlainPatterns(patterns, args.whole)
+	}
+	var err error
+	if self.pattern, err = args.compile(patterns...); err != nil {
+		return err
+	}
+	for _, text := range self.pattern.warnings {
+		call.Fail("warning: %s", text)
 	}
 	return nil
 }
 
-// Whether nothing of a word stands right before or after a match.
-func isWord(line []byte, at []int) bool {
-	word := func(c rune) bool {
-		return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || 0x80 <= c && c != utf8.RuneError
+func (self *grepper) match(line []byte) bool {
+	switch {
+	case self.pattern == nil:
+		return self.invert
+	case self.plain != nil:
+		return self.plain.match(line) != self.invert
 	}
-	before, _ := utf8.DecodeLastRune(line[:at[0]])
-	after, _ := utf8.DecodeRune(line[at[1]:])
-	return !(0 < at[0] && word(before)) && !(at[1] < len(line) && word(after))
+	return self.pattern.Match(line) != self.invert
+}
+
+// The parts of a line that match, without empty ones.
+func (self *grepper) find(line []byte) [][]int {
+	if self.pattern == nil {
+		return nil
+	}
+	return slices.DeleteFunc(self.pattern.FindAllIndex(line, -1), func(at []int) bool { return at[0] == at[1] })
+}
+
+// Texts that are looked for as they are, by their first byte.
+type plainPatterns struct {
+	whole  bool
+	any    bool
+	lines  map[string]bool
+	starts [256][][]byte
+}
+
+func newPlainPatterns(patterns []string, whole bool) *plainPatterns {
+	self := &plainPatterns{whole: whole, lines: map[string]bool{}}
+	for _, pattern := range patterns {
+		if self.lines[pattern] {
+			continue
+		}
+		self.lines[pattern] = true
+		if pattern == "" {
+			self.any = !whole
+			continue
+		}
+		self.starts[pattern[0]] = append(self.starts[pattern[0]], []byte(pattern))
+	}
+	return self
+}
+
+func (self *plainPatterns) match(line []byte) bool {
+	if self.whole {
+		return self.lines[string(line)]
+	}
+	if self.any {
+		return true
+	}
+	if len(self.lines) == 1 {
+		for one := range self.lines {
+			return bytes.Contains(line, []byte(one))
+		}
+	}
+	for at, c := range line {
+		for _, one := range self.starts[c] {
+			if bytes.HasPrefix(line[at:], one) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// What --include, --exclude and --exclude-dir say, in their order.
+type grepChoice struct {
+	pattern *regex
+	list    string
+}
+
+func (self *grepper) chosenNames(ctx context.Context) ([]grepChoice, error) {
+	chosen := []grepChoice{}
+	add := func(list string, pattern string) error {
+		compiled, err := globRegex(pattern)
+		if err == nil {
+			chosen = append(chosen, grepChoice{pattern: compiled, list: list})
+		}
+		return err
+	}
+	for _, given := range self.parsed.given {
+		switch given.name {
+		case "include", "exclude":
+			if err := add(given.name, given.value); err != nil {
+				return nil, err
+			}
+		case "exclude-dir":
+			if err := add(given.name, strings.TrimRight(given.value, "/")); err != nil {
+				return nil, err
+			}
+		case "exclude-from":
+			content, err := self.call.scriptFile(ctx, given.value)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s", given.value, errorText(err))
+			}
+			for line := range strings.SplitSeq(strings.TrimSuffix(content, "\n"), "\n") {
+				if err := add("exclude", line); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return chosen, nil
+}
+
+// A shell's pattern for a file's name as this package's own engine takes it.
+func globRegex(pattern string) (*regex, error) {
+	compiled, err := globPattern(pattern)
+	if err != nil {
+		return nil, err
+	}
+	return &regex{fast: compiled, unicode: true}, nil
+}
+
+// How the words of the command line are walked.
+type grepWalk struct {
+	chosen []grepChoice
+	// Folders are searched with all below them.
+	recursive bool
+	// The folder is where the script stands, which no word named, so that names are without it.
+	implied bool
+}
+
+// Whether the lists leave a name out. One of the command line is also tried without the folders before it.
+func (self *grepWalk) passes(name string, folder bool, typed bool) bool {
+	out, any := false, false
+	matches := func(pattern *regex) bool {
+		if pattern.MatchString(name) {
+			return true
+		}
+		for at := 0; typed && at < len(name); at++ {
+			if name[at] == '/' && pattern.MatchString(name[at+1:]) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, one := range self.chosen {
+		if folder != (one.list == "exclude-dir") {
+			continue
+		}
+		if !any {
+			// what no pattern names goes by the first of them
+			any, out = true, one.list == "include"
+		}
+		if matches(one.pattern) {
+			out = one.list != "include"
+		}
+	}
+	return out
+}
+
+func (self *grepper) say(name string, err error) {
+	self.failed = true
+	if !self.parsed.has("s") {
+		self.out.Flush()
+		self.call.Fail("%s: %s", name, errorText(err))
+	}
 }
 
 // Searches one word of the command line, and all below it where it is a folder.
-func (self *grepper) name(ctx context.Context, name string, recursive bool, implied bool) error {
-	silent := self.parsed.has("s")
-	say := func(name string, err error) {
-		self.failed = true
-		if !silent {
-			self.out.Flush()
-			self.call.Fail("%s: %s", name, errorText(err))
-		}
-	}
+func (self *grepper) name(ctx context.Context, walk *grepWalk, name string) error {
 	if name == "-" {
-		label := self.parsed.value("label", "(standard input)")
-		return self.file(ctx, "-", label)
+		return self.checked(ctx, "-", self.parsed.value("label", "(standard input)"))
 	}
 	info, err := self.call.Files.Stat(ctx, self.call.Path(name))
 	if err != nil {
-		say(name, err)
+		if walk.passes(name, false, true) {
+			return nil
+		}
+		self.say(name, err)
 		return nil
 	}
 	if !info.IsDir() {
-		if err := self.file(ctx, name, name); err != nil {
-			if err == errGrepDone || isPipeClosed(err) || ctx.Err() != nil {
-				return err
-			}
-			say(name, err)
+		if walk.passes(name, false, true) {
+			return nil
 		}
-		return nil
+		return self.checked(ctx, name, name)
 	}
-	if !recursive {
+	if !walk.recursive {
 		if self.parsed.value("d", "") != "skip" {
-			say(name, ErrIsDirectory)
+			self.say(name, self.call.folderError(ctx, name))
 		}
 		return nil
 	}
-	globbed := func(list string, name string) bool {
-		return slices.ContainsFunc(self.parsed.given, func(given option) bool {
-			matched, _ := path.Match(strings.TrimSuffix(given.value, "/"), name)
-			return given.name == list && matched
-		})
-	}
-	err = self.call.walk(ctx, name, self.parsed.has("R"), func(full string, info fs.FileInfo, depth int) error {
-		base := path.Base(full)
-		if info.IsDir() {
-			if 0 < depth && globbed("exclude-dir", base) {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !info.Mode().IsRegular() || globbed("exclude", base) || self.parsed.has("include") && !globbed("include", base) {
-			return nil
-		}
-		shown := full
-		if implied {
-			shown = strings.TrimPrefix(full, "./")
-		}
-		err := self.file(ctx, full, shown)
-		if err == nil || err == errGrepDone || isPipeClosed(err) || ctx.Err() != nil {
-			return err
-		}
-		say(shown, err)
+	if self.names = self.parsed.last("H", "h") != "h"; walk.passes(name, true, true) {
 		return nil
-	}, nil)
-	if err == errGrepDone || err != nil && (isPipeClosed(err) || ctx.Err() != nil) {
+	}
+	return self.below(ctx, walk, name, 0)
+}
+
+// Why a folder can't be read as a file is: it is one, where it can be read at all.
+func (self *Call) folderError(ctx context.Context, name string) error {
+	if _, err := self.Files.ReadDir(ctx, self.Path(name)); errors.Is(err, fs.ErrPermission) {
 		return err
 	}
-	for _, err := range separateErrors(err) {
-		unread := name
-		if file := (*fs.PathError)(nil); errors.As(err, &file) {
-			unread = file.Path
+	return ErrIsDirectory
+}
+
+// Searches all that a folder holds.
+func (self *grepper) below(ctx context.Context, walk *grepWalk, folder string, depth int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if self.call.Settings.WalkDepth <= depth {
+		self.say(folder, errors.New("too many folders deep"))
+		return nil
+	}
+	entries, err := self.call.Files.ReadDir(ctx, self.call.Path(folder))
+	if err != nil {
+		self.say(folder, err)
+		return nil
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err == nil && isGenerated(info) {
+			continue
 		}
-		say(unread, err)
+		name := joinName(folder, entry.Name())
+		shown := name
+		if walk.implied {
+			shown = strings.TrimPrefix(name, "./")
+		}
+		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			if self.parsed.last("r", "R", "d") != "R" {
+				continue
+			}
+			info, err = self.call.Files.Stat(ctx, self.call.Path(name))
+		}
+		if err != nil {
+			self.say(shown, err)
+			continue
+		}
+		if info.IsDir() {
+			if !walk.passes(entry.Name(), true, false) {
+				if err := self.below(ctx, walk, name, depth+1); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() || walk.passes(entry.Name(), false, false) {
+			continue
+		}
+		if err := self.checked(ctx, name, shown); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// Searches a file and says what goes wrong with it. The error it answers ends the search.
+func (self *grepper) checked(ctx context.Context, name string, shown string) error {
+	err := self.file(ctx, name, shown)
+	if err == nil || err == errGrepDone || isPipeClosed(err) || ctx.Err() != nil {
+		return err
+	}
+	self.say(shown, err)
+	return nil
+}
+
+// As much of a file as GNU's reads at once. A NUL in it makes all from its start on binary.
+const grepBufferByteCount = 96 * 1024
+
+// Reads a file by GNU's portions, and notes where the first with a NUL begins.
+type grepInput struct {
+	reader io.Reader
+	buffer []byte
+	unread []byte
+	// How many bytes it has read, and where the NUL's portion begins, -1 for none so far.
+	offset, binaryFrom int64
+	// A NUL ends a line, as it does to GNU's in a file that it takes for binary.
+	zaps bool
+	err  error
+}
+
+func (self *grepInput) Read(data []byte) (int, error) {
+	if len(self.unread) == 0 {
+		if self.err != nil {
+			return 0, self.err
+		}
+		count := 0
+		for count < len(self.buffer) && self.err == nil {
+			var read int
+			read, self.err = self.reader.Read(self.buffer[count:])
+			if count += read; read < 4*1024 {
+				// a pipe that has no more for now
+				break
+			}
+		}
+		if self.unread = self.buffer[:count]; self.binaryFrom < 0 && bytes.IndexByte(self.unread, 0) >= 0 {
+			self.binaryFrom = self.offset
+		}
+		if self.zaps && 0 <= self.binaryFrom {
+			for i, c := range self.unread {
+				if c == 0 {
+					self.unread[i] = '\n'
+				}
+			}
+		}
+		self.offset += int64(count)
+		if count == 0 {
+			return 0, self.err
+		}
+	}
+	count := copy(data, self.unread)
+	self.unread = self.unread[count:]
+	return count, nil
+}
+
+// One line with where it stands.
+type grepLine struct {
+	text   []byte
+	number int
+	offset int64
+}
+
+// The search of one file.
+type grepFile struct {
+	*grepper
+	shown string
+	// How wide -T makes numbers.
+	width int
 }
 
 func (self *grepper) file(ctx context.Context, name string, shown string) error {
@@ -323,49 +624,65 @@ func (self *grepper) file(ctx context.Context, name string, shown string) error 
 		return err
 	}
 	defer reader.Close()
-	buffered := bufio.NewReaderSize(reader, self.call.Settings.CopyByteCount)
-	head, _ := buffered.Peek(self.call.Settings.CopyByteCount / 2)
-	binary := self.end != 0 && bytes.IndexByte(head, 0) >= 0 && !self.parsed.has("a") && self.parsed.value("binary", "") != "text"
-	if binary && (self.parsed.has("I") || self.parsed.value("binary", "") == "without-match") {
+	if err := self.call.checkOwnOutput(name); err != nil && !self.quiet && !self.count && self.list == "" && self.most != 0 && self.most != 1 {
+		return errors.New("input file is also the output")
+	}
+	file := &grepFile{grepper: self, shown: shown}
+	if self.tabs {
+		file.width = len(strconv.FormatInt(1<<63-1, 10))
+		if size, ok := self.call.inputSize(ctx, name); ok {
+			file.width = len(strconv.FormatInt(size, 10))
+		}
+	}
+	kind := self.parsed.value("binary", "binary")
+	switch self.parsed.last("a", "I", "binary") {
+	case "a":
+		kind = "text"
+	case "I":
+		kind = "without-match"
+	}
+	input := &grepInput{reader: reader, buffer: make([]byte, grepBufferByteCount), binaryFrom: -1, zaps: kind != "text" && self.end != 0}
+	buffered := bufio.NewReaderSize(input, self.call.Settings.CopyByteCount)
+	_, _ = buffered.Peek(1)
+	isBinary := func(line grepLine) bool {
+		return kind != "text" && self.end != 0 && 0 <= input.binaryFrom && input.binaryFrom <= line.offset+int64(len(line.text))
+	}
+	if kind == "without-match" && 0 <= input.binaryFrom && self.end != 0 {
 		return nil
 	}
-	prefix := func(mark byte, number int, offset int64) {
-		if self.names {
-			self.out.WriteString(shown)
-			if self.nameEnd != "" {
-				self.out.WriteString(self.nameEnd)
-			} else {
-				self.out.WriteByte(mark)
-			}
-		}
-		if self.numbers {
-			fmt.Fprintf(self.out, "%d%c", number, mark)
-		}
-		if self.offsets {
-			fmt.Fprintf(self.out, "%d%c", offset, mark)
-		}
-		if self.parsed.has("T") && (self.names || self.numbers || self.offsets) {
-			self.out.WriteByte('\t')
-		}
-	}
-	type kept struct {
-		line   []byte
-		number int
-		offset int64
-	}
-	before := []kept{}
+	before := []grepLine{}
 	number, count, last, left := 0, 0, 0, 0
 	offset := int64(0)
 	prints := !self.quiet && !self.count && self.list == ""
 	lines := self.call.lines(buffered, self.end)
+	// a line that has bytes that are no characters isn't shown, and said to be there
+	garbled := false
+	put := func(line grepLine, mark byte) (binary bool) {
+		if isBinary(line) {
+			return true
+		}
+		if kind != "text" && self.call.unicode() && !utf8.Valid(line.text) {
+			garbled = true
+			return false
+		}
+		file.line(line, mark)
+		return false
+	}
+	binary := func() error {
+		self.out.Flush()
+		if kind != "without-match" {
+			self.call.Fail("%s: binary file matches", shown)
+		}
+		return nil
+	}
 	for {
-		if self.most == 0 {
+		if number%1024 == 0 && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if self.most == 0 || self.most == count && 0 < self.most && left == 0 {
 			break
 		}
-		if self.most == count && 0 < self.most && left == 0 {
-			break
-		}
-		line, ended, err := lines.next()
+		text, ended, err := lines.next()
 		if err == io.EOF {
 			break
 		}
@@ -373,31 +690,29 @@ func (self *grepper) file(ctx context.Context, name string, shown string) error 
 			return err
 		}
 		number += 1
-		at := offset
-		offset += int64(len(line))
-		if ended {
+		line := grepLine{text: text, number: number, offset: offset}
+		if offset += int64(len(text)); ended {
 			offset += 1
 		}
-		if (0 <= self.most && self.most <= count) || !self.match(line) {
-			if !prints || self.only {
+		if (0 <= self.most && self.most <= count) || !self.match(text) {
+			if !prints {
 				continue
 			}
 			if 0 < left {
 				left -= 1
 				last = number
-				prefix('-', number, at)
-				self.out.Write(line)
-				self.out.WriteByte(self.end)
+				if put(line, '-') {
+					return binary()
+				}
 			} else if 0 < self.before {
-				before = append(before, kept{line: line, number: number, offset: at})
-				if self.before < len(before) {
+				if before = append(before, line); self.before < len(before) {
 					before = before[1:]
 				}
 			}
 			continue
 		}
 		count += 1
-		self.matched = self.matched || self.list != "L"
+		self.matched = true
 		if self.quiet {
 			return errGrepDone
 		}
@@ -407,55 +722,224 @@ func (self *grepper) file(ctx context.Context, name string, shown string) error 
 		if self.count {
 			continue
 		}
-		if binary {
-			self.out.Flush()
-			self.call.Fail("%s: binary file matches", shown)
-			return nil
+		if isBinary(line) {
+			return binary()
 		}
-		if self.only {
-			if !self.invert {
-				for _, one := range self.find(line) {
-					prefix(':', number, at+int64(one[0]))
-					self.out.Write(line[one[0]:one[1]])
-					self.out.WriteByte(self.end)
-				}
-			}
-			continue
-		}
-		first := number - len(before)
-		if self.printed && (0 < self.before || 0 < self.after) && (last == 0 || last+1 < first) && !self.parsed.has("no-separator") {
-			self.out.WriteString(self.parsed.value("separator", "--") + "\n")
+		if first := number - len(before); self.printed && (self.parsed.has("A", "B", "C")) && (last == 0 || last+1 < first) && !self.parsed.has("no-separator") {
+			self.colors.put(self.out, "se", self.parsed.value("separator", "--"))
+			self.out.WriteByte('\n')
 		}
 		for _, one := range before {
-			prefix('-', one.number, one.offset)
-			self.out.Write(one.line)
-			self.out.WriteByte(self.end)
+			if put(one, '-') {
+				return binary()
+			}
 		}
-		before = before[:0]
-		prefix(':', number, at)
-		self.out.Write(line)
-		self.out.WriteByte(self.end)
+		if before = before[:0]; put(line, ':') {
+			return binary()
+		}
 		last, left, self.printed = number, self.after, true
+	}
+	if garbled {
+		return binary()
 	}
 	if self.count && !self.quiet && self.list == "" {
 		if self.names {
-			self.out.WriteString(shown)
-			if self.nameEnd != "" {
-				self.out.WriteString(self.nameEnd)
-			} else {
-				self.out.WriteByte(':')
-			}
+			file.name(':')
 		}
 		fmt.Fprintf(self.out, "%d\n", count)
 	}
-	if self.list == "l" && 0 < count || self.list == "L" && count == 0 {
-		self.matched = true
-		self.out.WriteString(shown)
-		if self.nameEnd != "" {
-			self.out.WriteString(self.nameEnd)
+	if (self.list == "l" && 0 < count || self.list == "L" && count == 0) && !self.quiet {
+		self.colors.put(self.out, "fn", shown)
+		if self.parsed.has("Z") {
+			self.out.WriteByte(0)
 		} else {
 			self.out.WriteByte('\n')
 		}
 	}
 	return self.out.Flush()
+}
+
+func (self *grepFile) name(mark byte) {
+	self.colors.put(self.out, "fn", self.shown)
+	if self.parsed.has("Z") {
+		self.out.WriteByte(0)
+		return
+	}
+	self.colors.put(self.out, "se", string(mark))
+}
+
+// What stands before a line, or before a part of one that is at offset.
+func (self *grepFile) head(line grepLine, offset int64, mark byte, empty bool) {
+	if self.names {
+		self.name(mark)
+	}
+	if self.numbers {
+		self.colors.put(self.out, "ln", fmt.Sprintf("%*d", self.width, line.number))
+		self.colors.put(self.out, "se", string(mark))
+	}
+	if self.offsets {
+		self.colors.put(self.out, "bn", fmt.Sprintf("%*d", self.width, line.offset+offset))
+		self.colors.put(self.out, "se", string(mark))
+	}
+	if self.tabs && (self.names || self.numbers || self.offsets) && !empty {
+		self.out.WriteByte('\t')
+	}
+}
+
+func (self *grepFile) line(line grepLine, mark byte) {
+	matching := (mark == ':') != self.invert
+	if self.only {
+		if matching {
+			for _, at := range self.find(line.text) {
+				self.head(line, int64(at[0]), mark, false)
+				self.colors.put(self.out, self.colors.matchName(mark), string(line.text[at[0]:at[1]]))
+				self.out.WriteByte(self.end)
+			}
+		}
+		return
+	}
+	self.head(line, 0, mark, len(line.text) == 0)
+	rest, lineName := line.text, ""
+	if self.colors != nil {
+		if lineName = "cx"; (mark == ':') != (self.invert && self.colors.reversed) {
+			lineName = "sl"
+		}
+		if matching {
+			from := 0
+			for _, at := range self.find(line.text) {
+				self.colors.begin(self.out, lineName)
+				self.out.Write(line.text[from:at[0]])
+				self.colors.finish(self.out, lineName, at[0] == from)
+				self.colors.put(self.out, self.colors.matchName(mark), string(line.text[at[0]:at[1]]))
+				from = at[1]
+			}
+			rest = line.text[from:]
+		}
+		if 0 < len(rest) {
+			self.colors.put(self.out, lineName, string(rest))
+		}
+	} else {
+		self.out.Write(rest)
+	}
+	self.out.WriteByte(self.end)
+}
+
+// The looks that --color gives each kind of text, by GREP_COLORS' names. Nil gives none.
+type grepColors struct {
+	nameLooks map[string]string
+	// With -v, the lines that match have the look of those that are chosen.
+	reversed bool
+	// The rest of the line isn't cleared after each change.
+	plain bool
+}
+
+var errGrepColor = errors.New("no such color")
+
+func (self *grepper) setColors() error {
+	given := self.parsed.has("color")
+	switch self.parsed.value("color", "") {
+	case "always", "yes", "force":
+	case "never", "no", "none":
+		return nil
+	case "", "auto", "tty", "if-tty":
+		// a script's output is no terminal
+		return nil
+	default:
+		return errGrepColor
+	}
+	if !given {
+		return nil
+	}
+	colors := &grepColors{nameLooks: map[string]string{"ms": "01;31", "mc": "01;31", "sl": "", "cx": "", "fn": "35", "ln": "32", "bn": "32", "se": "36"}}
+	if old := self.call.Env("GREP_COLOR"); old != "" {
+		self.call.Fail("warning: GREP_COLOR='%s' is deprecated; use GREP_COLORS='mt=%s'", old, old)
+		colors.nameLooks["ms"], colors.nameLooks["mc"] = old, old
+	}
+	for part := range strings.SplitSeq(self.call.Env("GREP_COLORS"), ":") {
+		name, look, valued := strings.Cut(part, "=")
+		if strings.Trim(look, "0123456789;") != "" {
+			break
+		}
+		switch {
+		case name == "rv" && !valued:
+			colors.reversed = true
+		case name == "ne" && !valued:
+			colors.plain = true
+		case name == "mt" && valued:
+			colors.nameLooks["ms"], colors.nameLooks["mc"] = look, look
+		case valued:
+			if _, ok := colors.nameLooks[name]; ok {
+				colors.nameLooks[name] = look
+			}
+		}
+	}
+	self.colors = colors
+	return nil
+}
+
+func (self *grepColors) matchName(mark byte) string {
+	if mark == ':' {
+		return "ms"
+	}
+	return "mc"
+}
+
+func (self *grepColors) begin(out *bufio.Writer, name string) {
+	if self == nil || self.nameLooks[name] == "" {
+		return
+	}
+	out.WriteString("\x1b[" + self.nameLooks[name] + "m")
+	if !self.plain {
+		out.WriteString("\x1b[K")
+	}
+}
+
+// Ends a look, but where nothing was written in it, since the next one takes its place.
+func (self *grepColors) finish(out *bufio.Writer, name string, empty bool) {
+	if self == nil || self.nameLooks[name] == "" || empty {
+		return
+	}
+	out.WriteString("\x1b[m")
+	if !self.plain {
+		out.WriteString("\x1b[K")
+	}
+}
+
+func (self *grepColors) put(out *bufio.Writer, name string, text string) {
+	self.begin(out, name)
+	out.WriteString(text)
+	self.finish(out, name, false)
+}
+
+// Whether a file is also what the call writes to, as with grep x a > a.
+func (self *Call) checkOwnOutput(name string) error {
+	output, ok := self.Stdout.(*redirectedFile)
+	if !ok || output.name == "" {
+		return nil
+	}
+	if input := self.inputName(name); input != "" && input == output.name {
+		return os.ErrExist
+	}
+	return nil
+}
+
+// The whole name of an input, "" for a pipe.
+func (self *Call) inputName(name string) string {
+	if name == "-" {
+		return self.inputFileName()
+	}
+	return self.Path(name)
+}
+
+// How large an input is, where that is known before it is read.
+func (self *Call) inputSize(ctx context.Context, name string) (int64, bool) {
+	full := self.inputName(name)
+	if full == "" {
+		return 0, false
+	}
+	info, err := self.Files.Stat(ctx, full)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, false
+	}
+	return info.Size(), true
 }

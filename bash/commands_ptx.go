@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,9 +45,9 @@ type indexer struct {
 	text  []byte
 	files []*indexFile
 	// What parts words from others: an expression, or the bytes they are of.
-	word      *regexp.Regexp
+	word      *regex
 	letters   [256]bool
-	context   *regexp.Regexp
+	context   *regex
 	folds     bool
 	ignored   map[string]bool
 	only      map[string]bool
@@ -577,10 +576,10 @@ func permutedIndex(ctx context.Context, call *Call) int {
 }
 
 func (self *indexer) run(names []string, word string, sentence string, hasSentence bool, breaks string, ignored string, only string) int {
-	compile := func(pattern string) (*regexp.Regexp, bool) {
-		compiled, err := compileRegex(emacsRegex(pattern), regexBasic, self.folds, true)
+	compile := func(pattern string) (*regex, bool) {
+		compiled, err := self.call.compileRegex(self.ctx, emacsRegex(pattern), regexBasic, self.folds, true)
 		if err != nil {
-			self.call.Fail("%s (for regexp %s)", regexText(emacsRegex(pattern), err), self.call.quoteWord(pattern))
+			self.call.Fail("%s (for regexp %s)", err, self.call.quoteWord(pattern))
 			return nil, false
 		}
 		return compiled, true

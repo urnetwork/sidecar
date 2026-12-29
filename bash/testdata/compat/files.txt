@@ -1262,7 +1262,6 @@ corner: stat -c '%F %s' /tmp/work/broken /tmp/work/link /tmp/work/tree
 corner: stat -c %F /tmp/work/tree/
 corner: stat -c %F /tmp/work/tree/in.txt
 corner: stat -c %s - < a.txt
-differs: not yet: a command can't tell which file its input is, so stat takes - for a name
 corner: stat -c %n ./a.txt dir/../a.txt /evs//plum/a.txt
 corner: stat -c %d:%i a.txt a.txt | uniq | wc -l
 corner: stat -c %m a.txt

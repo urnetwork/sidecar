@@ -175,11 +175,9 @@ corner: printf 'a b c' | tac -r -s '[[:space:]]'
 corner: tac a.txt - b.txt < nums.txt
 corner: printf 'x{2}y' | tac -r -s '{2}'
 corner: printf 'ab abab' | tac -r -s '\(ab\)\1'
-differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
 error: tac . b.txt; echo $?
 differs: what the real one says of a folder depends on the disk under it, "Invalid argument" here and "Is a directory" on others; ours says the second
 corner: printf 'one two' | tac -r -s '\<'; printf 'one two' | tac -r -s '\>'
-differs: not yet: \< and \> match at both ends of a word; the search commands' part replaces the pattern engine
 
 ## rev
 normal: rev a.txt
@@ -593,7 +591,6 @@ corner: printf 'a\nxx\nb\nx\nc\nxxx\nd\n' | nl -d x -ha -fa; printf 'a\nx:x:\nb\
 corner: printf 'a\nabcabc\nb\nabc\nc\n' | nl -d abc -fa; nl -d '' a.txt
 corner: nl -v 9223372036854775807 -bn b.txt
 corner: nl -b 'p\(a\)p\1' words.txt
-differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
 error: nl --h a.txt
 differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
 
@@ -1636,9 +1633,7 @@ corner: csplit -k nums.txt /2/ '{9}'; ls xx*; csplit nums.txt 2 '{*}'; echo $?; 
 corner: csplit -n 0 nums.txt 5; ls xx*; rm xx*; csplit -f '' nums.txt 5; ls 0*; csplit -kz nums.txt 1 /x/; ls xx*
 corner: csplit nums.txt '//'; csplit crlf.txt '/^dos/'; csplit bin.dat /tail/; csplit words.txt '/\bfig\b/'; csplit utf8.txt '/é/'
 corner: csplit words.txt '/\(a\)p\1/'
-differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
 error: csplit nums.txt '/[[.ab.]]/'; csplit nums.txt '/[z-a]/'; csplit nums.txt '/\{1\}/'
-differs: not yet: these three patterns are taken or refused the other way round; the search commands' part replaces the pattern engine
 
 ## shuf
 normal: shuf words.txt | sort | cmp - <(sort words.txt); echo $?

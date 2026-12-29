@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -415,7 +414,7 @@ func chunks(content []byte, count int64, kind string, separator byte) func(visit
 type splitPattern struct {
 	word    string
 	line    int64
-	pattern *regexp.Regexp
+	pattern *regex
 	offset  int64
 	// The lines up to it are left out.
 	skips   bool
@@ -708,7 +707,7 @@ func contextSplit(ctx context.Context, call *Call) int {
 			_ = reader.Close()
 		}
 	}
-	patterns, err := call.splitPatterns(words[1:])
+	patterns, err := call.splitPatterns(ctx, words[1:])
 	if err == nil {
 		err = self.run(patterns)
 	}
@@ -725,7 +724,7 @@ func contextSplit(ctx context.Context, call *Call) int {
 }
 
 // The patterns of csplit's words. It says what is wrong with them.
-func (self *Call) splitPatterns(words []string) ([]*splitPattern, error) {
+func (self *Call) splitPatterns(ctx context.Context, words []string) ([]*splitPattern, error) {
 	patterns, before := []*splitPattern{}, int64(0)
 	fail := func(format string, values ...any) ([]*splitPattern, error) {
 		self.Fail(format, values...)
@@ -739,9 +738,9 @@ func (self *Call) splitPatterns(words []string) ([]*splitPattern, error) {
 			if end == 0 {
 				return fail("%s: closing delimiter '%c' missing", word, word[0])
 			}
-			compiled, err := compileRegex(word[1:end], regexBasic, false, false)
+			compiled, err := self.compileRegex(ctx, word[1:end], regexBasic, false, false)
 			if err != nil {
-				return fail("%s: invalid regular expression: %s", self.quoteWord(word), regexText(word[1:end], err))
+				return fail("%s: invalid regular expression: %s", self.quoteWord(word), err)
 			}
 			one.pattern, one.skips = compiled, word[0] == '%'
 			if rest := word[end+1:]; rest != "" {

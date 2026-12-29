@@ -1239,11 +1239,6 @@
   "real": {
    "stdout": "ab abab",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "tac: a back-reference in a pattern isn't supported here\n",
-   "status": 1
   }
  },
  {
@@ -1263,10 +1258,6 @@
   "script": "printf 'one two' | tac -r -s '\\<'; printf 'one two' | tac -r -s '\\>'",
   "real": {
    "stdout": "twoone  twoone",
-   "status": 0
-  },
-  "ours": {
-   "stdout": "two onetwo one",
    "status": 0
   }
  },
@@ -4218,11 +4209,6 @@
   "real": {
    "stdout": "       pear\n       apple\n       Apple\n       fig\n       pear\n       banana\n       fig\n       fig\n       Banana\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "nl: a back-reference in a pattern isn't supported here\n",
-   "status": 1
   }
  },
  {
@@ -12146,11 +12132,6 @@
    "stdout": "48\n",
    "stderr": "csplit: '/\\\\(a\\\\)p\\\\1/': match not found\n",
    "status": 1
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "csplit: '/\\\\(a\\\\)p\\\\1/': invalid regular expression: a back-reference in a pattern isn't supported here\n",
-   "status": 1
   }
  },
  {
@@ -12158,11 +12139,6 @@
   "real": {
    "stdout": "21\n21\n",
    "stderr": "csplit: '/[[.ab.]]/': invalid regular expression: Invalid collation character\ncsplit: '/[z-a]/': match not found\ncsplit: '/\\\\{1\\\\}/': match not found\n",
-   "status": 1
-  },
-  "ours": {
-   "stdout": "21\n",
-   "stderr": "csplit: '/[[.ab.]]/': match not found\ncsplit: '/[z-a]/': invalid regular expression: Invalid regular expression\ncsplit: '/\\\\{1\\\\}/': invalid regular expression: Invalid regular expression\n",
    "status": 1
   }
  },

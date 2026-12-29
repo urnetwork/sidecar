@@ -11381,11 +11381,6 @@
   "real": {
    "stdout": "36\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "stat: cannot statx '-': No such file or directory\n",
-   "status": 1
   }
  },
  {

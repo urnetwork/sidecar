@@ -32,6 +32,9 @@ type Call struct {
 	// Something was given on standard input: a pipe or a redirection.
 	hasInput bool
 
+	// A command that isn't there is said between quotes, as find says it.
+	quotesName bool
+
 	shell *shell
 	// How many scripts are around the one that calls.
 	depth int
@@ -110,12 +113,16 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 	command, err := self.shell.command(ctx, &call, args[0])
 	if err != nil {
 		name := quoteName(args[0])
-		if self.Name == "env" {
+		if self.Name == "env" || call.quotesName {
 			name = quoteOperand(args[0])
 		}
 		if err == errNoCommand {
 			fmt.Fprintf(self.Stderr, "%s: %s: No such file or directory\n", self.Name, name)
 			return StatusNotFound
+		}
+		if err == ErrIsDirectory {
+			// which no folder may be
+			err = fs.ErrPermission
 		}
 		fmt.Fprintf(self.Stderr, "%s: %s: %s\n", self.Name, name, errorText(err))
 		return StatusCannotRun

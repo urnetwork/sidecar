@@ -46,7 +46,11 @@ func statFiles(ctx context.Context, call *Call) int {
 		layout = terseStatLayout
 	}
 	for _, name := range parsed.operands {
-		info, err := call.look(ctx, name, parsed.has("L") || parsed.has("f"))
+		if name == "-" && parsed.has("f") {
+			status = call.Fail("using %s to denote standard input does not work in file system mode", call.quoteFile(name))
+			continue
+		}
+		info, err := call.lookAtInput(ctx, name, parsed.has("L") || parsed.has("f"))
 		if err != nil {
 			if parsed.has("f") {
 				status = call.Fail("cannot read file system information for %s: %s", call.quoteFile(name), errorText(err))
@@ -68,6 +72,17 @@ func statFiles(ctx context.Context, call *Call) int {
 		}
 	}
 	return status
+}
+
+// What look says, and for "-" what the standard input is: the file that a redirection gave, or a pipe.
+func (self *Call) lookAtInput(ctx context.Context, name string, follow bool) (fs.FileInfo, error) {
+	if name != "-" {
+		return self.look(ctx, name, follow)
+	}
+	if full := self.inputFileName(); full != "" {
+		return self.Files.Stat(ctx, full)
+	}
+	return &Info{EntryName: name, FileMode: fs.ModeNamedPipe | 0o600}, nil
 }
 
 // What stat's --printf writes for a backslash and what follows it.
