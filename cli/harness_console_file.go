@@ -141,7 +141,7 @@ func (self *urConsoleConflict) frame(result *sidecar.FileEditorResult, columns, 
 		out.WriteString(urHarnessConsoleClip(urSearchSafe(text), max(1, columns-1)))
 		out.WriteString("\r\n")
 	}
-	label := urFileChanged("while you edited", result.ChangedBy, result.Writer, result.WriterDevice) + " · " + result.Path
+	label := urFileConflicted(result) + " · " + result.Path
 	if result.ChangedSeconds > 0 {
 		label += " · " + time.Unix(result.ChangedSeconds, 0).Local().Format("15:04")
 	}

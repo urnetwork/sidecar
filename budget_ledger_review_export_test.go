@@ -6,7 +6,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -66,7 +65,8 @@ func VerifyReviewDeviceBudgetForTest(t *testing.T, device *Sidecar) {
 	testBudgetReviewSpend(t, ledger, []*ComputeBudget{day}, testBudgetUsd(4.90))
 	low, err := agent.reserveReview(selection)
 	err = harnessReviewReservationError(err)
-	if low != nil || !errors.Is(err, ErrBudgetExceeded) || !strings.Contains(err.Error(), "kind 21") || !strings.Contains(err.Error(), "turn off independent review") || ledger.Room(day) != testBudgetUsd(.10) {
+	if low != nil || !errors.Is(err, ErrBudgetExceeded) ||
+		err.Error() != "independent review needs more room. Raise the budget or turn off independent review: compute budget exceeded: the agent budget for the day has $0.10 left" || ledger.Room(day) != testBudgetUsd(.10) {
 		t.Fatalf("short day: %v, %d left", err, ledger.Room(day))
 	}
 	billing = NewId()

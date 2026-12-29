@@ -76,7 +76,7 @@ func TestUrProgramScheduleTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, part := range []string{"Morning mail", "due 07:30", "30 minutes", "America/Chicago", runner.String(), "studio", "provider version 3",
-		"a@example.test", "1234567", "53000000", "untrusted input"} {
+		"a@example.test", "Budget $0.001234567 a run and $0.053 a month", "untrusted input"} {
 		if !strings.Contains(text, part) {
 			t.Errorf("missing %q in %q", part, text)
 		}

@@ -301,7 +301,7 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 // Naming the person's options never changes a limit or a review setting.
 func harnessReviewReservationError(err error) error {
 	if errors.Is(err, ErrBudgetExceeded) {
-		return fmt.Errorf("independent review needs more room. Raise the budget (kind 21) or turn off independent review: %w", err)
+		return fmt.Errorf("independent review needs more room. Raise the budget or turn off independent review: %w", err)
 	}
 	return err
 }
