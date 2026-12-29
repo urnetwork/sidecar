@@ -1844,7 +1844,9 @@ reader    checks each returned statement's signature against its config's writer
           record, a directory's by its newest delta's commit, is still refused, gap or not (owner decision 600);
           a head below its pin is refused unless a verified EvsReseed covers it (11.13, §19.10), which it shows
           as a loss
-judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin: at or below this
+judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin, the `admin` that
+          a push takes (11.8) as evs honors it there, by the repo's row, its kind or the policy (8.6, 8.12), so a
+          branch that a person's other device deletes under the implicit document is no tampering: at or below this
           device's pin for the ref it stands as verified, judged when it was new, I-16 still refusing a lower
           pin; above the reader's own config state it waits for the log to reach the pin, within
           EvsSettings.AuthPinWaitTimeout (60 s), on every walk, and is judged there, withheld past the bound,
@@ -4416,7 +4418,8 @@ settings  the two configs meet as a clash too, merge or skip, on the same device
           cut. The writer signs only over the policy the items were planned on: one another writer signed meanwhile,
           or a name another device took, is read and planned again, never written over. A policy the writer
           refuses, one that names people by email included, reopens the clash with that reason. The source's config
-          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar
+          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar, nor
+          does the list of what each device listens on, which each device writes again in the store it uses
 grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
           else of the source's log is carried: no repo admin, versioning rule, or policy or tag the settings row did
           not have approved, each of which an Owner sets in the destination, and never a grant for a subject the
