@@ -20168,8 +20168,9 @@ the store's or Stripe's, prorated, and grants only the difference.
 
 1. Dana's agent calls a remote model: the next-plan sheet opens, "You've used this month's 5 compute credits. Compute
    Pro adds 15 each month". She upgrades in the App Store.
-2. On her Android phone, the same refusal: the sheet says "Change Compute Pro in the App Store on Dana's iPhone", with
-   no purchase button.
+2. On her Android phone, the same refusal: the sheet sells Compute Pro there, through Google Play in its build and on
+   Stripe's page in our own, and "Change Compute Mini in the App Store on Dana's iPhone" is the second choice (§48.6).
+   A page she opens and leaves changes nothing.
 3. Sam's search is refused: the sheet offers Compute Ultra, "70 compute credits each month". He upgrades through
    Stripe Checkout.
 
