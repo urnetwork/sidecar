@@ -107,6 +107,9 @@ func (self *testEnclaveAgain) Run(ctx context.Context, review EnclaveLaunchRevie
 	if self.making != nil {
 		<-self.making
 	}
+	if self.runErr != nil {
+		return nil, self.runErr
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -341,6 +344,36 @@ func TestNewEnclaveMakesTheNextOnTheSameTerms(t *testing.T) {
 	}
 	if next := test.offer(t, ""); next.Name != "build-box-3" {
 		t.Fatal("next name", next.Name)
+	}
+}
+
+// A start that failed at the seller is among the cards for a while, so that the person sees what became of their tap. No
+// settings file holds it and nobody could remove it, so it leaves the list by itself.
+func TestNewEnclaveThatFailedLeavesTheList(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	test.runErr = ErrEnclaveNoProvider
+	clock := test.launch.device.clock.(*mailReceiverTestClock)
+	start, err := test.launch.Again(t.Context(), *test.offer(t, ""), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.decisions <- true
+	test.ends(t, start.EnclaveId, EnclaveStartFailed)
+	for _, at := range []struct {
+		name  string
+		after time.Duration
+		cards int
+	}{
+		{name: "as it failed", cards: 1},
+		{name: "at the last moment", after: enclaveStartKeptFor - time.Millisecond, cards: 1},
+		{name: "past it", after: time.Millisecond},
+	} {
+		clock.Advance(at.after)
+		cards := test.launch.startCards(nil, "")
+		if len(cards) != at.cards || at.cards == 1 && (cards[0].EnclaveId != start.EnclaveId || cards[0].State != EnclaveStartFailed) {
+			t.Fatalf("%s: cards %+v", at.name, cards)
+		}
 	}
 }
 
