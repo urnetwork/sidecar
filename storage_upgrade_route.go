@@ -91,8 +91,8 @@ type storageHostedRepos struct {
 	// When the hosted store was asked last, and the sources the log named then.
 	askedAt      time.Time
 	askedSources []Id
-	// The last question got no answer, or the store at home fell silent too soon after it: it is asked once more as soon as
-	// it has rested (restedWithLock).
+	// The last question got no answer, or the store at home fell silent or named a repo that went (went) too soon after it:
+	// it is asked once more as soon as it has rested (restedWithLock).
 	askOwed bool
 	// The questions in a row that got no answer.
 	refusedCount int
@@ -270,13 +270,14 @@ func (self *storageHostedRepos) remove(repoId Id) {
 
 // Adds a repo by the word of the store at home that it went to the hosted one. The settings go there before every other
 // repo. So where this device doesn't know that the log is there, the hosted store's last answer is from before they
-// arrived, as at the very start of a move, and the question goes once more, although the log names the same sources.
+// arrived, as at the very start of a move, and the question goes once more, whatever sources the log names by then: a small
+// storage has moved whole, and names none, before the last question has rested.
 func (self *storageHostedRepos) went(repoId Id) {
 	self.add(repoId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !self.logThere {
-		self.askedSources = nil
+		self.askOwed = true
 	}
 }
 
