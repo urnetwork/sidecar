@@ -967,7 +967,7 @@ api-18:
   ttl: a binding while the name has it; changes of hands and ended claims 395 d; a case, with its entries, reports and restrictions, 395 d after it closes; a reserved name while the decision stands; which network first received mail at an address, for good
   owner: DESIGN-NAMES.md
 api-19:
-  service: api (POST /bash/missing-commands)
+  service: api (POST /bash/missing-commands), taskworker (removing old days)
   store: missing_command_tally; the route's per-address limit on api-3's {address_<hash>} histories, under the route's own key prefix
   sees: "how often scripts of ur bash asked for a command that it doesn't have, in total a day, by the names of Debian's and Homebrew's packages, and in how many reports; any other name only as one more of other, which is neither stored nor logged. Of a report's sender nothing: no member, network, device or token. A device sends one a day at most, and only once its person has turned that on"
   why: which commands to add (DESIGN-COMPUTE §61.4, CO-235)

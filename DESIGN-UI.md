@@ -521,7 +521,7 @@ All of it grows with the person's text size. Colors are DESIGNSTYLE's roles.
 | Support, storage and clouds | `Support` (S1 to S3), `Storage` (ST2 to ST6, ST17), `StorageMove` (ST7 to ST16), `StoragePairing` (ST18), `OldVersions` (ST19), `CloudSetup` (CL1 to CL9), `CloudMachines` (CL10) |
 | Team, Bridge and sites | `Team` (TM1, A3), `TeamPeople` and `TeamAudit` (TM1), `TeamAdd` (TM2, TM4), `TeamWaiting` (TM3), `TeamSignIn` (TM8), `TeamDomains` (TM9), `Bridge` (BR1 to BR4), `BridgeSignIn` (BR5), `ConnectedApps` (A5) |
 | Files | `FileEditorViewController` (T43 to T46), older than the rest and opened from `ViewControllerManager` |
-| Settings | `Approvals`, `AutoApprovals`, `Disclosures`, `OtherDevices`, `Connections` |
+| Settings | `Approvals`, `AutoApprovals`, `Disclosures`, `OtherDevices`, `Connections`, `SkillLibrary` (T87) |
 | Team's access, plan and shares | `TeamRoles` (TM5), `TeamRoleEdit` (TM6), `TeamRules` (TM7), `TeamPlan` (A4, and Billing of TM1) |
 
 **Taken under the owner's standing answer (2026-12-23).** Where this document was silent, or a screen couldn't be made as it said, the agents proposed a form, and the owner's standing answer takes it (UI-115). The rows below are marked "taken" for that reason; what the owner chose in a prompt of its own is quoted under Owner statements instead. The screens' rows say the taken form. Where an app isn't built to it yet, "Where the apps stand" says so.
@@ -1142,6 +1142,17 @@ Every model and every provider, web search's included, wears one of three pills:
 | T86 | Model privacy | "Who can read your work". Opens by itself once, before the first use of a model, an enclave or a web search that isn't on the person's own devices, and never for a local model. After that it is in Settings › Models (T49). Three parts in this order, each with its pill, a switch, its sentence and the companies it covers today, each opening its full disclosure: Enterprise privacy, Privacy light, Not private; the words are COMPUTE §59.4's. Then "A model reads what you ask it to work on. That can include your mail, calendar and files.", and Continue, the one primary button, which is the permission for every tier left on. All three start on, at least one stays on, and turning one off works at once. A switch that a Team's admin turned off is greyed, with who set it. For a network billed in the EEA or the UK, Privacy light says why Chutes is off. A provider that joined since has a "New" mark. From Settings there is no Continue.<br>**Loading** · Reserve space for three parts. **Empty** · Local models alone. **Error** · Keep the last signed list of companies, and send nothing until Continue was saved. **Offline** · The switches work and reach the other devices later. Read each tier's name, its state and its sentence together. | CO-204 to CO-207; COMPUTE §59.4, §59.5, §2.8 |
 
 A run that nobody is attached to waits with "Needs you", which opens this page. In the terminal it is `ur models tiers`, and `ur models` and `ur enclave ls` have a column for the tier. Who accepted an older prompt sees the page once, since what they accepted was narrower (Q-PMT-5).
+
+### Skills on this device
+
+From COMPUTE §60 and §61 (CO-214 to CO-245). The sdk's `SkillLibrary` controller is being written, and no app draws the page yet (2026-12-28).
+
+| Id | Screen | What it shows | Follows |
+|---|---|---|---|
+| T87 | Settings › Skills | Three cards. **Skill library**, a switch for new sessions, with its line: "2,233 guides that agents open when their work needs one, from SkillHub. This device searches them, and nobody at URnetwork read them." Under it when it was made and its size, Update, and Delete, which asks first; once deleted, "Not on this device" and Download. **Your skills**, those in the person's `skills` repository, each with Remove, which asks first. **Missing commands**, a switch that starts off, with its line: "When a script asks for a command we don't have, tell URnetwork its name and how often. Never the script." Under it what waits to be sent and what was sent, name by name. No button on the page is filled: nothing here goes on to a next step.<br>**Loading** · Reserve space for the three cards. **Empty** · "No skills of your own yet" and `ur skillhub get`. **Error** · The skills and the report fail apart, and a switch that wasn't saved goes back. **Offline** · The switches work, and Update waits. While the library is on its way, "Downloading" or "Waiting for Wi-Fi". A browser keeps no library, so its card isn't there. Read each switch's name, its state and its sentence together. | COMPUTE §60.4, §61.4; CO-222, CO-223, CO-235 |
+
+- **A session's own switch** is on the card of its leading agent (T8), "Skill library", under its model. It changes that session alone, and counts from its next search.
+- **Featured skills' search** (T54) also finds the library's skills, under "From SkillHub, not read by URnetwork". Get copies one into the person's own.
 
 ### Five features of 2026-12-24
 

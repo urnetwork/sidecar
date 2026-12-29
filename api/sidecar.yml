@@ -8711,7 +8711,9 @@ paths:
         "413":
           description: The body is over 16 KiB.
         "429":
-          description: Too many reports from this address; try again later.
+          description: Too many reports from this address, over 100 in 24 hours.
+        "503":
+          description: Reports are not taken right now.
 
   /compute/models/{sha256}/index:
     get:
@@ -13176,7 +13178,7 @@ components:
           description: The two signature lines, in the form of a release's `SHA256SUMS.sigs`.
     BashMissingCommandsArgs:
       type: object
-      required: [commands, other]
+      additionalProperties: false
       properties:
         commands:
           type: array
@@ -13184,10 +13186,12 @@ components:
           description: Each name once.
           items:
             type: object
+            additionalProperties: false
             required: [name, count]
             properties:
               name:
                 type: string
+                minLength: 1
                 example: ffmpeg
               count:
                 type: integer
