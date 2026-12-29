@@ -460,8 +460,10 @@ func TestGoAppPublishTaintsBeforeItOpens(t *testing.T) {
 	}
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	answered := make(chan struct{})
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		program.call("tls.listen", map[string]any{"address": "tls/443/api", "audience": "public"}, "").want(t, "publishing", 0)
+		close(answered)
 		<-program.ctx.Done()
 		return 0
 	})
@@ -494,6 +496,15 @@ func TestGoAppPublishTaintsBeforeItOpens(t *testing.T) {
 	if len(view.Names) != 1 || view.Names[0].Host != "api.net.example" || view.Names[0].Audience != TlsPublishAudiencePublic {
 		t.Errorf("it publishes %+v", view.Names)
 	}
+	// the person sees the name before the program hears of it, and the test's end closes whatever it still waits for
+	world.await("the program's answer", func() bool {
+		select {
+		case <-answered:
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 // WASM-9: a refused publish, a page that can't listen, a storage that is away and a changed file each reach the Go app
