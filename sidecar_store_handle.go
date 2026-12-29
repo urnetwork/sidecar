@@ -890,6 +890,14 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			return previous.clone(), false, err
 		}
 	}
+	if moved && !wasProvisional && sidecar != nil && (storageRefHosted(previous) || storageRefHosted(inUse)) {
+		// what the list says is of a move up to the hosted store, and ends with it. Kept until the storage is home again
+		// it would send this device's statements and calls to servers that have none of it any more
+		if self.hostedRepos == nil {
+			self.hostedRepos = newSidecarHostedRepos(self)
+		}
+		self.hostedRepos.clear()
+	}
 	becameKnown := !provisional && (changed || !self.initialized || self.provisional)
 	knownListener := self.knownListener
 	if !self.initialized || changed {
