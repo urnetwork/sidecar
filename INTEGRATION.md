@@ -3909,22 +3909,20 @@ has to work from every app, ur.io in the browser included (owner decision 1148).
 - No key, recovery word or token appears in any server store, log or push payload.
 
 **Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
-one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
-yet). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as AppImage and
-as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130; not joined yet). The mail goes to an outside
-address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses (UI-129; neither is
-built yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
-request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
+one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; built, in
+no released app). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as
+AppImage and as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130; built, in no released app, for
+Windows, the App Store's Mac app, AppImage and Flatpak, and not built yet for the others, owner decision 1227). The mail goes
+to an outside address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses
+(UI-129; both built, in no released app). The api answers with another genesis than the network's: the phone refuses it.
+Enrollment is cut after each request and resumed: one client, one sidecar id. The key store loses its key: the app says so
+and offers recovery.
 
 If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
 the server removes it after 30 idle days. The sidecar id is still one.
 
-**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island; DESIGN 7.9
-has the design for a hosted network. Only a computer where the person ran `ur login` can write a network's first record:
-api takes it from a top-level client alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So
-a person who has only our apps gets no Burner, Bot or Storage, in a personal network, a team or on Community. What runs
-today is the phone's enrollment and its admission by another device: in the test a native Owner device signs the genesis
-and admits the phone.
+**Built, in no released app** (owner decision 1148). In the test the phone is the network's first device, on hosted and on
+Community, where it keeps the log and the store on an island of its own.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
 `GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.
@@ -3957,10 +3955,6 @@ A person adds their second device, checks the same number on both screens, and b
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
 as its own device and is refused. `self_admit` off: an admin's signature is needed too.
-
-**Not built yet (2026-12-23).** The network itself starts as START-1 says, so not on a phone. `ur login` doesn't print the
-safety number (step 1). Nothing puts the waiting laptop on the phone's list (step 2): the core, the daemon and the sdk
-have a call that opens such a request, but no app and no `ur` command makes it, so the test opens the request itself.
 
 *Uses* sdk: `GetApprovals`, `GetDevices`, `GetEvs`, `GetSidecarId`; CLI: `ur login`, `ur status`, `ur devices`,
 `ur keys add-presence`, `ur keys ls`, `ur keys rotate`, `ur keys add-ssh`, `ur keys rm`; services: api, connect, evs,
@@ -4011,7 +4005,8 @@ A person whose phone is stolen removes it from their laptop and knows what it he
 
 **Who:** dana, a laptop, and the stolen phone, which the test keeps running.
 
-1. On the laptop Dana picks the phone, sees what it held, and revokes it as lost.
+1. On the laptop Dana picks the phone, sees what it held, answers that it is lost or stolen with the last day she is
+   certain she had it, and removes it (D-UI-109).
 2. The stolen phone, offline then online, tries to read, push, listen, send mail, approve and reach the laptop.
 3. Dana writes new content. The app lists the connections to replace and the calendar app passwords to change.
 
@@ -4387,7 +4382,9 @@ phones can move their own storage, the phone's part is one sentence and no Move 
 1. The bar opens the wizard. Sam picks what moves and starts. The move finds the clashes and asks about each (keep
    both, merge, skip), and nothing moves before the last answer. The settings to sign are reviewed during the run, and a
    clash that comes up later is asked then, while the other repos go on.
-2. The app is killed, the network drops, the NAS restarts, and Sam resumes each time from another device.
+2. The app is killed, the network drops, the NAS restarts, and Sam resumes each time on the phone, which drives its own
+   island's move to the end: no other device can (DESIGN §11.13.1). A move of the NAS's own store goes on by itself once
+   the NAS is back.
 3. Sam later moves the store to another computer, then stops holding storage there.
 
 **Holds**
@@ -4624,8 +4621,6 @@ island there yet, and until one does its storage screen says nothing of a backup
 **Also:** The old phone stays on: both are then one device too many, and the app says which to remove. The backup is
 older than a key change.
 
-**Not built yet (2026-12-23).** An island that starts on a phone (START-1).
-
 *Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
 outside: a copier that follows each backup service's rules.
 
@@ -4667,8 +4662,6 @@ device.
 again gets a new membership, and their old token and keys stay dead. Ben, an Admin of two Teams, invites or removes
 someone or signs his laptop in again with his browser in the other Team: `ur` names both, and neither changes.
 
-**Not built yet (2026-12-23).** A team that starts in an app: no app can write the team's first record (START-1).
-
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
 
@@ -4687,8 +4680,8 @@ company gives the provider up, an Owner takes it away and reads whose access tha
 
 1. Ana connects the provider, requires sign-in, sets the SCIM token and maps two groups to roles.
 2. Dee signs in and waits. An admin admits the new device. The provider moves Dee to another group, then deletes Ed.
-3. The company leaves its provider, and no other takes its place. Ana stops requiring it, reads on her phone what its
-   removal would do, and removes it.
+3. The company leaves its provider, and no other takes its place. The team still requires it. Ana reads on her phone what
+   its removal would do, and removes it, which ends the rule with it.
 
 **Holds**
 
@@ -4697,10 +4690,11 @@ company gives the provider up, an Owner takes it away and reads whose access tha
   shared copy of Ed's connections is cut off and their logins lapse. No provider is asked to revoke one, which only
   Ed's own Leave or Disconnect does (DESIGN-COMPUTE §25.7, QD-1773).
 - Without SCIM, a disabled person is cut off at the reauthentication deadline of 7 days.
-- Only an Owner removes the provider, and not while the team requires it: the refusal says that the team signs in only
-  through it. The plan changes nothing. It and the removal name Dee, whose access stays open without the provider, with the
-  deadline she had, so that Ana can remove whoever the provider had ended. The SCIM bearer and Dee's deadline end with it,
-  her access stays, and the team's log says all three (DESIGN §7.6).
+- Only an Owner removes the provider. The last one goes while the team requires it, and takes the rule with it. While
+  another is left and the rule stands, it goes only once the other has let in the Owner and the person whose network
+  became the team. The plan changes nothing. It and the removal name Dee, whose access stays open without the provider,
+  with the deadline she had, so that Ana can remove whoever the provider had ended. The SCIM bearer and Dee's deadline
+  end with it, her access stays, and the team's log says all three (DESIGN §7.6).
 
 **Also:** The SCIM bearer is replaced: the old one is refused at once. A login that tries to link by email alone is
 refused. Dee, no Owner, asks for the removal: refused. Ana asks again, as if her answer had been lost: she reads that the
@@ -6682,8 +6676,9 @@ the team.
 
 - Each agent has one name, and its summaries follow its work. The message reaches the right agent, and a match on
   untrusted text is shown to confirm.
-- Replies land in the thread on every device, wake only the agent named, and reach an agent that was off once, when it
-  is back.
+- Replies land in the thread on every device, and reach an agent that was off once, when it is back. Only the person's own
+  message to an agent by its name starts a turn, of that agent alone. Another agent's message, and one to all, wait for
+  the agent's next turn (DESIGN-COMPUTE §20.7, owner decision 1477).
 - Another person's text is a stub until asked for, and then taints. Nothing but the agent tools writes into an inbox.
 - The graph draws launches and threads, with no request beyond the repos' sync.
 
@@ -13172,9 +13167,9 @@ punctuation and autocorrection off.
 1. Dana edits one line of the BOM file and saves: every other byte is as it was, the BOM and each line's ending kept,
    a new line taking the file's own ending.
 2. The 3 MiB file is editable; the 10 MiB file opens read-only with find, saying why; the 20 MiB log and the PNG show
-   the card alone, "Can't be edited here yet".
+   the card alone, "Can't be edited here".
 3. The UTF-16 file opens read-only, decoded; the file with an invalid byte opens read-only, "Not UTF-8: can't be
-   edited here yet".
+   edited here".
 4. On the phone Dana types `"x" -- teh`: the file gets exactly those characters.
 
 **Holds**
@@ -15918,7 +15913,8 @@ gets a proposal, never an overwrite.
 next version and adds a rule; her Guardrails on `acme/web`, whose instructions she changed.
 
 1. T14 shows "Update to Guardrails 1.1" with the diff of the tool pins, the new rule and its config.
-2. Dana taps Update: kind 29 on her phone; until she approves, the next scheduled run waits at its start.
+2. Dana taps Update: kind 29 on her phone; until she approves, the schedule is paused, and a
+   run that comes due ends (owner decision 1256).
 3. Approved, the next run opens "Changes checks: Guardrails 1.1" with only the pins, the config and the new rule's
    baseline, and no fix.
 4. On `acme/web` the update comes as a proposal merged with her changes, which she reviews before anything moves.
@@ -20110,8 +20106,8 @@ the store's or Stripe's, prorated, and grants only the difference.
 
 1. Dana's agent calls a remote model: the next-plan sheet opens, "You've used this month's 5 compute credits. Compute
    Pro adds 15 each month". She upgrades in the App Store.
-2. On her Android phone, the same refusal: the sheet says "Change Compute Pro in the App Store on Dana's iPhone", with
-   no purchase button.
+2. On her Android phone, the same refusal: the sheet offers Compute Pro for sale there too, and "Change Compute Mini
+   in the App Store on Dana's iPhone" as the second choice (DESIGN-COMPUTE §48.6, D-UI-38).
 3. Sam's search is refused: the sheet offers Compute Ultra, "70 compute credits each month". He upgrades through
    Stripe Checkout.
 
@@ -20497,7 +20493,8 @@ A new person goes through onboarding and the first suggestions without a price, 
 - The suggestions are, in order, Set up Burner and Try Bot on this device; the third, "Run your mail around the clock
   and use bigger models", appears only after step 2 or 3, and opens the tier sheet with Compute Mini chosen.
 
-**Not built yet (2026-12-23).** Burner and Bot for a person whose only device is a phone (START-1).
+In the test Sam's phone joins a network that another device of Sam's began. A network that begins on the phone is
+START-1's.
 
 *Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
 
@@ -20671,13 +20668,13 @@ among them; the labs' list prices and Terminal-Bench 4.1 scores of 2026-12-15 an
 - Each model's context shows in binary units, read live from `context_length`: Qwen4 35B A3B 1M, Qwen3.8 27B 256K, the
   Gemma 4 31B builds 128K, GLM-5.1 198K; the expanded view adds max output from `max_output_length`, DeepSeek V4.1
   Flash 1214's 384K; a changed `context_length` in the test catalog shows within a day.
-- The list's first row is "Gemma 4", pinned and drawn apart, "Local · free", with the muted line "E2B on phones · E4B
-  on laptops · 12B or 26B A4B on desktops", the name and the device line read from the test release manifest, so a
-  manifest naming another model shows its name, Context "32K–128K", read from the test release manifest's pinned
-  packages, its expanded view "Phones and 16 GB laptops 32K · desktops up to 128K", "Free" for its prices and Max
-  output and Expected cache use "—"; a manifest whose largest package states 96K shows "32K–96K"; the note "Use it
-  from your other devices too, while it's connected to your network." shows only when the build has remote harnesses
-  (M14), and a build without them shows the row without the note.
+- From a test manifest that pins all four, the list's first row is "Gemma 4", pinned and drawn apart, "Local · free",
+  with the muted line "E2B on phones · E4B on laptops · 12B or 26B A4B on desktops", the name and the device line read
+  from the test release manifest, so a manifest naming another model shows its name, Context "32K–128K", read from the
+  test release manifest's pinned packages, its expanded view "Phones and 16 GB laptops 32K · desktops up to 128K",
+  "Free" for its prices and Max output and Expected cache use "—"; a manifest whose largest package states 96K shows
+  "32K–96K"; the note "Use it from your other devices too, while it's connected to your network." shows only when the
+  build has remote harnesses (M14), and a build without them shows the row without the note.
 - The comparison card shows DeepSeek V4.1 Flash 1214 and Qwen4 35B A3B, their multiples against Opus 5.5, GPT-6.1
   Terra, Gemini 4 Hydrogen and Grok 4.7, and Haiku 5.5, GPT-6 Luna, Gemini 3.8 Flash and Grok 4.7, computed from the
   test catalog, the labs' prices and the scores, with the Intelligence Index caveat in its footnote; nothing on it is
