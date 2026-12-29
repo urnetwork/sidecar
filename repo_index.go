@@ -726,11 +726,11 @@ func (self *EvsRepo) indexedRefs(ctx context.Context, refName []byte) ([]Id, boo
 		switch {
 		case head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT:
 			if refId != mainRefId {
-				manifest, err := keys.manifest(ctx, head.GetGeneration())
+				name, err := self.listedRefName(ctx, keys, refId, head)
 				if err != nil {
 					return nil, false, err
 				}
-				if name, err := EvsOpenRefName(manifest, refId, head.GetSealedRefName()); err != nil || bytes.HasPrefix(name, []byte(evsGitTagRefPrefix)) {
+				if name == nil || bytes.HasPrefix(name, []byte(evsGitTagRefPrefix)) {
 					continue
 				}
 			}
