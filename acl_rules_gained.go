@@ -5,6 +5,7 @@
 
 package sidecar
 
+// Installs the comparison on the legs that compile access rules (configRulesGained).
 func init() {
 	configRulesGained = aclRulesGained
 }

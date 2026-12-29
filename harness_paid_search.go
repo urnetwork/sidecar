@@ -61,6 +61,7 @@ type harnessPaidSearches struct {
 	lost      []*harnessPaidSearch
 }
 
+// Has the agent told of searches too, after those before them.
 func (self *harnessPaidSearches) add(searches []*harnessPaidSearch) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -227,6 +227,7 @@ func (self *GoApps) RunForAgent(ctx context.Context, key string, sha256 string, 
 	return err
 }
 
+// See RunForAgent: with the run that it started.
 func (self *GoApps) runForAgent(ctx context.Context, key string, sha256 string, agent *GoAppAgentRun) (*goAppLive, error) {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return nil, err

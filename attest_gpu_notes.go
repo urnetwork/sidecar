@@ -42,6 +42,8 @@ type AttestGpuNote struct {
 	Text     string `json:"text"`
 }
 
+// The note where nothing proves that the GPU is in the machine that was checked, with the name of the provider that the person
+// relies on for it.
 func attestGpuPlacementNote(provider string) AttestGpuNote {
 	name := InferProviderName(provider)
 	return AttestGpuNote{

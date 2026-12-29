@@ -40,6 +40,7 @@ type recordPersonAnswerAuth interface {
 	PersonAnswers(repoId Id, sidecarId Id) bool
 }
 
+// Whether auth says that the sidecar answers for a person in the log.
 func recordPersonAnswers(auth RecordAuthView, logId Id, sidecarId Id) bool {
 	view, ok := auth.(recordPersonAnswerAuth)
 	return ok && view.PersonAnswers(logId, sidecarId)
