@@ -97,8 +97,21 @@ func TestThreadAskGoesOnWhileItsRunLeaves(t *testing.T) {
 	left := make(chan struct{})
 	leave := sync.OnceFunc(func() { close(left) })
 	t.Cleanup(leave)
-	world.world.journal.leaving = func() { <-left }
 	harness, agent := world.world.harness, world.agent.(*harnessAgent)
+	world.world.journal.leaving = func() {
+		agent.stateLock.Lock()
+		leaves := agent.leavesWithLock()
+		agent.stateLock.Unlock()
+		if !leaves {
+			// a turn before the last, whose record leaves while the run goes on
+			return
+		}
+		// a test that fails before it lets the run leave does not hold the program
+		select {
+		case <-left:
+		case <-t.Context().Done():
+		}
+	}
 	held := harnessTextCall("Yes. The retry only repeats a read.")
 	held.release = make(chan struct{})
 	answer := sync.OnceFunc(func() { close(held.release) })

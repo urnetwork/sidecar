@@ -505,6 +505,7 @@ func TestLateCardSessionWaitsToReopen(t *testing.T) {
 func TestReopenedSessionWaitsNoMoreOnceItIsOpen(t *testing.T) {
 	app := newTestLateCardApp(t)
 	harness := app.start(t)
+	app.cut()
 	agent := app.open(t, harness, "fix")
 	harness.stateLock.Lock()
 	delete(harness.agents, agent.id)
