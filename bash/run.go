@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,7 +139,12 @@ func (self *script) runner(args *scriptArgs) (*interp.Runner, error) {
 		interp.OpenHandler(self.open),
 		interp.StatHandler(self.stat),
 		interp.ReadDirHandler2(func(ctx context.Context, name string) ([]fs.DirEntry, error) {
-			return self.files.ReadDir(ctx, absolute(ctx, name))
+			entries, err := self.files.ReadDir(ctx, absolute(ctx, name))
+			if errors.Is(err, fs.ErrPermission) {
+				// a pattern finds nothing in a folder that can't be looked into
+				err = pathError("open", name, fs.ErrNotExist)
+			}
+			return entries, err
 		}),
 		interp.AccessHandler(self.access),
 		interp.ProcSubstHandler(self.substitute),
@@ -176,17 +180,10 @@ func absolute(ctx context.Context, name string) string {
 // A builtin that would look at the disk is one of ours instead, and cd fails in bash's words.
 func (self *script) call(ctx context.Context, args []string) ([]string, error) {
 	switch {
-	case args[0] == "pwd" && slices.Contains(args[1:], "-P"):
-		return []string{"realpath", "."}, nil
-	case args[0] == "cd" && len(args) == 2 && args[1] != "" && args[1][0] != '-':
-		info, err := self.files.Stat(ctx, absolute(ctx, args[1]))
-		if err == nil && !info.IsDir() {
-			err = ErrNotDirectory
-		}
-		if err != nil {
-			fmt.Fprintf(interp.HandlerCtx(ctx).Stderr, "%s: cd: %s: %s\n", self.at(ctx), args[1], errorText(err))
-			return []string{"false"}, nil
-		}
+	case args[0] == "pwd":
+		return append([]string{shellFolderName}, args[1:]...), nil
+	case args[0] == "cd":
+		return self.changeFolder(ctx, args), nil
 	case args[0] == "printf" && 3 < len(args) && args[1] == "-v" && syntax.ValidName(args[2]):
 		out := &strings.Builder{}
 		call := self.newCall(ctx, append([]string{"printf"}, args[3:]...))
@@ -201,10 +198,51 @@ func (self *script) call(ctx context.Context, args []string) ([]string, error) {
 	case args[0] == "command" && len(args) == 3 && args[1] == "-v" && self.commands[args[2]] != nil && !interp.IsBuiltin(args[2]):
 		// the interpreter would look for a file
 		return []string{"echo", commandFolder + "/" + args[2]}, nil
+	case args[0] == "umask" && 1 < len(args) && !strings.HasPrefix(args[len(args)-1], "-"):
+		// a command asks for it by the variable
+		words := []string{}
+		for _, word := range args[1:] {
+			words = append(words, quoteForShell(word))
+		}
+		return []string{"eval", "builtin umask " + strings.Join(words, " ") + " && " + maskVariable + "=$(builtin umask)"}, nil
 	case args[0] == "hash":
 		return []string{"true"}, nil
 	}
 	return args, nil
+}
+
+// The words cd goes on with, once its folder is one that can be gone to: with -P, by its real name.
+func (self *script) changeFolder(ctx context.Context, args []string) []string {
+	words, physical := args[1:], false
+	for ; 0 < len(words) && (words[0] == "-L" || words[0] == "-P" || words[0] == "--"); words = words[1:] {
+		if physical = words[0] == "-P" || words[0] == "--" && physical; words[0] == "--" {
+			words = words[1:]
+			break
+		}
+	}
+	if len(words) != 1 || words[0] == "" || words[0][0] == '-' {
+		return append(args[:1:1], words...)
+	}
+	call := self.newCall(ctx, args[:1])
+	folder := absolute(ctx, words[0])
+	if physical {
+		resolved, err := call.resolve(ctx, words[0], 0)
+		if err == nil {
+			folder, words = resolved, []string{resolved}
+		}
+	}
+	info, err := self.files.Stat(ctx, folder)
+	if err == nil && !info.IsDir() {
+		err = ErrNotDirectory
+	}
+	if err == nil {
+		err = self.access(ctx, folder, interp.AccessExec)
+	}
+	if err != nil {
+		fmt.Fprintf(interp.HandlerCtx(ctx).Stderr, "%s: cd: %s: %s\n", self.at(ctx), words[0], errorText(err))
+		return []string{"false"}
+	}
+	return append(args[:1:1], words...)
 }
 
 func (self *script) exec(ctx context.Context, args []string) error {
@@ -266,6 +304,7 @@ func (self *script) newCall(ctx context.Context, args []string) *Call {
 		call.Stdin = nameDevices["null"]()
 	}
 	call.Stdin = yieldingInput(ctx, call.Stdin)
+	call.findParents(ctx)
 	return call
 }
 
@@ -278,7 +317,7 @@ func commandName(name string) string {
 	return name
 }
 
-func (self *script) open(ctx context.Context, name string, flag int, _ os.FileMode) (io.ReadWriteCloser, error) {
+func (self *script) open(ctx context.Context, name string, flag int, mode os.FileMode) (io.ReadWriteCloser, error) {
 	handler := interp.HandlerCtx(ctx)
 	given, place, line := placeOfRedirection(name)
 	said := self.at(ctx)
@@ -295,7 +334,12 @@ func (self *script) open(ctx context.Context, name string, flag int, _ os.FileMo
 	case "/dev/stderr", "/dev/fd/2":
 		return streamFile{Reader: nameDevices["null"](), Writer: handler.Stderr}, nil
 	}
+	// a mode other than the usual comes of the script's umask
+	_, thereErr := self.files.Stat(ctx, name)
 	file, err := self.files.Open(ctx, name, flag)
+	if err == nil && thereErr != nil && mode != 0o644 && flag&os.O_CREATE != 0 {
+		_ = self.files.SetMode(ctx, name, mode)
+	}
 	if err != nil {
 		// the interpreter prints an fs.PathError and goes on, and ends the script at any other. This one reads as bash's
 		return nil, &fs.PathError{Op: said + ":", Path: given, Err: errors.New(errorText(err))}

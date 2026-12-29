@@ -22,7 +22,7 @@ func init() {
 	for _, name := range []string{"bash", "sh", "dash"} {
 		scriptCommands[name] = runScript
 	}
-	for _, name := range []string{"echo", "test", "[", "pwd"} {
+	for _, name := range []string{"echo", "test", "["} {
 		scriptCommands[name] = func(ctx context.Context, call *Call) int {
 			return call.script(ctx, "bash", name+` "$@"`, call.Args)
 		}

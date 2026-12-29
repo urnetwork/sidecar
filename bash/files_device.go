@@ -100,6 +100,9 @@ func (self *deviceFiles) deviceInfo(name string) (info fs.FileInfo, ok bool, err
 		return nil, false, nil
 	case nameDevices[device] != nil:
 		return &Info{EntryName: device, FileMode: fs.ModeDevice | fs.ModeCharDevice | 0o666}, true, nil
+	case device == "stdin" || device == "stdout" || device == "stderr" || device == "fd/0" || device == "fd/1" || device == "fd/2":
+		// the script's own streams, which Call.openStream opens
+		return &Info{EntryName: path.Base(name), FileMode: fs.ModeNamedPipe | 0o600}, true, nil
 	case self.pipe(name) != nil:
 		return &Info{EntryName: path.Base(name), FileMode: fs.ModeNamedPipe | 0o600}, true, nil
 	}
@@ -118,6 +121,43 @@ func (self *deviceFiles) Remove(ctx context.Context, name string) error {
 		return pathError("remove", name, fs.ErrPermission)
 	}
 	return self.Files.Remove(ctx, name)
+}
+
+// The files as a disk's, or nil for a device.
+func (self *deviceFiles) disk(name string) DiskFiles {
+	if name == deviceFolder || strings.HasPrefix(name, deviceFolder+"/") {
+		return nil
+	}
+	files, _ := self.Files.(DiskFiles)
+	return files
+}
+
+func (self *deviceFiles) SetMode(ctx context.Context, name string, mode fs.FileMode) error {
+	if files := self.disk(name); files != nil {
+		return files.SetMode(ctx, name, mode)
+	}
+	return pathError("chmod", name, ErrUnsupported)
+}
+
+func (self *deviceFiles) Link(ctx context.Context, from string, to string) error {
+	if files := self.disk(from); files != nil {
+		return files.Link(ctx, from, to)
+	}
+	return pathError("link", from, ErrUnsupported)
+}
+
+func (self *deviceFiles) SetLinkTime(ctx context.Context, name string, changed time.Time) error {
+	if files := self.disk(name); files != nil {
+		return files.SetLinkTime(ctx, name, changed)
+	}
+	return pathError("chtimes", name, ErrUnsupported)
+}
+
+func (self *deviceFiles) Space(ctx context.Context, name string) (total int64, free int64, err error) {
+	if files := self.disk(name); files != nil {
+		return files.Space(ctx, name)
+	}
+	return 0, 0, pathError("stat", name, ErrUnsupported)
 }
 
 func (self *deviceFiles) SetTime(ctx context.Context, name string, changed time.Time) error {

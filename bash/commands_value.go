@@ -40,7 +40,7 @@ var valueCommands = map[string]Command{
 	},
 	"id":    identity,
 	"uname": uname,
-	"sync":  answers(0),
+	"sync":  syncFiles,
 }
 
 func says(ask func(shell *shell) string) Command {

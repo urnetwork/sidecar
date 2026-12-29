@@ -79,12 +79,13 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		return 0
 	}
 	commands["sync"] = func(ctx context.Context, call *bash.Call) int {
+		status := bash.Sync(ctx, call)
 		err := evsFiles.Sync(ctx)
 		if errors.Is(err, errNotBuffering) {
 			// everything is saved already, which is what the Unix command makes sure of
-			return 0
+			return status
 		}
-		return call.FailFiles("/evs", err)
+		return max(status, call.FailFiles("/evs", err))
 	}
 	nameFiles := map[string]bash.Files{"evs": evsFiles, "tmp": args.Temporary}
 	if args.Mail != nil {

@@ -108,6 +108,24 @@ func (self *LocalFiles) SetTime(ctx context.Context, name string, changed time.T
 	return localError("chtimes", name, self.root.Chtimes(localName(name), changed, changed))
 }
 
+func (self *LocalFiles) SetMode(ctx context.Context, name string, mode fs.FileMode) error {
+	return localError("chmod", name, self.root.Chmod(localName(name), mode&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky)))
+}
+
+func (self *LocalFiles) Link(ctx context.Context, from string, to string) error {
+	return localError("link", to, self.root.Link(localName(from), localName(to)))
+}
+
+// The system's rooted folder has no way to do this.
+func (self *LocalFiles) SetLinkTime(ctx context.Context, name string, changed time.Time) error {
+	return pathError("chtimes", name, ErrUnsupported)
+}
+
+func (self *LocalFiles) Space(ctx context.Context, name string) (total int64, free int64, err error) {
+	total, free, err = diskSpace(self.root)
+	return total, free, localError("stat", name, err)
+}
+
 // The error under the script's own name for the file, never the disk's. A name that leads out of the root is none.
 func localError(operation string, name string, err error) error {
 	if err == nil {

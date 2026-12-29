@@ -22,6 +22,16 @@ const casesFolder = "../testdata/compat"
 // The time of the runs, where a case writes a file and shows when.
 var testNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
+// A repository as EVS keeps one, without modes, links and files of several names. The time of a file can be set here, since
+// the tree has to be the same in each run.
+type repositoryFiles struct {
+	bash.Files
+}
+
+func (self repositoryFiles) Symlink(_ context.Context, _ string, name string) error {
+	return &fs.PathError{Op: "symlink", Path: name, Err: bash.ErrUnsupported}
+}
+
 // A repository whose name is there and nothing else of it, as one of keys is under /evs.
 type lockedFiles struct {
 	bash.Files
@@ -43,11 +53,36 @@ func (self lockedFiles) Mkdir(_ context.Context, name string) error {
 	return self.refuse("mkdir", name)
 }
 
+func (self lockedFiles) Symlink(_ context.Context, _ string, name string) error {
+	return self.refuse("symlink", name)
+}
+
+func (self lockedFiles) Remove(_ context.Context, name string) error {
+	return self.refuse("remove", name)
+}
+
+func (self lockedFiles) Rename(_ context.Context, from string, _ string) error {
+	return self.refuse("rename", from)
+}
+
+func (self lockedFiles) Readlink(_ context.Context, name string) (string, error) {
+	return "", self.refuse("readlink", name)
+}
+
+func (self lockedFiles) SetTime(_ context.Context, name string, _ time.Time) error {
+	return self.refuse("chtimes", name)
+}
+
 func (self lockedFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
 	if name != "/" {
 		return nil, self.refuse("stat", name)
 	}
-	return self.Files.Stat(ctx, name)
+	info, err := self.Files.Stat(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	// nobody may do anything with it
+	return &bash.Info{EntryName: info.Name(), FileMode: fs.ModeDir, Changed: info.ModTime()}, nil
 }
 
 func (self lockedFiles) Lstat(ctx context.Context, name string) (fs.FileInfo, error) {
@@ -59,7 +94,7 @@ func testTree(t *testing.T) bash.Files {
 	t.Helper()
 	settings, now := bash.DefaultSettings(), func() time.Time { return testNow }
 	memory := func() bash.Files { return bash.NewMemoryFiles(settings, now) }
-	evs := bash.NewTreeFiles(settings, map[string]bash.Files{"plum": memory(), "lamps": memory(), "keys": lockedFiles{Files: memory()}}, now)
+	evs := bash.NewTreeFiles(settings, map[string]bash.Files{"plum": repositoryFiles{Files: memory()}, "lamps": repositoryFiles{Files: memory()}, "keys": lockedFiles{Files: memory()}}, now)
 	files := bash.NewTreeFiles(settings, map[string]bash.Files{"evs": evs, "tmp": memory()}, now)
 	text, err := os.ReadFile(casesFolder + "/tree.sh")
 	if err != nil {

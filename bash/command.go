@@ -37,10 +37,18 @@ type Call struct {
 	// The script and its line, as bash says them before a builtin's message.
 	place   string
 	environ expand.Environ
+	// Where the words that begin with a ".." lead by a link's way, by that beginning.
+	startFolders map[string]string
 }
 
 // A file's name as Files takes it.
 func (self *Call) Path(name string) string {
+	if self.startFolders != nil {
+		start := dottedStart(name)
+		if folder, ok := self.startFolders[start]; ok && start != "" {
+			return path.Join(folder, name[len(start):])
+		}
+	}
 	if path.IsAbs(name) {
 		return path.Clean(name)
 	}
@@ -55,7 +63,7 @@ func (self *Call) Fail(format string, values ...any) int {
 
 // Says that a file can't be used, in GNU's words, and answers 1.
 func (self *Call) FailFile(name string, err error) int {
-	return self.Fail("%s: %s", quoteName(name), errorText(err))
+	return self.Fail("%s: %s", self.quoteName(name), errorText(err))
 }
 
 // Says each of the errors that errors.Join put together, under its file's name below a folder, and answers 1 where there
@@ -97,6 +105,7 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 	if change != nil {
 		change(&call)
 	}
+	call.findParents(ctx)
 	command, err := self.shell.command(ctx, &call, args[0])
 	if err != nil {
 		name := quoteName(args[0])
@@ -171,18 +180,7 @@ func (self *Call) eachInput(ctx context.Context, names []string, visit func(name
 }
 
 // A name in a message as GNU quotes it: plain where the shell would take it so.
-func quoteName(name string) string {
-	plain := name != ""
-	for _, c := range name {
-		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("%+,-./:=@_^", c) || 0x7f < c) {
-			plain = false
-		}
-	}
-	if plain {
-		return name
-	}
-	return "'" + strings.ReplaceAll(name, "'", `'\''`) + "'"
-}
+func quoteName(name string) string { return shellQuoted(name, false, false) }
 
 // Whether the reader of a pipe has gone, as head's does: a command ends there without a word.
 func isPipeClosed(err error) bool {

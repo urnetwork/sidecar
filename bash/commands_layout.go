@@ -881,36 +881,3 @@ func (self *overwriter) result() []byte {
 	}
 	return self.content
 }
-
-func install(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "bcCdDg:m:o:pst:Tv", long: map[string]string{"directory": "d", "mode=": "m", "owner=": "o", "group=": "g", "target-directory=": "t", "no-target-directory": "T",
-		"verbose": "v", "preserve-timestamps": "p", "strip": "s", "compare": "C"}})
-	if parsed == nil {
-		return status
-	}
-	if parsed.has("d") {
-		for _, name := range parsed.operands {
-			call.makeParents(ctx, joinName(name, "x"))
-			if info, err := call.Files.Stat(ctx, call.Path(name)); err != nil || !info.IsDir() {
-				status = call.Fail("cannot create directory %s: %s", quoteOperand(name), errorText(cmp.Or(err, ErrNotDirectory)))
-			}
-		}
-		return status
-	}
-	if parsed.has("D") && 1 < len(parsed.operands) && !parsed.has("t") {
-		call.makeParents(ctx, parsed.operands[len(parsed.operands)-1])
-	}
-	sources, target, folder, status := call.targets(ctx, parsed)
-	if sources == nil {
-		return status
-	}
-	copies := &copier{call: call, follow: true, keepTimes: parsed.has("p"), verbose: parsed.has("v")}
-	for _, source := range sources {
-		status = max(status, copies.copy(ctx, source, placeOf(source, target, folder)))
-	}
-	return status
-}
-
-func freeSpace(ctx context.Context, call *Call) int {
-	return call.Fail("these files have no disk of their own; ur status tells what is used")
-}
