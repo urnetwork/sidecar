@@ -13,7 +13,9 @@
 //	keep     every device looks once at each repo it may sign in, remembers who signed there, and looks again as a move of
 //	         the log ends one of them or any device. What is owed it signs (ConfigState.movedSigners): in turn by id,
 //	         MovedAgainTurnWait apart, and again after a failure until it stands, which delays no turn in another repo
-//	         and no device that ends meanwhile
+//	         and no device that ends meanwhile. A repo that its store has yet to open, as one a merge is still bringing,
+//	         is looked at again until it opens (unopenedWait): nothing in the log says when it does, and once whoever
+//	         moved it in is gone a device that never looked can prove nothing of it
 //	keys     who vouches for the keys a merge carried in is asked beside that, and they are vouched for in turns of their
 //	         own (gkm_moved_vouch.go), whatever became of the history. No base waits for them: a pass signs for every
 //	         history first, and the lost row's signing, which a bridge block waits for, leaves them to the keeper
@@ -36,12 +38,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// One look at the repo: what is owed there, or will be once leavingIds are gone. None for a repo the store refuses to show
-// or that is on its way into it, which a later look finds. Each step of it takes MovedAgainWait at most.
-func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, repoId Id, leavingIds []Id) ([]*EvsMovedOwed, error) {
+// One look at the repo: what is owed there, or will be once leavingIds are gone. None for a repo the store refuses to show,
+// and none for one that it has yet to open, which unopened says and a later look finds. Each step of it takes
+// MovedAgainWait at most.
+func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, repoId Id, leavingIds []Id) (owed []*EvsMovedOwed, unopened bool, err error) {
 	lookMoved := self.movedAgain.look
 	if lookMoved == nil {
 		lookMoved = func(ctx context.Context, repoId Id, leavingIds []Id) (*evsMovedLook, error) {
@@ -53,13 +57,25 @@ func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, r
 	var refusal *EvsError
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrEvsMovedNotActive), errors.As(err, &refusal) && !(errors.As(err, &transient) && transient.RefusesNothing()):
-		return nil, nil
+	case evsMovedUnopened(err):
+		return nil, true, nil
+	case errors.As(err, &refusal) && !(errors.As(err, &transient) && transient.RefusesNothing()):
+		return nil, false, nil
 	default:
-		return nil, err
+		return nil, false, err
 	}
 	self.movedAgain.keep(repoId, look, state.Pin().GetVersion())
-	return look.owed, nil
+	return look.owed, false, nil
+}
+
+// Whether err says that the store has yet to open the repo to its readers: it is keying, on its way in, at a cut-over, or
+// named by the log and not placed yet.
+func evsMovedUnopened(err error) bool {
+	if errors.Is(err, ErrEvsMovedNotActive) {
+		return true
+	}
+	refusal, refused := EvsErrorOf(err)
+	return refused && (refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 }
 
 // Whether a base waits for any of owed: not for a vault's merge streams.
@@ -78,7 +94,9 @@ type evsMovedAsk struct {
 	// whether it was looked at, none after a store that did not answer where the looks end there
 	looked bool
 	owed   []*EvsMovedOwed
-	err    error
+	// the store has yet to open the repo, so the look found nothing
+	unopened bool
+	err      error
 	// whether only the keys a merge carried in are asked about, for a pass alone, and what the key client said of them
 	// (movedKeysOwed), where a pass asked
 	keysAlone bool
@@ -90,7 +108,7 @@ type evsMovedAsk struct {
 // The look ask names, at state.
 func (self *EvsClient) lookMovedAsk(ctx context.Context, state *ConfigState, ask *evsMovedAsk) {
 	ask.looked = true
-	ask.owed, ask.err = self.lookMovedAgain(ctx, state, ask.repoId, ask.leavingIds)
+	ask.owed, ask.unopened, ask.err = self.lookMovedAgain(ctx, state, ask.repoId, ask.leavingIds)
 }
 
 // The looks an act or a base waits for: every repo of asks within MovedAgainWait together, those first that likely loses
@@ -207,8 +225,8 @@ func (self *EvsClient) vouchMovedKeys(ctx context.Context, repoId Id) error {
 // One look at the repos of state this device may sign in, each once and again as whoever signed there may be gone, and a
 // signing where something is owed and it is this device's turn, or atOnce. The keys a merge carried in go beside the
 // history, each at its own turn and whatever became of the other: a history that nobody here can prove, or that an older
-// store takes no signature for, keeps no device from the keys. Answers how long until its next turn, zero for none, and
-// the failures. A store that does not answer ends the pass; the next goes on after that repo. atOnce, for which a base
+// store takes no signature for, keeps no device from the keys. Answers how long until its next turn, or until its next
+// look at a repo that the store has yet to open, zero for none, and the failures. A store that does not answer ends the pass; the next goes on after that repo. atOnce, for which a base
 // waits, leaves the repos out that nothing tells an admin of is gone, and every repo's keys, for a pass that nobody waits
 // for.
 func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigState, ownId Id, now time.Time, atOnce bool) (time.Duration, error) {
@@ -236,15 +254,19 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 		self.movedAgain.passed(asks[failed].repoId)
 	}
 	fail := func(ask *evsMovedAsk, err error) { errs = append(errs, fmt.Errorf("repo %s: %w", ask.repoId, err)) }
+	// the next pass comes in left at the latest
+	comeIn := func(left time.Duration) {
+		if wait == 0 || left < wait {
+			wait = left
+		}
+	}
 	// whether it is this device's turn in the repo at what it saw first at seenTime, else the wait until then
 	atTurn := func(turn int, seenTime time.Time) bool {
 		left := seenTime.Add(time.Duration(turn) * self.settings.MovedAgainTurnWait).Sub(now)
 		if atOnce || left <= 0 {
 			return true
 		}
-		if wait == 0 || left < wait {
-			wait = left
-		}
+		comeIn(left)
 		return false
 	}
 	for _, ask := range asks {
@@ -256,6 +278,9 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			owing = owing || !self.movedAgain.streamsAlone(repoId)
 			fail(ask, ask.err)
 			continue
+		}
+		if ask.unopened {
+			comeIn(self.movedAgain.unopenedWait(self.settings, repoId, now))
 		}
 		if len(owed) == 0 {
 			self.movedAgain.clearSeen(repoId)
