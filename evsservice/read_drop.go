@@ -184,7 +184,7 @@ func (self *readAttempt) dropOf(target *readDropTarget) (*readDropVerdict, error
 			if err != nil {
 				return nil, err
 			}
-			body, err := engine.dropIndex.Body(self.ctx, self.cluster, self.repoId, self.refId, drop.Version, push.entry)
+			body, err := engine.dropBody(self.ctx, self.cluster, self.repoId, self.refId, drop.Version, push.entry)
 			if err != nil {
 				return nil, err
 			}

@@ -1520,10 +1520,12 @@ evacuate  hourly, 11.13's evacuation resolves every record of batches over 25 h 
 Resolve   head window, then at most two log pages of (b, b+64]: P is committed at u, with its place, iff they name P
           at a version u in (b, b+64] (file mode) or at b+1 (git mode); dead iff not committed and the head is at or
           past b+64 (git mode: b+1), or its statement can no longer pass the time checks (time_ms + 35 min) and the
-          head's fence_ms is later than that; otherwise pending; log pages never change, so evs caches them; a
-          re-seed's records, a one-part push's, a re-seeded part's and a reseed seal's, take the fence in place of
-          the time clause, dead only on a head whose fence_ms is at or past the time the evacuation run held
-          the record, never because time_ms + 35 min has passed (11.13's resolve row; owner decisions 404, 564)
+          head's fence_ms is later than that; otherwise pending; log pages never change while their repo stays, so
+          evs caches them until a record that one names is found nowhere: a repo that left and came back has the
+          same versions in other batches; a re-seed's records, a one-part push's, a re-seeded part's and a reseed
+          seal's, take the fence in place of the time clause, dead only on a head whose fence_ms is at or past the
+          time the evacuation run held the record, never because time_ms + 35 min has passed (11.13's resolve row;
+          owner decisions 404, 564)
 ```
 
 Invariants (§22 model-checks them):
