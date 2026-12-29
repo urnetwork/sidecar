@@ -268,11 +268,12 @@ func threadDropRemoveFile(root *os.Root, name string, digest [sha256.Size]byte) 
 // of its last change says nothing here: it moves as another name of the same file goes, and build tools give files two.
 func threadDropRemoveUnread(root *os.Root, stat threadDropStat) error {
 	name := filepath.FromSlash(stat.Path)
-	info, err := root.Lstat(name)
+	open := func() (io.ReadCloser, error) { return threadOpen(root, name) }
+	info, err := threadDropLook(open, func() (fs.FileInfo, error) { return root.Lstat(name) })
 	if err != nil || !info.Mode().IsRegular() || info.Size() != stat.Size || info.ModTime().UnixNano() != stat.Changed {
 		return ErrThreadReviewChanged
 	}
-	id, _, known := threadDropChangeOf(info, func() (io.ReadCloser, error) { return threadOpen(root, name) })
+	id, _, known := threadDropChangeOf(info, open)
 	if !known || id != stat.FileId {
 		return ErrThreadReviewChanged
 	}
@@ -317,7 +318,7 @@ func (self *threadDropSnapshot) removeWorktree() error {
 			if err := tree.Remove(filepath.FromSlash(stat.Path)); err != nil {
 				return err
 			}
-		} else if stat.FileId != 0 {
+		} else if stat.FileId != 0 && stat.Digest == ([sha256.Size]byte{}) {
 			if err := threadDropRemoveUnread(tree, stat); err != nil {
 				return err
 			}

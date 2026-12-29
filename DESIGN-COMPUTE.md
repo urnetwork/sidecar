@@ -15711,6 +15711,9 @@ archived  then one bundle in the person's vault, kept 30 days and restorable: th
 removed   only then the branch, the worktree or the stash the thread names, and nothing else: never a branch
           found by which branches contain a commit, and never a worktree by force; where anything in it
           changed after the sheet listed it, the removal stops and the sheet shows it again
+          (an ignored file is told by its size and times, asked once it is open, and by its content too where it
+          changed less than a minute before the newest of them did: a write through a memory map can leave the
+          times as they were for that long)
 who       the removal is the person's act: on the device that holds the folder, the daemon carries it out with
           the bundled git (§13.4), which runs nothing a repository names; for the Harness's own work in EVS,
           the Harness, and in its agents' own folders on this device too, which nobody adds; never an agent;

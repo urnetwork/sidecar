@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // About what the encoded archive adds to each object: its id, its kind and their marks.
@@ -63,10 +64,28 @@ type threadDropStat struct {
 	Mode    fs.FileMode
 	Changed int64
 	Digest  [sha256.Size]byte
-	// An ignored file's, in the place of Digest: which file it is and when anything of it last changed. Its content, which
-	// may be gigabytes, is not read then. 0 for every other, and where the system says neither.
+	// An ignored file's, in the place of Digest: which file it is and when anything of it last changed, in nanoseconds since
+	// 1970. Its content, which may be gigabytes, is not read then, unless it changed last (digestRecent). 0 for every other,
+	// and where the system says neither.
 	FileId     uint64
 	FileChange int64
+}
+
+// How long a write into a memory map may leave a file's times as they were: a system moves them with the first write to a
+// page, and again only once that page is on the disk, about half a minute later.
+const threadDropTimesLag = time.Minute
+
+// What the disk says of an ignored file, asked once the file is open: a network drive answers from memory for up to a
+// minute, but looks again as a file is opened, so what another computer just wrote shows. One that this person may not
+// read is told by what the drive remembers.
+func threadDropLook(open func() (io.ReadCloser, error), look func() (fs.FileInfo, error)) (fs.FileInfo, error) {
+	file, err := open()
+	if err == nil {
+		defer file.Close()
+	} else if !errors.Is(err, fs.ErrPermission) {
+		return nil, err
+	}
+	return look()
 }
 
 // Enforce the same path form on capture and restoration. Opaque names, nested repositories, links and
@@ -606,6 +625,13 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				return err
 			}
 			ignored = (excluded || ignored) && !tracked[name]
+			open := func() (io.ReadCloser, error) { return view.Open(name) }
+			if ignored && info.Mode().IsRegular() && t.What == ThreadWhatWorktree {
+				info, err = threadDropLook(open, func() (fs.FileInfo, error) { return view.Lstat(name) })
+				if err != nil {
+					return err
+				}
+			}
 			stat := threadDropStat{Path: name, Size: info.Size(), Mode: info.Mode(), Changed: info.ModTime().UnixNano()}
 			if info.IsDir() {
 				self.Inventory = append(self.Inventory, stat)
@@ -621,22 +647,12 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				if t.What != ThreadWhatWorktree {
 					continue
 				}
-				open := func() (io.ReadCloser, error) { return view.Open(name) }
 				var known bool
 				if stat.FileId, stat.FileChange, known = threadDropChangeOf(info, open); !known {
 					stat.FileId, stat.FileChange = 0, 0
-					// Stream without retaining ignored content. Same-size writes still invalidate confirmation.
-					file, err := open()
-					if err != nil {
+					if err := stat.digest(open); err != nil {
 						return err
 					}
-					hash := sha256.New()
-					n, readErr := io.Copy(hash, file)
-					file.Close()
-					if readErr != nil || n != info.Size() {
-						return ErrThreadReviewChanged
-					}
-					copy(stat.Digest[:], hash.Sum(nil))
 				}
 				if t.What == ThreadWhatWorktree {
 					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState, Change: "ignored"})
@@ -680,9 +696,55 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 	if err := walk(".", false); err != nil {
 		return err
 	}
+	if err := self.digestRecent(ctx, view, time.Now()); err != nil {
+		return err
+	}
 	for _, name := range slices.Sorted(maps.Keys(changes)) {
 		self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, State: changes[name] + " deletion", Change: threadDropChange(changes[name]), Deleted: true})
 	}
 	slices.SortFunc(working.Entries, gitIndexEntryCompare)
 	return self.indexRef(repo, "working", working, *status.Head)
+}
+
+// Streams an ignored file's content without retaining it. Same-size writes still invalidate confirmation.
+func (self *threadDropStat) digest(open func() (io.ReadCloser, error)) error {
+	file, err := open()
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, file)
+	if err != nil || n != self.Size {
+		return ErrThreadReviewChanged
+	}
+	copy(self.Digest[:], hash.Sum(nil))
+	return nil
+}
+
+// Reads whole the ignored files whose times may not say yet that they changed: each that changed less than
+// threadDropTimesLag before the look. The files' own times tell which these can be, since one that much older than the
+// newest of them was that old at every look since. By the time of the look itself, the same files would read as others once
+// the person took a minute to confirm. One dated later than now was written under a wrong clock, so it is read and counts
+// for no other. One that the person may not read goes by its times.
+func (self *threadDropSnapshot) digestRecent(ctx context.Context, view *threadGitFileSystem, now time.Time) error {
+	newest := int64(0)
+	for _, stat := range self.Inventory {
+		if stat.FileChange <= now.UnixNano() {
+			newest = max(newest, stat.FileChange)
+		}
+	}
+	for i := range self.Inventory {
+		stat := &self.Inventory[i]
+		if stat.FileId == 0 || int64(threadDropTimesLag) <= newest-stat.FileChange {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := stat.digest(func() (io.ReadCloser, error) { return view.Open(stat.Path) }); err != nil && !errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+	}
+	return nil
 }
