@@ -14,7 +14,7 @@ type evsReseedOrderWalk struct {
 	run  *evsReseedRun
 	refs map[Id]*EvsReseedRef
 	// the newest entry version at each path of a cited ref
-	entryVersions map[evsReseedOrderPath]uint64
+	paths *evsReplayOrderPaths
 }
 
 // A token path of one ref, by its SHA-256.
@@ -32,8 +32,14 @@ func (self *evsReseedRun) holdsGitRef(refId Id) bool {
 // Sends the mirror's git-mode refs, each version after what it names of the others. A ref that stops says why, and the
 // others go on: evs refuses those that need what it didn't bring.
 func (self *evsReseedRun) reseedGitRefs(ctx context.Context, refs []*EvsReseedRef) error {
-	walk := &evsReseedOrderWalk{run: self, refs: map[Id]*EvsReseedRef{}, entryVersions: map[evsReseedOrderPath]uint64{}}
-	order := newEvsReplayOrder(walk, true, self.repo.client.settings.ReplayOrderMaxPathCount)
+	settings := self.repo.client.settings
+	paths, err := newEvsReplayOrderPaths(self.store.store, settings.ReplayOrderMaxEntryCount)
+	if err != nil {
+		return err
+	}
+	defer paths.close()
+	walk := &evsReseedOrderWalk{run: self, refs: map[Id]*EvsReseedRef{}, paths: paths}
+	order := newEvsReplayOrder(walk, true, settings.ReplayOrderMaxPathCount)
 	for _, ref := range refs {
 		walk.refs[ref.RefId] = ref
 		order.add(ref.RefId, ref.MirrorVersion, 0)
@@ -83,13 +89,12 @@ func (self *evsReseedOrderWalk) orderSend(ctx context.Context, ordered *evsRepla
 
 // See evsReplayOrderWalk.
 func (self *evsReseedOrderWalk) orderEntryVersion(refId Id, pathSha256 [sha256.Size]byte) (uint64, error) {
-	return self.entryVersions[evsReseedOrderPath{refId: refId, pathSha256: pathSha256}], nil
+	return self.paths.entryVersion(evsReseedOrderPath{refId: refId, pathSha256: pathSha256})
 }
 
 // See evsReplayOrderWalk.
 func (self *evsReseedOrderWalk) keepOrderEntryVersion(refId Id, pathSha256 [sha256.Size]byte, entryVersion uint64) error {
-	self.entryVersions[evsReseedOrderPath{refId: refId, pathSha256: pathSha256}] = entryVersion
-	return nil
+	return self.paths.keep(evsReseedOrderPath{refId: refId, pathSha256: pathSha256}, entryVersion)
 }
 
 // Whether a path map's part isn't held whole, so that the paths it moves aren't followed.

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -56,9 +57,15 @@ type gitRefsPush struct {
 // A repo with one large file in its file-mode ref, and no git ref.
 func newGitRefsWorld(t *testing.T) *gitRefsWorld {
 	t.Helper()
+	return newGitRefsWorldOf(t, nil)
+}
+
+// newGitRefsWorld's with settings of its own for the device.
+func newGitRefsWorldOf(t *testing.T, mutate func(settings *sidecar.EvsSettings)) *gitRefsWorld {
+	t.Helper()
 	world := newEpochWorld(t)
 	mirrorWorldAdmin(world, "w")
-	writer := world.device("w", nil)
+	writer := world.device("w", mutate)
 	if _, err := writer.write("docs/a", versionlessContent("a file beside the refs", 40*1024)); err != nil {
 		t.Fatal(err)
 	}
@@ -526,14 +533,95 @@ func TestStorageHomeCopiesGitRefsAnewWhereTheCopyIsPastThem(t *testing.T) {
 	world.requireRefs("moved", home.destination, chains)
 }
 
-// After a site loss a mirror returns git refs with every version.
+// Has act done once, while the source's list of the refs is read for the at-th time since the repo was placed: after first,
+// the ref with the lowest id, and before the others.
+func (self *gitRefsMove) duringList(first sidecar.Id, at int, act func()) (isDone func() bool) {
+	isPlaced, count := false, 0
+	self.destination.before = func(request *http.Request) { isPlaced = isPlaced || request.Method == http.MethodPut }
+	self.source.before = func(request *http.Request) {
+		query := request.URL.Query()
+		if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/refs") || !query.Has("limit") {
+			return
+		}
+		query.Set("limit", "1")
+		request.URL.RawQuery = query.Encode()
+		if !isPlaced || query.Get("refs_after") != hex.EncodeToString(first.Bytes()) {
+			return
+		}
+		if count += 1; count == at {
+			act()
+		}
+	}
+	return func() bool { return at <= count }
+}
+
+// While a round lists the refs, the source takes pushes whose earlier part the list misses: a push that cites a file, which
+// is then written over until its old entry isn't found any more, and the repo's first branch with its base. The move
+// ends at once with every ref whole, whichever of a round's two looks at the refs it is.
+func TestStorageMigrateTakesPushesWhileItListsGitRefs(t *testing.T) {
+	low, other, branch := sidecar.Id{0, 0, 2}, gitRefsId(0xf0), gitRefsId(0xf1)
+	for _, during := range []struct {
+		name string
+		make func(world *gitRefsWorld)
+		push func(world *gitRefsWorld)
+	}{
+		{
+			name: "a cited file is written over",
+			make: func(world *gitRefsWorld) {
+				world.push(&gitRefsPush{refId: low, paths: []string{"a"}})
+				world.push(&gitRefsPush{refId: other, paths: []string{"x"}})
+			},
+			push: func(world *gitRefsWorld) {
+				world.push(&gitRefsPush{refId: low, paths: []string{"b"}, cites: []gitRefsPath{{refId: other, epoch: 1, path: "x"}}})
+				for range 300 {
+					world.push(&gitRefsPush{refId: other, paths: []string{"x"}})
+				}
+			},
+		},
+		{
+			name: "the first branch",
+			make: func(world *gitRefsWorld) {
+				plan := world.plan(&gitRefsPush{refId: low})
+				plan.RefMode = protocol.EvsRefMode_EVS_REF_FILE
+				world.commit(plan)
+				delete(world.versions, low)
+			},
+			push: func(world *gitRefsWorld) {
+				base := sidecar.Id{0, 0, 1}
+				world.push(&gitRefsPush{refId: base, paths: []string{"a"}})
+				world.push(gitRefsBranch(branch, base, 1, "b"))
+			},
+		},
+	} {
+		for at := 1; at <= 3; at += 1 {
+			t.Run(fmt.Sprintf("%s in look %d", during.name, at), func(t *testing.T) {
+				world := newGitRefsWorld(t)
+				during.make(world)
+				move := world.migrate()
+				isDone := move.duringList(low, at, func() { during.push(world) })
+				migration, err := move.engine.Start(move.ctx, move.migrationId, move.holderId, sidecar.SidecarActConfirmed)
+				if err != nil {
+					t.Fatalf("the move: %v", err)
+				}
+				if !isDone() {
+					t.Fatal("nothing was pushed while the refs were listed")
+				}
+				move.checkMoved(migration, nil)
+				world.requireRefs("moved", move.destination, world.chains())
+			})
+		}
+	}
+}
+
+// After a site loss a mirror returns git refs with every version, also where it may keep next to nothing of them in
+// memory.
 func TestEvsReseedReturnsGitRefsThatNameEachOther(t *testing.T) {
 	for _, history := range gitRefsHistories() {
 		if history.isEpoch {
 			continue
 		}
-		t.Run(history.name, func(t *testing.T) {
-			world := newGitRefsWorld(t)
+		reseed := func(t *testing.T, mutate func(settings *sidecar.EvsSettings)) {
+			world := newGitRefsWorldOf(t, mutate)
 			history.make(world)
 			chains := world.chains()
 			if _, err := newWorldMirror(t, world.epochWorld, world.writer).Sync(world.ctx); err != nil {
@@ -550,6 +638,10 @@ func TestEvsReseedReturnsGitRefsThatNameEachOther(t *testing.T) {
 				}
 			}
 			world.requireRefs("re-seeded", world.currentStore(), chains)
+		}
+		t.Run(history.name, func(t *testing.T) { reseed(t, nil) })
+		t.Run(history.name+", one path in memory", func(t *testing.T) {
+			reseed(t, func(settings *sidecar.EvsSettings) { settings.ReplayOrderMaxEntryCount = 1 })
 		})
 	}
 }

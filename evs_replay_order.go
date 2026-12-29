@@ -14,15 +14,17 @@
 //	          no path that the versions behind it cite. The order of the commits has such a one in each ring, except
 //	          where a push cited a file while another wrote it: then the last hold gives way, and the destination
 //	          judges what is sent, as it does in a ring that has no hold
-//	round     while the source still takes pushes, a round's list isn't of one moment. A version that names what isn't
-//	          listed yet waits for the next round, and so does a path epoch that the round before hadn't listed, since a
-//	          version from before it may be missing in this list. A ref that is held back for a version of one that
-//	          waits, waits with it
+//	round     while the source still takes pushes, a round's list isn't of one moment: what a version names can be
+//	          missing in it, and so can a version that names what another ref then went past. So a ref goes no further
+//	          than the source had it just before the list, and all that was committed before that is in the list. The
+//	          rest waits for the next round, and with it each version that names some of it and each ref that is held
+//	          back for a version of one that waits
 //
 // What a ref's versions name is read once, before the first of them is sent. Held in memory are a few words for each
 // version that names another ref and for each git-mode ref, and once a ring was met, the paths that a held ref is held
 // back for, up to ReplayOrderMaxPathCount, each until the version that cites it is sent. The entry versions that stand
-// at a cited ref's paths are sealed rows in a move, whose rounds go on from them, and numbers in memory in a re-seed.
+// at a cited ref's paths are sealed rows in a move, whose rounds go on from them. In a re-seed they are numbers in
+// memory, up to ReplayOrderMaxEntryCount, and past that rows of sealed scratch files (evs_replay_order_paths.go).
 //
 // Not safe for concurrent use.
 
@@ -73,8 +75,8 @@ type evsReplayOrderRef struct {
 	// sent
 	epochs    []evsReplayOrderEpoch
 	epochNext int
-	// no path epoch past this version is begun in this round
-	epochThrough uint64
+	// no version past this one is sent in this round
+	sendThrough uint64
 	// the entry versions at its paths are kept, since another ref cites some
 	isKept bool
 	// what waits for an entry version at a path
@@ -192,7 +194,7 @@ func newEvsReplayOrder(walk evsReplayOrderWalk, isFinal bool, maxAheadCount int)
 // Adds a ref of which sent versions have been sent.
 func (self *evsReplayOrder) add(refId Id, through uint64, sent uint64) *evsReplayOrderRef {
 	ref := &evsReplayOrderRef{
-		refId: refId, through: through, sent: sent, epochThrough: through, watched: map[[sha256.Size]byte][]*evsReplayOrderPair{},
+		refId: refId, through: through, sent: sent, sendThrough: through, watched: map[[sha256.Size]byte][]*evsReplayOrderPair{},
 	}
 	self.refs = append(self.refs, ref)
 	self.byId[refId] = ref
@@ -460,8 +462,7 @@ func (self *evsReplayOrderPair) version() uint64 {
 // for the next round instead, which is noted.
 func (self *evsReplayOrder) before(ref *evsReplayOrderRef) (*evsReplayOrderAsk, error) {
 	version := ref.sent + 1
-	beginsEpoch := ref.beginsEpoch()
-	if !self.isFinal && beginsEpoch && ref.epochThrough < version {
+	if ref.sendThrough < version {
 		ref.isWaiting = true
 		return nil, nil
 	}
@@ -500,7 +501,7 @@ func (self *evsReplayOrder) before(ref *evsReplayOrderRef) (*evsReplayOrderAsk, 
 			ref.isWaiting = true
 			return nil, nil
 		}
-		return &evsReplayOrderAsk{ref: pair.ref, version: namingVersion, heldFor: pair, isHold: !beginsEpoch}, nil
+		return &evsReplayOrderAsk{ref: pair.ref, version: namingVersion, heldFor: pair, isHold: !ref.beginsEpoch()}, nil
 	}
 	return nil, nil
 }

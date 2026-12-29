@@ -42,9 +42,7 @@ const (
 	evsMigrationOrderReadName = "order/read"
 	// that the entry versions at the ref's paths are kept from its first version on
 	evsMigrationOrderKeptName = "order/kept"
-	// as far as the round before listed the ref
-	evsMigrationOrderListedName = "order/listed"
-	evsMigrationOrderLinkSize   = 8 + 16 + 1 + 8
+	evsMigrationOrderLinkSize = 8 + 16 + 1 + 8
 
 	evsMigrationOrderIsBase  byte = 1
 	evsMigrationOrderIsReuse byte = 2
@@ -70,7 +68,7 @@ func (self *evsReseedRun) isGitRef(refId Id) (bool, error) {
 }
 
 // Replays git-mode refs, each version after what it names of the others. One alone names no other.
-func (self *evsReseedRun) reseedMigrationGitRefs(ctx context.Context, slots *evsMigrationSlots, refs []EvsMirrorRef, isFinal bool, carryPrior bool) error {
+func (self *evsReseedRun) reseedMigrationGitRefs(ctx context.Context, slots *evsMigrationSlots, refs []evsMigrationReplayRef, isFinal bool, carryPrior bool) error {
 	walk := &evsMigrationOrderWalk{run: self, slots: slots, carryPrior: carryPrior, refs: map[Id]*evsMigrationOrderRef{}}
 	order := newEvsReplayOrder(walk, isFinal, self.repo.client.settings.ReplayOrderMaxPathCount)
 	defer func() {
@@ -118,7 +116,7 @@ func (self *evsReseedRun) reseedMigrationGitRefs(ctx context.Context, slots *evs
 }
 
 // Adds a ref at the version that arrived.
-func (self *evsMigrationOrderWalk) begin(ctx context.Context, order *evsReplayOrder, copied EvsMirrorRef) error {
+func (self *evsMigrationOrderWalk) begin(ctx context.Context, order *evsReplayOrder, copied evsMigrationReplayRef) error {
 	ref := &evsMigrationOrderRef{
 		log: &evsMigrationLog{store: self.run.store.store, repoId: self.run.repo.repoId, refId: copied.RefId},
 		result: &EvsReseedRef{
@@ -132,10 +130,8 @@ func (self *evsMigrationOrderWalk) begin(ctx context.Context, order *evsReplayOr
 	}); err != nil {
 		return err
 	}
-	ordered := order.add(copied.RefId, copied.Version, ref.result.Version)
-	listed, err := evsMigrationReadVersion(ref.log.store, ref.log.name(evsMigrationOrderListedName))
-	ordered.epochThrough = listed
-	return err
+	order.add(copied.RefId, copied.Version, ref.result.Version).sendThrough = copied.sendThrough
+	return nil
 }
 
 // Reads what the ref's versions name, those that no round read yet from their records.
@@ -234,12 +230,9 @@ func (self *evsMigrationOrderWalk) keep(ctx context.Context, order *evsReplayOrd
 	return evsMigrationWriteVersion(log.store, log.name(evsMigrationOrderKeptName), 1)
 }
 
-// Notes how far this round listed the ref, and has a whole one's witness checked.
+// Has a whole ref's witness checked.
 func (self *evsMigrationOrderWalk) end(ctx context.Context, ordered *evsReplayOrderRef) error {
 	ref := self.refs[ordered.refId]
-	if err := evsMigrationWriteVersion(ref.log.store, ref.log.name(evsMigrationOrderListedName), ordered.through); err != nil {
-		return err
-	}
 	if ordered.isWaiting {
 		return nil
 	}

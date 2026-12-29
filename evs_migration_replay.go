@@ -48,10 +48,22 @@ func evsMigrationMirrorStore(store SidecarStore, repoId Id, migrationId Id) (*Ev
 // Authenticates the source to each listed head before making any of that ref's objects eligible
 // for replay. The list orders the erasure ref first. A durable mirror ref advances only after its objects are held.
 func (self *EvsMirror) syncMigration(ctx context.Context) (*EvsMirrorSyncResult, error) {
+	return self.syncMigrationRound(ctx, false)
+}
+
+// syncMigration for a replay that comes while the source still takes pushes. Its list isn't of one moment then: a push
+// can be missing whose ref was read before it, while what was pushed after it is there. So the heads are read once
+// more before the list, and the replay goes no further than those: all that was pushed before them is in the list.
+func (self *EvsMirror) syncOpenMigration(ctx context.Context) (*EvsMirrorSyncResult, error) {
+	return self.syncMigrationRound(ctx, true)
+}
+
+// One round's sync, isOpen for a source that still takes pushes.
+func (self *EvsMirror) syncMigrationRound(ctx context.Context, isOpen bool) (*EvsMirrorSyncResult, error) {
 	self.runLock.Lock()
 	defer self.runLock.Unlock()
 	for staleCount := 0; ; staleCount++ {
-		result, err := self.syncMigrationAttempt(ctx)
+		result, err := self.syncMigrationAttempt(ctx, isOpen)
 		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return result, err
 		}
@@ -59,7 +71,12 @@ func (self *EvsMirror) syncMigration(ctx context.Context) (*EvsMirrorSyncResult,
 }
 
 // Runs one pass over the listed heads and copies only their checked histories.
-func (self *EvsMirror) syncMigrationAttempt(ctx context.Context) (*EvsMirrorSyncResult, error) {
+func (self *EvsMirror) syncMigrationAttempt(ctx context.Context, isOpen bool) (*EvsMirrorSyncResult, error) {
+	if isOpen {
+		if err := self.captureMigrationRefsAs(ctx, evsMigrationSettledRefs); err != nil {
+			return nil, err
+		}
+	}
 	if err := self.captureMigrationRefs(ctx); err != nil {
 		return nil, err
 	}

@@ -32,7 +32,8 @@ type evsReplayOrderTest struct {
 	aheadCount    int
 	// kept from round to round, as a move's rows
 	entryVersions map[evsReseedOrderPath]uint64
-	listed        map[Id]uint64
+	// keeps them as a re-seed does, nil for the map
+	paths *evsReplayOrderPaths
 }
 
 // One ref in one of the stores.
@@ -190,11 +191,9 @@ func (self *evsReplayOrderTest) commit(count int) {
 	}
 }
 
-// One round of a move: the refs' heads as a list that takes commitCount commits to read has them.
-func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
+// The refs' heads as a list has them, where commitCount pushes commit while it's read.
+func (self *evsReplayOrderTest) list(commitCount int) []*evsReplayOrderTestRef {
 	self.t.Helper()
-	self.order = newEvsReplayOrder(self, isFinal, cmp.Or(self.maxAheadCount, 1<<20))
-	defer func() { self.aheadCount = self.order.aheadCount }()
 	listed := []*evsReplayOrderTestRef{}
 	for refId := (Id{}); ; {
 		var next *evsReplayOrderTestRef
@@ -204,7 +203,7 @@ func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
 			}
 		}
 		if next == nil {
-			break
+			return listed
 		}
 		refId = next.refId
 		listed = append(listed, &evsReplayOrderTestRef{refId: refId, pushes: slices.Clone(next.pushes)})
@@ -213,12 +212,28 @@ func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
 			commitCount -= 1
 		}
 	}
+}
+
+// One round of a move, commitCount pushes committing during each of its lists.
+func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
+	self.t.Helper()
+	self.order = newEvsReplayOrder(self, isFinal, cmp.Or(self.maxAheadCount, 1<<20))
+	defer func() { self.aheadCount = self.order.aheadCount }()
+	settled := map[Id]uint64{}
+	if !isFinal {
+		for _, ref := range self.list(commitCount) {
+			settled[ref.refId] = uint64(len(ref.pushes))
+		}
+	}
+	listed := self.list(commitCount)
 	for _, ref := range listed {
 		sent := uint64(0)
 		if arrived := self.arrived[ref.refId]; arrived != nil {
 			sent = uint64(len(arrived.pushes))
 		}
-		self.order.add(ref.refId, uint64(len(ref.pushes)), sent).epochThrough = self.listed[ref.refId]
+		if added := self.order.add(ref.refId, uint64(len(ref.pushes)), sent); !isFinal {
+			added.sendThrough = settled[ref.refId]
+		}
 	}
 	for i, ref := range self.order.refs {
 		links := []evsReplayOrderLink{}
@@ -243,7 +258,6 @@ func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
 		return err
 	}
 	for _, ref := range self.order.refs {
-		self.listed[ref.refId] = ref.through
 		if isFinal && ref.sent != ref.through {
 			return fmt.Errorf("ref %s stands at %d of %d", ref.refId, ref.sent, ref.through)
 		}
@@ -302,27 +316,32 @@ func (self *evsReplayOrderTest) orderSend(ctx context.Context, ref *evsReplayOrd
 
 // See evsReplayOrderWalk.
 func (self *evsReplayOrderTest) orderEntryVersion(refId Id, pathSha256 [sha256.Size]byte) (uint64, error) {
-	return self.entryVersions[evsReseedOrderPath{refId: refId, pathSha256: pathSha256}], nil
+	path := evsReseedOrderPath{refId: refId, pathSha256: pathSha256}
+	if self.paths != nil {
+		return self.paths.entryVersion(path)
+	}
+	return self.entryVersions[path], nil
 }
 
 // See evsReplayOrderWalk.
 func (self *evsReplayOrderTest) keepOrderEntryVersion(refId Id, pathSha256 [sha256.Size]byte, entryVersion uint64) error {
-	self.entryVersions[evsReseedOrderPath{refId: refId, pathSha256: pathSha256}] = entryVersion
+	path := evsReseedOrderPath{refId: refId, pathSha256: pathSha256}
+	if self.paths != nil {
+		return self.paths.keep(path, entryVersion)
+	}
+	self.entryVersions[path] = entryVersion
 	return nil
 }
 
-// Histories of refs that branch, cite each other and begin path epochs arrive whole. In one walk no cited entry has to
-// be found once it was written over. In rounds the source writes on while a list is read, and a version can be missing
-// in one that has what was written after it.
+// Histories of refs that branch, cite each other and begin path epochs arrive whole, in one walk and in rounds. In the
+// rounds the source writes on while the lists are read, so a version can be missing in one that has what was written
+// after it. No cited entry has to be found once it was written over.
 func TestEvsReplayOrderSendsWhatEachVersionNamesFirst(t *testing.T) {
 	for seed := range uint64(300) {
 		for _, roundCount := range []int{0, 3} {
 			test := &evsReplayOrderTest{
 				t: t, random: rand.New(rand.NewPCG(seed, 1)), source: map[Id]*evsReplayOrderTestRef{}, arrived: map[Id]*evsReplayOrderTestRef{},
-				entryVersions: map[evsReseedOrderPath]uint64{}, listed: map[Id]uint64{},
-			}
-			if 0 < roundCount {
-				test.foundCount = 16
+				entryVersions: map[evsReseedOrderPath]uint64{},
 			}
 			test.commit(200)
 			for round := range roundCount {
@@ -344,7 +363,7 @@ func TestEvsReplayOrderForgetsWhatWasSent(t *testing.T) {
 		for _, commitCount := range []int{400, 1200} {
 			test := &evsReplayOrderTest{
 				t: t, random: rand.New(rand.NewPCG(seed, 3)), source: map[Id]*evsReplayOrderTestRef{}, arrived: map[Id]*evsReplayOrderTestRef{},
-				entryVersions: map[evsReseedOrderPath]uint64{}, listed: map[Id]uint64{}, maxAheadCount: 64,
+				entryVersions: map[evsReseedOrderPath]uint64{}, maxAheadCount: 64,
 			}
 			test.commit(commitCount)
 			if err := test.replay(0, true); err != nil || test.aheadCount != 0 {
@@ -362,7 +381,7 @@ func TestEvsReplayOrderRoundsHoldWhatAWaitingVersionCites(t *testing.T) {
 		for _, betweenCount := range []int{0, 40} {
 			test := &evsReplayOrderTest{
 				t: t, random: rand.New(rand.NewPCG(seed, 2)), source: map[Id]*evsReplayOrderTestRef{}, arrived: map[Id]*evsReplayOrderTestRef{},
-				entryVersions: map[evsReseedOrderPath]uint64{}, listed: map[Id]uint64{},
+				entryVersions: map[evsReseedOrderPath]uint64{},
 			}
 			test.commit(400)
 			for round := range 3 {
