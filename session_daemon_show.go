@@ -162,7 +162,8 @@ func (self *Sidecar) harnessShowRebuildArgs(reader *SessionReader, vaultId Id, v
 	args := &SessionRebuildArgs{
 		Run: view, Call: call,
 		OtherRun: func(ctx context.Context, otherRunId Id) (*SessionRunView, error) {
-			return reader.Open(ctx, vaultId, otherRunId)
+			// this run may go on from the last checked entry of one whose end nobody checked
+			return reader.OpenChecked(ctx, vaultId, otherRunId)
 		},
 	}
 	if tools, err := self.HarnessMailTools(); err == nil {
