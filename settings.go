@@ -348,7 +348,8 @@ type SidecarTokenRefreshSettings struct {
 	// How long after api refused the credential for good the device keeps asking whether the refusal carries its own
 	// signed removal (§5.6): 2 min, past which it stays signed out with no removal known.
 	RemovalCheckTimeout time.Duration
-	// The wait between two of those questions while api does not answer, or no verified state stands yet: 1 s.
+	// The wait between two of those questions while api does not answer, or no verified state stands yet: 1 s. It doubles
+	// after each refusal that names no removal, up to 16 s, since the signature may still be on its way.
 	RemovalCheckRetryInterval time.Duration
 }
 
