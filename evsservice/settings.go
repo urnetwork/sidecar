@@ -275,6 +275,11 @@ type EvsSettings struct {
 	// none. 16,384, 256 log pages: a reading (question evs-read-earlier-lives-scan-bound). Non-negative: 0 reads
 	// no log page.
 	ReadVersionScanCount int
+	// The most bytes of path map parts one read request reads to follow a path by number across cut-overs whose older
+	// epochs it doesn't name (§11.9's epochs row), past which it answers 503, the read unfinished. 128 MiB: a search
+	// through the most parts a map has, 1,024, reads at most eleven of 8 MiB, and most maps have one. Non-negative: 0
+	// reads no map.
+	ReadPathMapMaxByteCount int64
 	// The most versions between a reader's pin and the window whose statements a read looks through for the proofs
 	// that they left a path alone (§11.9's reply row). A reader further behind re-pins at the head past its catch-up
 	// budget (sidecar.EvsSettings.CatchUpByteCount) and checks the window's statements alone, so it is sent the
@@ -523,6 +528,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadSegmentRangeAlign:           64 * 1024,
 		ReadHeadRetryCount:              2,
 		ReadVersionScanCount:            16 * 1024,
+		ReadPathMapMaxByteCount:         128 * 1024 * 1024,
 		ReadAbsenceScanCount:            2 * 1024,
 		ReadCollectedAfter:              60 * time.Second,
 		LogReplyStatementCount:          sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount,
@@ -719,6 +725,9 @@ func (self *EvsSettings) Validate() error {
 	}
 	if self.ReadVersionScanCount < 0 {
 		return fmt.Errorf("%w: a read by number's scan of %d versions", ErrEvsSettings, self.ReadVersionScanCount)
+	}
+	if self.ReadPathMapMaxByteCount < 0 {
+		return fmt.Errorf("%w: a read by number's path maps of %d bytes", ErrEvsSettings, self.ReadPathMapMaxByteCount)
 	}
 	if self.ReadAbsenceScanCount < 0 {
 		return fmt.Errorf("%w: a look for absences through %d versions", ErrEvsSettings, self.ReadAbsenceScanCount)
