@@ -489,16 +489,40 @@ func (self *harnessInstallRecord) finish() error {
 	return self.close(true)
 }
 
-// After a write that failed: whether any of it stands. Where none does, the record goes, but for a grant's.
+// After a write that failed: whether any of it stands. Where none does, the record goes, but for a grant's. ur's own files
+// say that an install begins before the first of the harness's is written, so where each of those is as it was, ur's own
+// are put back: the next install and ur doctor then find what this one found. Not in a record that an earlier install
+// left, which names what that one found.
 func (self *harnessInstallRecord) settle(ingest *sidecar.SidecarIngestSettings) (bool, error) {
+	changed, begun := false, false
 	for _, file := range self.Files {
-		if state, err := file.now(ingest); err != nil || state == harnessInstallFileWritten {
+		state, err := file.now(ingest)
+		if err != nil || state == harnessInstallFileWritten {
 			return true, err
 		}
+		changed = changed || state != harnessInstallFileBefore
 	}
 	for _, file := range self.State {
-		if state, err := file.now(ingest); err != nil || state != harnessInstallFileBefore {
+		state, err := file.now(ingest)
+		if err != nil {
 			return true, err
+		}
+		begun = begun || state != harnessInstallFileBefore
+	}
+	if begun {
+		if changed || self.resumed {
+			return true, nil
+		}
+		// ur's own files name what is staged beside the harness's
+		for _, file := range self.Files {
+			if err := file.removeStages(); err != nil {
+				return true, err
+			}
+		}
+		for _, file := range self.State {
+			if err := file.reset(ingest); err != nil {
+				return true, err
+			}
 		}
 	}
 	return false, self.close(true)
