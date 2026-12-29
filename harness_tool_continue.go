@@ -64,7 +64,7 @@ func (*harnessContinueTool) Tier() string { return HarnessToolTierWrite }
 
 // Reject duplicate or unknown selectors before opening any reader.
 func harnessContinuationArgs(raw []byte) (*SessionContinueSpec, string, error) {
-	failure := errHarnessAgentArguments
+	failure := refusalSaying(errHarnessAgentArguments, HarnessToolContinue+" takes run, a run's id, enclave, the enclave it goes on in, and at, the place in the run, each once")
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if x, err := d.Token(); err != nil || x != json.Delim('{') {
 		return nil, "", failure

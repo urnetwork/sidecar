@@ -88,30 +88,37 @@ type serviceCallArguments struct {
 	hasBody    bool
 }
 
+// What service_call takes, for a call that isn't that.
+const serviceCallTakes = "service_call takes connection, method, path and, where the request has them, query and body"
+
 // The arguments of raw, strictly: ErrServiceToolArgs for what does not hold to §25.9's schema, too_large past the
 // query's or the body's bound.
 func serviceCallArgumentsOf(raw []byte, settings *OauthSettings) (*serviceCallArguments, error) {
 	if err := CheckHumanInput("service_call", raw); err != nil {
-		return nil, ErrServiceToolArgs
+		return nil, refusalSaying(ErrServiceToolArgs, "a stand-in for what the person types goes in body alone, as it was given to you")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	read := &serviceCallJson{}
 	if err := decoder.Decode(read); err != nil {
-		return nil, ErrServiceToolArgs
+		return nil, refusalSaying(ErrServiceToolArgs, serviceCallTakes)
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, ErrServiceToolArgs
+		return nil, refusalSaying(ErrServiceToolArgs, serviceCallTakes)
 	}
-	if read.Connection == "" || read.Path == "" || settings.CallPathMaxByteCount < len(read.Path) ||
-		!slices.Contains(serviceCallMethods, read.Method) {
-		return nil, ErrServiceToolArgs
+	switch {
+	case read.Connection == "":
+		return nil, refusalOfMember(ErrServiceToolArgs, "connection", "a connection's label, as connections_list wrote it")
+	case !slices.Contains(serviceCallMethods, read.Method):
+		return nil, refusalOfMember(ErrServiceToolArgs, "method", harnessReadbackNames(serviceCallMethods))
+	case read.Path == "" || settings.CallPathMaxByteCount < len(read.Path):
+		return nil, refusalOfMember(ErrServiceToolArgs, "path", fmt.Sprintf("the path of a request, 1 to %d bytes", settings.CallPathMaxByteCount))
 	}
 	arguments := &serviceCallArguments{connection: read.Connection, method: read.Method, path: read.Path}
 	query := url.Values{}
 	for name, value := range read.Query {
 		if value == nil {
-			return nil, ErrServiceToolArgs
+			return nil, refusalOfMember(ErrServiceToolArgs, "query", "names with text, none of them null")
 		}
 		query.Set(name, *value)
 	}
@@ -121,11 +128,11 @@ func serviceCallArgumentsOf(raw []byte, settings *OauthSettings) (*serviceCallAr
 	}
 	if body := bytes.TrimSpace(read.Body); 0 < len(body) && !bytes.Equal(body, []byte("null")) {
 		if read.Method == http.MethodGet || read.Method == http.MethodHead {
-			return nil, ErrServiceToolArgs
+			return nil, refusalSaying(ErrServiceToolArgs, "a GET or a HEAD takes no body: give what it asks for in query")
 		}
 		serialized, err := serviceJsonSerialize(body)
 		if err != nil {
-			return nil, ErrServiceToolArgs
+			return nil, refusalOfMember(ErrServiceToolArgs, "body", "one JSON value, no name in an object twice")
 		}
 		if settings.RequestBodyMaxByteCount < len(serialized) {
 			return nil, serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes", settings.RequestBodyMaxByteCount)

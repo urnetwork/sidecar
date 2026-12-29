@@ -85,7 +85,7 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&args) != nil || args == nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
-			return nil, errHarnessAgentArguments
+			return nil, refusalSaying(errHarnessAgentArguments, HarnessToolList+" takes enclave, an enclave's name, live, true or false, and untrusted, "+ToolTakesUntrusted)
 		}
 	}
 	include, err := agentToolInclude(args.Untrusted)

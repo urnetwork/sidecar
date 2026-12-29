@@ -1194,11 +1194,16 @@ func (self *fileFinder) run(ctx context.Context, sets []*fileNameSet) (*fileFind
 
 // One ranked list over every set of names and what the sessions said of them (§39.11).
 func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSettings, now time.Time, sets []*fileNameSet, access *fileFindAccess) (*FileFindResult, error) {
-	if settings == nil || settings.ResultCount <= 0 || settings.MaxResultCount <= 0 || args.Limit < 0 ||
-		(args.Sort != "" && args.Sort != "rank" && args.Sort != "time") ||
-		(args.Untrusted != "" && args.Untrusted != "include" && args.Untrusted != "exclude" && args.Untrusted != "withhold") ||
-		(args.Untrusted == "include" && !access.untrusted) ||
-		(args.Pattern == "" && strings.TrimSpace(args.Query) == "") {
+	switch {
+	case args.Limit < 0:
+		return nil, refusalOfMember(errFileFindOptions, "limit", "1 or more")
+	case args.Sort != "" && args.Sort != "rank" && args.Sort != "time":
+		return nil, refusalOfMember(errFileFindOptions, "sort", "rank or time")
+	case args.Untrusted != "" && args.Untrusted != "include" && args.Untrusted != "exclude" && args.Untrusted != "withhold":
+		return nil, refusalOfMember(errFileFindOptions, "untrusted", "exclude or include")
+	case args.Pattern == "" && strings.TrimSpace(args.Query) == "":
+		return nil, refusalSaying(errFileFindOptions, "a search of names needs a pattern, as *.md, or a query, words of the name")
+	case settings == nil || settings.ResultCount <= 0 || settings.MaxResultCount <= 0 || args.Untrusted == "include" && !access.untrusted:
 		return nil, errFileFindOptions
 	}
 	finder := &fileFinder{args: args, settings: settings, now: now, glob: args.Pattern, limit: args.Limit,

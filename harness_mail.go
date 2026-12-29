@@ -353,7 +353,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	}
 	in := &harnessMailListIn{}
 	if err := harnessToolArgs(raw, in); err != nil {
-		return nil, errHarnessMailArgs
+		return nil, refusalSaying(errHarnessMailArgs, err.Error())
 	}
 	client, err := self.mail()
 	if err != nil {
@@ -385,7 +385,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	if in.Cursor != "" {
 		cursor, err := harnessMailParseCursor(in.Cursor)
 		if err != nil {
-			return nil, errHarnessMailArgs
+			return nil, refusalNaming(errHarnessMailArgs, err, "cursor", "an earlier page's next_cursor")
 		}
 		args.After = cursor
 	}
@@ -499,8 +499,11 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 		return nil, errHarnessMailNoRun
 	}
 	in := &harnessMailReadIn{}
-	if err := harnessToolArgs(raw, in); err != nil || in.Start < 0 || in.MaxChars < 0 {
-		return nil, errHarnessMailArgs
+	if err := harnessToolArgs(raw, in); err != nil {
+		return nil, refusalSaying(errHarnessMailArgs, err.Error())
+	}
+	if in.Start < 0 || in.MaxChars < 0 {
+		return nil, refusalSaying(errHarnessMailArgs, "start takes 0 or more, and max_chars 1 or more")
 	}
 	month, messageId, hitRepoId, err := harnessMailReadOf(env, in)
 	if err != nil {
@@ -570,7 +573,7 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 func harnessMailReadOf(env *HarnessMailEnv, in *harnessMailReadIn) (MailYearMonth, Id, *Id, error) {
 	if in.Hit == "" {
 		month, messageId, err := harnessMailParseId(in.Id)
-		return month, messageId, nil, err
+		return month, messageId, nil, refusalNaming(errHarnessMailArgs, err, "id", "a message's id as mail_list wrote it, <yyyymm>/<id>, or give hit, a search hit of mail")
 	}
 	if in.Id != "" {
 		return 0, Id{}, nil, errHarnessHitAlone
