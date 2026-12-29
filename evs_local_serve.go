@@ -378,13 +378,20 @@ func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 
 // ReplayFollowed before git reads or writes the mount. Where the network's store went elsewhere, which a device learns
 // from its first such answer, the client has turned to the store it went to (FollowStoreMoved), so git is served from
-// there and not told of it.
+// there and not told of it. Nor is it told where the client turned to another store in the middle of a replay, however often:
+// what one ref's replay began at a store it ends there or not at all.
 func (self *EvsGitSyncEngine) replayForGit(ctx context.Context) error {
-	err := self.ReplayFollowed(ctx)
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
-		err = self.ReplayFollowed(ctx)
+	for moved := false; ; {
+		at, _ := self.client.http.withQueueEndpoint(ctx)
+		err := self.ReplayFollowed(ctx)
+		switch {
+		case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) && !moved:
+			moved = true
+		case errors.Is(err, errEvsQueueStoreChanged) && at != ctx && ctx.Err() == nil && self.client.http.queueEndpointLeft(at):
+		default:
+			return err
+		}
 	}
-	return err
 }
 
 // Brings the mount up to the store before one of its own fronts, http or ssh, serves git, so a fetch there shows
