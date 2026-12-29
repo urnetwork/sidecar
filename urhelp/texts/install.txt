@@ -18,7 +18,7 @@ Options:
   --agent=<name>
       the name that its sessions go by in your network, such as laptop-codex
   --project  set it up for the folder you are in and not for your home, in files
-      that you commit, so that it works for everybody and in cloud sessions too
+      that you commit, for everybody who works on it
   --plugin   for claude alone, in your home: prepare ur as a plugin of Claude
       Code, which stays off until you turn it on there
   --cloud-key-file=<path>

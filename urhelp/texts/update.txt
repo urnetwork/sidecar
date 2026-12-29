@@ -3,8 +3,9 @@ ur update: get the newest ur, checked by its two signatures
 Looks for a newer release. On Linux, where ur came from its install script or
 from URnetwork's package, it shows every step, asks once and updates; sudo asks
 for your password. Everywhere else it says who updates ur, such as Homebrew or
-the URnetwork app. Run it as yourself, not as root. An agent may only check.
-What runs goes on, and takes the new version once it is idle.
+the URnetwork app. Run it as yourself, not as root. An agent may only look, with
+--check or --dry-run. What runs goes on, and takes the new version once it is
+idle.
 
 Options:
   --yes               update without asking. Without a terminal this works only
