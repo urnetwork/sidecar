@@ -162,12 +162,12 @@ func TestFakeReleaseIsSignedByBothKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if statement.Version != "0.4.2-1" || !statement.Signed.Equal(releaseSigned) ||
-		statement.Expires.Sub(statement.Signed) != 60*24*time.Hour || len(statement.Artifacts) != 20 ||
+		statement.Expires.Sub(statement.Signed) != 60*24*time.Hour || len(statement.Artifacts) != 27 ||
 		statement.Sizes["ur-0.4.2-1-linux-arm64.tar.gz"] != 11 {
 		t.Fatalf("the statement: %+v", statement)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(release.Sums), "\n"), "\n")
-	if len(lines) != 21 || !strings.Contains(string(release.Sums), "  ur-release.json\n") {
+	if len(lines) != 28 || !strings.Contains(string(release.Sums), "  ur-release.json\n") {
 		t.Fatalf("the sums list %d files", len(lines))
 	}
 	for _, args := range []*computetest.FakeReleaseArgs{
