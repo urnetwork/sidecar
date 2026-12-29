@@ -24,6 +24,10 @@ func (self *EnclaveProvisioner) controlProvider(ctx context.Context, target Encl
 		return "", err
 	}
 	current, b, err := enclaveRemovalSubject(read.File, self.store.settings)
+	if standing, bootstrap, standingErr := enclaveStandingTarget(read.File, self.store.settings); standingErr == nil && target == standing {
+		// after a start that was never admitted a removal names that one, and the next start the one before it
+		current, b, err = standing, bootstrap, nil
+	}
 	if err != nil || target != current || read.Version == 0 || len(read.PassedOver) != 0 || read.WriterSidecarId == (Id{}) {
 		return "", ErrEnclaveSettingsConflict
 	}
