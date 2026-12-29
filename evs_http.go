@@ -792,6 +792,14 @@ func (self *evsHttp) beginWrite(route string) func() {
 	}
 }
 
+// The requests of a retired client that may still write (RetireStorageClientEndpoints).
+type RetiredStorageWrites struct {
+	// closed once each of them is answered or given up
+	ended <-chan struct{}
+	// their routes when the client was retired, sorted, without what a call puts into one
+	routes []string
+}
+
 // Closed once no request that may write is under way, nil where none is. After a setEndpoint, none that began before it
 // is left then: each is answered, or has failed at its caller, which still holds what it sent.
 func (self *evsHttp) writesUnderWay() *RetiredStorageWrites {
