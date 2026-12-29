@@ -13133,7 +13133,8 @@ commit   a PATH_EPOCH push (file and git mode alike; it carries no git commit, a
          every removal and expiry due when it lands, so a head lists two sources at most, though the format holds
          three (owner decision 585); pushes declaring an older epoch get 412 PATH_EPOCH, part and seal checks
          included, and re-tokenize (read, below)
-copy     one taskworker job per ref, for the newest map and its tail only, as P2 work (11.13), first hashing the
+copy     one taskworker job per ref, for the newest map and its tail only, as P2 work (11.13), in a repo that is active or
+         deleted, or while a replay still brings it (11.13.1's epochs row), first hashing the
          map's parts against the head's map_sha256 and checking their order, moving nothing and alarming on a
          mismatch (owner decision 230), then running the moves in descending token-path order, so a directory moves
          after its children and the root last (owner decision 231): each move reads the entry from the
@@ -16972,6 +16973,27 @@ copy      per repo, the source's committed history in version order through the 
           in the destination's log first (§7.9's merge row); the source keeps serving and taking
           pushes while rounds copy what is new, and a cut-over moves its repo/ to moving, refusing pushes, while the
           last versions copy, so a write the source took mid-run moves before the source frees the repo
+epochs    a version written after a path epoch (11.6), once the source's own copy had ended, names its paths in the new
+          epoch alone, and says so signed: its source_paths_sha256 is empty. Where the head it is replayed on still
+          lists a source, such a version can't be judged yet: a path it changes may stand under its old token only,
+          and a directory it writes may still hold the old row of a child that it removes. So the destination's own
+          copy of the epoch runs while the repo arrives, queued once the epoch's map stands, and until it has dropped
+          the sources the destination answers such a version, and any later PATH_EPOCH, 429 WAIT with retry_after_ms,
+          which refuses nothing. A re-seed's versions are answered so too (11.13). A version that names older paths is
+          taken at once, as the source took it. The mover sends the version again after each such wait, as after any
+          429, a bounded number of times; then the move is paused and not failed, its other repos go on, and the next
+          run goes on with that version. An arriving repo takes no subscription, so nothing tells the mover sooner.
+          Each write of the copy first reads repo/ again, as each of a replay's folds does, and is refused unless it
+          still shows the open arrival that the run began on: the same state, migration and source, and no close
+          begun. A run that a close refused is queued again by it, and goes on once the repo is active, as in any
+          active repo; one cut off half way is taken up by the next from what the store shows.
+          The close and the activation check what they did before the copy could run, and it can change none of it:
+          each ref's version and chain are the source's, and with them the number of its epoch and its map's hash,
+          which only a signed version sets; the copy's one write to a head raises the fence and drops the sources. The
+          paths it writes are those that this map and its version's tail name, out of entries that the replayed log
+          folded to. A copy that is given up takes them with it: its removal begins 20 s after, later than any write
+          of the copy can still land (15 s after its last read of the head), deletes the whole index, and does so again
+          10 min later
 verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a merge's
           by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments by content id
           and slots by the version naming them, and the engine compares each with the source repo's object list
