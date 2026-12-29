@@ -94,7 +94,7 @@ func (self *storageComponent) lookAtBothLogs(ctx context.Context, service Storag
 		return nil, err
 	}
 	trusted := mark != nil && mark.Trusted && bytes.Equal(mark.HostedGenesisSha256, hosted.genesisChain[:]) ||
-		self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now())
+		self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) || self.sidecar.followsHostedLog(hosted)
 	return &storageMergeLook{
 		ownId: identity.SidecarId, ownKey: identity.IdentityPublicKey, sourceGenesisSha256: genesisSha256, own: own, mark: mark,
 		hosted: hosted, trusted: trusted,
