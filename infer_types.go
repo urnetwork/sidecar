@@ -204,6 +204,9 @@ type InferRequest struct {
 	harnessProbe bool
 	// A person's single call through the daemon, which belongs to no run of the Harness.
 	outsideHarness bool
+
+	// What it reads is private, whatever its run is marked: it takes a sealed machine as a private run does.
+	private bool
 	// A local observation only. The hedge gets fresh evidence and a new invocation.
 	teeRace       *inferTeeRace
 	teeHedge      *inferTeeHedge
