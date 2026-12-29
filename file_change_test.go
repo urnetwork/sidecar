@@ -97,6 +97,31 @@ func TestFileChangeNamesTheGoApp(t *testing.T) {
 	}
 }
 
+// A version that an agent pushed is the agent's by its own provenance, also while the person's record doesn't hold the
+// agent's write yet and so leaves the version to the person.
+func TestFileChangeOfAnAgentWhoseWriteIsNotRecordedYet(t *testing.T) {
+	theirs := &fileEditorVersion{writer: "build-helper", byAgent: true}
+	for _, one := range []struct {
+		version fileEditorVersion
+		change  fileChange
+		want    fileChange
+	}{
+		{version: *theirs, change: fileChange{by: FileChangedByYou}, want: fileChange{by: FileChangedByAgent, writer: "build-helper"}},
+		{version: *theirs, change: fileChange{by: FileChangedByYou, device: "Laptop"}, want: fileChange{by: FileChangedByAgent, writer: "build-helper", device: "Laptop"}},
+		{version: *theirs, want: fileChange{by: FileChangedByAgent, writer: "build-helper"}},
+		{version: *theirs, change: fileChange{by: FileChangedByAgent, writer: "Codex"}, want: fileChange{by: FileChangedByAgent, writer: "Codex"}},
+		{version: fileEditorVersion{writer: "Office"}, change: fileChange{by: FileChangedByYou, device: "Office"}, want: fileChange{by: FileChangedByYou, device: "Office"}},
+		{version: fileEditorVersion{writer: "Office"}, want: fileChange{writer: "Office"}},
+		{version: fileEditorVersion{writer: NewId().String()}, want: fileChange{}},
+		{version: fileEditorVersion{writer: fileWriterPerson}, change: fileChange{by: FileChangedByYou}, want: fileChange{by: FileChangedByYou}},
+	} {
+		one.version.change = one.change
+		if got := one.version.changedBy(); got != one.want {
+			t.Errorf("a version by %q (an agent's: %t) that the record calls %+v is said to be by %+v, want %+v", one.version.writer, one.version.byAgent, one.change, got, one.want)
+		}
+	}
+}
+
 // Who changed a file is said by name, and only where it is known: never an id.
 func TestFileChangeNamesOnlyWhatIsKnown(t *testing.T) {
 	core, net := newTestRemoteHarnessRoster(t)

@@ -1186,6 +1186,9 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 		return nil, err
 	}
 	takesWritesMs := result.takesWritesMs
+	if args.takesWritesMs != nil {
+		*args.takesWritesMs = takesWritesMs
+	}
 	walk := &evsPrefixRead{}
 	if ruled != nil && args.Version == 0 {
 		// the effective version: evs's newest one this device does not ignore (DESIGN-DETAILS 16.2.5)

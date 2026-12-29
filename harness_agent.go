@@ -2026,7 +2026,8 @@ func (self *harnessAgent) stopLaunched() {
 	}
 }
 
-// Keeps that the agent was stopped, since nothing starts it now but a prompt, a restart of the process neither.
+// Keeps that the agent was stopped, since nothing starts it now but a prompt or the person's answer to a question it left
+// open, a restart of the process neither.
 func (self *harnessAgent) noteStopped() {
 	self.harness.openRunStopped(self)
 	self.noteIdle()

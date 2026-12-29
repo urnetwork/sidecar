@@ -61,7 +61,7 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 	if self == nil || ctx.Value(sshJoinTarget{}) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	if session, requested, err := self.requestedDeviceManagement(ctx, name); requested {
+	if session, requested, err := self.requestedDeviceManagement(ctx, nil, name); requested {
 		return session, err
 	}
 	return self.openRemoteHarness(ctx, name, Id{})

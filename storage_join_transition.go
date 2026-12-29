@@ -388,7 +388,7 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	replica.presenceLock.Lock()
 	presence := replica.presence
 	replica.presenceLock.Unlock()
-	options := &memberReplicaStoreJoin{presence: presence}
+	options := &memberReplicaStoreJoin{presence: presence, trustFirstUse: replica.trustFirstUse}
 	replica.storeLock.Lock()
 	writes := RetireStorageClientEndpoints(replica.storeEvs, replica.storeGkm)
 	replica.storeEvs, replica.storeGkm = nil, nil
@@ -399,7 +399,8 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	}
 	replica.Close()
 	return func() error {
-		_, err := self.openMemberReplicaWith(replica.hostCtx, replica.trustFirstUse, replica.pageConfigWrites, options)
+		// a native app trusts the first genesis too, and is no browser's sign-in, which hosts no approval gate
+		_, err := self.openMemberReplicaWith(replica.hostCtx, replica.browserSignIn, replica.pageConfigWrites, options)
 		return err
 	}
 }

@@ -236,6 +236,38 @@ func (self *testEnclaveAgain) ends(t *testing.T, id Id, state string) *EnclaveAg
 	}
 }
 
+// An enclave made a moment ago, stopped and started again is no launch under way: once it is removed, no list shows it as
+// one that is being made, and its name is free.
+func TestEnclaveStartedAgainIsNoLaunchUnderWay(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	offer := test.offer(t, "")
+	start, err := test.launch.Again(t.Context(), *offer, SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.decisions <- true
+	test.ends(t, start.EnclaveId, EnclaveStartMade)
+
+	test.quote.StoppedIncarnation = 1
+	spec := EnclaveLaunchSpec{Name: offer.Name, StartId: start.EnclaveId}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.EnclaveId != start.EnclaveId || review.Incarnation != 2 {
+		t.Fatalf("the start's review %+v, %v", review, err)
+	}
+	test.decisions <- true
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if counts := test.counts(); counts != [3]int{2, 0, 2} {
+		t.Fatalf("filed, taken back and made %v", counts)
+	}
+	// no settings file holds a removed one
+	if cards := test.launch.startCards(nil, ""); len(cards) != 0 {
+		t.Fatalf("listed after its removal: %+v", cards[0])
+	}
+}
+
 // The first time opens the form, and so does everything that isn't an enclave this person made and that came up: an
 // agent's, one never admitted, the network's indexer. A tap files nothing then.
 func TestNewEnclaveNeedsTheFormTheFirstTime(t *testing.T) {
