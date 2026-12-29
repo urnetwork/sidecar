@@ -206,11 +206,11 @@ This document refers to it rather than repeating it.
   loops (CO-114, CO-117), which gate the second pass instead (section 10.7). HIMP-12 gates version 0 at M14.
   TIER-1 to TIER-30 and CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 also gate version 0.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
-  JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
-  SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
-  WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
-  PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-  SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
+  JJ-1 to JJ-12, MANY-1 to MANY-14, LONG-1 to LONG-4, TUNE-1 to TUNE-18, OWN-1 to OWN-18 and GITH-1 to GITH-20 gate the third pass.
+  SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186). JJ-13, JJ-14 and the other six SKO tests gate the part each tests.
+  WASM-1 to WASM-18 gate version 0 too ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
+  So do PMT-1 to PMT-5, the privacy tiers ([owner decision 1303](DESIGN.md#od-1303)), and SITE-8, SITE-11, HOME-12 and HOME-13.
+  SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -2254,11 +2254,11 @@ parentheses.
 | [WASM-16](#wasm-16) | One device and sidecar each, and nothing left | P0 | this release, on M13a | a desktop and the phone apps |
 | [WASM-17](#wasm-17) | Apart by keys, not only by checks | P0 | this release, on M13a | a desktop, on a test build |
 | [WASM-18](#wasm-18) | A pipe, and nothing else | P1 | this release, on M13a | every app |
-| [PMT-1](#pmt-1) | One pill, from our own checks | P0 | version 1, on M12b and M14 | stack, every app, and package tests |
-| [PMT-2](#pmt-2) | Shown once, before anything leaves | P0 | version 1, on M12b and M14 | stack, every app |
-| [PMT-3](#pmt-3) | Off means off | P0 | version 1, on M12b and M14 | stack, every app |
-| [PMT-4](#pmt-4) | The admin's limit | P0 | version 1, on M12b and M14 | stack |
-| [PMT-5](#pmt-5) | Old settings carry over | P1 | version 1, on M12b and M14 | stack and package tests |
+| [PMT-1](#pmt-1) | One pill, from our own checks | P0 | this release, on M12b and M14 | stack, every app, and package tests |
+| [PMT-2](#pmt-2) | Shown once, before anything leaves | P0 | this release, on M12b and M14 | stack, every app |
+| [PMT-3](#pmt-3) | Off means off | P0 | this release, on M12b and M14 | stack, every app |
+| [PMT-4](#pmt-4) | The admin's limit | P0 | this release, on M12b and M14 | stack |
+| [PMT-5](#pmt-5) | Old settings carry over | P1 | this release, on M12b and M14 | stack and package tests |
 | [MAIL-RULE-1](#mail-rule-1) | A rule unsubscribes | P0 | with the feature, on M8 | stack, every app |
 | [BR-ENC-1](#br-enc-1) | An enclave in one tap | P0 | with the feature, on M14 | stack, every app |
 | [FILE-MAIL-1](#file-mail-1) | A file found by an email | P1 | with the feature, on M13a | stack, every app |
@@ -3486,8 +3486,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 293 |
-| P1 | every other use case, at its milestone | 309 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 289 |
+| P1 | every other use case, at its milestone | 303 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -3498,7 +3498,7 @@ features a test needs, P0 before P1 before P2:
 | 1 | M0 to M3: people, storage, git, the record | **P0** [START-1](#start-1), [START-2](#start-2), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [REC-1](#rec-1), [REC-2](#rec-2), [SAFE-3](#safe-3), [LIFE-6](#life-6), [FL-7](#fl-7); **P1** [START-6](#start-6), [START-7](#start-7), [STORE-2](#store-2), [STORE-5](#store-5), [WEB-5](#web-5), [REC-3](#rec-3), [REC-4](#rec-4), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-5](#life-5); **P2** [STORE-3](#store-3) |
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
 | 3 | M6 and M7: teams, receiving mail, updates | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-10](#upd-10), [UPD-13](#upd-13); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-9](#upd-9), [UPD-11](#upd-11); **P2** [TEAM-9](#team-9) |
-| 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7), [TIER-22](#tier-22); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-13](#home-13), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7), [TIER-22](#tier-22); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-30](#tier-30), [CACHE-1](#cache-1), [CACHE-2](#cache-2), [CACHE-3](#cache-3), [CACHE-18](#cache-18), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-17](#cache-17), [CACHE-10](#cache-10), [CACHE-22](#cache-22), [CACHE-11](#cache-11); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29), [CACHE-23](#cache-23), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-19](#cache-19), [CACHE-24](#cache-24), [CACHE-12](#cache-12), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-25](#cache-25); **P2** [MODEL-2](#model-2), [SITE-7](#site-7), [TIER-18](#tier-18) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
@@ -3506,7 +3506,7 @@ features a test needs, P0 before P1 before P2:
 | 9 | The third pass (DESIGN-COMPUTE §52, §53, §7.6, §24.5): the store and stock jj, then many agents and long sessions | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12), [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12), [MANY-13](#many-13), [MANY-14](#many-14), [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | 10 | The skills' opening check (DESIGN-COMPUTE §54), before launch; it waits on no other wave | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
-| 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
+| 12 | The privacy tiers (DESIGN-COMPUTE §59), part of this release | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
 | 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the sign-in of the desktop app and of ur.io (DESIGN.md owner decisions 1304, 1315, 1316, 1322 and 1356) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [SITE-11](#site-11), [TEAM-4](#team-4) |
 
@@ -3536,9 +3536,13 @@ version 0's.
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 212 tests have passed three times in a row on `stack`, in the full passes that
-  `tests/RUN-ALL.md` runs, and once on each live leg that counts (the next point). No test is waived: P2 holds the
-  release too (10.9, decision 1).
+- Version 0 is the first release, which other documents call version 1 and some lines here "this release". 10.4 marks
+  its tests in the column of milestones, which begins with a milestone, as in "M12a", or with "this release". For every
+  other test it begins with what the test gates instead: "second pass", "third pass", "before launch", "with the
+  feature", "with the new products page" or "with the part it tests".
+- Version 0 ships when its 239 tests have passed: those on `stack` three times in a row, in the full passes that
+  `tests/RUN-ALL.md` runs, the others where 10.4 says they run, and each once on each live leg that counts (the point on
+  outside parties, below). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
   HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, BW-1 to BW-16, FL-1 to FL-6, FL-8, FL-10,
@@ -3547,15 +3551,17 @@ version 0's.
   on, and wave 8 orders them.
 - JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
-  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 212.
+  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 239.
+- JJ-13, JJ-14, SKO-2, SKO-3 and SKO-6 to SKO-9 gate the part each tests, and not the release ([owner decision 1353](DESIGN.md#od-1353)).
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
+- SITE-8 gates this release. SITE-9 and SITE-10 don't: they gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
-- SITE-11 gates opening the set-up of devices to everybody ([owner decision 1356](DESIGN.md#od-1356)).
+- HOME-13 gates this release ([owner decision 1655](DESIGN.md#od-1655) and [1683](DESIGN.md#od-1683)).
+- SITE-11 gates this release, and setting up devices is opened to everybody only once it passes ([owner decision 1356](DESIGN.md#od-1356)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -3650,7 +3656,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). WASM-1 to WASM-18, PMT-1 to PMT-5, SITE-8, SITE-11, HOME-12 and HOME-13, added from 2026-12-24 on, gate it too. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass instead, and 10.7 says what the other later tests gate. 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16, as DESIGN §20.4 has it. |
@@ -24209,7 +24215,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 *In* go_app_test.go: `TestGoAppSlowVisitorHoldsUpHimselfAlone`; goappengine/outside_linux_test.go: `TestAFileIsJoinedToNothingOutside`.
 
-#### PMT. Privacy tiers for models and providers (version 1)
+#### PMT. Privacy tiers for models and providers (this release)
 
 *From DESIGN-COMPUTE.md §59.*
 
@@ -24219,7 +24225,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 ##### PMT-1. One pill, from our own checks
 
-*P0 · version 1, on M12b and M14 · stack, every app, and package tests · from CO-204 to CO-206; §59.2, §59.3*
+*P0 · this release, on M12b and M14 · stack, every app, and package tests · from CO-204 to CO-206; §59.2, §59.3*
 
 **It holds when** — Every model, plan, attached model, enclave provider and search provider has one pill on every surface listed. A provider that claims a named holder or measured code without valid evidence never shows Enterprise privacy. A server that raises a tier outside the signed policy is refused.
 
@@ -24229,7 +24235,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 ##### PMT-2. Shown once, before anything leaves
 
-*P0 · version 1, on M12b and M14 · stack, every app · from CO-204, CO-205, CO-207; §59.4*
+*P0 · this release, on M12b and M14 · stack, every app · from CO-204, CO-205, CO-207; §59.4*
 
 **It holds when** — On a new account no byte reaches any remote model or enclave provider before Continue. After it, first uses of Chutes, engy, a connected harness, web search and Cathedral, with mail and without, ask nothing about who reads it, on any device. A local model never shows the page.
 
@@ -24239,7 +24245,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 ##### PMT-3. Off means off
 
-*P0 · version 1, on M12b and M14 · stack, every app · from CO-204; §59.5*
+*P0 · this release, on M12b and M14 · stack, every app · from CO-204; §59.5*
 
 **It holds when** — For each set of switches, no run, child, schedule, program, mentor, reviewer, alternate, enclave or web search uses a tier that is off. A change reaches the person's other devices, and stops a run before its next call.
 
@@ -24249,7 +24255,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 ##### PMT-4. The admin's limit
 
-*P0 · version 1, on M12b and M14 · stack · from CO-204; §59.5, §59.6*
+*P0 · this release, on M12b and M14 · stack · from CO-204; §59.5, §59.6*
 
 **It holds when** — A member can't turn on what the network turned off. A network billed in the EEA or the UK uses no unnamed holder without its Owner's word.
 
@@ -24259,7 +24265,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 ##### PMT-5. Old settings carry over
 
-*P1 · version 1, on M12b and M14 · stack and package tests · from CO-204; §59.5*
+*P1 · this release, on M12b and M14 · stack and package tests · from CO-204; §59.5*
 
 **It holds when** — `tee_only` becomes Not private off. A network that set `anonymous_private` to false keeps mail from unnamed holders until an admin has seen the new switches.
 
