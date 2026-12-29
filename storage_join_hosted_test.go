@@ -360,6 +360,9 @@ func TestAWaitingMergeFollowsItsDestination(t *testing.T) {
 		"paused in a repo's copy": {migrationId: record(storeGenesis, begun(SidecarMigrationPaused, SidecarMigrationStepCopied))},
 		"running":                 {migrationId: record(storeGenesis, begun(SidecarMigrationRunning, SidecarMigrationStepNone))},
 		"into another log":        {migrationId: record(otherGenesis, func(*SidecarMigration) {})},
+		"a later device's": {migrationId: record(storeGenesis, func(migration *SidecarMigration) {
+			migration.State, migration.Second = SidecarMigrationFailed, &SidecarMigrationSecond{}
+		})},
 	} {
 		if err := engine.followMergeDestinations(hosted); err != nil {
 			t.Fatal(err)

@@ -180,6 +180,26 @@ func TestUrMailAddressAddWaitsUntilItsOwnWritesAreRead(t *testing.T) {
 	}
 }
 
+// ur says to approve a request and to run the command again. Run at once after the yes, the command still answers the same
+// request for a moment, and the request is on no list any more: the command goes on as soon as the daemon has read the yes,
+// makes the address once, and names no approval to give.
+func TestUrMailAddressAddGoesOnAfterAnApprovalAMomentAgo(t *testing.T) {
+	approvalId := sidecar.Id{0x5a, 13}
+	client := newTestUrMailTerminalClient()
+	client.pending, client.unseen = &approvalId, 3
+	client.setStatus(&sidecar.MailClientStatus{Enabled: true})
+	cli, terminal := startTestUrMailTerminalOn(t, &testUrApproveHereTarget{testUrMailTerminalTarget: testUrMailTerminalTarget{client: client}}, nil)
+	// a script repeats the command as well as a person does
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
+	// far longer than three calls take
+	cli.settings.ApprovalSeenWait = 5 * time.Second
+	code := cli.main(t.Context(), []string{"ur", "mail", "address", "add", "bo"})
+	stdout, stderr := terminal.output()
+	if code != urExitOk || stdout != "bo@acme.root.example\n" || strings.Contains(stderr, "ur approve") || !slices.Equal(client.created, []string{"bo"}) {
+		t.Fatalf("exit %d, made %v: %q %q", code, client.created, stdout, stderr)
+	}
+}
+
 // On a network whose mail add turned on, this computer asks to receive the mail a moment later, and add asks its person
 // for that too, once. Whatever they answer, the address stands: it is all that stdout has, and stderr says what mail from
 // outside waits for. A computer whose mail was on before is asked nothing it isn't asking already.

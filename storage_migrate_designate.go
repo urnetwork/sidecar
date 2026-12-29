@@ -173,9 +173,10 @@ func (self *StorageMigrationEngine) followMergeDestinations(inUse StorageStoreRe
 	return nil
 }
 
-// Whether migration, a merge not under way, names inUse's log at another place than inUse, with no repo part done.
+// Whether migration, a merge not under way, names inUse's log at another place than inUse, with no repo part done. A later
+// device's into our servers has its own way back (returnJoinedMerge).
 func storageMergeFollows(migration *SidecarMigration, inUse StorageStoreRef) bool {
-	if migration.Whole || migration.State == SidecarMigrationDone || migration.State == SidecarMigrationRunning ||
+	if migration.Whole || migration.Second != nil || migration.State == SidecarMigrationDone || migration.State == SidecarMigrationRunning ||
 		len(inUse.GenesisSha256) != sha256.Size || len(migration.Destinations) != 1 {
 		return false
 	}
