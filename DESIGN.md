@@ -14724,11 +14724,14 @@ epochs    a request names a path only in epochs at or above its floor (11.6's re
           only in a statement under its own epoch's tokens; evs then finds the path's token path there itself: the
           oldest version its entry holds was recorded with its place in its statement (11.7's holds row), and right
           above the last statement of an older epoch stands the PATH_EPOCH that ended it, whose committed map or tail
-          (11.6) moves the path from each epoch before. It searches the map's parts by their order, reading at most
-          EvsSettings.ReadPathMapMaxByteCount (128 MiB) of them a request, past which, as where a part is missing, it
-          answers 503, unfinished. No request names more than before and evs keeps nothing more; a reader still
-          derives the token path of the served statement's epoch and refuses a change of another, and evs judges a
-          version found so for drops and collected content as one of an epoch the request names. A path removed
+          (11.6) moves the path from each epoch before. It searches the map's parts by their order and a tail in
+          parts one part after the other, holding one at a time and reading at most
+          EvsSettings.ReadPathMapMaxByteCount (128 MiB) of both a request, past which, as where a part is missing, it
+          answers 503, unfinished; one network's reads make at most EvsSettings.ReadPathMapConcurrency (4) such
+          searches at once in a process, a further one waiting for its turn, so they hold back no other network's. No
+          request names more than before and evs keeps nothing more; a reader still derives the token path of the
+          served statement's epoch and refuses a change of another, and evs judges a version found so, or one that
+          the entry holds, for drops and collected content as one of an epoch the request names. A path removed
           before a cut-over and not made again is in no map, so a reader with no evidence of the older epoch reads
           it absent, as it does any removed path while a source stands (11.6), while a device whose record of the
           path is of that epoch still names it there
@@ -17005,18 +17008,23 @@ order     a git-mode ref's version names what stood in other refs when it was wr
           anything else too. Where refs wait for each other in a ring, a hold gives way whose ref's next version
           changes no path that the versions behind the hold cite. In the order of the commits every ring has one,
           except where a push cited a file while another wrote it: there the last hold gives way, and the destination
-          judges what comes. In a round before the last one a version that names what the round's list lacks waits for
-          the next round, and so does a path epoch that the round before hadn't listed, since the list is not of one
-          moment; a ref that is held back for a version of one that waits, waits with it. What nothing brings is sent as
-          it is, and the destination judges it. What the versions name is read from the mirror once and sealed beside
-          each ref's cursor, with the newest entry version at each path of a cited ref; held in memory are a few words
-          for each version that names another ref and for each git-mode ref, and once a ring was met, the paths that a
-          ref is held back for, each until the version that cites it is sent, up to ReplayOrderMaxPathCount (1,048,576;
-          under 64 MiB). A copy that an earlier program left half way goes on from its cursors. Where it is past what a
-          version was written on, the destination refuses that version with PATH_EPOCH or SEGMENT_GONE: the way home, a
-          second device's hidden copy and an upgrade begin again with a new copy, and any other move stays failed, with
-          everything at its source. An ordinary re-seed (11.13) sends its git-mode refs in the same order in one walk,
-          the entry versions in memory
+          judges what comes. While the source still takes pushes, the list that a round copies is not of one moment: a
+          push can be missing in it whose ref was read before it, while what was pushed after it is there, a cited
+          file written over among it. So in a round before the last one the mover reads the heads once more just
+          before that list, a page for each 128 refs, and sends a git-mode ref no further than those, one that they
+          lack not at all: what was pushed before a version that they have is in the list. The rest waits for the next
+          round, and with it each version that names some of it and each ref that is held back for a version of one
+          that waits. Nothing is listed again for what comes meanwhile, so a round ends however fast the source is
+          written to. What nothing brings is sent as it is, and the destination judges it. What the versions name is
+          read from the mirror once and sealed beside each ref's cursor, with the newest entry version at each path of
+          a cited ref; held in memory are a few words for each version that names another ref and for each git-mode
+          ref, and once a ring was met, the paths that a ref is held back for, each until the version that cites it is
+          sent or its ref stops, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program
+          left half way goes on from its cursors. Where it is past what a version was written on, the destination refuses
+          that version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an upgrade begin
+          again with a new copy, and any other move stays failed, with everything at its source. An ordinary re-seed
+          (11.13) sends its git-mode refs in the same order in one walk. It keeps the entry versions in memory up to
+          ReplayOrderMaxEntryCount (262,144; under 48 MiB), and past that in sealed scratch files that go with the walk
 epochs    a version written after a path epoch (11.6), once the source's own copy had ended, names its paths in the new
           epoch alone, and says so signed: its source_paths_sha256 is empty. Where the head it is replayed on still
           lists a source, such a version can't be judged yet: a path it changes may stand under its old token only,
