@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -245,6 +246,37 @@ func TestSshCommandsShareAConnection(t *testing.T) {
 	if world.dials() != 2 || world.quotes.Load() != 2 {
 		t.Errorf("a later command: %d connections with %d evidences", world.dials(), world.quotes.Load())
 	}
+}
+
+// A connection that is over holds no timer until its keep time, whether its last command left it before or after, and one
+// that never opened holds none either: a goroutine that is left here fails the bubble.
+func TestSshConnectionThatIsOverKeepsNoTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, leftFirst := range []bool{true, false} {
+			use := &sshConnectionUse{clock: newTestConfigClock(), keep: time.Minute, end: func() { t.Error("a connection that is over was ended again") }}
+			if !use.take(1) {
+				t.Fatal("no place on a new connection")
+			}
+			if leftFirst {
+				use.leave()
+				use.over()
+			} else {
+				use.over()
+				use.leave()
+			}
+			if use.take(1) {
+				t.Error("a place on a connection that is over")
+			}
+		}
+		connections, unreached := &sshCommandConnections{}, errors.New("unreached")
+		args := &sshCommandConnectionArgs{
+			settings: DefaultSshSettings(), clock: newTestConfigClock(), life: t.Context(), standing: func() bool { return true },
+			open: func(context.Context) (net.Conn, ssh.Conn, error) { return nil, nil, unreached },
+		}
+		if err := connections.call(t.Context(), args, nil); !errors.Is(err, unreached) {
+			t.Errorf("a connection that never opened: %v", err)
+		}
+	})
 }
 
 // What another connection has to be made for.

@@ -94,6 +94,7 @@ func (self *SshDeviceEndpoint) serveChannels(ctx context.Context, conn net.Conn,
 	if self.enclave != nil && self.commands != nil {
 		served.max = max(1, settings.ConnectionCommandMaxCount)
 	}
+	defer served.use.over()
 	var work sync.WaitGroup
 	defer work.Wait()
 	checks := &sshRecheck{}

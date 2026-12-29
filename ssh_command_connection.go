@@ -84,6 +84,17 @@ func (self *sshConnectionUse) close() {
 	}
 }
 
+// The connection is over for a reason of its own. Nothing else takes a place on it, and nothing waits any more to end it.
+func (self *sshConnectionUse) over() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ended = true
+	if self.stop != nil {
+		self.stop()
+		self.stop = nil
+	}
+}
+
 // Which commands may share a connection.
 type sshCommandConnectionKey struct {
 	network     Id
@@ -233,6 +244,7 @@ func (self *sshCommandConnection) joinable() bool {
 // Opens the connection and holds it until ctx ends, the other end is gone or the device's right to it is.
 func (self *sshCommandConnection) run(ctx context.Context) {
 	defer self.cancel()
+	defer self.use.over()
 	self.conn, self.client, self.err = self.args.open(ctx)
 	self.joinBy = self.args.clock.Now().Add(self.args.settings.ConnectionJoinTimeout)
 	close(self.ready)
