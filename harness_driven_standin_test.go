@@ -64,6 +64,8 @@ type HarnessDrivenStepForTest struct {
 	Fail string
 	// Ends the program here, with this exit status less one.
 	Exit int
+	// Codex alone, as a message's first step: it starts no turn on the message, for this reason.
+	Refuse string
 }
 
 // One call of a tool.

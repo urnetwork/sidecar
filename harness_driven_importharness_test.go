@@ -74,7 +74,7 @@ func (self *harnessDrivenStandIn) Stops() int {
 func harnessDrivenStandInSteps(steps []*sidecar.HarnessDrivenStepForTest) []*importharness.Step {
 	out := make([]*importharness.Step, 0, len(steps))
 	for _, step := range steps {
-		made := &importharness.Step{Think: step.Think, Say: step.Say, Wait: step.Wait, Fail: step.Fail, Exit: step.Exit}
+		made := &importharness.Step{Think: step.Think, Say: step.Say, Wait: step.Wait, Fail: step.Fail, Exit: step.Exit, Refuse: step.Refuse}
 		for _, call := range step.Calls {
 			made.Calls = append(made.Calls, (*importharness.Call)(call))
 		}
