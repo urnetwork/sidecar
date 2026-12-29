@@ -475,6 +475,7 @@ record_spool_locked.go
 record_sync_once.go
 record_team.go
 record_unchecked.go
+record_untold.go
 record_verify.go
 record_verify_ahead.go
 record_verify_packet.go
