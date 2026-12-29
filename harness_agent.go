@@ -1777,13 +1777,13 @@ func (self *harnessAgent) endRun() {
 	}
 }
 
-// Queues text for after the current turn, as trusted as the person's. A turn hook writes this way too, so the text
-// starts no run by itself.
+// Queues text for after the current turn, as the person's: it stands as their words in the run and in its record, so
+// nothing of the Harness's own goes this way. The text starts no run by itself.
 func (self *harnessAgent) Steer(text string) {
 	self.queueText(context.Background(), HarnessPersonOrigin(), text, true)
 }
 
-// Queues text for when no work remains, as trusted as the person's. See Steer.
+// Queues text for when no work remains, as the person's. See Steer.
 func (self *harnessAgent) FollowUp(text string) {
 	self.queueText(context.Background(), HarnessPersonOrigin(), text, false)
 }
