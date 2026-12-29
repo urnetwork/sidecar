@@ -14883,6 +14883,8 @@ memory    memory is the hard limit: running short of CPU throttles work, while r
 cpu       CPU is soft: the scheduler stops starting more work at the CPU target, 95% of measured load by
           default (35.19), never a cap on what runs; each kind counts by its average use, so work that mostly
           waits, agents waiting on models and tools, may oversubscribe the cores many times over (VenusRL);
+          what other programs kept busy before a call began never counts as the call's own use, or every
+          agent after it would wait for cores that are free;
           the file tools of the agent that the person waits on start over the target too, since another
           program may keep every core for an hour
 storage   storage keeps room for the work's writes plus a 10% reserve, each writer child's workspace copy

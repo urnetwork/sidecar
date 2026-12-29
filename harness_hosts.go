@@ -295,6 +295,26 @@ type harnessHost struct {
 	reachable bool
 	// The cores the last sample counts as busy that calls stopped since then have given back.
 	freed float64
+	// The cores other programs keep busy, as the last sample without a call here showed them, or a later one that shows less.
+	others float64
+}
+
+// What a call takes can't be told apart from what another program does meanwhile, so only a sample without a call can
+// show that others take more than before.
+func (self *harnessHost) observeOthersWithLock(settings HarnessHostSettings) {
+	busy := self.sample.Load * self.sample.cores(settings)
+	for lease := range self.active {
+		if !lease.retained {
+			self.others = min(self.others, busy)
+			return
+		}
+	}
+	self.others = busy
+}
+
+// The cores the calls here take together, as the last sample shows it.
+func (self *harnessHost) takenWithLock(settings HarnessHostSettings) float64 {
+	return max(0, self.sample.Load*self.sample.cores(settings)-self.others)
 }
 
 // A stopped call's cores are free before the next sample can show it. A call admitted after the sample is not in it.
@@ -432,6 +452,7 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		if host.sample.SoloFirstToken == 0 {
 			host.sample.SoloFirstToken = previous.SoloFirstToken
 		}
+		host.observeOthersWithLock(self.settings)
 		for lease := range host.active {
 			lease.observeWithLock(host.sample)
 		}
