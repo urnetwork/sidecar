@@ -38,6 +38,12 @@ func (self *RecordReader) ViewSyncedForTest(ctx context.Context, logId Id) (*Rec
 	return seen, err
 }
 
+// Whether a search that has used its wait up, or never had one, opens its views on logId now.
+func (self *RecordReader) SearchedPastTheWaitForTest(ctx context.Context, logId Id) bool {
+	log, _ := (&memberSearchSource{record: &SidecarRecord{reader: self}}).wholeLog(ctx, logId)
+	return log != nil
+}
+
 // Notes entryIds as the log's archived entries, as a retention pass does.
 func (self *RecordReader) SetArchivedForTest(logId Id, entryIds []Id) {
 	self.setArchived(logId, entryIds)

@@ -1,8 +1,8 @@
 //go:build !ios_extension
 
 // How long one search waits, in all, for syncs of the signed logs it opens (QD-1721; Search.RecordSyncWaitTimeout).
-// A vault's index rows, the team directory's age and a remote indexer's record hits open only on a log read whole, and
-// a sync marks its log incomplete while it reads. So a search that starts during a sync waits for that sync to end.
+// A vault's index rows, the team directory's age and a remote indexer's record hits open only on a log read whole, with
+// no sync reading on in it. So a search that starts during a sync waits for that sync to end.
 // Once the search has waited its limit, a log still being read is reported as a gap.
 //
 // A search carries its wait in its context. The engine gives each new search one, unless its caller already did: a

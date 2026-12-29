@@ -114,7 +114,8 @@ func (self *memberSearchSource) scan(ctx context.Context, repo, ref Id) (*Search
 
 // The log as its last sync left it and its revision, nil where this device has not read it whole. A search's context
 // carries its wait, so a sync that is reading the log is waited out for what is left of it. Past that, or where ctx
-// carries no wait, the log is taken as it stands (search_sync_wait.go; QD-1721).
+// carries no wait, a log that a sync reads is nil too, and the search reports it as a gap: what that sync finds is
+// missing from it (search_sync_wait.go; QD-1721). A body fetch leaves the log whole, so it is taken as it stands.
 func (self *memberSearchSource) wholeLog(ctx context.Context, repo Id) (*recordReadLog, uint64) {
 	reader := self.record.Reader()
 	var whole *recordReadLog
@@ -129,7 +130,9 @@ func (self *memberSearchSource) wholeLog(ctx context.Context, repo Id) (*recordR
 	}
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
-	take(reader.logs[repo])
+	if log := reader.logs[repo]; log != nil && !log.syncing {
+		take(log)
+	}
 	return whole, revision
 }
 
