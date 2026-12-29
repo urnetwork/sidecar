@@ -128,11 +128,19 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 // one target has the member's agents' enclaves alone.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	capture := self.remoteHarnessScope(name)
-	if name == "" && self.MemberReplica() == nil {
-		capture = self.captureEnclaveMemberTeamScope
-		ctx = context.WithValue(ctx, remoteHarnessEnclavesOnly{}, true)
+	if name == "" {
+		ctx, capture = self.remoteHarnessListScope(ctx)
 	}
 	return self.remoteHarnessTargetsFor(ctx, capture, name, Id{})
+}
+
+// The form of the member's scope behind a list for no one target, and ctx for that list: without a member replica it has
+// the member's agents' enclaves alone.
+func (self *Sidecar) remoteHarnessListScope(ctx context.Context) (context.Context, memberTeamScopeCapture) {
+	if self.MemberReplica() != nil {
+		return ctx, self.CaptureMemberTeamScope
+	}
+	return context.WithValue(ctx, remoteHarnessEnclavesOnly{}, true), self.captureEnclaveMemberTeamScope
 }
 
 // Open only an authorized and answering target.
