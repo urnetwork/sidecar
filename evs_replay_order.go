@@ -23,7 +23,8 @@
 // What a ref's versions name is read once, before the first of them is sent. Held in memory are a few words for each
 // version that names another ref and for each git-mode ref, and once a ring was met, the paths that a held ref is held
 // back for, up to ReplayOrderMaxPathCount, each until the version that cites it is sent. The entry versions that stand
-// at a cited ref's paths are sealed rows in a move, whose rounds go on from them, and numbers in memory in a re-seed.
+// at a cited ref's paths are sealed rows in a move, whose rounds go on from them. In a re-seed they are numbers in
+// memory, up to ReplayOrderMaxEntryCount, and past that rows of sealed scratch files (evs_replay_order_paths.go).
 //
 // Not safe for concurrent use.
 

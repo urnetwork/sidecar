@@ -32,6 +32,8 @@ type evsReplayOrderTest struct {
 	aheadCount    int
 	// kept from round to round, as a move's rows
 	entryVersions map[evsReseedOrderPath]uint64
+	// keeps them as a re-seed does, nil for the map
+	paths *evsReplayOrderPaths
 }
 
 // One ref in one of the stores.
@@ -314,12 +316,20 @@ func (self *evsReplayOrderTest) orderSend(ctx context.Context, ref *evsReplayOrd
 
 // See evsReplayOrderWalk.
 func (self *evsReplayOrderTest) orderEntryVersion(refId Id, pathSha256 [sha256.Size]byte) (uint64, error) {
-	return self.entryVersions[evsReseedOrderPath{refId: refId, pathSha256: pathSha256}], nil
+	path := evsReseedOrderPath{refId: refId, pathSha256: pathSha256}
+	if self.paths != nil {
+		return self.paths.entryVersion(path)
+	}
+	return self.entryVersions[path], nil
 }
 
 // See evsReplayOrderWalk.
 func (self *evsReplayOrderTest) keepOrderEntryVersion(refId Id, pathSha256 [sha256.Size]byte, entryVersion uint64) error {
-	self.entryVersions[evsReseedOrderPath{refId: refId, pathSha256: pathSha256}] = entryVersion
+	path := evsReseedOrderPath{refId: refId, pathSha256: pathSha256}
+	if self.paths != nil {
+		return self.paths.keep(path, entryVersion)
+	}
+	self.entryVersions[path] = entryVersion
 	return nil
 }
 

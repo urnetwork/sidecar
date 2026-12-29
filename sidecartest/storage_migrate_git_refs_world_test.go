@@ -57,9 +57,15 @@ type gitRefsPush struct {
 // A repo with one large file in its file-mode ref, and no git ref.
 func newGitRefsWorld(t *testing.T) *gitRefsWorld {
 	t.Helper()
+	return newGitRefsWorldOf(t, nil)
+}
+
+// newGitRefsWorld's with settings of its own for the device.
+func newGitRefsWorldOf(t *testing.T, mutate func(settings *sidecar.EvsSettings)) *gitRefsWorld {
+	t.Helper()
 	world := newEpochWorld(t)
 	mirrorWorldAdmin(world, "w")
-	writer := world.device("w", nil)
+	writer := world.device("w", mutate)
 	if _, err := writer.write("docs/a", versionlessContent("a file beside the refs", 40*1024)); err != nil {
 		t.Fatal(err)
 	}
@@ -607,14 +613,15 @@ func TestStorageMigrateTakesPushesWhileItListsGitRefs(t *testing.T) {
 	}
 }
 
-// After a site loss a mirror returns git refs with every version.
+// After a site loss a mirror returns git refs with every version, also where it may keep next to nothing of them in
+// memory.
 func TestEvsReseedReturnsGitRefsThatNameEachOther(t *testing.T) {
 	for _, history := range gitRefsHistories() {
 		if history.isEpoch {
 			continue
 		}
-		t.Run(history.name, func(t *testing.T) {
-			world := newGitRefsWorld(t)
+		reseed := func(t *testing.T, mutate func(settings *sidecar.EvsSettings)) {
+			world := newGitRefsWorldOf(t, mutate)
 			history.make(world)
 			chains := world.chains()
 			if _, err := newWorldMirror(t, world.epochWorld, world.writer).Sync(world.ctx); err != nil {
@@ -631,6 +638,10 @@ func TestEvsReseedReturnsGitRefsThatNameEachOther(t *testing.T) {
 				}
 			}
 			world.requireRefs("re-seeded", world.currentStore(), chains)
+		}
+		t.Run(history.name, func(t *testing.T) { reseed(t, nil) })
+		t.Run(history.name+", one path in memory", func(t *testing.T) {
+			reseed(t, func(settings *sidecar.EvsSettings) { settings.ReplayOrderMaxEntryCount = 1 })
 		})
 	}
 }
