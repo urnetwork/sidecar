@@ -79,7 +79,8 @@ type SocketCodeError struct {
 	// With ErrSocketReset, the StreamReset's code (§6.7). RST_UNSPECIFIED otherwise.
 	ResetCode protocol.StreamResetCode
 	// With ErrSocketNoListener, what the first ticket that reached none ended with, nil where the dial had none to try. For this
-	// device's log alone (SocketDialCause): the text leaves it out.
+	// device's log alone (SocketDialCause): the text leaves it out. With ErrSocketUnavailable, why a Find got no answer, nil
+	// where the service gave one (storeDidNotAnswer).
 	Cause error
 }
 
