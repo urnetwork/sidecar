@@ -58,6 +58,13 @@ func init() {
 	newTestSessionStandIn = func(t *testing.T, folder string, name string, settings *testSessionSettings) testSessionNoted {
 		return startTestSessionStandIn(t, folder, name, settings)
 	}
+	useTestSessionManifest = func(t *testing.T, data []byte) {
+		manifest, err := sidecar.ParseInferManifest(data, sidecar.DefaultInferSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sidecar.UseInferReleaseManifestForTest(t, manifest)
+	}
 }
 
 // A file that standin.sh fetched, under the folder.

@@ -19,6 +19,8 @@ package cli
 //	UR_SESSION_HIDE_REPOS 1 for an agent that isn't shown the person's repositories
 //	UR_SESSION_STANDIN    in place of UR_SESSION_MODEL, the folder that bench/session/standin.sh filled, for a model that
 //	                      ur-engine can't run yet: it answers from llama.cpp's server (session_standin_test.go)
+//	UR_SESSION_MANIFEST   a file in place of the release's list of models (infer_manifest.json), to try a model or a chat
+//	                      template that no release has, in a program built with sidecar_testhooks
 //
 // A run that is in the results already isn't made again, so the same command goes on after a stop. A broken one is, and so
 // is every run of another build of this program or of ur-engine, whose tools and prompt may be others.
@@ -61,6 +63,7 @@ const (
 	testSessionToolsVariable     = "UR_SESSION_TOOLS"
 	testSessionHideVariable      = "UR_SESSION_HIDE_REPOS"
 	testSessionStandInVariable   = "UR_SESSION_STANDIN"
+	testSessionManifestVariable  = "UR_SESSION_MANIFEST"
 )
 
 // A token's bytes, as the Harness estimates them.
@@ -124,6 +127,9 @@ type testSessionNoted interface {
 
 // Makes what stands in for the release's engine. nil in a program that was built without sidecar_testhooks.
 var newTestSessionStandIn func(t *testing.T, folder string, name string, settings *testSessionSettings) testSessionNoted
+
+// Reads data as the release's list of models until the test ends. nil in a program that was built without sidecar_testhooks.
+var useTestSessionManifest func(t *testing.T, data []byte)
 
 // What a run's engine was asked, and what it answered with.
 type testSessionNotes struct {
@@ -573,6 +579,17 @@ func TestSessionRuns(t *testing.T) {
 	settings.HideRepos = os.Getenv(testSessionHideVariable) == "1"
 	model := testSessionNoted(nil)
 	given := settings.given()
+	if file := os.Getenv(testSessionManifestVariable); file != "" {
+		if useTestSessionManifest == nil {
+			t.Fatal("no other list of models is read in a program built without sidecar_testhooks")
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		useTestSessionManifest(t, data)
+		given = strings.TrimPrefix(fmt.Sprintf("%s, models of the list %.12s", given, testSessionSha256(data)), ", ")
+	}
 	if standIn == "" {
 		model = newTestSessionModel(t, folder, name, settings)
 	} else {
