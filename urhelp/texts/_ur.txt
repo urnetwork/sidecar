@@ -1,0 +1,36 @@
+ur: your files, mail, agents and devices on URnetwork, from a terminal
+
+ur by itself opens the console, where you talk to your agents and watch them
+work. ur setup signs you in and connects your agents to it. A command asks you
+before it sends, deletes or pays for anything.
+
+Start here:
+  setup harness status doctor
+
+Files and code:
+  ls cat find open rg grep search bash repo git jj mount evs history threads
+  git-host go
+
+Mail and calendar:
+  mail calendar id burner
+
+Agents and models:
+  agents run program approvals approve memory record models infer compute plan
+  provider-key gateway claude skillhub import enclave tune indexer
+
+The web, services and sharing:
+  web-search fetch share socket connect connections disconnect assistants cloud
+
+Network and devices:
+  devices pair listeners ssh tun bridge tls acl directory admin team name
+
+Account and plan:
+  signup login logout account pro support takeout erase
+
+This computer:
+  install uninstall update settings storage keychain keys lock unlock secrets
+  redact redactions disclosures install-daemon uninstall-daemon release
+
+What agents, git and apps run themselves:
+  mcp daemon app-daemon hook git-hook git-credential lfs-agent native-host
+  jobs result skills mentor

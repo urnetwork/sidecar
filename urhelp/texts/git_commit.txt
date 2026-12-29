@@ -1,0 +1,27 @@
+ur git commit: save what you added as a commit
+
+Commits what ur git add staged to the branch you are on. This device is the
+commit's committer. Its author is the user.name and user.email of the
+repository's .git/config, or else the committer too. Status 1 says that there
+was nothing to commit.
+
+Options:
+  -m <message>   the message; more than one -m makes paragraphs
+  -a             first stage every change to a file that git knows, and each
+                 deletion; new files still need ur git add
+  --amend        put this in place of the last commit, and keep its author. Only
+                 one that was never pushed can be changed
+  --allow-empty  commit even where nothing changed
+
+Examples:
+  ur git commit -m "Turn the porch lights off at midnight"
+      what is staged, as one commit
+  ur git commit -am "Fix the date in the footer"
+      every change to the files that git knows
+  ur git commit --amend -m "Fix both dates in the footer"
+      the last commit again, with this message and what is staged now
+
+See also:
+  ur git add
+  ur git push
+  ur git log

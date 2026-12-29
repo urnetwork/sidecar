@@ -1,0 +1,11 @@
+ur tun down: end ur tun, and take its routes away
+
+This computer goes back to the routes it had. Programs here reach the network's
+private addresses no more, and your address in the network stays yours.
+
+Examples:
+  ur tun down
+      ends it, or says that it wasn't up
+
+See also:
+  ur tun
