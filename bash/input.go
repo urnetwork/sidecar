@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"mvdan.cc/sh/v3/interp"
 )
 
 // A file that a redirection gave as standard input. The interpreter's builtins and our commands each take from the same
@@ -18,6 +20,10 @@ type inputFile struct {
 	// What it is read from, and what the interpreter has for it: outside a page both are a pipe that it is copied into.
 	stream io.Reader
 	given  io.Reader
+	// Begins to fill the pipe. It waits for somebody to read, since the command may cut or write the file before.
+	start func()
+	// Closes the file where nobody has read.
+	drop func()
 
 	stateLock sync.Mutex
 	// Why the file couldn't be read, which is known before the stream ends.
@@ -51,6 +57,9 @@ func (self *inputFile) Read(buffer []byte) (int, error) {
 	if count := self.takeReturned(buffer); 0 < count {
 		return count, nil
 	}
+	if self.start != nil {
+		self.start()
+	}
 	count, err := self.stream.Read(buffer)
 	if err != io.EOF {
 		return count, err
@@ -70,12 +79,35 @@ func (self *shell) addInput(input *inputFile) {
 	if self.streamInputs == nil {
 		self.streamInputs = map[io.Reader]*inputFile{}
 	}
-	for stream := range self.streamInputs {
+	for stream, old := range self.streamInputs {
 		if isClosedInput(stream) {
+			old.drop()
 			delete(self.streamInputs, stream)
 		}
 	}
 	self.streamInputs[input.given] = input
+}
+
+// Closes the files that no command has read, once the script is over.
+func (self *shell) dropInputs() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, input := range self.streamInputs {
+		input.drop()
+	}
+}
+
+// Lets a redirection's file flow for what reads it past us: the interpreter's own commands and functions.
+func (self *script) startInput(stdin io.Reader, name string) {
+	if self.commands[name] != nil && !interp.IsBuiltin(name) {
+		return
+	}
+	if interp.IsBuiltin(name) && !slices.Contains([]string{"read", "mapfile", "readarray", "source", ".", "eval", "command", "builtin"}, name) {
+		return
+	}
+	if input := self.inputOf(stdin); input != nil && input.start != nil {
+		input.start()
+	}
 }
 
 // The redirection's file behind a standard input, or nil for a pipe and for the script's own.

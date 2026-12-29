@@ -119,6 +119,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if shell.zone == nil {
 		shell.zone = time.Local
 	}
+	defer shell.dropInputs()
 	script := &script{shell: shell, name: name}
 	runner, err := script.runner(&scriptArgs{
 		environ: environment{nameValues: args.Env}, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),

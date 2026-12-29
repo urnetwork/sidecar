@@ -116,8 +116,9 @@ func prepare(file *syntax.File, fieldCount int) string {
 		return missing == ""
 	})
 	if missing == "" {
+		selects := hasSelect(file)
 		for _, statement := range redirecting(file) {
-			markRedirections(statement)
+			markRedirections(statement, selects)
 			addCheckSaved(statement)
 		}
 	}
@@ -128,14 +129,33 @@ func prepare(file *syntax.File, fieldCount int) string {
 // a file without saying where in the script that is.
 const placeMark = "\x01"
 
-func markRedirections(statement *syntax.Stmt) {
+// Stands after the place where an input is read at once, and not when a command asks for it: $(< file) and select read
+// past every command.
+const nowMark = "!"
+
+func markRedirections(statement *syntax.Stmt, selects bool) {
 	for _, redirect := range statement.Redirs {
 		if !opensFile(redirect) {
 			continue
 		}
-		position := redirect.Pos()
-		redirect.Word.Parts = append(redirect.Word.Parts, &syntax.SglQuoted{Left: position, Right: position, Value: fmt.Sprintf("%s%d:%d", placeMark, position.Offset(), position.Line())})
+		position, how := redirect.Pos(), ""
+		if selects || statement.Cmd == nil {
+			how = nowMark
+		}
+		redirect.Word.Parts = append(redirect.Word.Parts, &syntax.SglQuoted{Left: position, Right: position, Value: fmt.Sprintf("%s%d:%d%s", placeMark, position.Offset(), position.Line(), how)})
 	}
+}
+
+// Whether a script has a select, which reads its answers itself.
+func hasSelect(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if loop, ok := node.(*syntax.ForClause); ok {
+			found = found || loop.Select
+		}
+		return !found
+	})
+	return found
 }
 
 // A redirection's file name and its place, as markRedirections joined them. A line of 0 is for one without a mark.

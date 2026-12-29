@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync"
 )
 
 // A script's own standard input as a file, which the interpreter then takes as it is. Of any other reader it would make a
@@ -27,22 +28,33 @@ func openOwnInput(stdin io.Reader) (io.Reader, error) {
 }
 
 // A redirection's file as the interpreter takes one, a pipe that it is copied into. The pipe is ours, so that a command
-// can tell the file behind it, and why there is nothing more to read.
-func (self *shell) openInputFile(name string, file File) (io.ReadWriteCloser, error) {
+// can tell the file behind it, and why there is nothing more to read. With waits set, it is read once somebody reads.
+func (self *shell) openInputFile(name string, file File, waits bool) (io.ReadWriteCloser, error) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	input := &inputFile{name: name, stream: reader, given: reader}
-	self.addInput(input)
-	go func() {
-		// it ends with the file, or with the reader once the statement is over
-		if _, err := io.Copy(writer, file); err != nil {
-			input.fail(err)
-		}
+	input, begun := &inputFile{name: name, stream: reader, given: reader}, &sync.Once{}
+	end := func() {
 		_ = file.Close()
 		_ = writer.Close()
-	}()
+	}
+	input.start = func() {
+		begun.Do(func() {
+			go func() {
+				defer end()
+				// it ends with the file, or with the reader once the statement is over
+				if _, err := io.Copy(writer, file); err != nil {
+					input.fail(err)
+				}
+			}()
+		})
+	}
+	input.drop = func() { begun.Do(end) }
+	self.addInput(input)
+	if !waits {
+		input.start()
+	}
 	return reader, nil
 }
 

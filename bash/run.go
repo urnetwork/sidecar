@@ -192,6 +192,7 @@ func absolute(ctx context.Context, name string) string {
 
 // A builtin that would look at the disk is one of ours instead, and cd fails in bash's words.
 func (self *script) call(ctx context.Context, args []string) ([]string, error) {
+	self.startInput(interp.HandlerCtx(ctx).Stdin, args[0])
 	switch {
 	case args[0] == "pwd" && slices.Contains(args[1:], "-P"):
 		return []string{"realpath", "."}, nil
@@ -305,6 +306,7 @@ func commandName(name string) string {
 
 func (self *script) open(ctx context.Context, name string, flag int, _ os.FileMode) (io.ReadWriteCloser, error) {
 	handler := interp.HandlerCtx(ctx)
+	marked := name
 	given, place, line := placeOfRedirection(name)
 	said := self.at(ctx)
 	if line != 0 {
@@ -326,7 +328,7 @@ func (self *script) open(ctx context.Context, name string, flag int, _ os.FileMo
 		return nil, &fs.PathError{Op: said + ":", Path: given, Err: errors.New(errorText(err))}
 	}
 	if flag&(os.O_WRONLY|os.O_RDWR) == 0 {
-		stream, err := self.openInputFile(name, file)
+		stream, err := self.openInputFile(name, file, line != 0 && !strings.HasSuffix(marked, nowMark))
 		if err != nil {
 			_ = file.Close()
 		}
