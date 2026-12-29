@@ -697,6 +697,7 @@ func TestStorageCurrentSwitchForgetsAMoveUpOnceTheStorageIsHomeAgain(t *testing.
 		t.Fatalf("the network's store again: %+v, %v", ref, err)
 	}
 	forgot("with the storage home again")
+	sidecar.SetCurrentStoreGenesis(storageCurrentTestGenesis("the store that came home"))
 	client, err := sidecar.storeLogClient()
 	if err != nil {
 		t.Fatal(err)
