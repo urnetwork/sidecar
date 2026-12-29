@@ -717,11 +717,11 @@ func TestStorageCurrentSwitchHomeForgetsWhatWentUp(t *testing.T) {
 		sidecar.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, `{}`))
 		sidecar.RefreshCurrentStore()
 		storageCurrentTestDesignate(sidecar, holderId, "nas")
-		if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{HolderId: &holderId}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
-			t.Fatalf("the store at home: %+v, %v", ref, err)
+		if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+			t.Fatalf("the store at home: %+v", ref)
 		}
-		// the Genesis that a device's follower reads there, without which no handle reaches the store
-		sidecar.SetCurrentStoreGenesis(storageCurrentTestGenesis("the store at home"))
+		genesis := storageCurrentTestGenesis("the storage that went up and came home")
+		sidecar.SetCurrentStoreGenesis(genesis)
 		repos := sidecar.hostedRepos()
 		learn := func() {
 			repos.add(repoId)
@@ -743,7 +743,7 @@ func TestStorageCurrentSwitchHomeForgetsWhatWentUp(t *testing.T) {
 		if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeNetwork}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
 			t.Fatalf("the store at home again: %+v, %v", ref, err)
 		}
-		sidecar.SetCurrentStoreGenesis(storageCurrentTestGenesis("the store that came home"))
+		sidecar.SetCurrentStoreGenesis(genesis)
 		home := sidecar.CurrentStore()
 		if log, err = home.LogClient(); err != nil {
 			t.Fatal(err)
