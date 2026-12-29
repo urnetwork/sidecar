@@ -407,6 +407,12 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 	if err != nil {
 		return nil, err
 	}
+	if snap.untrusted && args != nil {
+		// the merge carries the mark, so its own push has it, and any push that it took in may have it
+		reading := *args
+		reading.Taint = func(context.Context) error { return nil }
+		args = &reading
+	}
 	after, _, err := snap.replay(ctx, args, string(snap.target.Name))
 	if err != nil || pushed == nil || after.Passed != pushed.Version || *after.Tip != merged {
 		return nil, errors.Join(err, ErrThreadReviewChanged)
