@@ -43,7 +43,7 @@ type SidecarProtocolSettings struct {
 	HelloPartialTimeout time.Duration
 	// How many times a Hello runs again when it failed because this side's own session moved to another epoch under
 	// it, a rekey connect starts at a new send sequence landing between the session proof and its check: 1
-	// (D-PROTO-28; rpc_hello.go). The retry rides the new epoch, which the first try's sequence leaves established.
+	// (D-PROTO-28; rpc_hello.go). The retry rides the new epoch, which it waits for where the peer had it first.
 	HelloSessionMovedRetryCount int
 	// How long a call waits before it sends again a request connect refused before the call's deadline,
 	// keeping its request_id (§6.6's failure rule): 250 ms, so a refusal that clears quickly costs little

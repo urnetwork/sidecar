@@ -180,7 +180,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, top.generation.Rotate.GetGeneration())
 		}
 		// the new generation's link opens the one below it to every holder at this state
-		if err := self.checkRecordsLog(state); err != nil {
+		if err := self.checkRecordsLog(ctx, state); err != nil {
 			return nil, err
 		}
 		parent := top.generation.Rotate

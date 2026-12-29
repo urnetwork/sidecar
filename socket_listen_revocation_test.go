@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !ios_extension && !js
 
 // A new public listen uses local signed removal evidence. A surviving device
-// can still renew its service credential and retry the same registration.
+// can still renew its service credential, and its registration goes again at once.
 
 package sidecar
 
@@ -87,9 +87,7 @@ func TestSocketListenDeniesVerifiedOwnRemoval(t *testing.T) {
 		results <- listenResult{listener: listener, err: err}
 	}()
 	first := testSocketAwait(t, attempts, "the surviving device's first registration")
-	retry := fixture.component.settings.RetryInterval
-	fixture.clock.awaitArmed(t, retry)
-	fixture.clock.advance(retry)
+	// with the clock standing still: the call that was refused goes once more itself, on a new token
 	second := testSocketAwait(t, attempts, "the same registration after token renewal")
 	result := testSocketAwait(t, results, "the surviving device's listener")
 	if result.err != nil || result.listener == nil {

@@ -28,6 +28,8 @@ func init() {
 type inferBindingMarks interface {
 	// The union of the marks of every run binding may name, as they stand now; an error where it cannot say.
 	BindingMarks(ctx context.Context, binding *InferBinding) ([]string, error)
+	// See InferMarkSource.
+	BindingLimitedSessions(ctx context.Context, binding *InferBinding) ([]Id, error)
 }
 
 // A Sidecar's marks source.
@@ -48,4 +50,21 @@ func (self *sidecarInferMarks) BindingMarks(ctx context.Context, binding *InferB
 		return nil, fmt.Errorf("%w: no gateway here made the call's binding", ErrRunMarksUnread)
 	}
 	return binding.gateway.BindingMarks(ctx, binding)
+}
+
+// See InferMarkSource.
+func (self *sidecarInferMarks) RunSession(ctx context.Context, runId Id) (Id, error) {
+	runs, err := self.sidecar.Runs()
+	if err != nil {
+		return Id{}, fmt.Errorf("%w: %w", ErrRunMarksUnread, err)
+	}
+	return runs.Session(runId)
+}
+
+// See InferMarkSource.
+func (self *sidecarInferMarks) BindingLimitedSessions(ctx context.Context, binding *InferBinding) ([]Id, error) {
+	if binding == nil || binding.gateway == nil {
+		return nil, fmt.Errorf("%w: no gateway here made the call's binding", ErrRunMarksUnread)
+	}
+	return binding.gateway.BindingLimitedSessions(ctx, binding)
 }

@@ -1065,7 +1065,7 @@ updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, sin
 addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
 uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
 The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (DESIGN.md owner decision 1599).
-SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+SITE-7 changed a hold and its sources with them both times, for Antigravity in "Works with", which has its mark "API plans only" again.
 Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
 pass, after UPD-12. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
 already in INTEGRATION.md changed with them. Ten joined on 2026-12-11 for CO-112, frontier labs: every route that
@@ -8068,7 +8068,7 @@ results (none, then one).
   hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
 - Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
   install guide.
-- "Works with" has three groups: models (OpenAI, Grok, Antigravity, and Claude marked "API plans only"), enclaves
+- "Works with" has three groups: models (OpenAI, Grok, and Antigravity and Claude, both marked "API plans only"), enclaves
   (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
 
 **Also:** The page in each of the 30 locales.
@@ -19184,8 +19184,8 @@ the security page's ends with Create a team.
 
 1. The Bot page's Where your words go lists On your device, In a TEE, Direct, Your own plans, Your own harnesses, Web
    search and URnetwork, in that order.
-2. Your own plans names OpenAI, xAI and Google, and Your own harnesses Anthropic, OpenAI, SpaceXSI, Google and GitHub;
-   each says TEE only blocks it.
+2. Your own plans names OpenAI and xAI, and no plan of Google's, since none is offered (DESIGN.md owner decision 1599);
+   Your own harnesses names Anthropic, OpenAI, SpaceXSI, Google and GitHub. Each says that TEE only stops it.
 3. The security page shows the same table, then Create a team.
 
 **Holds**
@@ -23774,9 +23774,9 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 *P0 · third pass, on M13a · package tests · from CO-190; §56.9*
 
-**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent.
+**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent; the mark lets a key of a company the signed policy names through once the person said yes in that session (owner decision 1702).
 
-*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`.
+*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`, `TestLimitedUseKeyNeedsThePersonsYes`, `TestLimitedUseKeyStaysRefused`, `TestLimitedUseKeyThroughTheGateway`.
 
 <a id="own-13"></a>
 

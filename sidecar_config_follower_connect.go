@@ -139,7 +139,7 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 // writer is bound to the network: bound first, it could seal for a vault that nobody finished. It is the one that files the
 // vault for the push loop too, whose request or run waits for one, so two never file at once.
 func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func() (func(), error), error) {
-	vault, err := newRecordVaultMember(record, config, evs, func(ctx context.Context) error {
+	vault, err := newRecordVaultMember(record, config, evs, self.sidecar.fileVaultAdmin, func(ctx context.Context) error {
 		_, err := self.WaitStanding(ctx)
 		return err
 	})

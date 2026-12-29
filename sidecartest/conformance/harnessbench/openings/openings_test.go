@@ -180,7 +180,7 @@ func opensGoals(request *scriptedRequest) *scriptedTurn {
 	return &scriptedTurn{Text: "Done."}
 }
 
-// The 13 area skills with descriptions no request matches, but for the one under test.
+// The 14 area skills with descriptions no request matches, but for the one under test.
 func placedSkills(name string, description string) []*placedSkill {
 	var placed []*placedSkill
 	for i, area := range areaSkillNames() {
@@ -639,7 +639,7 @@ func TestDryRunCallsNoModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if check.calls.Load() != 0 || !strings.Contains(out, "234 runs") || !strings.Contains(out, "No model was called") {
+	if check.calls.Load() != 0 || !strings.Contains(out, "252 runs") || !strings.Contains(out, "No model was called") {
 		t.Errorf("%d calls:\n%s", check.calls.Load(), out)
 	}
 	settings := defaultOpeningSettings()
@@ -863,7 +863,7 @@ func TestJudgeRunTrustsNoLoneWitness(t *testing.T) {
 	}
 }
 
-// The install puts all 14 skills, whole, where each harness looks for them, and leaves no word of a request or of this
+// The install puts all 15 skills, whole, where each harness looks for them, and leaves no word of a request or of this
 // machine in the home. The stand-in answers with the release's own list of tools.
 func TestInstallPlacesEverySkill(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
@@ -874,7 +874,7 @@ func TestInstallPlacesEverySkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := releaseSkills()
-	if len(set) != 14 {
+	if len(set) != 15 {
 		t.Fatalf("the release has %d skills", len(set))
 	}
 	for harness, folder := range harnessSkillFolders {

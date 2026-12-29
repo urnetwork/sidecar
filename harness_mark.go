@@ -36,6 +36,18 @@ func (self HarnessMark) Names() []string {
 	return names
 }
 
+// Whether this build knows every mark names give.
+func harnessMarksKnown(names []string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool {
+		return !slices.ContainsFunc(harnessMarkNames, func(entry struct {
+			mark HarnessMark
+			name string
+		}) bool {
+			return entry.name == name
+		})
+	})
+}
+
 // The marks names give. A name this build does not know is kept by the store and read here as every mark, since a
 // newer build's mark restricts something this one cannot tell.
 func HarnessMarkOf(names []string) HarnessMark {

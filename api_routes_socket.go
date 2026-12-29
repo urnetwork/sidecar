@@ -12,8 +12,9 @@
 // no scope) and is kept for the client whose token the exchange presented, under
 // SidecarTokenRefreshSettings.ServiceTokenCacheTimeout and its own expires_in, so it renews on the exchange's schedule
 // as Sidecar.ServiceToken's do; a new client's exchange names a new subject, so a kept token of another client is
-// never presented. A 401 from sockets drops it at once, so the next call exchanges again. A token goes only into a
-// request's Authorization header, never a reply, a log or an error (I-7).
+// never presented. A 401 from sockets drops it at once, and the call goes once more on a new exchange's token: a token
+// from before a suspension stays void once the suspension is lifted, and the person's next dial must not fail for it. A
+// token goes only into a request's Authorization header, never a reply, a log or an error (I-7).
 //
 // A page's refusal is a 200 whose body holds error, which this hands back as it came for the registrar to act on; an
 // answer of another status is a *SidecarApiError, with any retry_after_ms or Retry-After the service gave. Nothing
@@ -23,9 +24,7 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 )
 
@@ -96,19 +95,30 @@ func (self *SidecarApi) forgetSocketsServiceToken(accessToken string) {
 }
 
 // Sends request to sockets on a sockets service token, args as its JSON body when not nil and its 2xx answer decoded
-// into result. A 401 drops the token it presented.
+// into result. sockets answers a token it refuses 401 before the route does anything, so the first 401 drops the token and
+// the request goes once more on a new exchange's; the second answer stands, whatever it is, as does an exchange that api
+// refuses, as it refuses a client that is suspended or removed.
 func (self *SidecarApi) sendSocketsJson(ctx context.Context, request *sidecarApiRequest, args any, result any) error {
+	refused, err := self.sendSocketsJsonOnce(ctx, request, args, result)
+	if refused {
+		_, err = self.sendSocketsJsonOnce(ctx, request, args, result)
+	}
+	return err
+}
+
+// One request of sendSocketsJson, and whether sockets refused the token it presented, which is dropped then.
+func (self *SidecarApi) sendSocketsJsonOnce(ctx context.Context, request *sidecarApiRequest, args any, result any) (refused bool, err error) {
 	token, err := self.socketsServiceToken(ctx)
 	if err != nil {
-		return fmt.Errorf("sidecar api %s: no sockets token: %w", request.route, err)
+		return false, fmt.Errorf("sidecar api %s: no sockets token: %w", request.route, err)
 	}
 	request.bearerOverride = token
 	err = self.sendJson(ctx, request, args, result)
-	var apiErr *SidecarApiError
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
+	if sidecarBearerRefused(err) {
 		self.forgetSocketsServiceToken(token)
+		return true, err
 	}
-	return err
+	return false, err
 }
 
 // POST /socket/registrations (§9.5): one page of the client's set. An answer that refuses nothing must carry one

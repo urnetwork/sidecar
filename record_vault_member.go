@@ -48,6 +48,8 @@ type recordVaultMember struct {
 	standing func(ctx context.Context) error
 	// Waits until this device may file statements of its own accord, before each look. nil waits for nothing.
 	filing func(ctx context.Context) error
+	// Files this device's own RepoAdmin of the vault, once (Sidecar.fileVaultAdmin).
+	filesAdmin EvsFileStatementFunction
 
 	// The vault whose admin this device was or is, zero for none, and whether the store was read for it. The one run
 	// alone reads and sets them.
@@ -76,23 +78,24 @@ const recordVaultReplacingName = "vault-replacing"
 // The file of the record's store that names the vault evs took as active.
 const recordVaultFinishedName = "vault-finished"
 
-// The vault's keeper for record's own device, on the config and evs clients its streams are bound to. From here on the
-// record's writer seals nothing for a vault that isn't finished.
-func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsClient, standing func(ctx context.Context) error) (*recordVaultMember, error) {
+// The vault's keeper for record's own device, on the config and evs clients its streams are bound to, which files the
+// device's own RepoAdmin by filesAdmin. From here on the record's writer seals nothing for a vault that isn't finished.
+func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsClient, filesAdmin EvsFileStatementFunction, standing func(ctx context.Context) error) (*recordVaultMember, error) {
 	writer := record.writer
 	self := &recordVaultMember{
-		sidecarId: writer.sidecarId,
-		config:    config,
-		evs:       evs,
-		admin:     &repoAdminFiled{store: writer.store, name: recordVaultAdminName, sidecarId: writer.sidecarId},
-		replacing: &repoAdminFiled{store: writer.store, name: recordVaultReplacingName, sidecarId: writer.sidecarId},
-		finished:  &recordVaultFinished{file: &repoAdminFiled{store: writer.store, name: recordVaultFinishedName, sidecarId: writer.sidecarId}},
-		release:   writer.releaseSpool,
-		settings:  DefaultRecordVaultSettings(),
-		clock:     writer.clock,
-		log:       writer.log,
-		wake:      make(chan struct{}, 1),
-		standing:  standing,
+		sidecarId:  writer.sidecarId,
+		config:     config,
+		evs:        evs,
+		admin:      &repoAdminFiled{store: writer.store, name: recordVaultAdminName, sidecarId: writer.sidecarId},
+		replacing:  &repoAdminFiled{store: writer.store, name: recordVaultReplacingName, sidecarId: writer.sidecarId},
+		finished:   &recordVaultFinished{file: &repoAdminFiled{store: writer.store, name: recordVaultFinishedName, sidecarId: writer.sidecarId}},
+		release:    writer.releaseSpool,
+		settings:   DefaultRecordVaultSettings(),
+		clock:      writer.clock,
+		log:        writer.log,
+		wake:       make(chan struct{}, 1),
+		standing:   standing,
+		filesAdmin: filesAdmin,
 	}
 	vault, err := NewRecordVault(&RecordVaultArgs{
 		SidecarId: self.sidecarId,

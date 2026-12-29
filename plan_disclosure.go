@@ -36,11 +36,15 @@ func PlanDisclosureId(planId string) string {
 	return string(ComputeDisclosureFamilyPlan) + ":" + planId
 }
 
-// Whether only its person's own acknowledgment covers id: a plan's disclosure, plan:<id>, or their own key's,
-// key:<provider>.
+// Whether only its person's own acknowledgment covers id: a plan's disclosure, plan:<id>, their own key's,
+// key:<provider>, or their yes to that key's use in one session (limited_use_yes.go).
 func computeDisclosurePersonal(id string) bool {
 	family, _, found := strings.Cut(id, ":")
-	return found && (ComputeDisclosureFamily(family) == ComputeDisclosureFamilyPlan || ComputeDisclosureFamily(family) == ComputeDisclosureFamilyKey)
+	switch ComputeDisclosureFamily(family) {
+	case ComputeDisclosureFamilyPlan, ComputeDisclosureFamilyKey, ComputeDisclosureFamilyLimitedUse:
+		return found
+	}
+	return false
 }
 
 // The check a plan's connection and its calls wait on. See the file header.

@@ -67,7 +67,7 @@ func newTestRecordVaultKept(t *testing.T) *testRecordVaultKept {
 	}
 	writer := &recordWriter{sidecarId: world.device.sidecarId, store: newTestDnsMemoryStore(), clock: world.clock, log: NewNoopLogger(), wake: make(chan struct{}, 1),
 		authFunc: func() RecordAuthView { return NewRecordAuthView(world.config.State()) }}
-	member, err := newRecordVaultMember(&SidecarRecord{writer: writer}, world.config, evs, func(ctx context.Context) error { return nil })
+	member, err := newRecordVaultMember(&SidecarRecord{writer: writer}, world.config, evs, world.file, func(ctx context.Context) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

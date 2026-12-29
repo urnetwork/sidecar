@@ -148,7 +148,7 @@ func (self *gkmGroupManager) generationsPage(ctx context.Context, groupId Id, si
 // (gkm_log.go); ErrGkmAuthAhead while a newer generation's pin is above state.
 func (self *gkmGroupManager) refreshGenerationsInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
-	if err := self.checkRecordsLog(state); err != nil {
+	if err := self.checkRecordsLog(ctx, state); err != nil {
 		return err
 	}
 	pins, err := client.repoPins(self.repoId)
@@ -315,7 +315,7 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 			return err
 		}
 	}
-	if err := self.startRecordsLog(state); err != nil {
+	if err := self.startRecordsLog(ctx, state); err != nil {
 		return err
 	}
 	held, err := self.holdGenerationInFlow(ctx, state, groupId, generation, parentGeneration, false, client.clock.Now())

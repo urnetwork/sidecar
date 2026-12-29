@@ -150,6 +150,27 @@ func (self *testLimitedUseMarks) BindingMarks(ctx context.Context, binding *Infe
 	return union, nil
 }
 
+// See InferMarkSource.
+func (self *testLimitedUseMarks) RunSession(ctx context.Context, runId Id) (Id, error) {
+	return self.runs.Session(runId)
+}
+
+// See InferMarkSource.
+func (self *testLimitedUseMarks) BindingLimitedSessions(ctx context.Context, binding *InferBinding) ([]Id, error) {
+	sessions := []Id{}
+	for _, runId := range self.handleRunIds[binding.Handle] {
+		if !RunMarksLimitedUse(self.runs.Marks(runId)) {
+			continue
+		}
+		session, err := self.runs.Session(runId)
+		if err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, session)
+	}
+	return sessions, nil
+}
+
 // R2-04's acceptance for the mark: one run marked through a synthetic service read; its own calls, and a gateway call
 // whose binding names its harness process's runs, reach no model the limited_use line refuses, nothing of them
 // dispatched, after a restart too, while a listed model and a clean run's calls go on; a run whose marks do not read is

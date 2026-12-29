@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -328,6 +329,14 @@ type urcliCallback struct {
 	err  error
 }
 
+// Answers the browser's return with page, all of it on its way before this returns: what `ur` does with the return may end
+// the command, and with it the listener and this connection.
+func writeUrReturnPage(w http.ResponseWriter, page string) {
+	w.Header().Set("Content-Length", strconv.Itoa(len(page)))
+	io.WriteString(w, page)
+	http.NewResponseController(w).Flush()
+}
+
 // Gets an admin token for command: the authorization with its consent code in the browser, then the code grant
 // with a proof by a DPoP key made here. A token for another network than env's is refused unused. The caller runs the
 // command and erases the grant.
@@ -403,7 +412,7 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 			if callback.err != nil {
 				message = "ur did not get what it needs. You may close this window and look at your terminal."
 			}
-			fmt.Fprintf(w, "<!doctype html><title>ur</title><p>%s</p>", html.EscapeString(message))
+			writeUrReturnPage(w, fmt.Sprintf("<!doctype html><title>ur</title><p>%s</p>", html.EscapeString(message)))
 			select {
 			case callbacks <- callback:
 			default:

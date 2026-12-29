@@ -104,8 +104,13 @@ func urDisclosureLocale(cli *urCli) string {
 
 // The daemon's list on network, in the terminal's locale; errUrDisclosuresPolicyUnavailable with no verified policy.
 func urDisclosureList(ctx context.Context, cli *urCli, network string) (*sidecar.ComputeDisclosureList, error) {
+	return urDisclosureNamed(ctx, cli, network, "")
+}
+
+// The daemon's list of the one disclosure of id, one that no list holds too; of every listed one for an empty id.
+func urDisclosureNamed(ctx context.Context, cli *urCli, network string, id string) (*sidecar.ComputeDisclosureList, error) {
 	list := &sidecar.ComputeDisclosureList{}
-	params := &sidecar.DaemonComputeDisclosureListParams{Network: network, Locale: urDisclosureLocale(cli)}
+	params := &sidecar.DaemonComputeDisclosureListParams{Network: network, Locale: urDisclosureLocale(cli), Id: id}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodComputeDisclosureList, params, false, list); err != nil {
 		return nil, err
 	}
@@ -242,7 +247,7 @@ func urDisclosureNetworkWords(view *sidecar.ComputeDisclosureView) string {
 
 // ur disclosures ack <id>: the whole text and the person's answer on /dev/tty.
 func runUrDisclosuresAck(ctx context.Context, cli *urCli, network string, id string) error {
-	list, err := urDisclosureList(ctx, cli, network)
+	list, err := urDisclosureNamed(ctx, cli, network, id)
 	if err != nil {
 		return err
 	}
@@ -438,7 +443,7 @@ type urDisclosureHarnessTexts struct {
 
 // See sidecar.HarnessDisclosureTexts.
 func (self *urDisclosureHarnessTexts) Line(ctx context.Context, id string) (string, error) {
-	list, err := urDisclosureList(ctx, self.cli, self.network)
+	list, err := urDisclosureNamed(ctx, self.cli, self.network, id)
 	if err != nil {
 		return "", err
 	}
@@ -451,7 +456,7 @@ func (self *urDisclosureHarnessTexts) Line(ctx context.Context, id string) (stri
 
 // See sidecar.HarnessDisclosureTexts: the whole text, only at the current version.
 func (self *urDisclosureHarnessTexts) Text(ctx context.Context, id string, version uint32) (string, error) {
-	list, err := urDisclosureList(ctx, self.cli, self.network)
+	list, err := urDisclosureNamed(ctx, self.cli, self.network, id)
 	if err != nil {
 		return "", err
 	}

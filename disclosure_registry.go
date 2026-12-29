@@ -19,6 +19,9 @@
 //	         texts for (provider_key_disclosure.go), since a key needs no policy. A verified policy's entry stands in
 //	         their place only where it is newer. They are answered by id alone and never listed: a key's own page shows its
 //	         text
+//	limited  limited:<provider>-<session>, a person's yes that their key's company gets what one session read in a
+//	         Google calendar (limited_use_yes.go), ships a text for each company likewise. It is answered by its whole id
+//	         and never listed
 //	taken    an entry whose id is §2.8's, whose English text comes first with a one-line summary and no empty item, and
 //	         which holds none of the design's form placeholders (<provider>, <inside>, <cloud>, <account>, <label>,
 //	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>, <training>, <company>, <days>), so an
@@ -161,7 +164,7 @@ func ParseComputeDisclosureId(text string, settings *ComputeDisclosureSettings) 
 	}
 	id := ComputeDisclosureId{Family: ComputeDisclosureFamily(family), Slug: slug}
 	fixedSlugs, fixedFamily := computeDisclosureFixedSlugs[id.Family]
-	if !fixedFamily && !slices.Contains(computeDisclosureOpenFamilies, id.Family) {
+	if !fixedFamily && id.Family != ComputeDisclosureFamilyLimitedUse && !slices.Contains(computeDisclosureOpenFamilies, id.Family) {
 		return ComputeDisclosureId{}, fmt.Errorf("%w: an unknown kind of disclosure", ErrComputeDisclosureIdInvalid)
 	}
 	if slug == "" || settings.IdSlugMaxByteCount < len(slug) {
@@ -179,6 +182,11 @@ func ParseComputeDisclosureId(text string, settings *ComputeDisclosureSettings) 
 	}
 	if fixedFamily && !slices.Contains(fixedSlugs, slug) {
 		return ComputeDisclosureId{}, fmt.Errorf("%w: an unknown id of the %s kind", ErrComputeDisclosureIdInvalid, family)
+	}
+	if id.Family == ComputeDisclosureFamilyLimitedUse {
+		if _, _, ok := limitedUseYesOf(slug); !ok {
+			return ComputeDisclosureId{}, fmt.Errorf("%w: an unknown id of the %s kind", ErrComputeDisclosureIdInvalid, family)
+		}
 	}
 	return id, nil
 }
@@ -313,7 +321,7 @@ func computeDisclosureAsks(id ComputeDisclosureId, policy *ComputePolicy) (bool,
 			return true, provider.Label
 		}
 		return true, ""
-	case ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan, ComputeDisclosureFamilyKey:
+	case ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan, ComputeDisclosureFamilyKey, ComputeDisclosureFamilyLimitedUse:
 		return true, ComputeLabelNone
 	}
 	return true, ""
@@ -405,12 +413,17 @@ type computeDisclosureSnapshot struct {
 	disclosures []*ComputeDisclosure
 	// the key family's, each the newer of this build's and the policy's
 	keys []*ComputeDisclosure
+	// the limited family's, by the company alone, each the newer of this build's and the policy's
+	limited []*ComputeDisclosure
 	// by id, why an entry the policy carries is refused
 	idFaults map[string]string
 }
 
 // The disclosure of id in the snapshot, or why there is none.
 func (self *computeDisclosureSnapshot) disclosure(id string) (*ComputeDisclosure, error) {
+	if slug, isLimited := strings.CutPrefix(id, limitedUseYesPrefix); isLimited {
+		return self.limitedUseYes(id, slug)
+	}
 	for _, disclosure := range slices.Concat(self.disclosures, self.keys) {
 		if disclosure.Id.String() == id {
 			return disclosure, nil
@@ -418,6 +431,24 @@ func (self *computeDisclosureSnapshot) disclosure(id string) (*ComputeDisclosure
 	}
 	if fault, refused := self.idFaults[id]; refused {
 		return nil, fmt.Errorf("%w: %s", ErrComputeDisclosureRefused, fault)
+	}
+	return nil, ErrComputeDisclosureNotCarried
+}
+
+// The company's text as the yes id, whose slug is slug, for its one session. The company's own id is of no session, so
+// nobody can say yes to it.
+func (self *computeDisclosureSnapshot) limitedUseYes(id string, slug string) (*ComputeDisclosure, error) {
+	provider, session, ok := limitedUseYesOf(slug)
+	if !ok || session == (Id{}) {
+		return nil, ErrComputeDisclosureNotCarried
+	}
+	for _, disclosure := range self.limited {
+		if disclosure.Id.Slug == provider {
+			scoped, entry := *disclosure, *disclosure.Entry
+			entry.Id = id
+			scoped.Id.Slug, scoped.Entry = slug, &entry
+			return &scoped, nil
+		}
 	}
 	return nil, ErrComputeDisclosureNotCarried
 }
@@ -441,7 +472,7 @@ type ComputeDisclosureRegistry struct {
 	stateLock sync.Mutex
 	// the snapshot of the policy the source last answered, rebuilt for another
 	snapshot *computeDisclosureSnapshot
-	// what answers a key's id with no policy: this build's texts alone
+	// what answers a key's id, or a yes's to its use, with no policy: this build's texts alone
 	shipped *computeDisclosureSnapshot
 }
 
@@ -494,10 +525,11 @@ func (self *ComputeDisclosureRegistry) current() (*computeDisclosureSnapshot, er
 	return snapshot, nil
 }
 
-// The snapshot that answers id: the newest verified policy's, and with none this build's own texts, for a key alone.
+// The snapshot that answers id: the newest verified policy's, and with none this build's own texts, for a key and a yes to
+// its use alone.
 func (self *ComputeDisclosureRegistry) currentFor(id string) (*computeDisclosureSnapshot, error) {
 	snapshot, err := self.current()
-	if errors.Is(err, ErrComputeDisclosurePolicyUnavailable) && providerKeyDisclosureId(id) {
+	if errors.Is(err, ErrComputeDisclosurePolicyUnavailable) && (providerKeyDisclosureId(id) || limitedUseYes(id)) {
 		return self.shipped, nil
 	}
 	return snapshot, err
@@ -535,20 +567,27 @@ func (self *ComputeDisclosureRegistry) take(policy *ComputePolicy) *computeDiscl
 			case fault != "":
 				snapshot.idFaults[entry.Id] = fault
 				self.log.Warningf("[disclosure]policy version %d: a disclosure is not shown: %s", policy.Version, fault)
-			case disclosure.Id.Family != ComputeDisclosureFamilyKey:
+			case disclosure.Id.Family != ComputeDisclosureFamilyKey && disclosure.Id.Family != ComputeDisclosureFamilyLimitedUse:
 				snapshot.disclosures = append(snapshot.disclosures, disclosure)
 			}
 		}
 	}
-	for _, shipped := range providerKeyDisclosures {
-		entry, policyVersion := providerKeyDisclosureOf(policy, shipped.Id, self.settings), uint64(0)
-		if entry != shipped {
-			policyVersion = policy.Version
+	// each text this build ships, or the policy's newer one
+	takeShipped := func(shippeds []*ComputePolicyDisclosure) []*ComputeDisclosure {
+		taken := []*ComputeDisclosure{}
+		for _, shipped := range shippeds {
+			entry, policyVersion := computeDisclosureNewest(shippeds, policy, shipped.Id, self.settings), uint64(0)
+			if entry != shipped {
+				policyVersion = policy.Version
+			}
+			if disclosure, fault := take(entry, policyVersion); fault == "" {
+				taken = append(taken, disclosure)
+			}
 		}
-		if disclosure, fault := take(entry, policyVersion); fault == "" {
-			snapshot.keys = append(snapshot.keys, disclosure)
-		}
+		return taken
 	}
+	snapshot.keys = takeShipped(providerKeyDisclosures)
+	snapshot.limited = takeShipped(limitedUseYesDisclosures)
 	return snapshot
 }
 
@@ -719,6 +758,32 @@ func (self *Sidecar) ComputeDisclosures(ctx context.Context, locale string) (*Co
 		return nil, err
 	}
 	return component.list(ctx, locale)
+}
+
+// The disclosure of id in the person's locale, as a list of that one, with its acknowledgment: any id a run names to its
+// person, a key's and a yes's for one session too, which ComputeDisclosures leaves out. An id that this device has no
+// text for answers an empty list; ErrComputeDisclosurePolicyUnavailable as there.
+func (self *Sidecar) ComputeDisclosureNamed(ctx context.Context, id string, locale string) (*ComputeDisclosureList, error) {
+	component, err := self.computeDisclosures()
+	if err != nil {
+		return nil, err
+	}
+	if !providerKeyDisclosureId(id) && !limitedUseYes(id) {
+		list, err := component.list(ctx, locale)
+		if err != nil {
+			return nil, err
+		}
+		list.Disclosures = slices.DeleteFunc(list.Disclosures, func(view *ComputeDisclosureView) bool { return view.Id != id })
+		return list, nil
+	}
+	disclosures := []*ComputeDisclosure{}
+	list := &ComputeDisclosureList{Locale: computeDisclosureLocaleTag(locale, component.settings), Disclosures: []*ComputeDisclosureView{}}
+	if disclosure, err := component.registry.Disclosure(id); err == nil {
+		list.PolicyVersion = disclosure.PolicyVersion
+		disclosures = append(disclosures, disclosure)
+		list.Disclosures = append(list.Disclosures, NewComputeDisclosureView(disclosure, locale))
+	}
+	return component.withAcks(ctx, list, disclosures), nil
 }
 
 // The list the component answers: the registry's, with each view's acknowledgment and mark (disclosure_check.go), its
