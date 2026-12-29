@@ -671,9 +671,11 @@ func TestStorageCurrentSwitchHomeForgetsWhatWentUp(t *testing.T) {
 		sidecar, _ := newStorageCurrentTestSidecar(t)
 		sidecar.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, `{}`))
 		storageCurrentTestDesignate(sidecar, holderId, "nas")
-		if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{HolderId: &holderId}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
-			t.Fatalf("the store at home: %+v, %v", ref, err)
+		if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+			t.Fatalf("the store at home: %+v", ref)
 		}
+		genesis := storageCurrentTestGenesis("the storage that went up and came home")
+		sidecar.SetCurrentStoreGenesis(genesis)
 		repos := sidecar.hostedRepos()
 		learn := func() {
 			repos.add(repoId)
@@ -695,6 +697,7 @@ func TestStorageCurrentSwitchHomeForgetsWhatWentUp(t *testing.T) {
 		if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeNetwork}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
 			t.Fatalf("the store at home again: %+v, %v", ref, err)
 		}
+		sidecar.SetCurrentStoreGenesis(genesis)
 		home := sidecar.CurrentStore()
 		if log, err = home.LogClient(); err != nil {
 			t.Fatal(err)
