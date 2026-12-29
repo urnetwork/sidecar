@@ -42,6 +42,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -287,6 +288,11 @@ const (
 	// Between two looks at whether the Team is paid, and at what is left to clean. A page that opens, the app that comes to
 	// the front and each answer of the plan's limits ask at once.
 	storageMoveSlowInterval = 15 * time.Minute
+	// Between two tries where our servers say that the plan is paid and the hosted store still refuses the files for want of
+	// the payment, and for how long that counts as news on its way: the store reads the list of the networks that it takes
+	// nothing from every 5 s (§20.6).
+	storageMovePaidInterval = 5 * time.Second
+	storageMovePaidTimeout  = time.Minute
 	// Between two reports of a move that goes on.
 	storageMoveReportInterval = 15 * time.Second
 	// The most that passes between two reports of a move whose run stands, even without news, and from when on a device
@@ -1205,6 +1211,8 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 	if engine == nil {
 		return
 	}
+	// since when the hosted store hasn't heard of the payment, zero for no such thing
+	var unheardSince time.Time
 	for job.ctx.Err() == nil {
 		migration, err := engine.Get(job.migrationId)
 		if err != nil {
@@ -1223,6 +1231,21 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 		wait, needNanoUsd, err := self.step(job, engine, migration)
 		if job.ctx.Err() != nil {
 			return
+		}
+		if errors.Is(err, errStorageMovePaymentUnheard) {
+			// the person has paid and reads nothing else here, unless the store keeps to it
+			err = nil
+			now := self.sidecar.clock.Now()
+			if unheardSince.IsZero() {
+				unheardSince = now
+			}
+			if now.Sub(unheardSince) < storageMovePaidTimeout {
+				self.show(job, StorageMoveWaitNone, 0)
+				self.await(job, storageMovePaidInterval)
+				continue
+			}
+		} else {
+			unheardSince = time.Time{}
 		}
 		if errors.Is(err, errStorageMoveStopped) {
 			// the loop says at once what it waits for now
@@ -1385,6 +1408,9 @@ func (self *StorageMoves) waitsForUnmetered(migrationId Id) bool {
 // A step that ended because the move may not run here any more: the app is closed, or the connection costs by the byte.
 var errStorageMoveStopped = errors.New("storage: the move may not run here now")
 
+// The hosted store refused a file of a move up for want of the payment that our servers had just answered is there.
+var errStorageMovePaymentUnheard = errors.New("storage: the hosted store hasn't heard of the payment")
+
 // Lets the engine go on for as long as the move may run here, and says what it waits for where it couldn't.
 func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration, files bool) (wait StorageMoveWait, needNanoUsd int64, err error) {
 	ctx, cancel := context.WithCancel(job.ctx)
@@ -1458,6 +1484,9 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 		return StorageMoveWaitApproval, 0, nil
 	case errors.Is(err, errStorageEnclaveRestart):
 		return StorageMoveWaitEnclaveRestart, 0, nil
+	case files && !migration.home() && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT):
+		// the files go only once our servers said that they may (filesWait)
+		return StorageMoveWaitPayment, 0, errStorageMovePaymentUnheard
 	case errors.Is(err, ErrStorageMoveUnpaid):
 		return StorageMoveWaitPayment, 0, nil
 	case errors.Is(err, ErrStorageDiskFull), errors.Is(err, syscall.ENOSPC):
