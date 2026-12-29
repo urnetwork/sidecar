@@ -75,6 +75,38 @@ func TestStorageHostedReposAreKept(t *testing.T) {
 	}
 }
 
+// A device drops the list as it goes over to another store, its own new one for instance. An answer to what it asked before
+// that says nothing of the store it uses since, and changes nothing. The next question is heard again.
+func TestStorageHostedReposDropAnAnswerFromBeforeTheListWent(t *testing.T) {
+	store, clock, configId, repoId := newEvsTestStore(t), newEvsTestClock(), NewId(), NewId()
+	stand := &testHostedStand{
+		view:  &storageHostedView{configRepoId: configId, repoIds: []Id{configId, repoId}, sources: []Id{NewId()}},
+		there: map[Id]bool{configId: true, repoId: true},
+	}
+	repos := newTestHostedRepos(t, store, clock, stand)
+	ask, told := repos.args.Ask, 0
+	repos.args.Added, repos.args.LogCame = func() { told += 1 }, func() { told += 1 }
+	repos.args.Ask = func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
+		there, err := ask(ctx, configRepoId, repoIds)
+		if len(stand.asked) == 1 {
+			// the device goes over while the answer is on its way
+			repos.clear()
+		}
+		return there, err
+	}
+	repos.wakeForTest()
+	for when, held := range map[string]*storageHostedRepos{"now": repos, "after a start": newTestHostedRepos(t, store, clock, stand)} {
+		if len(stand.asked) != 1 || held.any() || held.hasLog() || told != 0 {
+			t.Errorf("%s the list has %v and the log %t, by an answer from before it was dropped, and %d were told", when, held.repoIds, held.hasLog(), told)
+		}
+	}
+	clock.advance(storageHostedReposAskInterval)
+	repos.ask(t.Context())
+	if len(stand.asked) != 2 || !repos.has(repoId) || !repos.hasLog() || told != 2 {
+		t.Errorf("asked %d times, the next answer: %v, the log %t, %d told", len(stand.asked), repos.repoIds, repos.hasLog(), told)
+	}
+}
+
 // The hosted store is asked at the first use and when a source goes, never without a move, and a call that home didn't
 // answer has it asked at most once a minute. A question that fails changes nothing.
 func TestStorageHostedReposAreAskedFor(t *testing.T) {
