@@ -437,7 +437,8 @@ func (self *threadGitFileSystem) readPacks() error {
 
 // Opens the object directories the alternates file at name in root names, each absolute or from directory, and those
 // they name in turn (gitrepository-layout), up to AlternateCount. The device's store of a repo is one such
-// (git_borrow.go). One that is gone is passed over, as git does.
+// (git_borrow.go), and so is an enclave's container's, named by its path in there (git_container_store.go). One that is
+// gone is passed over, as git does.
 func (self *threadGitFileSystem) openAlternates(root *os.Root, name string, directory string) error {
 	content, err := threadReadSmall(root, name, self.settings.GitDirFileByteCount)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -458,7 +459,9 @@ func (self *threadGitFileSystem) openAlternates(root *os.Root, name string, dire
 			line = unquoted
 		}
 		line = filepath.FromSlash(line)
-		if !filepath.IsAbs(line) {
+		if filepath.IsAbs(line) {
+			line = self.settings.alternatePath(line)
+		} else {
 			line = filepath.Join(directory, line)
 		}
 		if self.settings.AlternateCount <= len(self.alternates) {

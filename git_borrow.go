@@ -49,6 +49,8 @@ import (
 const (
 	gitBorrowName     = ".git/ur/store"
 	gitAlternatesName = gitObjectsDirectory + "/info/alternates"
+	// Where an agents' container keeps its stores (git_container_store.go), by its own path.
+	gitContainerStoreRoot = "/var/lib/ur/git"
 	// The state file's one version.
 	gitBorrowStateVersion = 1
 )
