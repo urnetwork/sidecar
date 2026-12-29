@@ -208,6 +208,7 @@ This document refers to it rather than repeating it.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
+  SKL-1 to SKL-18 and SHL-1 to SHL-15 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -1124,6 +1125,9 @@ written, and the first release waits for none of the eight ([owner decision 1353
 Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the repository's own Go tests too.
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
+
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-18, and `ur bash` (§61) SHL-1 to SHL-15. All are the
+repository's own Go tests too. SKL-4 to SKL-7 and SKL-9 are being written.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
@@ -2178,6 +2182,39 @@ parentheses.
 | [SKO-7](#sko-7) | A draft with a broken command is never measured | P1 | with the part it tests | package tests |
 | [SKO-8](#sko-8) | A first skill for a library | P1 | with the part it tests | package tests |
 | [SKO-9](#sko-9) | Nothing leaves | P0 | with the part it tests | package tests |
+| [SKL-1](#skl-1) | Nothing leaves | P0 | third pass, on M13a | package tests |
+| [SKL-2](#skl-2) | The same request from everyone | P0 | third pass, on M13a | package tests |
+| [SKL-3](#skl-3) | Only a signed, newer pack | P0 | third pass, on M13a | package tests |
+| [SKL-4](#skl-4) | The writer never sees the skill | P0 | with the part it tests | package tests |
+| [SKL-5](#skl-5) | Three gates | P0 | with the part it tests | package tests |
+| [SKL-6](#skl-6) | The check doesn't move | P1 | with the part it tests | package tests |
+| [SKL-7](#skl-7) | The person takes each task | P0 | with the part it tests | package tests |
+| [SKL-8](#skl-8) | Search on the device | P1 | third pass, on M13a | package tests |
+| [SKL-9](#skl-9) | A scripted skill that helps, and one that doesn't | P1 | with the part it tests | package tests |
+| [SKL-10](#skl-10) | A library skill can't be altered | P0 | third pass, on M13a | package tests |
+| [SKL-11](#skl-11) | Fast, and offline | P1 | third pass, on M13a | package tests |
+| [SKL-12](#skl-12) | The build holds a jump | P0 | third pass, on M13a | package tests |
+| [SKL-13](#skl-13) | A flagged skill stays out | P0 | third pass, on M13a | package tests |
+| [SKL-14](#skl-14) | A withdrawn skill goes | P0 | third pass, on M13a | package tests |
+| [SKL-15](#skl-15) | The same bytes | P1 | third pass, on M13a | package tests |
+| [SKL-16](#skl-16) | The switch is the session's | P0 | third pass, on M13a | package tests |
+| [SKL-17](#skl-17) | `ur skillhub get` | P1 | third pass, on M13a | package tests |
+| [SKL-18](#skl-18) | The text in every session | P1 | third pass, on M13a | package tests |
+| [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
+| [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
+| [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
+| [SHL-4](#shl-4) | Looking costs nothing | P1 | third pass, on M13a | package tests |
+| [SHL-5](#shl-5) | No lost edit | P0 | third pass, on M13a | package tests |
+| [SHL-6](#shl-6) | One question | P0 | third pass, on M13a | package tests |
+| [SHL-7](#shl-7) | Never by itself | P0 | third pass, on M13a | package tests |
+| [SHL-8](#shl-8) | Secrets | P0 | third pass, on M13a | package tests |
+| [SHL-9](#shl-9) | As bash does it | P1 | third pass, on M13a | package tests |
+| [SHL-10](#shl-10) | `buffer` and `sync` | P0 | third pass, on M13a | package tests |
+| [SHL-11](#shl-11) | Only a known name leaves | P0 | third pass, on M13a | package tests |
+| [SHL-12](#shl-12) | Every `ur` command | P1 | third pass, on M13a | package tests |
+| [SHL-13](#shl-13) | Mail by thread | P1 | third pass, on M13a | package tests |
+| [SHL-14](#shl-14) | git in a folder | P0 | third pass, on M13a | package tests |
+| [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2525,6 +2562,38 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-211 | Openings counted in every measurement, drafts from failed runs, a first skill for a library | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | CO-212 | Five answers on many agents, as built | [MANY-7](#many-7) |
 | CO-213 | `ur jj` built now, and the sealed mirror trimmed | [JJ-13](#jj-13), [JJ-14](#jj-14) |
+| CO-214 | The research on tuned skills, taken into ours | [SKL-4](#skl-4), [SKL-9](#skl-9) |
+| CO-215 | SkillHub's skills in sidecar | [SKL-8](#skl-8), [SKL-11](#skl-11) |
+| CO-216 | Practice tasks that make a person's own skill better | [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-9](#skl-9) |
+| CO-217 | None of it told to anyone | [SKL-1](#skl-1), [SKL-2](#skl-2) |
+| CO-218 | One repository for a person's skills, and their index on each device | [SKL-10](#skl-10), [SKL-11](#skl-11) |
+| CO-219 | The release builds the library, and the apps take it from our api | [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-12](#skl-12), [SKL-14](#skl-14), [SKL-15](#skl-15) |
+| CO-220 | The answers on the library: every skill that passes the scanners, read-only beside a person's own | [SKL-10](#skl-10), [SKL-12](#skl-12), [SKL-13](#skl-13) |
+| CO-221 | The search measured on real tasks | [SKL-8](#skl-8) |
+| CO-222 | A switch on each session | [SKL-16](#skl-16) |
+| CO-223 | `ur skillhub` | [SKL-17](#skl-17) |
+| CO-224 | A text in every session on how to use `ur` | [SKL-18](#skl-18) |
+| CO-225 | That text covers every bundled command | [SKL-18](#skl-18) |
+| CO-226 | It says what to use in place of a command from bash | [SKL-18](#skl-18) |
+| CO-227 | `ur grep`, a front end to `ur rg` | [SHL-9](#shl-9) |
+| CO-228 | `ur bash`, starting no program | [SHL-1](#shl-1), [SHL-6](#shl-6) |
+| CO-229 | Here by default, in an enclave with `--enclave` | [SHL-7](#shl-7), [SHL-8](#shl-8) |
+| CO-230 | The network's files as folders | [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4) |
+| CO-231 | Saved as written, or together between `buffer` and `sync` | [SHL-5](#shl-5), [SHL-10](#shl-10) |
+| CO-232 | The answers on `ur bash`: secret repositories shown and locked | [SHL-3](#shl-3) |
+| CO-233 | Both built on the sidecar branches | [SKL-1](#skl-1), [SHL-1](#shl-1) |
+| CO-234 | The Unix commands | [SHL-9](#shl-9) |
+| CO-235 | Missing commands reported, by public names alone | [SHL-11](#shl-11) |
+| CO-236 | Every command of `ur` by its plain name | [SHL-12](#shl-12) |
+| CO-237 | How a clone and its folder go together | [SHL-14](#shl-14), [SKL-18](#skl-18) |
+| CO-238 | `/tmp` on the device, never in EVS | [SHL-1](#shl-1) |
+| CO-239 | No repository takes the place of a folder of the shell's | [SHL-2](#shl-2), [SHL-13](#shl-13) |
+| CO-240 | Every repository under `/evs` | [SHL-2](#shl-2) |
+| CO-241 | `go build` and `go run` | [SHL-12](#shl-12) |
+| CO-242 | A folder for each mail thread, named by its first message | [SHL-13](#shl-13) |
+| CO-243 | Mail at `/evs/mail` | [SHL-13](#shl-13) |
+| CO-244 | Git in the folder of every repository | [SHL-14](#shl-14), [SHL-15](#shl-15) |
+| CO-245 | Both sections built | [SKL-1](#skl-1), [SHL-1](#shl-1) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3465,6 +3534,8 @@ itself (10.1).
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
+| The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18) |
+| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -23461,6 +23532,344 @@ model that caches by itself.
 **It holds when** — A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench.
 
 *Being built, 2026-12-25; no test of it has run.*
+
+#### SKL. A private library of skills
+
+*From DESIGN-COMPUTE.md §60. They run on fakes and made-up skills: no model is called, and nothing is asked of a service of ours.*
+
+<a id="skl-1"></a>
+
+##### SKL-1. Nothing leaves
+
+*P0 · third pass, on M13a · package tests · from CO-217, R-SKL-1, D-SKL-1; §60.4, §60.8*
+
+**It holds when** — With every connection recorded, finding, opening and measuring skills reaches only the model the person picked and the network's usual hosts. Canaries in a search, a skill's name, a task and a result are in no request to URnetwork, GitHub, a registry or an index
+
+*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`. Practice tasks are not in it yet.
+
+<a id="skl-2"></a>
+
+##### SKL-2. The same request from everyone
+
+*P0 · third pass, on M13a · package tests · from CO-217, CO-219, D-SKL-1; §60.4*
+
+**It holds when** — Two devices with different work, networks and pack versions send the api the same requests, with no credential
+
+*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`.
+
+<a id="skl-3"></a>
+
+##### SKL-3. Only a signed, newer pack
+
+*P0 · third pass, on M13a · package tests · from CO-219, D-SKL-1; §60.4*
+
+**It holds when** — An app refuses a statement with one signature, another namespace or a lower counter, and a chunk with a changed byte. It goes on with the pack it has
+
+*In* skillpack/skillpack_test.go: `TestOnlyASignedNewerStatementIsTaken`. *In* skillpack/library_test.go: `TestLibraryOpensOnlyWhatWasSigned`. *In* skillhub/host_test.go: `TestHostKeepsAndDeletes`. In the server repo, skillorigin/origin_test.go has the api's half: `TestOriginKeepsItsPack`.
+
+<a id="skl-4"></a>
+
+##### SKL-4. The writer never sees the skill
+
+*P0 · with the part it tests · package tests · from CO-216, R-SKL-5, D-SKL-4; §60.5*
+
+**It holds when** — A canary in the skill's text is in no input of the session that writes the request and the check
+
+*Being built, 2026-12-28; no test of it has run.*
+
+<a id="skl-5"></a>
+
+##### SKL-5. Three gates
+
+*P0 · with the part it tests · package tests · from CO-216, R-SKL-5, D-SKL-5; §60.5*
+
+**It holds when** — A task that nothing passes, that a wrong result passes, or that its solution fails is dropped, and no measuring run is charged for it
+
+*Being built, 2026-12-28; no test of it has run.*
+
+<a id="skl-6"></a>
+
+##### SKL-6. The check doesn't move
+
+*P1 · with the part it tests · package tests · from CO-216, D-SKL-4; §60.5*
+
+**It holds when** — A session that edits the check to let its solution pass has its task dropped
+
+*Being built, 2026-12-28; no test of it has run.*
+
+<a id="skl-7"></a>
+
+##### SKL-7. The person takes each task
+
+*P0 · with the part it tests · package tests · from CO-216, R-SKL-5; §60.5*
+
+**It holds when** — A drafted task counts only once it is merged
+
+*Being built, 2026-12-28; no test of it has run.*
+
+<a id="skl-8"></a>
+
+##### SKL-8. Search on the device
+
+*P1 · third pass, on M13a · package tests · from CO-215, R-SKL-3; §60.4*
+
+**It holds when** — On the 200 sampled tasks, the right skill is in the first five at least 70% of the time, offline
+
+*In* skillpack/skillpack_test.go: `TestSkillHubItself`. It runs where `UR_SKILLHUB` and `UR_SKILLHUB_TASKS` name the two folders, which are not ours to keep here. On 2026-12-28 the right skill was in the first five for 73% of 189 tasks.
+
+<a id="skl-9"></a>
+
+##### SKL-9. A scripted skill that helps, and one that doesn't
+
+*P1 · with the part it tests · package tests · from CO-216, R-SKL-6; §60.5*
+
+**It holds when** — The maker's tasks tell them apart, with openings counted
+
+*Being built, 2026-12-28; no test of it has run.*
+
+<a id="skl-10"></a>
+
+##### SKL-10. A library skill can't be altered
+
+*P0 · third pass, on M13a · package tests · from CO-218, D-SKL-7; §60.4*
+
+**It holds when** — A file changed under `library/`, on disk or by a writer, is refused when it is read. An agent's change under `own/` waits for the person
+
+*In* skillpack/skillpack_test.go: `TestAnAlteredPackIsRefused`. *In* skill_library_test.go: `TestAnAgentsSkillWaitsForThePerson`, `TestAnUntrustedOwnSkillSaysSo`.
+
+<a id="skl-11"></a>
+
+##### SKL-11. Fast, and offline
+
+*P1 · third pass, on M13a · package tests · from CO-215; §60.4*
+
+**It holds when** — With no network, a search over the library and 100 own skills answers within 50 ms on the slowest supported phone
+
+*In* skillpack/skillpack_test.go: `TestSkillHubItself`. On a desktop a search takes 1 to 3 ms. No phone was measured yet.
+
+<a id="skl-12"></a>
+
+##### SKL-12. The build holds a jump
+
+*P0 · third pass, on M13a · package tests · from CO-219, CO-220, D-SKL-8; §60.4*
+
+**It holds when** — A SkillHub with 6% of its skills changed publishes nothing and says so. With 4% it ships. A rerun that names the change ships it once
+
+*In* skillpack/skillpack_test.go: `TestAnUnusualChangeIsHeld`. *In* cmd/skillpack/main_test.go: `TestAChangePastTheLimitsWaits`, `TestOnlyNewFlagsHoldAPack`.
+
+<a id="skl-13"></a>
+
+##### SKL-13. A flagged skill stays out
+
+*P0 · third pass, on M13a · package tests · from CO-220, R-SKL-4; §60.4*
+
+**It holds when** — A planted harmful skill is in neither file of the pack, and its name is found by no search
+
+*In* cmd/skillpack/main_test.go: `TestAFlaggedSkillStaysOut`. *In* skill_scan_test.go: `TestSkillFileFlagNamesWhatKeepsASkillOut`.
+
+<a id="skl-14"></a>
+
+##### SKL-14. A withdrawn skill goes
+
+*P0 · third pass, on M13a · package tests · from CO-219, D-SKL-8; §60.4*
+
+**It holds when** — After a pack without it, an online device's next daily check removes it, and the next run can't open it
+
+*In* skillpack/library_test.go: `TestLibraryTakesOnlyANewerPack`. *In* skillhub/host_test.go: `TestHostKeepsAndDeletes`. *In* cmd/skillpack/main_test.go: `TestAFlaggedSkillStaysOut`.
+
+<a id="skl-15"></a>
+
+##### SKL-15. The same bytes
+
+*P1 · third pass, on M13a · package tests · from CO-219, D-SKL-8; §60.4*
+
+**It holds when** — Two builds of one commit make the same pack, and the second publishes no new version
+
+*In* skillpack/skillpack_test.go: `TestPackIsSearchedAndMadeAlike`. *In* cmd/skillpack/main_test.go: `TestAChangePastTheLimitsWaits`.
+
+<a id="skl-16"></a>
+
+##### SKL-16. The switch is the session's
+
+*P0 · third pass, on M13a · package tests · from CO-222, R-SKL-9, D-SKL-9; §60.4*
+
+**It holds when** — Of two sessions on one device, the one with the library on finds and opens a library skill, and the other finds only its own. Turning it off takes effect at the next call
+
+*In* skill_library_test.go: `TestSkillLibrarySwitchIsTheSessions`, `TestSkillsFindGoesByTheSwitch`.
+
+<a id="skl-17"></a>
+
+##### SKL-17. `ur skillhub get`
+
+*P1 · third pass, on M13a · package tests · from CO-223, R-SKL-10, D-SKL-9; §60.4*
+
+**It holds when** — A skill got on one device is found by a session on another with its library off. A newer pack doesn't change it. From an agent, it waits for the person
+
+*In* skill_library_test.go: `TestSkillGetAndRemove`. *In* cli/cmd_skillhub_test.go: `TestUrSkillhub`.
+
+<a id="skl-18"></a>
+
+##### SKL-18. The text in every session
+
+*P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237; §60.7a*
+
+**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added
+
+*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. It was measured on Codex with two models: 60.7a.
+
+#### SHL. `ur bash`
+
+*From DESIGN-COMPUTE.md §61. They run on fakes and made-up skills: no model is called, and nothing is asked of a service of ours.*
+
+<a id="shl-1"></a>
+
+##### SHL-1. No program, no disk
+
+*P0 · third pass, on M13a · package tests · from CO-228, CO-238; §61.2, §61.8*
+
+**It holds when** — Over a corpus of scripts, no process starts and no file of the computer outside `/tmp` is opened, by a watch on both. In our Harness, `/tmp` holds nothing of another session or program, and no link or `..` leads out of it
+
+*In* bash/reach_test.go: `TestReachesNothingOutsideItsFiles`, `TestLinksLeadThroughTheTree`, `TestUnpacksOnlyBelowItsFolder`.
+
+<a id="shl-2"></a>
+
+##### SHL-2. All of EVS
+
+*P0 · third pass, on M13a · package tests · from CO-230, CO-240; §61.2*
+
+**It holds when** — `ls /evs` lists every repository the session may read, and the locked ones. A file in each is reached by `cat`, `find` and `grep -r` from `/evs`
+
+*In* urbash/evs_fake_test.go: `TestScriptsOverEvs`. *In* daemon_script_test.go: `TestScriptReposAreNamedAndLocked`.
+
+<a id="shl-3"></a>
+
+##### SHL-3. What is locked
+
+*P0 · third pass, on M13a · package tests · from CO-232; §61.2*
+
+**It holds when** — A secret repository shows by name alone. Its files' names, sizes, dates and content are in no output, error, search result or completion
+
+*In* daemon_script_test.go: `TestScriptReposAreNamedAndLocked`.
+
+<a id="shl-4"></a>
+
+##### SHL-4. Looking costs nothing
+
+*P1 · third pass, on M13a · package tests · from CO-230; §61.2*
+
+**It holds when** — `ls -R /evs` and `find /evs -name` over 100,000 files fetch no file's content
+
+*In* urbash/evs_fake_test.go: `TestListingAsksForSizesOnlyWhenTheyAreShown`. Not measured over 100,000 files yet.
+
+<a id="shl-5"></a>
+
+##### SHL-5. No lost edit
+
+*P0 · third pass, on M13a · package tests · from CO-231; §61.3*
+
+**It holds when** — A file changed elsewhere during a script is never overwritten, and the script says which, with a buffer and without
+
+*In* urbash/evs_fake_test.go: `TestNeverSavesOverANewerVersion`. *In* bash/save_test.go: `TestAFileThatIsNotSavedFailsItsStatement`.
+
+<a id="shl-6"></a>
+
+##### SHL-6. One question
+
+*P0 · third pass, on M13a · package tests · from CO-228; §61.5*
+
+**It holds when** — A loop of ten sends stops at the first, with one approval waiting
+
+*In* scriptevs/shell_test.go: `TestShellEndsAtACommandThatWaits`. *In* harness_shell_test.go: `TestShellCommandWaitsForThePersonAlone`.
+
+<a id="shl-7"></a>
+
+##### SHL-7. Never by itself
+
+*P0 · third pass, on M13a · package tests · from CO-229; §61.6*
+
+**It holds when** — No script reaches an enclave without `--enclave`
+
+*In* cli/cmd_bash_test.go: `TestUrBashStandIn`, `TestUrBashConfirm`. *In* cli/cmd_bash_here_test.go: `TestUrBashHere`.
+
+<a id="shl-8"></a>
+
+##### SHL-8. Secrets
+
+*P0 · third pass, on M13a · package tests · from CO-229; §61.5, §61.6*
+
+**It holds when** — A script with a stand-in is refused here, and no value is ever in a variable
+
+*In* cli/cmd_bash_here_test.go: `TestUrBashHere`.
+
+<a id="shl-9"></a>
+
+##### SHL-9. As bash does it
+
+*P1 · third pass, on M13a · package tests · from CO-234; §61.4*
+
+**It holds when** — The corpus prints the same here and under GNU bash, but for what 61.4 leaves out
+
+*In* bash/corpus_test.go: `TestCorpusAnswersAsBashDoes`, `TestRefusesWhatItCannotRunBeforeItBegins`. *In* cli/cmd_rg_test.go: `TestUrGrepReadsGnuWords`. The answers are recorded from bash and the GNU tools by tools/bashcorpus.
+
+<a id="shl-10"></a>
+
+##### SHL-10. `buffer` and `sync`
+
+*P0 · third pass, on M13a · package tests · from CO-231; §61.3*
+
+**It holds when** — Without a buffer, each file is on another device before the script ends. With one, nothing is until `sync`, and then all of it in one push for each repository. A script that ends or fails inside a buffer changes nothing
+
+*In* urbash/evs_fake_test.go: `TestBufferHoldsUntilSync`. *In* daemon_script_test.go: `TestScriptSavesInOnePush`.
+
+<a id="shl-11"></a>
+
+##### SHL-11. Only a known name leaves
+
+*P0 · third pass, on M13a · package tests · from CO-235; §61.4*
+
+**It holds when** — With the setting off, nothing is sent. With it on, a missing `ffmpeg` with a canary as its argument sends `ffmpeg` alone, a missing `./canary.sh` sends "other", and no request holds a token
+
+*In* missing_commands_test.go: `TestOnlyKnownNamesOfMissingCommandsLeave`, `TestAMissingCommandsReportIsBounded`. *In* knowncommands/knowncommands_test.go: `TestOnlyPublicNamesAreKnown`. *In* cli/cmd_bash_here_test.go: `TestUrBashNotesWhatIsMissing`. The server repo has the api's half, beside controller/missing_command_controller.go.
+
+<a id="shl-12"></a>
+
+##### SHL-12. Every `ur` command
+
+*P1 · third pass, on M13a · package tests · from CO-236, CO-241; §61.4*
+
+**It holds when** — Each command that `ur help` lists runs in `ur bash` by its plain name, but for those of 61.4's list, and those run with `ur` in front
+
+*In* cli/cmd_bash_here_test.go: `TestUrBashNamesItsFilesToCommands`, `TestNoUrCommandHidesAUnixOne`.
+
+<a id="shl-13"></a>
+
+##### SHL-13. Mail by thread
+
+*P1 · third pass, on M13a · package tests · from CO-242, CO-243; §61.2*
+
+**It holds when** — Two messages of a conversation and one of another with the same subject and day are in two folders, named by the day and subject of each first message. A later answer changes no name. A write or `rm` there is refused, and an agent's shell gets no mail that `ur mail` refuses it
+
+*In* urbash/mail_files_test.go: `TestMailIsAFolderForEachThread`, `TestARepositoryCalledMailKeepsItsPlace`.
+
+<a id="shl-14"></a>
+
+##### SHL-14. git in a folder
+
+*P0 · third pass, on M13a · package tests · from CO-237, CO-244; §61.2*
+
+**It holds when** — In a Git repository's folder, a file changed, committed and pushed is on another device after the push and not before. Two agents' changes are in two copies. In any other, `git log` has a commit for each save
+
+*In* daemon_script_copy_test.go: `TestScriptChangesAGitRepoInItsWorkingCopy`, `TestScriptHistoryIsTheReposVersions`. *In* cli/cmd_bash_here_test.go: `TestUrBashGitInAFolder`. *In* script_copies_keep_test.go: `TestOldScriptCopiesGoOnceNothingIsOnlyThere`.
+
+<a id="shl-15"></a>
+
+##### SHL-15. Looking makes no clone
+
+*P1 · third pass, on M13a · package tests · from CO-244; §61.2*
+
+**It holds when** — `ls -Ra /evs`, `grep -r` and `find` over 100 repositories make no working copy, and print nothing of any `.git` but its name in `ls -a`
+
+*In* urbash/evs_fake_test.go: `TestAGitFolderIsPassedBy`.
 
 #### TUNE. Tuning in the app
 
