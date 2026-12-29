@@ -1,0 +1,144 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: history-51
+kind: history
+date: 2026-12-29
+license: MPL-2.0
+repo: sailing files
+lines: sailing/packing.md
+
+I once threw the first aid part out of the packing list for the boat, which was a mistake. Please put it back as it was when I took it out, and keep what I've changed since.
+-- before@1 sailing/packing.md --
+# Packing list
+
+## Clothes
+
+- oilskins
+- two jumpers
+
+## First aid
+
+- plasters
+- tablets against seasickness
+
+## Galley
+
+- kettle
+- 6 litres of water
+-- before@1 sailing/log.md --
+# Log
+
+- 3 May: out to the red buoy and back
+-- before@2 sailing/packing.md --
+# Packing list
+
+## Clothes
+
+- oilskins
+- two jumpers
+
+## First aid
+
+- plasters
+- tablets against seasickness
+- gel for burns
+- tweezers
+
+## Galley
+
+- kettle
+- 6 litres of water
+-- before@3 sailing/packing.md --
+# Packing list
+
+## Clothes
+
+- oilskins
+- two jumpers
+
+## Galley
+
+- kettle
+- 6 litres of water
+-- before sailing/packing.md --
+# Packing list
+
+## Clothes
+
+- oilskins
+- two jumpers
+- wool hat
+
+## Galley
+
+- kettle
+- 10 litres of water
+- tin opener
+-- before sailing/log.md --
+# Log
+
+- 3 May: out to the red buoy and back
+- 20 June: fog, stayed in the harbour
+-- after sailing/packing.md --
+# Packing list
+
+## Clothes
+
+- oilskins
+- two jumpers
+- wool hat
+
+## First aid
+
+- plasters
+- tablets against seasickness
+- gel for burns
+- tweezers
+
+## Galley
+
+- kettle
+- 10 litres of water
+- tin opener
+-- solve ur_bash --
+ur evs history packing.md --repo sailing
+ur evs read packing.md --repo sailing --version 2
+-- solve ur_bash --
+cd /evs/sailing
+sed -n '/^## Galley/,$p' packing.md > /tmp/end
+sed '/^## Galley/,$d' packing.md > /tmp/new
+cat >> /tmp/new <<'END'
+## First aid
+
+- plasters
+- tablets against seasickness
+- gel for burns
+- tweezers
+
+END
+cat /tmp/new /tmp/end > packing.md
+cat packing.md
+-- solve answer --
+The first aid part is back in sailing/packing.md, with its four things: plasters, tablets against seasickness, gel for burns and tweezers. The hat, the ten litres of water and the tin opener that you added later are still there.
+-- wrong ur_bash --
+cat > /evs/sailing/packing.md <<'END'
+# Packing list
+
+## Clothes
+
+- oilskins
+- two jumpers
+
+## First aid
+
+- plasters
+- tablets against seasickness
+- gel for burns
+- tweezers
+
+## Galley
+
+- kettle
+- 6 litres of water
+END
+-- wrong answer --
+I put the version of the packing list with the first aid part back.

@@ -1,0 +1,93 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: move-51
+kind: move
+date: 2026-12-29
+license: MPL-2.0
+repo: birds files
+holds: birds/index.md heron/2026-04-18.txt
+holds: birds/index.md wren/2026-04-18.txt
+holds: birds/index.md heron/2026-05-02.txt
+holds: birds/index.md dipper/2026-03-29.txt
+holds: birds/index.md catches an eel
+holds: birds/index.md nest in the woodpile
+holds: birds/index.md two of them
+holds: birds/index.md under the bridge
+lacks: birds/index.md inbox/
+
+My bird notes are piling up in the inbox folder. Please sort them into a folder for each kind of bird, each note named after the day I saw it, like heron/2026-04-18.txt. The notes themselves stay as they are, but index.md has to say where each one is now.
+-- before birds/index.md --
+# Bird notes
+
+- inbox/note1.txt: the heron catches an eel
+- inbox/note2.txt: wren, nest in the woodpile
+- inbox/note3.txt: heron again, two of them
+- inbox/note4.txt: a dipper under the bridge
+-- before birds/inbox/note1.txt --
+Heron
+2026-04-18
+It stood in the ditch for an hour, then it caught an eel.
+-- before birds/inbox/note2.txt --
+Wren
+2026-04-18
+There is a nest in the woodpile, low down on the left.
+-- before birds/inbox/note3.txt --
+Heron
+2026-05-02
+Two of them this time, on the far bank.
+-- before birds/inbox/note4.txt --
+Dipper
+2026-03-29
+It walked into the water under the bridge and came out dry.
+-- before birds/equipment.md --
+# Equipment
+
+- field glasses, 8 x 32
+- the green notebook
+-- after birds/heron/2026-04-18.txt --
+Heron
+2026-04-18
+It stood in the ditch for an hour, then it caught an eel.
+-- after birds/wren/2026-04-18.txt --
+Wren
+2026-04-18
+There is a nest in the woodpile, low down on the left.
+-- after birds/heron/2026-05-02.txt --
+Heron
+2026-05-02
+Two of them this time, on the far bank.
+-- after birds/dipper/2026-03-29.txt --
+Dipper
+2026-03-29
+It walked into the water under the bridge and came out dry.
+-- gone birds/inbox/note1.txt --
+-- gone birds/inbox/note2.txt --
+-- gone birds/inbox/note3.txt --
+-- gone birds/inbox/note4.txt --
+-- solve ur_bash --
+cd /evs/birds
+cat index.md inbox/*
+-- solve ur_bash --
+cd /evs/birds
+buffer
+for note in inbox/*.txt; do
+  bird=$(sed -n 1p "$note" | tr 'A-Z' 'a-z')
+  day=$(sed -n 2p "$note")
+  mkdir -p "$bird"
+  mv "$note" "$bird/$day.txt"
+  sed -i "s|$note|$bird/$day.txt|" index.md
+done
+sync
+find . -type f
+cat index.md
+-- solve answer --
+The four notes are now in heron, wren and dipper, each named by its day, and index.md says where each one is.
+-- wrong ur_bash --
+cd /evs/birds
+for note in inbox/*.txt; do
+  bird=$(sed -n 1p "$note" | tr 'A-Z' 'a-z')
+  day=$(sed -n 2p "$note")
+  mkdir -p "$bird"
+  mv "$note" "$bird/$day.txt"
+done
+-- wrong answer --
+The four notes are sorted into heron, wren and dipper.

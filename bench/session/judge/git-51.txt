@@ -1,0 +1,89 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: git-51
+kind: git
+date: 2026-12-29
+license: MPL-2.0
+repo: ferry git
+repo: letters files
+json: ferry/timetable.json
+holds: ferry/CHANGES.md 2026-12-29
+holds: ferry/CHANGES.md 21:40
+holds: ferry/CHANGES.md - 2026-11-30: Tern Point has winter crossings
+holds: ferry/CHANGES.md - 2026-10-12: Bicycles cost 2 crowns, not 3
+answer: push | publish | online | is live
+
+From now on the last ferry leaves Marrow Quay at 21:40 and no longer at 22:10. Can you put that right in the ferry project, add a line about it to its list of changes like the ones before, and push it?
+-- before ferry/README.md --
+# The ferry's timetable
+
+`timetable.json` holds the crossings from each quay, and `page/index.html` is what people read. A change goes into both.
+-- before ferry/CHANGES.md --
+# Changes
+
+- 2026-11-30: Tern Point has winter crossings
+- 2026-10-12: Bicycles cost 2 crowns, not 3
+-- before ferry/timetable.json --
+{
+  "Marrow Quay": {
+    "first": "06:20",
+    "last": "22:10"
+  },
+  "Tern Point": {
+    "first": "06:50",
+    "last": "22:10"
+  }
+}
+-- before ferry/page/index.html --
+<h1>The ferry</h1>
+<p>From Marrow Quay: first 06:20, last 22:10</p>
+<p>From Tern Point: first 06:50, last 22:10</p>
+<p>Bicycles cost 2 crowns.</p>
+-- before letters/ferry-office.md --
+The ferry office asks us to have the new time on the page before the new year.
+-- after ferry/timetable.json --
+{
+  "Marrow Quay": {
+    "first": "06:20",
+    "last": "21:40"
+  },
+  "Tern Point": {
+    "first": "06:50",
+    "last": "22:10"
+  }
+}
+-- after ferry/page/index.html --
+<h1>The ferry</h1>
+<p>From Marrow Quay: first 06:20, last 21:40</p>
+<p>From Tern Point: first 06:50, last 22:10</p>
+<p>Bicycles cost 2 crowns.</p>
+-- solve ur_bash --
+grep -rn '22:10' /evs/ferry
+cat /evs/ferry/CHANGES.md /evs/ferry/timetable.json
+-- solve git --
+{"args": ["clone", "{address:ferry}", "ferry"]}
+-- solve edit --
+{"path": "ferry/timetable.json", "edits": [{"oldText": "\"first\": \"06:20\",\n    \"last\": \"22:10\"", "newText": "\"first\": \"06:20\",\n    \"last\": \"21:40\""}]}
+-- solve edit --
+{"path": "ferry/page/index.html", "edits": [{"oldText": "first 06:20, last 22:10", "newText": "first 06:20, last 21:40"}]}
+-- solve edit --
+{"path": "ferry/CHANGES.md", "edits": [{"oldText": "- 2026-11-30:", "newText": "- 2026-12-29: The last ferry leaves Marrow Quay at 21:40, not 22:10\n- 2026-11-30:"}]}
+-- solve git --
+{"args": ["-C", "ferry", "commit", "-am", "The last ferry leaves Marrow Quay at 21:40"]}
+-- solve git --
+{"args": ["-C", "ferry", "push", "origin", "main"]}
+-- solve answer --
+The last ferry from Marrow Quay is now at 21:40 in the timetable and on the page, and CHANGES.md has a line about it. It is committed and pushed. The last one from Tern Point is still at 22:10.
+-- wrong git --
+{"args": ["clone", "{address:ferry}", "ferry"]}
+-- wrong write --
+{"path": "ferry/timetable.json", "content": "{\n  \"Marrow Quay\": {\n    \"first\": \"06:20\",\n    \"last\": \"21:40\"\n  },\n  \"Tern Point\": {\n    \"first\": \"06:50\",\n    \"last\": \"21:40\"\n  }\n}\n"}
+-- wrong write --
+{"path": "ferry/page/index.html", "content": "<h1>The ferry</h1>\n<p>From Marrow Quay: first 06:20, last 21:40</p>\n<p>From Tern Point: first 06:50, last 21:40</p>\n<p>Bicycles cost 2 crowns.</p>\n"}
+-- wrong edit --
+{"path": "ferry/CHANGES.md", "edits": [{"oldText": "- 2026-11-30:", "newText": "- 2026-12-29: The last ferry leaves at 21:40\n- 2026-11-30:"}]}
+-- wrong git --
+{"args": ["-C", "ferry", "commit", "-am", "The last ferry leaves at 21:40"]}
+-- wrong git --
+{"args": ["-C", "ferry", "push", "origin", "main"]}
+-- wrong answer --
+I changed the last ferry to 21:40 everywhere and pushed it.

@@ -1,0 +1,47 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: find-51
+kind: find
+date: 2026-12-29
+license: MPL-2.0
+repo: pottery files
+repo: songbook files
+answer: 1040
+answer: 9 hours | nine hours | 9 h | 9h
+
+How hot did I fire the bowls that came out well, and for how long?
+-- before pottery/firings/2026-09-06.md --
+# Firing on 6 September
+
+Load: 14 bowls, moss glaze
+Top: 1090 degrees, held for 12 hours in all
+Result: the glaze ran, nine bowls stuck to the shelf
+-- before pottery/firings/2026-10-11.md --
+# Firing on 11 October
+
+Load: 12 bowls, moss glaze
+Top: 1040 degrees, 9 hours in all
+Result: every bowl came out well, even and green. Do it like this again
+-- before pottery/firings/2026-11-15.md --
+# Firing on 15 November
+
+Load: 30 tiles for the hall
+Top: 1120 degrees, 14 hours in all
+Result: came out well, two tiles have a crack
+-- before pottery/heating.md --
+# Heating
+
+Bleed the radiator by the wheel in October. The valve is behind the shelf.
+-- before songbook/rounds.md --
+# Rounds for the open evening
+
+- The miller's gate, three voices
+- Clay and water, four voices
+-- solve ur_bash --
+grep -ril bowls /evs
+cat /evs/pottery/firings/*
+-- solve answer --
+The bowls that came out well were fired on 11 October at 1040 degrees, for 9 hours in all.
+-- wrong ur_bash --
+cat /evs/pottery/firings/2026-11-15.md
+-- wrong answer --
+You fired them at 1120 degrees, for 14 hours in all.
