@@ -252,7 +252,9 @@ func (self *Harness) followLost(runId Id) {
 	if self.openRuns == nil || self.runReader == nil {
 		return
 	}
+	self.noteFollowed(runId, 1)
 	self.beside(func(ctx context.Context) {
+		defer self.noteFollowed(runId, -1)
 		for {
 			wait := self.settings.SessionClaimAskAgainAfter
 			if self.sessionClaims != nil {
@@ -270,6 +272,32 @@ func (self *Harness) followLost(runId Id) {
 				return
 			}
 		}
+	})
+}
+
+// Counts change more followers of the run.
+func (self *Harness) noteFollowed(runId Id, change int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.followedRuns[runId] += change; self.followedRuns[runId] == 0 {
+		delete(self.followedRuns, runId)
+	}
+}
+
+// Whether run is a launched child's whose parent has a run that isn't open yet and is followed. A child that opens before its parent
+// stays without one: what it spends would count against no budget of the parent's, and the parent would hear nothing of it.
+func (self *Harness) opensAfterParent(run *harnessOpenRun) bool {
+	if run.Parent == nil {
+		return false
+	}
+	runs, err := self.openRuns.List()
+	if err != nil {
+		return true
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.agents[*run.Parent] == nil && slices.ContainsFunc(runs, func(other *harnessOpenRun) bool {
+		return other.AgentId == *run.Parent && 0 < self.followedRuns[other.RunId]
 	})
 }
 
@@ -295,7 +323,7 @@ func (self *Harness) reopenLost(ctx context.Context, runId Id) bool {
 	}
 	agent, err := self.reopenOnce(ctx, runs[i])
 	if err != nil {
-		// held still, or no answer that says who has it or what the run recorded
+		// held still, no answer that says who has it or what the run recorded, or its parent waits for one
 		return !harnessReopensLater(err)
 	}
 	if agent != nil {
@@ -310,6 +338,9 @@ func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (*harn
 	defer self.reopenLock.Unlock()
 	if _, open := self.agentOf(run.AgentId); open {
 		return nil, nil
+	}
+	if self.opensAfterParent(run) {
+		return nil, errHarnessParentNotOpen
 	}
 	agent, err := self.reopen(ctx, run)
 	var moved *SessionMovedError

@@ -273,6 +273,24 @@ func (self *testAgentsPersonStateEnv) interceptLease(beforeLease func() error) I
 	return agentsRepoId
 }
 
+// Has evs refuse the reader's lease of an agent's own repo until leased holds: that repo.
+func (self *testAgentsPersonStateEnv) refuseLease(name AgentName, leased *atomic.Bool) Id {
+	self.t.Helper()
+	view, err := self.reader.Card(self.ctx, name)
+	if err != nil || view.Card.AgentRepo == (Id{}) {
+		self.t.Fatalf("%s has no repo of its own: %v", name, err)
+	}
+	refusedId, repo := view.Card.AgentRepo, self.reader.args.Repo
+	self.reader.args.Repo = func(repoId Id) AgentsRepoAccess {
+		access := repo(repoId)
+		if repoId == refusedId {
+			return &testAgentsUnleasedRepo{testAgentsRepoAs: access.(*testAgentsRepoAs), leased: leased}
+		}
+		return access
+	}
+	return refusedId
+}
+
 // A replacement can land after WatchPerson returns while no lease can report it and both versions count as active.
 func TestAgentsPersonStateReconcilesReplacementBeforeLease(t *testing.T) {
 	env := newTestAgentsPersonStateEnv(t)
@@ -388,15 +406,153 @@ func TestAgentsPersonStateRetriesRefusedLeaseFromZero(t *testing.T) {
 	if got := env.world.watcherCount(repoId); got != 1 {
 		t.Fatalf("the primary lease retry left %d subscriptions", got)
 	}
-	if err := clock.AwaitTimers(env.ctx, 1); err != nil {
-		t.Fatal(err)
-	}
+	// the inbox is read once more, for what came to it before the lease
+	env.awaitPass(1)
 	clock.Advance(15*time.Minute - retry)
 	env.awaitChange(0)
 	select {
 	case err := <-env.passed:
 		t.Fatalf("the status needed a second inbox pass, returned %v", err)
 	default:
+	}
+}
+
+// A watch's delivered messages, each by its body.
+func (self *testAgentsPersonStateEnv) deliverTo(told chan<- string) func(*AgentThreadMessage, *AgentNotification) error {
+	return func(message *AgentThreadMessage, _ *AgentNotification) error {
+		told <- message.Body
+		return nil
+	}
+}
+
+// Has the clock pass wait, once the watch waits for timerCount timers, and the pass it makes then.
+func (self *testAgentsPersonStateEnv) passAfter(passed <-chan error, timerCount int, wait time.Duration) error {
+	self.t.Helper()
+	if err := self.world.timers.AwaitTimers(self.ctx, timerCount); err != nil {
+		self.t.Fatalf("the watch asks for no lease again: %v", err)
+	}
+	self.world.timers.Advance(wait)
+	select {
+	case err := <-passed:
+		return err
+	case <-self.ctx.Done():
+		self.t.Fatal("the watch made no pass")
+		return nil
+	}
+}
+
+// The network's log names an agent's new repo a moment before evs keeps a lease of it, and no change says when it does. The
+// person's watch reads the repo and asks again a moment later, so that a reply that lands there afterwards is told.
+func TestPersonWatchAsksAgainForALeaseItWasRefused(t *testing.T) {
+	const pause = 50 * time.Millisecond
+	env := newTestAgentsUnreadCardEnv(t)
+	env.world.settings.WatchPassMinInterval = pause
+	leased := &atomic.Bool{}
+	repoId := env.refuseLease("builder", leased)
+	told := make(chan string, 8)
+	watch, passed := env.beginDelivery(nil, env.deliverTo(told))
+	<-passed
+	if baselined, err := testAgentsPersonBaselined(watch); err != nil || !baselined {
+		t.Fatalf("the first pass, which read every repo, took no baseline: %v", err)
+	}
+	leased.Store(true)
+	if err := env.passAfter(passed, 2, pause); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.world.watcherCount(repoId); got != 1 {
+		t.Fatalf("%d leases of the agent's repo", got)
+	}
+	if err := env.world.timers.AwaitTimers(env.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.writer.Send(env.ctx, &AgentSendArgs{From: "scout", To: "builder", Body: "from scout"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.passAfter(passed, 1, pause); err != nil {
+		t.Fatal(err)
+	}
+	testAgentsPersonExpectMessages(t, told, "from scout")
+}
+
+// evs may refuse the lease of one repo for as long as the watch runs. What comes to the others is told at once, and what
+// comes to that repo at the next try.
+func TestPersonWatchWithoutOneLeaseTellsWhatTheOthersHear(t *testing.T) {
+	const pause = 50 * time.Millisecond
+	env := newTestAgentsUnreadCardEnv(t)
+	env.world.settings.WatchPassMinInterval = pause
+	env.refuseLease("builder", &atomic.Bool{})
+	told := make(chan string, 8)
+	_, passed := env.beginDelivery(nil, env.deliverTo(told))
+	<-passed
+	var unleased *agentsUnleasedError
+	if err := env.passAfter(passed, 2, pause); !errors.As(err, &unleased) {
+		t.Fatalf("the pass without a lease answered %v", err)
+	}
+	send := func(from AgentName, to AgentName, body string) {
+		t.Helper()
+		if _, err := env.writer.Send(env.ctx, &AgentSendArgs{From: from, To: to, Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the pause after a pass, and twice as long until the next try
+	if err := env.world.timers.AwaitTimers(env.ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	send("builder", "scout", "to scout")
+	if err := env.passAfter(passed, 2, pause); !errors.As(err, &unleased) {
+		t.Fatalf("the pass for the other repo's change answered %v", err)
+	}
+	testAgentsPersonExpectMessages(t, told, "to scout")
+	if err := env.world.timers.AwaitTimers(env.ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	send("scout", "builder", "to builder")
+	if err := env.passAfter(passed, 2, 4*pause); !errors.As(err, &unleased) {
+		t.Fatalf("the pass at the next try answered %v", err)
+	}
+	testAgentsPersonExpectMessages(t, told, "to builder")
+}
+
+// A message to every agent that landed in the agents repo while evs refused its lease changes nothing that the lease then
+// reports, where another read of the device was past it. It is told once the lease is had.
+func TestPersonWatchReadsTheAgentsRepoOnceItsLeaseIsHad(t *testing.T) {
+	env := newTestAgentsUnreadCardEnv(t)
+	refused := &atomic.Bool{}
+	refused.Store(true)
+	repoId := env.interceptLease(func() error {
+		if refused.Load() {
+			return ErrEvsSubscriptionInvalid
+		}
+		return nil
+	})
+	told := make(chan string, 8)
+	watch, err := env.reader.WatchPerson(env.ctx, &AgentPersonWatchArgs{
+		Deliver: env.deliverTo(told), Changed: func() {}, Passed: func(err error) { env.passed <- err },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watch.Close()
+	env.awaitPass(1)
+	if _, err := env.writer.Broadcast(env.ctx, &AgentSendArgs{From: "builder", Body: "to every agent"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.world.watcherCount(repoId); got != 0 || len(told) != 0 {
+		t.Fatalf("%d leases before the watch was given one, %d messages told", got, len(told))
+	}
+	refused.Store(false)
+	env.world.timers.Advance(env.world.settings.WatchRetryWait)
+	select {
+	case err := <-env.passed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-env.ctx.Done():
+		t.Fatal("the watch had the lease and did not read what came before it")
+	}
+	testAgentsPersonExpectMessages(t, told, "to every agent")
+	if got := env.world.watcherCount(repoId); got != 1 {
+		t.Errorf("%d leases of the agents repo", got)
 	}
 }
 

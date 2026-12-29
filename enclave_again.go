@@ -257,9 +257,10 @@ func enclaveAcceptedTerms(ctx context.Context, review EnclaveLaunchReview, nowMs
 // Tells a launch that its seller is asked now.
 type enclaveAskedContextKey struct{}
 
-// Calls the launch's own function, where ctx carries one. A host calls it once nothing on this device refuses the launch
-// any more, just before it asks the seller: one that ends without it made nothing, and no list shows it.
-func enclaveSellerAsked(ctx context.Context) {
+// Tells the launch that ctx is of, if any, that its seller is asked now. An EnclaveLaunchHost's Run calls it once nothing
+// on this device refuses the launch any more, just before it asks the seller: one that ends without it made nothing, and
+// no list shows it.
+func EnclaveSellerAsked(ctx context.Context) {
 	if asked, ok := ctx.Value(enclaveAskedContextKey{}).(func()); ok {
 		asked()
 	}

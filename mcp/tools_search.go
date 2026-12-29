@@ -181,8 +181,8 @@ func mcpSearchError(err error) error {
 
 // Takes one of the call's session's searches (McpSession.AdmitSearch) within the call's wait_ms, its default where
 // it names none: busy, retryable, past it. Answers the release and the wait_ms left for the search to page in, so
-// the call returns by wait_ms whatever it waited for its admission. A wait_ms outside its range is refused here as
-// the search would refuse it.
+// the call returns by wait_ms whatever it waited for its admission. A search begun anew (mcpAnswerAnew) is admitted
+// within what the call has left. A wait_ms outside its range is refused here as the search would refuse it.
 func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch bool) (func(), *int, error) {
 	settings := mcpSearchSettings(call)
 	wait := settings.Wait
@@ -197,7 +197,7 @@ func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch b
 	if !isAnew {
 		start = clock.Now()
 	}
-	release, err := call.Session.AdmitSearch(ctx, wait, newSearch)
+	release, err := call.Session.AdmitSearch(ctx, max(wait-clock.Now().Sub(start), 0), newSearch)
 	if err != nil {
 		return nil, nil, err
 	}

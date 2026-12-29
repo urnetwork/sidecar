@@ -391,7 +391,7 @@ func storageLogoutOf(state *ConfigState, acl *AclState, ownIds []Id) *SidecarLog
 // The repos that finished moves of this device freed from its store whose log stands at state, and whether a move out of it
 // isn't finished. ownIds are the ids this device has had in the network. A network's storage that moves whole keeps its log,
 // so the stores it was in are told apart by who held them, and the last move decides: what came to this device, or came
-// back to it, is here again.
+// back to it, is here again, from that move's change-over on.
 func (self *storageComponent) freedRepos(state *ConfigState, ownIds []Id) (freed map[Id]bool, moving bool, err error) {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {
@@ -409,7 +409,7 @@ func (self *storageComponent) freedRepos(state *ConfigState, ownIds []Id) (freed
 	for _, migration := range migrations {
 		if migration.Destination != nil && isHere(*migration.Destination) {
 			for _, repo := range migration.Repos {
-				if logoutRepoMoved(repo.Step) {
+				if migration.logoutBrings(repo) {
 					delete(freed, repo.RepoId)
 				}
 			}

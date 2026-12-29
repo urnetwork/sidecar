@@ -1436,6 +1436,50 @@ func TestProgramStandingOpensAgentsRepo(t *testing.T) {
 	}
 }
 
+// Another device's push that this one can't read yet leaves the vault's history unproved for now. Whichever read of a
+// use it comes in, the approval stays the person's, and its next use files the schedule once the push reads.
+func TestAScheduleApprovalOutlivesAPushNotReadYet(t *testing.T) {
+	waited := 0
+	for at := 1; ; at++ {
+		world := newTestStandingWorld(t)
+		held := world.records.auth.Tip()
+		world.record.Bind(world.device.tap, func() sidecar.RecordAuthView { return held })
+		if err := world.record.PrepareDirectWrites(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		review := world.review(world.request())
+		world.gate.approved = true
+		streams := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}
+		streams.between = func(listing int) {
+			if listing == at {
+				// enrolled past the state this device has read
+				other := world.records.device(true)
+				other.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{other.handChain().seal("a note")}, nil)
+			}
+		}
+		world.device.tap.RecordStreams = streams
+		_, err := world.standing.File(t.Context(), review)
+		if streams.count < at {
+			if err != nil || waited == 0 {
+				t.Fatalf("a use made %d reads, and %d of them waited for a push: %v", streams.count, waited, err)
+			}
+			return
+		}
+		if err != nil {
+			waited++
+			if errors.Is(err, sidecar.ErrSidecarEffectNotDone) || !errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
+				t.Errorf("a push not read yet at read %d of a use ended the approval: %v", at, err)
+			}
+			held = world.records.auth.Tip()
+			_, err = world.standing.File(t.Context(), review)
+		}
+		held = world.records.auth.Tip()
+		if versions := len(world.schedules(review.Approval.Schedule.ScheduleId)); err != nil || versions != 1 {
+			t.Errorf("after a push not read yet at read %d the approval's use wrote %d versions of the schedule: %v", at, versions, err)
+		}
+	}
+}
+
 // A store that gives no answer as a schedule's approval is used says nothing of the schedule. The approval isn't used up
 // with nothing done: it stays the person's, and its next use files the schedule. One that the store refuses ends it.
 func TestAScheduleApprovalOutlivesASilentStore(t *testing.T) {
