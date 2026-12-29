@@ -59,6 +59,8 @@ type evsWorld struct {
 	head     *EvsStoredHead
 	history  []*worldPush
 	pushSeq  int
+	// the generation its pushes are under
+	generation uint64
 	// the folds' process, and the metadata cluster as the engine sees it, writes held to the budget
 	folder       *Folder
 	budgetedBlob sidecar.BlobStore
@@ -89,11 +91,12 @@ func newEvsWorld(t *testing.T) *evsWorld {
 		builder: sidecar.NewEvsStatementBuilder(func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 			return &bridge.Signed{Body: bytes.Clone(body), SignerId: signerId.Bytes(), Signature: make([]byte, 64), Type: uint32(signedType)}, nil
 		}),
-		paidCtx:  grant.Context(),
-		repoId:   testId("repo"),
-		refId:    testId("ref"),
-		signerId: signerId,
-		head:     &EvsStoredHead{},
+		paidCtx:    grant.Context(),
+		repoId:     testId("repo"),
+		refId:      testId("ref"),
+		signerId:   signerId,
+		head:       &EvsStoredHead{},
+		generation: 1,
 	}
 	world.budgetedBlob = NewBudgetedBlobs(host.Blobs)
 	world.foldCluster, err = world.budgetedBlob.Cluster("meta-1")
@@ -199,7 +202,7 @@ func (self *evsWorld) commit(stepSix func(prior *EvsStoredHead, next *protocol.E
 	}
 	plan := &sidecar.EvsPushPlan{
 		RepoId: self.repoId, RefId: self.refId, RefKind: protocol.EvsRefKind_EVS_REF_SHARED, RefMode: protocol.EvsRefMode_EVS_REF_FILE,
-		PushId: pushId, BaseVersion: baseVersion, BaseChain: baseChain, Generation: 1, GroupId: testId("group"),
+		PushId: pushId, BaseVersion: baseVersion, BaseChain: baseChain, Generation: self.generation, GroupId: testId("group"),
 		GenerationCommitment: make([]byte, 32), PathEpoch: pathEpoch, Auth: &bridge.AuthPin{Version: 1, Chain: make([]byte, 32)},
 		SignerSidecarId: self.signerId, ClientId: testId("client"), TimeMs: self.clock.Now().UnixMilli(),
 		SealedMetadata: []byte("sealed metadata"),
@@ -238,13 +241,7 @@ func (self *evsWorld) commit(stepSix func(prior *EvsStoredHead, next *protocol.E
 		coveringPrefixes = built.Statement.ChangedPrefixes
 	}
 	windowEntry := sidecar.NewEvsWindowEntry(built.Statement.Sha256, built.Statement.Push, changedPaths, coveringPrefixes, createsPath, place)
-	next := CloneEvsHead(self.head.Head)
-	if self.head.Absent() {
-		next = &protocol.EvsHead{
-			RefKind: uint32(protocol.EvsRefKind_EVS_REF_SHARED), RefMode: uint32(protocol.EvsRefMode_EVS_REF_FILE),
-			PathEpoch: &protocol.EvsPathEpoch{Current: 1}, WindowBaseChain: baseChain[:],
-		}
-	}
+	next := self.nextHead(baseChain)
 	chain := sidecar.EvsChainNext(baseChain, pushId, built.Statement.Sha256)
 	next.Version = baseVersion + 1
 	next.Chain = chain[:]
@@ -262,6 +259,17 @@ func (self *evsWorld) commit(stepSix func(prior *EvsStoredHead, next *protocol.E
 	self.head = written
 	self.history = append(self.history, &worldPush{version: next.Version, changes: changes})
 	return next.Version, nil
+}
+
+// The head's copy that a push on baseChain writes its version to, and a new ref's first head where there is none.
+func (self *evsWorld) nextHead(baseChain [32]byte) *protocol.EvsHead {
+	if !self.head.Absent() {
+		return CloneEvsHead(self.head.Head)
+	}
+	return &protocol.EvsHead{
+		RefKind: uint32(protocol.EvsRefKind_EVS_REF_SHARED), RefMode: uint32(protocol.EvsRefMode_EVS_REF_FILE),
+		PathEpoch: &protocol.EvsPathEpoch{Current: 1}, WindowBaseChain: baseChain[:],
+	}
 }
 
 // Drops the window's versions at or below through, as a page-out leaves them in log pages: the window then starts
@@ -1201,7 +1209,7 @@ func (self *evsWorld) pushInParts(changes ...*worldChange) uint64 {
 	}
 	plan := &sidecar.EvsPushPlan{
 		RepoId: self.repoId, RefId: self.refId, RefKind: protocol.EvsRefKind_EVS_REF_SHARED, RefMode: protocol.EvsRefMode_EVS_REF_FILE,
-		PushId: pushId, BaseVersion: baseVersion, BaseChain: baseChain, Generation: 1, GroupId: testId("group"),
+		PushId: pushId, BaseVersion: baseVersion, BaseChain: baseChain, Generation: self.generation, GroupId: testId("group"),
 		GenerationCommitment: make([]byte, 32), PathEpoch: 1, Auth: &bridge.AuthPin{Version: 1, Chain: make([]byte, 32)},
 		SignerSidecarId: self.signerId, ClientId: testId("client"), TimeMs: self.clock.Now().UnixMilli(),
 		SealedMetadata: []byte("sealed metadata"),
@@ -1247,7 +1255,7 @@ func (self *evsWorld) pushInParts(changes ...*worldChange) uint64 {
 		changedPaths[i] = change.path
 	}
 	windowEntry := sidecar.NewEvsWindowEntry(built.Statement.Sha256, built.Statement.Push, changedPaths, built.Statement.ChangedPrefixes, true, place)
-	next := CloneEvsHead(self.head.Head)
+	next := self.nextHead(baseChain)
 	chain := sidecar.EvsChainNext(baseChain, pushId, built.Statement.Sha256)
 	next.Version = baseVersion + 1
 	next.Chain = chain[:]
