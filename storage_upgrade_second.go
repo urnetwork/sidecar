@@ -210,6 +210,9 @@ func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, erro
 		self.tellApart(component, false)
 		return nil, nil
 	}
+	if joined, err := self.nextJoined(ctx, engine, component); joined != nil || err != nil {
+		return joined, err
+	}
 	if record.StoreMerge.home() == storageMergeHomeInUse {
 		if busy, err := self.busy(); err != nil || busy {
 			return nil, err
@@ -245,7 +248,7 @@ func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, erro
 	if !inUse || !storageSecondDesignated(look) {
 		return nil, nil
 	}
-	return self.recordSecond(ctx, engine, source, look)
+	return self.recordSecond(ctx, engine, source, look, NewId())
 }
 
 // Whether a look at the hosted store's log finds a network that this device's own store, in use, has no way into yet: a
@@ -329,12 +332,13 @@ func storageSecondDesignated(look *storageMergeLook) bool {
 	return home == storageMergeHomeInUse && hostedStorageComesFrom(look.hosted, look.ownId)
 }
 
-// Files the record that asks for the person's yes.
-func (self *storageTeamMover) recordSecond(ctx context.Context, engine *StorageMigrationEngine, source *storageUpgradeSource, look *storageMergeLook) (*SidecarMigration, error) {
+// Files the record migrationId that asks for the person's yes, in the place of any that has this id.
+func (self *storageTeamMover) recordSecond(ctx context.Context, engine *StorageMigrationEngine, source *storageUpgradeSource, look *storageMergeLook, migrationId Id) (*SidecarMigration, error) {
 	migration, split, err := self.newSecondRecord(ctx, source, look)
 	if err != nil {
 		return nil, err
 	}
+	migration.MigrationId = migrationId
 	split.record(migration, self.byteRate())
 	if err := self.nameReconnects(migration, look, self.sidecar.clock.Now()); err != nil {
 		return nil, err
@@ -407,7 +411,16 @@ func (self *storageTeamMover) ApproveSecondStorage(ctx context.Context, migratio
 		// the record is from before a yes that was given and carried out
 		next = StorageMoveStageSwitch
 	} else if !storageSecondDesignated(look) {
-		return ErrStorageMergeNotDesignated
+		if !self.sidecar.followsHostedLog(look.hosted) {
+			return ErrStorageMergeNotDesignated
+		}
+		if !names.in(migration) {
+			return ErrStorageMigrationState
+		}
+		// it joined the network's store before that moved up, so nobody named it (storage_second_joined.go)
+		if err := self.designateJoined(ctx, look); err != nil {
+			return err
+		}
 	}
 	approved := false
 	if _, err := engine.updateRecord(migrationId, func(current *SidecarMigration) {

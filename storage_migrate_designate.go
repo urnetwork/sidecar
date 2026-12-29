@@ -104,6 +104,9 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 		if err := engine.followMergeDestinations(inUse); err != nil {
 			return nil, err
 		}
+		if err := self.returnJoinedMerge(ctx, engine, identity.SidecarId, inUse); err != nil {
+			return nil, err
+		}
 	}
 	if taken, err := self.proposeStoreTake(ctx, engine, identity, inUse, initialized, state); taken != nil || err != nil {
 		return taken, err

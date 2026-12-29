@@ -12,7 +12,8 @@
 //	        that missed one key is no answer, and the log is read anew
 //	trust   a server's word is never enough. The device trusts the log where a device that it's paired with itself, by a
 //	        pairing that still stands in its own log, signed the Genesis, or signed this device's designation, whose pin
-//	        is a place in that very log. Else the person compares the number, as for any join (storage_join.go)
+//	        is a place in that very log. So it does where it uses the hosted store and follows this log itself
+//	        (storage_second_joined.go). Else the person compares the number, as for any join (storage_join.go)
 
 package sidecar
 

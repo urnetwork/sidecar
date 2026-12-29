@@ -4891,7 +4891,11 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           person compares the safety number over that Genesis unless the island admits its owner device paired, a
           device of the hosted log admits it, and the island's repos are then recorded as the merge and the hosted
           store is in use. A merge that waits, no repo of it part done, follows its destination where that store
-          moves whole
+          moves whole. Our servers take another log's repo under its device's merge entry alone (§20's second
+          device), so the merge of a device whose Owner agreed to it becomes a later device's there, joined or not
+          yet moved alike: it asks for the yes on that device, which names it in the log, waits for the devices
+          named before it, and the island stays open beside the hosted store until then. Where the storage goes
+          home before anything was entered, the merge waits for the store at home again
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.
