@@ -1122,8 +1122,8 @@ func reportedCompileFindings(t *testing.T, fixture *fixture) ([]string, []string
 }
 
 // A cgo leg compiles as it builds on a host with its system's C toolchain, and fails there. Each other
-// one compiles with cgo off, which leaves the file out, and is reported, never passed as compiled, so
-// the rule switched off fails this on any host.
+// one compiles with cgo off and is reported, never passed as compiled, so the rule switched off fails
+// this on any host. That leaves the file out, but not on an ios leg, which takes the cgo tag with it.
 func TestLegsFailsOnACgoFileThisHostCompiles(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("cgo darwin/arm64", "gomobile ios/arm64", "cgo linux/amd64", "gomobile android/arm64")
@@ -1138,6 +1138,9 @@ func TestLegsFailsOnACgoFileThisHostCompiles(t *testing.T) {
 		if !slices.ContainsFunc(reports, func(line string) bool { return strings.HasPrefix(line, leg.name+" compiles with cgo off: ") }) {
 			t.Errorf("%s compiled with cgo off unreported: %v", leg.name, reports)
 		}
+		if leg.goos == "ios" {
+			wants = append(wants, leg.name+" does not compile with cgo off: ")
+		}
 	}
 	slices.Sort(wants)
 	wantFindings(t, findings, wants...)
@@ -1146,6 +1149,16 @@ func TestLegsFailsOnACgoFileThisHostCompiles(t *testing.T) {
 			t.Errorf("a finding lacks the planted file:\n%s", finding)
 		}
 	}
+}
+
+// An app's build on ios has cgo on, so a file for a build without it, purego's refusal of one among them, is no part
+// of an ios leg, on whatever host. An android leg that compiles with cgo off does take it.
+func TestLegsLeaveOutOfAnIosLegWhatOnlyABuildWithoutCgoHas(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs("gomobile ios/arm64", "gomobile macos/arm64 binding step", "gomobile android/arm64")
+	fixture.write("planted_nocgo.go", "//go:build !cgo\n\npackage sidecar\n\n"+plantedUncompiledBody)
+	findings, _ := reportedCompileFindings(t, fixture)
+	wantFindings(t, findings, "gomobile android/arm64 does not compile with cgo off: ")
 }
 
 // No other leg has android's system, and no host here has its C toolchain, so only the cgo-off

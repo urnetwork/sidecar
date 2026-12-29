@@ -15,6 +15,12 @@
 // and third parties' cgo halves go uncompiled. The run's report names each such leg, rather than
 // passing it as compiled. Without this, a file only android builds would compile nowhere: no other
 // leg has its system. Running each leg's tests is T1's runner, not this rule.
+//
+// An ios leg, a macOS slice's binding step among them, gives the build the cgo tag itself, as an app's
+// build does by its toolchain: ios has no build without cgo, and purego, through which the apps reach
+// the engines, refuses one. So every Go file that the app's build selects compiles here, of this
+// repository, std and third parties alike, but for the files that import "C". What only a Mac proves
+// of such a leg is those files, the C and Objective-C beside them, and the link against Apple's SDK.
 
 package check
 
@@ -88,8 +94,22 @@ func (self *repository) exportLeg(leg *buildLeg) *legExport {
 	return once.export
 }
 
+// The tags the leg compiles with. With cgo off, go leaves its cgo tag out too; an ios leg, which no app builds
+// without, names it for itself, so that the same Go files are selected.
+func (self *buildLeg) compileTags(cgoOff bool) []string {
+	if cgoOff && self.goos == "ios" {
+		return append(slices.Clone(self.tags), "cgo")
+	}
+	return self.tags
+}
+
 // Says that this host compiles the leg with cgo off, for a rule that reads it compiled.
 func (self *repository) reportCgoOff(leg *buildLeg) {
+	if slices.Contains(leg.compileTags(true), "cgo") {
+		self.report("%s compiles with cgo off: every Go file of the app's build but those that import \"C\", which with their C and the link only a Mac with Xcode proves, not this %s/%s host",
+			leg.name, runtime.GOOS, runtime.GOARCH)
+		return
+	}
 	self.report("%s compiles with cgo off: its cgo needs a C toolchain for %s/%s, which this %s/%s host does not have",
 		leg.name, leg.goos, leg.goarch, runtime.GOOS, runtime.GOARCH)
 }
@@ -130,8 +150,8 @@ func (self *repository) compileLeg(leg *buildLeg, cgoOff bool) *legExport {
 	if leg.test {
 		arguments = append(arguments, "-test")
 	}
-	if len(leg.tags) != 0 {
-		arguments = append(arguments, "-tags="+strings.Join(leg.tags, ","))
+	if tags := leg.compileTags(cgoOff); len(tags) != 0 {
+		arguments = append(arguments, "-tags="+strings.Join(tags, ","))
 	}
 	output, err := runGo(directory, environment, append(arguments, patterns...)...)
 	if err != nil {
