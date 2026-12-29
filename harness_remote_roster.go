@@ -795,6 +795,8 @@ type HarnessDeviceTarget struct {
 	Caller  Id     `json:"caller"`
 	Device  Id     `json:"device"`
 	Name    string `json:"name"`
+	// Device is another member's, whose owner granted its management to Caller, and Member is Caller's. Known here alone.
+	requested bool
 }
 
 // Recompute both sides of a management link at the exact authenticated
