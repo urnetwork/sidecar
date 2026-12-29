@@ -906,8 +906,11 @@ func (self *gkmRepoPins) encode() []byte {
 	return append(encoded, self.commitment...)
 }
 
-// A pins record's fields.
+// A pins record's fields, an earlier build's too (gkm_records_earlier.go).
 func decodeGkmRepoPins(encoded []byte) (*gkmRepoPins, error) {
+	if pins, earlier := earlierGkmRepoPins(encoded); earlier {
+		return pins, nil
+	}
 	malformed := fmt.Errorf("%w: a pins record", ErrGkmMalformed)
 	remaining := encoded
 	failed := false
@@ -1033,13 +1036,16 @@ func (self *gkmPendingRecord) encode() []byte {
 	return encoded
 }
 
-// A pending record's fields.
+// A pending record's fields, an earlier build's too (gkm_records_earlier.go).
 func decodeGkmPendingRecord(encoded []byte) (*gkmPendingRecord, error) {
 	malformed := fmt.Errorf("%w: a pending record", ErrGkmMalformed)
 	if len(encoded) == 0 || encoded[0] != gkmRecordVersion {
 		return nil, malformed
 	}
-	create := encoded[1:]
+	create, earlier := earlierGkmPendingCreate(encoded)
+	if !earlier {
+		create = encoded[1:]
+	}
 	if len(create) == 0 {
 		return &gkmPendingRecord{}, nil
 	}
