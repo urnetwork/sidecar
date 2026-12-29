@@ -205,7 +205,7 @@ func (self *GitTool) Tier() string {
 
 // R for a command that writes nothing, W for the rest and for arguments that do not read (see the file header).
 func (self *GitTool) RunTier(call *HarnessCall, args []byte) string {
-	argv, err := gitToolArgv(args)
+	argv, err := self.argv(call, args)
 	if err != nil {
 		return HarnessToolTierWrite
 	}
@@ -300,15 +300,7 @@ func gitCapOutput(stdout string, stderr string, limit int, check func(text strin
 // The directory clone makes from its arguments: the one named after the remote, else the repo's id.
 func gitCloneDirectory(args []string) string {
 	positionals := []string{}
-	for at := 1; at < len(args); at += 1 {
-		switch args[at] {
-		case "--branch", "-b", "--sparse":
-			at += 1
-			continue
-		}
-		if strings.HasPrefix(args[at], "-") {
-			continue
-		}
+	for _, at := range gitPositionals(args) {
 		positionals = append(positionals, args[at])
 	}
 	if 2 <= len(positionals) {
@@ -443,7 +435,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if !ok || call.Run() == nil {
 		return nil, errHarnessDesignNoRun
 	}
-	argv, err := gitToolArgv(args)
+	argv, err := self.argv(call, args)
 	if err != nil {
 		return nil, err
 	}

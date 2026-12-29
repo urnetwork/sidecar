@@ -134,22 +134,19 @@ type McpResult struct {
 }
 
 // The store's holder a Community result or refusal names while it is away (§16.5's offline row, D-MCP-36): its config
-// device name, "" where this device has not read it, its sidecar_id, and since when it is away, ms, 0 where unknown.
+// device name, "" where this device has not read it, its sidecar_id, and since when it is away, "" where unknown.
 // The holder is the person's own device, which the agent may name to them as "on <holder>, offline".
 type McpHolderOffline struct {
-	Holder      string `json:"holder"`
-	HolderId    string `json:"holder_id"`
-	SinceMillis int64  `json:"since_millis,omitempty"`
+	Holder   string `json:"holder"`
+	HolderId string `json:"holder_id"`
+	Since    string `json:"since,omitempty"`
 }
 
 // The holder offline names: an *EvsOfflineRead's or an *EvsHolderOfflineError's, its id "" where none was heard.
 func mcpHolderOffline(holderId sidecar.Id, holder string, since time.Time) *McpHolderOffline {
-	offline := &McpHolderOffline{Holder: holder}
+	offline := &McpHolderOffline{Holder: holder, Since: sidecar.ToolTimeText(since)}
 	if holderId != (sidecar.Id{}) {
 		offline.HolderId = holderId.String()
-	}
-	if !since.IsZero() {
-		offline.SinceMillis = since.UnixMilli()
 	}
 	return offline
 }

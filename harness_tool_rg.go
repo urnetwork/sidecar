@@ -93,7 +93,7 @@ func (self *harnessRgTool) Name() string { return HarnessToolRg }
 // The workspace capability as offered to the model.
 func (self *harnessRgTool) Description() string {
 	if self.harness != nil && self.harness.network != nil {
-		return "Search readable ur://network/repo@ref/path files or the workspace. Pass the words after rg as args. Ignore files apply by default. Use --no-ignore to include ignored files."
+		return "Search the network's files, at /evs/<repo>/<path>, or the workspace. Pass the words after rg as args. Ignore files apply by default. Use --no-ignore to include ignored files."
 	}
 	return harnessRgDescription
 }
@@ -706,11 +706,11 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 	remote := self.access != nil
 	if err == nil && args != nil {
 		for _, name := range args.Paths {
-			remote = remote || strings.HasPrefix(name, "ur://")
+			remote = remote || isEvsPlaceText(name)
 		}
 	} else if err != nil {
 		// refused before any operand was read apart from the options
-		remote = remote || slices.ContainsFunc(argv, func(word string) bool { return strings.HasPrefix(word, "ur://") })
+		remote = remote || slices.ContainsFunc(argv, isEvsPlaceText)
 	}
 	if err == nil {
 		refused = harnessRgRefusedFlag(argv, remote)
@@ -719,7 +719,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			if display != rgArgsDisplayVersion {
 				text = harnessRgHelp()
 				if self.access != nil || self.local != nil || self.harness != nil && self.harness.network != nil {
-					text += "\nSearch ur://network/repo[@ref][/path] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\n\nOptions of a search over ur:// paths alone\n" + rgEvsHelp()
+					text += "\nSearch /evs/<repo>[@<ref>][/<path>] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\n\nOptions of a search over /evs alone\n" + rgEvsHelp()
 				}
 			}
 			if len(text) > self.settings.OutputByteCount {
@@ -751,7 +751,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 
 	// Preflight the complete argv before any workspace authority or path is opened.
 	for _, name := range args.Paths {
-		if strings.HasPrefix(name, "ur://") && self.access == nil && (self.harness == nil || self.harness.network == nil) {
+		if isEvsPlaceText(name) && self.access == nil && (self.harness == nil || self.harness.network == nil) {
 			output.diagnostic(true, "rg: EVS paths require EVS search. This tool serves the local workspace.\n")
 			return output.result(self.settings.OutputByteCount)
 		}
@@ -766,7 +766,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			output.diagnostic(true, "rg: an empty path does not name a workspace entry\n")
 			return output.result(self.settings.OutputByteCount)
 		}
-		if strings.HasPrefix(name, "ur://") {
+		if isEvsPlaceText(name) {
 			continue
 		}
 		operand := rgWalkWorkspaceOperand(name)

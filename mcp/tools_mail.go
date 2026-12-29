@@ -172,10 +172,10 @@ type mcpMailMessageOut struct {
 	// The repo the message is in: the member's mailbox, or a group's.
 	Repo string `json:"repo"`
 	// The recipient address in that repo, between the markers for outside mail.
-	Address    string `json:"address"`
-	TimeMillis uint64 `json:"time_millis"`
-	From       string `json:"from"`
-	Subject    string `json:"subject"`
+	Address string `json:"address"`
+	Time    string `json:"time"`
+	From    string `json:"from"`
+	Subject string `json:"subject"`
 	// The text's first line, at most 200 bytes.
 	Snippet         string   `json:"snippet"`
 	Size            uint64   `json:"size"`
@@ -241,19 +241,19 @@ type mcpMailHeaderOut struct {
 
 // One attachment: what it is and where it is, never its bytes.
 type mcpMailAttachmentOut struct {
-	Index     int    `json:"index"`
-	Name      string `json:"name"`
-	Type      string `json:"type"`
-	ByteCount uint64 `json:"byte_count"`
-	Link      string `json:"link"`
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Size  uint64 `json:"size"`
+	Link  string `json:"link"`
 }
 
 // mail_read's data, and the message resource's.
 type mcpMailReadOut struct {
-	Id         string `json:"id"`
-	Repo       string `json:"repo"`
-	Address    string `json:"address"`
-	TimeMillis uint64 `json:"time_millis"`
+	Id      string `json:"id"`
+	Repo    string `json:"repo"`
+	Address string `json:"address"`
+	Time    string `json:"time"`
 	// From, Sender, Reply-To, To, Cc, Subject, Date, Message-ID, In-Reply-To, References and
 	// Authentication-Results, in that order, each one line.
 	Headers []*mcpMailHeaderOut `json:"headers"`
@@ -324,6 +324,24 @@ func mcpMailNoteRead(call *McpCall, messageId string, whole bool) {
 	if network, ok := call.Network.(mcpMailReadsNetwork); ok {
 		network.McpNoteMailRead(call.RunId, messageId, whole)
 	}
+}
+
+// The hosted Sidecar's.
+func (self *mcpSidecarNetwork) McpMailNotedId(runId sidecar.Id, text string) string {
+	if tools, err := self.Sidecar.HarnessMailTools(); err == nil {
+		return tools.NotedId(runId, text)
+	}
+	return text
+}
+
+// A message's id with its month, for one that the call's run listed or read and that text gives without it.
+func mcpMailNotedId(call *McpCall, text string) string {
+	if network, ok := call.Network.(interface {
+		McpMailNotedId(runId sidecar.Id, text string) string
+	}); ok {
+		return network.McpMailNotedId(call.RunId, text)
+	}
+	return text
 }
 
 // Whether a call withholds sign-in mail (the file header's sign-in row): true unless its network reads allow, and always
@@ -579,8 +597,8 @@ func mcpMailParseId(text string) (sidecar.MailYearMonth, sidecar.Id, error) {
 	if !ok {
 		return 0, sidecar.Id{}, errMcpMailId
 	}
-	messageId, err := sidecar.ParseId(idText)
-	if err != nil || messageId == (sidecar.Id{}) {
+	messageId, err := sidecar.ParseToolId(idText)
+	if err != nil {
 		return 0, sidecar.Id{}, errMcpMailId
 	}
 	return month, messageId, nil
@@ -666,7 +684,7 @@ func mcpMailPage(ctx context.Context, call *McpCall, page *sidecar.MailListPage,
 		if signIn.Class != sidecar.MailSignInNone && withholds {
 			shown.Entry = sidecar.MailSignInWithholdEntry(entry.Entry, signIn)
 		}
-		message := mcpMailMessageOf(&shown, result)
+		message := mcpMailMessageOf(call, &shown, result)
 		message.SignIn = string(signIn.Class)
 		out.Messages = append(out.Messages, message)
 	}
@@ -699,13 +717,13 @@ func mcpMailPage(ctx context.Context, call *McpCall, page *sidecar.MailListPage,
 }
 
 // One message of a list, its sender's words fenced where it is outside mail. The run is tainted already where it is.
-func mcpMailMessageOf(viewEntry *sidecar.MailViewEntry, result *McpResult) *mcpMailMessageOut {
+func mcpMailMessageOf(call *McpCall, viewEntry *sidecar.MailViewEntry, result *McpResult) *mcpMailMessageOut {
 	entry := viewEntry.Entry
 	messageId, _ := sidecar.IdFromBytes(entry.GetId())
 	out := &mcpMailMessageOut{
 		Id:              mcpMailIdText(sidecar.MailYearMonthOf(entry.GetTime()), messageId),
-		Repo:            viewEntry.RepoId.String(),
-		TimeMillis:      entry.GetTime(),
+		Repo:            call.evsPlaces().Repo(viewEntry.RepoId),
+		Time:            sidecar.ToolMillisText(int64(entry.GetTime())),
 		Size:            entry.GetSize(),
 		AttachmentCount: len(entry.GetAttachments()),
 		Spam:            viewEntry.Spam,
@@ -743,7 +761,7 @@ func mcpMailReadOf(call *McpCall, in *mcpMailReadIn) (sidecar.MailYearMonth, sid
 		repoId := ref.RepoId
 		return month, messageId, &repoId, nil
 	case in.Id != "":
-		month, messageId, err := mcpMailParseId(in.Id)
+		month, messageId, err := mcpMailParseId(mcpMailNotedId(call, in.Id))
 		return month, messageId, nil, err
 	}
 	return 0, sidecar.Id{}, nil, errMcpMailIdOrHit
@@ -794,9 +812,9 @@ func mcpMailReadWindow(ctx context.Context, call *McpCall, client McpMailClient,
 	}
 	out := &mcpMailReadOut{
 		Id:              mcpMailIdText(month, messageId),
-		Repo:            read.RepoId.String(),
+		Repo:            call.evsPlaces().Repo(read.RepoId),
 		Address:         words(read.Entry.GetAddress()),
-		TimeMillis:      read.Entry.GetTime(),
+		Time:            sidecar.ToolMillisText(int64(read.Entry.GetTime())),
 		Headers:         []*mcpMailHeaderOut{},
 		Text:            words(agent.Window),
 		Start:           agent.Start,
@@ -827,7 +845,7 @@ func mcpMailReadWindow(ctx context.Context, call *McpCall, client McpMailClient,
 			continue
 		}
 		out.Attachments = append(out.Attachments, &mcpMailAttachmentOut{
-			Index: attachment.Index, Name: words(attachment.Name), Type: words(attachment.Type), ByteCount: attachment.ByteCount,
+			Index: attachment.Index, Name: words(attachment.Name), Type: words(attachment.Type), Size: attachment.ByteCount,
 			Link: attachment.Link,
 		})
 	}

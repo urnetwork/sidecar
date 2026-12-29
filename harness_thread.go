@@ -441,7 +441,7 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 		if err != nil {
 			return nil, err
 		}
-		short := hex.EncodeToString(filed.Version.Thread.Id[:])
+		short := ToolIdText(filed.Version.Thread.Id)
 		switch {
 		case filed.KeptDropped:
 			lines = append(lines, fmt.Sprintf("%s: not filed again: the person dropped it and it stands as it was", short))
@@ -691,7 +691,7 @@ func harnessThreadUnder(thread *Thread, prefixes []string) bool {
 // One line of threads_list: id, kind, title, next step, where, age, source, and its marks.
 func harnessThreadLine(version *ThreadVersion, now time.Time, dropped bool) string {
 	thread := version.Thread
-	parts := []string{hex.EncodeToString(thread.Id[:]), harnessThreadKindNames[thread.Kind], thread.Title}
+	parts := []string{ToolIdText(thread.Id), harnessThreadKindNames[thread.Kind], thread.Title}
 	if thread.Next != "" {
 		parts = append(parts, "next: "+thread.Next)
 	}

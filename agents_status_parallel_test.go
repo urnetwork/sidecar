@@ -149,7 +149,7 @@ func TestHarnessPublishesParallelApprovalStatusWithRunTaint(t *testing.T) {
 		}
 	}
 	if stub == nil || stub.Stub == nil || stub.Status != nil || stub.Stub.Name != name ||
-		stub.Stub.Run != agentCardIdText(agent.Run().Id()) || stub.Stub.State != string(AgentStateWaiting) {
+		stub.Stub.Run != agent.Run().Id().String() || stub.Stub.State != string(AgentStateWaiting) {
 		t.Fatal("the model view did not reduce the tainted Waiting status to its identity stub")
 	}
 

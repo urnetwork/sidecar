@@ -8,7 +8,8 @@
 //	       partial with why
 //	json   the MCP result as the daemon answered it, one document
 //	jsonl  a line a hit as each page lands, then one summary line {counts, coverage, status}
-//	ids    a hit reference a line: <repo_id>:<path>@<version> for a file, else <repo_id>:<doc type>/<doc key>@<version>
+//	ids    a hit reference a line: /evs/id:<repo_id>/<path> with its version for a file, else
+//	       <repo_id>:<doc type>/<doc key>@<version>
 //
 // Text and ids output drops C0 and C1 controls and bidi overrides, embeddings, isolates and marks, so a hit's text
 // cannot move the cursor, rewrite a line or reorder what a terminal shows (Trojan Source); json and jsonl keep every
@@ -164,7 +165,7 @@ func urSearchTextLine(hit *sidecar.SearchToolHit) string {
 // One hit as an ids line.
 func urSearchIdLine(hit *sidecar.SearchToolHit) string {
 	if path := urSearchHitPath(hit); path != "" {
-		return urSearchSafe(fmt.Sprintf("%s:%s@%d", hit.RepoId, path, hit.Version))
+		return urSearchSafe(fmt.Sprintf("/evs/id:%s/%s  version %d", sidecar.ToolIdTextOf(hit.RepoId), path, hit.Version))
 	}
 	return urSearchSafe(fmt.Sprintf("%s:%s/%s@%d", hit.RepoId, hit.Doc.Type, hit.Doc.Key, hit.Version))
 }

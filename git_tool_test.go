@@ -138,7 +138,7 @@ func TestGitToolSaysWhatThereIs(t *testing.T) {
 	if want := "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are lantern"; !errors.Is(err, errGitToolWhichWorktree) || err.Error() != want {
 		t.Errorf("git status answered %v, not %q", err, want)
 	}
-	text, details := world.git("clone", "--depth=1", "ur://01a2c25b-e5d8-6a9e-330b-148d9150db96/id:0e5a2d8a-70de-e0a5-3d6c-5082ed45d8cc")
+	text, details := world.git("clone", "--depth=1", "lantern")
 	if details.ExitCode != 129 || !strings.HasPrefix(text, "git clone: '--depth' is not supported by ur git; supported: clone ") || !strings.Contains(text, "--branch <branch>") {
 		t.Errorf("git clone --depth=1 answered %d: %s", details.ExitCode, text)
 	}

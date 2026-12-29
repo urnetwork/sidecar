@@ -69,11 +69,11 @@ func (self *sessionSearchAccess) repo(ctx context.Context, scope fileScope, link
 		return current
 	}
 	candidate := link.Path
-	if !strings.HasPrefix(candidate, "ur://") {
+	if !isEvsPlaceText(candidate) {
 		candidate = link.Written
 	}
 	network := &harnessSidecarNetwork{sidecar: self.sidecar}
-	if !strings.HasPrefix(candidate, "ur://") {
+	if !isEvsPlaceText(candidate) {
 		// a tool's link says its path in the repo it named. One on another ref than the repo's first resolves to none below.
 		remote, ok := network.EvsRepoRemotes(map[Id]protocol.RepoKind{scope.repoId: protocol.RepoKind_REPO_KIND_GENERAL})[scope.repoId]
 		if !ok || remote.Url == "" {
@@ -81,7 +81,7 @@ func (self *sessionSearchAccess) repo(ctx context.Context, scope fileScope, link
 		}
 		candidate = remote.Url + "/" + link.Path
 	}
-	file, err := self.sidecar.fileTarget("", candidate, self.sidecar.fileEditorSettings())
+	file, err := self.sidecar.fileTarget("", self.sidecar.fileAddress(ctx, candidate), self.sidecar.fileEditorSettings())
 	target, ok := file.(*fileEvsTarget)
 	if err != nil || !ok || target.repoId != scope.repoId {
 		return nil

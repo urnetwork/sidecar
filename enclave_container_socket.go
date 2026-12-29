@@ -189,8 +189,8 @@ type EnclaveContainerGateway interface {
 	MintContainerToken(ctx context.Context, caller *EnclaveContainerCaller, grant *EnclaveContainerGrant) (*EnclaveContainerToken, error)
 }
 
-// Whether a write or delete of path in repo is an inbox's (§20.4): SKILL's AgentsInboxGuard, which knows the agent
-// and agents repos and the Team inbox.
+// Whether a write or delete at the place that a call's repo and path name, each as the call has it, is refused as an
+// inbox's (§20.4) or as one that can't be told: Sidecar.InboxWriteRefused, which reads the place as the server will.
 type EnclaveContainerInboxGuard func(ctx context.Context, repo string, path string) bool
 
 // What the socket serves through: the enclave's daemon (NewEnclaveContainerDaemonHost), or a test's. Safe for
@@ -809,15 +809,23 @@ func (self *EnclaveContainerSocket) writeRefusal(ctx context.Context, message *e
 	json.Unmarshal(params["arguments"], &arguments)
 	repo, repoOk := text(arguments["repo"])
 	written, writtenOk := text(arguments["path"])
-	if !repoOk || !writtenOk {
+	// a path of /evs or an address names its repo itself
+	if _, named := arguments["repo"]; !writtenOk || !repoOk && (named || !isEvsPlaceText(written)) {
 		return "a write or a delete names its repo and its path, each a string"
 	}
-	cleaned := strings.TrimPrefix(path.Clean("/"+written), "/")
-	if cleaned != enclaveContainerInboxPath && !strings.HasPrefix(cleaned, enclaveContainerInboxPath+"/") {
+	if !slices.Contains(strings.Split(repo+"/"+written, "/"), enclaveContainerInboxPath) {
 		return ""
 	}
-	if self.inboxGuard != nil && !self.inboxGuard(ctx, repo, cleaned) {
-		return ""
+	if self.inboxGuard != nil {
+		// the whole place, as the call has it: the repo may be in the path, or part of the path in the repo
+		if !self.inboxGuard(ctx, repo, written) {
+			return ""
+		}
+	} else if !isEvsPlaceText(written) && !strings.Contains(repo, "/") {
+		cleaned := strings.TrimPrefix(path.Clean("/"+written), "/")
+		if cleaned != enclaveContainerInboxPath && !strings.HasPrefix(cleaned, enclaveContainerInboxPath+"/") {
+			return ""
+		}
 	}
 	return "writes and deletes under inbox/ are refused: a message goes by agent_send"
 }

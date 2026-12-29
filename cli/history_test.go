@@ -114,7 +114,7 @@ func TestHistoryLines(t *testing.T) {
 	notBefore := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	result := &sidecar.EvsDropHistoryResult{Pushes: []*sidecar.EvsDropPushResult{{DropId: dropId, Version: 9, NotBefore: notBefore}}}
 	dropped := strings.Join(urHistoryDropLines(result), "\n")
-	if !strings.Contains(dropped, "at ref version 9, pending until 2026-11-25 12:00:00Z") || !strings.Contains(dropped, "left to the backfill") {
+	if !strings.Contains(dropped, "at ref version 9, pending until 2026-11-25T12:00:00Z") || !strings.Contains(dropped, "left to the backfill") {
 		t.Errorf("the drop shows:\n%s", dropped)
 	}
 	if strings.Contains(dropped, "Small files") {

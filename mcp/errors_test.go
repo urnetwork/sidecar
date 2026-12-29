@@ -123,8 +123,8 @@ func TestToolFailureSaysWhetherToTryAgain(t *testing.T) {
 func TestToolRefusalNamesTheArgument(t *testing.T) {
 	const given = "0123-not-an-id"
 	for want, err := range map[string]error{
-		"since takes a time with its zone, as 2026-12-29T15:12:00Z": func() error {
-			_, err := mcpRecordTime(given)
+		"since: a time is like 2026-12-29T15:12:00Z": func() error {
+			_, err := mcpRecordTime(given, false)
 			return mcpRefusalNaming(err, errMcpRecordArgument, "since", sidecar.ToolTakesTime)
 		}(),
 		"member takes an id as a tool wrote it": func() error {
@@ -136,8 +136,8 @@ func TestToolRefusalNamesTheArgument(t *testing.T) {
 			return err
 		}(),
 		"untrusted takes include, or is left out": func() error { _, err := mcpDirectoryInclude(given); return err }(),
-		"repos takes repositories that evs_repos lists": func() error {
-			_, err := mcpSearchAccess([]string{given})
+		"repos: no repository has this name or id: evs_repos lists them": func() error {
+			_, err := mcpSearchAccess(&McpCall{}, []string{given})
 			return err
 		}(),
 	} {

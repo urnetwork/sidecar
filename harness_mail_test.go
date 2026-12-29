@@ -254,7 +254,7 @@ func TestHarnessMailAttachmentsListedOnly(t *testing.T) {
 		t.Fatalf("listed %d, read %d: %+v", message.AttachmentCount, read.AttachmentCount, read.Attachments)
 	}
 	for i, name := range []string{"a.pdf", "b.txt", "c.html"} {
-		if read.Attachments[i].Name != name || read.Attachments[i].ByteCount == 0 || read.Attachments[i].Type == "" {
+		if read.Attachments[i].Name != name || read.Attachments[i].Size == 0 || read.Attachments[i].Type == "" {
 			t.Errorf("attachment %d: %+v", i, read.Attachments[i])
 		}
 	}
@@ -284,7 +284,7 @@ func TestHarnessMailInvitationParsed(t *testing.T) {
 	}
 	found := false
 	for _, attachment := range read.Attachments {
-		if attachment.Name == "agenda.pdf" && 0 < attachment.ByteCount {
+		if attachment.Name == "agenda.pdf" && 0 < attachment.Size {
 			found = true
 		}
 	}

@@ -310,7 +310,52 @@ type harnessAgentOut struct {
 	StopMessage string               `json:"stop_message,omitempty"`
 	Branches    []harnessChildReport `json:"branches,omitempty"`
 	Message     string               `json:"message,omitempty"`
-	LeftOpen    []*HarnessThreadView `json:"left_open,omitempty"`
+	LeftOpen    []*harnessThreadLeft `json:"left_open,omitempty"`
+}
+
+// A thread that a child left open, as agent_wait answers it. See HarnessThreadView, which the apps read.
+type harnessThreadLeft struct {
+	Id            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	What          string   `json:"what"`
+	Title         string   `json:"title"`
+	Why           string   `json:"why,omitempty"`
+	Next          string   `json:"next,omitempty"`
+	Repository    string   `json:"repository,omitempty"`
+	Branch        string   `json:"branch,omitempty"`
+	Paths         []string `json:"paths,omitempty"`
+	Worktree      string   `json:"worktree,omitempty"`
+	Message       string   `json:"message,omitempty"`
+	Default       string   `json:"default,omitempty"`
+	State         string   `json:"state"`
+	WaitsOn       string   `json:"waits_on,omitempty"`
+	OpenedTime    string   `json:"opened_time,omitempty"`
+	Time          string   `json:"time,omitempty"`
+	Closed        string   `json:"closed,omitempty"`
+	AtRisk        bool     `json:"at_risk,omitempty"`
+	Found         bool     `json:"found,omitempty"`
+	Unverified    bool     `json:"unverified,omitempty"`
+	Untrusted     bool     `json:"untrusted,omitempty"`
+	Count         uint32   `json:"count,omitempty"`
+	ProblemRunIds []string `json:"problem_run_ids,omitempty"`
+	Blocks        bool     `json:"blocks,omitempty"`
+}
+
+func harnessThreadsLeftOf(views []*HarnessThreadView) []*harnessThreadLeft {
+	left := []*harnessThreadLeft{}
+	for _, view := range views {
+		thread := &harnessThreadLeft{
+			Id: ToolIdTextOf(view.Id), Kind: view.Kind, What: view.What, Title: view.Title, Why: view.Why, Next: view.Next, Repository: view.Repository,
+			Branch: view.Branch, Paths: view.Paths, Worktree: view.Worktree, Message: view.Message, Default: view.Default, State: view.State,
+			WaitsOn: view.WaitsOn, OpenedTime: ToolMillisText(view.OpenedMs), Time: ToolMillisText(view.ActivityMs), Closed: view.Closed,
+			AtRisk: view.AtRisk, Found: view.Found, Unverified: view.Unverified, Untrusted: view.Untrusted, Count: view.Count, Blocks: view.Blocks,
+		}
+		for _, runId := range view.ProblemRunIds {
+			thread.ProblemRunIds = append(thread.ProblemRunIds, ToolIdTextOf(runId))
+		}
+		left = append(left, thread)
+	}
+	return left
 }
 
 // A remote child cannot apply local workspace, intent or hedge choices.

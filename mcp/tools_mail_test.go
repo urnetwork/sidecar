@@ -582,7 +582,7 @@ func TestMailMemberMailReadsAsMember(t *testing.T) {
 	}
 	shown := page.Messages[0]
 	if shown.Id != testMailIdOf(firstRead) || shown.From != testMailAddress("ana") || shown.Subject != "the plan" || shown.Trust != "member" ||
-		shown.TlsLabel != "member-signed" || shown.AttachmentCount != 1 || shown.Repo != env.mailbox.String() || shown.Seen {
+		shown.TlsLabel != "member-signed" || shown.AttachmentCount != 1 || shown.Repo != "id:"+env.mailbox.String() || shown.Seen {
 		t.Errorf("the first message: %+v", shown)
 	}
 	if page.NextCursor == "" {
@@ -1277,7 +1277,7 @@ func TestMcpMailSignInWithheld(t *testing.T) {
 	shown, _ := testMailData[mcpMailReadOut](t, shownResponse)
 	if page.Messages[0].SignIn != "code" || page.Messages[0].Subject != "[withheld] is your verification code" ||
 		!strings.Contains(page.Messages[0].Snippet, "(withheld)") || shown.SignIn != "code" || !strings.Contains(shown.Text, "(withheld)") ||
-		page.Messages[0].From == "" || page.Messages[0].TimeMillis == 0 {
+		page.Messages[0].From == "" || page.Messages[0].Time == "" {
 		t.Fatalf("withheld: %+v; %+v", page.Messages[0], shown)
 	}
 	env.mailNetwork.signInMail = sidecar.HarnessSignInMailAllow

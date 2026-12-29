@@ -22,24 +22,35 @@ const (
 )
 
 // A refusal of a tool's arguments that says which one and what it takes. No value of the call is in the text, so an answer
-// that may show none can show it. errors.Is finds the tool's own refusal in it.
+// that may show none can show it. errors.Is finds the tool's own refusal in it, and why a reader of its own refused.
 type ToolArgumentError struct {
 	text    string
 	refusal error
+	cause   error
 }
 
 func (self *ToolArgumentError) Error() string { return self.text }
 
-func (self *ToolArgumentError) Unwrap() error { return self.refusal }
+func (self *ToolArgumentError) Unwrap() []error {
+	if self.cause == nil {
+		return []error{self.refusal}
+	}
+	return []error{self.refusal, self.cause}
+}
 
 // refusal said in text's words.
 func refusalSaying(refusal error, text string) error {
 	return &ToolArgumentError{text: text, refusal: refusal}
 }
 
-// err naming the member it is about. One that isn't refusal's, or that already says what is wrong, stays as it is.
+// err naming the member it is about, with what the reader of an id, a time or a place says itself (IsToolFormError), else
+// with what the member takes. One that is neither refusal's nor a reader's, or that names its member, stays as it is.
 func refusalNaming(refusal error, err error, member string, takes string) error {
-	if said := (*ToolArgumentError)(nil); !errors.Is(err, refusal) || errors.As(err, &said) {
+	said := (*ToolArgumentError)(nil)
+	switch {
+	case IsToolFormError(err):
+		return &ToolArgumentError{text: member + ": " + err.Error(), refusal: refusal, cause: err}
+	case !errors.Is(err, refusal), errors.As(err, &said):
 		return err
 	}
 	return refusalOfMember(refusal, member, takes)

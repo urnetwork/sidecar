@@ -174,12 +174,19 @@ func mcpRefusalOfMember(refusal *McpError, member string, takes string) *McpErro
 	return NewMcpError(refusal.Code, member+" takes "+takes, refusal.Retryable)
 }
 
-// err naming the member it is about where it is refusal, which names none.
+// err naming the member it is about, where it is refusal, which names none, or says itself what is wrong with an id, a time
+// or a place.
 func mcpRefusalNaming(err error, refusal *McpError, member string, takes string) error {
-	if mcpError := (*McpError)(nil); !errors.As(err, &mcpError) || mcpError != refusal {
+	mcpError := (*McpError)(nil)
+	switch {
+	case !errors.As(err, &mcpError):
 		return err
+	case mcpError == refusal:
+		return mcpRefusalOfMember(refusal, member, takes)
+	case mcpError.Code == McpCodeInvalidArguments:
+		return NewMcpError(mcpError.Code, member+": "+mcpError.Message, mcpError.Retryable)
 	}
-	return mcpRefusalOfMember(refusal, member, takes)
+	return err
 }
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
