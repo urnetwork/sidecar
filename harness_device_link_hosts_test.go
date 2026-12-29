@@ -252,9 +252,12 @@ func TestDaemonLinkPlaceEndsWithItsSession(t *testing.T) {
 		{name: "its connection ends", by: func(t *testing.T, world *testDaemonLinkHosts, view string) { world.client.Close() }},
 		{name: "a lock", by: func(t *testing.T, world *testDaemonLinkHosts, view string) { world.core.instance.Lock() }},
 		{name: "a sign-out", by: func(t *testing.T, world *testDaemonLinkHosts, view string) {
-			if world.started.daemon.RemoveSidecar(world.net.networkId) != world.core {
+			// as ur daemon's: it hosts the network no more, and closes the Sidecar it hosted
+			removed := world.started.daemon.RemoveSidecar(world.net.networkId)
+			if removed != world.core {
 				t.Fatal("the daemon did not host the network")
 			}
+			removed.Close()
 		}},
 		{name: "the device's removal", by: func(t *testing.T, world *testDaemonLinkHosts, view string) {
 			world.net.mustPost(world.net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
