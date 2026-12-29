@@ -487,6 +487,8 @@ type ConfigClient struct {
 	leftOut []*ConfigLeftOutRecord
 	// what this client's starts took from a base's rows (config_records_evidence.go), oldest first
 	decided []*ConfigBaseDecided
+	// the rules this client's starts took as they found them and nobody has looked at (config_rules_taken.go), oldest first
+	rulesTaken []*ConfigRulesTaken
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
@@ -2008,6 +2010,7 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 	}
 
 	if log == nil || (0 < first && log.Pin().GetVersion()+1 < first) {
+		before := self.rulesBefore(log)
 		started, last, err := self.start(ctx, log, projection, false)
 		if err != nil {
 			return false, nil, err
@@ -2022,9 +2025,20 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 				return false, nil, err
 			}
 		}
+		var taken *ConfigRulesTaken
+		if 1 < first {
+			taken = self.noteRulesTaken(before, started)
+		}
 		err = self.publish(started, nil, nil, last.sourceSelection)
+		if taken != nil && before.head != nil {
+			self.compareRulesTaken(before, taken, started.State())
+		}
 		if log != nil {
 			self.tellLanded(started, log.State())
+		}
+		if taken != nil && before.head == nil {
+			// the read may take long, and the rules in force wait for no comparison
+			self.compareRulesTaken(before, taken, started.State())
 		}
 		self.position.Set(started.Pin().GetVersion())
 		if fork := started.stopped(); fork != nil {

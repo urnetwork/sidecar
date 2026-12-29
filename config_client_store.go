@@ -83,6 +83,8 @@ type configClientDocument struct {
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 	// what this device's starts took from a base's rows (config_records_evidence.go)
 	Decided []*ConfigBaseDecided `json:"decided,omitempty"`
+	// the access rules this device's starts took as they found them (config_rules_taken.go)
+	RulesTaken []byte `json:"rules_taken,omitempty"`
 
 	// the base this device refused and stopped at (config_client_refused.go)
 	RefusedBase *configRefusedBase `json:"refused_base,omitempty"`
@@ -238,7 +240,7 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			record.recoveryBodies = verified.recoveryBodies
 			document.VerifiedHeads = append(document.VerifiedHeads, record)
 		}
-		document.LeftOut, document.Decided = self.leftOut, self.decided
+		document.LeftOut, document.Decided, document.RulesTaken = self.leftOut, self.decided, configRulesTakenBytes(self.rulesTaken)
 	}()
 	writer, err := store.Create(configClientFileName)
 	if err != nil {
@@ -361,6 +363,9 @@ func (self *ConfigClient) restoreFromStore() error {
 		self.keepLeftOut(slices.DeleteFunc(document.LeftOut, func(record *ConfigLeftOutRecord) bool { return record == nil }))
 	}
 	self.keepDecided(document.Decided)
+	if self.rulesTaken, err = parseConfigRulesTaken(document.RulesTaken); err != nil {
+		return fmt.Errorf("%w: %w", errConfigClientDocument, err)
+	}
 	if document.Pin != nil {
 		if len(document.Pin.Chain) != sha256.Size {
 			return fmt.Errorf("%w: a pin of %d bytes", errConfigClientDocument, len(document.Pin.Chain))

@@ -1095,6 +1095,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"team.access.edit.save":                   methodAsksAncestry | methodConfirm,
 	"team.access.sessions.plan":               methodContent | methodPersonOnly,
 	"team.access.sessions.save":               methodAsksAncestry | methodConfirm,
+	"team.access.taken.see":                   methodAsksAncestry | methodConfirm,
 	"team.agents":                             methodContent | methodPersonOnly,
 	"team.agents.answer":                      methodAsksAncestry | methodConfirm,
 	"team.agents.answers":                     methodContent | methodPersonOnly,

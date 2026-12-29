@@ -204,7 +204,7 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 	var pin *bridge.AuthPin
 	err := readConfigClientFields(wire, []string{
 		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "signing_keys", "verified_heads", "auth_features", "left_out",
-		"refused_base", "decided", "held",
+		"refused_base", "decided", "rules_taken", "held",
 	}, func(name string) error {
 		var err error
 		switch name {
@@ -282,6 +282,8 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 					}
 				})
 			})
+		case "rules_taken":
+			document.RulesTaken, err = wire.ReadBytes(configRulesTakenMaxCount * 2 * configRulesTakenMaxByteCount)
 		case "refused_base":
 			if absent, err := wire.ReadNull(); err != nil || absent {
 				document.RefusedBase = nil
