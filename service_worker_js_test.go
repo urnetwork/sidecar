@@ -24,7 +24,7 @@ func (self *mailClientTestApi) Limits(ctx context.Context) (*QuotaLimits, error)
 // An outside note reaches the page only after a durable taint. A read
 // leaves the message unread, just as it does on a native device.
 func TestMailToolsOnPageLeg(t *testing.T) {
-	fetches := testPageFetchWitness(t)
+	fetches := WorkerFetchCallsForTest(t)
 	mailbox := newTestHarnessMail(t, nil)
 	mailbox.deposit(testMailIngestMessage("Page mail", "Mail in a synthetic inbox."))
 	run := newTestHarnessMailRun()

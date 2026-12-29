@@ -9,25 +9,13 @@ package sidecar
 import (
 	"errors"
 	"net/http"
-	"syscall/js"
 	"testing"
 )
-
-// The harness's record of every fetch, emptied here so each test reads only its own.
-func workerFetchCalls(t *testing.T) js.Value {
-	t.Helper()
-	calls := js.Global().Get("workerFetchCalls")
-	if calls.IsUndefined() {
-		t.Skip("no Worker harness: net/http does not call fetch under node")
-	}
-	calls.Set("length", 0)
-	return calls
-}
 
 // The finding itself, at the layer it happens: with no url set, a route's request leaves nothing for
 // fetch, where the raw transport below hands it the token.
 func TestWorkerFetchGetsNoRequestWithAnEmptyServiceUrl(t *testing.T) {
-	calls := workerFetchCalls(t)
+	calls := WorkerFetchCallsForTest(t)
 	client := &http.Client{Transport: defaultSidecarApiTransport()}
 
 	settings := DefaultSidecarSettings()
@@ -50,7 +38,7 @@ func TestWorkerFetchGetsNoRequestWithAnEmptyServiceUrl(t *testing.T) {
 // a pass of the test above means the transport refused and not that fetch went unused. If a later Go
 // refuses this itself, this fails, and the transport can be looked at again.
 func TestWorkerFetchTakesARelativeUrlFromNetHttp(t *testing.T) {
-	calls := workerFetchCalls(t)
+	calls := WorkerFetchCallsForTest(t)
 	client := &http.Client{Transport: http.DefaultTransport}
 
 	client.Do(newSyntheticRequest(t, "/sidecar/bind"))
@@ -68,7 +56,7 @@ func TestWorkerFetchTakesARelativeUrlFromNetHttp(t *testing.T) {
 
 // The transport is not simply closed: a service url that is set still goes out.
 func TestWorkerFetchGetsAnAbsoluteUrl(t *testing.T) {
-	calls := workerFetchCalls(t)
+	calls := WorkerFetchCallsForTest(t)
 	client := &http.Client{Transport: defaultSidecarApiTransport()}
 
 	// the harness's fetch rejects, so this fails after fetch has seen it
