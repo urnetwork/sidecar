@@ -7789,7 +7789,9 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             one command of the person's own sign-in (7.8), POST /network/member-invite-accept, which names the invite and
             the bearer's SHA-256, as the consent page shows them; the bearer goes in the X-UR-Invite-Bearer header, which
             nothing logs. The answer's auth key enrolls the device. A join that waits for a seat (20.9) enrolls nothing,
-            and the same command goes on once there is one
+            and the same command goes on once there is one. A network here that isn't signed in is signed in where its
+            log is the link's, and stays as it is beside the Team where it isn't. Where its log can't be read, or it is
+            the link's and this device was removed from it, ur stops before the sign-in, and the invitation isn't used
   app       an app accepts a link with the person's own sign-in, posting the bearer alone, and keeps the whole link in
             its device's secret store under one item, urnetwork-sidecar-v1/team-joins, one link a person and Team, at
             most 16 and none longer than 30 days, so that it may stop between the join and the enrollment of the Team's
@@ -9839,7 +9841,9 @@ let-in   where the log is at home (owner decision 1610). POST /sidecar/let-in, f
          can't know whether the Team's threshold was reached. For the person's program pages (DESIGN-COMPUTE 29.11,
          QD-1984) api keeps beside that whether the device was let in by its own person's word, as the log's consent
          is (8.5): it began the network, one of the same person's that was let in so signed for it, or it is an
-         invited member's first; a park ends that until one of theirs confirms the device. And it takes the
+         invited member's first; a park ends that until one of theirs confirms the device, as does a pairing or a
+         read-only admission until one of theirs lets it in whole. A statement signed before what ended it, which a
+         device hands in again at every start, brings it back in no case. And it takes the
          SidecarAdmit of the caller's own person's agents' enclave, until its not_after, for these pages alone. Or the
          caller's own KeyRegister or KeyRevoke of a
          presence key, whose public half api keeps
