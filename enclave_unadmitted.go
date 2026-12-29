@@ -8,8 +8,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The broker answered that it holds no such incarnation: the start that saved it never reached it.
@@ -45,6 +48,52 @@ func enclaveLastAdmitted(file *EnclaveSettingsFile) *EnclaveProvisionState {
 // Whether file's newest entry was never admitted.
 func enclaveUnfinished(file *EnclaveSettingsFile) bool {
 	return file != nil && 0 < len(file.Incarnations) && enclaveUnadmitted(file.Incarnations[len(file.Incarnations)-1])
+}
+
+// The incarnation that stands of file's enclave: its newest, or where the newest start was never admitted the last one that
+// was. The enclave is that one's until a start is admitted: it can be started again and removed by it. Whether the start
+// after it has come to nothing is the broker's to say (enclaveStandingView).
+func enclaveStandingTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (EnclaveLifecycleTarget, *protocol.EnclaveBootstrap, error) {
+	if !enclaveUnfinished(file) {
+		return enclaveAdmittedTarget(file, settings)
+	}
+	last := enclaveLastAdmitted(file)
+	if last == nil || settings == nil {
+		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsUnavailable
+	}
+	return enclaveSavedTarget(file, last, *last.SidecarId, settings)
+}
+
+// The incarnation that stands of file's enclave where it is one that ran, which alone is started again without a review
+// of its own.
+func enclaveRanTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (EnclaveLifecycleTarget, *protocol.EnclaveBootstrap, error) {
+	target, bootstrap, err := enclaveStandingTarget(file, settings)
+	if err != nil {
+		return EnclaveLifecycleTarget{}, nil, err
+	}
+	if file.Incarnation(target.Incarnation).Step != EnclaveStepRunning {
+		return EnclaveLifecycleTarget{}, nil, ErrEnclaveSettingsUnavailable
+	}
+	return target, bootstrap, nil
+}
+
+// What the broker's view says of target. A later start that this member saved, and that the broker holds as failed, was
+// never admitted and has no machine: the enclave is as it was before it, stopped, at the price that start was asked for.
+// When target ended is not told, and its cause is the record's to say. Any other view stays as it is.
+func enclaveStandingView(file *EnclaveSettingsFile, target EnclaveLifecycleTarget, view *protocol.EnclaveView) *protocol.EnclaveView {
+	if !enclaveUnfinished(file) || view.GetState() != protocol.EnclaveState_ENCLAVE_STATE_FAILED || !bytes.Equal(view.GetEnclaveId(), file.EnclaveId.Bytes()) {
+		return view
+	}
+	started, standing := file.Incarnations[len(file.Incarnations)-1], enclaveLastAdmitted(file)
+	startedHash := EnclaveBootstrapSha256(started.Bootstrap)
+	if standing == nil || standing.Incarnation != target.Incarnation || *standing.SidecarId != target.SidecarId ||
+		view.GetIncarnation() != started.Incarnation || !bytes.Equal(view.GetBootstrapSha256(), startedHash[:]) {
+		return view
+	}
+	hash := EnclaveBootstrapSha256(standing.Bootstrap)
+	return &protocol.EnclaveView{EnclaveId: view.GetEnclaveId(), Incarnation: standing.Incarnation, Role: view.GetRole(),
+		State: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, Provider: view.GetProvider(), Shape: view.GetShape(), Label: view.GetLabel(),
+		PricePerHour: view.GetPricePerHour(), BootstrapSha256: hash[:]}
 }
 
 // The number of the incarnation a start of file's enclave makes. A start this device saved and the broker never took is

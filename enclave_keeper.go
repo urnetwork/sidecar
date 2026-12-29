@@ -122,6 +122,9 @@ func enclaveKeeperTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (
 
 // Reads the current card. A stale provider view is not a loss, and a
 // provider leaving the catalog alone never changes a running incarnation.
+// After a start that came to nothing it is the card of the incarnation before
+// it, which the person starts again or removes (enclaveStandingTarget). While
+// that start is under way there is none.
 // The device that admitted an incarnation may stop before it saves that the
 // room runs. A person can still stop and remove that room, which costs money
 // all the same, and nothing starts it again by itself.
@@ -142,7 +145,7 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		return nil, err
 	}
 	file := read.File
-	target, bootstrap, err := enclaveAdmittedTarget(file, settings)
+	target, bootstrap, err := enclaveStandingTarget(file, settings)
 	if err != nil {
 		return nil, err
 	}

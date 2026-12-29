@@ -956,7 +956,7 @@ func (self *EnclaveProvisioner) prepareRestart(ctx context.Context, target Encla
 	if err != nil || read.File == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	actual, _, err := enclaveKeeperTarget(read.File, self.store.settings)
+	actual, _, err := enclaveRanTarget(read.File, self.store.settings)
 	if err != nil || actual != target {
 		return nil, ErrEnclaveSettingsConflict
 	}
@@ -970,7 +970,8 @@ func (self *EnclaveProvisioner) prepareRestart(ctx context.Context, target Encla
 	if err != nil {
 		return nil, err
 	}
-	if review.Incarnation != target.Incarnation+1 || review.ReserveMonth || review.NeedsDisclosure {
+	// past one that never ran, the number is a later one
+	if review.Incarnation <= target.Incarnation || review.ReserveMonth || review.NeedsDisclosure {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	attempt, err := self.prepare(ctx, *review)

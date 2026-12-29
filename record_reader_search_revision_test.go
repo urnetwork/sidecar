@@ -669,3 +669,61 @@ func TestRecordReaderStreamsStayWholeWhileASyncRuns(t *testing.T) {
 	}
 	expect("read again", 2, true)
 }
+
+// While a sync reads a log, a search that waits no more leaves the log out, though all the last sync found stands: what
+// this one finds would be missing from an answer that calls itself whole (DESIGN 16.10's coverage; NOTICE-14). A body
+// fetch adds no entry, so the search opens beside one.
+func TestRecordReaderSearchPastItsWaitLeavesOutALogBeingRead(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	runId := sidecar.NewId()
+	push := func(text string) {
+		t.Helper()
+		testRecordAppend(t, record, testSessionDraft(&runId, text))
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push("one")
+	bodies := newTestRecordHeldStreams(world.streams.For(world.readerId))
+	streams := newTestRecordHeldStreams(bodies)
+	reader := world.newReader(nil, streams)
+	expect := func(when string, searched bool) {
+		t.Helper()
+		if got := reader.reader.SearchedPastTheWaitForTest(t.Context(), world.vaultId); got != searched {
+			t.Fatalf("%s: the search opens the log: %t", when, got)
+		}
+	}
+	expect("never read", false)
+	reader.sync(t, world)
+	expect("read whole", true)
+
+	push("two")
+	streams.hold(testRecordHoldStream)
+	synced := make(chan error, 1)
+	go func() { synced <- reader.reader.Sync(t.Context(), world.vaultId) }()
+	<-streams.entered
+	if _, complete := reader.reader.Streams(world.vaultId); !complete {
+		t.Fatal("a sync under way took back what the last one found")
+	}
+	expect("while a sync reads", false)
+	streams.releaseHeld()
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	expect("once the sync ended", true)
+
+	bodies.hold(testRecordHoldBody)
+	fetched := make(chan error, 1)
+	go func() {
+		_, err := reader.reader.FetchBodies(t.Context(), world.vaultId, nil)
+		fetched <- err
+	}()
+	<-bodies.entered
+	expect("while bodies are fetched", true)
+	bodies.releaseHeld()
+	if err := <-fetched; err != nil {
+		t.Fatal(err)
+	}
+}

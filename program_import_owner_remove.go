@@ -45,9 +45,11 @@ func (self *programImportOwner) removalAction(ctx context.Context, entryId Id) (
 		return nil, nil, nil, err
 	}
 	target, err := enclaveRemovalTarget(plan.Bytes)
-	if err != nil || target != facts.target {
+	subject, _, subjectErr := enclaveRemovalSubject(facts.read.File, facts.lifecycle.Store.settings)
+	if err != nil || subjectErr != nil || target != subject || target.SidecarId != facts.target.SidecarId {
 		return nil, nil, nil, ErrProgramImportChanged
 	}
+	facts.removal = target
 	return facts, plan, receipt, self.checkLiveEntry(ctx, receipt)
 }
 
@@ -87,7 +89,7 @@ func (self *programImportOwner) ApproveImportRemoval(ctx context.Context, entryI
 	if decision == nil {
 		return ErrSidecarGateDenied
 	}
-	grant := &programImportRemovalGrant{owner: self, entryId: entryId, target: facts.target, canonical: bytes.Clone(plan.Bytes), decision: decision}
+	grant := &programImportRemovalGrant{owner: self, entryId: entryId, target: facts.removal, canonical: bytes.Clone(plan.Bytes), decision: decision}
 	self.live.stateLock.Lock()
 	if self.live.removal != nil {
 		self.live.stateLock.Unlock()
@@ -128,7 +130,7 @@ func (self *programImportOwner) DeleteImport(ctx context.Context, entryId Id, be
 		self.live.stateLock.Lock()
 		defer self.live.stateLock.Unlock()
 		g := self.live.removal
-		if g == nil || g.owner != self || g.entryId != entryId || g.target != facts.target || !bytes.Equal(g.canonical, expected.Bytes) {
+		if g == nil || g.owner != self || g.entryId != entryId || g.target != facts.removal || !bytes.Equal(g.canonical, expected.Bytes) {
 			return nil
 		}
 		self.live.removal = nil
