@@ -478,7 +478,7 @@ func (self *Subprotocol) callOnce(
 		} else {
 			testHookBarrier("rpc.call_send.after", barrierKey)
 		}
-	})
+	}, watch.sent)
 	if err != nil {
 		if code, ok := SubprotocolErrorCode(err); ok && code == protocol.ErrorCode_ERR_CANCELLED && !search && 1 < len(envelopes) {
 			// the peer may hold the first envelopes of a body whose rest never comes
@@ -486,7 +486,6 @@ func (self *Subprotocol) callOnce(
 		}
 		return nil, err
 	}
-	watch.sent()
 
 	response, err := self.awaitPending(ctx, pending, deadline, requestId)
 	if err != nil {
@@ -517,7 +516,8 @@ func (self *Subprotocol) callOnce(
 // peer with no session, or a refusal at the deadline, is sendFailure's; ctx's end CANCELLED, and the dispatcher's
 // errSubprotocolClosed, a pause whose timer fired as either ended included, so no envelope goes again after the end.
 // connect holds a send until it has a session with the peer, and that wait ends with ctx too, so a call its caller
-// gives up ends then and not at its deadline.
+// gives up ends then and not at its deadline. sent, nil for none, runs after each envelope that connect took: the next one
+// may wait for as long as the peer acknowledges nothing.
 func (self *Subprotocol) sendEnvelopesUntil(
 	ctx context.Context,
 	peerId connect.Id,
@@ -526,6 +526,7 @@ func (self *Subprotocol) sendEnvelopesUntil(
 	deadline time.Time,
 	requestId uint64,
 	barrier func(before bool),
+	sent func(),
 ) error {
 	for _, envelope := range envelopes {
 		for {
@@ -539,6 +540,9 @@ func (self *Subprotocol) sendEnvelopesUntil(
 			err := self.sendEnvelopeAcked(peerId, envelope, ack, remaining, opts...)
 			barrier(false)
 			if err == nil {
+				if sent != nil {
+					sent()
+				}
 				break
 			}
 			// connect's own error for a wait that ended with ctx has no type

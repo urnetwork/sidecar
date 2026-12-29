@@ -325,7 +325,7 @@ func TestSubprotocolSendEnvelopesUntilSendsNothingAfterTheEnd(t *testing.T) {
 		clock.arm(1, end)
 		clock.open()
 		envelopes := []*protocol.Envelope{{Version: WireVersionMajor, Type: uint32(testCallType), RequestId: 7}}
-		err := subprotocol.sendEnvelopesUntil(callCtx, connect.NewId(), envelopes, ignoreSubprotocolAck, clock.Now().Add(time.Minute), 7, func(before bool) {})
+		err := subprotocol.sendEnvelopesUntil(callCtx, connect.NewId(), envelopes, ignoreSubprotocolAck, clock.Now().Add(time.Minute), 7, func(before bool) {}, nil)
 		return sendCount.Load(), err, clock
 	}
 	for round := range 64 {

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,11 +158,57 @@ func TestAPairWhoseContractIsForgottenIsReachedAgain(t *testing.T) {
 	}
 }
 
+// A call whose body takes two frames, sent once the platform forgot the pair's contract, where connect takes the second only
+// when the pair's messages pass again, as it does with a full queue. The wait counts from the first frame that went, so the
+// call asks for the contract while it still has the rest to send, and is answered.
+func TestACallThatStillSendsAsksForAContract(t *testing.T) {
+	pair, a, b := newTestStreamSides(t, nil)
+	var full atomic.Bool
+	var sentCount atomic.Int64
+	passes := make(chan struct{})
+	a.onSend = func(_ *protocol.Envelope, destinationId connect.Id) {
+		if full.Load() && destinationId == b.clientId && sentCount.Add(1) == 2 {
+			select {
+			case <-passes:
+			case <-t.Context().Done():
+			}
+		}
+	}
+	if _, err := b.subprotocol.Handle(testCallType, func(_ context.Context, _ *SubprotocolRequest) ([]byte, error) {
+		return []byte("both"), nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
+		t.Fatal(err)
+	}
+	asks := testForgetContract(pair, a, b)
+	full.Store(true)
+	waits, _ := a.clock.waitCount.Get()
+	start := a.clock.Now()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, 2*MaxEnvelopeBodyByteCount), nil)
+		answered <- err
+	}()
+	testAwaitContractWait(t, a, waits, start.Add(a.settings.ContractAckTimeout))
+
+	a.clock.Advance(a.settings.ContractAckTimeout)
+	if peerId := testAwait(t, asks, "the ask for a new contract"); peerId != b.clientId {
+		t.Fatalf("a contract with %s was asked for, want %s", peerId, b.clientId)
+	}
+	close(passes)
+	if err := testAwait(t, answered, "the peer's answer"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The asks go by the peer: one each ContractAckTimeout however many calls wait for it, none for a call whose frame was
 // acknowledged, or whose sequence connect gave up, and none past a call's end.
 func TestContractAsksGoByThePeer(t *testing.T) {
 	_, a, b := newTestStreamSides(t, nil)
-	asks := make(chan connect.Id, 16)
+	// more than are ever asked for here, so that a limit that fails says so and holds up nobody
+	asks := make(chan connect.Id, 128)
 	func() {
 		a.stateLock.Lock()
 		defer a.stateLock.Unlock()
