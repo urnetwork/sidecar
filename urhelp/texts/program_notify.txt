@@ -1,0 +1,17 @@
+ur program notify: be told when a program finishes
+
+ur then says on this computer that it is done, stopped or failed: the URnetwork
+app shows it where it runs, and otherwise your next ur command does.
+
+Options:
+  --off     don't tell me any more
+  --status  only say how it is set
+
+Examples:
+  ur program notify 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      tells you when it finishes
+  ur program notify 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --off
+      doesn't any more
+
+See also:
+  ur program show

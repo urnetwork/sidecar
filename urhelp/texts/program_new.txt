@@ -1,0 +1,32 @@
+ur program new: make a program from a template, for one repository
+
+Shows every file it would add or change, the schedule, the model, and the price
+of a run and a month, and asks you. Then a device of yours approves it, and the
+first run follows. It works in your enclave, on a branch of its own: on a git
+host it opens pull requests and never touches the main branch.
+
+Options:
+  --template=<name>  the template, as ur program templates lists it
+  --repo=<repo>  the repository, by its name, such as lantern
+  --trigger=<trigger>  when it runs, as ur program schedule takes it; the
+      template's own if left out
+  --zone=<zone>  the times' zone, such as Europe/Amsterdam; this computer's own
+      if left out
+  --code-owner=<name>  for ci-gate on a git host: who is asked to review changes
+      to its settings, such as @plum/build
+  --again  install it again where the first run made no branch
+  --dry-run  only show what it would do
+  --drafts=<model>  for evals: the model that writes tests from what went wrong
+  --teach=<library>  with --drafts: have it write a first skill for this library
+  --practice=<skill>  with --drafts: have it write practice tasks for this skill
+
+Examples:
+  ur program new --template=ci-gate --repo=lantern --dry-run
+      what it would do
+  ur program new --template=ci-gate --repo=lantern --code-owner=@plum/build
+      makes it, after your yes
+
+See also:
+  ur program templates
+  ur program update
+  ur program checks

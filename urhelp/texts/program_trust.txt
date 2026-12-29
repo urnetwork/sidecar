@@ -1,0 +1,14 @@
+ur program trust: let a program from elsewhere work without asking each time
+
+Shows every agent's instructions whole, so read them first. After your yes its
+new runs count as your own, and only what always needs you asks you. It holds
+for the text you saw: a change needs it again.
+
+Examples:
+  ur program trust 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      its instructions, and your answer
+  ur program trust 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur program import

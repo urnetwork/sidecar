@@ -1,0 +1,12 @@
+ur program unschedule: turn a program's schedule off
+
+It doesn't start by itself any more. Its runs, its files and the program stay.
+
+Examples:
+  ur program unschedule 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      turns its schedule off
+  ur program unschedule 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur program schedule

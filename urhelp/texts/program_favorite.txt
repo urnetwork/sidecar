@@ -1,0 +1,15 @@
+ur program favorite: keep a program at the top of your list
+
+Your favorites are the same on all your devices.
+
+Options:
+  --off  it is no favorite any more
+
+Examples:
+  ur program favorite 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      makes it a favorite
+  ur program favorite 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --off
+      no favorite any more
+
+See also:
+  ur program ls

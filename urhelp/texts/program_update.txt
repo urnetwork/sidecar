@@ -1,0 +1,25 @@
+ur program update: bring a template's program up to its newest version
+
+Shows what would change in the repository and asks you, as ur program new does.
+What you changed yourself stays. A change to a check waits for a pull request of
+its own.
+
+Options:
+  <template>  the template's name, such as ci-gate
+  --repo=<repo>  the repository, by its name, where you use the template in more
+      than one
+  --trigger=<trigger>  when it runs from now on; as it was if left out
+  --zone=<zone>  the times' zone; as it was if left out
+  --code-owner=<name>  for ci-gate: who reviews changes to its settings; as it
+      was if left out
+  --again  install it again where the last try made no branch
+  --dry-run  only show what it would do
+
+Examples:
+  ur program update ci-gate --dry-run
+      what would change
+  ur program update ci-gate --repo=lantern
+      updates it in that repository, after your yes
+
+See also:
+  ur program templates

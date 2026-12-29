@@ -1,0 +1,15 @@
+ur program unshare: take a program's links back
+
+The link answers no more. Copies that others took stay theirs.
+
+Options:
+  --all=<program>  every share of this program, by the program's id
+
+Examples:
+  ur program unshare 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends one share, by its id
+  ur program unshare --all=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends every share of a program
+
+See also:
+  ur program share

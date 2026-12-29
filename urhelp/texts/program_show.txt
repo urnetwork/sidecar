@@ -1,0 +1,22 @@
+ur program show: one program: its plan, its agents, its runs and its shares
+
+Shows how far it is, what failed, what each run cost, the schedule and who can
+open it. With --items it lists the things that one step works through, such as
+files or messages.
+
+Options:
+  --items=<step>     the step whose list to show, by the id in the plan
+  --state=<state>    only items that are todo, doing, done, failed, skipped or
+      blocked
+  --search=<text>    only items with this in their name
+  --cursor=<cursor>  the next page, as the last one printed it
+
+Examples:
+  ur program show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the whole page
+  ur program show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --items=s2 --state=failed
+      what went wrong in step s2
+
+See also:
+  ur program ls
+  ur program run

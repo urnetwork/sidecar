@@ -1,0 +1,23 @@
+ur program share: a link where others can see and take a program
+
+Shows what the link gives, what was taken out because it looked like a secret,
+and which of your devices serve it, and asks you; then a device of yours
+approves it. Then it prints the link. Your devices serve it, so it answers while
+one of them is on.
+
+Options:
+  --audience=<who>  team for your network's members, or anyone for everybody with
+      a URnetwork account; team if left out
+  --description=<text>  what it does, in your words, where it is an import that
+      has no description of its own
+
+Examples:
+  ur program share 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      a link for your network
+  ur program share 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --audience=anyone
+      a link for anyone with an account
+
+See also:
+  ur program narrow
+  ur program unshare
+  ur program export

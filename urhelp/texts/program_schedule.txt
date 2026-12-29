@@ -1,0 +1,28 @@
+ur program schedule: run a program at set times, by itself
+
+Shows when it runs, on which device, with what it may do and what it may spend,
+and asks you; then a device of yours approves it. After that it runs without
+you. What goes beyond what you approved waits for you.
+
+Options:
+  <trigger>
+      when, in quotes: "daily 08:00", "weekly mon,fri 17:30", "every 6h" (1 to
+      24 hours) or "once 2027-01-15 09:00". "daily 08:00 due 09:00" and "every
+      6h due in 30m" also say by when a run has to be done
+  --runner=<device>  the id of the device that runs it, as ur devices shows it;
+      this one if left out
+  --zone=<zone>  the times' zone, such as Europe/Amsterdam; this computer's own
+      if left out
+  --run-nano-usd=<amount>  the most one run may spend, in billionths of a
+      dollar: 2000000000 is 2 dollars. ur proposes one if left out
+  --month-nano-usd=<amount>  the same for a month
+
+Examples:
+  ur program schedule 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 "weekly mon 08:00"
+      every Monday morning, once you approve it
+  ur program schedule 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 "every 6h"
+      four times a day
+
+See also:
+  ur program unschedule
+  ur program notify

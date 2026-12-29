@@ -1,0 +1,18 @@
+ur program edit: change what a program tells an agent
+
+Opens the instructions in your editor, $EDITOR, shows what you changed and asks
+before it saves them. New runs follow them. A schedule needs your approval again
+after a change.
+
+Options:
+  --agent=<name>  the agent of the program; the first one if left out
+
+Examples:
+  ur program edit 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the first agent's instructions
+  ur program edit 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --agent=checker
+      those of the agent checker
+
+See also:
+  ur program show
+  ur program pick

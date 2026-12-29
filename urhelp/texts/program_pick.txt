@@ -1,0 +1,18 @@
+ur program pick: run a program's first agent on another model
+
+ur asks you first. New runs use it. A schedule stops until you approve it again.
+
+Options:
+  <model>  the model, as ur models lists it
+  --task=<type>  what the program does, where it doesn't say: chat, quick_fix,
+      hard_bug, build, files, ops or research
+
+Examples:
+  ur program pick 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 local-gemma-4-e4b-off
+      a model that runs on your computer
+  ur program pick 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 chutes-kimi-k3-tee-high
+      one in protected hardware
+
+See also:
+  ur models
+  ur program edit

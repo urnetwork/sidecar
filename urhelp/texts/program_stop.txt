@@ -1,0 +1,13 @@
+ur program stop: stop a program's agents on this computer
+
+Ends what they do now, and names those that go on on your other devices. A
+schedule stays, so it starts again at its next time.
+
+Examples:
+  ur program stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      stops that program here
+  ur program stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      the same, with what was stopped as JSON
+
+See also:
+  ur program unschedule

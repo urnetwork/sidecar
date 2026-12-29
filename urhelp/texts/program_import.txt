@@ -1,0 +1,18 @@
+ur program import: take a program from a file
+
+Shows its agents, tools, models and budget, and asks you. It arrives with its
+schedule off, and what it does asks you first until you read its instructions
+and trust it. Where a model isn't allowed here, you choose another.
+
+Options:
+  <file>  the file, such as report.agentx
+
+Examples:
+  ur program import report.agentx
+      the program in that file, after your yes
+  ur program import report.agentx --model=writer=local-gemma-4-e4b-off
+      the same, with another model for its agent writer
+
+See also:
+  ur program trust
+  ur import

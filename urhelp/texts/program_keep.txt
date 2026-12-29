@@ -1,0 +1,17 @@
+ur program keep: choose which text of a program counts, after a device left
+
+Where the newest text of a program came from a device that you removed, the
+program is off. ur program show lists its earlier texts; this makes one of them
+the program again. A schedule stays off until you approve it again.
+
+Options:
+  <version>  the id of the text, as ur program show lists it
+
+Examples:
+  ur program keep $PROGRAM $VERSION
+      with the two ids that ur program show prints
+  ur program keep $PROGRAM $VERSION --model=writer=local-gemma-4-e4b-off
+      the same, with another model for its agent writer
+
+See also:
+  ur program show

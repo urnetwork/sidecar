@@ -1,0 +1,14 @@
+ur program narrow: open a shared program only to your network from now on
+
+The link stays the same. It can't be opened to others again; share the program
+anew for that. What somebody saw or took before is theirs.
+
+Examples:
+  ur program narrow 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      that share is for your network alone
+  ur program narrow 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur program share
+  ur program unshare
