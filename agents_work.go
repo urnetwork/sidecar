@@ -202,6 +202,15 @@ func checkAgentWorkText(text string, field string, maxCharCount int, required bo
 	return nil
 }
 
+// text as a plan has room for it: on one line, a cut shown by its last character. A model that wrote more loses no turn to
+// it, and the record of its call holds the whole text.
+func fitAgentWorkText(text string, maxCharCount int) string {
+	if checkAgentStatusText(text, "", maxCharCount) == nil {
+		return text
+	}
+	return harnessCut(strings.Join(strings.Fields(text), " "), maxCharCount)
+}
+
 // The grammar shared by a step and an item.
 func checkAgentWorkEntry(id string, title string, state AgentWorkState, titleField string, settings *AgentWorkSettings) (AgentWorkState, error) {
 	if !agentWorkIdValid(id, settings) {
@@ -291,7 +300,15 @@ func decodeAgentWorkUpdate(name string, data []byte, settings *AgentWorkSettings
 			}
 			return &agentWorkUpdate{}, nil
 		}
-		plan, err := ValidateAgentWorkPlan(&AgentWorkPlan{Goal: *goal, OpenEnded: args.OpenEnded, Steps: steps}, settings)
+		goalCharCount := settings.TitleCharCount
+		if args.agentWorkIntentArgs.present() {
+			goalCharCount = min(goalCharCount, settings.IntentGoalCharCount)
+		}
+		for i := range steps {
+			steps[i].Title = fitAgentWorkText(steps[i].Title, settings.TitleCharCount)
+			steps[i].Note = fitAgentWorkText(steps[i].Note, settings.NoteCharCount)
+		}
+		plan, err := ValidateAgentWorkPlan(&AgentWorkPlan{Goal: fitAgentWorkText(*goal, goalCharCount), OpenEnded: args.OpenEnded, Steps: steps}, settings)
 		if err != nil {
 			return nil, err
 		}
@@ -331,6 +348,8 @@ func decodeAgentWorkUpdate(name string, data []byte, settings *AgentWorkSettings
 		itemIds := make(map[string]bool, len(items))
 		for i, item := range items {
 			var err error
+			item.Name = fitAgentWorkText(item.Name, settings.TitleCharCount)
+			item.Note = fitAgentWorkText(item.Note, settings.NoteCharCount)
 			item.State, err = checkAgentWorkEntry(item.Id, item.Name, item.State, "the item name", settings)
 			if err == nil {
 				err = checkAgentWorkText(item.Note, "the note", settings.NoteCharCount, false)

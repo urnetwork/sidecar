@@ -47,6 +47,7 @@ type inferBundledHost struct {
 	libraryPath string
 	// the device as JSON, a computer's with how fast it reads its memory, measured when it is first asked
 	capabilities func() string
+	phone        bool
 	helper       *inferEngineHelper
 	clock        Clock
 	// how many bytes the OS still lets this app take, 0 where it doesn't say
@@ -113,6 +114,7 @@ func newInferBundledHost(args *InferBundledHostArgs, backend inferEngineBackend,
 			capabilities, _ := json.Marshal(device)
 			return string(capabilities)
 		}),
+		phone:      class == InferDeviceClassPhone,
 		clock:      clockOrReal(args.Clock),
 		freeMemory: newInferAppFreeMemory(),
 		helper: &inferEngineHelper{
@@ -141,14 +143,14 @@ func (self *inferBundledHost) Load(modelPath string, settingsJson string) (int64
 	if err := self.roomFor(modelPath); err != nil {
 		return 0, err
 	}
+	settings := newInferEngineLoadSettings(self.helper.settings, loadSettings.Backend, loadSettings.MaxTokenCount, 1)
+	if self.phone {
+		settings.OpeningMaxCount = self.helper.settings.EngineOpeningPhoneMaxCount
+	}
 	handle, err := self.helper.open(&inferEngineLoadParams{
 		Libraries: []*inferEngineFile{{Path: self.libraryPath}},
 		Model:     &inferEngineFile{Path: modelPath},
-		Settings: &inferEngineLoadSettings{
-			Backend:       loadSettings.Backend,
-			MaxTokenCount: loadSettings.MaxTokenCount,
-			InstanceCount: 1,
-		},
+		Settings:  settings,
 	})
 	return int64(handle), err
 }

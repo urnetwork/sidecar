@@ -65,9 +65,8 @@ type mcpTlsPublishIn struct {
 	// 443, 8443, 8883 or 5671; 443 when absent
 	Port int `json:"port,omitempty"`
 	// the port on 127.0.0.1 to publish
-	LocalPort int `json:"local_port"`
-	// members, members-device, link, public, accounts or invited; members when absent
-	Audience string `json:"audience,omitempty"`
+	LocalPort int    `json:"local_port"`
+	Audience  string `json:"audience,omitempty" jsonschema:"who may open it: members (when absent), members-device, link, public, accounts or invited"`
 	// RFC 3339; the rule's default when absent
 	Expires string `json:"expires,omitempty"`
 	// http or raw; http when absent

@@ -101,6 +101,8 @@ type ProgramScheduledStart struct {
 	answers []templateAnsweredFinding
 	// The eval suite's reports as its earlier runs left them (§41.19).
 	reports []ProgramTemplateEvalRef
+	// The last drafting of a skill's practice tasks, nil for none (§60.5).
+	practice *ProgramTemplatePracticeRun
 	// Keeps on the runner what a template's run came to so far, nil where there is no device to keep it on
 	// (program_schedule_settle.go).
 	keeps func(outcome string, result *ProgramTemplateRunResult) error

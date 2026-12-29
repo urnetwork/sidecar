@@ -32,6 +32,7 @@ var testComputeZeroSettingNames = []string{
 	"settings.Program.TemplateHistoryCommitMaxCount",
 	"settings.Program.TemplateEval.HistoryMaxAge",
 	"settings.Program.TemplateEval.ProofMaxAge",
+	"settings.Program.TemplateEval.PracticeSpareTaskCount",
 	"settings.Program.ArchiveMemoryMaxByteCount",
 	"settings.Program.CatchUpMin",
 	"settings.Attest.FetchInterval",

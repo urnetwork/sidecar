@@ -68,6 +68,37 @@ func TestBundledEngineAnswersAndGoesOn(t *testing.T) {
 	}
 }
 
+// Two runs in an app, with a salt each as the Harness records it, start from one opening, and get their own answers. A phone
+// keeps one opening, so another run's takes its place.
+func TestBundledEngineKeepsAnOpening(t *testing.T) {
+	backend := &testInferEngineBackend{answer: testInferEngineRecall}
+	router, _ := newTestInferBundledRouter(t, backend)
+	for i, name := range []string{"club", "club", "other", "club"} {
+		line, err := NewInferCacheSalt(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runId, agentId := NewId(), NewId()
+		request := testInferRequest("local-gemma-4-e2b-off", "")
+		request.RunId, request.AgentId = &runId, &agentId
+		request.Messages = append([]*InferMessage{{Role: InferRoleSystem, Parts: []*InferPart{{Kind: InferPartText, Text: inferCacheSaltText(line, name+testInferOpeningWords)}}}}, request.Messages...)
+		events, err := router.Infer(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, mark := inferEngineRequestOf(request)
+		if text, want := testInferText(testInferDrain(t, events)), name+": "+mark+"\nhello"; text != want {
+			t.Errorf("run %d was answered %q, want %q", i, text, want)
+		}
+	}
+	kept := slices.DeleteFunc(backend.recorded(), func(event string) bool {
+		return !strings.HasPrefix(event, "read ") && !strings.HasPrefix(event, "drop ")
+	})
+	if want := []string{"read 0 club", "drop club", "read 0 other", "drop other", "read 0 club"}; !slices.Equal(kept, want) {
+		t.Errorf("the engine kept %q, want %q", kept, want)
+	}
+}
+
 // The device the app's engine reports: a phone that computes on its processor, offered the models of its memory.
 func TestBundledEngineReportsItsDevice(t *testing.T) {
 	_, engine := newTestInferBundledRouter(t, &testInferEngineBackend{})

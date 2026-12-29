@@ -43,6 +43,10 @@ type templateEvalTask struct {
 	manual   bool
 	// The command that ends with 0 once a task of the person's own is done, "" for a merged change's. No agent sees it.
 	check string
+	// Of the person's own, the files it starts from beside the commit's, and what a right result changes, nil for a task
+	// without one. No agent sees that either.
+	files    map[string]string
+	solution map[string]*string
 }
 
 // What the miner reads and runs. Both answer for the run's own repository alone.

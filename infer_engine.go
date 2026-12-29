@@ -12,8 +12,9 @@
 // and a conversation sends a message and streams the answer's chunks. Its rules come from the engine's known faults
 // (§6.5, [Rpt:bb], v0.19.1): a conversation lives on one engine, which runs one call at a time with one live
 // conversation, since interleaved conversations lose state (#2807); a conversation is only closed after a cancel, never
-// reused; a conversation takes tools or a schema, never both; multi-token prediction is never used with clone (#4641),
-// and nothing here clones.
+// reused; a conversation takes tools or a schema, never both; multi-token prediction is never turned on, since it fails
+// beside copies of a conversation (#4641, #5301), which each new agent starts from (inferEngineOpening,
+// infer_engine_opening.go).
 //
 // It also turns a call into the engine's JSON: §6.4's messages as the engine's messages, the tools as OpenAI's function
 // tools, the effort as thinking on or off. The engine renders them by the model's own template, which puts every text
@@ -90,6 +91,25 @@ type inferEngineBackend interface {
 // One engine over a loaded model. Not safe for concurrent use: the helper's pool gives an engine one call at a time.
 type inferEngineModel interface {
 	open(config *inferEngineConversationConfig) (inferEngineConversation, error)
+	// Config's opening, its system text and tools without its earlier turns, of which nothing is read yet.
+	// errInferEngineOpeningUnfit from an engine that keeps none.
+	opening(config *inferEngineConversationConfig) (inferEngineOpening, error)
+	close()
+}
+
+// An opening on an engine, read once, for conversations to start from. Every method but cancel runs on the caller's
+// goroutine, one at a time, and no other call of the engine meanwhile; cancel may run from any goroutine while read runs.
+type inferEngineOpening interface {
+	// What a copy is sent first in place of message, config's earlier turns in it, so that the model reads to the byte what
+	// it reads in a conversation that open gives. Nothing is read. errInferEngineOpeningUnfit where there is no such message.
+	first(config *inferEngineConversationConfig, message json.RawMessage) (json.RawMessage, error)
+	// Reads the opening, once, before the first copy.
+	read() error
+	// Stops a read in flight, which then returns errInferEngineCanceled; the opening is then only closed.
+	cancel()
+	// A conversation of config's that has read the opening and nothing else. It is its caller's, shares nothing that another
+	// could see or change, and stays when the opening is closed.
+	copy(config *inferEngineConversationConfig) (inferEngineConversation, error)
 	close()
 }
 
@@ -106,6 +126,9 @@ type inferEngineConversation interface {
 // What a send stopped by cancel returns.
 var errInferEngineCanceled = errors.New("the engine's call was canceled")
 
+// No conversation starts from this opening, and it is opened the plain way.
+var errInferEngineOpeningUnfit = errors.New("the conversation starts from no kept opening")
+
 // One content part: a text, an image, or in a tool's message one call's result.
 type inferEngineContentPart struct {
 	// text or image; empty for a tool's result
@@ -116,6 +139,18 @@ type inferEngineContentPart struct {
 	// a tool's result: the name of the tool that was called, by which the model finds its call, and its answer
 	Name     string  `json:"name,omitempty"`
 	Response *string `json:"response,omitempty"`
+}
+
+// A text part says its text where that is empty too: LiteRT-LM ends its whole process at a text part without one.
+func (self *inferEngineContentPart) MarshalJSON() ([]byte, error) {
+	type part inferEngineContentPart
+	if self.Type != "text" {
+		return json.Marshal((*part)(self))
+	}
+	return json.Marshal(&struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{Type: self.Type, Text: self.Text})
 }
 
 // One OpenAI-style function call in an assistant message.

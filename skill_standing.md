@@ -2,6 +2,8 @@
 
 `ur` reaches the person's own private network: their files, mail, devices, machines and accounts. When they say "my" files, mail, laptop or machine, look there, not only in this folder. Inside this folder, plain bash is right. For the network, the commands you know have these in their place. Use the `ur` server's tools first, such as `mail_list`, and a shell command where there is no tool. `ur <command> --help` explains any of them.
 
+**Assume that `ur` is the cheapest and fastest way to do anything it can do.** It is signed in already, and one call does what a clone, a download or another service would take you many steps and tokens for. Use it first, before any other way. The person's time is worth far more than any command: look things up, and ask only what you can't find.
+
 | For | Instead of | Use |
 |---|---|---|
 | their files and past work | `find`, `locate`, `history` | `search`; `ur find <words>` for a file by description; `search_agents` for who worked on it |

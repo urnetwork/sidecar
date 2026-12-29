@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -110,7 +111,9 @@ type awkFile struct {
 
 func (self *awkFile) Stat() (fs.FileInfo, error) { return self.info, nil }
 
-var gensubPattern = regexp.MustCompile(`\bgensub\(\s*/((?:[^/\\\n]|\\.)*)/`)
+var gensubPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\bgensub\(\s*/((?:[^/\\\n]|\\.)*)/`)
+})
 
 func awk(ctx context.Context, call *Call) int {
 	parsed, status := call.options(optionSpec{inOrder: true, usage: 2, short: "F:v:f:e:", long: map[string]string{"field-separator=": "F", "assign=": "v", "file=": "f", "source=": "e",
@@ -188,8 +191,8 @@ func awk(ctx context.Context, call *Call) int {
 		},
 	}
 	// a pattern given to a function is matched against $0 before it is called, so gensub's goes in as a text
-	program = gensubPattern.ReplaceAllStringFunc(program, func(text string) string {
-		pattern := gensubPattern.FindStringSubmatch(text)[1]
+	program = gensubPattern().ReplaceAllStringFunc(program, func(text string) string {
+		pattern := gensubPattern().FindStringSubmatch(text)[1]
 		return "gensub(\"" + strings.NewReplacer(`\/`, `/`, `\`, `\\`, `"`, `\"`).Replace(pattern) + "\""
 	})
 	compiled, err := parser.ParseProgram([]byte(program), &parser.ParserConfig{Funcs: config.Funcs})

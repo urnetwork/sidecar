@@ -261,6 +261,12 @@ func TestGitToolTierInAHarness(t *testing.T) {
 			t.Errorf("%s: tier %s, want %s", args, got, tier)
 		}
 	}
+	for args, want := range map[string]bool{`{"args":["clone","ur://orchard/lantern"]}`: true, `{"args":["fetch"]}`: true, `{"args":["pull"]}`: false,
+		`{"args":["commit","-m","clone"]}`: false, `{"args":["worktree","add","clone"]}`: false, `{}`: false} {
+		if tool.(harnessFetchingTool).fetches([]byte(args)) != want {
+			t.Errorf("%s only fetches: want %v", args, want)
+		}
+	}
 	call := NewHarnessCall(&HarnessCallArgs{Profile: HarnessProfileEnclave, ToolCallId: "c", ToolName: HarnessToolGit})
 	if _, err := harnessRunToolCall(context.Background(), call, spec, tool, []byte(`{"args":["status"]}`), nil); !errors.Is(err, ErrHarnessToolOutsideProfile) {
 		t.Fatalf("a call in the enclave profile: %v", err)
