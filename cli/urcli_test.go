@@ -59,6 +59,8 @@ type testUrcliServer struct {
 	answer        any
 	// checks the command in place of commandBody, for a body no test can know before
 	checkCommand func(r *http.Request, body []byte)
+	// the page the browser got where the redirect sent it, or why it got none
+	page chan string
 }
 
 // A synthetic auth key in §7.8's form: a 16-byte id and a 32-byte secret, lowercase base32 with no padding.
@@ -76,6 +78,7 @@ func newTestUrcliServer(t *testing.T) *testUrcliServer {
 		t:         t,
 		proofJtis: map[string]bool{},
 		authKey:   newTestUrcliAuthKey(t),
+		page:      make(chan string, 1),
 	}
 	self.commandPath, self.commandBody, self.scope = "/network/auth-keys", `{"duration_seconds":300,"max_uses":1}`, "auth_keys"
 	self.answer = map[string]any{"auth_key_id": "00000000-0000-0000-0000-00000000f001", "auth_key": self.authKey}
@@ -238,8 +241,18 @@ func (self *testUrcliServer) browser(terminal *bytes.Buffer, approve bool) func(
 				response.Body.Close()
 			}
 			redirect.Set("state", query.Get("state"))
-			if response, err := http.Get(query.Get("redirect_uri") + "?" + redirect.Encode()); err == nil {
+			response, err := http.Get(query.Get("redirect_uri") + "?" + redirect.Encode())
+			page := []byte{}
+			if err == nil {
+				page, err = io.ReadAll(response.Body)
 				response.Body.Close()
+			}
+			if err != nil {
+				page = []byte("no page: " + err.Error())
+			}
+			select {
+			case self.page <- string(page):
+			default:
 			}
 		}()
 		return nil
@@ -315,6 +328,10 @@ func TestUrcliLoginRefusals(t *testing.T) {
 	}
 	if denied.commandCount != 0 {
 		t.Fatal("a denied consent ran the command")
+	}
+	// the login has ended by then, and its listener with it
+	if page := <-denied.page; !strings.Contains(page, "ur did not get what it needs. You may close this window and look at your terminal.") {
+		t.Fatalf("the browser that declined got %q", page)
 	}
 }
 
