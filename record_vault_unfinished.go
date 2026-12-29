@@ -277,7 +277,7 @@ func (self *recordVaultMember) fileAdmin(ctx context.Context, vaultId Id) error 
 		return ErrEvsNoStatementPoster
 	}
 	statement := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
-	if err := self.evs.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
+	if err := self.filesAdmin(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
 		return fmt.Errorf("record vault: RepoAdmin: %w", err)
 	}
 	return nil
