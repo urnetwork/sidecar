@@ -1,0 +1,18 @@
+ur admin idp require: take only the provider's sign-in, or others too
+
+ur asks for your yes, and you agree in your browser.
+
+Options:
+  on   nobody can sign in to the Team another way. Sign in through the provider
+      yourself first
+  off  people can sign in their own way again, as ur admin idp optional does
+
+Examples:
+  ur admin idp require on
+      only the provider's sign-in counts
+  ur admin idp require off
+      others count too
+
+See also:
+  ur admin idp
+  ur admin idp repair

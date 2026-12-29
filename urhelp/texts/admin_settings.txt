@@ -1,0 +1,39 @@
+ur admin settings: settings that hold for everybody in the network
+
+With no option it shows them all, with what each does. A change asks for your
+yes and holds on every device. For an Owner or Admin.
+
+Options:
+  --mail-strict=<mail_strict>
+      on or off: take mail only at a domain of your own whose DNS you signed, so
+      that nobody on the way, URnetwork included, can redirect it. off unless set
+  --record-cost=<record_cost>  on or off: what agents' runs cost also goes to the
+      Team's record, and not only to each person's own. on unless set
+  --record-required=<record_required>
+      on or off: agents of members stop while ur can't record them. off unless
+      set
+  --go-apps=<go_apps>          on or off: members' Go apps may join the network.
+      on unless set
+  --self-admit=<self_admit>    on or off: a member's own device may let in that
+      member's next one. When off, an Owner or Admin lets in each. on unless set
+  --direct-links=<direct_links>
+      on or off: devices reach each other directly where they can, which shows
+      each one's internet address to the other. When off, all goes by relays. on
+      unless set
+  --feature=<feature>
+      turn one feature on, for good: agent_repos, compute_policy, listeners,
+      enclaves, implicit_tag_owners, address_moves, team_roles, agent_requests,
+      enclave_mail, publish_until_ended or mail_rules. ur says first which
+      devices have to update for it
+
+Examples:
+  ur admin settings
+      the settings and features, and how each stands
+  ur admin settings --self-admit=off
+      only an Owner or Admin lets devices in
+  ur admin settings --feature=team_roles
+      the Team can have roles of its own
+
+See also:
+  ur acl
+  ur admin versioning

@@ -1,0 +1,27 @@
+ur admin directory: what the Team's directory shows, and for how long
+
+In the directory the devices of a Team announce which agents run and what they
+work on, so that others find them. With no option this shows how it is set. A
+change asks for your yes. For an Owner or Admin.
+
+Options:
+  --runs=<runs>        whether agents' runs are announced: auto, prompt to ask
+      each time, or off
+  --workers=<workers>  on or off: whether agents that take work are announced
+  --window=<days>      how many days back one can search it, from 7 to 90
+  --keep=<days>        how long notes between agents and requests are kept; 0, or
+      left out beside --searchable, is for ever
+  --searchable=<days>  how long search finds them, from 7 to 400; left out beside
+      --keep it is as long as they are kept
+
+Examples:
+  ur admin directory
+      how it is set
+  ur admin directory --runs=prompt
+      members are asked before a run is announced
+  ur admin directory --keep=400 --searchable=90
+      keeps notes for 400 days, and finds them for 90
+
+See also:
+  ur directory
+  ur record retention

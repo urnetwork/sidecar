@@ -1,0 +1,27 @@
+ur admin agents: suspend an agent of the network, or end it for good
+
+Shows what the act does, such as which repositories get new keys, and asks for
+your yes, and for your fingerprint, face or key if you have set one up. ur
+agents ls lists the agents.
+
+Options:
+  revoke     end the agent: it has no access any more, and can't get it back
+  suspend    stop its access until unsuspend gives it back
+  unsuspend  give a suspended agent its access back
+  <agent>    the agent's name or id
+  --compromise  with revoke: somebody else may have used it, so what it signed
+      doesn't count any more, and neither does the key it came with
+  --since=<since>  with --compromise: only from this position in the network's log
+      on
+
+Examples:
+  ur admin agents suspend plum-builder
+      stops it for now
+  ur admin agents unsuspend plum-builder
+      lets it go on
+  ur admin agents revoke plum-builder --compromise
+      ends it, and what it signed doesn't count
+
+See also:
+  ur agents
+  ur admin delegations

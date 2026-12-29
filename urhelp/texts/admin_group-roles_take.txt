@@ -1,0 +1,15 @@
+ur admin group-roles take: take a role from somebody who left the group
+
+Most roles go by themselves when somebody leaves the group. Some need an admin's
+word, and ur admin group-roles says for whom. ur shows what they lose and asks
+for your yes.
+
+Examples:
+  ur admin group-roles take dana@plum.example
+      takes the role that Dana's group stood for
+  ur admin group-roles take dana@plum.example --lose-inboxes
+      also where a shared inbox can't be read by anybody then
+
+See also:
+  ur admin group-roles
+  ur admin members role

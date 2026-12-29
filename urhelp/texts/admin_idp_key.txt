@@ -1,0 +1,23 @@
+ur admin idp key: the key by which the Team proves itself to its provider
+
+With no word it shows the key address, which you give your provider, and each
+key: its id, whether it is in use, and its public half as text. The private half
+stays with URnetwork. ur asks for your yes before a change, and you agree in
+your browser.
+
+Options:
+  make  the Team's first key, which sign-ins use at once
+  new   a further key, to take over later. Sign-ins stay on the one in use until
+      ur admin idp key use
+
+Examples:
+  ur admin idp key make
+      makes the first key, and shows its address
+  ur admin idp key
+      the address and the keys
+  ur admin idp key new
+      a new one, beside the one in use
+
+See also:
+  ur admin idp key use
+  ur admin idp add

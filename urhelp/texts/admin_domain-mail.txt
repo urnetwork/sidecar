@@ -1,0 +1,21 @@
+ur admin domain-mail: get mail at a domain of your own
+
+For a domain that ur admin domains shows as verified. ur says which name of
+yours URnetwork will answer for and asks for your yes. Then it opens the page of
+your DNS host that sets the records, where that has one, or lists the records to
+set by hand. You sign in on the terminal for this command alone. For an Owner or
+Admin, or the owner of a personal network.
+
+Options:
+  <domain>  the domain, such as plum.example
+
+Examples:
+  ur admin domain-mail plum.example
+      sets up mail for it, or shows the records
+  ur admin domain-mail plum.example && ur mail records --check
+      then looks whether the records arrived
+
+See also:
+  ur admin domains
+  ur mail records
+  ur mail address add

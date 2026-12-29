@@ -1,0 +1,23 @@
+ur admin idp: have a Team sign in through your company's provider
+
+Connects a sign-in provider that speaks OpenID Connect, such as Okta, Entra or
+Google Workspace. By itself this lists the providers, whether their sign-in is
+required, and who was left outside when one was removed. A change asks for your
+yes, and then you agree in your browser. For the Team's Owner.
+
+Options:
+  <idp_id>  the provider's id, as ur admin idp shows it first on each line
+  <member>  somebody of the Team, by email or member id
+
+Examples:
+  ur admin idp
+      the providers, and how they stand
+  ur admin idp key make
+      the Team's key, for a provider that takes one
+  ur admin idp require on
+      nobody signs in to the Team another way
+
+See also:
+  ur admin scim-token
+  ur admin group-roles
+  ur admin domains

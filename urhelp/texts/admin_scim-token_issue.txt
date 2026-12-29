@@ -1,0 +1,14 @@
+ur admin scim-token issue: make the token, and end the one before
+
+Shows the SCIM address and the token, the token once: enter both at your
+provider. A token that was there stops working at once.
+
+Examples:
+  ur admin scim-token issue
+      a new token
+  ur admin scim-token issue --device
+      the same, from a server
+
+See also:
+  ur admin scim-token
+  ur admin scim-changes

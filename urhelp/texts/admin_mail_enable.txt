@@ -1,0 +1,16 @@
+ur admin mail enable: turn mail on again for the whole network
+
+For a network whose mail ur admin mail disable turned off. Its addresses take
+mail again, and each device that received it asks once more whether it may. Mail
+to addresses outside URnetwork waits a day. A network that never had mail begins
+with ur mail enable.
+
+Examples:
+  ur admin mail enable
+      says what it means, and asks
+  ur admin mail enable --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur mail enable
+  ur admin mail disable

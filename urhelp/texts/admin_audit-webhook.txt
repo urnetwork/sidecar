@@ -1,0 +1,17 @@
+ur admin audit-webhook: send the Team's admin events to your own tool
+
+Lists the addresses that get each admin event as it happens, and up to which one
+each has them. Such a tool collects logs, as a SIEM does.
+
+Options:
+  <webhook_id>  the id that ur admin audit-webhook shows first on each line
+
+Examples:
+  ur admin audit-webhook
+      the addresses, and how far each got
+  ur admin audit-webhook add https://logs.plum.example/ur
+      sends events there from now on
+
+See also:
+  ur admin events
+  ur record export

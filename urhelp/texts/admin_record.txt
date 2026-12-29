@@ -1,0 +1,15 @@
+ur admin record: the Team's record of what agents do
+
+A Team has one record, beside each member's own, for the approvals, changes and
+costs of everybody's runs. A Team that wants none deletes it. ur record reads
+it; the command here makes a new one.
+
+Examples:
+  ur admin record new
+      a new record, where the Team has none
+  ur admin record new --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur record
+  ur admin settings

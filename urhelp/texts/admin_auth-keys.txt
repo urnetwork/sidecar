@@ -1,0 +1,22 @@
+ur admin auth-keys: keys that bring devices into the network
+
+Lists the keys: the id, who made each, until when it works, how many devices
+came with it, and which let them in without a question. An Owner or Admin sees
+all of them, and others their own. A key brings a device in with ur connect
+--token-file, a QR code or a device manager. You sign in on the terminal for
+this command alone.
+
+Options:
+  <auth_key_id>  the id that ur admin auth-keys shows first on each line
+  --network=<net>  one of your account's networks, by its name or id; the one
+      that you sign in to if left out
+
+Examples:
+  ur admin auth-keys
+      the keys
+  ur admin auth-keys create --name=office --uses=5 --expires=7d
+      a key for five devices, for a week
+
+See also:
+  ur connect
+  ur devices

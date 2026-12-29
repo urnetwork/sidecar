@@ -1,0 +1,18 @@
+ur admin changes: changes of the Team that wait for more signatures
+
+Some changes, such as making or removing an admin, need several admins. This
+lists them: what each does, who signed, how many are needed and whether your
+signature counts. One that nobody finishes ends after 3 days.
+
+Options:
+  <change>  the change's id, as ur admin changes shows it
+
+Examples:
+  ur admin changes
+      what waits
+  ur admin changes --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur admin members role
+  ur approve

@@ -1,0 +1,15 @@
+ur admin team buy: buy a plan for a network that is a Team already
+
+Says what the plan costs, and what becomes of a Pro plan that still runs, then
+shows and opens the payment page. Nothing is charged until you pay there. You
+agree in your browser.
+
+Examples:
+  ur admin team buy
+      by the month
+  ur admin team buy --year --seats=5
+      five seats, by the year
+
+See also:
+  ur admin team
+  ur admin team seats

@@ -1,0 +1,15 @@
+ur admin record new: make a Team's record, where it has none
+
+For a Team whose record somebody deleted, or that never had one. The approvals,
+changes and costs of every member's runs go to it from then on. ur asks for your
+yes. For an Owner or Admin.
+
+Examples:
+  ur admin record new
+      makes it, after your yes
+  ur admin record new --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur record
+  ur admin directory new

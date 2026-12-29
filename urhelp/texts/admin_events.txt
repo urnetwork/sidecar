@@ -1,0 +1,16 @@
+ur admin events: what admins did, as the server recorded it
+
+One line for each event: its number, when, who did what to whom, and how it
+ended. It shows the oldest page that is kept; the app has all of them, and a
+webhook gets each as it happens. The last line has a sum over all events before
+it, by which one can see that none was taken out. You agree in your browser.
+
+Examples:
+  ur admin events
+      the oldest events that are kept
+  ur admin events --device
+      the same, from a server
+
+See also:
+  ur admin audit-webhook
+  ur acl log

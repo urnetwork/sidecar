@@ -1,0 +1,25 @@
+ur admin delegations: what still lets devices and agents in by itself
+
+A key that lets devices in without a question leaves a permission in the
+network, and so does a Go app or a device that passes connections on. This lists
+them: until when each works, how many more it lets in and which agents came by
+it. Ending the key alone doesn't end a copy that somebody has of the permission:
+revoke does, after your yes.
+
+Options:
+  revoke           end one, so that nothing more comes in by it
+  <delegation_id>  the permission's id, as ur admin delegations shows it
+  --leaked         with revoke and --since: somebody else had it, so what came in
+      by it from then on is stopped too
+  --since=<since>  from when on, as a time such as 2026-12-24T18:00:00Z or a
+      position in the network's log
+
+Examples:
+  ur admin delegations
+      what stands
+  ur admin delegations revoke 5d41402abc4b2a76b9719d911017c592
+      lets nothing more in by this one
+
+See also:
+  ur admin auth-keys
+  ur admin agents

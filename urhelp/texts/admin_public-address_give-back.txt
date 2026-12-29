@@ -1,0 +1,13 @@
+ur admin public-address give-back: give the address up, for good
+
+It goes on answering for 90 days, so that nothing breaks at once. After that it
+is nobody's ever again, yours included, and what uses it stops, mail addresses
+too. ur says so and asks for your yes. You sign in on the terminal for this
+command alone.
+
+Examples:
+  ur admin public-address give-back
+      ends the address, after your yes
+
+See also:
+  ur admin public-address

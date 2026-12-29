@@ -1,0 +1,17 @@
+ur admin members invites: the invites that nobody has used yet
+
+One line for each: its id, the person, the role and until when it works. You see
+those to roles that you may invite to. You agree in your browser.
+
+Options:
+  --after=<after>  the page after this invite, as the last line of the page says
+
+Examples:
+  ur admin members invites
+      the open invites
+  ur admin members invites --device
+      the same, from a server
+
+See also:
+  ur admin members invite
+  ur admin members uninvite

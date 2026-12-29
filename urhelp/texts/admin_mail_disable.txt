@@ -1,0 +1,16 @@
+ur admin mail disable: stop mail for the whole network
+
+Mail to all its addresses is refused from then on, and codes sent to them don't
+arrive, so you may not get into accounts that send codes there. Your addresses
+and saved mail stay, and work again once you turn it on. With a domain of your
+own, take its MX records out of your DNS too.
+
+Examples:
+  ur admin mail disable
+      says what it means, and asks
+  ur admin mail disable --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur admin mail enable
+  ur mail disable

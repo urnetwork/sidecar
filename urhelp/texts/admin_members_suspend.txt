@@ -1,0 +1,15 @@
+ur admin members suspend: end somebody's access now, and keep their place
+
+Their access ends at once, on all their devices, and you can give it back. They
+stay in the Team and keep what their devices already have. ur asks for your yes,
+and you agree in your browser. For good, use ur admin members remove.
+
+Examples:
+  ur admin members suspend 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends their access for now
+  ur admin members suspend 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device
+      the same, from a server
+
+See also:
+  ur admin members restore
+  ur admin members remove

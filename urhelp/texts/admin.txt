@@ -1,0 +1,27 @@
+ur admin: run a network or a Team: people, plan, domains, rules
+
+For the Owners and admins of a network. Each command does one thing. Some are
+signed by this device, after your yes on the terminal; for those that the server
+does, you agree in your browser, which shows what is asked and the code that the
+terminal shows. An agent can't make any of these changes.
+
+Options:
+  --device  don't open a browser here, and show a code to use on any device with
+      one. ur does so by itself over SSH and where there is no screen
+  --network=<network>  one of your networks, by its name or id. Needed only where
+      this computer is in more than one
+
+Examples:
+  ur admin team
+      the Team's plan and its seats, or what one costs
+  ur admin members invite dana@plum.example
+      a link with which Dana joins the Team
+  ur admin changes
+      what waits for another admin's signature
+  ur admin settings
+      the network's settings, and what each does
+
+See also:
+  ur acl
+  ur devices
+  ur approve

@@ -1,0 +1,17 @@
+ur admin public-address: your network's name as an address on the internet
+
+What you share and your mail get public addresses under this one, which is the
+network's name on URnetwork's own domain. This shows it, whether it answers yet,
+and old ones with the day they end. You sign in on the terminal for this command
+alone. For an Owner or Admin.
+
+Examples:
+  ur admin public-address
+      the address
+  ur admin public-address claim
+      takes the network's name as one
+
+See also:
+  ur share
+  ur admin domains
+  ur name

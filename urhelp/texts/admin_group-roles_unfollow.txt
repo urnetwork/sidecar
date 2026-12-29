@@ -1,0 +1,14 @@
+ur admin group-roles unfollow: stop a role from following a group
+
+Whoever has the role keeps it, also when they leave the group. ur asks for your
+yes.
+
+Examples:
+  ur admin group-roles unfollow it-admin
+      the role IT admin follows no group any more
+  ur admin group-roles unfollow Design --network=plum-home
+      the same for a role of your own, in one of several networks
+
+See also:
+  ur admin group-roles
+  ur admin members role

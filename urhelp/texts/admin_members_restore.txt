@@ -1,0 +1,14 @@
+ur admin members restore: give a suspended person their access back
+
+They have the same role as before. Apps that they approved for the Team, and
+sites they let it pay at, have to be approved again. You agree in your browser.
+
+Examples:
+  ur admin members restore 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      they are back
+  ur admin members restore 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device
+      the same, from a server
+
+See also:
+  ur admin members suspend
+  ur admin members

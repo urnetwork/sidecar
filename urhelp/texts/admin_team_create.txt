@@ -1,0 +1,17 @@
+ur admin team create: make your network a Team, and buy its plan
+
+You sign in as the network's owner on the terminal. ur says what the plan costs,
+asks for your yes and opens the payment page, where you pay. The network's
+devices, addresses and mail stay, and you are its first Owner. It stays a Team
+for good, even when the plan ends. If you leave the payment for later, run this
+again.
+
+Examples:
+  ur admin team create
+      by the month, with the seats of the first price
+  ur admin team create --year --seats=5
+      five seats, by the year
+
+See also:
+  ur admin team
+  ur admin members invite

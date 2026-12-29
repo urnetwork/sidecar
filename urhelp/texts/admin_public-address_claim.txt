@@ -1,0 +1,13 @@
+ur admin public-address claim: take the network's name as its address
+
+Shows the address, asks for your yes, and takes it. It answers once it has its
+certificate. If the network had another one, that goes on for 90 days and is
+nobody's after that. You sign in on the terminal for this command alone.
+
+Examples:
+  ur admin public-address claim
+      takes the name that the network has now
+
+See also:
+  ur admin public-address
+  ur account name

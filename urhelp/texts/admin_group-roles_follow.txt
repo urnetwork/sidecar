@@ -1,0 +1,15 @@
+ur admin group-roles follow: have a role follow a group from now on
+
+Whoever leaves the group at the provider loses the role by themselves. Whoever
+is in it waits until you give them the role. ur shows whom it is about and asks
+for your yes.
+
+Examples:
+  ur admin group-roles follow it-admin helpdesk
+      the role IT admin follows the group helpdesk
+  ur admin group-roles follow Design designers
+      a role of your own follows the group designers
+
+See also:
+  ur admin group-roles give
+  ur admin group-roles unfollow

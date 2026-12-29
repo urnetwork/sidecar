@@ -1,0 +1,13 @@
+ur admin oauth-clients revoke: end a client
+
+Its secret gets no more tokens, and those it has stop at their next use. You
+agree in your browser.
+
+Examples:
+  ur admin oauth-clients revoke 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends that client
+  ur admin oauth-clients revoke 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device
+      the same, from a server
+
+See also:
+  ur admin oauth-clients

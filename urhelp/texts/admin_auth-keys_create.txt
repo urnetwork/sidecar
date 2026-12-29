@@ -1,0 +1,29 @@
+ur admin auth-keys create: make a key that brings devices in
+
+Whoever has the key can bring devices into the network until it ends. ur asks
+for your yes and shows the key once, on the terminal. Its devices then wait for
+somebody to let them in, unless you say otherwise here. You sign in on the
+terminal for this command alone.
+
+Options:
+  --expires=<duration>  how long it works, from 5m to 90d, such as 12h or 7d; a
+      day if left out
+  --uses=<uses>    how many devices may use it, up to 1000000; 1 if left out
+  --ephemeral      its devices leave the network when they go offline
+  --name=<name>    what to call the key, which only your network sees
+  --role=<role>    a role of your Team's own that its devices have
+  --tag=<tag>      a tag that its devices have, such as server. It has to be one
+      of yours by the access rules
+  --pre-approved   let its devices in without a question. It takes --role or
+      --tag
+
+Examples:
+  ur admin auth-keys create
+      a key for one device, for a day
+  ur admin auth-keys create --tag=server --pre-approved --uses=20 --expires=30d
+      twenty servers that come in by themselves
+
+See also:
+  ur admin auth-keys
+  ur connect
+  ur approve device

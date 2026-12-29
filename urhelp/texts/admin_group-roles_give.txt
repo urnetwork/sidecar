@@ -1,0 +1,18 @@
+ur admin group-roles give: give people the role that their group stands for
+
+Shows each person with their member id and devices, and gives the roles after
+your yes. Where the Team needs more admins to sign, it waits for them: ur admin
+changes.
+
+Options:
+  --all  everybody who waits and to whom you may give one
+
+Examples:
+  ur admin group-roles give --all
+      everybody who waits
+  ur admin group-roles give dana@plum.example kim@plum.example
+      only these two
+
+See also:
+  ur admin group-roles
+  ur admin changes

@@ -1,0 +1,16 @@
+ur admin members uninvite: take an invite back
+
+Its link lets nobody in any more. If the person joined already, ur admin members
+remove takes them out. You agree in your browser.
+
+Options:
+  <invite_id>  the invite's id, as ur admin members invites shows it
+
+Examples:
+  ur admin members uninvite 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends that invite
+  ur admin members uninvite 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device
+      the same, from a server
+
+See also:
+  ur admin members invites

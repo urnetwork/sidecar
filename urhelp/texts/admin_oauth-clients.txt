@@ -1,0 +1,18 @@
+ur admin oauth-clients: let a program of the Team use URnetwork's API
+
+A client is an id and a secret with which a program of yours, such as CI, gets
+short tokens for the API. This lists them: each one's id, what it may do and who
+made it. You agree in your browser.
+
+Options:
+  <oauth_client_id>  the id that ur admin oauth-clients shows first on each line
+
+Examples:
+  ur admin oauth-clients
+      the clients
+  ur admin oauth-clients create --scopes=auth_keys
+      one that can make keys for new devices
+
+See also:
+  ur account api-keys
+  ur admin auth-keys

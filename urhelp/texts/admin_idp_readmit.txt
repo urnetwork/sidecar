@@ -1,0 +1,20 @@
+ur admin idp readmit: let somebody back in after a provider was removed
+
+For a person who signed in through a provider that the Team removed, and whose
+access ended. ur shows them and asks for your yes. You sign in on the terminal
+for this command alone. If the Team takes only its provider's sign-in, do this
+in the app or on ur.io.
+
+Options:
+  <member>          the person, by email or member id, as ur admin idp shows them
+  --network=<name>  the Team they come back to; it has to be named
+
+Examples:
+  ur admin idp readmit dana@plum.example --network=plum-home
+      Dana is back in the Team
+  ur admin idp readmit 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, by member id
+
+See also:
+  ur admin idp
+  ur admin members

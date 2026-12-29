@@ -7,8 +7,9 @@ Team, lets it in: both show the same safety number to compare. ur then offers to
 set up your fingerprint, face or security key for the acts that ask for one.
 
 Options:
-  --invite=<link>   join a Team with the link that somebody sent you, beside the
-      networks that are here; it goes with neither --replace nor --network
+  --invite=<link>   join a Team with the whole link that somebody sent you, in
+      quotes, beside the networks that are here; it goes with neither --replace
+      nor --network
   --network=<name>  a network that ur has here already, by its name or id, to
       sign in to again; the one you sign in to if left out
   --device          show an address and a short code to use on any device with a
@@ -25,8 +26,8 @@ Examples:
       signs in through the browser
   ur login --device
       signs in on a server, with the browser of your phone
-  ur login --invite="https://ur.io/invite/k3v9"
-      joins the Team that this link is for
+  ur login --invite="$link"
+      joins a Team, with the link that you were sent in $link
   ur login --recover
       signs in, then takes the 12 words of your recovery code
 
