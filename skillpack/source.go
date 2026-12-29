@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -43,7 +44,9 @@ type SourceSkill struct {
 }
 
 // The words with which a skill says that it can't work without an account of somebody's.
-var accountMark = regexp.MustCompile(`(?i)\b(requires?|needs?|must have|you'll need|you need|set|export)\b[^\n.]{0,60}\b(api[ _-]?keys?|access[ _-]?tokens?|[A-Z]{2,}_(API_)?KEY|paid (plan|account)|subscription)\b`)
+var accountMark = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b(requires?|needs?|must have|you'll need|you need|set|export)\b[^\n.]{0,60}\b(api[ _-]?keys?|access[ _-]?tokens?|[A-Z]{2,}_(API_)?KEY|paid (plan|account)|subscription)\b`)
+})
 
 // Reads the skills of SkillHub's folder and leaves out those that the pack may not hold: see the reasons above. The
 // order is by name, and of two with one name the first by its path stays.
@@ -166,7 +169,7 @@ func readSourceSkill(source fs.FS, folder string, folders map[string]bool, name 
 	if !ok {
 		return nil, LeftOutText, nil
 	}
-	if accountMark.MatchString(text) {
+	if accountMark().MatchString(text) {
 		return nil, LeftOutAccount, nil
 	}
 	if runes := []rune(description); settings.DescriptionLength < len(runes) {

@@ -69,7 +69,9 @@ var _ bash.Files = (*MailFiles)(nil)
 var errMailReadOnly = errors.New("mail is read-only here; the mail command sends, moves and removes it")
 
 // Marks of an answer or a forward before a subject.
-var replyMark = regexp.MustCompile(`(?i)^\s*((re|fw|fwd|aw|sv|antw)\s*(\[\d+\])?\s*:\s*)+`)
+var replyMark = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^\s*((re|fw|fwd|aw|sv|antw)\s*(\[\d+\])?\s*:\s*)+`)
+})
 
 // Words as a part of a file's name: letters and digits in lower case, a - between them, at most so many characters.
 func (self *MailFiles) slug(text string, otherwise string) string {
@@ -125,7 +127,7 @@ func (self *MailFiles) threadsOf(messages []*Message) map[string]map[string]*Mes
 		for _, message := range keyMessages[key] {
 			putNamed(nameMessages, message.Time.UTC().Format("20060102-1504")+"-"+self.slug(senderName(message.From), "unknown"), ".eml", message)
 		}
-		subject := replyMark.ReplaceAllString(first.Subject, "")
+		subject := replyMark().ReplaceAllString(first.Subject, "")
 		putNamed(threads, first.Time.UTC().Format("20060102")+"-"+self.slug(subject, "no-subject"), "", nameMessages)
 	}
 	return threads
