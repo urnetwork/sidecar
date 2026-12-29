@@ -186,6 +186,13 @@ func (self *testSshShared) call(text string, change ...func(client *sshCommandCl
 func (self *testSshShared) running(text string, change ...func(client *sshCommandClient)) *testSshSharedCall {
 	self.t.Helper()
 	call := self.call(text, change...)
+	self.runs(call, text)
+	return call
+}
+
+// Waits until the enclave runs the command.
+func (self *testSshShared) runs(call *testSshSharedCall, text string) {
+	self.t.Helper()
 	select {
 	case started := <-self.guest.started:
 		if started != text {
@@ -194,7 +201,20 @@ func (self *testSshShared) running(text string, change ...func(client *sshComman
 	case err := <-call.done:
 		self.t.Fatalf("%q didn't start: %v", text, err)
 	}
-	return call
+}
+
+// Calls act, after which a command waits for an answer of its connection, and lets the time for that answer pass once it waits.
+func (self *testSshShared) passChannelTimeout(act func()) {
+	self.t.Helper()
+	timeout := self.core.settings.Ssh.ConnectionChannelTimeout
+	// an earlier wait's timer, which may still be armed, is for another time
+	self.clock.Advance(time.Millisecond)
+	at := self.clock.Now().Add(timeout)
+	act()
+	if err := self.clock.AwaitTimerAt(self.t.Context(), at); err != nil {
+		self.t.Fatalf("nothing waits for an answer: %v", err)
+	}
+	self.clock.Advance(timeout)
 }
 
 // Lets the command end, and reads its answer.
@@ -299,19 +319,18 @@ func TestSshCommandTakesAnotherConnection(t *testing.T) {
 		},
 		"a connection of its own": func(_ *testSshShared, client *sshCommandClient) { client.shared = nil },
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestSshShared(t)
-			if name == "no more places in the enclave" {
-				change(world, nil)
-			}
-			first := world.running("first")
-			second := world.running("second", func(client *sshCommandClient) { change(world, client) })
-			if world.dials() != 2 || world.quotes.Load() != 2 {
-				t.Errorf("%d connections with %d evidences", world.dials(), world.quotes.Load())
-			}
-			world.finish(second, "second")
-			world.finish(first, "first")
-		})
+		world := newTestSshShared(t)
+		if name == "no more places in the enclave" {
+			change(world, nil)
+		}
+		// the commands' names tell the case where one fails
+		first := world.running("first, " + name)
+		second := world.running("second, "+name, func(client *sshCommandClient) { change(world, client) })
+		if world.dials() != 2 || world.quotes.Load() != 2 {
+			t.Errorf("%s: %d connections with %d evidences", name, world.dials(), world.quotes.Load())
+		}
+		world.finish(second, "second, "+name)
+		world.finish(first, "first, "+name)
 	}
 }
 
@@ -319,38 +338,17 @@ func TestSshCommandTakesAnotherConnection(t *testing.T) {
 // was there waits no longer than its cancel and a time for the answer.
 func TestSshCommandLeavesASilentConnection(t *testing.T) {
 	world := newTestSshShared(t)
-	timeout := world.core.settings.Ssh.ConnectionChannelTimeout
 	first := world.running("first")
 	world.conn(0).silent.Store(true)
-	passed := func(call *testSshSharedCall, what string, waits func() bool) error {
-		t.Helper()
-		for {
-			select {
-			case err := <-call.done:
-				return err
-			case started := <-world.guest.started:
-				if started != "second" {
-					t.Fatalf("%s: %q started", what, started)
-				}
-				close(world.guest.release("second"))
-			case <-time.After(20 * time.Millisecond):
-				if waits() {
-					world.clock.Advance(timeout)
-				}
-			case <-t.Context().Done():
-				t.Fatalf("%s: %v", what, t.Context().Err())
-			}
-		}
-	}
-	second := world.call("second")
-	if err := passed(second, "a command after the silence", func() bool { return world.dials() < 2 }); err != nil || second.output.stdout.String() != "ran second" {
-		t.Errorf("a command after the silence: %q, %v", second.output.stdout.String(), err)
-	}
+	second := (*testSshSharedCall)(nil)
+	world.passChannelTimeout(func() { second = world.call("second") })
+	world.runs(second, "second")
+	world.finish(second, "second")
 	if world.dials() != 2 {
 		t.Errorf("%d connections", world.dials())
 	}
-	first.cancel()
-	if err := passed(first, "a cancelled command in the silence", func() bool { return true }); !errors.Is(err, context.Canceled) {
+	world.passChannelTimeout(first.cancel)
+	if err := <-first.done; !errors.Is(err, context.Canceled) {
 		t.Errorf("a cancelled command in the silence: %v", err)
 	}
 }
@@ -397,29 +395,17 @@ func TestSshCommandConnectionsClose(t *testing.T) {
 func TestSshCommandConnectionEndsWithItsRight(t *testing.T) {
 	world := newTestSshShared(t)
 	first := world.running("first")
-	t.Cleanup(world.core.InstallAuthority(nil))
-	// The command can end first, at the enclave's next padding, which comes in real time. The connection asks for its own right at an
-	// interval of the clock, which goes on, but never as far as an unused connection is kept.
-	interval, left := world.core.settings.Ssh.CommandRecheckInterval, world.core.settings.Ssh.ConnectionKeepTimeout/2
-	answered, over := first.done, world.end(0)
-	for answered != nil || over != nil {
-		select {
-		case err := <-answered:
-			if err == nil {
-				t.Error("a command of a device without its network answered")
-			}
-			answered = nil
-		case <-over:
-			over = nil
-		case <-time.After(20 * time.Millisecond):
-			if interval <= left {
-				left -= interval
-				world.clock.Advance(interval)
-			}
-		case <-t.Context().Done():
-			t.Fatal("the connection stands")
-		}
+	// the command and its connection each ask for their own right, and the clock goes nowhere near an unused connection's end
+	interval := world.core.settings.Ssh.CommandRecheckInterval
+	if err := world.clock.AwaitTimersAt(t.Context(), world.clock.Now().Add(interval), 2); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(world.core.InstallAuthority(nil))
+	world.clock.Advance(interval)
+	if err := <-first.done; err == nil {
+		t.Error("a command of a device without its network answered")
+	}
+	world.ended(0)
 }
 
 // A command that says nothing ends once its own right is over, though its device's stands, and leaves the others alone.
@@ -432,18 +418,9 @@ func TestSshCommandEndsWithItsOwnRight(t *testing.T) {
 	})
 	second := world.running("second")
 	over.Store(true)
-	for ended := false; !ended; {
-		select {
-		case err := <-first.done:
-			if !errors.Is(err, ErrHarnessRpcRefused) {
-				t.Errorf("a command without its right: %v", err)
-			}
-			ended = true
-		case <-time.After(20 * time.Millisecond):
-			world.clock.Advance(world.core.settings.Ssh.CommandRecheckInterval)
-		case <-t.Context().Done():
-			t.Fatal("it goes on")
-		}
+	world.clock.Advance(world.core.settings.Ssh.CommandRecheckInterval)
+	if err := <-first.done; !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Errorf("a command without its right: %v", err)
 	}
 	if stopped := <-world.guest.stopped; stopped != "first" {
 		t.Errorf("%q stopped, not the first", stopped)
@@ -477,7 +454,7 @@ func TestSshCommandAndSessionNeverShare(t *testing.T) {
 		if _, err := local.bindOrigin(channel, client.SessionID(), grant, HarnessPersonOrigin(), world.core.SignHarnessAttachOrigin); err != nil {
 			return err
 		}
-		if accepted, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{"ur harness rpc --manage"})); err != nil || !accepted {
+		if accepted, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{Command: "ur harness rpc --manage"})); err != nil || !accepted {
 			return errors.Join(ErrHarnessRpcRefused, err)
 		}
 		return nil

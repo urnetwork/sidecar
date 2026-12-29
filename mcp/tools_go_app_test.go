@@ -178,12 +178,9 @@ func TestGoAppMcpActsInTheSessionsRun(t *testing.T) {
 		}
 	}
 	conn.conn.Close()
-	deadline := time.Now().Add(mcpTestTimeout)
-	for !network.outside[0].Ended() {
-		if deadline.Before(time.Now()) {
-			t.Fatal("the session's end isn't the run's")
-		}
-		time.Sleep(10 * time.Millisecond)
+	<-conn.served
+	if !network.outside[0].Ended() {
+		t.Error("the session's end isn't the run's")
 	}
 }
 
