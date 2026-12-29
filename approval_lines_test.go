@@ -1224,6 +1224,29 @@ func TestApprovalLinesSupport(t *testing.T) {
 	}
 }
 
+// A card that doesn't say what its assistant may do takes no approval, and its page still says whom it names in the
+// reader's own words, not by the action's field (owner decision 1161).
+func TestApprovalLinesOfAnAssistantWhoseCardSaysOtherwise(t *testing.T) {
+	action := proto.Clone(testApprovalAssistantUse(t, false, AssistantAreaMail).Action).(*protocol.CanonicalAction)
+	action.DeviceAction.Target = "Another"
+	render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, testComputeBuilt(t, action, nil))})
+	if render.Whole() {
+		t.Error("the card may be approved")
+	}
+	names := []string{}
+	for _, line := range render.Page().Lines {
+		if line.Name == "device_action.target" {
+			names = append(names, line.Id)
+			if len(line.Values) != 1 || line.Values[0].Text != action.DeviceAction.Target {
+				t.Errorf("it names %s", testApprovalLineText(line))
+			}
+		}
+	}
+	if !slices.Equal(names, []string{ApprovalLineAssistant}) {
+		t.Errorf("the assistant's name has the ids %q", names)
+	}
+}
+
 // What an agent says beside a message's text, which the person sends with it (DESIGN-MCP 51.24): how it rates, and
 // whether a fix works. And how long an import's setup may take (DESIGN-COMPUTE 43.13).
 func TestApprovalLinesRatingAndSetup(t *testing.T) {
