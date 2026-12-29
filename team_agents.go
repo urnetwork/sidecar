@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -718,7 +717,7 @@ func (self *teamAgents) requests(state *teamAgentsState) map[TeamAgentRef]*TeamA
 		}
 		ref := TeamAgentRef{DeviceId: device, AgentId: terms.agentId}
 		request := &TeamAgentRequest{RequestId: stored.ApprovalId(), Level: teamAgentLevelOf(terms.level), LimitNanoUsd: terms.spendLimitNanoUsd,
-			AtMillis: teamAgentIdMillis(stored.ApprovalId()), NotAfterMillis: stored.Request.GetNotAfterMillis(), AccessUntilMillis: action.GetExpiresMillis(), Mine: true}
+			AtMillis: idMillis(stored.ApprovalId()), NotAfterMillis: stored.Request.GetNotAfterMillis(), AccessUntilMillis: action.GetExpiresMillis(), Mine: true}
 		grantId := AclGrantId(stored.ApprovalId(), stored.Action.PayloadSha256())
 		switch status.State {
 		case ApprovalStatusPending:
@@ -761,11 +760,6 @@ func teamAgentGrantLands(inbox *ApprovalInbox, status *ApprovalStatus, endMillis
 		return done || err != nil
 	}
 	return true
-}
-
-// When an id was minted here, which its first 6 bytes hold (id.go).
-func teamAgentIdMillis(id Id) int64 {
-	return int64(binary.BigEndian.Uint64(append([]byte{0, 0}, id[:6]...)))
 }
 
 // The device that a request for one session names.

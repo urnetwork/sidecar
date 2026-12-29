@@ -1941,6 +1941,16 @@ func (self *BridgeFiler) Forward(ctx context.Context, origin *BridgeFileOrigin, 
 			return nil, err
 		}
 	}
+	return self.presentForward(ctx, origin, request, stored)
+}
+
+// Presents a forward's sealed action to the gate: its request is filed the first time, and its grant once that is
+// approved.
+func (self *BridgeFiler) presentForward(ctx context.Context, origin *BridgeFileOrigin, request *BridgeForwardRequest, stored *StoredCanonicalAction) (*BridgeFiling, error) {
+	grants := self.args.Grants
+	if grants == nil {
+		return nil, fmt.Errorf("%w: no grant filer", ErrBridgeFileRefused)
+	}
 	grant := &aclGrantEffect{filer: grants, action: stored, confirm: self.confirmForwardGrant}
 	effect := &bridgeForwardEffect{filer: self, inner: grant, origin: origin, request: request, action: stored}
 	var detail *SidecarActionDetail
@@ -2002,8 +2012,8 @@ func (self *BridgeFiler) confirmForwardGrant(ctx context.Context, pin *bridge.Au
 	return nil
 }
 
-// Reuses a matching forward request's sealed action until its deadline passes or a matching grant is withdrawn.
-func (self *BridgeFiler) forwardApprovalAction(ctx context.Context, gate *ApprovalGate, origin *BridgeFileOrigin, request *BridgeForwardRequest, fresh *StoredCanonicalAction, detail *protocol.CanonicalActionDetail, now time.Time) (*StoredCanonicalAction, error) {
+// The record of a forward's sealed action, by who asked for it and what they asked.
+func bridgeForwardRecordName(subject []byte, origin *BridgeFileOrigin, request *BridgeForwardRequest) (string, error) {
 	// Separate origins, users, run bindings, local listeners and requested lifetimes or ends, even when a remote port
 	// matches. An end is keyed as the instant it names, in ms, so the same end named again finds this record whatever
 	// zone it was written in, as a lifetime asked again does; a lifetime the caller worked out from an end would differ
@@ -2019,7 +2029,7 @@ func (self *BridgeFiler) forwardApprovalAction(ctx context.Context, gate *Approv
 		Request        BridgeForwardRequest
 		EndMs          int64 `json:",omitempty"`
 	}{
-		Subject: fresh.Action.GetSubject(),
+		Subject: subject,
 		Act:     origin.Act,
 		RunId:   origin.RunId,
 		AgentId: origin.AgentId,
@@ -2029,10 +2039,31 @@ func (self *BridgeFiler) forwardApprovalAction(ctx context.Context, gate *Approv
 		EndMs:   bridgeForwardEndMs(request.ExpiresAt),
 	})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	digest := sha256.Sum256(intent)
-	name := bridgeFileForwardPrefix + hex.EncodeToString(digest[:])
+	return bridgeFileForwardPrefix + hex.EncodeToString(digest[:]), nil
+}
+
+// Whether origin asked for request with exactly these sealed bytes.
+func (self *BridgeFiler) askedForward(origin *BridgeFileOrigin, request *BridgeForwardRequest, stored *StoredCanonicalAction) (bool, error) {
+	name, err := bridgeForwardRecordName(stored.Action.GetSubject(), origin, request)
+	if err != nil {
+		return false, err
+	}
+	self.forwardLock.Lock()
+	defer self.forwardLock.Unlock()
+	kept := &bridgeForwardApproval{}
+	found, err := self.loadRecord(name, kept)
+	return err == nil && found && bytes.Equal(kept.Canonical, stored.Bytes), err
+}
+
+// Reuses a matching forward request's sealed action until its deadline passes or a matching grant is withdrawn.
+func (self *BridgeFiler) forwardApprovalAction(ctx context.Context, gate *ApprovalGate, origin *BridgeFileOrigin, request *BridgeForwardRequest, fresh *StoredCanonicalAction, detail *protocol.CanonicalActionDetail, now time.Time) (*StoredCanonicalAction, error) {
+	name, err := bridgeForwardRecordName(fresh.Action.GetSubject(), origin, request)
+	if err != nil {
+		return nil, err
+	}
 	self.forwardLock.Lock()
 	defer self.forwardLock.Unlock()
 	kept := &bridgeForwardApproval{}

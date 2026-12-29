@@ -46,6 +46,9 @@ func writeConfigClientDocument(writer io.Writer, document *configClientDocument)
 		if len(document.Decided) != 0 {
 			fields.scalar("decided", document.Decided)
 		}
+		if len(document.RulesTaken) != 0 {
+			fields.bytes("rules_taken", document.RulesTaken)
+		}
 		if document.RefusedBase != nil {
 			fields.scalar("refused_base", document.RefusedBase)
 		}

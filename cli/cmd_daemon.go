@@ -94,6 +94,25 @@ type urStatusParams struct {
 	ClockOnly    bool `json:"clock_only,omitempty"`
 }
 
+// A store on this host holding a readable network credential, as status names it: the parts for an app's own sentence
+// (sidecar.SidecarHostCredentialStore), and ur's.
+type urCredentialStore struct {
+	Kind         string `json:"kind"`
+	Browser      string `json:"browser,omitempty"`
+	Version      string `json:"version,omitempty"`
+	CleanVersion string `json:"clean_version,omitempty"`
+	Off          bool   `json:"off,omitempty"`
+	// In a person's words, with what to do about it.
+	Advice string `json:"advice"`
+}
+
+// The store as status names it.
+func urCredentialStoreOf(store sidecar.SidecarHostCredentialStore) urCredentialStore {
+	return urCredentialStore{
+		Kind: store.Kind, Browser: store.Browser, Version: store.Version, CleanVersion: store.CleanVersion, Off: store.Off, Advice: store.Advice(),
+	}
+}
+
 // status's reply: nothing secret, which the daemon's reply walk holds it to.
 type urStatusReply struct {
 	ApiClock   *urUpdateApiClock `json:"api_clock,omitempty"`
@@ -113,11 +132,9 @@ type urStatusReply struct {
 	PassOpens bool `json:"pass_opens,omitempty"`
 	// How long until another pass is taken, after too many wrong ones.
 	PassRetryAfterMs int64 `json:"pass_retry_after_ms,omitempty"`
-	// app, extension: stores on this host holding a network credential (D-TRUST-3), by kind alone.
-	CredentialStores []string `json:"credential_stores,omitempty"`
-	// The same stores in a person's words, with what to do about each (SidecarHostCredentialStore.Advice).
-	CredentialStoreAdvice []string              `json:"credential_store_advice,omitempty"`
-	Stats                 *sidecar.SidecarStats `json:"stats,omitempty"`
+	// The stores on this host holding a readable network credential (D-TRUST-3), with no path and no value.
+	CredentialStores []urCredentialStore   `json:"credential_stores,omitempty"`
+	Stats            *sidecar.SidecarStats `json:"stats,omitempty"`
 	// Each network the daemon hosts, a failed one among them (CORE-M6-01).
 	Networks []urNetworkStatus `json:"networks,omitempty"`
 	// The local services' listeners, those the LAN reaches marked (§22.5).
@@ -1069,8 +1086,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					reply.KeyStoreWait, reply.PassOpens = string(wait), passOpens
 				}
 				for _, store := range hostStores() {
-					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
-					reply.CredentialStoreAdvice = append(reply.CredentialStoreAdvice, store.Advice())
+					reply.CredentialStores = append(reply.CredentialStores, urCredentialStoreOf(store))
 				}
 				if networks, ok := target.(urNetworksTarget); ok {
 					reply.Networks = networks.networkStatuses()
