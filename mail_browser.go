@@ -799,6 +799,11 @@ func (self *MailBrowserDesk) Address(ctx context.Context, request *MailBrowserRe
 	if err != nil {
 		return nil, err
 	}
+	// read first, as a fill reads its login, so that a computer which can give nothing, as one that was taken out, asks
+	// nobody
+	if text := self.notReady(ctx, page.network); text != "" {
+		return nil, refuseMailBrowser(MailBrowserRefusedNotReady, text)
+	}
 	answer := &MailBrowserFill{}
 	err = self.unlocked(ctx, page, request, caller, &PersonUnlockPrompt{Purpose: PersonUnlockFillAddress}, func(ctx context.Context) error {
 		password, err := page.client.GenerateBookPassword(ctx, self.settings.PasswordLength, self.settings.PasswordClasses)
