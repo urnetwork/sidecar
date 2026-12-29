@@ -326,6 +326,15 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	}
 	held := storageLogoutOf(state, acl, append(ownIds, identity.SidecarId))
 	held.StoreByteCount = status.StoreBytes
+	if held.State == SidecarLogoutStorageOwn && service != self.held() {
+		misses, err := storageLogoutLeavesAny(ctx, service, acl, freed)
+		if err != nil {
+			return nil, err
+		}
+		if !misses {
+			return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil
+		}
+	}
 	if waitsFor != nil {
 		// it serves nobody whom the export brought, and the person said at the restore that none of them is left
 		held.State, held.Others = SidecarLogoutStorageOwn, nil
@@ -391,6 +400,27 @@ func storageLogoutMoved(acl *AclState, freed map[Id]bool) bool {
 	return !slices.ContainsFunc(acl.RepoIds(), func(repoId Id) bool {
 		return repoId != configRepoId && !freed[repoId] && acl.Repo(repoId).GetDeletion() == nil
 	})
+}
+
+// Whether the store a device left, by a join as by a move, still has anything that somebody would miss: a repo that isn't
+// its config, that no finished move freed and that is no list of what the devices serve, which they write anew. A vault
+// that nothing was saved in, which an app makes by itself, is none either. A device with nothing else of its own brings
+// nothing to the storage it joins, so no move is recorded there (StorageMigrationProposal.LeaveEmptyVaults).
+func storageLogoutLeavesAny(ctx context.Context, service StorageHeld, acl *AclState, freed map[Id]bool) (bool, error) {
+	configRepoId, _ := acl.ConfigRepoId()
+	for _, repoId := range acl.RepoIds() {
+		repo := acl.Repo(repoId)
+		if repoId == configRepoId || freed[repoId] || repo.GetDeletion() != nil || repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+			continue
+		}
+		if repo.GetKind() != protocol.RepoKind_REPO_KIND_VAULT {
+			return true, nil
+		}
+		if used, err := service.RepoHasRefs(ctx, repoId); err != nil || used {
+			return used, err
+		}
+	}
+	return false, nil
 }
 
 // Every device and person of state but ownIds' (storageLogoutOf), in one order. A person's temporary device is left out: it
