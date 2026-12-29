@@ -10,7 +10,9 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"maps"
 	"slices"
@@ -200,6 +202,37 @@ func TestMemberTeamScopeRefusesProgramExportWithoutAReplica(t *testing.T) {
 	}
 	if count := readUnder(withDaemonMemberTeamScope(t.Context())); count < 2 {
 		t.Fatalf("for the daemon's own export the vault's rights were read %d times", count)
+	}
+}
+
+// Over ur daemon, which has no member replica, a share's review and the share itself both read the program: the approved
+// share writes its history anew, so a call without the daemon's form of the scope would refuse what its person approved.
+func TestDaemonProgramShareReadsTheProgramInBothCalls(t *testing.T) {
+	fixture := newTestProgramExport(t, true, nil)
+	core, state := fixture.host, fixture.scope.state
+	memberId, _ := configRowMember(state.SidecarRow(fixture.scope.owner.identity.SidecarId))
+	requireTestDaemonMemberScope(t, core, memberId)
+	read := errors.New("the scope of the call was read")
+	methods := map[string]*DaemonMethod{}
+	for _, method := range NewDaemonProgramShareMethods(&DaemonProgramShareArgs{
+		Shares: func(ctx context.Context, call *DaemonCall, network string) (*ProgramShares, error) {
+			scope, err := core.settleMemberTeamScope(ctx, core.memberTeamScopeCaptureOf(ctx), memberId)
+			if err != nil || !scope.Current() {
+				return nil, fmt.Errorf("the member's scope: %w", err)
+			}
+			return nil, read
+		},
+	}) {
+		methods[method.Name] = method
+	}
+	for name, params := range map[string]string{
+		DaemonMethodProgramShareReview: `{"program":"` + NewId().String() + `","history":true}`,
+		DaemonMethodProgramShare:       `{"review":"r"}`,
+	} {
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: json.RawMessage(params), Confirmed: true}
+		if _, err := methods[name].Handler(t.Context(), call); !errors.Is(err, read) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
