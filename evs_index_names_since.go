@@ -6,7 +6,7 @@
 //
 //	pushes    from evs's log, each statement verified, and its record checked against it; a push's record is read once
 //	names     from the listings of the directories the changes sit in, whose tokens the changes name: a listing opens
-//	          only where a push changed something, and no other directory is read
+//	          only where a push changed something, and no other directory is read. Those side by side are read together
 //	standing  a name in such a directory that its listing no longer holds is gone, and so is all below it
 //	bounds    EvsSettings.NamePushCount and NameChangeCount: past either the answer is incomplete, holding the newest
 //	          pushes, and its reader says "indexing"
@@ -314,7 +314,8 @@ func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]
 }
 
 // The payloads of the one-part pushes among statements, each checked as pushPayload checks one, read in one round: nil
-// for a push in parts, and for a record the reply left out.
+// for a push in parts, and for a record the reply left out. What each says of its provenance is kept with the client's
+// shared reads, so a file of the push that is read next asks for no record again.
 func (self *EvsRepo) pushPayloads(ctx context.Context, head *EvsVerifiedHead, statements []*EvsVerifiedStatement) ([]*EvsCheckedPayload, error) {
 	payloads := make([]*EvsCheckedPayload, len(statements))
 	request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version}
@@ -348,8 +349,17 @@ func (self *EvsRepo) pushPayloads(ctx context.Context, head *EvsVerifiedHead, st
 		if err != nil {
 			return nil, fmt.Errorf("%w: a push record that does not parse", ErrEvsEntryRefused)
 		}
-		if payloads[index], err = self.checkReadPushPayload(statement.Statement, batchRecord, tail, true); err != nil {
+		payload, err := self.checkReadPushPayload(statement.Statement, batchRecord, tail, true)
+		if err != nil {
 			return nil, err
+		}
+		payloads[index] = payload
+		if sharing := self.client.sharing; sharing != nil {
+			if _, err := sharing.pushMetadata(ctx, self, head.RefId, statement, func(context.Context) ([]byte, error) {
+				return bytes.Clone(payload.SealedMetadata), nil
+			}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return payloads, nil
@@ -407,6 +417,12 @@ func (self *EvsRepo) namesUnder(ctx context.Context, refId Id, keys *evsReadKeys
 	}
 	kinds := map[string]protocol.EvsEntryKind{}
 	out.standing[directory] = kinds
+	// the directories a change sits below, each with its changes
+	type changedBelow struct {
+		directory string
+		epochs    map[uint64]*evsNamesToken
+	}
+	next := []*changedBelow{}
 	components := [][]byte{}
 	if directory != "" {
 		components = bytes.Split([]byte(directory), []byte("/"))
@@ -448,7 +464,19 @@ func (self *EvsRepo) namesUnder(ctx context.Context, refId Id, keys *evsReadKeys
 			out.created[full] = created
 		}
 		if row.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY && len(below) != 0 {
-			if err := self.namesUnder(ctx, refId, keys, full, below, out, names); err != nil {
+			next = append(next, &changedBelow{directory: full, epochs: below})
+		}
+	}
+	for batch := range slices.Chunk(next, DefaultEvsFormatSettings().ReadMaxPathCount) {
+		directories := []string{}
+		for _, changed := range batch {
+			directories = append(directories, changed.directory)
+		}
+		if err := self.listingsAhead(ctx, refId, directories); err != nil {
+			return err
+		}
+		for _, changed := range batch {
+			if err := self.namesUnder(ctx, refId, keys, changed.directory, changed.epochs, out, names); err != nil {
 				return err
 			}
 		}
@@ -461,25 +489,32 @@ func (self *EvsRepo) namesUnder(ctx context.Context, refId Id, keys *evsReadKeys
 // tools read it.
 func (self *EvsRepo) namesListed(ctx context.Context, refId Id, refKey []byte, version uint64) ([]*FileName, error) {
 	names := []string{}
-	for directories := []string{""}; 0 < len(directories); directories = directories[1:] {
-		if err := ctx.Err(); err != nil {
+	for directories := []string{""}; 0 < len(directories); {
+		batch := directories[:min(len(directories), DefaultEvsFormatSettings().ReadMaxPathCount)]
+		directories = directories[len(batch):]
+		if err := self.listingsAhead(ctx, refId, batch); err != nil {
 			return nil, err
 		}
-		listing, err := self.listingAt(ctx, refId, directories[0])
-		if err != nil {
-			return nil, err
-		}
-		if listing.headVersion != version {
-			return nil, errEvsIndexMoved
-		}
-		for name, row := range listing.rows {
-			full := strings.TrimPrefix(directories[0]+"/"+name, "/")
-			if !indexNameAllowed(full) {
-				continue
+		for _, directory := range batch {
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
-			names = append(names, full)
-			if row.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
-				directories = append(directories, full)
+			listing, err := self.listingAt(ctx, refId, directory)
+			if err != nil {
+				return nil, err
+			}
+			if listing.headVersion != version {
+				return nil, errEvsIndexMoved
+			}
+			for name, row := range listing.rows {
+				full := strings.TrimPrefix(directory+"/"+name, "/")
+				if !indexNameAllowed(full) {
+					continue
+				}
+				names = append(names, full)
+				if row.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
+					directories = append(directories, full)
+				}
 			}
 		}
 	}
