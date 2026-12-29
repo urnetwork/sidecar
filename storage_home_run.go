@@ -16,7 +16,10 @@ func (self *StorageMoves) LookFor(ctx context.Context, direction StorageHomeDire
 	if self.homeMover == nil {
 		return &StorageHomeLook{Direction: direction, Blocked: StorageMoveBlockedRefused}, nil
 	}
-	if migration := self.open(); migration.home() && migration.Home.part() {
+	if migration := self.open(); migration.home() && migration.Home.part() ||
+		// everything went to our servers, and the store here is only cleaned up, which may take days. Nothing goes out of it to
+		// another device any more, and nothing comes back into it before
+		migration != nil && migration.toServers() && migration.shownState() == SidecarMigrationDone {
 		return &StorageHomeLook{Direction: direction, Blocked: StorageMoveBlockedBusy}, nil
 	}
 	look, err := self.homeMover.Look(ctx, direction)
