@@ -9518,3 +9518,19 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1696. **Does a chat that began without a network go on without one after the phone closed its app?**
     - Answer: “In this release”. The app reads the chat back from what the device still has to send. Only a chat that the network's store was told nothing of goes on so, and any other asks first who has it, as before.
     - Statement: the owner's own answer, 2026-12-29.
+
+1703. **May Chutes' machines run a graphics driver with a known security hole?**
+    - Answer: “Accept the old driver”: 595.91.07 and later in its branch, though CVE-2026-65152 stands in it, for Chutes alone, until Chutes updates it. A sentence beside its models, on each run and in its disclosure says that another customer on the same machine could use the hole to read the text.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1704. **Is a certificate of Chutes' pinned?**
+    - Answer: “Yes, drop the pin (Recommended)”: none is, since each machine makes its own at every start. The device holds it by its hash in the processor's signed proof and by its signature over the answer. Only Chutes' system 1.6.0 or later is accepted, whose proof covers the reports of the cards and switches, which ends what decision 1684 allowed.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1705. **May a model of Chutes' use a part of a machine's graphics cards?**
+    - Answer: “Yes, on newer cards (Recommended)”: on B200, B300 and RTX Pro 6000. Every card that the model uses is checked, and the signed list fixes their number for each model. H200 passes only as a whole machine of 8 cards and 4 switches.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1706. **Which firmware may an RTX Pro 6000 have?**
+    - Answer: Only versions that the signed list names one by one, since nobody has published a lowest safe one for that card. Where none is named, the card is refused.
+    - Taken by the lead, 2026-12-29.
