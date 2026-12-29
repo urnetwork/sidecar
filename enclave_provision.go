@@ -390,7 +390,7 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	if _, err := self.save(ctx, EnclaveStepCreate); err != nil {
 		return errors.Join(ErrSidecarEffectNotDone, err)
 	}
-	enclaveSellerAsked(ctx)
+	EnclaveSellerAsked(ctx)
 	view, err := p.client.askRoom(ctx, launch, p.device.clock, p.store.settings)
 	if err == nil && (!self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_CREATING && view.State != protocol.EnclaveState_ENCLAVE_STATE_ATTESTING) {
 		err = ErrEnclaveLaunchChanged
