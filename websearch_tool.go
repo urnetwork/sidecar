@@ -69,6 +69,8 @@ const (
 const (
 	WebSearchToolName        = "web_search"
 	WebSearchCodeModeRefused = "mode_refused"
+	// An earlier search of the session was paid and its answer lost, which this one says in place of going out.
+	WebSearchCodeAnswerLost = "earlier_answer_lost"
 	// No engine is left that the network, the person's choice and the call all take.
 	WebSearchCodeEngineRefused = "engine_refused"
 	webSearchPriceToken        = "<price>"
@@ -640,6 +642,9 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	if err != nil {
 		return nil, err
 	}
+	if err := call.agent.tellLostSearches(ctx, call.ToolCallId()); err != nil {
+		return nil, err
+	}
 	line, err := self.policy.Line(ctx)
 	if err != nil {
 		return nil, err
@@ -670,6 +675,7 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	billingAgentId := call.agentForBilling()
 	// every payment the search makes, which its stub names (SRCH-M13-12's check)
 	payments := []*WebSearchPayment{}
+	searchId := NewId()
 	answer, err := self.searcher.Search(ctx, &WebSearchQuery{
 		Objective:  arguments.Objective,
 		Queries:    arguments.Queries,
@@ -680,6 +686,10 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 		AgentId:    &billingAgentId,
 		RunBudgets: call.agent.searchBudgets(),
 		BeforePay: func(payment *WebSearchPayment) error {
+			// before anything can leave: a search whose answer is lost is known by this mark alone (harness_paid_search.go)
+			if err := call.agent.markPaidSearch(ctx, searchId, call.ToolCallId(), payment.Engine); err != nil {
+				return err
+			}
 			payments = append(payments, payment)
 			details, err := json.Marshal(map[string]any{
 				"kind":       webSearchPaymentKind,

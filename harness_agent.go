@@ -493,7 +493,9 @@ type HarnessContinuation struct {
 	// Exact continuation use, never parsed from model or app arguments.
 	effect []byte
 	// The outward acts of the continued run that may already have been done, whoever did them.
-	acts         []*harnessOpenAct
+	acts []*harnessOpenAct
+	// Its searches that were paid and whose answers are lost.
+	paidSearches []*harnessPaidSearch
 	ParentRunId  Id
 	ParentNodeId string
 	Nodes        []*HarnessPiEntry
@@ -1041,6 +1043,9 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	}
 	if continuation != nil {
 		if err := self.carryActs(ctx, continuation.acts); err != nil {
+			return err
+		}
+		if err := self.carryPaidSearches(ctx, continuation.paidSearches); err != nil {
 			return err
 		}
 	} else if err := self.journalProgramProblems(ctx); err != nil {

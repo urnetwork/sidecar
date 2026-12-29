@@ -90,6 +90,8 @@ type HarnessRun struct {
 	readerTargets harnessReaderTargets
 	// the outward acts that may already have been done (harness_act_mark.go)
 	openActs harnessOpenActs
+	// the paid searches whose answers are lost and that the agent hasn't been told of (harness_paid_search.go)
+	paidSearches harnessPaidSearches
 	// Serialize the private and container transitions on a measured guest.
 	crossingLock harnessCrossingLock
 	harness      *Harness

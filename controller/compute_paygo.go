@@ -505,46 +505,61 @@ func computePaygoRestore(env operator.Env, ctx context.Context, settings *model.
 	return err
 }
 
-// Whether any network's block has an invoice, which a host asks before it asks Stripe whose payment a dispute names.
-func ComputePaygoInvoiced(env operator.Env, ctx context.Context) (bool, error) {
+// Whether any network was billed for its usage, which a host asks before it asks Stripe whose payment a dispute names.
+func ComputePaygoUsed(env operator.Env, ctx context.Context) (bool, error) {
 	db, err := env.Db()
 	if err != nil {
 		return false, err
 	}
-	invoiced := false
+	used := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		var err error
-		invoiced, err = model.ComputePaygoInvoicedInTx(ctx, tx)
+		used, err = model.ComputePaygoUsedInTx(ctx, tx)
 		return err
 	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
-	return invoiced, err
+	return used, err
+}
+
+// What the reversal of an invoice's payment came to.
+type ComputePaygoReversal struct {
+	// This call reversed a lot that stood.
+	Reversed bool
+	// The payment's credit is written whole, so none of it can stand after this. False while the ledger doesn't know the
+	// invoice as paid, or hasn't credited again a block written off before: what comes then stands until the reversal is
+	// asked once more.
+	Settled bool
 }
 
 // The money that paid invoiceId was taken back, by a bank's chargeback or a refund made outside the ledger: each block it
 // billed networkId is reversed, once, as a card purchase is (§9.11, §9.12), with the credit that stood in for one written
-// off before. How many blocks it billed.
-func ComputePaygoReverseInvoice(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, invoiceId string, chargeback bool) (int, error) {
-	db, err := env.Db()
+// off before. It runs in the host's transaction, whose ledger of refunds and disputes says whether to ask it at all. Run
+// finish only after a successful commit, outside the transaction.
+func ComputePaygoReverseInvoiceInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, networkId operator.Id, invoiceId string, chargeback bool, now time.Time) (*ComputePaygoReversal, func(), error) {
+	blocks, err := model.ComputePaygoInvoiceBlocksInTx(ctx, tx, networkId, invoiceId)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-	var references []string
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		var err error
-		references, err = model.ComputePaygoInvoiceBlocksInTx(ctx, tx, networkId, invoiceId)
-		return err
-	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
-	if err != nil {
-		return 0, err
-	}
-	for _, reference := range references {
-		for _, ref := range []string{reference, model.ComputePaygoRestoredRef(reference)} {
-			if _, err := ComputeReverseLot(env, ctx, settings, &ComputeReverseRequest{Market: model.ComputeMarketStripe, MarketRef: ref, Chargeback: chargeback}); err != nil {
-				return 0, err
+	reversal := &ComputePaygoReversal{Settled: 0 < len(blocks)}
+	finishes := []func(){}
+	for _, block := range blocks {
+		for _, ref := range []string{block.Reference, model.ComputePaygoRestoredRef(block.Reference)} {
+			answer, finish, err := ComputeReverseLotInTx(env, ctx, tx, settings, &ComputeReverseRequest{Market: model.ComputeMarketStripe, MarketRef: ref, Chargeback: chargeback}, now)
+			if err != nil {
+				return nil, nil, err
+			}
+			finishes = append(finishes, finish)
+			reversal.Reversed = reversal.Reversed || answer.Reversed
+			if ref != block.Reference && block.WrittenOff && answer.Lot == nil {
+				reversal.Settled = false
 			}
 		}
+		reversal.Settled = reversal.Settled && block.Paid
 	}
-	return len(references), nil
+	return reversal, func() {
+		for _, finish := range finishes {
+			finish()
+		}
+	}, nil
 }
 
 // Cancellation cannot turn off a replacement subscription. A later invoice

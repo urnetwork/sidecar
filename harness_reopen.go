@@ -639,7 +639,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || harnessParkedEntry(entry) || harnessRefusalRecorded(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker ||
-			harnessIsActEntry(entry) {
+			harnessIsMarkEntry(entry) {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -767,6 +767,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	originals := harnessWithoutContextEditCopies(nodes)
 	run.readerTargets.restore(originals, self.settings.ReaderTargetCount)
 	run.openActs.restore(open.RunId, originals)
+	run.paidSearches.add(harnessLostSearches(open.RunId, originals))
 	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

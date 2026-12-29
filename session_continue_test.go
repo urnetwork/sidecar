@@ -968,3 +968,53 @@ func testSessionStore(t *testing.T) sidecar.SidecarStore {
 	}
 	return store
 }
+
+// A search that was paid on one device and whose answer never came to the record is told to the agent that goes on with the session on
+// another one, before it can pay again, and to the next device's while nobody has heard of it.
+func TestSessionContinueTellsOfALostPaidSearch(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, tip := testSessionContinueSource(t, world, "Which venue fits forty people?", "The loft on Fifth Street.")
+	mark, err := sidecar.PaidSearchEntryForTest(source.run.RunId, *source.run.AgentId, "call-1", tip, source.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.journal(mark, "", nil)
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runId := source.run.RunId
+	for i, isTold := range []bool{false, true, false} {
+		host := newTestSessionHarnessHost(t, world.world, false)
+		continued, err := host.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: runId})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, ok := host.harness.Agent(continued.AgentId)
+		if !ok {
+			t.Fatal("the device has no agent")
+		}
+		host.prompt(agent, "Go on.")
+		for _, text := range testSessionContinueTexts(host.router.made()[0]) {
+			if strings.Contains(text, mark.Id()) || strings.Contains(text, "ur-paid-search") {
+				t.Fatalf("device %d: the model reads the mark: %s", i, text)
+			}
+		}
+		if isTold {
+			// its answer stays out of the record, so the next device's agent hears of it too
+			for _, want := range []bool{true, false} {
+				err := sidecar.TellLostSearchesForTest(t.Context(), agent, "call-9")
+				if want != (sidecar.WebSearchErrorCode(err) == sidecar.WebSearchCodeAnswerLost) || !want && err != nil {
+					t.Fatalf("device %d: told %v, want a lost search %t", i, err, want)
+				}
+			}
+		} else if i != 0 {
+			if err := sidecar.TellLostSearchesForTest(t.Context(), agent, "call-9"); sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeAnswerLost {
+				t.Fatalf("device %d: told %v, want a lost search", i, err)
+			}
+		}
+		if err := host.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		runId = continued.NewRunId
+	}
+}

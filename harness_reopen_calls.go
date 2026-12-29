@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"slices"
 )
@@ -23,20 +24,27 @@ func (self *harnessAgent) answerCutCalls(ctx context.Context, path []*HarnessJou
 	}
 	for _, call := range calls {
 		// no result, so that an outward act which the call began stays open after the next restart too (harness_act_mark.go)
-		result := &harnessCallResult{toolCall: call, keep: true, isError: true, isReceipt: true, text: "[sidecar] This call has no result: " + harnessParkedLostText(true) + "."}
+		result := &harnessCallResult{toolCall: call, keep: true, isError: true, isReceipt: true}
+		lost := []*harnessPaidSearch{}
 		// the newest first, since a model may give two calls one id
-		for i := len(self.reopenedParks) - 1; 0 <= i; i-- {
-			if park := &self.reopenedParks[i].view; park.CallId == call.Id {
-				answer := park.answer()
-				result.isError, result.text, result.details = false, answer.text, answer.details
-				break
-			}
+		at := len(self.reopenedParks) - 1
+		for 0 <= at && self.reopenedParks[at].view.CallId != call.Id {
+			at -= 1
+		}
+		if 0 <= at {
+			answer := self.reopenedParks[at].view.answer()
+			result.isError, result.text, result.details = false, answer.text, answer.details
+		} else {
+			lost = self.run.paidSearches.take(func(search *harnessPaidSearch) bool { return search.call == call.Id })
+			result.text = "[sidecar] This call has no result: " + cmp.Or(harnessCutSearchText(lost), harnessParkedLostText(true)) + "."
 		}
 		if _, err := self.journalMessageOf(ctx, result.message(self.harness.clock.Now().UnixMilli(), true), false, "tool "+call.Name,
 			&HarnessJournalTool{Name: call.Name}); err != nil {
 			self.harness.log.Warningf("[harness]a call that a restart cut off was not answered: %v", err)
+			self.run.paidSearches.add(lost)
 			return
 		}
+		self.markSearchesTold(ctx, lost, "")
 	}
 }
 
