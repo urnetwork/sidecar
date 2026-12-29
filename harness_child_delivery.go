@@ -43,8 +43,9 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 		self.stateLock.Unlock()
 		return ErrHarnessAgentClosed
 	}
-	// after a stop it waits for a prompt: the work a person stopped starts nothing by itself
-	if self.running || self.paused != nil || self.stopped || !item.wake {
+	// after a stop it waits for a prompt: the work a person stopped starts nothing by itself. Their own answer to a question
+	// that it left open does (§36.6)
+	if self.running || self.paused != nil || self.stopped && !item.person || !item.wake {
 		self.queueWithLock(item, !item.followUp)
 		self.stateLock.Unlock()
 		steering, followUps := self.queues()
