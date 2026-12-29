@@ -1378,7 +1378,9 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
        7  PUT head {v+1, C_{v+1}, P, the push's pins, window + P's entry (P, statement hash, place, digest, flags)
           - any paged out, window_base_chain, folded_through, written_ms, lease cleared, and for a CUT index_epoch
           v+1} If-Match step 4's ETag: the commit point; issued only within 5 s of step 4's reads, else steps 4
-          and 5 (a-h) run again first
+          and 5 (a-h) run again first, reading all but the entries again: 5g keeps those with the folded_through
+          they were read after, as after a 412 (11.7), so a push whose entries alone take a store more than the
+          5 s to answer still commits
        8  outcome (below): 200 -> reply 200 {v+1}, with EvsDepositHead on the caller's own deposit ref (11.12);
           then the push sequence and hints (11.10), usage events (11.13),
           the head cache entry (11.9), a DROP's or cancel's append to drops/<repo>/_ with the clock read after
