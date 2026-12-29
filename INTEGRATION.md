@@ -23896,7 +23896,7 @@ model that caches by itself.
 
 **It holds when** — Every case of SHL-9 does the same through `ur bash` itself, a daemon and EVS of a real network, where `/evs/plum` and `/evs/lamps` are repositories with the tree of the cases and `/evs/keys` is locked. What a network can't keep of a disk, such as a file's own time, is in one list with its reasons, and nothing else differs
 
-*In* cli/cmd_bash_compat_test.go: `TestUrBashDoesAsTheRealOnesOverANetwork`. Each part runs apart, as with `-run 'TestUrBashDoesAsTheRealOnesOverANetwork/parts/text/1$'`, and `-compat-script` runs one script of your own there. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestBufferHoldsUntilSync`.
+*In* cli/cmd_bash_compat_test.go: `TestUrBashDoesAsTheRealOnesOverANetwork`. A part runs alone with `-compat-part text/1`, and `-compat-script` runs one script of your own there. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestBufferHoldsUntilSync`.
 
 #### TUNE. Tuning in the app
 

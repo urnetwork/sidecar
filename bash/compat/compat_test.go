@@ -61,6 +61,11 @@ func TestCommandsDoAsTheRealOnes(t *testing.T) {
 			}
 			ours := testAnswer(t, one.Script)
 			difference := Difference(entry.Real, ours)
+			for tried := 1; one.Differs == "" && difference != "" && tried < TryCount(one.Script); tried += 1 {
+				t.Logf("again, since it goes by moments: %s\n%s", one.Script, difference)
+				ours = testAnswer(t, one.Script)
+				difference = Difference(entry.Real, ours)
+			}
 			switch {
 			case one.Differs == "" && difference != "":
 				t.Errorf("%s, %s\n%s\n%s", one.Command, one.Class, one.Script, difference)

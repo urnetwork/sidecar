@@ -88,7 +88,7 @@ func (self *testApi) publish(counter uint64, nameTexts map[string]string) {
 	source := fstest.MapFS{"licenses/a/LICENSE": {Data: []byte("MIT License\n")}}
 	table := "skill_group,skill_id,license,source_link,local_path\n"
 	for name, text := range nameTexts {
-		table += fmt.Sprintf("g,%s,MIT,https://github.com/author/%s,SkillHub/skills/%s/SKILL.md\n", name, name, name)
+		table += fmt.Sprintf("g,%s,MIT,https://git.example/author/%s,SkillHub/skills/%s/SKILL.md\n", name, name, name)
 		source["skills/"+name+"/SKILL.md"] = &fstest.MapFile{Data: []byte("---\nname: " + name + "\ndescription: About " + name + "\n---\n" + text + "\n")}
 		source["skills/"+name+"/scripts/run.sh"] = &fstest.MapFile{Data: []byte("echo " + name + "\n")}
 	}

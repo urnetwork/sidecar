@@ -641,8 +641,8 @@ corner: sleep 0.1 & echo first; wait; jobs; echo $?; (sleep 0; echo sub) & wait 
 corner: yes | tail -n +5 | head -n 1; yes | cat -n | tail -n +5 | head -n 1; yes | tr y n | head -n 1
 corner: false | true | (exit 5); r=("${PIPESTATUS[@]}"); echo ${#r[@]} ${r[*]}
 normal: exec 3>&1; out=$( { echo out; echo err >&2; } 2>&1 1>&3 ); exec 3>&-; echo "[$out]"
-corner: { time true; } 2> /dev/null; echo x; x=$( { time true; } 2>&1 ); echo "$x" | grep -c real; TIMEFORMAT=%0R; time true; time -p true
-corner: time false; echo $?; time -- echo c > /tmp/o; cat /tmp/o
+corner: { time true; } 2> /dev/null; echo x; x=$( { time true; } 2>&1 ); echo "$x" | grep -c real; TIMEFORMAT=%0R; { time true; time -p true; } 2>&1 | tr 0-9 N
+corner: exec 3>&2 2> /tmp/e; time false; echo $?; time -- echo c > /tmp/o; cat /tmp/o; exec 2>&3; tr 0-9 N < /tmp/e; rm /tmp/e
 corner: seq 50000 | { sh -c true; wc -l; }; seq 50000 > n; { sh -c true; bash -c "head -n 1"; wc -l; } < n; rm n
 corner: seq 4 | { read a; bash -c 'read b; echo $b'; cat; }
 

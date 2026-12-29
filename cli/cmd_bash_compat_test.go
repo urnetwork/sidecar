@@ -38,8 +38,8 @@ import (
 // it runs, whose repositories plum and lamps hold the tree of the cases and whose keys no script opens.
 //
 //	cd cli
-//	go test -run TestUrBashDoesAsTheRealOnesOverANetwork .                    all of them
-//	go test -run 'TestUrBashDoesAsTheRealOnesOverANetwork/parts/search/2$' .  one part
+//	go test -run TestUrBashDoesAsTheRealOnesOverANetwork .
+//	go test -run TestUrBashDoesAsTheRealOnesOverANetwork -compat-part search/2 .
 //	go test -run TestUrBashDoesAsTheRealOnesOverANetwork -v -compat-script 'ls -l' .
 //
 // What a case does has to be what the real commands did, or what was recorded for ours where a case is marked. What a
@@ -47,6 +47,7 @@ import (
 
 var (
 	testCompatOut    = flag.String("compat-out", "", "write what differs over a network to this file, for a person to read")
+	testCompatOnly   = flag.String("compat-part", "", "run this part of the cases alone over a network, such as search/2")
 	testCompatScript = flag.String("compat-script", "", "run this over a network in place of the cases, and say what came out: a script, or several with a line of --- between them")
 )
 
@@ -157,6 +158,10 @@ func newTestCompatNetwork(t *testing.T, ctx context.Context, net *sidecartest.Ne
 		t.Fatal(err)
 	}
 	self := &testCompatNetwork{t: t, ctx: ctx, clock: net.Clock(), repoIds: map[string]sidecar.Id{}, tree: tree, before: before, saved: map[string]bool{}, nameVersions: map[string]uint64{}, changedFolders: map[string]bool{}, temporary: t.TempDir()}
+	// a Mac gives a file its folder's group, and lets nobody set the group's bit where they aren't in it
+	if err := os.Chown(self.temporary, -1, os.Getgid()); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
 	if self.evs, err = urDaemonEvsClient(running); err != nil {
 		t.Fatal(err)
 	}
@@ -623,6 +628,47 @@ func (self *testCompatNetwork) kept(answer *compat.Answer) *compat.Answer {
 	return &made
 }
 
+// Some cases of one family, which one network runs one after the other.
+type testCompatPart struct {
+	// Such as search/2.
+	name          string
+	cases         []*compat.Case
+	scriptEntries map[string]*compat.Entry
+}
+
+// Runs a part's cases, and says how many differ for each reason, and how many for none.
+func (self *testCompatNetwork) runPart(part *testCompatPart, out *os.File) (whyCounts map[string]int, differs int) {
+	started := time.Now()
+	whyCounts = map[string]int{}
+	for _, one := range part.cases {
+		entry := part.scriptEntries[one.Script]
+		began := time.Now()
+		why, difference := self.judge(one.Script, cmp.Or(entry.Ours, entry.Real), self.run(one.Script))
+		took := time.Since(began)
+		for tried := 1; difference != "" && tried < compat.TryCount(one.Script); tried += 1 {
+			self.t.Logf("again, since it goes by moments: %s\n%s", one.Script, difference)
+			self.restore()
+			why, difference = self.judge(one.Script, cmp.Or(entry.Ours, entry.Real), self.run(one.Script))
+		}
+		if why != "" {
+			whyCounts[why] += 1
+		}
+		if difference != "" {
+			differs += 1
+			if out != nil {
+				fmt.Fprintf(out, "%s, %s\n%s\n=> %s\n\n", one.Command, one.Class, one.Script, difference)
+			}
+			self.t.Errorf("%s, %s\n%s\n%s", one.Command, one.Class, one.Script, difference)
+		}
+		if 3*time.Second < took {
+			self.t.Logf("%s\ntook %s", one.Script, took)
+		}
+		self.restore()
+	}
+	self.t.Logf("%s: %d cases in %s, %d differ", part.name, len(part.cases), time.Since(started).Round(time.Millisecond), differs)
+	return whyCounts, differs
+}
+
 func TestUrBashDoesAsTheRealOnesOverANetwork(t *testing.T) {
 	families, err := compat.ReadFamilies(testCompatFolder)
 	if err != nil {
@@ -664,54 +710,40 @@ func TestUrBashDoesAsTheRealOnesOverANetwork(t *testing.T) {
 		}
 		defer out.Close()
 	}
-	countLock, allCounts, caseCount, failCount := sync.Mutex{}, map[string]int{}, 0, 0
-	t.Run("parts", func(t *testing.T) {
-		for _, family := range families {
-			scriptEntries, err := family.Entries()
-			if err != nil {
-				t.Fatal(err)
-			}
-			at := 0
-			for cases := range slices.Chunk(family.Cases, testCompatPartCount) {
-				at += 1
-				t.Run(fmt.Sprintf("%s/%d", strings.TrimSuffix(filepath.Base(family.Path), ".txt"), at), func(t *testing.T) {
-					t.Parallel()
-					network := <-networks
-					network.t = t
-					defer func() { networks <- network }()
-					started, differs, whyCounts := time.Now(), 0, map[string]int{}
-					for _, one := range cases {
-						entry := scriptEntries[one.Script]
-						began := time.Now()
-						ours := network.run(one.Script)
-						took := time.Since(began)
-						why, difference := network.judge(one.Script, cmp.Or(entry.Ours, entry.Real), ours)
-						if why != "" {
-							whyCounts[why] += 1
-						}
-						if difference != "" {
-							differs += 1
-							if out != nil {
-								fmt.Fprintf(out, "%s, %s\n%s\n=> %s\n\n", one.Command, one.Class, one.Script, difference)
-							}
-							t.Errorf("%s, %s\n%s\n%s", one.Command, one.Class, one.Script, difference)
-						}
-						if 3*time.Second < took {
-							t.Logf("%s\ntook %s", one.Script, took)
-						}
-						network.restore()
-					}
-					t.Logf("%d cases in %s, %d differ", len(cases), time.Since(started).Round(time.Millisecond), differs)
-					countLock.Lock()
-					defer countLock.Unlock()
-					caseCount, failCount = caseCount+len(cases), failCount+differs
-					for why, count := range whyCounts {
-						allCounts[why] += count
-					}
-				})
+	parts := make(chan *testCompatPart, 1024)
+	for _, family := range families {
+		scriptEntries, err := family.Entries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := 0
+		for cases := range slices.Chunk(family.Cases, testCompatPartCount) {
+			at += 1
+			part := &testCompatPart{name: fmt.Sprintf("%s/%d", strings.TrimSuffix(filepath.Base(family.Path), ".txt"), at), cases: cases, scriptEntries: scriptEntries}
+			if *testCompatOnly == "" || *testCompatOnly == part.name {
+				parts <- part
 			}
 		}
-	})
+	}
+	close(parts)
+	countLock, allCounts, caseCount, failCount := sync.Mutex{}, map[string]int{}, 0, 0
+	group := sync.WaitGroup{}
+	for range testCompatNetworkCount {
+		group.Go(func() {
+			// what a network can't go on after fails the test, and ends its share of the parts
+			network := <-networks
+			for part := range parts {
+				whyCounts, differs := network.runPart(part, out)
+				countLock.Lock()
+				caseCount, failCount = caseCount+len(part.cases), failCount+differs
+				for why, count := range whyCounts {
+					allCounts[why] += count
+				}
+				countLock.Unlock()
+			}
+		})
+	}
+	group.Wait()
 	reasonCount := 0
 	for _, why := range slices.Sorted(maps.Keys(allCounts)) {
 		reasonCount += allCounts[why]

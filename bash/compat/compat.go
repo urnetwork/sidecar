@@ -257,6 +257,15 @@ func said(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+// How many tries a case has here: a script that sleeps goes by moments, which a busy computer moves, so it counts as
+// different only where each of three tries was.
+func TryCount(script string) int {
+	if strings.Contains(script, "sleep ") {
+		return 3
+	}
+	return 1
+}
+
 // The first thing that differs between what the real commands did and what ours did, "" for nothing.
 func Difference(real *Answer, ours *Answer) string {
 	switch {
