@@ -16,7 +16,7 @@
 // A call takes the next FakeTeeTurn once its nonce is spent, its instance has room and its envelope opened; one with no
 // turn left answers 500 with ErrFakeProviderUnscripted. A turn may tamper with its answer (FakeTeeTamper), counted in
 // FaultCount as it is sent. Each call that ran leaves a usage record under its invocation id (Records), which the turn
-// may set apart from the usage it sealed, or leave out.
+// may set apart from the usage it sealed, or leave out. A service that streams answers as provider_tee_stream.go says.
 
 package computetest
 
@@ -35,6 +35,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -110,7 +111,7 @@ type FakeTeeTurn struct {
 	// An error status in place of an answer, once the envelope opened; nothing billed.
 	ErrorStatus int
 	ErrorBody   string
-	// Holds the answer until released, or until the caller goes.
+	// Holds the answer until released, or until the caller goes: a whole one, or a streamed one after AfterDeltas chunks.
 	Stall *ScriptedStall
 	// Empty for none.
 	Tamper FakeTeeTamper
@@ -131,7 +132,7 @@ type FakeTeeCall struct {
 	// The request as sealed, and as the instance opened it, its response key among its members.
 	Envelope []byte
 	Body     []byte
-	// The answer's JSON before it was sealed, and the bytes sent.
+	// The answer's JSON, or a streamed one's text, before it was sealed, and the bytes sent.
 	Answer []byte
 	Sent   []byte
 	Usage  *FakeInferenceUsage
@@ -160,6 +161,8 @@ func (self *FakeTeeService) Script(turns ...*FakeTeeTurn) error {
 			return fmt.Errorf("%w: a turn that seals no usage says what it records", ErrFakeProviderInvalid)
 		case turn.Tamper != "" && !slices.Contains(FakeTeeTampers, turn.Tamper):
 			return fmt.Errorf("%w: no tamper %q", ErrFakeProviderInvalid, turn.Tamper)
+		case turn.Tamper != "" && self.streams:
+			return fmt.Errorf("%w: a streamed answer's chunks are changed by FakeBrokerFaults", ErrFakeProviderInvalid)
 		}
 	}
 	self.stateLock.Lock()
@@ -348,10 +351,10 @@ func (self *FakeTeeService) serveInvoke(writer http.ResponseWriter, request *htt
 	case self.settings.RequestMaxByteCount < int64(len(envelope)):
 		self.refuse(writer, request, http.StatusRequestEntityTooLarge, fmt.Errorf("%w: past %d bytes", ErrFakeTeeEnvelope, self.settings.RequestMaxByteCount))
 		return
-	case header.Get("X-E2E-Stream") == "true":
+	case header.Get("X-E2E-Stream") == strconv.FormatBool(!self.streams):
 		self.refuse(writer, request, http.StatusNotImplemented, ErrFakeTeeStream)
 		return
-	case header.Get("X-E2E-Stream") != "false" || header.Get("Content-Type") != "application/octet-stream":
+	case header.Get("X-E2E-Stream") != strconv.FormatBool(self.streams) || header.Get("Content-Type") != "application/octet-stream":
 		self.refuse(writer, request, http.StatusBadRequest, fmt.Errorf("%w: its headers are not a sealed call's", ErrFakeTeeEnvelope))
 		return
 	}
@@ -406,7 +409,7 @@ func (self *FakeTeeService) serveInvoke(writer http.ResponseWriter, request *htt
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`
 	}{}
-	if err := json.Unmarshal(body, asked); err != nil || asked.Stream || asked.Model != modelId {
+	if err := json.Unmarshal(body, asked); err != nil || asked.Stream != self.streams || asked.Model != modelId {
 		fail(http.StatusBadRequest, fmt.Errorf("%w: it asks model %q, streaming %t, under the header's %q", ErrFakeTeeUnserved, asked.Model, asked.Stream, modelId))
 		return
 	}
@@ -436,29 +439,41 @@ func (self *FakeTeeService) serveInvoke(writer http.ResponseWriter, request *htt
 		case <-request.Context().Done():
 		}
 	}
-	if turn.Stall != nil {
+	if turn.Stall != nil && !self.streams {
 		turn.Stall.hold(request.Context())
 	}
 	if err := request.Context().Err(); err != nil {
 		fail(http.StatusServiceUnavailable, fmt.Errorf("the caller went: %w", err))
 		return
 	}
+	if self.streams {
+		self.answerStreamed(writer, request, call, turn, responseKey, fail)
+		return
+	}
 	self.answer(writer, request, call, turn, responseKey, fail)
+}
+
+// The usage turn's answer to call seals: under a cache, its input and cached tokens are the cache's.
+func (self *FakeTeeService) turnUsage(call *FakeTeeCall, turn *FakeTeeTurn) (*FakeInferenceUsage, error) {
+	if turn.Usage == nil || self.cache == nil {
+		return turn.Usage, nil
+	}
+	read, err := self.cache.Observe(FakePrefixCacheKey{Instance: call.InstanceId, Account: self.slug}, call.Body)
+	if err != nil {
+		return nil, err
+	}
+	return &FakeInferenceUsage{
+		InputTokens: uint64(read.InputTokenCount), CachedInputTokens: uint64(read.ReadTokenCount),
+		OutputTokens: turn.Usage.OutputTokens, ReasoningTokens: turn.Usage.ReasoningTokens,
+	}, nil
 }
 
 // Seals, tampers with and sends turn's answer to call, and records its usage.
 func (self *FakeTeeService) answer(writer http.ResponseWriter, request *http.Request, call *FakeTeeCall, turn *FakeTeeTurn, responseKey []byte, fail func(status int, err error)) {
-	usage := turn.Usage
-	if usage != nil && self.cache != nil {
-		read, err := self.cache.Observe(FakePrefixCacheKey{Instance: call.InstanceId, Account: self.slug}, call.Body)
-		if err != nil {
-			fail(http.StatusInternalServerError, err)
-			return
-		}
-		usage = &FakeInferenceUsage{
-			InputTokens: uint64(read.InputTokenCount), CachedInputTokens: uint64(read.ReadTokenCount),
-			OutputTokens: usage.OutputTokens, ReasoningTokens: usage.ReasoningTokens,
-		}
+	usage, err := self.turnUsage(call, turn)
+	if err != nil {
+		fail(http.StatusInternalServerError, err)
+		return
 	}
 	answer, err := fakeTeeCompletion(call, turn, usage, self.clock.Now())
 	if err != nil {
@@ -507,6 +522,17 @@ func (self *FakeTeeService) answer(writer http.ResponseWriter, request *http.Req
 	if recorded == nil {
 		recorded = usage
 	}
+	self.keepAnswer(call, turn, answer, sent, usage, recorded)
+	writer.Header().Set("Content-Type", "application/octet-stream")
+	if !turn.InvocationIdNone {
+		writer.Header().Set(self.settings.InvocationIdHeader, call.InvocationId)
+	}
+	writer.WriteHeader(http.StatusOK)
+	writer.Write(sent)
+}
+
+// Keeps what call was answered, the usage it sealed and, unless turn records none, what the provider bills for it.
+func (self *FakeTeeService) keepAnswer(call *FakeTeeCall, turn *FakeTeeTurn, answer []byte, sent []byte, usage *FakeInferenceUsage, recorded *FakeInferenceUsage) {
 	nonceDigest := sha256.Sum256([]byte(call.Nonce))
 	record := &FakeUsageRecord{
 		ProviderRequestId: call.InvocationId, ModelId: call.ModelId, InstanceId: call.InstanceId, NonceDigest: nonceDigest[:],
@@ -528,30 +554,33 @@ func (self *FakeTeeService) answer(writer http.ResponseWriter, request *http.Req
 			self.provider.debit(call.Hotkey, record.ChargeMicroUsd)
 		}
 	}
-	writer.Header().Set("Content-Type", "application/octet-stream")
-	if !turn.InvocationIdNone {
-		writer.Header().Set(self.settings.InvocationIdHeader, call.InvocationId)
+}
+
+// The model that turn's answer to call names, and why it finished.
+func (self *FakeTeeTurn) names(call *FakeTeeCall) (string, string) {
+	served, finish := self.ServedModel, self.FinishReason
+	if served == "" {
+		served = call.ModelId
 	}
-	writer.WriteHeader(http.StatusOK)
-	writer.Write(sent)
+	switch {
+	case finish != "":
+	case 0 < len(self.ToolCalls):
+		finish = "tool_calls"
+	default:
+		finish = "stop"
+	}
+	return served, finish
 }
 
 // turn as one chat.completion.
 func fakeTeeCompletion(call *FakeTeeCall, turn *FakeTeeTurn, usage *FakeInferenceUsage, now time.Time) ([]byte, error) {
-	served := turn.ServedModel
-	if served == "" {
-		served = call.ModelId
-	}
+	served, finish := turn.names(call)
 	message := map[string]any{"role": "assistant", "content": nil}
 	if turn.Text != "" {
 		message["content"] = turn.Text
 	}
 	if turn.Reasoning != "" {
 		message["reasoning_content"] = turn.Reasoning
-	}
-	finish := turn.FinishReason
-	if finish == "" {
-		finish = "stop"
 	}
 	if 0 < len(turn.ToolCalls) {
 		toolCalls := []map[string]any{}
@@ -561,9 +590,6 @@ func fakeTeeCompletion(call *FakeTeeCall, turn *FakeTeeTurn, usage *FakeInferenc
 			})
 		}
 		message["tool_calls"] = toolCalls
-		if turn.FinishReason == "" {
-			finish = "tool_calls"
-		}
 	}
 	completion := map[string]any{
 		"id": call.InvocationId, "object": "chat.completion", "created": now.Unix(), "model": served,
