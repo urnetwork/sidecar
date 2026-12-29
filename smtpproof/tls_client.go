@@ -552,11 +552,11 @@ func (self *tlsClient) runHandshake13(key *ecdh.PrivateKey, serverHello *tlsServ
 	result.shts = tls13TrafficSecret(result.handshakeSecret, "s hs traffic", result.helloHash)
 	testHookSecret("tls13_shts", result.shts)
 	clientKey, clientIv := tls13TrafficKeys(result.suite, chts)
+	// here and below the keys alone: an IV has 12 bytes and a salt 4, which stand in other bytes by chance, so the privacy
+	// harness takes none
 	testHookSecret("tls13_client_handshake_key", clientKey)
-	testHookSecret("tls13_client_handshake_iv", clientIv)
 	serverKey, serverIv := tls13TrafficKeys(result.suite, result.shts)
 	testHookSecret("tls13_server_handshake_key", serverKey)
-	testHookSecret("tls13_server_handshake_iv", serverIv)
 	if self.clientCipher, err = newTlsCipher(tlsVersion13, result.suite, clientKey, clientIv); err != nil {
 		return err
 	}
@@ -648,10 +648,8 @@ func (self *tlsClient) runHandshake13(key *ecdh.PrivateKey, serverHello *tlsServ
 	testHookSecret("tls13_sats", sats)
 	result.clientKey, result.clientIv = tls13TrafficKeys(result.suite, cats)
 	testHookSecret("tls13_client_key", result.clientKey)
-	testHookSecret("tls13_client_iv", result.clientIv)
 	result.serverKey, result.serverIv = tls13TrafficKeys(result.suite, sats)
 	testHookSecret("tls13_server_key", result.serverKey)
-	testHookSecret("tls13_server_iv", result.serverIv)
 
 	// one record, whose length E1 fixes: an empty Certificate if asked, then Finished
 	var flight []byte
@@ -807,9 +805,7 @@ func (self *tlsClient) runHandshake12(serverHello *tlsServerHello) error {
 	result.clientKey, result.clientIv = keyBlock.clientKey, keyBlock.clientSalt
 	result.serverKey, result.serverIv = keyBlock.serverKey, keyBlock.serverSalt
 	testHookSecret("tls12_client_key", result.clientKey)
-	testHookSecret("tls12_client_salt", result.clientIv)
 	testHookSecret("tls12_server_key", result.serverKey)
-	testHookSecret("tls12_server_salt", result.serverIv)
 	if self.clientCipher, err = newTlsCipher(tlsVersion12, result.suite, result.clientKey, result.clientIv); err != nil {
 		return err
 	}
