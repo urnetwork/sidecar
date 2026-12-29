@@ -1,0 +1,22 @@
+ur agents answers: send or keep what your sessions wrote for teammates
+
+What a session of yours answers a teammate goes out only when you send it. By
+itself it lists the answers that wait for you. With the id of one it shows the
+whole of it, with the task it is for. It prints only in a terminal.
+
+Options:
+  <answer>  the id that the list shows
+  --send    show the answer, and send exactly that after your yes
+  --keep    don't send it; it can't be sent later
+
+Examples:
+  ur agents answers
+      the answers that wait for you
+  ur agents answers 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      one of them, whole
+  ur agents answers 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --send
+      sends it, after your yes
+
+See also:
+  ur agents end
+  ur agents asked

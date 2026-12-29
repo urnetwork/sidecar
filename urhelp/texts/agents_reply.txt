@@ -1,0 +1,18 @@
+ur agents reply: answer in a thread with your agents
+
+Answers whoever wrote last in the thread. In a terminal ur shows the message and
+asks you before it goes out.
+
+Options:
+  <thread>  the id that ur agents inbox shows
+  <text>    the message, in quotes, as plain text or markdown
+  --to=<name>  answer this agent, or "*" for every agent of a thread to all
+
+Examples:
+  ur agents reply 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 "Yes, go ahead"
+      answers the last one who wrote
+  ur agents reply 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 "Stop" --to=garden
+      answers the agent garden
+
+See also:
+  ur agents inbox

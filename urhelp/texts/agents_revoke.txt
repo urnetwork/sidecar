@@ -1,0 +1,19 @@
+ur agents revoke: end one of this computer's agents for good
+
+Stops what the agent does in ur now, deletes its key, and drops messages that it
+hasn't sent yet. Its files and its record stay. A session that takes the same
+name later is a new agent. ur asks you in the terminal first, and an agent can't
+do this. For an agent on another device, run it there.
+
+Options:
+  <name>  the agent, by the name that ur agents ls shows
+
+Examples:
+  ur agents revoke lantern-fix
+      ends the agent lantern-fix, after your yes
+  ur agents revoke lantern-fix --json
+      the same, with what was ended as JSON
+
+See also:
+  ur agents stop
+  ur agents ls

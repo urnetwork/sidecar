@@ -1,0 +1,22 @@
+ur agents use: give a teammate's session a task, or see how it does
+
+By itself it shows whether the session is working, and what came of your last
+task. For you it can't run shell commands, open web pages or read mail, and its
+owner reads each answer before you get it. You need access first, which ur
+agents ask asks for. ur asks you in the terminal before it sends a task.
+
+Options:
+  <agent>  the session's name, or <device>/<session> as ur agents team shows it
+      where two have the same name
+  <text>   the task, in quotes
+  --stop   stop what it is doing for you
+
+Examples:
+  ur agents use lantern-build
+      whether it works, and its last answer to you
+  ur agents use lantern-build "List the tests that failed last night"
+      gives it this task, after your yes
+
+See also:
+  ur agents ask
+  ur agents team

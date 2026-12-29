@@ -1,0 +1,17 @@
+ur agents team: sessions that people of your Team share
+
+Lists each session that a teammate shows, whose it is and where it runs, and
+what you may do there: ask for it, or use it until a time. Your own that you
+show are in the list too. It prints only in a terminal, since teammates wrote
+these names.
+
+Examples:
+  ur agents team
+      the shared sessions of your network
+  ur agents team --network=plum-works
+      those of another network
+
+See also:
+  ur agents ask
+  ur agents use
+  ur agents share

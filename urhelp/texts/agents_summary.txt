@@ -1,0 +1,18 @@
+ur agents summary: write an agent's own summary of its work
+
+An agent runs this about itself when it ends a task or stops, and people read it
+in ur agents ls. It is markdown of at most 8 KiB, under the headings Completed,
+In progress, Blocked and Next, and it takes the place of the one before.
+
+Options:
+  <text>  the whole summary, in quotes
+
+Examples:
+  ur agents summary "## Completed - the timer turns off at midnight"
+      the summary that ur agents ls shows from now on
+  ur agents summary "$(cat summary.md)"
+      the text of a file
+
+See also:
+  ur agents ls
+  ur agents register

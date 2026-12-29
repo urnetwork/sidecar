@@ -1,0 +1,21 @@
+ur agents share: show a session of yours to your Team, or no longer
+
+Your Team then sees its name and the computer it runs on, and people can ask to
+use it. You decide on each request, and you read what it answers before they get
+it. Taking it back leaves those who have access as they are; ur agents end ends
+that. Run it on the computer where the session is open. ur asks you first.
+
+Options:
+  <agent>    the name of a session of yours, as ur agents ls shows it
+  <setting>  on or off
+
+Examples:
+  ur agents share lantern-build on
+      your Team sees it, after your yes
+  ur agents share lantern-build off
+      your Team doesn't see it any more
+
+See also:
+  ur agents answers
+  ur agents asked
+  ur agents end
