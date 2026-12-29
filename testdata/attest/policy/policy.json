@@ -38,8 +38,8 @@
       "cpus": ["tdx"],
       "schemes": ["chutes-e2e-v1"],
       "label": "AP",
-      "roots": [{"name": "test-vm-root-ca", "sha256": "8dca02de514920e7962a333d065079b29d10a4acf293a48a40d13149cd1ab3cc"}],
-      "models": [{"model": "test-model-27b", "provider_model_id": "chute-test-0001"}],
+      "roots": [],
+      "models": [{"model": "test-model-27b", "provider_model_id": "chute-test-0001", "gpu_count": 8}],
       "profiles": [
         {
           "id": "teetest-2026.11.1",

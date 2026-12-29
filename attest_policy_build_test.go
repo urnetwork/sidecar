@@ -161,6 +161,11 @@ func testAttestSearchDisclosures(t *testing.T) []*ComputePolicyDisclosureChange 
 	return changes
 }
 
+// The text that testAttestServicesLine's service needs.
+func testAttestServiceDisclosures() []*ComputePolicyDisclosureChange {
+	return []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("connect:google", 1, 0, 14, "google one")}}
+}
+
 func testAttestServicesLine(t *testing.T) json.RawMessage {
 	t.Helper()
 	definition, err := os.ReadFile(filepath.Join("testdata", "oauth", "definitions", "google.json"))
@@ -444,7 +449,7 @@ func TestPolicyBuilderAppliesChanges(t *testing.T) {
 				{Provider: "teetest", Model: "test-model-70b", ProviderModelId: "chute-test-0003"},
 			},
 			Search:      testAttestSearchLine(t),
-			Disclosures: testAttestSearchDisclosures(t),
+			Disclosures: append(testAttestSearchDisclosures(t), testAttestServiceDisclosures()...),
 			Services:    testAttestServicesLine(t),
 			Custody:     []*ComputePolicyCustody{{Provider: "teetest", Registry: "test-registry", Chips: []*ComputePolicyChip{chip}}},
 			Revoke: &ComputePolicyRevoked{
@@ -728,7 +733,7 @@ func TestPolicyBuilderPutsAndRemovesPlans(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	changes := testAttestFirstChanges()
 	changes.Search = testAttestSearchLine(t)
-	changes.Disclosures = append(changes.Disclosures, testAttestSearchDisclosures(t)...)
+	changes.Disclosures = append(append(changes.Disclosures, testAttestSearchDisclosures(t)...), testAttestServiceDisclosures()...)
 	changes.Services = testAttestServicesLine(t)
 	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {

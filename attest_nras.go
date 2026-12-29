@@ -7,29 +7,34 @@
 // signing key, and a key is never taken from an answer alone. ATTEST-M15-02's local verifier replaces this where a
 // provider's entry asks for it.
 //
-//	request   POST <NrasUrl>/v3/attest/gpu: {"nonce": the scheme's GPU nonce in hex, "arch": the architecture of the
-//	          profile's GPU model (GpuArchitectures), never the provider's word, "evidence_list": each GPU's evidence
-//	          and certificate as the provider gave them, "claims_version": "3.0"}
+//	request   POST <NrasUrl>/v4/attest/gpu, and /v4/attest/switch where the machine gives reports of its NVSwitches:
+//	          {"nonce": the scheme's GPU nonce in hex, "arch": the architecture of the profile's GPU model
+//	          (GpuArchitectures), never the provider's word, or LS10, "evidence_list": each device's evidence and
+//	          certificate as the provider gave them, "claims_version": "3.0", or "4.0" for cards whose reports have
+//	          NVIDIA's header (attest_gpu_report.go), which NVIDIA judges from that version on}
 //	keys      GET <NrasUrl>/.well-known/jwks.json: a key is used only once its x5c chain, leaf first, ends at a root
 //	          the policy pins, every certificate within its validity, the leaf's key the JWK's own P-384 point
-//	answer    [["JWT", the platform token], {"GPU-0": a token, ...}], each an ES384 JWS under such a key, by its kid
-//	platform  iss NrasIssuer, x-nvidia-overall-att-result true, eat_nonce the nonce, iat and nbf not ahead and exp not
-//	          passed (NrasClockSkew either way), and submods naming each GPU token by its SHA-256
-//	gpu       each GPU token, under the same rules of iss, nonce and time: measres success, its runtime measurements
-//	          equal to the driver's and VBIOS's RIMs; the report parsed, its signature verified, its nonce matched, its
-//	          certificate chain valid with OCSP good and its FWID matched; each RIM fetched, schema-valid, signed, its
-//	          certificate chain valid with OCSP good, its version matched and its measurements available; the
-//	          architecture check passed; secboot true; dbgstat disabled; no attestation warning; and its serial (ueid)
-//	          not in the policy's revoked.gpu_serials
-//	count     exactly one GPU token per evidence item, as many items as the profile names GPUs, and each GPU's serial
-//	          once, so one GPU's evidence sent twice cannot stand for two
+//	answer    [["JWT", the platform token], {"GPU-0": a token, ...}], each an ES384 JWS under such a key, by its kid; a
+//	          switch's name is SWITCH-0
+//	platform  iss NrasIssuer, x-nvidia-ver the claims version asked for, x-nvidia-overall-att-result true, eat_nonce the
+//	          nonce, iat and nbf not ahead and exp not passed (NrasClockSkew either way), and submods naming each
+//	          device's token by its SHA-256
+//	device    each device's token, under the same rules of iss, nonce and time: measres success, its runtime
+//	          measurements equal to the RIMs of its driver and VBIOS, or of a switch's BIOS; the report parsed, its
+//	          signature verified, its nonce matched, its certificate chain valid with OCSP good and its FWID matched;
+//	          each RIM fetched, schema-valid, signed, its certificate chain valid with OCSP good, its version matched and
+//	          its measurements available; the architecture check passed; secboot true; dbgstat disabled; no attestation
+//	          warning; and its serial (ueid) not in the policy's revoked.gpu_serials. In version 4.0 also the version
+//	          itself, and OCSP's answers valid and fresh
+//	count     exactly one token per item, as many cards as the policy names, and each device's serial once, so one
+//	          card's evidence sent twice cannot stand for two
 //
-// CC mode. NRAS's claims guide names no claim for the GPU's confidential computing mode: this file reads §5.3's "CC
-// mode on, not DevTools" as measres success against the production RIMs with every RIM claim passing, since a GPU in
-// DevTools or with CC off measures, and finds its RIMs, otherwise (NVIDIA's troubleshooting guide: a missing VBIOS RIM
-// can mean DevTools mode). The claim names are NRAS's claims version 3.0 as research_notes record them; nothing here
-// has been run against the live service (QD-1233), and the whole path is disabled with the Chutes path until
-// G-PROV-chutes, whose recorded evidence is the first real token this meets.
+// CC mode. NRAS's claims name no confidential computing mode: DevTools and CC off are refused by measres success against
+// the production RIMs with every RIM claim passing, since a GPU in either measures, and finds its RIMs, otherwise
+// (NVIDIA's troubleshooting guide: a missing VBIOS RIM can mean DevTools mode). How the cards run together is in what
+// they signed, which this device reads itself (attest_gpu_report.go). The names and the paths are those of NVIDIA's
+// recorded answers of 2026-12-18 (chutesai/chutes-attest, tests/assets); nothing here has been run against the live
+// service (QD-1233), and the whole path is disabled with the Chutes path until G-PROV-chutes.
 //
 // AttestNrasClient is safe for concurrent use: it keeps the key set it last fetched, under stateLock, and holds no
 // lock across I/O.
@@ -61,14 +66,17 @@ import (
 
 // NRAS's API: its paths, its version and the answer's words, identifiers of NVIDIA's format.
 const (
-	attestNrasAttestPath    = "/v3/attest/gpu"
+	attestNrasAttestPath    = "/v4/attest/gpu"
+	attestNrasSwitchPath    = "/v4/attest/switch"
 	attestNrasKeysPath      = "/.well-known/jwks.json"
 	attestNrasClaimsVersion = "3.0"
-	attestNrasTokenKind     = "JWT"
-	attestNrasGpuPrefix     = "GPU-"
-	attestNrasAlgorithm     = "ES384"
-	attestNrasDigestKind    = "DIGEST"
-	attestNrasDigestSha256  = "SHA256"
+	// For cards whose reports have NVIDIA's header.
+	attestNrasClaimsVersionHeaded = "4.0"
+	attestNrasTokenKind           = "JWT"
+	attestNrasSwitchArchitecture  = "LS10"
+	attestNrasAlgorithm           = "ES384"
+	attestNrasDigestKind          = "DIGEST"
+	attestNrasDigestSha256        = "SHA-256"
 	// ES384's sizes: a P-384 coordinate, and a signature's r and s.
 	attestNrasCoordinateByteCount = 48
 	attestNrasSignatureByteCount  = 2 * attestNrasCoordinateByteCount
@@ -81,17 +89,23 @@ const (
 	attestNrasClaimIssuedAt      = "iat"
 	attestNrasClaimNotBefore     = "nbf"
 	attestNrasClaimExpires       = "exp"
+	attestNrasClaimVersion       = "x-nvidia-ver"
+	attestNrasClaimGpuVersion    = "x-nvidia-gpu-claims-version"
 	attestNrasClaimOverallResult = "x-nvidia-overall-att-result"
 	attestNrasClaimSubmodules    = "submods"
 	attestNrasClaimMeasurements  = "measres"
 	attestNrasClaimSecureBoot    = "secboot"
 	attestNrasClaimDebug         = "dbgstat"
 	attestNrasClaimSerial        = "ueid"
+	attestNrasClaimChip          = "hwmodel"
 	attestNrasClaimWarning       = "x-nvidia-attestation-warning"
 	attestNrasClaimDriverVersion = "x-nvidia-gpu-driver-version"
 	attestNrasClaimVbiosVersion  = "x-nvidia-gpu-vbios-version"
+	attestNrasClaimSwitchVersion = "x-nvidia-switch-bios-version"
 	attestNrasClaimCertStatus    = "x-nvidia-cert-status"
 	attestNrasClaimOcspStatus    = "x-nvidia-cert-ocsp-status"
+	attestNrasClaimOcspValid     = "x-nvidia-cert-ocsp-response-valid"
+	attestNrasClaimOcspFresh     = "x-nvidia-cert-ocsp-nonce-matches"
 	// The words their values must be.
 	attestNrasMeasurementsSuccess = "success"
 	attestNrasDebugDisabled       = "disabled"
@@ -99,7 +113,7 @@ const (
 	attestNrasOcspGood            = "good"
 )
 
-// The GPU claims that must be true (the file header's gpu row).
+// The GPU claims that must be true (the file header's device row).
 var attestNrasGpuTrueClaims = []string{
 	"x-nvidia-gpu-arch-check",
 	"x-nvidia-gpu-attestation-report-parsed",
@@ -125,6 +139,48 @@ var attestNrasGpuChainClaims = []string{
 	"x-nvidia-gpu-driver-rim-cert-chain",
 	"x-nvidia-gpu-vbios-rim-cert-chain",
 }
+
+// An NVSwitch's, by the same rules.
+var attestNrasSwitchTrueClaims = []string{
+	"x-nvidia-switch-arch-check",
+	"x-nvidia-switch-attestation-report-parsed",
+	"x-nvidia-switch-attestation-report-nonce-match",
+	"x-nvidia-switch-attestation-report-signature-verified",
+	"x-nvidia-switch-attestation-report-cert-chain-fwid-match",
+	"x-nvidia-switch-bios-rim-fetched",
+	"x-nvidia-switch-bios-rim-schema-validated",
+	"x-nvidia-switch-bios-rim-signature-verified",
+	"x-nvidia-switch-bios-rim-version-match",
+	"x-nvidia-switch-bios-rim-measurements-available",
+	attestNrasClaimSecureBoot,
+}
+
+var attestNrasSwitchChainClaims = []string{
+	"x-nvidia-switch-attestation-report-cert-chain",
+	"x-nvidia-switch-bios-rim-cert-chain",
+}
+
+// One of NRAS's two routes: what it is asked and how its answer names a device.
+type attestNrasLeg struct {
+	// GPU or NVSwitch, for a refusal.
+	device string
+	path   string
+	// A device's name in the answer, before its index.
+	prefix string
+	// What each token must hold (the file header's device row).
+	trueClaims  []string
+	chainClaims []string
+	// Its driver's version and its VBIOS's or BIOS's, by their claims; no driver's for a switch.
+	driverClaim string
+	biosClaim   string
+}
+
+var (
+	attestNrasGpuLeg = &attestNrasLeg{device: "GPU", path: attestNrasAttestPath, prefix: "GPU-", trueClaims: attestNrasGpuTrueClaims,
+		chainClaims: attestNrasGpuChainClaims, driverClaim: attestNrasClaimDriverVersion, biosClaim: attestNrasClaimVbiosVersion}
+	attestNrasSwitchLeg = &attestNrasLeg{device: "NVSwitch", path: attestNrasSwitchPath, prefix: "SWITCH-", trueClaims: attestNrasSwitchTrueClaims,
+		chainClaims: attestNrasSwitchChainClaims, biosClaim: attestNrasClaimSwitchVersion}
+)
 
 // What NewAttestNrasClient builds on.
 type AttestNrasClientArgs struct {
@@ -159,37 +215,59 @@ func NewAttestNrasClient(args *AttestNrasClientArgs) (*AttestNrasClient, error) 
 	return &AttestNrasClient{dialer: args.Dialer, settings: settings, clock: clockOrReal(args.Clock)}, nil
 }
 
-// NRAS's verdict on a machine's GPUs, checked here (the file header): each GPU's claims and the verifier's name, nras.
-func (self *AttestNrasClient) verifyGpus(ctx context.Context, args *attestGpuArgs) ([]*AttestGpuClaims, string, error) {
+// NRAS's verdict on a machine's GPUs and NVSwitches, checked here (the file header).
+func (self *AttestNrasClient) verifyGpus(ctx context.Context, args *attestGpuArgs) (*attestGpuVerdict, error) {
 	profile := args.Profile
 	arch, ok := self.settings.GpuArchitectures[profile.GpuModel]
 	if !ok {
-		return nil, "", fmt.Errorf("profile %s's GPU model %q has no architecture this build names", profile.Id, profile.GpuModel)
+		return nil, fmt.Errorf("profile %s's GPU model %q has no architecture this build names", profile.Id, profile.GpuModel)
 	}
-	if uint32(len(args.Evidence.Items)) != profile.GpuCount {
-		return nil, "", fmt.Errorf("evidence of %d GPUs, where profile %s names %d", len(args.Evidence.Items), profile.Id, profile.GpuCount)
+	if len(args.Evidence.Items) != args.Count {
+		return nil, fmt.Errorf("evidence of %d GPUs, where the policy names %d", len(args.Evidence.Items), args.Count)
 	}
-	answer, err := self.attest(ctx, arch, args.Nonce, args.Evidence)
+	version := attestNrasClaimsVersion
+	if args.Headed {
+		version = attestNrasClaimsVersionHeaded
+	}
+	verdict, err := &attestGpuVerdict{verifier: "nras"}, error(nil)
+	if verdict.gpus, err = self.verifyLeg(ctx, attestNrasGpuLeg, arch, version, args.Evidence.Items, args); err != nil {
+		return nil, err
+	}
+	for _, gpu := range verdict.gpus {
+		gpu.Model = profile.GpuModel
+	}
+	if 0 < len(args.Evidence.Switches) {
+		if verdict.switches, err = self.verifyLeg(ctx, attestNrasSwitchLeg, attestNrasSwitchArchitecture, attestNrasClaimsVersion, args.Evidence.Switches, args); err != nil {
+			return nil, err
+		}
+	}
+	return verdict, nil
+}
+
+// One route asked about items and its answer checked: each device's claims, in the items' order.
+func (self *AttestNrasClient) verifyLeg(ctx context.Context, leg *attestNrasLeg, arch string, version string, items []*AttestGpuEvidenceItem, args *attestGpuArgs) ([]*AttestGpuClaims, error) {
+	answer, err := self.attest(ctx, leg, &attestNrasRequestJson{Nonce: hex.EncodeToString(args.Nonce), Arch: arch, EvidenceList: items, ClaimsVersion: version})
 	if err != nil {
-		return nil, "", fmt.Errorf("nras: %w", err)
+		return nil, fmt.Errorf("nras: %w", err)
 	}
 	keys, err := self.keySet(ctx, false)
 	if err != nil {
-		return nil, "", fmt.Errorf("nras keys: %w", err)
+		return nil, fmt.Errorf("nras keys: %w", err)
 	}
-	tokenArgs := &attestNrasTokenArgs{Answer: answer, Keys: keys, Policy: args.Policy, Nonce: args.Nonce, Profile: profile, Now: args.Now, Settings: self.settings}
+	tokenArgs := &attestNrasTokenArgs{Leg: leg, Version: version, Count: len(items), Answer: answer, Keys: keys, Policy: args.Policy, Nonce: args.Nonce,
+		Now: args.Now, Settings: self.settings}
 	claims, err := attestVerifyNrasToken(tokenArgs)
 	if errors.Is(err, errAttestNrasKeyUnknown) {
 		// NVIDIA may have rotated its key since the set was kept: fetch it once more
 		if tokenArgs.Keys, err = self.keySet(ctx, true); err != nil {
-			return nil, "", fmt.Errorf("nras keys: %w", err)
+			return nil, fmt.Errorf("nras keys: %w", err)
 		}
 		claims, err = attestVerifyNrasToken(tokenArgs)
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return claims, "nras", nil
+	return claims, nil
 }
 
 // The request NRAS takes.
@@ -205,18 +283,13 @@ func (self *AttestGpuEvidenceItem) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]string{"evidence": self.Evidence, "certificate": self.Certificate})
 }
 
-// POSTs the evidence to NRAS through the tunnel: its answer's bytes.
-func (self *AttestNrasClient) attest(ctx context.Context, arch string, nonce []byte, evidence *AttestGpuEvidence) ([]byte, error) {
-	body, err := json.Marshal(&attestNrasRequestJson{
-		Nonce:         hex.EncodeToString(nonce),
-		Arch:          arch,
-		EvidenceList:  evidence.Items,
-		ClaimsVersion: attestNrasClaimsVersion,
-	})
+// POSTs asked to leg's route through the tunnel: NRAS's answer's bytes.
+func (self *AttestNrasClient) attest(ctx context.Context, leg *attestNrasLeg, asked *attestNrasRequestJson) ([]byte, error) {
+	body, err := json.Marshal(asked)
 	if err != nil {
 		return nil, err
 	}
-	target, err := self.url(attestNrasAttestPath)
+	target, err := self.url(leg.path)
 	if err != nil {
 		return nil, err
 	}
@@ -377,21 +450,23 @@ func (self *attestNrasKeySet) verifiedKey(id string, policy *ComputePolicy, now 
 
 // What attestVerifyNrasToken checks an answer against.
 type attestNrasTokenArgs struct {
+	// The route that answered, the claims version it was asked for and how many devices.
+	Leg     *attestNrasLeg
+	Version string
+	Count   int
 	// NRAS's answer as received.
 	Answer []byte
 	Keys   *attestNrasKeySet
 	// The newest verified policy: the NRAS root and the revoked GPU serials.
 	Policy *ComputePolicy
 	// The nonce the evidence answers.
-	Nonce []byte
-	// The profile the CPU evidence matched: its GPU model and count.
-	Profile  *ComputePolicyProfile
+	Nonce    []byte
 	Now      time.Time
 	Settings *AttestSettings
 }
 
-// Verifies NRAS's answer (the file header's answer, platform, gpu and count rows): each GPU's claims, in order, or an
-// error naming every GPU check that failed.
+// Verifies NRAS's answer (the file header's answer, platform, device and count rows): each device's claims, in order, or
+// an error naming every check of a device that failed.
 func attestVerifyNrasToken(args *attestNrasTokenArgs) ([]*AttestGpuClaims, error) {
 	var answer []json.RawMessage
 	if err := attestJsonOne(args.Answer, &answer); err != nil || len(answer) != 2 {
@@ -401,13 +476,12 @@ func attestVerifyNrasToken(args *attestNrasTokenArgs) ([]*AttestGpuClaims, error
 	if err := json.Unmarshal(answer[0], &platform); err != nil || len(platform) != 2 || platform[0] != attestNrasTokenKind {
 		return nil, errors.New("not NRAS's answer: no platform token")
 	}
-	gpuTokens := map[string]string{}
-	if err := json.Unmarshal(answer[1], &gpuTokens); err != nil {
-		return nil, errors.New("not NRAS's answer: no GPU tokens")
+	tokens := map[string]string{}
+	if err := json.Unmarshal(answer[1], &tokens); err != nil {
+		return nil, fmt.Errorf("not NRAS's answer: no %s tokens", args.Leg.device)
 	}
-	count := int(args.Profile.GpuCount)
-	if len(gpuTokens) != count || args.Settings.GpuMaxCount < count {
-		return nil, fmt.Errorf("%d GPU tokens, where profile %s names %d GPUs", len(gpuTokens), args.Profile.Id, count)
+	if len(tokens) != args.Count || args.Settings.GpuMaxCount < args.Count {
+		return nil, fmt.Errorf("%d %s tokens, where the evidence is of %d", len(tokens), args.Leg.device, args.Count)
 	}
 
 	claims, err := attestNrasJws(platform[1], args)
@@ -417,19 +491,22 @@ func attestVerifyNrasToken(args *attestNrasTokenArgs) ([]*AttestGpuClaims, error
 	if !attestNrasClaimIs(claims, attestNrasClaimOverallResult, true) {
 		return nil, errors.New("the platform token's overall result is not true")
 	}
+	if !attestNrasClaimIs(claims, attestNrasClaimVersion, args.Version) {
+		return nil, fmt.Errorf("the platform token is not of claims version %s", args.Version)
+	}
 	submodules := map[string][]json.RawMessage{}
-	if raw, ok := claims[attestNrasClaimSubmodules]; !ok || json.Unmarshal(raw, &submodules) != nil || len(submodules) != count {
-		return nil, errors.New("the platform token names other GPUs than the answer carries")
+	if raw, ok := claims[attestNrasClaimSubmodules]; !ok || json.Unmarshal(raw, &submodules) != nil || len(submodules) != args.Count {
+		return nil, errors.New("the platform token names other devices than the answer carries")
 	}
 
-	gpus := []*AttestGpuClaims{}
+	devices := []*AttestGpuClaims{}
 	failures := []error{}
 	serials := map[string]string{}
-	for index := range count {
-		name := attestNrasGpuPrefix + strconv.Itoa(index)
-		token, ok := gpuTokens[name]
+	for index := range args.Count {
+		name := args.Leg.prefix + strconv.Itoa(index)
+		token, ok := tokens[name]
 		if !ok {
-			failures = append(failures, fmt.Errorf("%s: no token, so a GPU the profile names is missing", name))
+			failures = append(failures, fmt.Errorf("%s: no token", name))
 			continue
 		}
 		digest := sha256.Sum256([]byte(token))
@@ -437,46 +514,50 @@ func attestVerifyNrasToken(args *attestNrasTokenArgs) ([]*AttestGpuClaims, error
 			failures = append(failures, fmt.Errorf("%s: its token is not the one the platform token names", name))
 			continue
 		}
-		gpuClaims, err := attestNrasJws(token, args)
+		deviceClaims, err := attestNrasJws(token, args)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", name, err))
 			continue
 		}
-		gpu, err := attestNrasGpu(gpuClaims, index, args)
+		device, err := attestNrasDevice(deviceClaims, index, args)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", name, err))
 			continue
 		}
-		if first, seen := serials[gpu.Serial]; seen {
-			failures = append(failures, fmt.Errorf("%s: the serial %s already gave, so a GPU the profile names is missing", name, first))
+		if first, seen := serials[device.Serial]; seen {
+			failures = append(failures, fmt.Errorf("%s: the serial %s already gave, so one %s stands there twice", name, first, args.Leg.device))
 			continue
 		}
-		serials[gpu.Serial] = name
-		gpus = append(gpus, gpu)
+		serials[device.Serial] = name
+		devices = append(devices, device)
 	}
 	if 0 < len(failures) {
 		return nil, errors.Join(failures...)
 	}
-	return gpus, nil
+	return devices, nil
 }
 
-// One GPU token's claims (the file header's gpu row): its claims, or every failed claim named.
-func attestNrasGpu(claims map[string]json.RawMessage, index int, args *attestNrasTokenArgs) (*AttestGpuClaims, error) {
+// One device's token (the file header's device row): its claims, or every failed claim named.
+func attestNrasDevice(claims map[string]json.RawMessage, index int, args *attestNrasTokenArgs) (*AttestGpuClaims, error) {
 	failed := []string{}
 	if !attestNrasClaimIs(claims, attestNrasClaimMeasurements, attestNrasMeasurementsSuccess) {
 		failed = append(failed, attestNrasClaimMeasurements)
 	}
-	for _, name := range attestNrasGpuTrueClaims {
+	for _, name := range args.Leg.trueClaims {
 		if !attestNrasClaimIs(claims, name, true) {
 			failed = append(failed, name)
 		}
 	}
-	for _, name := range attestNrasGpuChainClaims {
+	for _, name := range args.Leg.chainClaims {
 		chain := map[string]json.RawMessage{}
 		if raw, ok := claims[name]; !ok || json.Unmarshal(raw, &chain) != nil ||
-			!attestNrasClaimIs(chain, attestNrasClaimCertStatus, attestNrasCertValid) || !attestNrasClaimIs(chain, attestNrasClaimOcspStatus, attestNrasOcspGood) {
+			!attestNrasClaimIs(chain, attestNrasClaimCertStatus, attestNrasCertValid) || !attestNrasClaimIs(chain, attestNrasClaimOcspStatus, attestNrasOcspGood) ||
+			args.Version == attestNrasClaimsVersionHeaded && !(attestNrasClaimIs(chain, attestNrasClaimOcspValid, true) && attestNrasClaimIs(chain, attestNrasClaimOcspFresh, true)) {
 			failed = append(failed, name)
 		}
+	}
+	if args.Version == attestNrasClaimsVersionHeaded && !attestNrasClaimIs(claims, attestNrasClaimGpuVersion, args.Version) {
+		failed = append(failed, attestNrasClaimGpuVersion)
 	}
 	if !attestNrasClaimIs(claims, attestNrasClaimDebug, attestNrasDebugDisabled) {
 		failed = append(failed, attestNrasClaimDebug)
@@ -494,16 +575,18 @@ func attestNrasGpu(claims map[string]json.RawMessage, index int, args *attestNra
 	if 0 < len(failed) {
 		return nil, fmt.Errorf("refused at %s", strings.Join(failed, ", "))
 	}
+	// the certificate's name of the chip in some versions of the token, its first word in others
+	chip, _, _ := strings.Cut(attestNrasClaimString(claims, attestNrasClaimChip), " ")
 	return &AttestGpuClaims{
 		Index:         index,
-		Model:         args.Profile.GpuModel,
 		Serial:        serial,
-		DriverVersion: attestNrasClaimString(claims, attestNrasClaimDriverVersion),
-		VbiosVersion:  attestNrasClaimString(claims, attestNrasClaimVbiosVersion),
+		DriverVersion: attestNrasClaimString(claims, args.Leg.driverClaim),
+		VbiosVersion:  attestNrasClaimString(claims, args.Leg.biosClaim),
+		chip:          chip,
 	}, nil
 }
 
-// Whether a submodule entry, ["DIGEST", ["SHA256", hex]], names digest.
+// Whether a submodule entry, ["DIGEST", ["SHA-256", hex]], names digest.
 func attestNrasSubmoduleNames(entry []json.RawMessage, digest [sha256.Size]byte) bool {
 	if len(entry) != 2 {
 		return false

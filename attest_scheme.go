@@ -5,8 +5,11 @@
 // body for it. The device recomputes every binding from values it holds itself and takes a key only from evidence
 // that binds it; no scheme reads a value from the evidence it checks.
 //
-//	chutes-e2e-v1            [0:32] = SHA-256(nonce_hex ‖ e2e_pubkey_b64), [32:64] = SHA-256(the per-VM TLS
-//	                         certificate's SPKI); the key bound is the instance's ML-KEM-768 E2E key
+//	chutes-e2e-v1            [0:32] = SHA-256(n ‖ image ‖ SHA-256(chute id) ‖ SHA-256(config id) ‖ SHA-256(GPU evidence)
+//	                         ‖ SHA-256(NVSwitch evidence)), n = SHA-256(nonce_hex ‖ e2e_pubkey_b64), which the GPUs'
+//	                         reports answer; [32:64] = SHA-256(the per-VM TLS certificate's SPKI); the key bound is the
+//	                         instance's ML-KEM-768 E2E key. It is the layout of Chutes' machine image 1.6.0 and later;
+//	                         an earlier image's, n alone, is refused, since it covers neither the chute nor the GPUs
 //	ur-enclave-v1            SHA-512("urnetwork-sidecar-v1/enclave-attest" ‖ 0x00 ‖ nonce ‖ SHA-256(B) ‖ H), and ‖ s
 //	                         after H under setup over SSH, H = SHA-256(P ‖ SSH host key ‖ identity key ‖ ClientKey ‖
 //	                         ReaderKey); the keys bound are the five, made in the VM (§11.7)
@@ -25,7 +28,8 @@
 // Readings where §5.5 names an input without its bytes, each kept in the vectors of testdata/attest/scheme/:
 //
 //   - nonce_hex is the nonce's 64 lowercase hex characters, as Chutes' evidence URL carries it, and e2e_pubkey_b64 the
-//     E2E key in standard base64 with padding;
+//     E2E key in standard base64 with padding; the image is the 32 bytes of its registry digest, and the ids and the two
+//     evidence texts are hashed as the UTF-8 that the signed body carries (chutesai/sek8s, docs/tee-verification.md);
 //   - H concatenates the five public keys as the enclave's evidence answer carries each (ENC's EnclavePublicKeys),
 //     with nothing between them: each has a fixed size in its own encoding, which the answer's parser holds;
 //   - "the installed SSH keys, sorted" are their SSH wire encodings (RFC 4253's public key blobs), sorted bytewise,
@@ -180,25 +184,43 @@ func AttestReportDataEnclaveSshSetup(installedKeysSha256 []byte, enclaveId []byt
 	return attestReportDataSha512(attestSchemeEnclaveSshSetupLabel, installedKeysSha256, enclaveId, exchangeHash), nil
 }
 
-// chutes-e2e-v1's report data: SHA-256(nonce_hex ‖ e2e_pubkey_b64) in [0:32] and the per-VM certificate's SPKI hash in
-// [32:64].
-func AttestReportDataChutesE2e(nonce []byte, e2ePublicKey []byte, certificateSpkiSha256 []byte) ([attestReportDataByteCount]byte, error) {
+// What a Chutes machine's quote covers beside the session (chutes-e2e-v1), as the machine's signed body carries it.
+type AttestChutesWorkload struct {
+	// The container's image, by its registry digest.
+	ImageSha256 [sha256.Size]byte
+	// The chute, the policy's provider model id for the model, and the launch configuration of this instance.
+	ChuteId  string
+	ConfigId string
+	// The GPUs' and the NVSwitches' evidence, each the JSON text as the machine wrote it, "[]" for none.
+	GpuEvidence      string
+	NvswitchEvidence string
+}
+
+// chutes-e2e-v1's report data (the file header): the session, the workload and the per-VM certificate's SPKI hash.
+func AttestReportDataChutesE2e(nonce []byte, e2ePublicKey []byte, workload *AttestChutesWorkload, certificateSpkiSha256 []byte) ([attestReportDataByteCount]byte, error) {
 	if len(nonce) == 0 || len(e2ePublicKey) == 0 {
 		return [attestReportDataByteCount]byte{}, fmt.Errorf("%w: no nonce or E2E key", ErrAttestSchemeInput)
+	}
+	if workload == nil || workload.ChuteId == "" || workload.ConfigId == "" || workload.GpuEvidence == "" || workload.NvswitchEvidence == "" {
+		return [attestReportDataByteCount]byte{}, fmt.Errorf("%w: no workload, or a part of it missing", ErrAttestSchemeInput)
 	}
 	if len(certificateSpkiSha256) != sha256.Size {
 		return [attestReportDataByteCount]byte{}, fmt.Errorf("%w: the certificate's SPKI hash not 32 bytes", ErrAttestSchemeInput)
 	}
+	hash, session := sha256.New(), attestChutesGpuNonce(nonce, e2ePublicKey)
+	hash.Write(session[:])
+	hash.Write(workload.ImageSha256[:])
+	for _, text := range []string{workload.ChuteId, workload.ConfigId, workload.GpuEvidence, workload.NvswitchEvidence} {
+		part := sha256.Sum256([]byte(text))
+		hash.Write(part[:])
+	}
 	var out [attestReportDataByteCount]byte
-	keyHalf := sha256.Sum256([]byte(hex.EncodeToString(nonce) + base64.StdEncoding.EncodeToString(e2ePublicKey)))
-	copy(out[:sha256.Size], keyHalf[:])
+	hash.Sum(out[:0])
 	copy(out[sha256.Size:], certificateSpkiSha256)
 	return out, nil
 }
 
-// The nonce chutes-e2e-v1's GPU evidence answers: SHA-256(nonce_hex ‖ e2e_pubkey_b64), REPORTDATA's first half, which
-// §5.3 describes as derived from the client nonce and the instance key (ATTEST-M15-01's reading, from teep's report of
-// Chutes' SPDM nonce binding).
+// The nonce chutes-e2e-v1's GPU and NVSwitch evidence answers: n = SHA-256(nonce_hex ‖ e2e_pubkey_b64).
 func attestChutesGpuNonce(nonce []byte, e2ePublicKey []byte) [sha256.Size]byte {
 	return sha256.Sum256([]byte(hex.EncodeToString(nonce) + base64.StdEncoding.EncodeToString(e2ePublicKey)))
 }

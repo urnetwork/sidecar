@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -269,24 +268,24 @@ func TestInferTeeAdmissionRefusesClaimedMajorityWithOneVerifiedKey(t *testing.T)
 	}
 }
 
-// A GPU verifier whose every report holds: each names its GPU as its evidence's own text.
+// A GPU verifier whose every report holds: each names the device that signed it.
 type testInferTeeGpus struct {
 	claims AttestGpuClaims
 }
 
 // See attestGpuVerifier.
-func (self *testInferTeeGpus) verifyGpus(ctx context.Context, args *attestGpuArgs) ([]*AttestGpuClaims, string, error) {
-	gpus := []*AttestGpuClaims{}
-	for index, item := range args.Evidence.Items {
-		serial, err := base64.StdEncoding.DecodeString(item.Evidence)
-		if err != nil {
-			return nil, "", err
-		}
-		gpu := self.claims
-		gpu.Index, gpu.Serial = index, string(serial)
-		gpus = append(gpus, &gpu)
+func (self *testInferTeeGpus) verifyGpus(ctx context.Context, args *attestGpuArgs) (*attestGpuVerdict, error) {
+	devices, err := attestReadDevices("GPU", args.Evidence.Items, args.Nonce)
+	if err != nil {
+		return nil, err
 	}
-	return gpus, "synthetic", nil
+	verdict := &attestGpuVerdict{verifier: "synthetic"}
+	for index, device := range devices {
+		gpu := self.claims
+		gpu.Index, gpu.Serial, gpu.chip = index, device.serial, device.chip
+		verdict.gpus = append(verdict.gpus, &gpu)
+	}
+	return verdict, nil
 }
 
 // One GPU can answer for two machines, and each machine's own evidence holds. It is in one of them at most, so neither
@@ -294,9 +293,11 @@ func (self *testInferTeeGpus) verifyGpus(ctx context.Context, args *attestGpuArg
 func TestInferTeeAdmissionRefusesOneGpuBehindTwoMachines(t *testing.T) {
 	world, _, verifier, _ := testInferTeeAdmissionWorld(t, nil)
 	reviewed, _, _, gpus := testAttestGpuPlacement(1)
+	reviewed.GpuModel, gpus[0].Model = "b200", "b200"
 	profile := world.tdx.policy.Provider(world.tdx.provider.Id).Profiles[0]
 	profile.GpuModel, profile.GpuCount, profile.GpuTopology = reviewed.GpuModel, reviewed.GpuCount, reviewed.GpuTopology
 	profile.GpuDriverMin, profile.GpuVbiosReleases = reviewed.GpuDriverMin, reviewed.GpuVbiosReleases
+	world.tdx.policy.Provider(world.tdx.provider.Id).Models[0].GpuCount = 1
 	world.tdx.policy = testInferTeeAdmissionSign(t, world.tdx.policy)
 	call := testInferTeeCatalogCall(t, world.tdx.policy, world.tdx.provider.Id, world.tdx.clock.Now())
 	verifier.gpus = &testInferTeeGpus{claims: *gpus[0]}
@@ -304,11 +305,13 @@ func TestInferTeeAdmissionRefusesOneGpuBehindTwoMachines(t *testing.T) {
 	type machine struct {
 		id  string
 		pck *testCollateralPki
-		gpu string
+		gpu *testDevice
 	}
-	first := machine{id: "instance-first", pck: world.tdx.pck, gpu: "gpu-a"}
-	second := machine{id: "instance-second", pck: newTestTdxPck(t, world.tdx.platformCa, bytes.Repeat([]byte{0x5b}, 16)), gpu: "gpu-a"}
-	third := machine{id: "instance-third", pck: newTestTdxPck(t, world.tdx.platformCa, bytes.Repeat([]byte{0x5c}, 16)), gpu: "gpu-c"}
+	shared, own := newTestCards(t, attestChipBlackwell, 1)[0], newTestDevice(t, attestChipBlackwell, "1650035000009")
+	own.signMode(attestDeviceModeSingle)
+	first := machine{id: "instance-first", pck: world.tdx.pck, gpu: shared}
+	second := machine{id: "instance-second", pck: newTestTdxPck(t, world.tdx.platformCa, bytes.Repeat([]byte{0x5b}, 16)), gpu: shared}
+	third := machine{id: "instance-third", pck: newTestTdxPck(t, world.tdx.platformCa, bytes.Repeat([]byte{0x5c}, 16)), gpu: own}
 	transport := world.tdx.provider.Transport
 	take := func(machines ...machine) (*inferTeeVerifiedInvocation, error) {
 		t.Helper()
@@ -322,7 +325,7 @@ func TestInferTeeAdmissionRefusesOneGpuBehindTwoMachines(t *testing.T) {
 				response, tdx := *world, *world.tdx
 				tdx.pck = machine.pck
 				response.tdx, response.instanceId, response.nonce, response.bodyNonce = &tdx, machine.id, nonce, hex.EncodeToString(nonce)
-				response.gpus = []*AttestGpuEvidenceItem{{Evidence: base64.StdEncoding.EncodeToString([]byte(machine.gpu)), Certificate: "Z3B1IGNlcnRpZmljYXRl"}}
+				response.gpus = []*testDevice{machine.gpu}
 				entries = append(entries, response.entry())
 			}
 			if err := json.NewEncoder(writer).Encode(map[string]any{"evidence": entries, "failed_instance_ids": []string{}}); err != nil {

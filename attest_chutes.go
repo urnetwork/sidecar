@@ -7,25 +7,32 @@
 // instance ids in that answer, and never takes an instance or a key from the broker without the evidence that binds it
 // (the relay gap teep documented). Each instance's entry is checked:
 //
-//	certificate     the per-VM certificate chains to Chutes' VM root CA, a certificate of the entry's chain whose SHA-256
-//	                the provider's roots in the policy pin (sek8s-vm-root-ca), each within its validity; its key is RSA
-//	                of ChutesRsaMinBitCount bits or more
+//	certificate     the per-VM certificate's key is RSA of ChutesRsaMinBitCount bits or more
 //	body_signature  the RSA PKCS #1 v1.5 signature over the attested body, SHA-256, verifies under that certificate
 //	body            the attested body carries this device's nonce, and its quote is the entry's quote
+//	model           the body's workload names the chute that the policy pins for the model
 //
-// and then the front door (attest_verifier.go) verifies the body's TDX quote (ATTEST-M14-01) with REPORTDATA[0:32] =
-// SHA-256(nonce_hex ‖ e2e_pubkey_b64) for the E2E key the broker's prepare gave and REPORTDATA[32:64] = SHA-256 of the
-// certificate's SPKI, and the body's GPU evidence through NRAS (attest_nras.go).
+// and then the front door (attest_verifier.go) verifies the body's TDX quote (ATTEST-M14-01) with REPORTDATA[0:32] over
+// n, the container's image, the chute, its launch configuration and the two texts of GPU and NVSwitch evidence
+// (attest_scheme.go), n = SHA-256(nonce_hex ‖ e2e_pubkey_b64) for the E2E key the broker's prepare gave, and
+// REPORTDATA[32:64] = SHA-256 of the certificate's SPKI; and the body's GPU evidence, whose reports answer n
+// (attest_gpu_report.go), through NRAS (attest_nras.go).
 //
-// The answer's shape, as research_notes' chutes_sn64.md recorded it on 2026-11-23: evidence[], each entry's
-// instance_id, tee_type, quote, gpu_evidence, certificate, signature and attested_body, beside failed_instance_ids and
-// excluded_instance_ids. Readings where the record gives no encoding, each refusing on doubt: quote, signature and
-// attested_body in standard base64; certificate in PEM, the leaf first, carrying the root its chain ends at; the
-// attested body JSON, {"evidence": {"tdx_quote": base64, "nvtrust_evidence": [{"evidence", "certificate"}, ...]},
-// "nonce": hex}; and the signature over the attested body's bytes as decoded, as the attestation proxy's X-Signature
-// signs the body it relays. Members the device does not read are ignored, since the answer is Chutes' API, not
-// URnetwork's format; every member it reads is required at its type. Only tee_type tdx is read: Chutes' SEV-SNP
-// evidence, announced and not yet served (§4.4), is refused until its body is known.
+// The answer's shape is the one of Chutes' machine image 1.6.0 and later, by its public source (chutesai/sek8s,
+// docs/tee-verification.md) and an answer recorded on 2026-12-18 (chutesai/chutes-attest, tests/assets): evidence[], each
+// entry's instance_id, tee_type, quote, certificate, signature and attested_body, beside failed_instance_ids and
+// excluded_instance_ids. Quote, certificate, signature and attested_body are standard base64, the certificate one in DER.
+// The attested body is JSON, {"evidence": {"quote": base64, "gpu_evidence": text, "nvswitch_evidence": text, "workload":
+// {"image_digest": "sha256:<hex>", "chute_id", "config_id"}}, "nonce": hex}, each evidence text a JSON list of
+// {"evidence", "certificate"}, [] for none. The entry repeats the body's members outside the signature; they are not
+// read. Members the device does not know are ignored, since the answer is Chutes' API, not URnetwork's format; every
+// member it reads is required at its type. An image before 1.6.0 gives no workload and is refused: its quote covers
+// neither the chute nor the GPUs. Only tee_type tdx is read: Chutes' SEV-SNP evidence is refused (owner decision 1685).
+//
+// The certificate. Chutes' machines make a CA of their own at every start, delete its key and send one certificate alone
+// (chutesai/sek8s, docs/specs/root-ca.md), so there is no root that a policy could pin (owner decision 1704). What makes
+// the certificate the machine's is the quote: the processor signed the hash of its key for this device's nonce, and the
+// measurements are of the software that made it. Its issuer and its dates say nothing beside that and are not read.
 //
 // The whole path is disabled until G-PROV-chutes (QD-1233, compute-plan-adapters-before-commitment): the production
 // policy lists no Chutes profile, so no user's device passes Chutes' evidence before the gate, and nothing here has
@@ -46,7 +53,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +62,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -110,17 +117,19 @@ type AttestChutesInstance struct {
 	Cpu string
 	// The quote the signed body carries.
 	Quote []byte
-	// The per-VM certificate chain, leaf first.
-	Certificates []*x509.Certificate
+	// The per-VM certificate, unverified until the quote's hash of its key is.
+	Certificate *x509.Certificate
 	// The RSA signature over AttestedBody.
 	Signature []byte
 	// The body as signed, decoded.
 	AttestedBody []byte
 	// The nonce the signed body carries, as written.
 	BodyNonce string
+	// What the quote covers beside the session: the container's image, the chute, its configuration and the evidence.
+	Workload *AttestChutesWorkload
 	// The quote outside the body, where the entry carries one, which must be the body's.
 	AnswerQuote []byte
-	// The GPUs' evidence the signed body carries, nil for none, an empty list included.
+	// The GPUs' and NVSwitches' evidence, read from the workload's texts; nil where the machine gave no GPU's.
 	Gpus *AttestGpuEvidence
 }
 
@@ -144,13 +153,19 @@ type attestChutesInstanceJson struct {
 // The attested body's JSON.
 type attestChutesBodyJson struct {
 	Evidence *struct {
-		TdxQuote        *string           `json:"tdx_quote"`
-		NvtrustEvidence []json.RawMessage `json:"nvtrust_evidence"`
+		Quote            *string `json:"quote"`
+		GpuEvidence      *string `json:"gpu_evidence"`
+		NvswitchEvidence *string `json:"nvswitch_evidence"`
+		Workload         *struct {
+			ImageDigest *string `json:"image_digest"`
+			ChuteId     *string `json:"chute_id"`
+			ConfigId    *string `json:"config_id"`
+		} `json:"workload"`
 	} `json:"evidence"`
 	Nonce *string `json:"nonce"`
 }
 
-// One GPU's evidence in the body.
+// One GPU's or NVSwitch's evidence in the body.
 type attestChutesGpuJson struct {
 	Evidence    *string `json:"evidence"`
 	Certificate *string `json:"certificate"`
@@ -253,52 +268,94 @@ func parseAttestChutesInstance(raw []byte, settings *AttestSettings) (*AttestChu
 	if settings.ChutesCertificateMaxByteCount < len(*entry.Certificate) {
 		return nil, fmt.Errorf("instance %q: a certificate past %d bytes", instance.InstanceId, settings.ChutesCertificateMaxByteCount)
 	}
-	rest := []byte(*entry.Certificate)
-	for {
-		block, next := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = next
-		if block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("instance %q: a PEM block that is no certificate", instance.InstanceId)
-		}
-		certificate, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("instance %q: a certificate that does not parse", instance.InstanceId)
-		}
-		instance.Certificates = append(instance.Certificates, certificate)
-	}
-	if len(instance.Certificates) == 0 || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, fmt.Errorf("instance %q: its certificate is not PEM certificates alone", instance.InstanceId)
+	if instance.Certificate, err = parseAttestChutesCertificate(*entry.Certificate); err != nil {
+		return nil, fmt.Errorf("instance %q: %w", instance.InstanceId, err)
 	}
 
 	body := &attestChutesBodyJson{}
 	if err := attestJsonOne(instance.AttestedBody, body); err != nil {
 		return nil, fmt.Errorf("instance %q: its attested body: %s", instance.InstanceId, err)
 	}
-	if body.Nonce == nil || body.Evidence == nil || body.Evidence.TdxQuote == nil {
+	if body.Nonce == nil || body.Evidence == nil || body.Evidence.Quote == nil {
 		return nil, fmt.Errorf("instance %q: its attested body lacks the nonce or the quote", instance.InstanceId)
 	}
 	instance.BodyNonce = *body.Nonce
-	if instance.Quote, err = base64.StdEncoding.DecodeString(*body.Evidence.TdxQuote); err != nil {
+	if instance.Quote, err = base64.StdEncoding.DecodeString(*body.Evidence.Quote); err != nil {
 		return nil, fmt.Errorf("instance %q: the body's quote is not base64", instance.InstanceId)
 	}
-	if 0 < len(body.Evidence.NvtrustEvidence) {
-		if settings.GpuMaxCount < len(body.Evidence.NvtrustEvidence) {
-			return nil, fmt.Errorf("instance %q: %d GPUs, where at most %d are read", instance.InstanceId, len(body.Evidence.NvtrustEvidence), settings.GpuMaxCount)
-		}
-		gpus := &AttestGpuEvidence{}
-		for _, raw := range body.Evidence.NvtrustEvidence {
-			gpu := &attestChutesGpuJson{}
-			if err := attestJsonOne(raw, gpu); err != nil || gpu.Evidence == nil || gpu.Certificate == nil || *gpu.Evidence == "" || *gpu.Certificate == "" {
-				return nil, fmt.Errorf("instance %q: a GPU's evidence or certificate missing", instance.InstanceId)
-			}
-			gpus.Items = append(gpus.Items, &AttestGpuEvidenceItem{Evidence: *gpu.Evidence, Certificate: *gpu.Certificate})
-		}
-		instance.Gpus = gpus
+	workload := body.Evidence.Workload
+	if workload == nil || body.Evidence.GpuEvidence == nil || body.Evidence.NvswitchEvidence == nil {
+		return nil, fmt.Errorf("instance %q: its proof covers neither its model nor its GPUs, as those of Chutes' machine images before 1.6.0", instance.InstanceId)
+	}
+	if workload.ImageDigest == nil || workload.ChuteId == nil || workload.ConfigId == nil || *workload.ChuteId == "" || *workload.ConfigId == "" ||
+		settings.ChutesInstanceIdMaxByteCount < len(*workload.ChuteId) || settings.ChutesInstanceIdMaxByteCount < len(*workload.ConfigId) {
+		return nil, fmt.Errorf("instance %q: its workload lacks the image, the chute or the configuration, or one is past its bound", instance.InstanceId)
+	}
+	imageHex, named := strings.CutPrefix(*workload.ImageDigest, "sha256:")
+	image, err := hex.DecodeString(imageHex)
+	if !named || err != nil || len(image) != sha256.Size {
+		return nil, fmt.Errorf("instance %q: its image is not named by a SHA-256", instance.InstanceId)
+	}
+	instance.Workload = &AttestChutesWorkload{
+		ImageSha256:      [sha256.Size]byte(image),
+		ChuteId:          *workload.ChuteId,
+		ConfigId:         *workload.ConfigId,
+		GpuEvidence:      *body.Evidence.GpuEvidence,
+		NvswitchEvidence: *body.Evidence.NvswitchEvidence,
+	}
+	if instance.Gpus, err = instance.Workload.gpus(settings); err != nil {
+		return nil, fmt.Errorf("instance %q: %w", instance.InstanceId, err)
 	}
 	return instance, nil
+}
+
+// The certificate that an entry carries, one in DER, in base64.
+func parseAttestChutesCertificate(text string) (*x509.Certificate, error) {
+	der, err := base64.StdEncoding.DecodeString(text)
+	if err != nil {
+		return nil, errors.New("its certificate is not base64")
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, errors.New("its certificate does not parse")
+	}
+	return certificate, nil
+}
+
+// The GPUs' and NVSwitches' evidence in the texts that the quote covers, nil where they list no GPU.
+func (self *AttestChutesWorkload) gpus(settings *AttestSettings) (*AttestGpuEvidence, error) {
+	read := func(kind string, text string) ([]*AttestGpuEvidenceItem, error) {
+		listed := []*attestChutesGpuJson{}
+		if err := attestJsonOne([]byte(text), &listed); err != nil || listed == nil {
+			return nil, fmt.Errorf("its %s evidence is not a list", kind)
+		}
+		if settings.GpuMaxCount < len(listed) {
+			return nil, fmt.Errorf("%d %ss, where at most %d are read", len(listed), kind, settings.GpuMaxCount)
+		}
+		items := []*AttestGpuEvidenceItem{}
+		for _, device := range listed {
+			if device == nil || device.Evidence == nil || device.Certificate == nil || *device.Evidence == "" || *device.Certificate == "" {
+				return nil, fmt.Errorf("a %s's evidence or certificate missing", kind)
+			}
+			items = append(items, &AttestGpuEvidenceItem{Evidence: *device.Evidence, Certificate: *device.Certificate})
+		}
+		return items, nil
+	}
+	gpus, err := read("GPU", self.GpuEvidence)
+	if err != nil {
+		return nil, err
+	}
+	switches, err := read("NVSwitch", self.NvswitchEvidence)
+	if err != nil {
+		return nil, err
+	}
+	if len(gpus) == 0 {
+		if 0 < len(switches) {
+			return nil, errors.New("NVSwitches' evidence without a GPU's")
+		}
+		return nil, nil
+	}
+	return &AttestGpuEvidence{Items: gpus, Switches: switches}, nil
 }
 
 // One JSON value into target, the answers' of Chutes and NRAS: exactly one, nothing after it.
@@ -316,17 +373,13 @@ func attestJsonOne(data []byte, target any) error {
 // What attestVerifyChutesInstance checks one entry against.
 type attestChutesArgs struct {
 	Instance *AttestChutesInstance
-	// The TEE provider the policy names for the model, whose roots pin Chutes' VM root CA.
-	Provider *ComputePolicyProvider
 	// The nonce the device asked with, or the beacon nonce it derived.
-	Nonce []byte
-	// This device's time.
-	Now      time.Time
+	Nonce    []byte
 	Settings *AttestSettings
 }
 
 // The wrapper's checks of one entry (the file header): the certificate's SPKI hash, which REPORTDATA[32:64] must equal,
-// or every failure among the certificate, the body's signature and the body. The certificate's checks and the body's
+// and every failure among the certificate, the body's signature and the body. The certificate's check and the body's
 // run whatever the other found, so a refusal names each.
 func attestVerifyChutesInstance(args *attestChutesArgs) ([sha256.Size]byte, []*AttestFailure) {
 	failures := []*AttestFailure{}
@@ -334,35 +387,9 @@ func attestVerifyChutesInstance(args *attestChutesArgs) ([sha256.Size]byte, []*A
 		failures = append(failures, &AttestFailure{Check: check, Err: fmt.Errorf(format, values...)})
 	}
 	instance := args.Instance
-	leaf := instance.Certificates[0]
-	spkiSha256 := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+	spkiSha256 := sha256.Sum256(instance.Certificate.RawSubjectPublicKeyInfo)
 
-	// the chain, to a root the provider's pins name, at this device's time
-	roots := x509.NewCertPool()
-	intermediates := x509.NewCertPool()
-	pinned := false
-	for _, certificate := range instance.Certificates[1:] {
-		if attestCertificatePinned(certificate, attestChutesRootPins(args.Provider)) {
-			roots.AddCert(certificate)
-			pinned = true
-		} else {
-			intermediates.AddCert(certificate)
-		}
-	}
-	key, rsaKey := leaf.PublicKey.(*rsa.PublicKey)
-	switch {
-	case !pinned:
-		fail(AttestCheckCertificate, "the certificate's chain carries no root the policy pins for %s", args.Provider.Id)
-	default:
-		if _, err := leaf.Verify(x509.VerifyOptions{
-			Roots:         roots,
-			Intermediates: intermediates,
-			CurrentTime:   args.Now,
-			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-		}); err != nil {
-			fail(AttestCheckCertificate, "the certificate does not chain to the pinned VM root: %s", err)
-		}
-	}
+	key, rsaKey := instance.Certificate.PublicKey.(*rsa.PublicKey)
 	if !rsaKey || key.N.BitLen() < args.Settings.ChutesRsaMinBitCount {
 		fail(AttestCheckCertificate, "the certificate's key is not RSA of %d bits or more", args.Settings.ChutesRsaMinBitCount)
 	} else {
@@ -380,15 +407,6 @@ func attestVerifyChutesInstance(args *attestChutesArgs) ([sha256.Size]byte, []*A
 		fail(AttestCheckBody, "the answer's quote is not the one its signed body carries")
 	}
 	return spkiSha256, failures
-}
-
-// The SHA-256 pins of the provider's own roots (§5.4's providers line), sek8s-vm-root-ca's among them.
-func attestChutesRootPins(provider *ComputePolicyProvider) []string {
-	pins := []string{}
-	for _, root := range provider.Roots {
-		pins = append(pins, root.Sha256)
-	}
-	return pins
 }
 
 // Reads Chutes' evidence for the model's chute with nonce, over this device's own TLS through dialer (the file header):

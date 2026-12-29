@@ -1002,13 +1002,13 @@ func newTestTeePipeEndpoints(t *testing.T) *testTeePathWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vmRoot := newTestChutesPki(t, "sek8s-vm-root-ca", vmKey, nil, true)
+	vmRoot := newTestChutesPki(t, "a machine's own CA", vmKey, nil, true)
 	leaf := newTestChutesPki(t, "attestation-service", testChutesRsaKey(), vmRoot, false)
 	tdx.provider = &ComputePolicyProvider{
 		Cpus:    []string{ComputePolicyCpuTdx},
 		Schemes: []string{ComputePolicySchemeChutesE2e},
 		Label:   ComputeLabelAp,
-		Roots:   []*ComputePolicyProviderRoot{{Name: "sek8s-vm-root-ca", Sha256: vmRoot.sha256()}},
+		Roots:   []*ComputePolicyProviderRoot{},
 	}
 	platform := &testChutesWorld{t: t, tdx: tdx, root: vmRoot, leaf: leaf, reportSpki: leaf.certificate.RawSubjectPublicKeyInfo}
 	world := newTestTeePathEndpoints(t, platform, nil)
@@ -1264,6 +1264,7 @@ func (self *testTeePathWorld) serveEvidence(provider *testTeeProvider, writer ht
 	response := *self.chutes
 	tdx := *self.chutes.tdx
 	response.tdx = &tdx
+	response.chuteId = provider.modelId
 	response.nonce = nonce
 	response.bodyNonce = hex.EncodeToString(nonce)
 	response.breakSignature = provider.breakEvidence

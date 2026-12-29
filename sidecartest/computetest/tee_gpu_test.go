@@ -5,6 +5,7 @@ package computetest
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +60,15 @@ func (self *testGpuWorld) evidence(faults map[string][]FakeGpuFault, gpus ...str
 		self.t.Fatal(err)
 	}
 	return evidence
+}
+
+// A whole board of Hopper cards by name.
+func testGpuBoard() []string {
+	names := []string{}
+	for index := range fakeGpuBoardCount {
+		names = append(names, fmt.Sprintf("board-%d", index))
+	}
+	return names
 }
 
 func (self *testGpuWorld) verify(evidence *sidecar.AttestGpuEvidence) ([]*sidecar.AttestGpuClaims, error) {
@@ -133,10 +143,7 @@ func TestFakeGpuEvidenceFaultsAreRefused(t *testing.T) {
 		}
 	}
 
-	// one GPU too few, one GPU as two, and a serial the policy revokes
-	if _, err := world.verify(world.evidence(nil, "gpu-a")); err == nil || !strings.Contains(err.Error(), "evidence of 1 GPUs") {
-		t.Fatalf("a GPU missing: %v", err)
-	}
+	// one GPU as two, and a serial the policy revokes
 	if _, err := world.verify(world.evidence(nil, "gpu-a", "gpu-a")); err == nil || !strings.Contains(err.Error(), "serial") {
 		t.Fatalf("one GPU as two: %v", err)
 	}
@@ -177,5 +184,31 @@ func TestFakeNrasFaultsActOnce(t *testing.T) {
 	world.clock.Advance(world.tee.Settings().NrasTokenLifetime + time.Hour)
 	if _, err := world.verify(evidence); err != nil {
 		t.Fatalf("a fresh token later: %v", err)
+	}
+}
+
+// A whole board of Hopper cards is asked about on both of NRAS's routes: its cards, then its NVSwitches.
+func TestFakeNrasJudgesABoardsSwitches(t *testing.T) {
+	world := newTestGpuWorld(t)
+	world.profile.GpuModel, world.profile.GpuCount = "h200", fakeGpuBoardCount
+	evidence, err := world.tee.GpuEvidence(&FakeGpuEvidenceArgs{Model: "h200", Gpus: testGpuBoard(), Nonce: world.nonce})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evidence.Switches) != fakeGpuSwitchCount {
+		t.Fatalf("a board of %d NVSwitches", len(evidence.Switches))
+	}
+	if _, err := world.verify(evidence); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.tee.NrasCalls()
+	if len(calls) != 2 || !calls[0].Passed || !calls[1].Passed || calls[0].Architecture != "HOPPER" || calls[0].GpuCount != fakeGpuBoardCount ||
+		calls[1].Architecture != "LS10" || calls[1].GpuCount != fakeGpuSwitchCount {
+		t.Fatalf("the attestations: %+v", calls)
+	}
+	// a card in a switch's place has another reference
+	evidence.Switches[3] = evidence.Items[7]
+	if _, err := world.verify(evidence); err == nil {
+		t.Fatal("a card judged as an NVSwitch passed")
 	}
 }

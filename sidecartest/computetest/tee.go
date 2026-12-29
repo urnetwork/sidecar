@@ -244,6 +244,8 @@ type FakeTeeEvidenceSettings struct {
 	// tokens carry.
 	GpuDriverVersion string
 	GpuVbiosVersion  string
+	// The BIOS version of the NVSwitches on a whole board.
+	GpuSwitchBiosVersion string
 	// How long an NRAS token lasts from its issue: an hour, as NRAS's.
 	NrasTokenLifetime time.Duration
 	// How long before the fake's clock each item of collateral was issued: an hour, under the client's own-fetch age
@@ -295,8 +297,9 @@ func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
 		IntelCertificatesHost:      "certificates.tee.example",
 		AmdKdsHost:                 "kds.tee.example",
 		NrasHost:                   "nras.tee.example",
-		GpuDriverVersion:           "570.86.15",
+		GpuDriverVersion:           "595.112.13",
 		GpuVbiosVersion:            "97.00.88.00.0f",
+		GpuSwitchBiosVersion:       "96.10.88.00.01",
 		NrasTokenLifetime:          time.Hour,
 		CollateralAge:              time.Hour,
 		IntelCollateralLifetime:    30 * 24 * time.Hour,
@@ -396,6 +399,7 @@ type FakeTeeEvidence struct {
 	requests     []*FakeTeeRequest
 	gpus         map[string]*fakeGpu
 	nrasFaults   []FakeNrasFault
+	nrasHeld     FakeNrasFault
 	nrasCalls    []*FakeNrasCall
 	nrasKeyIndex int
 }

@@ -43,14 +43,15 @@
     "locales": [
       {
         "locale": "en",
-        "summary": "In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. If the GPU is in that machine too, as Chutes says, the miner is kept out, short of a physical attack. Chutes itself is trusted.",
+        "summary": "In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. The miner is kept out, short of a physical attack. Chutes itself is trusted.",
         "exposed": [
           "Chutes itself. The check does not cover its code that reads your conversation inside the TEE, and its platform holds the disk keys, so Chutes could change what reads it without the check showing it.",
           "Other customers' models can run in the same TEE, kept apart by Chutes' software alone.",
           "Chutes’ code reads a value fixed for each conversation at the head of each request, which keeps others out of your cache and lets Chutes tell one conversation’s requests from others’, never who you are.",
           "The machine's holder, by a physical attack on its memory that no check detects. Published attacks need under $1,000 in parts, and a holder who has done this once can fake the check on every machine they run.",
           "The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it has, someone could fake the check without touching a machine.",
-          "We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely on Chutes. If its own check of its machines fails, someone who holds one could answer our check with a protected GPU elsewhere and read your conversation on an unprotected one.",
+          "The graphics driver on the machines of Chutes has a known security hole. Until Chutes updates it, another customer on the same machine could use the hole to read your text.",
+          "Other customers may use other graphics cards in the same machine.",
           "On a machine with several GPUs of Nvidia's Hopper generation, such as the H200, the GPUs talk to each other unencrypted, which whoever holds the machine could read there by a physical attack.",
           "Who holds the machine, and where it is: neither Chutes nor this device can tell.",
           "Without touching the machine, its holder can see the size and timing of each piece of the answer, as can the network it crosses, which can tell the conversation's topic. The holder can also read a prompt from how Intel's chip splits it into tokens (2026 research).",
@@ -58,7 +59,7 @@
           "URnetwork's servers see the model, the token counts, the sizes, the times and the charge."
         ],
         "private": [
-          "Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this device checked. URnetwork and Chutes' API see only ciphertext. So does the miner who holds the machine, if the GPU is in it too, for which we rely on Chutes.",
+          "Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this device checked. URnetwork and Chutes' API see only ciphertext. So does the miner who holds the machine.",
           "Chutes sees URnetwork's account, never you, your device or your address.",
           "Chutes' terms say it doesn't train on what you send, and keeps nothing of it past the request in this encrypted mode (2026-11-01).",
           "Other Chutes customers, and other members of your Team, cannot probe your prompts through its shared cache.",

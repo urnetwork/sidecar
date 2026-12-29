@@ -16,8 +16,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/mlkem"
 	"crypto/rand"
@@ -362,17 +360,11 @@ func TestTeePathServesAChutesModelThroughTheRouter(t *testing.T) {
 	}
 }
 
-// A per-VM certificate that chains to a root other than the VM root the policy pins fails every instance's evidence:
-// tee_unverified, and nothing is sealed or sent.
-func TestChutesAdapterRefusesACertificateOffThePinnedRoot(t *testing.T) {
+// A per-VM certificate other than the one the processor's proof names fails every instance's evidence: tee_unverified,
+// and nothing is sealed or sent.
+func TestChutesAdapterRefusesACertificateTheQuoteDoesNotName(t *testing.T) {
 	world := newTestChutesAdapterWorld(t, &testChutesAdapterInstance{}, func(world *testTeePathWorld) {
-		otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		otherRoot := newTestChutesPki(t, "sek8s-vm-root-ca", otherKey, nil, true)
-		world.chutes.leaf = newTestChutesPki(t, "attestation-service", testChutesRsaKey(), otherRoot, false)
-		world.chutes.reportSpki = world.chutes.leaf.certificate.RawSubjectPublicKeyInfo
+		world.chutes.reportSpki = world.chutes.root.certificate.RawSubjectPublicKeyInfo
 	})
 	events, err := world.infer(t, inferChutesProvider)
 	refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
