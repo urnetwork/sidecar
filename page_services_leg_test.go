@@ -9,11 +9,14 @@ package sidecar
 
 import (
 	"encoding/json"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -106,13 +109,56 @@ func pageWorkerFixtureOverlay(t *testing.T) string {
 	return path
 }
 
-// Every named case must run in the actual Worker. Skips and a failure
+// The cases, without their Test, of the files in dir that the page's build has and neither this one nor another browser's
+// does. They are read from the files, so that a new one runs with no word here.
+func pageOnlyCases(t *testing.T, dir string, tags string) []string {
+	t.Helper()
+	has := func(goos string, goarch string, name string, buildTags ...string) bool {
+		buildContext := build.Default
+		buildContext.GOOS, buildContext.GOARCH, buildContext.CgoEnabled, buildContext.BuildTags = goos, goarch, false, buildTags
+		matched, err := buildContext.MatchFile(dir, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return matched
+	}
+	names, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []string{}
+	for _, path := range names {
+		name := filepath.Base(path)
+		if !has("js", "wasm", name, strings.Split(tags, ",")...) || has("js", "wasm", name, "sidecar_testhooks") || has("js", "wasm", name) ||
+			has(runtime.GOOS, runtime.GOARCH, name, "sidecar_testhooks") || has(runtime.GOOS, runtime.GOARCH, name) {
+			continue
+		}
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range pageCasePattern.FindAllStringSubmatch(string(source), -1) {
+			cases = append(cases, match[1])
+		}
+	}
+	return cases
+}
+
+// A test function's declaration, its name without the Test.
+var pageCasePattern = regexp.MustCompile(`(?m)^func Test([A-Z0-9_]\w*)\(t \*testing\.T\)`)
+
+// Every named case, and every other that the page's build alone has, must run in the actual Worker. Skips and a failure
 // to load the harness are failures, even if Node returned zero.
 func checkPageWorkerServices(t *testing.T, tags string) {
 	t.Helper()
 	overlay := pageWorkerFixtureOverlay(t)
 	run := func(pkg string, cases []string) {
 		t.Helper()
+		for _, name := range pageOnlyCases(t, pkg, tags) {
+			if !slices.Contains(cases, name) {
+				cases = append(cases, name)
+			}
+		}
 		path := filepath.Join(t.TempDir(), "page.test.wasm")
 		build := exec.CommandContext(t.Context(), "go", "test", "-overlay", overlay, "-tags", tags, "-c", "-o", path, pkg)
 		build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
