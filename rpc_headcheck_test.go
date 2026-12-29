@@ -502,39 +502,38 @@ func TestHeadCheckWhoWasBehindRepeatsTheCheck(t *testing.T) {
 		{name: "both were behind api", aVersion: 10, bVersion: 11, wantA: true, wantB: true, wantAsentCount: 2, wantBsentCount: 1},
 		{name: "the initiator is behind and stays so", aVersion: 10, bVersion: 12, withheld: true, wantAsentCount: 1},
 	} {
-		t.Run(check.name, func(t *testing.T) {
-			world := newTestHeadCheckWorldOf(t, 12)
-			a := world.add(testMainChain, check.aVersion, nil)
-			b := world.add(testMainChain, check.bVersion, nil)
-			if check.withheld {
-				world.api.withhold(a.sidecarId, check.aVersion)
-			}
-			if _, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId)); err != nil {
+		t.Log(check.name)
+		world := newTestHeadCheckWorldOf(t, 12)
+		a := world.add(testMainChain, check.aVersion, nil)
+		b := world.add(testMainChain, check.bVersion, nil)
+		if check.withheld {
+			world.api.withhold(a.sidecarId, check.aVersion)
+		}
+		if _, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId)); err != nil {
+			t.Fatal(err)
+		}
+		// b's half ends with the check it repeats, which a has answered by then
+		for _, side := range []*testHeadCheckSide{b, a} {
+			if err := side.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			// b's half ends with the check it repeats, which a has answered by then
-			for _, side := range []*testHeadCheckSide{b, a} {
-				if err := side.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+		}
+		for _, side := range []struct {
+			name          string
+			side          *testHeadCheckSide
+			want          bool
+			wantSentCount int
+		}{
+			{name: "a", side: a, want: check.wantA, wantSentCount: check.wantAsentCount},
+			{name: "b", side: b, want: check.wantB, wantSentCount: check.wantBsentCount},
+		} {
+			if at := side.side.stop.WitnessedAt(); !at.IsZero() != side.want {
+				t.Errorf("%s was witnessed at %s", side.name, at)
 			}
-			for _, side := range []struct {
-				name          string
-				side          *testHeadCheckSide
-				want          bool
-				wantSentCount int
-			}{
-				{name: "a", side: a, want: check.wantA, wantSentCount: check.wantAsentCount},
-				{name: "b", side: b, want: check.wantB, wantSentCount: check.wantBsentCount},
-			} {
-				if at := side.side.stop.WitnessedAt(); !at.IsZero() != side.want {
-					t.Errorf("%s was witnessed at %s", side.name, at)
-				}
-				if count := len(side.side.sentHeadChecks(t)); count != side.wantSentCount {
-					t.Errorf("%s sent %d HeadChecks, want %d", side.name, count, side.wantSentCount)
-				}
+			if count := len(side.side.sentHeadChecks(t)); count != side.wantSentCount {
+				t.Errorf("%s sent %d HeadChecks, want %d", side.name, count, side.wantSentCount)
 			}
-		})
+		}
 	}
 }
 

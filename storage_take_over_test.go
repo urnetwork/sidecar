@@ -1008,7 +1008,8 @@ func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
 			}))
 		}},
 	} {
-		t.Run(cut.name, func(t *testing.T) {
+		t.Log(cut.name)
+		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar := take.device.sidecar
 			if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, take.ask()); err != nil {
@@ -1081,6 +1082,6 @@ func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
 			if until, store := looks(); !store || until.UnixMilli() != storageRawGoing {
 				t.Errorf("in the holder's place: raw until %s, a store %t", until, store)
 			}
-		})
+		}()
 	}
 }
