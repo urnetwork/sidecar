@@ -11,6 +11,18 @@ import (
 	"testing"
 )
 
+// How many runs of the program at programId its history export finds on store's own device, which holds no run's file.
+func ProgramHistoryRunsForTest(t *testing.T, store *ProgramStore, programId Id) (int, error) {
+	t.Helper()
+	vault, err := store.readableVaultScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	found, err := store.historyRuns(t.Context(), vault.vaultId, runs, &Program{Id: programId}, DefaultProgramSettings().EntryMaxCount)
+	return len(found), err
+}
+
 // Attach the real reviewed source path to the synthetic member vault and sharing gate used by
 // program_share_test.go. The writer owns the agent and the source chain must prove all its entries.
 func ProgramHistoryShareForTest(t *testing.T, store *ProgramStore, shares *ProgramShares, runId, nodeId Id, seed func(*Program)) (*ProgramShareReview, func() int) {
