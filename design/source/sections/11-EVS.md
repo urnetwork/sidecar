@@ -1768,7 +1768,8 @@ epochs    a request names a path only in epochs at or above its floor (11.6's re
           EvsSettings.ReadPathMapMaxByteCount (128 MiB) of them a request, past which, as where a part is missing, it
           answers 503, unfinished. No request names more than before and evs keeps nothing more; a reader still
           derives the token path of the served statement's epoch and refuses a change of another, and evs judges a
-          version found so for drops and collected content as one of an epoch the request names. A path removed
+          version found so, or one that the entry holds, for drops and collected content as one of an epoch the
+          request names. A path removed
           before a cut-over and not made again is in no map, so a reader with no evidence of the older epoch reads
           it absent, as it does any removed path while a source stands (11.6), while a device whose record of the
           path is of that epoch still names it there

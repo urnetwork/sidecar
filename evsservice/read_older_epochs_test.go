@@ -339,6 +339,7 @@ func TestReadByNumberFindsAPathInATailInParts(t *testing.T) {
 		t.Fatalf("CONTROL FAILED: the entry holds %v", held)
 	}
 	fixture.requireNumberInEpoch("a tail in parts", 2, 3, 3, 1, "late")
+
 }
 
 // Changes too many to stand in their statement: the entry's oldest version tells its token path from the change list that
@@ -413,6 +414,60 @@ func TestReadByNumberAcrossACutOverJudgesDrops(t *testing.T) {
 	check("pending", protocol.EvsReadPathState_EVS_READ_PATH_DROP_PENDING, true)
 	fixture.clockTo(time.UnixMilli(history.GetNotBeforeMs()))
 	check("past not_before_ms", protocol.EvsReadPathState_EVS_READ_PATH_DROPPED, false)
+}
+
+// A DROP written after the cut-over is judged too for the older versions that the entry holds, of an epoch that the read
+// doesn't name, by the path's token path at each one's place in its statement (§11.9's serve row): while the DROP is not
+// folded yet, and of a removed path, whose marker holds them for good.
+func TestReadByNumberJudgesALaterDropOfAnEntrysOlderEpoch(t *testing.T) {
+	for _, isRemoved := range []bool{false, true} {
+		fixture := newDropTestFixture(t, 4)
+		fixture.epochTwoOf("x")
+		commitment, x := fixture.head().Head.GetGenerationCommitment(), epochPath(2, "x")
+		path := &protocol.EvsDropPath{
+			Lineage:        []*protocol.EvsSourcePath{{Epoch: 2, TokenPath: x.Components()}, {Epoch: 1, TokenPath: fixture.x.Components()}},
+			MapParts:       []uint32{1},
+			ThroughVersion: 5, Boundary: evsDropBoundaryWritten,
+		}
+		if isRemoved {
+			path.Boundary = evsDropBoundaryRemoved
+			removal := fixture.planOnHead(2, commitment)
+			removal.Changes = append(removal.Changes, fixture.check.change(removal, x, 4, 0))
+			fixture.requireCommitted(fixture.push(removal), removal.BaseVersion+1)
+			fixture.awaitStepEights()
+			fixture.foldRef()
+		}
+		drop := fixture.planOnHead(2, commitment)
+		drop.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_DROP)
+		history := &protocol.EvsDropHistory{
+			DropId: testId("later drop").Bytes(), Action: 1, NotBeforeMs: drop.TimeMs + sidecar.DefaultEvsFormatSettings().DropWindowMs(),
+			Paths: []*protocol.EvsDropPath{path},
+		}
+		fixture.setDropBody(drop, history, [][][]byte{fixture.listedBelow(5)})
+		if !isRemoved {
+			drop.Changes = append(drop.Changes, &sidecar.EvsPlannedChange{
+				TokenPath: x, BaseEntryVersion: 4,
+				EntryVersion: fixture.check.fileEntry(drop, 5, []*protocol.EvsLocator{{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE), Inline: []byte("kept head")}}),
+			})
+		}
+		fixture.requireCommitted(fixture.postDrop(drop), drop.BaseVersion+1)
+		fixture.awaitStepEights()
+		if held := fixture.entryAt(2, "epoch 2", "x").Entry.GetVersions(); len(held) != 4 {
+			t.Fatalf("CONTROL FAILED: removed %t, the entry holds %v", isRemoved, held)
+		}
+		check := func(label string, state protocol.EvsReadPathState, isServed bool) {
+			t.Helper()
+			for number := uint64(1); number <= 4; number += 1 {
+				reply := readTestOnePath(t, fixture.read(fixture.token(fixture.check.signerId), fixture.epochRead(2, number, "x")))
+				if reply.GetState() != state || (len(reply.GetVersion().GetEntryVersion()) != 0) != isServed || reply.GetVersion().GetCommitVersion() != number {
+					t.Errorf("removed %t, %s: version %d reads %s, %d bytes of entry, committed at %d", isRemoved, label, number, reply.GetState(), len(reply.GetVersion().GetEntryVersion()), reply.GetVersion().GetCommitVersion())
+				}
+			}
+		}
+		check("pending", protocol.EvsReadPathState_EVS_READ_PATH_DROP_PENDING, true)
+		fixture.clockTo(time.UnixMilli(history.GetNotBeforeMs()))
+		check("past not_before_ms", protocol.EvsReadPathState_EVS_READ_PATH_DROPPED, false)
+	}
 }
 
 // A replaced versionless version of epoch 1 below what the entry holds reads `collected` once its content may go, never as
