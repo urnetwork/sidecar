@@ -298,6 +298,8 @@ type Sidecar struct {
 	storageCopying      sidecarPart
 	// this device's copy of what starts the enclave that holds the network's storage (enclave_store_reopen_kept.go)
 	enclaveHolding sidecarPart
+	// an agents' enclave's stores on its sponsor's vault (enclave_daemon.go)
+	enclaveSponsor sidecarPart
 }
 
 // A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar
