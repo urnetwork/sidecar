@@ -42,6 +42,10 @@ type storageLimitsCache struct {
 	firstAsk chan struct{}
 	// closed and replaced at each answer kept, nil while nobody watches (watchStorageTier)
 	answered chan struct{}
+	// a store said that our servers have the network's log now, which limits may not say yet (storageLogHosted)
+	logHosted bool
+	// has the storage component's loop ask before its next interval, nil before its first look
+	askAnew chan struct{}
 }
 
 // What a tier reads as (§20.5).
@@ -325,6 +329,51 @@ func (self *Sidecar) learnStorageMode(ctx context.Context) error {
 	return nil
 }
 
+// Keeps whether our servers have the network's log by what a store or api said of it. Whoever has the log has the storage
+// by api's word (owner decision 1188), so an answer from before the log went there is out of date: the storage component
+// asks for the limits now, and not only at its next interval.
+func (self *Sidecar) storageLogHosted(there bool) {
+	askAnew := self.storageLimitsAskAnew()
+	self.storage.stateLock.Lock()
+	self.storage.limits.logHosted = there
+	self.storage.stateLock.Unlock()
+	if self.storageLimitsBehindLog() {
+		select {
+		case askAnew <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Whether our servers have the network's log while the last answer still leaves the storage on the network's devices.
+func (self *Sidecar) storageLimitsBehindLog() bool {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	own, known := storageLimitsStoreLocal(self.storage.limits.limits)
+	return self.storage.limits.logHosted && known && own
+}
+
+func (self *Sidecar) storageLimitsAskAnew() chan struct{} {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	if self.storage.limits.askAnew == nil {
+		self.storage.limits.askAnew = make(chan struct{}, 1)
+	}
+	return self.storage.limits.askAnew
+}
+
+// The wait before the next ask: the refresh interval, and less while the last answer is behind the log.
+func (self *Sidecar) storageLimitsNextAsk() time.Duration {
+	interval := self.storageLimitsRefreshInterval()
+	if !self.storageLimitsBehindLog() {
+		return interval
+	}
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsRetryInterval {
+		return min(interval, storage.Device.LimitsRetryInterval)
+	}
+	return min(interval, DefaultSidecarStorageSettings().Device.LimitsRetryInterval)
+}
+
 // The refresh interval.
 func (self *Sidecar) storageLimitsRefreshInterval() time.Duration {
 	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsRefreshInterval {
@@ -341,16 +390,18 @@ func (self *Sidecar) storageOpenRetryInterval() time.Duration {
 	return DefaultSidecarStorageSettings().Device.OpenRetryInterval
 }
 
-// Asks api at once and then each refresh interval, until ctx ends, calling after, if any, once each answer is kept. A
-// failed ask keeps the last answer. The follower's first use, a join and others ask too (learnStorageMode,
-// storageJoinPass): where this ask failed, the next answer that one of them has kept counts as this one's, or a new
-// network's first device would learn that it holds an island and leave its store closed until the next refresh.
+// Asks api at once, then each refresh interval and as the network's log goes to our servers (storageLogHosted), until ctx
+// ends, calling after, if any, once each answer is kept. A failed ask keeps the last answer. The follower's first use, a
+// join and others ask too (learnStorageMode, storageJoinPass): where this ask failed, the next answer that one of them has
+// kept counts as this one's, or a new network's first device would learn that it holds an island and leave its store
+// closed until the next refresh.
 func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {
 	kept := func() {
 		if after != nil {
 			after()
 		}
 	}
+	askAnew := self.storageLimitsAskAnew()
 	for {
 		// watched from before the ask, so an answer kept while it fails is not missed
 		_, answered := self.watchStorageTier()
@@ -362,12 +413,14 @@ func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, afte
 		} else if ctx.Err() == nil {
 			self.log.Infof("[storage]limits not refreshed: %s", err)
 		}
-		next := self.clock.After(self.storageLimitsRefreshInterval())
+		next := self.clock.After(self.storageLimitsNextAsk())
 		for waits := true; waits; {
 			select {
 			case <-ctx.Done():
 				return
 			case <-next:
+				waits = false
+			case <-askAnew:
 				waits = false
 			case <-answered:
 				answered = nil

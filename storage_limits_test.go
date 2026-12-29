@@ -15,7 +15,7 @@ import (
 func TestStorageSettingsDefaultsAndZeroRules(t *testing.T) {
 	settings := DefaultSidecarStorageSettings()
 	if settings.CapByteCount != 0 || settings.Device == nil || settings.Device.StatusEventInterval != 5*time.Second ||
-		settings.Device.LimitsRefreshInterval != 15*time.Minute {
+		settings.Device.LimitsRefreshInterval != 15*time.Minute || settings.Device.LimitsRetryInterval != time.Minute {
 		t.Fatalf("defaults %+v %+v", settings, settings.Device)
 	}
 	if !sidecarPhoneLeg && settings.CacheByteCount != 0 {
@@ -31,6 +31,7 @@ func TestStorageSettingsDefaultsAndZeroRules(t *testing.T) {
 	for name, change := range map[string]func(*SidecarStorageDeviceSettings){
 		"StatusEventInterval":   func(device *SidecarStorageDeviceSettings) { device.StatusEventInterval = 0 },
 		"LimitsRefreshInterval": func(device *SidecarStorageDeviceSettings) { device.LimitsRefreshInterval = 0 },
+		"LimitsRetryInterval":   func(device *SidecarStorageDeviceSettings) { device.LimitsRetryInterval = 0 },
 	} {
 		sidecarSettings := validSidecarSettings()
 		change(sidecarSettings.Storage.Device)

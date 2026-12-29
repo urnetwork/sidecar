@@ -154,6 +154,28 @@ func TestStorageHostedReposTellWhatCame(t *testing.T) {
 	}
 }
 
+// The device hears once that the log came to the hosted store, from the store at home or as the settings are found there, and
+// once that it went back or that the move is over.
+func TestStorageHostedReposTellWhereTheLogIs(t *testing.T) {
+	configRepoId := NewId()
+	view := &storageHostedView{configRepoId: configRepoId, repoIds: []Id{configRepoId}, sources: []Id{NewId()}}
+	stand := &testHostedStand{view: view, there: map[Id]bool{configRepoId: true}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), newEvsTestClock(), stand)
+	told := []bool{}
+	repos.args.LogMoved = func(there bool) { told = append(told, there) }
+	for range 2 {
+		if !repos.heard(&StorageLogMovedError{}) {
+			t.Fatal("the store at home wasn't heard")
+		}
+	}
+	repos.setLog(false)
+	repos.wakeForTest()
+	repos.clear()
+	if want := []bool{true, false, true, false}; !slices.Equal(told, want) || len(stand.asked) != 1 {
+		t.Fatalf("told %v after %d questions, not %v", told, len(stand.asked), want)
+	}
+}
+
 // A second device's store goes over at once and under another log: nothing of it is looked up per repo, not by a list that
 // was kept, nor by an answer that was on its way as the merge began, and its log stays its own.
 func TestStorageHostedReposRestWhileAStoreIsMerged(t *testing.T) {

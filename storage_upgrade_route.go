@@ -58,6 +58,8 @@ type storageHostedReposArgs struct {
 	Settled func() error
 	// Told that repos came to the list, nil for nobody: hints about them come from the hosted store from now on.
 	Added func()
+	// Told as the log came to the hosted store, and once it left it or the move is over, nil for nobody.
+	LogMoved func(there bool)
 	// Asks the store in use about one repo.
 	AskHome func(ctx context.Context, repoId Id) error
 	// The hosted store's endpoints.
@@ -271,22 +273,35 @@ func (self *storageHostedRepos) hasLog() bool {
 
 // Keeps whether the hosted service has the network's log.
 func (self *storageHostedRepos) setLog(there bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.loadWithLock()
-	if self.logThere != there {
+	moved := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.loadWithLock()
+		if self.logThere == there {
+			return false
+		}
 		self.logThere = there
 		self.keepWithLock()
+		return true
+	}()
+	if moved && self.args.LogMoved != nil {
+		self.args.LogMoved(there)
 	}
 }
 
 // Drops the list: the device uses the hosted store for everything.
 func (self *storageHostedRepos) clear() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.loaded = true
-	self.repoIds, self.logThere = map[Id]bool{}, false
-	self.keepWithLock()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.loaded = true
+		self.repoIds, self.logThere = map[Id]bool{}, false
+		self.keepWithLock()
+	}()
+	if self.args.LogMoved != nil {
+		// nothing is on its way any more
+		self.args.LogMoved(false)
+	}
 }
 
 // Whether a move is known of, from the log or from what a store said. Without one the hosted store is never asked.
@@ -615,6 +630,11 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 		Added: func() {
 			if sidecar := device.Value(); sidecar != nil && sidecarHostedReposCame != nil {
 				sidecarHostedReposCame(sidecar)
+			}
+		},
+		LogMoved: func(there bool) {
+			if sidecar := device.Value(); sidecar != nil {
+				sidecar.storageLogHosted(there)
 			}
 		},
 		Ctx: func() context.Context {
