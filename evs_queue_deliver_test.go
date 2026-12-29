@@ -1214,8 +1214,10 @@ func TestEvsQueueWaitingChecksItsContent(t *testing.T) {
 // act's place, still pending, never lapsing.
 func TestEvsQueueRevocationAwayIsSignedAgainPastItsNotAfter(t *testing.T) {
 	world, _ := newRemoveTestWorld(t, true)
-	// the store's Genesis known, so the log's client dials the holder, which answers nothing: EVS_HOLDER_OFFLINE
-	world.sidecar.SetCurrentStoreGenesis(bytes.Repeat([]byte{0x5a}, 32))
+	// this device joined that store, so the log's client dials the holder, which answers nothing: EVS_HOLDER_OFFLINE
+	if inUse, err := world.sidecar.CompleteStoreJoin(bytes.Repeat([]byte{0x5a}, 32)); err != nil || inUse.Mode != StorageModeNetwork {
+		t.Fatalf("the device's store after its join: %+v, %v", inUse, err)
+	}
 	ctx := context.Background()
 	plan, err := world.sidecar.PreviewDeviceRevoke(ctx, world.otherId, DeviceRevokeLost, time.Time{}, 0)
 	if err != nil {
@@ -1271,8 +1273,10 @@ func TestEvsQueueRevocationAwayIsSignedAgainPastItsNotAfter(t *testing.T) {
 // pending, so no log statement but a revocation waits for the holder; with none pending QueueFirst lets the queue go.
 func TestEvsQueueOtherActAwayAnswersHolderOffline(t *testing.T) {
 	world, _ := newRemoveTestWorld(t, true)
-	// the store's Genesis known, so the log's client dials the holder, which answers nothing: EVS_HOLDER_OFFLINE
-	world.sidecar.SetCurrentStoreGenesis(bytes.Repeat([]byte{0x5a}, 32))
+	// this device joined that store, so the log's client dials the holder, which answers nothing: EVS_HOLDER_OFFLINE
+	if inUse, err := world.sidecar.CompleteStoreJoin(bytes.Repeat([]byte{0x5a}, 32)); err != nil || inUse.Mode != StorageModeNetwork {
+		t.Fatalf("the device's store after its join: %+v, %v", inUse, err)
+	}
 	suspend := &bridge.Suspend{Subject: world.otherId.Bytes(), SuspendId: NewId().Bytes()}
 	err := removeTestRunAct(t, world, bridge.SignedType_SIGNED_SUSPEND, suspend)
 	if !errors.Is(err, ErrSidecarActRefused) || !errors.Is(err, ErrEvsHolderOffline) {

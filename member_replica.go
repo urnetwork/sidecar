@@ -564,6 +564,20 @@ func (self *MemberReplica) ReadConfigHead(ctx context.Context, version uint64, d
 	return reader.ReadConfigHead(ctx, version, digest)
 }
 
+// The head at version whose chain value is digest, where this replica verified and still holds it, else nil: nothing is
+// read. The network's names and its policy come from it, also after the app started again and the log had nothing new.
+func (self *MemberReplica) CachedConfigHead(version uint64, digest []byte) *ConfigHead {
+	reader := func() *EvsConfigHeadReader {
+		self.headsLock.Lock()
+		defer self.headsLock.Unlock()
+		return self.heads
+	}()
+	if reader == nil {
+		return nil
+	}
+	return reader.CachedConfigHead(version, digest)
+}
+
 // Reads an anchored base under its own genesis and rows.
 func (self *MemberReplica) ReadConfigHeadAtAnchor(ctx context.Context, version uint64, digest []byte, anchor ConfigHeadAnchor) (*ConfigHead, error) {
 	if anchor == nil {

@@ -93,7 +93,7 @@ func (self *storageMigrationRun) prove(ctx context.Context, repoId Id) (string, 
 		}
 		objects = append(objects, storageHomeRow{key: key, unnamed: true})
 		return true, nil
-	}, func(object *protocol.EvsListedObject) {
+	}, nil, func(object *protocol.EvsListedObject) {
 		if EvsMoveProofHasRow(object.GetKey()) {
 			objects = append(objects, storageHomeRow{key: object.GetKey(), count: object.GetByteCount()})
 		}

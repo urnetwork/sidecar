@@ -126,8 +126,43 @@ func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigr
 	}
 	defer content.Close()
 	return content.EachChange(func(change *EvsCheckedChange) error {
+		if err := evsMigrationNameVersionless(log.store, change); err != nil {
+			return err
+		}
 		return evsMigrationWriteVersion(log.store, log.name(evsMigrationLatestName(change.TokenPath.KeyString())), statement.Version)
 	})
+}
+
+// The sealed row that says a checked version of the repo names the segment as versionless content.
+func evsMigrationVersionlessName(segmentId []byte) string {
+	return "replay/versionless/" + hex.EncodeToString(segmentId)
+}
+
+// Writes down each segment that the change's version names as versionless content, staged or uploaded.
+func evsMigrationNameVersionless(store SidecarStore, change *EvsCheckedChange) error {
+	if !change.WritesEntry() || change.Elided {
+		return nil
+	}
+	entry := &protocol.EvsEntryVersion{}
+	if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+		return err
+	}
+	for _, locator := range entry.GetChain() {
+		if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) {
+			continue
+		}
+		if err := aclPrefixWriteStoreFile(store, evsMigrationVersionlessName(locator.GetId()), []byte{1}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Whether the history copied so far names the segment as versionless content.
+func (self *EvsMirrorStore) migrationNamesVersionless(segmentId []byte) (bool, error) {
+	var row [1]byte
+	found, err := evsMigrationReadRow(self.store, evsMigrationVersionlessName(segmentId), row[:])
+	return found && row[0] == 1, err
 }
 
 // Verifies one version's records and spools multipart changes to sealed scratch.
