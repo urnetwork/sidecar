@@ -317,13 +317,27 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 			go func() {
 				done <- act()
 			}()
-			for wait := range c.waits {
-				world.clock.awaitWaitCount(waited + wait + 1)
-				world.clock.Advance(desktop.store.settings.ListRepoWait)
+			var err error
+			ended := false
+			for wait := 0; wait < c.waits && !ended; {
+				waitCount, notify := world.clock.waitCount.Get()
+				if waited+wait < waitCount {
+					world.clock.Advance(desktop.store.settings.ListRepoWait)
+					wait += 1
+					continue
+				}
+				select {
+				case <-notify:
+				case err = <-done:
+					// it gave up with waits left, which the count below says
+					ended = true
+				}
 			}
-			err := <-done
+			if !ended {
+				err = <-done
+			}
 			if waitCount := int(listWaitCount.Load()); waitCount != c.waits {
-				t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits)
+				t.Fatalf("%s: %d waits, want %d: %v", c.name, waitCount, c.waits, err)
 			}
 			return err
 		}
