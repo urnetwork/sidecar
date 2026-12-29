@@ -26,8 +26,8 @@ func TestAclPushShowsWhomADocumentLetsIn(t *testing.T) {
 	defer cancel()
 
 	// the file that a person edits is the one in force, byte for byte
-	if source, err := world.running.AclPolicySource(ctx); err != nil || string(source) != testAclEditPowersPolicy {
-		t.Fatalf("the document is %q, %v", source, err)
+	if source, err := world.running.AclPolicySource(ctx); err != nil || source.Source != testAclEditPowersPolicy || !source.Saved || source.ConfigVersion == 0 {
+		t.Fatalf("the document is %+v, %v", source, err)
 	}
 	edited, err := world.running.PlanAclPolicyEdits(ctx, &sidecar.AclPolicyEditing{
 		Edits:   []*sidecar.AclPolicyEdit{{Act: sidecar.AclPolicyEditPersonAdd, Group: "group:ops", Email: "sam@team.example"}},
