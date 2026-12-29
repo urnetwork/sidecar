@@ -758,7 +758,7 @@ func TestAnotherDevicesMoveIsShownOnceTheLogWent(t *testing.T) {
 		served.set(func() {
 			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{nas}}
 		})
-		time.Sleep(storageMoveElsewhereInterval + time.Second)
+		time.Sleep(time.Second)
 		moves.Elsewhere()
 		synctest.Wait()
 		if asked := served.askedCount(); asked != 1 {
@@ -773,6 +773,31 @@ func TestAnotherDevicesMoveIsShownOnceTheLogWent(t *testing.T) {
 		synctest.Wait()
 		if known := moves.Elsewhere().Moves; served.askedCount() != 2 || len(known) != 1 || known[0].ClientId != nas.ClientId {
 			t.Fatalf("once the log went our servers were asked %d times, and the list has %d moves", served.askedCount(), len(known))
+		}
+	})
+}
+
+// Our servers give no answer about other devices' moves, as they do for a moment while they take a log: the next look at the
+// page asks again within seconds and not after the minute that an answer is kept.
+func TestAnotherDevicesMoveIsAskedForAgainWithoutAnAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		served.set(func() { served.err = ErrStorageMoveAway })
+		moves.Elsewhere()
+		synctest.Wait()
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 1 {
+			t.Fatalf("CONTROL FAILED: two looks at one moment asked our servers %d times", asked)
+		}
+		served.set(func() { served.err = nil })
+		time.Sleep(storageMoveElsewhereInterval)
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 2 {
+			t.Errorf("%s after no answer our servers were asked %d times in all, not twice", storageMoveElsewhereInterval, asked)
 		}
 	})
 }
