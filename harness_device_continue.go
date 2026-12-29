@@ -73,7 +73,7 @@ func (self *HarnessRpcServer) continueOnDevice(ctx context.Context, link Harness
 	}
 	grant := link.(*sshDeviceLink).grant
 	core := grant.local.core
-	if core == nil || peer != grant.source.Id || grant.target != grant.local.device || grant.verify() != nil {
+	if core == nil || peer != grant.source.Id || grant.target != grant.local.device || grant.verifyFollowed(ctx) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	// The receiving end of a person's link, on ur daemon as in an app: over the replica, else the daemon's own follower
@@ -88,7 +88,7 @@ func (self *HarnessRpcServer) continueOnDevice(ctx context.Context, link Harness
 		return nil, ErrSessionContinueRefused
 	}
 	current := func() bool {
-		return self.mayListAgents(ctx, link, peer) && grant.verify() == nil && core.deviceManagementAllowed(ctx, capture, target) &&
+		return self.mayListAgents(ctx, link, peer) && grant.verifyFollowed(ctx) == nil && core.deviceManagementAllowed(ctx, capture, target) &&
 			continues.deviceReaders(target, grant.target) && ctx.Err() == nil
 	}
 	started, err := continues.receiveDeviceContinuation(ctx, target, spec, id, command.Id, core.LocalStore(), current)
@@ -147,15 +147,16 @@ func (self *Harness) claimDeviceContinuation(store SidecarStore, id Id) error {
 }
 
 // Keep the reviewed host fixed through reconnects and refuse a requested
-// grant, command, enclave or differently sourced channel on the same id.
-func (self HarnessDeviceTarget) ownsManagement(link *HarnessRemoteSession) bool {
+// grant, command, enclave or differently sourced channel on the same id. The run that the link just started may have
+// changed the configuration, so one on its way is waited for.
+func (self HarnessDeviceTarget) ownsManagement(ctx context.Context, link *HarnessRemoteSession) bool {
 	if link == nil || link.target != self.Device || link.codec == nil || link.enclaveEntry || link.runList ||
 		link.runHosts || link.runLaunch || !harnessDeviceManagement(link.codec.link) {
 		return false
 	}
 	grant := link.codec.link.(*sshDeviceLink).grant
 	return grant.source.Id == self.Caller && grant.target == self.Device && grant.local.device == self.Caller &&
-		grant.local.network == self.Network && grant.verify() == nil
+		grant.local.network == self.Network && grant.verifyFollowed(ctx) == nil
 }
 
 // No management channel is opened during preview. After confirmation
@@ -177,11 +178,11 @@ func (self *Sidecar) sendDeviceContinuation(ctx context.Context, permit *harness
 	defer lease.Close()
 	var reply *HarnessRpcResponse
 	err = lease.ask(ctx, lease.startTimeout(), func(ctx context.Context, link *HarnessRemoteSession) (err error) {
-		if !review.Target.ownsManagement(link) || !current() {
+		if !review.Target.ownsManagement(ctx, link) || !current() {
 			return ErrHarnessRpcRefused
 		}
 		reply, err = link.call(ctx, cmd, HarnessRpcContinue)
-		if err != nil || reply == nil || !reply.Success || !review.Target.ownsManagement(link) || !current() {
+		if err != nil || reply == nil || !reply.Success || !review.Target.ownsManagement(ctx, link) || !current() {
 			return ErrSessionContinueRefused
 		}
 		return nil
