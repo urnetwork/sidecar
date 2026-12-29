@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -132,16 +133,18 @@ func (self *testSshShared) conn(index int) *testSshSharedConn {
 	return self.conns[index]
 }
 
+// Told once the enclave has seen the end of the connection.
+func (self *testSshShared) end(index int) <-chan error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.ends[index]
+}
+
 // Waits until the enclave has seen the end of the connection.
 func (self *testSshShared) ended(index int) {
 	self.t.Helper()
-	end := func() <-chan error {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.ends[index]
-	}()
 	select {
-	case <-end:
+	case <-self.end(index):
 	case <-self.t.Context().Done():
 		self.t.Fatalf("connection %d stands", index)
 	}
@@ -245,6 +248,37 @@ func TestSshCommandsShareAConnection(t *testing.T) {
 	if world.dials() != 2 || world.quotes.Load() != 2 {
 		t.Errorf("a later command: %d connections with %d evidences", world.dials(), world.quotes.Load())
 	}
+}
+
+// A connection that is over holds no timer until its keep time, whether its last command left it before or after, and one
+// that never opened holds none either: a goroutine that is left here fails the bubble.
+func TestSshConnectionThatIsOverKeepsNoTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, leftFirst := range []bool{true, false} {
+			use := &sshConnectionUse{clock: newTestConfigClock(), keep: time.Minute, end: func() { t.Error("a connection that is over was ended again") }}
+			if !use.take(1) {
+				t.Fatal("no place on a new connection")
+			}
+			if leftFirst {
+				use.leave()
+				use.over()
+			} else {
+				use.over()
+				use.leave()
+			}
+			if use.take(1) {
+				t.Error("a place on a connection that is over")
+			}
+		}
+		connections, unreached := &sshCommandConnections{}, errors.New("unreached")
+		args := &sshCommandConnectionArgs{
+			settings: DefaultSshSettings(), clock: newTestConfigClock(), life: t.Context(), standing: func() bool { return true },
+			open: func(context.Context) (net.Conn, ssh.Conn, error) { return nil, nil, unreached },
+		}
+		if err := connections.call(t.Context(), args, nil); !errors.Is(err, unreached) {
+			t.Errorf("a connection that never opened: %v", err)
+		}
+	})
 }
 
 // What another connection has to be made for.
@@ -364,20 +398,28 @@ func TestSshCommandConnectionEndsWithItsRight(t *testing.T) {
 	world := newTestSshShared(t)
 	first := world.running("first")
 	t.Cleanup(world.core.InstallAuthority(nil))
-	for ended := false; !ended; {
+	// The command can end first, at the enclave's next padding, which comes in real time. The connection asks for its own right at an
+	// interval of the clock, which goes on, but never as far as an unused connection is kept.
+	interval, left := world.core.settings.Ssh.CommandRecheckInterval, world.core.settings.Ssh.ConnectionKeepTimeout/2
+	answered, over := first.done, world.end(0)
+	for answered != nil || over != nil {
 		select {
-		case err := <-first.done:
+		case err := <-answered:
 			if err == nil {
 				t.Error("a command of a device without its network answered")
 			}
-			ended = true
+			answered = nil
+		case <-over:
+			over = nil
 		case <-time.After(20 * time.Millisecond):
-			world.clock.Advance(world.core.settings.Ssh.CommandRecheckInterval)
+			if interval <= left {
+				left -= interval
+				world.clock.Advance(interval)
+			}
 		case <-t.Context().Done():
 			t.Fatal("the connection stands")
 		}
 	}
-	world.ended(0)
 }
 
 // A command that says nothing ends once its own right is over, though its device's stands, and leaves the others alone.
