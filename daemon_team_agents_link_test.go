@@ -136,7 +136,7 @@ func TestDaemonReachesATeammatesSessionAfterTheUnlock(t *testing.T) {
 		}
 	}
 
-	if answer, err := use(first); err != nil || answer.Work != TeamAgentOver {
+	if answer, err := use(first); err != nil || answer.Work != TeamAgentOver || answer.Opened {
 		t.Fatalf("a session that nobody gave: %v, %v", answer, err)
 	}
 	expect("a session that nobody gave", 0, 0)
@@ -162,8 +162,8 @@ func TestDaemonReachesATeammatesSessionAfterTheUnlock(t *testing.T) {
 	expect("without the person's unlock", 1, 0)
 	unlock.refuses = false
 	// the fixture's device ends each link, so the session is away once it was asked
-	if answer, err := use(first); err != nil || answer.Work != TeamAgentAway {
-		t.Fatalf("with the person's unlock: %v, %v", answer, err)
+	if answer, err := use(first); err != nil || answer.Work != TeamAgentAway || !answer.Opened {
+		t.Fatalf("with the person's unlock: %+v, %v", answer, err)
 	}
 	// a read is tried once more where its link ended
 	expect("with the person's unlock", 2, 2)
