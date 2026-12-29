@@ -35,6 +35,8 @@ type storageLimitsCache struct {
 	limitsTime time.Time
 	// the reason api gave with that answer's grace, "" for none (SidecarStorageState.GraceReason)
 	graceReason string
+	// whether it offers the move of the network's storage to our servers (sidecarLimitsAnswer.StorageOffered)
+	offered bool
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
 	// false while there is none; nil before storage-network-store sets it
 	holderSource func() (*Id, string, bool)
@@ -106,7 +108,10 @@ var storageMovesToHosted bool
 
 // What limits say of the network's storage with our servers, for a page. A network that pays nothing has room there for
 // its settings alone, which nobody is shown.
-func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
+//
+// offered is api's word beside the limits that the plan has storage there which the network does not use yet: an open move
+// alone, which a Team's begins before it is paid, is no offer.
+func (self *SidecarStorageState) readHosted(limits *QuotaLimits, offered bool) {
 	if limits != nil {
 		self.CanMoveHome, self.PlanEnd = limits.StorageHomeOpen, limits.PlanEnd
 	}
@@ -114,7 +119,7 @@ func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
 	switch {
 	case !known, limits.Tier == storageTierCommunity:
 	case local:
-		self.CanMoveToHosted = limits.StorageMoveOpen && storageMovesToHosted
+		self.CanMoveToHosted = offered && limits.StorageMoveOpen && storageMovesToHosted
 	default:
 		self.HostedBytes, self.IncludedBytes = limits.StoredByteCount, max(0, limits.StorageIncluded)
 	}
@@ -183,13 +188,20 @@ func (self *Sidecar) storageGraceReason() string {
 	return self.storage.limits.graceReason
 }
 
-// Keeps an answer that names no reason for its grace.
+// Whether api offered the move of the network's storage to our servers with its newest answer.
+func (self *Sidecar) storageOffered() bool {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	return self.storage.limits.offered
+}
+
+// Keeps an answer that names no reason for its grace and offers no move.
 func (self *Sidecar) setNetworkStorageLimits(networkId *Id, limits *QuotaLimits) {
-	self.setNetworkStorageLimitsWithReason(networkId, limits, "")
+	self.setNetworkStorageAnswer(networkId, limits, "", false)
 }
 
 // Keeps an answer under the enrollment that requested it.
-func (self *Sidecar) setNetworkStorageLimitsWithReason(networkId *Id, limits *QuotaLimits, graceReason string) {
+func (self *Sidecar) setNetworkStorageAnswer(networkId *Id, limits *QuotaLimits, graceReason string, offered bool) {
 	if limits == nil {
 		return
 	}
@@ -198,6 +210,7 @@ func (self *Sidecar) setNetworkStorageLimitsWithReason(networkId *Id, limits *Qu
 	self.storage.limits.networkId = networkId
 	self.storage.limits.limitsTime = self.clock.Now()
 	self.storage.limits.graceReason = graceReason
+	self.storage.limits.offered = offered
 	if self.storage.limits.answered != nil {
 		close(self.storage.limits.answered)
 		self.storage.limits.answered = nil
@@ -263,7 +276,7 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 	if current := self.enrolledNetworkId(); networkId == nil || current == nil || *current != *networkId {
 		return errStorageStateNoNetwork
 	}
-	self.setNetworkStorageLimitsWithReason(networkId, &answer.QuotaLimits, answer.GraceReason)
+	self.setNetworkStorageAnswer(networkId, &answer.QuotaLimits, answer.GraceReason, answer.StorageOffered)
 	// by the mode that these limits give
 	self.letIns.restored(answer.RestoredSinceMs)
 	self.noteRestoredSince(answer.RestoredSinceMs)
