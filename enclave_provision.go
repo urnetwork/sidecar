@@ -184,7 +184,7 @@ type enclaveAttempt struct {
 	identity []byte
 	keys     *protocol.EnclavePublicKeys
 	target   EnclaveLifecycleTarget
-	// Whether this attempt makes the enclave's settings file, which a refusal then takes back.
+	// Whether this attempt makes the enclave's settings file, which a refusal then takes back whole.
 	first bool
 	// Whether the broker may have been told that the enclave is ready, from which it runs and is charged.
 	reported bool
@@ -419,14 +419,18 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 }
 
 // Takes back the settings file that this attempt made, where the broker refused the enclave's first start, so that no
-// card stays of an enclave that never was. Only where no machine can come of the request any more: the broker says that
-// this start has failed, or it refused in its own words and holds nothing. After a lost answer the file stays: the
-// person's list shows it, and a start or a removal settles it (nextIncarnation, changeUnran).
+// card stays of an enclave that never was, or what this attempt added to it, where a later one was refused
+// (dropRefusedLater). Only where no machine can come of the request any more: the broker says that this start has
+// failed, or it refused in its own words and holds nothing. After a lost answer the file stays: the person's list shows
+// it, and a start or a removal settles it (nextIncarnation, changeUnran).
 func (self *enclaveAttempt) dropRefused(ctx context.Context, refusal error) error {
-	if !self.first {
-		return nil
-	}
 	view, err := self.host.client.Get(ctx, self.review.EnclaveId)
+	if !self.first {
+		if err != nil {
+			return nil
+		}
+		return self.dropRefusedLater(ctx, refusal, view)
+	}
 	if err != nil {
 		var refused *ComputeServiceError
 		if !enclaveRoomUnknown(err) || !errors.As(refusal, &refused) {
@@ -436,6 +440,21 @@ func (self *enclaveAttempt) dropRefused(ctx context.Context, refusal error) erro
 		return nil
 	}
 	_, err = self.host.store.Remove(ctx, self.read)
+	return err
+}
+
+// Takes this attempt's incarnation out of the settings where the broker refused it in its own words, as at a limit, and
+// still holds the one before as its newest, by view. The enclave stands stopped as it was: what reads its admitted
+// incarnation, as its keeper and an import's page do, reads it on, and the start may be asked for again, with no try used.
+func (self *enclaveAttempt) dropRefusedLater(ctx context.Context, refusal error, view *protocol.EnclaveView) error {
+	var refused *ComputeServiceError
+	if !errors.As(refusal, &refused) || !bytes.Equal(view.GetEnclaveId(), self.review.EnclaveId[:]) || self.review.Incarnation <= view.GetIncarnation() ||
+		len(self.file.Incarnations) < 2 {
+		return nil
+	}
+	file := *self.file
+	file.Incarnations = slices.Clone(file.Incarnations[:len(file.Incarnations)-1])
+	_, err := self.host.store.Write(ctx, self.read, &file)
 	return err
 }
 
