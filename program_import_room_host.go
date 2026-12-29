@@ -18,7 +18,7 @@ import (
 
 // Public reads and connections through a device's own exits (§8.2). No request carries a credential, and every address
 // an answer gives is checked before it is dialed. A read has a session of its own. Lookups and connections that overlap
-// share one: a device holds few sessions and refuses the next at once, and a package manager opens more connections than
+// share one: a device holds few sessions and has the next wait for one, and a package manager opens more connections than
 // that.
 type ProgramImportExits struct {
 	egress func() (*SidecarEgress, error)
