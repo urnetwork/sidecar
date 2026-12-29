@@ -278,6 +278,36 @@ func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	}
 }
 
+// A session may have several at once. Each stands under a label of its own here, by which both devices know its run: under
+// one label, the start of the second ended the first.
+func TestHarnessRemoteSubagentsRunBesideEachOther(t *testing.T) {
+	world := newTestRemoteSubagents(t)
+	before := world.budgets.ledger.Room(world.agentBudget())
+	releases, subagents := []chan struct{}{}, []*HarnessRemoteSubagent{}
+	for _, answer := range []string{"the first", "the second"} {
+		release := make(chan struct{})
+		world.right.router.script(&harnessScriptedCall{events: harnessRunBudgetTextCall(answer, 5000).events, release: release})
+		subagent, err := world.start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-world.right.router.called
+		releases, subagents = append(releases, release), append(subagents, subagent)
+	}
+	if one, two := subagents[0].agent.Name(), subagents[1].agent.Name(); one == two || world.budgets.holds() != 2 {
+		t.Fatalf("they stand under %q and %q, %d holds", one, two, world.budgets.holds())
+	}
+	for i, answer := range []string{"the first", "the second"} {
+		close(releases[i])
+		if progress := world.end(subagents[i]); progress.Result != answer || progress.StopReason != HarnessStopEnded {
+			t.Fatalf("the end: %+v", progress)
+		}
+	}
+	if room := world.budgets.ledger.Room(world.agentBudget()); world.budgets.holds() != 0 || room != before-10000 {
+		t.Fatalf("after them: %d holds, room %d of %d", world.budgets.holds(), room, before)
+	}
+}
+
 // Whatever keeps it from starting says so, and nothing runs or is held for it.
 func TestHarnessRemoteSubagentRefusesBeforeItStarts(t *testing.T) {
 	world := newTestRemoteSubagents(t)
