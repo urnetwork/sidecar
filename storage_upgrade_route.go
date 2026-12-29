@@ -310,7 +310,7 @@ func (self *storageHostedRepos) setLog(there bool) {
 	}
 }
 
-// Drops the list: the device uses the hosted store for everything.
+// Drops the list: the device uses the hosted store for everything, or its storage came home from there.
 func (self *storageHostedRepos) clear() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -587,10 +587,15 @@ func (self *Sidecar) hostedRepos() *storageHostedRepos {
 	tracker := self.storeTracker()
 	tracker.stateLock.Lock()
 	defer tracker.stateLock.Unlock()
-	if tracker.hostedRepos == nil {
-		tracker.hostedRepos = newSidecarHostedRepos(tracker)
+	return tracker.hostedReposWithLock()
+}
+
+// The list, made at its first use.
+func (self *storageStoreTracker) hostedReposWithLock() *storageHostedRepos {
+	if self.hostedRepos == nil {
+		self.hostedRepos = newSidecarHostedRepos(self)
 	}
-	return tracker.hostedRepos
+	return self.hostedRepos
 }
 
 // The list as a Sidecar keeps it.
