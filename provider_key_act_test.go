@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"net/netip"
 	"strings"
 	"testing"
@@ -30,9 +31,15 @@ func TestProviderKeyConnected(t *testing.T) {
 	if _, err := desktop.keys.Connect(t.Context(), draft, false); !errors.Is(err, ErrProviderKeyUnconfirmed) || len(online.requests(testProviderKeyAnthropicHost)) != 0 {
 		t.Fatalf("a key nobody confirmed: %v", err)
 	}
+	if harnessSavesInBrowser && len(desktop.person.asked) != 0 {
+		t.Errorf("a browser asks about a key nobody confirmed: %v", desktop.person.asked)
+	}
 	entry, err := desktop.keys.Connect(t.Context(), draft, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if harnessSavesInBrowser && !slices.Equal(desktop.person.asked, []HarnessSave{HarnessSaveProviderKey}) {
+		t.Errorf("a browser asks the person %v for a connected key, not once", desktop.person.asked)
 	}
 	models := entry.Choices.Models
 	if entry.Check != ProviderKeyCheckPassed || entry.Choices.LimitNanoUsd != 5_000_000_000 || entry.Choices.NoLimit || len(models) != 2 {

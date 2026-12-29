@@ -2047,7 +2047,7 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 		return nil, err
 	}
 	if settings != nil && settings.enclaveCollateral != nil {
-		collateral = settings.enclaveCollateral()
+		collateral = settings.enclaveCollateral().(*AttestCollateralClient)
 	}
 	offers := settings
 	if offers == nil {
