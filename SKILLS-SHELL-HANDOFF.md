@@ -14,14 +14,14 @@
 | 6 | the apps, mmm | Settings › Skills (DESIGN-UI.md T87) | 3 |
 
 - **The server's table** `missing_command_tally` is in the pending migration group `sidecar_missing_command`, the last of the list. Until it is promoted, the route answers 503 before it reads a body.
-- **xops** has no switch yet for a build of the pack alone. `builder/build.sh` needs a `--skill-pack` beside `--ip-databases`, which sets `BUILD_SKILL_PACK_ONLY=1`.
+- **xops** gets a switch for a build of the pack alone, `--skill-pack` in `builder/build.sh` beside `--ip-databases`, which sets `BUILD_SKILL_PACK_ONLY=1` (CO-246). It waits for the build branch.
 
 ## For whoever releases
 
 1. **A full build makes the pack** and attaches `urnetwork-skill-pack-<version>.zip` to the release. A failure stops no release, and the message says so.
 2. **The first one is held,** since there is nothing to compare it with. The message names the change. Read the report, then run the stage once more with `SKILL_PACK_ACCEPT=<that id>`.
 3. **On the release Mac,** `go run . skill-pack` shows what would change. `go run . skill-pack run --apply` checks the pack, signs its statement with both release keys, publishes it at `https://apt.ur.io/skills/pack/v1/` and reads it back.
-4. **The api takes it by itself** within 15 minutes, and devices within a day.
+4. **The api takes it by itself** within 15 minutes, and devices that have the library within a day. A device downloads nothing until somebody on it wants the library.
 5. **To withdraw a skill,** write its name into `skill-pack/withdrawn.txt` in build, then make a pack alone and sign it.
 
 `skill-pack/verdicts.json` names the skills that the scanners flagged. It is public, as the repository is.

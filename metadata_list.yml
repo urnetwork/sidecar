@@ -1406,7 +1406,7 @@ compute-11:
 compute-12:
   service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n}, and GET api/skills/pack)
   store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix; for the skill library, each api process's own copy of the last two packs from apt.ur.io, in an unlinked temporary file
-  sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history; that an address asked for the skill library's statement or its files, never which library it has, a skill or a search"
+  sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history; that an address asked for the skill library's statement or its files, which a device does only where somebody wanted the library; never which one it has, a skill or a search"
   why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278); the library of public skills, which a device searches by itself (§60.4)
   ttl: while a supported release's manifest names the file; a skill pack until two newer ones are out
   owner: DESIGN-COMPUTE §14.6 (§6.5)

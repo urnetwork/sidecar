@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -155,6 +156,9 @@ func newTestHost(t *testing.T, api *testApi, server *httptest.Server, unmetered 
 		t.Fatal(err)
 	}
 	host.apis.add(server.Client().Transport)
+	if err := host.SetKept(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
 	return host
 }
 
@@ -261,7 +265,7 @@ func TestHostKeepsAndDeletes(t *testing.T) {
 	if err := host.look(t.Context(), false); !errors.Is(err, errNotNow) || len(api.requests()) != 0 {
 		t.Errorf("a phone that pays by the byte: %v, %v", err, api.requests())
 	}
-	if status, err := host.Status(t.Context()); err != nil || !status.Waits || status.Problem != "" || status.Deleted {
+	if status, err := host.Status(t.Context()); err != nil || !status.Waits || status.Problem != "" || !status.Kept {
 		t.Errorf("the status while it waits: %+v, %v", status, err)
 	}
 	if err := host.Update(t.Context()); err != nil {
@@ -292,7 +296,7 @@ func TestHostKeepsAndDeletes(t *testing.T) {
 	if err := host.SetKept(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
-	if status, err := host.Status(t.Context()); err != nil || !status.Deleted || status.Counter != 0 || status.Problem != "" {
+	if status, err := host.Status(t.Context()); err != nil || status.Kept || status.Counter != 0 || status.Problem != "" {
 		t.Errorf("the status of a deleted one: %+v, %v", status, err)
 	}
 	if left, err := os.ReadDir(host.filesDirectory()); err != nil || len(left) != 0 {
@@ -301,10 +305,62 @@ func TestHostKeepsAndDeletes(t *testing.T) {
 	if got := find(t, host, "mend", nil, true); got != "" {
 		t.Errorf("a deleted library is found: %q", got)
 	}
+	select {
+	case <-host.wake:
+	default:
+	}
 	if err := host.Update(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := find(t, host, "mend", nil, true); got != "gate library" {
 		t.Errorf("after the person asked again: %q", got)
+	}
+}
+
+// A device asks for nothing until somebody on it wants the library, and then by itself, now and after a restart.
+func TestHostAsksOnlyOnceItIsWanted(t *testing.T) {
+	api, server := newTestApi(t)
+	api.publish(1, map[string]string{"wick": "Trim it."})
+	keys := releasesig.Keys{Ed25519: []ed25519.PublicKey{api.classic.Public().(ed25519.PublicKey)}, MlDsa87: []*mldsa.PublicKey{api.quantum.PublicKey()}}
+	settings, clock := DefaultSettings(), sidecartest.NewFakeClock(time.UnixMilli(1800000000000))
+	args := &HostArgs{Directory: filepath.Join(t.TempDir(), "skills"), Kind: skillpack.KindFull, Keys: keys, ApiUrl: server.URL, Clock: clock, Log: sidecar.NewNoopLogger(), Settings: settings}
+	start := func() *Host {
+		t.Helper()
+		host, err := NewHost(t.Context(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host.apis.add(server.Client().Transport)
+		return host
+	}
+	host := start()
+	if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(settings.FirstWait)
+	// it waits again, and so has had its look
+	if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if asked := api.requests(); len(asked) != 0 {
+		t.Fatalf("a device where nobody wants it asked for %v", asked)
+	}
+	if status, err := host.Status(t.Context()); err != nil || status.Kept || status.Counter != 0 || status.Problem != "" {
+		t.Errorf("the status: %+v, %v", status, err)
+	}
+	if err := host.SetKept(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Minute); ; {
+		if status, err := host.Status(t.Context()); err == nil && status.Counter == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the library didn't come")
+		}
+		runtime.Gosched()
+	}
+	if again := start(); !again.isKept() {
+		t.Error("after a restart nobody wants it")
 	}
 }

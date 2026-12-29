@@ -110,8 +110,8 @@ type SkillLibraryStatus struct {
 	CheckedMillis int64 `json:"checked_ms,omitempty"`
 	// Why the last look failed, for the person.
 	Problem string `json:"problem,omitempty"`
-	// The person took it off this device.
-	Deleted bool `json:"deleted,omitempty"`
+	// Somebody on this device wanted it: it is here or on its way. Else nothing is downloaded.
+	Kept bool `json:"kept,omitempty"`
 	// It waits for a connection that costs nothing by the byte.
 	Waits bool `json:"waits,omitempty"`
 }
@@ -140,7 +140,7 @@ type SkillsHost interface {
 	Status(ctx context.Context) (*SkillLibraryStatus, error)
 	// Looks for a newer library now.
 	Update(ctx context.Context) error
-	// Takes the library off this device, or lets it come again.
+	// Lets the library come and stay, or takes it off this device.
 	SetKept(ctx context.Context, kept bool) error
 }
 
@@ -243,6 +243,20 @@ func (self *Skills) Find(ctx context.Context, runId Id, needed string, count int
 // library's where the run may use it. A caller that is a run takes the taint of an untrusted one before its text.
 func (self *Skills) Open(ctx context.Context, runId Id, name string, file string) (*SkillContent, error) {
 	return self.open(ctx, name, file, func() (bool, error) { return self.LibraryOn(runId) })
+}
+
+// Whether the library can be searched now: false for one that nobody wanted yet, or that is on its way.
+func (self *Skills) libraryIsHere(ctx context.Context) (bool, error) {
+	host, err := self.Host()
+	if err != nil {
+		return false, err
+	}
+	status, err := host.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	// a device that keeps none has nothing to wait for
+	return status == nil || status.Counter != 0, nil
 }
 
 // A person's own look into the library, whatever the switches of their sessions say: its skills alone.
@@ -710,6 +724,31 @@ type skillsSetting struct {
 // Turns the library on or off for a run from its next call on, or for this device's new runs with the zero id. The caller
 // has seen to it that the person asked, or an agent for less.
 func (self *Skills) SetLibrary(ctx context.Context, runId Id, on bool) error {
+	if err := self.saveLibrary(ctx, runId, on); err != nil || !on {
+		return err
+	}
+	// who turns it on wants it here
+	if host, err := self.Host(); err == nil {
+		if err := host.SetKept(ctx, true); err != nil && !errors.Is(err, ErrSkillsUnavailable) {
+			return err
+		}
+	}
+	return nil
+}
+
+// Has the library come to this device, or takes it off. New sessions don't use one that the person took off.
+func (self *Skills) SetKept(ctx context.Context, kept bool) error {
+	host, err := self.Host()
+	if err != nil {
+		return err
+	}
+	if err := host.SetKept(ctx, kept); err != nil || kept {
+		return err
+	}
+	return self.saveLibrary(ctx, Id{}, false)
+}
+
+func (self *Skills) saveLibrary(ctx context.Context, runId Id, on bool) error {
 	if runId != (Id{}) {
 		runs, err := self.network.runs()
 		if err != nil {

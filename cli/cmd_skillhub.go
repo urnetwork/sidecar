@@ -52,6 +52,17 @@ func runUrSkillhub(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, sidecar.DaemonMethodSkillsFind, params, false, reply); err != nil {
 			return err
 		}
+		if reply.Absent {
+			// the first look brings the library, which stays then
+			fmt.Fprintln(cli.stderr, "Getting SkillHub's library, about 50 MB. It stays on this device until ur skillhub delete.")
+			if err := cli.callDaemon(ctx, sidecar.DaemonMethodSkillsUpdate, &sidecar.DaemonSkillsLibraryParams{Network: network}, false, &sidecar.SkillsView{}); err != nil {
+				return err
+			}
+			reply = &sidecar.DaemonSkillsFindReply{}
+			if err := cli.callDaemon(ctx, sidecar.DaemonMethodSkillsFind, params, false, reply); err != nil {
+				return err
+			}
+		}
 		return printUrSkills(cli, reply, is("--json"))
 	case is("get"), is("remove"):
 		method := sidecar.DaemonMethodSkillsGet
@@ -150,8 +161,8 @@ func printUrSkillsStatus(cli *urCli, reply *sidecar.SkillsView, asJson bool) err
 	switch library := reply.Library; {
 	case library == nil:
 		lines = append(lines, "Library:       this device keeps none")
-	case library.Deleted:
-		lines = append(lines, "Library:       deleted; ur skillhub update brings it back")
+	case !library.Kept:
+		lines = append(lines, "Library:       not on this device; ur skillhub update gets it")
 	case library.Counter == 0:
 		lines = append(lines, "Library:       not here yet")
 	default:

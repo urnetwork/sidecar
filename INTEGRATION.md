@@ -2594,6 +2594,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-243 | Mail at `/evs/mail` | [SHL-13](#shl-13) |
 | CO-244 | Git in the folder of every repository | [SHL-14](#shl-14), [SHL-15](#shl-15) |
 | CO-245 | Both sections built | [SKL-1](#skl-1), [SHL-1](#shl-1) |
+| CO-246 | The library starts off, and comes once somebody wants it | [SKL-14](#skl-14), [SKL-16](#skl-16) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23555,7 +23556,7 @@ model that caches by itself.
 
 **It holds when** — Two devices with different work, networks and pack versions send the api the same requests, with no credential
 
-*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`.
+*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`, `TestHostAsksOnlyOnceItIsWanted`. A device where nobody wanted the library asks for nothing.
 
 <a id="skl-3"></a>
 

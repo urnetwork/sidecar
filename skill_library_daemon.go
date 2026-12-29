@@ -33,6 +33,8 @@ type DaemonSkillsFindParams struct {
 type DaemonSkillsFindReply struct {
 	Found  []*SkillFound `json:"found,omitempty"`
 	Opened *SkillContent `json:"opened,omitempty"`
+	// A person looked in the library, and it isn't on this device: skills.update brings it.
+	Absent bool `json:"absent,omitempty"`
 }
 
 // skills.status's and skills.library's params.
@@ -77,6 +79,11 @@ func DaemonSkillsMethods(backends *DaemonSkillsBackends) []*DaemonMethod {
 			if params.Name != "" {
 				if ofPerson {
 					opened, err := call.skills.OpenForPerson(ctx, params.Name, params.File)
+					if errors.Is(err, ErrSkillAbsent) {
+						if here, hereErr := call.skills.libraryIsHere(ctx); hereErr == nil && !here {
+							return &DaemonSkillsFindReply{Absent: true}, nil
+						}
+					}
 					return &DaemonSkillsFindReply{Opened: opened}, err
 				}
 				opened, err := call.skills.Open(ctx, runId, params.Name, params.File)
@@ -87,6 +94,9 @@ func DaemonSkillsMethods(backends *DaemonSkillsBackends) []*DaemonMethod {
 				count = min(params.Count, call.skills.settings.OwnCount)
 			}
 			if ofPerson {
+				if here, err := call.skills.libraryIsHere(ctx); err != nil || !here {
+					return &DaemonSkillsFindReply{Absent: !here}, err
+				}
 				found, err := call.skills.FindInLibrary(ctx, params.Needed, count)
 				return &DaemonSkillsFindReply{Found: found}, err
 			}
@@ -128,11 +138,7 @@ func DaemonSkillsMethods(backends *DaemonSkillsBackends) []*DaemonMethod {
 			if call.UnderHarness(ctx) {
 				return nil, ErrSkillsPersonOnly
 			}
-			host, err := call.skills.Host()
-			if err != nil {
-				return nil, err
-			}
-			if err := host.SetKept(ctx, params.Kept); err != nil {
+			if err := call.skills.SetKept(ctx, params.Kept); err != nil {
 				return nil, err
 			}
 			return call.status(ctx, &DaemonSkillsLibraryParams{Network: params.Network})

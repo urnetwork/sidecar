@@ -1,13 +1,13 @@
 // Package skillhub keeps the skill library on a device and searches it (DESIGN-COMPUTE §60.4): sidecar's SkillsHost, over
 // package skillpack's file.
 //
-//	comes    whole from our api: the signed statement by GET /skills/pack, the file by the model files' routes and with
+//	comes    once somebody on the device wants it, whole, from our api: the signed statement by GET /skills/pack, the file by the model files' routes and with
 //	         their downloader, each part checked as it comes. The questions are the same from every device. They carry no
 //	         token, and say neither which library is here nor what is searched
 //	when     soon after the start and then about once a day, at a time of the device's own. A phone downloads where it
 //	         doesn't pay by the byte
 //	stays    one copy for all networks of the device. A run that reads the one before reads on in it
-//	goes     when the person deletes it, and it comes again when they ask for it
+//	goes     when the person deletes it, and it comes again when they want it
 //
 // Safe for concurrent use.
 package skillhub
@@ -76,8 +76,8 @@ type HostArgs struct {
 	Settings *Settings
 }
 
-// The marker of a library that the person deleted, in its folder.
-const deletedName = "deleted"
+// The marker of a library that somebody on this device wanted, in its folder. Without it nothing is asked of the api.
+const keptName = "kept"
 
 const filesFolder = "files"
 
@@ -146,7 +146,7 @@ func (self *Host) run(ctx context.Context) {
 		case <-self.args.Clock.After(wait):
 		}
 		wait = self.settings.CheckMinInterval + rand.N(max(1, self.settings.CheckMaxInterval-self.settings.CheckMinInterval))
-		if self.isDeleted() {
+		if !self.isKept() {
 			continue
 		}
 		if err := self.look(ctx, false); err != nil && ctx.Err() == nil {
@@ -178,13 +178,13 @@ func (self *Host) look(ctx context.Context, asked bool) error {
 	return err
 }
 
-func (self *Host) isDeleted() bool {
-	_, err := os.Stat(filepath.Join(self.args.Directory, deletedName))
+func (self *Host) isKept() bool {
+	_, err := os.Stat(filepath.Join(self.args.Directory, keptName))
 	return err == nil
 }
 
 func (self *Host) pack() (*skillpack.Pack, *skillpack.Statement, error) {
-	if self.isDeleted() {
+	if !self.isKept() {
 		return nil, nil, skillpack.ErrNoLibrary
 	}
 	return self.library.Pack()
@@ -267,14 +267,15 @@ func (self *Host) Status(ctx context.Context) (*sidecar.SkillLibraryStatus, erro
 	if !self.checked.IsZero() {
 		status.CheckedMillis = self.checked.UnixMilli()
 	}
-	status.Deleted, status.Waits = self.isDeleted(), errors.Is(self.problem, errNotNow)
-	if self.problem != nil && !status.Deleted && !status.Waits {
+	status.Kept = self.isKept()
+	status.Waits = status.Kept && errors.Is(self.problem, errNotNow)
+	if self.problem != nil && status.Kept && !status.Waits {
 		status.Problem = self.problem.Error()
 	}
 	return status, nil
 }
 
-// The person asks for the newest, which brings back one that they deleted.
+// The person asks for the newest, and so wants the library here.
 func (self *Host) Update(ctx context.Context) error {
 	if err := self.SetKept(ctx, true); err != nil {
 		return err
@@ -283,21 +284,21 @@ func (self *Host) Update(ctx context.Context) error {
 }
 
 func (self *Host) SetKept(ctx context.Context, kept bool) error {
-	marker := filepath.Join(self.args.Directory, deletedName)
+	marker := filepath.Join(self.args.Directory, keptName)
 	if kept {
-		err := os.Remove(marker)
-		if errors.Is(err, fs.ErrNotExist) {
+		if self.isKept() {
 			return nil
 		}
-		if err == nil {
-			select {
-			case self.wake <- struct{}{}:
-			default:
-			}
+		if err := errors.Join(os.MkdirAll(self.args.Directory, 0o700), os.WriteFile(marker, nil, 0o600)); err != nil {
+			return err
 		}
-		return err
+		select {
+		case self.wake <- struct{}{}:
+		default:
+		}
+		return nil
 	}
-	if err := errors.Join(os.MkdirAll(self.args.Directory, 0o700), os.WriteFile(marker, nil, 0o600)); err != nil {
+	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	func() {

@@ -260,6 +260,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-243 | "i do wonder why mail is not just /evs/mail . isn't it already under evs?" (2026-12-28) | §61.2; SHL-13 |
 | CO-244 | "also each /evs/<name> should have a generated .git dir that allows git to be used from that dir" (2026-12-28) | §61.2; SHL-14, SHL-15 |
 | CO-245 | "Fully implement the new sections added here in DESIGN-THIRD-PASS.md" (2026-12-28) | §60, §61 |
+| CO-246 | Answered one at a time (2026-12-29), after "please prompt open questions one at a time": Q-SKL-2 again "Off (Recommended)"; Q-SKL-10 "Only once it's wanted (Recommended)"; Q-SHL-6 "Yes, include it (Recommended)"; whether the builder gets a switch for a pack alone, "Yes, add it (Recommended)" | §60.4, §60.9, §61.9; SKL-14, SKL-16 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -549,7 +550,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM (DESIGN §2.4, [ow
 | The DoH resolver | for a direct call, the provider's host name, asked from an exit's address | — | the names of Parallel's gateway and of fetched sites, asked from an exit's address |
 | Anyone reading Base | — | — | each search's payment from URnetwork's payer address to a one-time Stripe deposit address: $0.01 and its time |
 
-The library of skills (§60) adds none. A device downloads the whole pack from the api at a random time each day, with no token, and says neither what it has nor what it looks for. Every search is made on the device. `ur bash`'s report of missing commands (§61.4), where the person turned it on, sends names on a public list and a count, once a day, and the api keeps a daily count of each.
+The library of skills (§60) adds none. A device where somebody wanted the library downloads the whole pack from the api, and looks for a newer one at a random time each day, with no token, and says neither what it has nor what it looks for. Every search is made on the device. `ur bash`'s report of missing commands (§61.4), where the person turned it on, sends names on a public list and a count, once a day, and the api keeps a daily count of each.
 
 Web fetch (§22) adds no party beyond the exit and the DoH resolver above: a page travels as any traffic through URnetwork does (DESIGN §2.5), the site sees the exit's address, and URnetwork's servers see neither the URL nor the page.
 
@@ -26289,16 +26290,17 @@ GET api/compute/models/{sha256}/chunks/{n}   a chunk
 - **The files go by the model files' routes** (found while building). The device's one downloader takes them, with its resuming, its checks of each part and its room for free space, and the api needs one new route and not three.
 
 - **No token, and no question that says anything.** An app doesn't say which version it has. The api sees an address and a file, never a person, a network, a search or a skill.
-- **When:** at start and once a day, at a random time. Phones download on Wi-Fi.
+- **Only once it is wanted** (CO-246). A device downloads nothing until somebody on it turns the library on, or searches it with `ur skillhub`. The library then stays and renews itself. So an address that asks tells our api that somebody there uses the library, and nothing of what for.
+- **When:** at once when it is first wanted, then at start and once a day, at a random time. Phones download on Wi-Fi, unless the person says otherwise.
 - **Only forward.** An app takes a statement with both signatures and a higher counter, so an old pack can't come back.
 - **The switch waits for no one.** A new pack is used from the next run. A run keeps the one it began with.
-- **Settings** shows the pack's date and size, and can delete it.
+- **Settings** shows the pack's date and size, and can delete it. Deleting it also turns it off for new sessions.
 
 **On or off, for each session** (CO-222). A session's own switch says whether it may use the library, in the Harness and in an attached harness alike. It can change while the session runs. A child has its parent's setting, and a program has its own.
 
 - **On,** the session searches and opens skills whenever its work needs one, without asking the person each time.
 - **Off,** `skill_find` and `skill_read` answer for the person's own skills and ours alone. Skills already opened stay in the conversation.
-- **Where a new session starts** depends on the measurement (60.7), since CO-222 begins "if skillhub works".
+- **A new session starts with it off** (CO-246), since the measurement showed no clear gain (60.7) and CO-222 begins "if skillhub works". The person can turn it on for a session or for all new ones.
 
 **`ur skillhub`** (CO-223). Every command reads the pack on the device, so none of them needs the network but `update`.
 
@@ -26310,7 +26312,7 @@ GET api/compute/models/{sha256}/chunks/{n}   a chunk
 | `ur skillhub remove <name>` | takes it out of `own/` again |
 | `ur skillhub delete` | deletes the library's pack from this device. The skills in `own/` stay |
 | `ur skillhub on`, `off` and `status` | this session's switch, or `--default` for new ones |
-| `ur skillhub update` | looks for a newer pack now |
+| `ur skillhub update` | gets the library, or a newer one, now |
 
 - **A copy doesn't change by itself.** Once a skill is in `own/`, a new pack leaves it alone, and `ur skillhub get` says when the library's version differs.
 - **`search` and `show` look in the library whatever the switches say,** when the person runs them. An agent's go by its session's switch.
@@ -26376,7 +26378,7 @@ The eval suite needs nine tasks to judge a skill, and many repositories have too
 
 Beside part C, on the same subscription: 200 of NVIDIA's tasks on two of OpenAI's models, each with no library, with search, and with the right skill in place. That is 1,200 runs. 20 go first, to see how much of the plan they take.
 
-- **It doesn't hold the library back,** which is on from the first release (Q-SKL-2). If search doesn't beat no library, or costs more for each task solved, the report says so and the owner decides again.
+- **It doesn't hold the library back,** which is in the first release. If search doesn't beat no library, or costs more for each task solved, the report says so and the owner decides again whether it starts on.
 - **The tasks are converted to our format and never shipped,** until NVIDIA says what their licence is.
 - **A task whose files hold a SKILL.md is left out.** 4 of the 200 we downloaded do.
 - **Models may have trained on these tasks,** since they are public. The report says so.
@@ -26393,7 +26395,7 @@ Beside part C, on the same subscription: 200 of NVIDIA's tasks on two of OpenAI'
 - **It costs a quarter more new tokens a run,** so that a solved task costs about the same with it as without, near 90,000.
 - **Having the right skill in place helped no more,** so better search wouldn't change this. Search opened the right one in 75 of 120 runs.
 - **These are other people's skills on NVIDIA's tasks.** They say nothing of a person's own skills, which are searched the same way.
-- **By Q-SKL-2 the owner decides again** whether the library starts on for a new session.
+- **So the library starts off** (Q-SKL-2, decided again on 2026-12-29).
 
 ### 60.7a Part D: a text in every session
 
@@ -26451,7 +26453,7 @@ A model has to choose to open a skill, and often doesn't: with our skills instal
 | Party | What it sees |
 |---|---|
 | EVS's storage | on a hosted plan, a `skills` repository's sealed sizes and times, as any repository's. Devices take all of it, so which skill was opened doesn't show. On Community, nothing |
-| URnetwork's api | that some address asked for the newest pack or took it, whole. Never who, a search, a skill's name or a result |
+| URnetwork's api | that some address asked for the newest pack or took it, whole, and so that somebody there wanted the library. Never who, a search, a skill's name or a result |
 | URnetwork's broker | model calls and enclaves, as for any run (compute-1, compute-4) |
 | The model's provider | what the agent reads: the skill it opened, or the repository while tasks are drafted, by its privacy tier. With a local model, nobody |
 | The enclave's provider | what it sees of any enclave (§2.3) |
@@ -26469,7 +26471,7 @@ All decided by the owner on 2026-12-28 (CO-220).
 | Question | Decided | Recommended |
 |---|---|---|
 | Q-SKL-1. Which library skills may an agent open on a person's device? | every one that passes the scanners | only those a person at URnetwork has read |
-| Q-SKL-2. Is the library on for everyone? | on from the first release | on once a test shows that it helps |
+| Q-SKL-2. Is the library on for everyone? | off for a new session, decided again on 2026-12-29 after the measurement; on from the first release before that | off |
 | Q-SKL-3. Which models may draft practice tasks? | any tier the person allows | Enterprise privacy, unless the person picks another |
 | Q-SKL-4. What pays for the measuring? | the owner's OpenAI subscription | about $2,150 |
 | Q-SKL-5. When is it built? | all three parts in the first release | the library and our own skills |
@@ -26477,6 +26479,7 @@ All decided by the owner on 2026-12-28 (CO-220).
 | Q-SKL-7. How does a run go on after it opens a skill nobody has read? | as after one of ours | as after a web page, so sending asks |
 | Q-SKL-8. Which SkillHub does the build take? | the newest | a commit that a person moves |
 | Q-SKL-9. Does the build hold an unusual change? | yes | the same |
+| Q-SKL-10. Does every device download the library? | only once somebody on it wants it (2026-12-29) | the same |
 
 ### 60.10 Risks
 
@@ -26693,6 +26696,7 @@ All decided by the owner on 2026-12-28 (CO-231, CO-232).
 | Q-SHL-3. When do a script's writes land? | right away, or together between `buffer` and `sync` | together, when the script ends |
 | Q-SHL-4. Is it in the first release? | yes | right after it |
 | Q-SHL-5. How does the report of missing commands start? | off, offered when it helps | the same |
+| Q-SHL-6. Do agents on ur.io's page have the shell? It takes 6.3 MB of the page's 200 (2026-12-29) | yes | the same |
 
 ### 61.10 Risks
 
@@ -27506,7 +27510,7 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 
 ## Appendix B. Question register
 
-Every Q- item, 721 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 723 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -28202,7 +28206,7 @@ Every Q- item, 721 in all, each answered (CO-14). An answer stands as the design
 | Q-PMT-5 | §59 | What does a person see who has already accepted a provider's own prompt? | The page, once. | owner, decided (CO-208) |
 | Q-PMT-6 | §59 | May "Enterprise privacy" models move between named holders during a run? | Yes, within the tier, each named under its answer. | owner, decided (CO-208) |
 | Q-SKL-1 | §60 | Which library skills may an agent open on a person's device? | Every one that passes the scanners. Recommended was: only those a person at URnetwork has read. | owner, decided (CO-220) |
-| Q-SKL-2 | §60 | Is the library on for everyone? | On from the first release. Recommended was: on once a test shows that it helps. | owner, decided (CO-220) |
+| Q-SKL-2 | §60 | Is the library on for everyone? | Off for a new session, as recommended after the measurement. It was "on from the first release" before (CO-220). | owner, decided again (CO-246) |
 | Q-SKL-3 | §60 | Which models may draft practice tasks? | Any tier the person allows. Recommended was: Enterprise privacy, unless the person picks another. | owner, decided (CO-220) |
 | Q-SKL-4 | §60 | What pays for the measuring? | The owner's OpenAI subscription. Recommended was: about $2,150. | owner, decided (CO-220) |
 | Q-SKL-5 | §60 | When is it built? | All three parts in the first release. Recommended was: the library and our own skills. | owner, decided (CO-220) |
@@ -28210,11 +28214,13 @@ Every Q- item, 721 in all, each answered (CO-14). An answer stands as the design
 | Q-SKL-7 | §60 | How does a run go on after it opens a skill nobody has read? | As after one of ours. Recommended was: as after a web page, so sending asks. | owner, decided (CO-220) |
 | Q-SKL-8 | §60 | Which SkillHub does the build take? | The newest. Recommended was: a commit that a person moves. | owner, decided (CO-220) |
 | Q-SKL-9 | §60 | Does the build hold an unusual change? | Yes. As recommended. | owner, decided (CO-220) |
+| Q-SKL-10 | §60 | Does every device download the library? | Only once somebody on it wants it. As recommended. | owner, decided (CO-246) |
 | Q-SHL-1 | §61 | Are repositories that hold passwords, keys and the network's settings visible? | Yes, by name and locked. Recommended was: left out. | owner, decided (CO-232) |
 | Q-SHL-2 | §61 | Does an agent see all of EVS? | All it may read. As recommended. | owner, decided (CO-232) |
 | Q-SHL-3 | §61 | When do a script's writes land? | Right away, or together between `buffer` and `sync`. Recommended was: together, when the script ends. | owner, decided (CO-231) |
 | Q-SHL-4 | §61 | Is it in the first release? | Yes. Recommended was: right after it. | owner, decided (CO-232) |
 | Q-SHL-5 | §61 | How does the report of missing commands start? | Off, offered when it helps. As recommended. | owner, decided (CO-235) |
+| Q-SHL-6 | §61 | Do agents on ur.io's page have the shell? | Yes, at 6.3 MB of the page's 200. As recommended. | owner, decided (CO-246) |
 
 ### Implementation decisions of 2026-12-17
 
@@ -29257,6 +29263,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-235, CO-236 | missing commands counted by their public names alone, when the person says so | §61.4; SHL-11, SHL-12 | supported |
 | CO-242 to CO-244 | mail as folders by thread, and git in every folder; e.g. `cd /evs/plum && git log` | §61.2; SHL-13 to SHL-15 | supported |
 | CO-245 | both sections built | §60, §61 | being built, 2026-12-28 |
+| CO-246 | the library starts off, and comes to a device once somebody wants it; e.g. Dana types `ur skillhub search tax form`, waits once for 50 MB, and has the answer | §60.4; SKL-14, SKL-16 | supported once a pack is published |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

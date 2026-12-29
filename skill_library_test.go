@@ -54,6 +54,7 @@ func (self *testSkillsNetwork) api() (string, http.RoundTripper, error) {
 // A library with one skill, wick, whose search answers every own skill that has the word asked for.
 type testSkillsHost struct {
 	library []bool
+	kept    []bool
 }
 
 var testSkillWick = SkillFound{Name: "wick", Description: "Trim a wick", Origin: SkillOriginLibrary, Repository: "https://github.com/author/lamps", License: "MIT"}
@@ -87,15 +88,21 @@ func (self *testSkillsHost) Open(_ context.Context, name string, file string) (*
 func (self *testSkillsHost) Status(context.Context) (*SkillLibraryStatus, error) {
 	return &SkillLibraryStatus{Counter: 1}, nil
 }
-func (self *testSkillsHost) Update(context.Context) error        { return nil }
-func (self *testSkillsHost) SetKept(context.Context, bool) error { return nil }
+func (self *testSkillsHost) Update(context.Context) error { return nil }
+func (self *testSkillsHost) SetKept(_ context.Context, kept bool) error {
+	self.kept = append(self.kept, kept)
+	return nil
+}
 
 func newTestSkills(t *testing.T) (*Skills, *testSkillsNetwork, *testSkillsHost) {
 	t.Helper()
 	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	network := &testSkillsNetwork{evs: newHarnessTestNetwork(), me: NewId(), runStore: runs, instance: instance}
 	host := &testSkillsHost{}
-	skills := &Skills{network: network, settings: DefaultSkillSettings(), support: DefaultSupportSettings(), clock: clock}
+	settings := DefaultSkillSettings()
+	// as one whose person turned it on for new sessions
+	settings.LibraryOn = true
+	skills := &Skills{network: network, settings: settings, support: DefaultSupportSettings(), clock: clock}
 	skills.SetHost(host)
 	return skills, network, host
 }
@@ -156,6 +163,9 @@ func TestSkillLibrarySwitchIsTheSessions(t *testing.T) {
 	is("the one at the top, by a child's switch", one, true)
 	if err := skills.SetLibrary(ctx, Id{}, false); err != nil {
 		t.Fatal(err)
+	}
+	if DefaultSkillSettings().LibraryOn {
+		t.Error("the library is on where nobody turned it on")
 	}
 	is("a run set on, with the device's off", one, true)
 	is("a run nobody set, with the device's off", other, false)
@@ -265,6 +275,25 @@ func TestSkillGetAndRemove(t *testing.T) {
 	}
 	if err := skills.Remove(ctx, "wick"); !errors.Is(err, ErrSkillAbsent) {
 		t.Errorf("removed twice: %v", err)
+	}
+}
+
+// Turning the library on brings it to this device, and turning it off asks for nothing.
+func TestTurningTheLibraryOnBringsIt(t *testing.T) {
+	skills, _, host := newTestSkills(t)
+	for _, on := range []bool{false, true, false} {
+		if err := skills.SetLibrary(t.Context(), Id{}, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(host.kept, []bool{true}) {
+		t.Errorf("it was kept by %v", host.kept)
+	}
+	if err := errors.Join(skills.SetLibrary(t.Context(), Id{}, true), skills.SetKept(t.Context(), false)); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := skills.LibraryOn(Id{}); err != nil || on || host.kept[len(host.kept)-1] {
+		t.Errorf("after it was deleted: on %t, %v, kept %v", on, err, host.kept)
 	}
 }
 

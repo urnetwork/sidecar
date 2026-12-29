@@ -339,7 +339,7 @@ func DefaultSkillSettings() *SkillSettings {
 		AgentsRepoWait:        250 * time.Millisecond,
 		AgentsRepoWaitCount:   40,
 
-		LibraryOn:        true,
+		LibraryOn:        false,
 		StandingText:     true,
 		FindCount:        3,
 		OwnReadInterval:  30 * time.Second,

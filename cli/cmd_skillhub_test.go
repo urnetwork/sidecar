@@ -12,7 +12,7 @@ import (
 // Each word of ur skillhub calls its method with what was given, and prints what comes back for a person.
 func TestUrSkillhub(t *testing.T) {
 	yes := true
-	status := &sidecar.SkillsView{On: &yes, DefaultOn: false, Own: []string{"our-lamps"}, Library: &sidecar.SkillLibraryStatus{Counter: 3, MadeMillis: 1798459200000, SkillCount: 2233, ByteCount: 52400000}}
+	status := &sidecar.SkillsView{On: &yes, DefaultOn: false, Own: []string{"our-lamps"}, Library: &sidecar.SkillLibraryStatus{Kept: true, Counter: 3, MadeMillis: 1798459200000, SkillCount: 2233, ByteCount: 52400000}}
 	wick := sidecar.SkillFound{Name: "wick", Description: "Trim a wick\x1b[2J", Origin: sidecar.SkillOriginLibrary, Repository: "https://github.com/author/lamps", License: "MIT"}
 	for _, one := range []struct {
 		args      []string
@@ -34,7 +34,7 @@ func TestUrSkillhub(t *testing.T) {
 		{args: []string{"on", "--default"}, method: sidecar.DaemonMethodSkillsLibrary, params: `{"default":true,"on":true}`, reply: status, printed: "This session:"},
 		{args: []string{"status"}, method: sidecar.DaemonMethodSkillsStatus, params: `{}`, reply: status, printed: "This session:  on\nNew sessions:  off\nLibrary:       2233 skills of 2026-12-28, 52 MB\nYour own:      our-lamps\n"},
 		{args: []string{"update"}, method: sidecar.DaemonMethodSkillsUpdate, params: `{}`, reply: status, printed: "This session:"},
-		{args: []string{"delete"}, method: sidecar.DaemonMethodSkillsKeep, params: `{"kept":false}`, reply: &sidecar.SkillsView{Own: []string{}, Library: &sidecar.SkillLibraryStatus{Deleted: true}}, printed: "New sessions:  off\nLibrary:       deleted; ur skillhub update brings it back\nYour own:      none\n"},
+		{args: []string{"delete"}, method: sidecar.DaemonMethodSkillsKeep, params: `{"kept":false}`, reply: &sidecar.SkillsView{Own: []string{}, Library: &sidecar.SkillLibraryStatus{}}, printed: "New sessions:  off\nLibrary:       not on this device; ur skillhub update gets it\nYour own:      none\n"},
 		{args: []string{"status"}, method: sidecar.DaemonMethodSkillsStatus, params: `{}`, reply: &sidecar.SkillsView{Own: []string{}, OwnProblem: "the storage is locked"}, printed: "New sessions:  off\nLibrary:       this device keeps none\nYour own:      can't be read now: the storage is locked\n"},
 	} {
 		called := 0
@@ -57,5 +57,34 @@ func TestUrSkillhub(t *testing.T) {
 		if code := cli.main(t.Context(), append([]string{"ur", "skillhub"}, one.args...)); code != urExitOk || called != 1 || !strings.HasPrefix(stdout.String(), one.printed) || strings.Contains(stdout.String(), "\x1b") {
 			t.Errorf("%v: exit %d, %d calls, %q, said %q", one.args, code, called, stdout, stderr)
 		}
+	}
+}
+
+// The first search on a device brings the library and then answers. The next ones ask for nothing more.
+func TestUrSkillhubSearchBringsTheLibrary(t *testing.T) {
+	calls := []string{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: sidecar.DaemonMethodSkillsFind, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+				calls = append(calls, "find")
+				if len(calls) == 1 {
+					return &sidecar.DaemonSkillsFindReply{Absent: true}, nil
+				}
+				return &sidecar.DaemonSkillsFindReply{Found: []*sidecar.SkillFound{{Name: "wick", Description: "Trim a wick", Origin: sidecar.SkillOriginLibrary}}}, nil
+			}},
+			{Name: sidecar.DaemonMethodSkillsUpdate, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+				calls = append(calls, "update")
+				return &sidecar.SkillsView{}, nil
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "skillhub", "search", "trim"}); code != urExitOk || strings.Join(calls, " ") != "find update find" ||
+		!strings.HasPrefix(stdout.String(), "wick\n") || !strings.Contains(stderr.String(), "Getting SkillHub's library") {
+		t.Errorf("exit %d after %v: %q, said %q", code, calls, stdout, stderr)
 	}
 }
