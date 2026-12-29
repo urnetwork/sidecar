@@ -248,6 +248,43 @@ func TestStorageMergeCopyThatIsPastAGitVersionIsMadeAnew(t *testing.T) {
 	}
 }
 
+// So it is where the last round before the change-over finds that: nothing here was closed yet, and the move goes back to
+// the start of the next copy.
+func TestStorageMergeCopyThatIsPastAGitVersionAtTheChangeOverIsMadeAnew(t *testing.T) {
+	run, repo, home, hosted := newTestSecondTogether(t)
+	run.migration.Second = &SidecarMigrationSecond{}
+	repo.Step, repo.ActivationDigest = SidecarMigrationStepCopied, nil
+	store := &testRoundStore{SidecarStore: evsTestDiskStore(t), err: errEvsReplayOrderPassed}
+	run.move.source = evsTestPipeClient(t, home, store, nil)
+	// the settings here can't be read, so nothing says that the repo was deleted
+	ended, end := context.WithCancel(t.Context())
+	end()
+	run.home = &StorageMigrationStoreClients{projection: &storageMigrationProjection{}, driver: storageMigrationDriver{ctx: ended}}
+	sidecar := run.mover.sidecar
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{&EvsComponent{client: run.move.source}}}
+	// as a running device's record does at its start, since nothing may still be written here
+	record, err := sidecar.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record.DrainSpool(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if goesOn, err := run.giveOver(t.Context()); err != nil || goesOn {
+		t.Fatalf("a copy that is past a version changes over or ends the move: %t, %v", goesOn, err)
+	}
+	migration, err := run.engine.Get(run.migration.MigrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noted := migration.Repos[0]; migration.Stage != StorageMoveStageWait || migration.Second.Closed || !noted.GivenUp || noted.MismatchKey != "refs" {
+		t.Errorf("the move is at %q, closed %t, its repo %+v", migration.Stage, migration.Second.Closed, noted)
+	}
+	if len(home.moves) != 0 || len(hosted.moves) != 0 {
+		t.Errorf("the stores were asked for %v and %v", home.moves, hosted.moves)
+	}
+}
+
 // The keys of a copy as a merge's provider proves them: the form that was signed, and what the closed source still has.
 type testGivenKeys struct {
 	source      GkmHolders
