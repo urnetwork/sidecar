@@ -7,6 +7,9 @@
 //	    draws a password, saves it in the login and shows it on the terminal. The old one goes into the login's notes
 //	ur burner rotate <burner> [--stop-now] [--network=<net>]
 //	    gives a category a new address. The old one receives for a while longer, or burns now
+//	ur burner moved <login> [--network=<net>]
+//	    says that a login's site was given its category's address now: the login moves to it, and its user name with it
+//	    where that was the address before
 //	ur burner done <login> [--network=<net>]
 //	    ends a login: leaves its site's lists, burns its address where no other login uses it, and puts it in Trash. Shown
 //	    first, asked on /dev/tty, and done after the computer's unlock
@@ -34,6 +37,7 @@ import (
 const urBurnerLoginUsage = "  ur burner rotate <burner> [--stop-now] [--network=<net>]\n" +
 	"  ur burner logins [--json] [--network=<net>]\n" +
 	"  ur burner password <login> --new [--length=<n>] [--network=<net>]\n" +
+	"  ur burner moved <login> [--network=<net>]\n" +
 	"  ur burner done <login> [--network=<net>]\n" +
 	"  ur burner trash [--json] [--network=<net>]\n" +
 	"  ur burner put-back <login> [--network=<net>]" + urBurnerBrowsersUsage
@@ -55,6 +59,8 @@ func runUrBurnerLogins(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		return true, runUrBurnerNewPassword(ctx, cli, options)
 	case urOptionBool(options, "rotate"):
 		return true, runUrBurnerRotate(ctx, cli, options)
+	case urOptionBool(options, "moved"):
+		return true, runUrBurnerMoved(ctx, cli, options)
 	case urOptionBool(options, "done"):
 		return true, runUrBurnerDone(ctx, cli, options)
 	case urOptionBool(options, "trash"):
@@ -226,8 +232,64 @@ func runUrBurnerRotate(ctx context.Context, cli *urCli, options docopt.Opts) err
 	} else {
 		cli.printf("%s receives until %s, then is burned\n", previous, time.UnixMilli(reply.EndsMs).UTC().Format(time.DateOnly))
 	}
-	fmt.Fprintf(cli.stderr, "Change your address at the sites that use %s.\n", previous)
+	fmt.Fprintf(cli.stderr, "Change your address at the sites that use %s, then say so for each: ur burner moved <login>.\n", previous)
 	return nil
+}
+
+func runUrBurnerMoved(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
+	login, err := urBurnerLogin(ctx, cli, network, urOptionString(options, "<login>"))
+	if err != nil {
+		return err
+	}
+	burners := &urBurnerListReply{}
+	if err := cli.callDaemon(ctx, urMethodBurnerList, &urBurnerParams{Network: network}, false, burners); err != nil {
+		return err
+	}
+	address := urBurnerAddressNow(burners.Burners, login.Address)
+	if address == "" {
+		return errors.New("this login's address is not one of a category that has a new one")
+	}
+	put := &urMailVaultPutParams{Network: network, EntryId: login.EntryId, Address: &address}
+	if strings.EqualFold(login.Username, login.Address) {
+		put.Username = &address
+	}
+	if err := cli.callDaemon(ctx, urMethodMailVaultPut, put, true, &urMailVaultEntryReply{}); err != nil {
+		return err
+	}
+	cli.printf("%s\n", sidecar.HarnessSanitizeLine(urBurnerLoginName(login)+" has "+address))
+	return nil
+}
+
+// The address that the category of address, name@label.zone, has now, "" where
+// address is that one already or no category's.
+func urBurnerAddressNow(burners []*urBurnerItem, address string) string {
+	_, domain, _ := strings.Cut(address, "@")
+	label, zone, _ := strings.Cut(strings.ToLower(domain), ".")
+	byLabel := map[string]*urBurnerItem{}
+	for _, burner := range burners {
+		byLabel[burner.Label] = burner
+	}
+	burner := byLabel[label]
+	if burner == nil || zone == "" {
+		return ""
+	}
+	name := burner.Name
+	// bounded, so that records that name each other end
+	for range burners {
+		next := byLabel[burner.Successor]
+		if next == nil || next.Predecessor != burner.Label {
+			break
+		}
+		burner = next
+		if burner.Name != "" {
+			name = burner.Name
+		}
+	}
+	if burner.Label == label || name == "" {
+		return ""
+	}
+	return name + "@" + burner.Label + "." + zone
 }
 
 // The steps of a login's end as they came out.

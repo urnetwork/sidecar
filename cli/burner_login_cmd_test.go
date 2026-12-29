@@ -193,3 +193,22 @@ func TestUrBurnerPutBack(t *testing.T) {
 		}
 	}
 }
+
+// The address a login moves to is its category's latest, and none where it has that one.
+func TestUrBurnerAddressNow(t *testing.T) {
+	burners := []*urBurnerItem{
+		{Label: "one", Name: "shop", Successor: "two"},
+		{Label: "two", Predecessor: "one", Successor: "three"},
+		{Label: "three", Predecessor: "two"},
+	}
+	for address, want := range map[string]string{
+		"shop@one.zone.example":   "shop@three.zone.example",
+		"shop@three.zone.example": "",
+		"shop@other.zone.example": "",
+		"":                        "",
+	} {
+		if got := urBurnerAddressNow(burners, address); got != want {
+			t.Errorf("%q moved to %q, not %q", address, got, want)
+		}
+	}
+}
