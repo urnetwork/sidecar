@@ -255,7 +255,7 @@ func (self *urScript) run(ctx context.Context, call *bash.Call, words []string) 
 	if len(words) == 0 {
 		return call.Fail("which command? ur help lists them")
 	}
-	if words[0] == "git" || words[0] == "jj" {
+	if _, asked := self.cli.helpAsked(words); !asked && (words[0] == "git" || words[0] == "jj") {
 		if status, ran := self.runGit(ctx, call, words); ran {
 			return status
 		}

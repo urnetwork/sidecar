@@ -55,9 +55,10 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		out       string
 		diagnosis string
 	}{
-		{name: "two pipes use MCP", mode: sidecar.DaemonModeMcp, code: urExitFailed},
-		{name: "piped input uses MCP with terminal output", stdoutTty: true, mode: sidecar.DaemonModeMcp, code: urExitFailed},
-		{name: "redirected output uses line view", stdinTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
+		{name: "two pipes print help", code: urExitOk, out: "Start here:"},
+		{name: "piped input prints help with terminal output", stdoutTty: true, code: urExitOk, out: "Start here:"},
+		{name: "redirected output prints help", stdinTty: true, code: urExitOk, out: "Start here:"},
+		{name: "ur mcp uses MCP", args: []string{"mcp"}, mode: sidecar.DaemonModeMcp, code: urExitFailed},
 		{name: "shell plain alias", args: []string{"--plain", "--instance", "console-fixture"}, stdinTty: true, stdoutTty: true,
 			mode: sidecar.DaemonModeControl, vault: true, instance: "console-fixture", code: urExitFailed},
 		{name: "explicit plain", args: []string{"harness", "--plain"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
@@ -66,7 +67,7 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		{name: "json", args: []string{"harness", "--json"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
 		{name: "conflicting output modes", args: []string{"harness", "--plain", "--json"}, stdinTty: true, stdoutTty: true,
 			code: urExitUsage, diagnosis: "Usage:"},
-		{name: "global help", args: []string{"help"}, stdinTty: true, stdoutTty: true, code: urExitOk, out: "ur speaks MCP"},
+		{name: "global help", args: []string{"help"}, stdinTty: true, stdoutTty: true, code: urExitOk, out: "Start here:"},
 		{name: "harness help", args: []string{"harness", "--help"}, stdinTty: true, stdoutTty: true, code: urExitOk, out: "[--plain | --json]"},
 		{name: "enclave plain", args: []string{"harness", "--enclave=build1", "--plain"}, stdinTty: true, stdoutTty: true,
 			code: urExitFailed, diagnosis: errUrNoTty.Error()},

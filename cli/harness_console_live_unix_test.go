@@ -90,7 +90,7 @@ func TestBareUrConsoleOnPty(t *testing.T) {
 		screen.Write(child.output)
 		text := screen.String()
 		if scenario == "help" {
-			if !strings.Contains(text, "Usage: ur") || strings.Contains(text, urConsoleEnterScreen) {
+			if !strings.Contains(text, "Start here:") || strings.Contains(text, urConsoleEnterScreen) {
 				t.Fatalf("help: %q", text)
 			}
 			continue

@@ -52,3 +52,13 @@ func RgPaths(in *RgArgs) []string {
 	}
 	return nil
 }
+
+// Why the search's own reading takes none of the argv, nil where it does. Nothing is searched.
+func CheckRgArgs(in *RgArgs) error {
+	if in.Grep {
+		_, err := rgParseGnuArgs(in.Args, defaultRgArgsSettings())
+		return err
+	}
+	_, _, err := rgParseOperandArgs(in.Args, defaultRgArgsSettings(), true)
+	return err
+}

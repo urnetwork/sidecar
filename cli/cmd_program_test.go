@@ -344,11 +344,18 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	cli, stdout, stderr := newTestUrCli("")
-	for _, args := range [][]string{{"ur", "program"}, {"ur", "program", "rm", "synthetic"}, {"ur", "program", "ls", "--running", "--favorites"}} {
+	for _, row := range []struct {
+		args []string
+		says string
+	}{
+		{args: []string{"ur", "program"}, says: "ur program needs one of its commands: "},
+		{args: []string{"ur", "program", "rm", "synthetic"}, says: "ur program has no command \"rm\""},
+		{args: []string{"ur", "program", "ls", "--running", "--favorites"}, says: "ur program ls [--running | "},
+	} {
 		stdout.Reset()
 		stderr.Reset()
-		if code := cli.main(t.Context(), args); code != urExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "ur program ls") {
-			t.Fatalf("%v exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		if code := cli.main(t.Context(), row.args); code != urExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), row.says) {
+			t.Fatalf("%v exit %d, stdout %q, stderr %q", row.args, code, stdout.String(), stderr.String())
 		}
 	}
 

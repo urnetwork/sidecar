@@ -24,7 +24,7 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "git",
-		usage:   "  ur git [--network=<net>] <git-argument>...",
+		usage:   "  ur git [--network=<net>] [-C <dir>] <git-argument>...",
 		summary: "the bundled git on EVS, for a host with no system git",
 		raw:     runUrGit,
 	})

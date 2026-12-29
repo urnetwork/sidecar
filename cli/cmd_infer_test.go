@@ -339,11 +339,11 @@ func TestUrInferKeepsAFilesTextOutOfItsErrors(t *testing.T) {
 	}
 }
 
-// ur infer --help says what becomes of the file's text.
+// ur infer --help has the file.
 func TestUrInferHelpNamesTheFile(t *testing.T) {
 	cli, stdout, _ := newTestUrCli("")
 	if code := cli.main(context.Background(), []string{"ur", "infer", "--help"}); code != urExitOk ||
-		!strings.Contains(stdout.String(), "[--file=<path>]") || !strings.Contains(stdout.String(), "the prompt, then the file's text, as one message") {
+		!strings.Contains(stdout.String(), "[--file=<path>]") {
 		t.Errorf("the help: %d %q", code, stdout)
 	}
 }

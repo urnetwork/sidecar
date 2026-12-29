@@ -1,8 +1,8 @@
 // ur's dispatch (§4.10, §5.8): one registry of commands, each in its own cmd_<name>.go, which registers itself with
 // registerUrCommand at init, so an area adds a command without touching a shared file (C-21). --instance is global,
-// taken off the arguments before a command parses its own with docopt. Bare ur speaks MCP when stdin is not a
-// terminal and opens the console on a foreground terminal (§7.11). ur run as git-remote-ur goes to that entry, which
-// §11's track registers, and run as git-credential-ur it is ur git-credential.
+// taken off the arguments before a command parses its own with docopt. Bare ur opens the console on a foreground terminal
+// (§7.11) and prints help anywhere else: MCP is ur mcp's alone (CO-257). help.go has every command's help. ur run as
+// git-remote-ur goes to that entry, which §11's track registers, and run as git-credential-ur it is ur git-credential.
 //
 // Spellings DESIGN.md does not state follow plan-CORE-cli-ui-missing's answers (ur keychain pass, ur lock, --replace,
 // ur login --recover, --port), each a one-line rename here once cli/UI.md is copied in (QD-024).
@@ -62,7 +62,8 @@ type urCommand struct {
 	name string
 	// Its docopt usage lines, each starting "ur <name>", without the "Usage:" heading.
 	usage string
-	// Lines that `ur <name> --help` prints below the usage, each a command with what it does; "" for none.
+	// Lines that `ur <name> --help` prints below the usage, each a command with what it does; "" for none. Printed until
+	// the command has its text in package urhelp, as summary is.
 	examples string
 	// One line for the help listing.
 	summary string
@@ -497,38 +498,27 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	}
 
 	if len(rest) == 0 {
-		if !self.stdinIsTerminal() {
-			// A harness spawned bare ur on a pipe speaks MCP (owner decision 57).
-			return self.runCommand(ctx, urCommands["mcp"], []string{"mcp"})
+		if self.stdinIsTerminal() && self.stdoutIsTerminal() {
+			if handled, err := self.tryHarnessConsole(ctx, urHarnessConsoleArgs{}); handled {
+				return self.commandExit("harness", err)
+			}
 		}
-		if !self.stdoutIsTerminal() {
-			return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
-		}
-		if handled, err := self.tryHarnessConsole(ctx, urHarnessConsoleArgs{}); handled {
-			return self.commandExit("harness", err)
-		}
-		// Neither stream may take over a display the foreground command does not own.
-		rest = []string{"--help"}
+		// MCP is ur mcp's alone (CO-257)
+		self.printHelp(self.stdout)
+		return urExitOk
+	}
+	if command, asked := self.helpAsked(rest); asked {
+		return self.commandHelp(ctx, command)
 	}
 	if len(rest) == 1 && rest[0] == "--plain" {
 		return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
-	}
-	if len(rest) > 1 && rest[0] == "help" {
-		if usage := sidecar.HarnessCommandHelp(rest[1:]); usage != "" {
-			fmt.Fprintln(self.stdout, usage)
-			return urExitOk
-		}
 	}
 	// ur mail read is a person's command too, which hands an agent's call on itself (cmd_mail_read.go)
 	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" && !slices.Equal(rest[:2], []string{"mail", "read"}) {
 		return self.runHarnessCommand(ctx, rest, usage, reads)
 	}
-	switch rest[0] {
-	case "--version", "version":
+	if rest[0] == "--version" || rest[0] == "version" {
 		fmt.Fprintf(self.stdout, "ur %s\n", sidecar.Version)
-		return urExitOk
-	case "-h", "--help", "help":
-		self.printHelp(self.stdout)
 		return urExitOk
 	}
 	if said := urGuessedCommand(rest); said != "" {
@@ -537,9 +527,10 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	}
 	command, ok := urCommands[rest[0]]
 	if !ok {
-		fmt.Fprintf(self.stderr, "ur: no command %q\n", rest[0])
-		self.printHelp(self.stderr)
-		return urExitUsage
+		if usage := urAgentUsages()[rest[0]]; usage != "" {
+			return self.wrongUse(rest)
+		}
+		return self.unknownCommand(rest)
 	}
 	return self.runCommand(ctx, command, rest)
 }
@@ -558,26 +549,16 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	if command.raw != nil {
 		return command.raw(ctx, self, args[1:])
 	}
-	display, usage := command.usage, command.usage
-	if command.name == "models" {
+	usage := command.usage
+	if command.name == "models" && slices.Contains(args[1:], "--harness") {
 		// docopt assigns a single arity to each option. The bare
 		// --harness filter exists only in the first (listing) form.
 		// All settings forms retain --harness=<h> in the registry.
-		display = urModelsUsage
-		if slices.Contains(args[1:], "--harness") {
-			usage, _, _ = strings.Cut(display, "\n")
-		}
+		usage, _, _ = strings.Cut(urModelsUsage, "\n")
 	}
 	if command.name == "evs" && slices.Contains(args[1:], "--network") {
 		// the same of ur evs reseed's bare --network; a value after it is read by the whole usage below
 		usage = urEvsReseedOnlyUsage
-	}
-	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
-		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
-		if command.examples != "" {
-			fmt.Fprintf(self.stdout, "\nExamples:\n%s\n", command.examples)
-		}
-		return urExitOk
 	}
 	if command.refuses != nil {
 		if refusal := command.refuses(args[1:]); refusal != "" {
@@ -591,8 +572,7 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		options, err = parseUrCommandUsage(parser, command.usage, args)
 	}
 	if err != nil {
-		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
-		return urExitUsage
+		return self.wrongUse(args)
 	}
 	code := self.commandExit(command.name, command.run(ctx, self, options))
 	self.sayNewerVersion(ctx, command.name)
@@ -651,22 +631,6 @@ func (self *urCli) commandExit(name string, err error) int {
 		return code
 	}
 	return urExitOk
-}
-
-// Every command's summary, sorted.
-func (self *urCli) printHelp(out io.Writer) {
-	fmt.Fprintln(out, "ur: the URnetwork sidecar. Run with no command on a pipe, ur speaks MCP.")
-	fmt.Fprintln(out, "")
-	fmt.Fprintln(out, "Usage: ur [--instance=<name>] <command> [options]")
-	fmt.Fprintln(out, "")
-	names := []string{}
-	for name := range urCommands {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		fmt.Fprintf(out, "  %-18s %s\n", name, urCommands[name].summary)
-	}
 }
 
 // args without the global --instance, given as --instance <name> or --instance=<name> anywhere before a lone --,

@@ -89,6 +89,36 @@ func (self harnessUrCommand) help() string {
 	return strings.TrimSpace("ur " + self.name + " " + self.usage)
 }
 
+// Whether word asks for a command's help.
+func harnessAsksHelp(word string) bool {
+	return word == "-h" || word == "--help" || word == "-?" || word == "--?"
+}
+
+// words as ur help's own, where they are a command and then what asks for its help. rg and grep, and the commands of git
+// and jj, answer that themselves.
+func harnessHelpWords(words []string) []string {
+	last := len(words) - 1
+	if last < 0 || !harnessAsksHelp(words[last]) {
+		return words
+	}
+	command := strings.Join(words[:last], " ")
+	if command != "" && (command == "rg" || command == "grep" ||
+		!slices.ContainsFunc(harnessUrCommands(), func(known harnessUrCommand) bool { return known.name == command })) {
+		return words
+	}
+	return append([]string{"help"}, words[:last]...)
+}
+
+// What ur help tells of the one command: its text, or its usage line.
+func (self *Harness) commandText(command harnessUrCommand) string {
+	if self.settings.CommandText != nil {
+		if text := self.settings.CommandText(strings.Fields(command.name), command.help()); text != "" {
+			return strings.TrimRight(text, "\n")
+		}
+	}
+	return command.help()
+}
+
 // Parse a single line into literal words. Quotes group words and backslash escapes a single literal. Refuse
 // shell operators, substitutions and unquoted wildcards. Stand-ins are reserved to their boundary tools.
 func harnessUrWords(line string) ([]string, error) {
