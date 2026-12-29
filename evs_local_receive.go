@@ -19,7 +19,8 @@
 //	               before its first POST; then `ok` once the push id is in the history and the local ref moved,
 //	               `non-fast-forward` only when the tip moved and no attempt is in the history, `remote outcome
 //	               pending` with the outcome unknown, `busy` past ReceiveWaitTimeout with nothing live, `too slow` at
-//	               ReceivePublishTimeout, `storage full` where the store's device has no room, and `<CODE>` otherwise
+//	               ReceivePublishTimeout, `storage full` where the store's device has no room, `storage is moving` on
+//	               the device that holds a store on its way to another one, and `<CODE>` otherwise
 //	an owned ref   ur/<this sidecar>/...: accepted at once: the journal's RECEIVED, git update-ref new old, LOCAL, ok;
 //	               then the queue, QueueFirstDelay after and once per QueueInterval, one push for everything queued;
 //	               a final refusal, evs's or the token exchange's refusal of the push's scope for good, holds the
@@ -27,7 +28,8 @@
 //	               reconnect, the next client generation's start, also releases (`no enrolled client`). A ref under
 //	               ur/<this sidecar>/import/ takes only its deletion, refused before the journal as `import helper`
 //	away           on Community, a shared ref's update whose publish, or the git-lfs check before it, meets the store's
-//	               holder away (EVS_HOLDER_OFFLINE) with nothing sent is accepted as an owned ref's is (§11.11's queue
+//	               holder away (EVS_HOLDER_OFFLINE) with nothing sent, or a store that is changing hands and refuses it
+//	               (MOVING, MOVED; §11.13), is accepted as an owned ref's is (§11.11's queue
 //	               row; STORAGE-814 T46): git update-ref new old, LOCAL, ok; a later update of the ref queues behind
 //	               it so, in the order made; the queue publishes them once the holder answers, asking again every
 //	               EvsSettings.QueueRetryInterval meanwhile, an owned ref's queue alike, and a tip another device moved
@@ -660,6 +662,13 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		// nothing of it reached the holder: accepted as an owned ref's update is (the file header's away row)
 		return self.receiveAway(ctx, refId, update, command)
 	}
+	if evsQueueStoreCutover(err) && self.client.queueApplies() {
+		// the store took nothing of it, as it is changing hands: the queue holds it for the next holder (the same row)
+		if err := self.takeBack(ctx, refId, update, EvsJournalReceived); err != nil {
+			return ng("the ref's state cannot be written")
+		}
+		return self.receiveAway(ctx, refId, update, command)
+	}
 	if err != nil {
 		return self.answerRefusal(ctx, refId, update, command, err, sent, publishCtx)
 	}
@@ -693,6 +702,10 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 // What git says where the store's device is at its cap or its disk's reserve (owner decision 816), with the command that
 // shows which.
 const evsGitStorageFullRefusal = "storage full: the device that holds the store has no room, see ur storage status"
+
+// What git says on the device that holds the store while the store goes to another one: that device keeps no write queue
+// to hold the push in (§11.11), so the person sends it again, and the command shows when.
+const evsGitStorageMovingRefusal = "storage is moving to another device: push again once ur storage status shows it there"
 
 // A publish's error as git hears it (DESIGN-DETAILS 8.2.8's answers): non-fast-forward only when the tip moved and no
 // attempt is in the history; an unknown outcome pending, the update kept SENT; storage full where the store's device has
@@ -742,6 +755,9 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 		// no wait ends it: the store's device has to get room first
 		drop()
 		return ng(evsGitStorageFullRefusal)
+	case evsQueueStoreCutover(err):
+		drop()
+		return ng(evsGitStorageMovingRefusal)
 	case isEvs && evsError.RefusesNothing():
 		drop()
 		return ng("busy")
@@ -969,8 +985,8 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 	return answer
 }
 
-// A shared ref's update the store's holder was away for, nothing of it sent (the file header's away row; §11.11's queue
-// row): accepted as an owned ref's is, its RECEIVED update LOCAL once git update-ref new old moved the local ref, `ok`,
+// A shared ref's update the store's holder was away for, nothing of it sent, or that a store changing hands refused (the
+// file header's away row; §11.11's queue row): accepted as an owned ref's is, its RECEIVED update LOCAL once git update-ref new old moved the local ref, `ok`,
 // and the queue publishes it once the holder answers, trying again every QueueRetryInterval meanwhile; a tip another
 // device moved meanwhile answers 412 TIP and settle moves the commits to a conflict branch (the write queue's settle).
 // A holder that went silent while the push went up can be this device's own removal, learned by the time the push fails:
@@ -1160,8 +1176,9 @@ func (self *EvsGitReceiver) queueRound(ctx context.Context) time.Time {
 			// tried again at the interval; a final refusal, and no enrolled client, hold instead (publishQueued)
 			delay := self.settings.QueueInterval
 			if refusal, ok := EvsErrorOf(err); ok && (evsLocalNoRoom(refusal) || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED ||
-				refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING) {
-				// each try seals and sends the whole push, and somebody has to make room or restore the repo first
+				refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING || evsQueueStoreCutover(err)) {
+				// each try seals and sends the whole push, and somebody has to make room or restore the repo first, or the
+				// store's move has to end
 				delay = self.settings.QueueRetryInterval
 			}
 			self.queue(refId, delay)
@@ -1568,12 +1585,12 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 	}
 	if evsError, ok := EvsErrorOf(err); ok {
 		switch {
-		case first != nil && evsError.RefusesNothing() && !evsError.storeFull():
-			return errors.Join(err, self.takeBack(ctx, refId, last))
+		case first != nil && (evsError.RefusesNothing() && !evsError.storeFull() || evsQueueStoreCutover(err)):
+			return errors.Join(err, self.takeBack(ctx, refId, last, EvsJournalLocal))
 		case evsLocalNoRoom(evsError):
 			if first != nil {
 				// the device's own write queue waits on it, and sends what makes room meanwhile (evs_queue_deliver.go)
-				return errors.Join(err, self.takeBack(ctx, refId, last))
+				return errors.Join(err, self.takeBack(ctx, refId, last, EvsJournalLocal))
 			}
 			// asked again by itself, but not every QueueInterval: each time seals and sends the whole push again
 			self.client.log.Warningf("[evs]the queue of repo %s ref %s waits for room: %v", self.mount.RepoId, refId, err)
@@ -1605,10 +1622,10 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 }
 
 // Takes back the linked push that carried the updates through last and that evs refused for now: each send of it was
-// answered (EvsErrorOf), so it lands nowhere (I-EVS-3), and its updates wait as LOCAL again. Left SENT they would be
-// asked of the history until the statement's bound and JournalResolveMargin have passed, and the push would not go though
-// the store takes it, nor would the write queue hear that it waits for room.
-func (self *EvsGitReceiver) takeBack(ctx context.Context, refId Id, last *EvsJournalUpdate) error {
+// answered (EvsErrorOf), so it lands nowhere (I-EVS-3), and its updates are in state again, LOCAL for the queue's. Left
+// SENT they would be asked of the history until the statement's bound and JournalResolveMargin have passed, and the push
+// would not go though the store takes it, nor would the write queue hear that it waits for room.
+func (self *EvsGitReceiver) takeBack(ctx context.Context, refId Id, last *EvsJournalUpdate, state EvsJournalState) error {
 	return self.withApply(ctx, refId, func() error {
 		journal, err := self.engine.state.journal(refId)
 		if err != nil {
@@ -1616,7 +1633,7 @@ func (self *EvsGitReceiver) takeBack(ctx context.Context, refId Id, last *EvsJou
 		}
 		for _, update := range journal.Updates {
 			if update.State == EvsJournalSent && update.Seq <= last.Seq {
-				update.State = EvsJournalLocal
+				update.State = state
 			}
 		}
 		journal.Attempts = slices.DeleteFunc(journal.Attempts, func(attempt *EvsJournalAttempt) bool {

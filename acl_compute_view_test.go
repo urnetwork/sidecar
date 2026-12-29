@@ -234,6 +234,17 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 		person := testSpendParse(t, testSpendSignedBy(t, phone.sidecarId, phone.key, body))
 		testSpendExpect(t, name, Spendable(person, input, states, nil), "")
 	}
+	// whether the person's unlock of this computer counts, which the document alone says
+	requireUnlock := func(name string, want bool) {
+		t.Helper()
+		states, err := follower.ApprovalStates(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if admits := states.(SpendUnlockState).EvidenceAdmitsUnlock(fetch); admits != want {
+			t.Errorf("%s: an unlock counts: %t, want %t", name, admits, want)
+		}
+	}
 	var previousAllow *StoredApprovalDecision
 	for _, step := range []struct {
 		policy string
@@ -305,6 +316,9 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 		if previousAllow != nil && !step.want {
 			requirePerson("a deny has compiled but has yet to install", previousAllow)
 		}
+		if step.policy != "" {
+			requireUnlock(step.policy+" has compiled but has yet to install", local.EvidenceAdmitsUnlock(nil))
+		}
 		if !acl.installWithLock(client.State()) {
 			t.Fatalf("config %d did not install", version)
 		}
@@ -364,6 +378,13 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 			previousAllow = nil
 		}
 	}
+	// a device that joins leaves the document as it is, so the unlock counts before the engine has installed the entry
+	requireUnlock("the document is installed", true)
+	net.admitDevice(net.owner, net.device("owner laptop", net.ownerMemberId), 0)
+	if follower.approvalPolicyCurrent(client.State(), follower.AclLocal()) {
+		t.Fatal("the entry is installed already")
+	}
+	requireUnlock("a device joined", true)
 }
 
 // The network's floor and providers reach ComputeModelGate through the view: below the floor or outside the providers
