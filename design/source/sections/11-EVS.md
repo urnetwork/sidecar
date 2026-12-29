@@ -3580,9 +3580,9 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           record's pin and the ref's path-epoch floors to the head and its epochs, so exactly the incident's lost
           paths show as a loss (11.9's reader row; owner decision 403); a versionless path re-seeds content only for
           versions its devices hold, staged content as
-          ordinary segment uploads, and its replaced versions as statements and entry versions reading `collected`; content
-          that a later version took over (11.7's on row) or that a push carried to another path isn't replaced, whatever
-          the path's newest version names;
+          ordinary segment uploads, and its replaced versions as statements and entry versions reading `collected`,
+          also where a mirror still holds their content; content that a later version took over (11.7's on row) or that
+          a push carried to another path isn't replaced, whatever the path's newest version names;
           a re-seeded replacement purges as a commit does, and re-seeds take only versions past the current head, so
           no stale mirror returns purged content; DROP pushes replay with the rest of history, and listed content a
           stale mirror still holds returns only until the re-seeded repo's drops, run again from their signed state

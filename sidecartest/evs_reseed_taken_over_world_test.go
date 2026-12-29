@@ -71,6 +71,62 @@ func TestReseedRunAgainKeepsContentThatAVersionTookOverEndToEnd(t *testing.T) {
 	}
 }
 
+// The mirror still holds a removed file's content, which its own history says is gone. A walk that starts over doesn't send
+// it, so evs, which lets go of it, has nothing to refuse.
+func TestReseedRunAgainLeavesARemovedFilesContentEndToEnd(t *testing.T) {
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	writer := world.device("w", nil)
+	mirrorWorldAdmin(world, "w")
+	mirror := newWorldMirror(t, world, writer)
+	kept := bytes.Repeat([]byte("kept"), 100000)
+	if _, err := writer.writeSetting("a", bytes.Repeat([]byte("abc"), 200000), sidecar.EvsVersioningOff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mirror.Sync(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: "a", Remove: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"b", "c"} {
+		if _, err := writer.writeSetting(path, kept, sidecar.EvsVersioningOn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := mirror.Sync(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if held := mirrorKeys(t, mirror, sidecar.EvsMirrorSegments); len(held) != 3 {
+		t.Fatalf("the mirror holds %d segments", len(held))
+	}
+
+	purger := world.loseSiteReseedCutOff(4)
+	args := &sidecar.EvsReseedArgs{IncidentId: []byte("site-loss")}
+	refId := world.mainRefId(writer)
+	result, err := world.reseed(writer, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref := reseedRefOf(t, result, refId); ref.Version != 3 || ref.Stopped == nil {
+		t.Fatalf("the first run ended at %d, stopped by %v", ref.Version, ref.Stopped)
+	}
+	world.purgeDue(purger)
+	world.setIntercept(nil)
+	if result, err = world.reseed(writer, args); err != nil {
+		t.Fatal(err)
+	}
+	if ref := reseedRefOf(t, result, refId); !result.Whole() || result.CollectedCount != 1 {
+		t.Errorf("the second run ended at %d of %d, stopped by %v, %d segments gone", ref.Version, ref.MirrorVersion, ref.Stopped, result.CollectedCount)
+	}
+	if held := world.segmentKeys(); len(held) != 2 {
+		t.Errorf("the store holds %d segments", len(held))
+	}
+	read := &bytes.Buffer{}
+	if _, err := world.device("r", nil).repo.ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: "c"}, read); err != nil || !bytes.Equal(read.Bytes(), kept) {
+		t.Errorf("c: %d bytes, %v", read.Len(), err)
+	}
+}
+
 // Loses the site and starts the new one's purge; each re-seed call from the callCount-th on gets no answer, until
 // setIntercept clears it.
 func (self *epochWorld) loseSiteReseedCutOff(callCount int) *evsservice.Purger {
