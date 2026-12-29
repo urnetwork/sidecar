@@ -21,6 +21,8 @@ type testPlacedChild struct {
 	held     func()
 	read     func()
 	canceled chan struct{}
+	// Whether its run over there was tainted when it ended.
+	tainted bool
 }
 
 // The fake remote ran the declared check.
@@ -44,7 +46,7 @@ func (self *testPlacedChild) parentAnswer(ctx context.Context) (*HarnessOrigin, 
 		self.read()
 	}
 	canonical, err := self.check(ctx, self.parent, "true")
-	return HarnessRunOrigin(Id{3}, Id{4}, true), canonical, err
+	return HarnessRunOrigin(Id{3}, Id{4}, self.tainted), canonical, err
 }
 
 // A real work_plan tool is the entire signed ceiling for the step.
@@ -108,15 +110,26 @@ func testHarnessPortableStep(t *testing.T) (*harnessAgent, *testPlacedChild, *bo
 	return agent, child, &allowed
 }
 
-// DUE-19. The authenticated parent queue owns a terminal receipt exactly
-// once. Workspace work cannot piggyback on the permitted launch.
+// DUE-19, DUE-17. The authenticated parent queue owns a terminal receipt exactly
+// once. Workspace work cannot piggyback on the permitted launch. After the answer
+// of an untainted run the parent's next step may go to another computer too, and
+// after a tainted one's the steps stay here (Q-HARN-8 (b), decision 1687).
 func TestHarnessHostsPlaceIndependentStep(t *testing.T) {
-	agent, child, _ := testHarnessPortableStep(t)
-	child.finish()
-	child.finish()
-	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkDone || !strings.Contains(agent.steering[0].text, "true") || !agent.run.Tainted() || !agent.run.readerValues("true") ||
-		len(agent.harness.hosts.hosts[Id{2}].active) != 0 {
-		t.Fatal("the checked child did not release its lease or settle exactly once")
+	for _, tainted := range []bool{false, true} {
+		agent, child, _ := testHarnessPortableStep(t)
+		child.tainted = tainted
+		child.finish()
+		child.finish()
+		if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkDone || !strings.Contains(agent.steering[0].text, "true") || !agent.run.readerValues("true") ||
+			len(agent.harness.hosts.hosts[Id{2}].active) != 0 {
+			t.Fatal("the checked child did not release its lease or settle exactly once")
+		}
+		next := AgentWorkStep{Id: "next", Title: "Compare again", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare again",
+			AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
+		if agent.run.Tainted() != tainted || agent.portableStep(next) == tainted {
+			t.Fatalf("after the answer of a run tainted %t the parent's run is tainted %t, and its next step may go to another computer: %t",
+				tainted, agent.run.Tainted(), agent.portableStep(next))
+		}
 	}
 }
 
