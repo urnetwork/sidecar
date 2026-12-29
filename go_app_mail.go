@@ -34,7 +34,7 @@ func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest
 		return nil, nil, newGoAppError(GoAppCodeRefused, "the mail holds one of the network's own keys, or that can't be checked now", err)
 	}
 	runId, agentId := run.harness.Id(), run.harness.AgentId()
-	draft := &MailSendArgs{From: args.From, To: args.To, Cc: args.Cc, Subject: args.Subject, Text: args.Text,
+	draft := &MailSendArgs{From: args.From, To: args.To, Cc: args.Cc, Subject: args.Subject, Text: args.Text, AgainMillis: args.AgainMillis,
 		Action: MailConfigActionArgs{RunId: &runId, AgentId: &agentId, Summary: "Sent by the Go app " + run.name + "."}}
 	marked := &goAppActKind{kind: request.name(), digest: goAppDigest(args)}
 	// before the gate is asked whether it asks: the person decides once, on this mail, and gives no permission beside it
@@ -65,7 +65,7 @@ func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	if err != nil {
 		return nil, nil, goAppMailError(err)
 	}
-	answer := &wire.MailResult{Recipients: []*wire.MailRecipient{}}
+	answer := &wire.MailResult{Recipients: []*wire.MailRecipient{}, SentBeforeMillis: mailSentBeforeMillis(result)}
 	for _, recipient := range result.Recipients {
 		answer.Recipients = append(answer.Recipients, &wire.MailRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome)})
 	}

@@ -55,6 +55,7 @@ type DaemonMailOnApprovalSendParams struct {
 	ReplySubject string           `json:"reply_subject,omitempty"`
 	DraftId      *Id              `json:"draft_id,omitempty"`
 	Files        []*MailDraftFile `json:"files,omitempty"`
+	AgainMillis  int64            `json:"again_ms,omitempty"`
 }
 
 // mail.on_approval.address's params.

@@ -30,7 +30,20 @@ var (
 	_ SidecarEffectStanding  = (*mailRemoteSendEffect)(nil)
 	_ SidecarEffectTakenBack = (*mailSendEffect)(nil)
 	_ SidecarEffectTakenBack = (*mailRemoteSendEffect)(nil)
+	_ SidecarEndedEffect     = (*mailSendEffect)(nil)
+	_ SidecarEndedEffect     = (*mailRemoteSendEffect)(nil)
 )
+
+// See SidecarEndedEffect and MailSendArgs.AgainMillis: a use done by the time
+// that the person was told of no longer answers for the mail.
+func (self *mailSendEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	return self.content != nil && self.content.draft != nil && doneAt.UnixMilli() <= self.content.draft.AgainMillis
+}
+
+// As mailSendEffect's.
+func (self *mailRemoteSendEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	return self.request != nil && doneAt.UnixMilli() <= self.request.AgainMillis
+}
 
 // See SidecarEffectTakenBack (mail_send_taken_back.go). A draft that nobody planned can't be compared, so it asks.
 func (self *mailSendEffect) TakenBack(ctx context.Context) (bool, time.Time) {
