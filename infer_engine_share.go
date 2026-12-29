@@ -173,11 +173,13 @@ type inferEnginePool struct {
 	instances []*inferEngineInstance
 	// counts calls, for least recently used
 	count uint64
+	// the chat template of the model's conversations, empty for its file's
+	template string
 }
 
 // A pool over models, one engine each, loaded with settings.
 func newInferEnginePool(models []inferEngineModel, settings *inferEngineLoadSettings) *inferEnginePool {
-	pool := &inferEnginePool{}
+	pool := &inferEnginePool{template: settings.Template}
 	for _, model := range models {
 		pool.instances = append(pool.instances, &inferEngineInstance{model: model, openings: newInferEngineOpenings(model, settings)})
 	}

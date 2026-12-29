@@ -421,8 +421,8 @@ func inferFreshToolCallId() string {
 }
 
 // What a conversation of params' call in mode opens with, without its earlier turns.
-func inferEngineConfigOf(params *inferEngineGenerateParams, system string, mode inferEngineMode) (*inferEngineConversationConfig, error) {
-	config := &inferEngineConversationConfig{System: system, Mode: mode, Thinking: params.Effort != InferEffortOff, Sampling: params.Sampling}
+func inferEngineConfigOf(params *inferEngineGenerateParams, template string, system string, mode inferEngineMode) (*inferEngineConversationConfig, error) {
+	config := &inferEngineConversationConfig{Template: template, System: system, Mode: mode, Thinking: params.Effort != InferEffortOff, Sampling: params.Sampling}
 	switch mode {
 	case inferEngineModeTools:
 		tools, err := inferEngineToolsJson(params.Tools)
@@ -584,7 +584,7 @@ func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGener
 	case params.Schema != nil:
 		mode = inferEngineModeSchema
 	}
-	config, configErr := inferEngineConfigOf(params, system, mode)
+	config, configErr := inferEngineConfigOf(params, pool.template, system, mode)
 	opening := [sha256.Size]byte{}
 	if configErr == nil {
 		opening, configErr = inferEngineOpeningHash(config)
@@ -615,7 +615,7 @@ func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGener
 	}
 	if schemaAfter && !turn.called {
 		// the model answered without a tool, so the answer is the schema's, on a final turn
-		config, err := inferEngineConfigOf(params, system, inferEngineModeSchema)
+		config, err := inferEngineConfigOf(params, pool.template, system, inferEngineModeSchema)
 		if err != nil {
 			return nil, err
 		}

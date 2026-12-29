@@ -536,7 +536,11 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 			instances = count
 		}
 	}
-	params.Settings = newInferEngineLoadSettings(self.settings, backend, call.Entry.ContextWindow, instances)
+	template, err := inferReleaseTemplate(local.template)
+	if err != nil {
+		return nil, newInferError(InferErrorEngineFailed, "%s", err)
+	}
+	params.Settings = newInferEngineLoadSettings(self.settings, backend, call.Entry.ContextWindow, instances, template)
 	return &inferEnginePlan{
 		backend: backend, instances: instances, params: params,
 		memoryByteCount: int64(instances) * local.MinMemoryByteCount, deviceMemoryByteCount: device.MemoryByteCount,

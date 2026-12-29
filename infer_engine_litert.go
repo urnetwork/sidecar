@@ -91,6 +91,7 @@ type inferEngineLiteRtApi struct {
 	thinkingConfigDelete          func(config uintptr)
 	conversationConfigCreate      func(out *uintptr) int32
 	conversationConfigSetSession  func(config uintptr, sessionConfig uintptr) int32
+	conversationConfigSetTemplate func(config uintptr, template string) int32
 	conversationConfigSetSystem   func(config uintptr, contentJson string) int32
 	conversationConfigSetMessages func(config uintptr, messagesJson string) int32
 	conversationConfigSetTools    func(config uintptr, toolsJson string) int32
@@ -148,6 +149,7 @@ func (self *inferEngineLiteRtApi) symbols() []inferEngineLiteRtSymbolOf {
 		{name: "litert_lm_thinking_config_delete", function: &self.thinkingConfigDelete},
 		{name: "litert_lm_conversation_config_create", function: &self.conversationConfigCreate},
 		{name: "litert_lm_conversation_config_set_session_config", function: &self.conversationConfigSetSession},
+		{name: "litert_lm_conversation_config_set_prompt_template", function: &self.conversationConfigSetTemplate},
 		{name: "litert_lm_conversation_config_set_system_message", function: &self.conversationConfigSetSystem},
 		{name: "litert_lm_conversation_config_set_messages", function: &self.conversationConfigSetMessages},
 		{name: "litert_lm_conversation_config_set_tools", function: &self.conversationConfigSetTools},
@@ -417,6 +419,13 @@ func (self *inferEngineLiteRtModel) create(config *inferEngineConversationConfig
 	}); err != nil {
 		return nil, err
 	}
+	if config.Template != "" {
+		if err := api.do("litert_lm_conversation_config_set_prompt_template", func() int32 {
+			return api.conversationConfigSetTemplate(conversationConfig, config.Template)
+		}); err != nil {
+			return nil, err
+		}
+	}
 	if config.System != "" {
 		// the message's content alone
 		system, err := json.Marshal([]*inferEngineContentPart{{Type: "text", Text: config.System}})
@@ -463,7 +472,7 @@ func (self *inferEngineLiteRtModel) create(config *inferEngineConversationConfig
 	}); err != nil {
 		return nil, err
 	}
-	return &inferEngineLiteRtConversation{model: self, conversation: conversation, schema: string(config.Schema)}, nil
+	return &inferEngineLiteRtConversation{model: self, conversation: conversation, template: config.Template, schema: string(config.Schema)}, nil
 }
 
 // Gives conversationConfig the call's temperature and top-p, each the model's usual one where the call names the other
@@ -514,6 +523,8 @@ func (self *inferEngineLiteRtModel) close() {
 type inferEngineLiteRtConversation struct {
 	model        *inferEngineLiteRtModel
 	conversation uintptr
+	// what it was opened with
+	template string
 	// schema mode: the JSON schema each answer follows
 	schema string
 	// a copy of an opening that was sent nothing yet, and about how many tokens it has that an earlier call read
@@ -673,7 +684,7 @@ func (self *inferEngineLiteRtConversation) joined(turns []*inferEngineMessage) (
 		return nil, errInferEngineTurnsUnfit
 	}
 	rendered := func(turns ...*inferEngineMessage) (string, error) {
-		config := &inferEngineConversationConfig{Mode: inferEngineModePlain}
+		config := &inferEngineConversationConfig{Template: self.template, Mode: inferEngineModePlain}
 		last, err := json.Marshal(turns[len(turns)-1])
 		if err != nil {
 			return "", err
@@ -735,7 +746,7 @@ func (self *inferEngineLiteRtConversation) clone(schema string) (*inferEngineLit
 	}); err != nil {
 		return nil, err
 	}
-	return &inferEngineLiteRtConversation{model: self.model, conversation: conversation, schema: schema}, nil
+	return &inferEngineLiteRtConversation{model: self.model, conversation: conversation, template: self.template, schema: schema}, nil
 }
 
 // An opening in LiteRT-LM v0.21.0, whose C API reads no opening on its own: a conversation reads its system text and tools

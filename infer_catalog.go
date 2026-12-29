@@ -236,6 +236,8 @@ type InferLocalModel struct {
 	Accelerators []InferAccelerator `json:"accelerators"`
 	// Decode rates measured on reference devices, on what this device has too.
 	DecodeRates []*InferDecodeRate `json:"decode_rates,omitempty"`
+	// The chat template that the engine writes its conversations by; nil for the one in its file. It isn't shown.
+	template *InferManifestTemplate
 }
 
 // A copy sharing nothing. A nil file or rate stays nil, for the entry's check to refuse, since an entry is copied
@@ -876,6 +878,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 				MinMemoryByteCount: model.MinMemoryByteCount,
 				Accelerators:       model.Accelerators,
 				DecodeRates:        decodeRates,
+				template:           model.Template,
 			},
 			Unavailable: unavailable,
 		})

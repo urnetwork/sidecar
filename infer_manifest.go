@@ -282,6 +282,9 @@ type InferManifestModel struct {
 	Accelerators []InferAccelerator `json:"accelerators"`
 	// Its files, at least one.
 	Files []*InferManifestModelFile `json:"files"`
+	// The chat template that the engine writes its conversations by (infer_engine_template.go), in place of the one in its
+	// file; absent leaves the file's.
+	Template *InferManifestTemplate `json:"template,omitempty"`
 	// Decode rates measured on reference devices.
 	DecodeRates []*InferDecodeRate `json:"decode_rates"`
 }
@@ -550,6 +553,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	}
 	if len(self.Files) == 0 {
 		return fault("no file")
+	}
+	if self.Template != nil && !self.Template.valid() {
+		return fault("a chat template without a name of its own and a pin")
 	}
 	names := map[string]bool{}
 	for _, file := range self.Files {
