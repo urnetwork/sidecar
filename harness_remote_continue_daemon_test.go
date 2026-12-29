@@ -77,21 +77,21 @@ func TestARunGoesOnInTheMembersEnclaveFromUr(t *testing.T) {
 			target, err := world.link.LocalTarget(t.Context(), "studio")
 			if err != nil || target.EnclaveId != world.host.id || target.SidecarId != world.host.device || target.Name != "studio" ||
 				target.Incarnation != world.host.incarnation || target.SponsorId != world.devices.net.member {
-				t.Fatalf("the enclave to go on in: %+v, %v", target, err)
+				t.Fatalf("%s: the enclave to go on in: %+v, %v", name, target, err)
 			}
 			if count := world.dials.Load(); count != 0 {
-				t.Fatalf("looking for the enclave gave it %d links", count)
+				t.Fatalf("%s: looking for the enclave gave it %d links", name, count)
 			}
 			started, err := world.link.SendContinuation(t.Context(), world.plan(target))
 			if started != nil || !errors.Is(err, ErrSessionContinueRefused) {
-				t.Fatalf("the enclave's own answer: %+v, %v", started, err)
+				t.Fatalf("%s: the enclave's own answer: %+v, %v", name, started, err)
 			}
 			dials := world.dials.Load()
 			if dials == 0 {
-				t.Fatal("the enclave got no link")
+				t.Fatalf("%s: the enclave got no link", name)
 			}
 			if held := world.held(t); held != 0 {
-				t.Errorf("%d links are held after the answer", held)
+				t.Errorf("%s: %d links are held after the answer", name, held)
 			}
 			if !hosted {
 				return
@@ -145,7 +145,7 @@ func TestARunFromUrGoesOnInNoOtherEnclave(t *testing.T) {
 	network := world.devices.net
 	network.mustPost(network.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 		network.revocation(network.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-	world.core.ConfigFollower().Client().position.Set(network.n)
+	testFollowStatements(t, world.core, network)
 	if target, err := world.link.LocalTarget(t.Context(), "studio"); target != (SessionEnclaveTarget{}) || !errors.Is(err, ErrSessionContinueEnclave) {
 		t.Errorf("a removed device finds the enclave: %+v, %v", target, err)
 	}

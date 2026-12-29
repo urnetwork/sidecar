@@ -592,10 +592,10 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkOptional(parsed); err != nil {
 		return nil, err
 	}
-	if err := self.checkValues(parsed, signedAt); err != nil {
+	if err := self.checkEnclaves(parsed); err != nil {
 		return nil, err
 	}
-	if err := self.checkEnclaves(parsed); err != nil {
+	if err := self.checkValues(parsed, signedAt); err != nil {
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
