@@ -77,7 +77,20 @@ type subprotocolReply struct {
 
 // The StreamReject of code answering a StreamOpen on streamId, a stream frame.
 func streamRejectReply(destinationId connect.Id, transferKey connect.TransferKey, streamId uint64, code protocol.StreamRejectCode) subprotocolReply {
-	body, err := proto.Marshal(&protocol.StreamReject{Code: uint32(code)})
+	return streamRejectReplyOf(destinationId, transferKey, streamId, &protocol.StreamReject{Code: uint32(code)})
+}
+
+// The gate's StreamReject of an open on a session that moved to another epoch since its Hello: INVALID as its other refusals are, with
+// the wait that tells the opener so (streamMovedRetryAfterMs).
+func streamMovedRejectReply(destinationId connect.Id, transferKey connect.TransferKey, streamId uint64) subprotocolReply {
+	return streamRejectReplyOf(destinationId, transferKey, streamId, &protocol.StreamReject{
+		Code:         uint32(protocol.StreamRejectCode_SR_INVALID),
+		RetryAfterMs: streamMovedRetryAfterMs,
+	})
+}
+
+func streamRejectReplyOf(destinationId connect.Id, transferKey connect.TransferKey, streamId uint64, reject *protocol.StreamReject) subprotocolReply {
+	body, err := proto.Marshal(reject)
 	if err != nil {
 		// two integers always encode
 		panic(err)

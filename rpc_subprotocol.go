@@ -164,6 +164,8 @@ type Subprotocol struct {
 	// sources with a queue, which is to say a worker
 	sourceIdPeers      map[connect.Id]*subprotocolPeer
 	sourceIdIdentities map[connect.Id]subprotocolPeerIdentity
+	// the session of each peer that moved to another epoch than its Hello proved, until the peer's next Hello (sessionMovedUnproved)
+	sourceIdMovedSessions map[connect.Id]subprotocolSessionSlot
 	// the last verified Hello's serial, one up per Hello this dispatcher verified (rpc_peer.go)
 	helloSerial uint64
 	// request types and their functions, as setMessageTypeDispatch registered them
@@ -482,6 +484,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		senderDone:            make(chan struct{}),
 		sourceIdPeers:         map[connect.Id]*subprotocolPeer{},
 		sourceIdIdentities:    map[connect.Id]subprotocolPeerIdentity{},
+		sourceIdMovedSessions: map[connect.Id]subprotocolSessionSlot{},
 		messageTypeDispatches: map[uint32]*subprotocolDispatch{},
 		helloFlights:          map[connect.Id]*helloFlight{},
 		helloResultWaitCounts: map[connect.Id]int{},
@@ -696,6 +699,10 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 			self.stats.identityRefusedCount.Add(1)
 			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN {
 				// no stream before a verified Hello: an open is rejected INVALID (§6.4)
+				if self.sessionMovedUnproved(sourceId, session) {
+					self.offerReply(streamMovedRejectReply(sourceId, peer.TransferKey, envelope.StreamId))
+					return
+				}
 				self.offerReply(streamRejectReply(sourceId, peer.TransferKey, envelope.StreamId, protocol.StreamRejectCode_SR_INVALID))
 				return
 			}
