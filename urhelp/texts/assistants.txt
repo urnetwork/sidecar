@@ -1,0 +1,26 @@
+ur assistants: let ChatGPT, Claude and others use your tools from outside
+
+An assistant on the web or a phone can then ask to read your files, mail,
+sessions or devices through this computer while it is on. You approve each one
+by itself, with what it may read and until when, and what it reads goes to its
+company. By itself this shows how it is set, the address, and the assistants,
+each with a number. on and off ask you first.
+
+Options:
+  on   let assistants ask
+  off  let none in any more, and remove those there are
+  connect  take new assistants for a while; add the address to the assistant as
+      an MCP server, sign in there, and approve it with ur approve
+  --enclave=<name>  through this enclave of yours, not this computer
+
+Examples:
+  ur assistants on
+      turns it on, after your yes
+  ur assistants connect
+      the address for a new assistant
+  ur assistants
+      who is connected
+
+See also:
+  ur assistants remove
+  ur approve

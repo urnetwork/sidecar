@@ -1,0 +1,29 @@
+ur mcp: gives the agent that starts it ur's tools, over MCP
+
+Codex, Claude Code, Grok, Antigravity and other tools start this by themselves
+once ur install has set them up, and stop it with the session. Its tools read
+and write your repositories, mail, calendar and more, and ask you before
+anything goes out. With --enclave it reaches your network's own MCP server in
+protected hardware instead; run in a terminal, that form signs you in there.
+
+Options:
+  --agent=<name>  the name that the agent goes by in your network; one from the
+      folder's .ur file or for the session if left out
+  --harness=<name>  the tool that starts it, such as claude, so that its runs
+      are counted to it
+  --mcp-evs-read-extension=<name>
+      for a tool that measures what it reads of your files: the name of the MCP
+      extension both speak, as in vendor/name
+  --enclave=<net>  this network's MCP enclave
+  --require-ech  only if the enclave's name stays hidden from who is on the way;
+      without it, ur says where it doesn't
+
+Examples:
+  ur mcp --agent=garden
+      what a tool starts for the agent garden
+  ur mcp --enclave=plum-works
+      signs you in at that network's MCP enclave
+
+See also:
+  ur install
+  ur doctor

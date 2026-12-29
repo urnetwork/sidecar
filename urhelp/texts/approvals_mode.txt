@@ -1,0 +1,19 @@
+ur approvals mode: who answers when an agent asks: you, or a check
+
+With auto a check on this computer approves what looks harmless and leaves the
+rest to you. It needs your yes to what it may do once, with ur disclosures. ur
+asks you before it changes this.
+
+Options:
+  auto  the check decides first
+  ask   everything comes to you
+
+Examples:
+  ur approvals mode auto
+      lets the check decide, after your yes
+  ur approvals mode ask
+      asks you about everything again
+
+See also:
+  ur approvals check
+  ur approvals

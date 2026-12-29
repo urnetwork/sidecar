@@ -1,0 +1,23 @@
+ur redactions: what is taken out of your history, and what ur asks about
+
+ur looks for passwords and keys in what your agents read and write, and asks you
+about each new one. By itself this shows the open questions, then each value
+decided on, never whole, with where it went and how far your devices are in
+taking it out. ur asks you before it changes anything.
+
+Options:
+  redact  take these values out of your history, and keep them out
+  keep    leave them as they are
+  <entry>  a value's id, or its first 8 characters or more; several are fine
+
+Examples:
+  ur redactions
+      the questions, and what was decided
+  ur redactions redact 3f9a1c07 b2d4e688
+      takes both out, after your yes
+  ur redactions keep 3f9a1c07
+      that one was no secret
+
+See also:
+  ur redact
+  ur secrets

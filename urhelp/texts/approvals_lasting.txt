@@ -1,0 +1,13 @@
+ur approvals lasting: everything you approved for more than one time
+
+Lists it for all your devices: shared programs, schedules, repositories, open
+ports, assistants and more, each with what it allows, until when, and its id.
+
+Examples:
+  ur approvals lasting
+      the list
+  ur approvals lasting --json
+      the same, for a program
+
+See also:
+  ur approvals take-back

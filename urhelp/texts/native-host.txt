@@ -1,0 +1,20 @@
+ur native-host: how the URnetwork browser extension reaches ur
+
+A browser starts this when the extension asks for it, and talks with it on
+standard input and output. It shows the extension how ur is, and gives a web
+page the sign-in from Burner that you unlocked. It signs nothing, and it never
+answers for you.
+
+Options:
+  --parent-window=<window>  the browser's window, which the browser fills in
+  <argument>  what the browser adds, such as the extension's address
+
+Examples:
+  ur native-host < request.bin
+      answers one request as a browser would send it
+  ur native-host chrome-extension://plumlantern/ < request.bin
+      the same, with the extension that asks
+
+See also:
+  ur install
+  ur burner

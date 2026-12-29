@@ -1,0 +1,16 @@
+ur assistants remove: take an assistant's access away
+
+It is signed out at once and reads nothing more. What it read stays with its
+company. ur asks you first.
+
+Options:
+  <n>  its number in ur assistants
+
+Examples:
+  ur assistants remove 1
+      the first one in the list, after your yes
+  ur assistants remove 2 --network=plum-home
+      the second one of that network
+
+See also:
+  ur assistants

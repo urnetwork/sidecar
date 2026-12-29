@@ -1,0 +1,15 @@
+ur redactions rotate: a new key for finding your secrets again
+
+ur recognizes a secret it took out by a key of yours, and not by the secret. If
+you think that somebody got that key, this makes a new one for what you decide
+from now on. Whoever has the old one can still test guesses at the secrets
+decided before, so change those. ur asks you first.
+
+Examples:
+  ur redactions rotate
+      a new key, after your yes
+  ur redactions rotate --network=plum-home
+      the same for one of your networks
+
+See also:
+  ur redactions
