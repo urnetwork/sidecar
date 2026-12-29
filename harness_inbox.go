@@ -71,12 +71,14 @@ func (self *harnessAgent) startInboxRun(message *harnessInboxMessage, claim func
 	return true
 }
 
-// Puts the waiting messages before the request the run is about to make, none for a run whose taint did not persist. A
-// journal that fails ends the run, as for any message.
-func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*HarnessPiMessage) error {
+// Puts the waiting messages before the request the run is about to make, none for a run whose taint did not persist, and
+// answers them as a model reads them, for an agent whose model another harness calls (harness_driven.go). A journal that
+// fails ends the run, as for any message.
+func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*HarnessPiMessage) ([]string, error) {
 	if !self.hearsInbox() {
-		return nil
+		return nil, nil
 	}
+	texts := []string{}
 	for _, waiting := range self.harness.inbox.next(self) {
 		if waiting.untrusted {
 			if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
@@ -86,10 +88,15 @@ func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*Harn
 		}
 		message := self.userMessage(&harnessInput{text: waiting.text})
 		if _, err := self.journalMessage(ctx, message, waiting.untrusted, waiting.sender); err != nil {
-			return err
+			return texts, err
 		}
 		waiting.delivered()
 		self.emitDeliveredMessage(message, newMessages)
+		text := waiting.text
+		if waiting.untrusted {
+			text = self.run.Untrusted(waiting.sender, waiting.text)
+		}
+		texts = append(texts, text)
 	}
-	return nil
+	return texts, nil
 }
