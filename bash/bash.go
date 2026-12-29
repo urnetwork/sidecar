@@ -50,6 +50,9 @@ type Args struct {
 	Dir string
 	// The environment it sees, and nothing of this process's.
 	Env map[string]string
+	// What its messages begin with, "" for bash, and its $1 and on.
+	Name  string
+	Words []string
 	// Commands beside this package's. One of the same name takes the core one's place.
 	Commands map[string]Command
 	// Called with the name of a command there is none of. The answer is said after "command not found", "" for nothing.
@@ -76,19 +79,19 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if settings == nil {
 		settings = DefaultSettings()
 	}
-	stdout, stderr := orDiscard(args.Stdout), orDiscard(args.Stderr)
+	stdout, stderr, name := orDiscard(args.Stdout), orDiscard(args.Stderr), cmp.Or(args.Name, "bash")
 	if settings.ScriptByteCount < len(text) {
 		fmt.Fprintf(stderr, "bash: the script is longer than %d bytes\n", settings.ScriptByteCount)
 		return StatusUsage, nil
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "bash")
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), name)
 	if err != nil {
-		fmt.Fprintln(stderr, syntaxText("bash", err))
+		fmt.Fprintln(stderr, syntaxText(name, err))
 		return StatusUsage, nil
 	}
 
 	if text := prepare(file); text != "" {
-		fmt.Fprintf(stderr, "bash: %s\n", text)
+		fmt.Fprintf(stderr, "%s: %s\n", name, text)
 		return StatusUsage, nil
 	}
 
@@ -114,9 +117,9 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if shell.zone == nil {
 		shell.zone = time.Local
 	}
-	script := &script{shell: shell, name: "bash"}
+	script := &script{shell: shell, name: name}
 	runner, err := script.runner(&scriptArgs{
-		environ: environment{nameValues: args.Env}, dir: args.Dir, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
+		environ: environment{nameValues: args.Env}, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
 	})
 	if err != nil {
 		return StatusUsage, err

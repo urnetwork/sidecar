@@ -29,6 +29,16 @@ type Files interface {
 	SetTime(ctx context.Context, name string, changed time.Time) error
 }
 
+// What Sys answers of an entry that is there by its name and no part of the files around it, as the .git of a repository's
+// folder is. ls shows it and a name reaches it. What goes through whole folders, grep -r, find, cp -r, du and tar, passes
+// it by.
+type Generated struct{}
+
+func isGenerated(info fs.FileInfo) bool {
+	_, ok := info.Sys().(Generated)
+	return ok
+}
+
 // Files that keep what one command changed together, once it has ended, are also this. A removed folder is then one
 // change and not one for each file.
 type CommandFiles interface {

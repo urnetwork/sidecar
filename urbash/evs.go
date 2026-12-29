@@ -5,6 +5,8 @@
 //	evs.go         what a caller gives
 //	evs_files.go   /evs as files
 //	evs_change.go  what a script changed and hasn't saved, for one command and between buffer and sync
+//	mail_files.go  the mailbox as files, /evs/mail
+//	evs_root.go    /evs, the mailbox beside the other repositories
 //	run.go         a script's run
 package urbash
 
@@ -22,8 +24,8 @@ type Evs interface {
 	Repos(ctx context.Context) ([]*Repo, error)
 	// A folder's children, "" for the repository's own.
 	List(ctx context.Context, place *Place) ([]*Entry, error)
-	// A file's newest version without its content.
-	Stat(ctx context.Context, place *Place) (*Version, error)
+	// A file's newest version, with its size where that is wanted.
+	Stat(ctx context.Context, place *Place, sized bool) (*Version, error)
 	Read(ctx context.Context, place *Place, out io.Writer) (*Version, error)
 	// Saves changes of one repository with one signed push, all of them or none, and answers each one's new version.
 	Save(ctx context.Context, repo *Repo, changes []*Change) ([]*Version, error)
@@ -41,6 +43,9 @@ type Repo struct {
 	Locked bool
 	// Why nothing can be saved here, "" where it can.
 	ReadOnly string
+	// Git writes it: what a script changes is in this device's working copy, and nobody else's before git commits and
+	// pushes it.
+	Git bool
 }
 
 // A path in a repository's branch, "" for its default one.
@@ -53,6 +58,8 @@ type Place struct {
 type Entry struct {
 	Name   string
 	Folder bool
+	// It is there by its name and no part of the repository's files, as .git is. What goes through a folder passes it by.
+	Generated bool
 }
 
 type Version struct {
@@ -82,6 +89,9 @@ type Settings struct {
 	ListingAge time.Duration
 	// How many files' sizes a listing asks for at once.
 	StatCount int
+	// How many of an address's newest messages /evs/mail has, and how long a subject or a name is in its names.
+	MessageCount int
+	SlugLength   int
 	// How much of a repository's id tells two of one name apart.
 	IdLength int
 }
@@ -95,5 +105,7 @@ func DefaultSettings() *Settings {
 		ListingAge:    time.Second,
 		StatCount:     8,
 		IdLength:      4,
+		MessageCount:  10000,
+		SlugLength:    60,
 	}
 }

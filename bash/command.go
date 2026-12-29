@@ -28,6 +28,9 @@ type Call struct {
 	Stdout   io.Writer
 	Stderr   io.Writer
 
+	// Something was given on standard input: a pipe or a redirection.
+	hasInput bool
+
 	shell *shell
 	// How many scripts are around the one that calls.
 	depth int
@@ -187,3 +190,6 @@ func isPipeClosed(err error) bool {
 }
 
 func isFolder(info fs.FileInfo) bool { return info != nil && info.IsDir() }
+
+// Whether a pipe or a redirection gave the command a standard input, and not the script its own.
+func (self *Call) HasInput() bool { return self.hasInput }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -40,6 +41,8 @@ type evsState struct {
 	evs      Evs
 	settings *Settings
 	now      func() time.Time
+	// A name of the root that isn't a repository's here, "" for none.
+	taken string
 	// Ends the script, once the person has to be asked or said no.
 	stop func(err error)
 
@@ -107,7 +110,8 @@ func (self *evsState) shownNames(ctx context.Context) (map[string]*Repo, error) 
 		repos = self.repos
 		self.stateLock.Unlock()
 	}
-	nameCounts := map[string]int{}
+	// one that has a taken name is told apart as two of a name are
+	nameCounts := map[string]int{self.taken: 1}
 	for _, repo := range repos {
 		nameCounts[repo.Name] += 1
 	}
@@ -328,21 +332,30 @@ func (self *EvsFiles) absent(ctx context.Context, place *Place) error {
 
 // A file's info. Its size and time are asked for once somebody wants them, since looking around takes neither.
 type evsInfo struct {
-	name string
-	mode fs.FileMode
-	ask  func() *Version
+	name      string
+	mode      fs.FileMode
+	generated bool
+	ask       func() *Version
 }
 
-func (self *evsInfo) Name() string       { return self.name }
-func (self *evsInfo) Mode() fs.FileMode  { return self.mode }
-func (self *evsInfo) IsDir() bool        { return self.mode.IsDir() }
-func (self *evsInfo) Sys() any           { return nil }
+func (self *evsInfo) Name() string      { return self.name }
+func (self *evsInfo) Mode() fs.FileMode { return self.mode }
+func (self *evsInfo) IsDir() bool       { return self.mode.IsDir() }
+func (self *evsInfo) Sys() any {
+	if self.generated {
+		return bash.Generated{}
+	}
+	return nil
+}
 func (self *evsInfo) Size() int64        { return self.ask().ByteCount }
 func (self *evsInfo) ModTime() time.Time { return self.ask().Time }
 
 // siblings asks for the versions of all files of a listing at once, nil for a file alone.
 func (self *EvsFiles) info(ctx context.Context, place *Place, kind placeKind, name string, siblings *versionLoader) fs.FileInfo {
 	mode := fs.FileMode(0o644)
+	if isGitPath(place.Path) {
+		mode = 0o444
+	}
 	if place.Repo != nil && (place.Repo.ReadOnly != "" || place.Ref != "") {
 		mode = 0o444
 	}
@@ -352,7 +365,7 @@ func (self *EvsFiles) info(ctx context.Context, place *Place, kind placeKind, na
 	if place.Repo != nil && place.Repo.Locked {
 		mode = fs.ModeDir
 	}
-	return &evsInfo{name: name, mode: mode, ask: sync.OnceValue(func() *Version {
+	return &evsInfo{name: name, mode: mode, generated: place.Path == gitName, ask: sync.OnceValue(func() *Version {
 		if kind == kindFolder {
 			return &Version{Time: self.now()}
 		}
@@ -364,7 +377,7 @@ func (self *EvsFiles) info(ctx context.Context, place *Place, kind placeKind, na
 				return version
 			}
 		}
-		version, err := self.version(ctx, place)
+		version, err := self.version(ctx, place, true)
 		if err != nil || version == nil {
 			// a listing goes on without what it couldn't learn
 			return &Version{Time: self.now()}
@@ -387,7 +400,7 @@ func (self *EvsFiles) versionsOf(ctx context.Context, places []*Place) *versionL
 		for range min(self.settings.StatCount, len(places)) {
 			group.Go(func() {
 				for place := range waiting {
-					if version, err := self.version(ctx, place); err == nil && version != nil {
+					if version, err := self.version(ctx, place, true); err == nil && version != nil {
 						resultLock.Lock()
 						pathVersions[place.Path] = version
 						resultLock.Unlock()
@@ -405,8 +418,8 @@ func (self *EvsFiles) versionsOf(ctx context.Context, places []*Place) *versionL
 }
 
 // The version of a file in EVS, nil where there is none.
-func (self *evsState) version(ctx context.Context, place *Place) (*Version, error) {
-	version, err := self.evs.Stat(ctx, place)
+func (self *evsState) version(ctx context.Context, place *Place, sized bool) (*Version, error) {
+	version, err := self.evs.Stat(ctx, place, sized)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -511,6 +524,11 @@ func byName(entries []fs.DirEntry) []fs.DirEntry {
 	return entries
 }
 
+// Git's folder in every repository.
+const gitName = ".git"
+
+func isGitPath(path string) bool { return path == gitName || strings.HasPrefix(path, gitName+"/") }
+
 // Why a place can't be changed, nil where it can.
 func (self *EvsFiles) writable(place *Place) error {
 	switch {
@@ -522,6 +540,8 @@ func (self *EvsFiles) writable(place *Place) error {
 		return errors.New(place.Repo.ReadOnly)
 	case place.Ref != "":
 		return errors.New("only a repository's default branch can be changed here")
+	case isGitPath(place.Path):
+		return errors.New("only git changes its own files")
 	}
 	return nil
 }
@@ -590,7 +610,7 @@ func (self *evsState) baseOf(ctx context.Context, place *Place) (*Version, error
 	if known {
 		return version, nil
 	}
-	return self.version(ctx, place)
+	return self.version(ctx, place, false)
 }
 
 func (self *evsState) noteVersion(place *Place, version *Version) {
@@ -796,6 +816,10 @@ func (self *EvsFiles) settle(ctx context.Context, changes *pending) error {
 func (self *evsState) save(ctx context.Context, changes *pending) error {
 	replaced := 0
 	for repo := range changes.repoChanges {
+		if repo.Git {
+			// git has what was there
+			continue
+		}
 		for _, change := range changes.saved(repo) {
 			if change.Base != nil {
 				replaced += 1
@@ -1121,6 +1145,15 @@ func (self *EvsFiles) Sync(ctx context.Context) error {
 		return errNotBuffering
 	}
 	return self.save(ctx, changes)
+}
+
+// Looks at EVS again where a command beside the script's files may have changed it: its folders, and git's files, which a
+// checkout or a merge writes. What the script read of the other files is still what its changes are held to.
+func (self *evsState) Forget() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.placeListings)
+	maps.DeleteFunc(self.placeVersions, func(key placeKey, _ *Version) bool { return key.repo.Git })
 }
 
 // Drops what a buffer still holds, and answers how many changes that were.

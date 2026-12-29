@@ -286,6 +286,9 @@ func (self *differ) folders(ctx context.Context, x string, y string, _ string) i
 			return 2
 		}
 		for _, entry := range entries {
+			if info, err := entry.Info(); err == nil && isGenerated(info) {
+				continue
+			}
 			if slices.ContainsFunc(self.parsed.given, func(given option) bool {
 				matched, _ := path.Match(given.value, entry.Name())
 				return given.name == "x" && matched

@@ -187,6 +187,8 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	// /tmp of its scripts, as its shell keeps it (harness_shell.go), nil before the first.
+	shellFiles any
 	cacheBurst *harnessCacheBurst
 	lease      *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.

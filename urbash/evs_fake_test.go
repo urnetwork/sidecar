@@ -39,11 +39,12 @@ type fakeFile struct {
 const (
 	notesId = "3f2a000000000000"
 	plumId  = "77aa000000000000"
+	codeId  = "55ab000000000000"
 )
 
 func newFakeEvs() *fakeEvs {
 	evs := &fakeEvs{repoFiles: map[string]map[string]*fakeFile{}, repos: []*Repo{
-		{Id: notesId, Name: "notes"}, {Id: plumId, Name: "plum", ReadOnly: "a Git repository is read-only here; clone it to /tmp, change it there and push"},
+		{Id: notesId, Name: "notes"}, {Id: plumId, Name: "plum", ReadOnly: "this device may read this repository and not change it"},
 		{Id: "91c0000000000000", Name: "twin"}, {Id: "91c1000000000000", Name: "twin"}, {Id: "0000000000000001", Name: "passwords", Locked: true},
 	}}
 	evs.put(notesId, "todo.md", "oil the lamps\nfix the gate\n")
@@ -102,12 +103,12 @@ func (self *fakeEvs) List(_ context.Context, place *Place) ([]*Entry, error) {
 	}
 	entries := []*Entry{}
 	for name, folder := range names {
-		entries = append(entries, &Entry{Name: name, Folder: folder})
+		entries = append(entries, &Entry{Name: name, Folder: folder, Generated: name == gitName})
 	}
 	return entries, nil
 }
 
-func (self *fakeEvs) Stat(_ context.Context, place *Place) (*Version, error) {
+func (self *fakeEvs) Stat(_ context.Context, place *Place, _ bool) (*Version, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.statCount += 1
@@ -209,7 +210,7 @@ func TestScriptsOverEvs(t *testing.T) {
 		{script: "stat -c '%s %F' todo.md 2026; du -b todo.md; ls -l todo.md | cut -c1-10", stdout: "27 regular file\n4096 directory\n27\ttodo.md\n-rw-r--r--\n"},
 		// a Git repository, a locked one, two of a name, and the root
 		{script: "cat /evs/plum/main.go; echo x > /evs/plum/main.go; echo $?; rm /evs/plum/main.go", stdout: "package main\n1\n", status: 1,
-			stderr: "bash: line 1: /evs/plum/main.go: a Git repository is read-only here; clone it to /tmp, change it there and push\nrm: cannot remove '/evs/plum/main.go': a Git repository is read-only here; clone it to /tmp, change it there and push\n"},
+			stderr: "bash: line 1: /evs/plum/main.go: this device may read this repository and not change it\nrm: cannot remove '/evs/plum/main.go': this device may read this repository and not change it\n"},
 		{script: "ls -ld /evs/passwords | cut -c1-10; ls /evs/passwords; cat /evs/passwords/secret; grep -r marker /evs/passwords", stdout: "d---------\n", status: 2,
 			stderr: "ls: cannot open directory '/evs/passwords': Permission denied\ncat: /evs/passwords/secret: Permission denied\ngrep: /evs/passwords: Permission denied\n"},
 		{script: "ls /evs/twin", status: 2, stderr: "ls: cannot access '/evs/twin': there are 2 of this name: twin~91c0, twin~91c1\n"},
@@ -333,5 +334,23 @@ func TestListingAsksForSizesOnlyWhenTheyAreShown(t *testing.T) {
 		if got := runOver(t, evs, one.script); got.err != nil || got.stderr != "" || evs.statCount != one.stats {
 			t.Errorf("%s\nasked %d times, want %d, said %q, %v", one.script, evs.statCount, one.stats, got.stderr, got.err)
 		}
+	}
+}
+
+// A git repository's folder has its .git, by its name and in a listing that asks for all, and what goes through whole
+// folders passes it by. Only git changes it. Changes of the other files are git's to undo, so nobody is asked about many.
+func TestAGitFolderIsPassedBy(t *testing.T) {
+	evs := newFakeEvs()
+	evs.repos = append(evs.repos, &Repo{Id: codeId, Name: "code", Git: true})
+	evs.put(codeId, ".git/HEAD", "ref: refs/heads/main\n")
+	evs.put(codeId, ".git/config", "[core]\n")
+	evs.put(codeId, "core.go", "package core\n")
+	evs.pushes = nil
+	for i := range 60 {
+		evs.put(codeId, path.Join("many", strconv.Itoa(100+i)), "text\n")
+	}
+	got := runOver(t, evs, "cd /evs/code; ls; ls -a | grep git; [ -d .git ] && cat .git/HEAD; grep -r core . ; find . -name '*o*' | sort; echo x > .git/HEAD; rm -r many; ls; cp -r . /tmp/c; ls -a /tmp/c | tail -n 1; du -s . > /dev/null")
+	if got.err != nil || got.stdout != "core.go\nmany\n.git\nref: refs/heads/main\n./core.go:package core\n./core.go\ncore.go\ncore.go\n" || got.stderr != "bash: line 1: .git/HEAD: only git changes its own files\n" || len(evs.asked) != 0 {
+		t.Errorf("%q\nsaid %q\nasked %v, %v", got.stdout, got.stderr, evs.asked, got.err)
 	}
 }

@@ -118,6 +118,9 @@ func (self *finder) walk(ctx context.Context, name string, depth int, visit func
 			self.status = self.call.Fail("%s: %s", quoteOperand(name), errorText(err))
 		}
 		for _, entry := range entries {
+			if info, err := entry.Info(); err == nil && isGenerated(info) {
+				continue
+			}
 			self.walk(ctx, joinName(name, entry.Name()), depth+1, visit)
 		}
 	}

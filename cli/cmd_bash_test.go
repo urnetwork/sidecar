@@ -55,7 +55,7 @@ func TestUrBashConfirm(t *testing.T) {
 		cli, stdout, _ := newTestUrCli(daemon.socketPath)
 		cli.stdin = strings.NewReader("yes\n")
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
-		code := cli.main(t.Context(), []string{"ur", "bash", "echo hi"})
+		code := cli.main(t.Context(), []string{"ur", "bash", "--enclave", "echo hi"})
 		if answer == "no" && (code == urExitOk || len(calls) != 1 || calls[0] || stdout.Len() != 0) {
 			t.Fatalf("a declined command: exit %d, calls %v, %q", code, calls, stdout)
 		}

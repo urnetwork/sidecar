@@ -476,3 +476,12 @@ func harnessGuardRefusal(target *harnessGuardTarget) *HarnessGuardError {
 func harnessAgentConfigPath(ingest *SidecarIngestSettings, path string) bool {
 	return SidecarAgentConfigPath(ingest, path)
 }
+
+// Whether a path is of one of the person's own skills, which tell their agents what to do too. A network without a list
+// of the person's repositories has none.
+func harnessSkillsOwnPath(network harnessDesignNetwork, repoId Id, path string) bool {
+	skills, ok := network.(interface {
+		skillsOwnPath(repoId Id, path string) bool
+	})
+	return ok && skills.skillsOwnPath(repoId, path)
+}

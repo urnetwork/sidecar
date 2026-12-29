@@ -38,7 +38,7 @@ var (
 	ErrHumanInputRepeated = errors.New("declined twice")
 	// The request was answered, ran out or went with its run.
 	ErrHumanInputNotWaiting = errors.New("human input: this request no longer waits")
-	ErrHumanInputEnclave    = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
+	ErrHumanInputEnclave    = errors.New("a value that you type goes only to a command in your enclave, with ur bash --enclave; start an enclave in Harness › Enclaves")
 )
 
 // ErrHumanInputSavedTwice's words, which name neither the value nor its name.

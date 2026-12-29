@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
@@ -14,11 +13,16 @@ import (
 // What a script of `ur bash` runs with.
 type Args struct {
 	Evs Evs
+	// The mailbox, which is /evs/mail, nil for none.
+	Mail Mail
 	// /tmp: this device's own folder, which is never in EVS.
 	Temporary bash.Files
 	// Where it starts, /tmp for "".
 	Dir string
 	Env map[string]string
+	// What its messages begin with, "" for bash, and its $1 and on.
+	Name  string
+	Words []string
 	// The bundled commands by name, each callable with or without `ur` in front, and rg.
 	Commands map[string]bash.Command
 	// Says more of a command there is none of.
@@ -61,9 +65,12 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	evsFiles := NewEvsFiles(args.Evs, settings, args.Now, stop)
-	commands := maps.Clone(args.Commands)
-	if commands == nil {
-		commands = map[string]bash.Command{}
+	commands := map[string]bash.Command{}
+	for name, command := range args.Commands {
+		commands[name] = func(ctx context.Context, call *bash.Call) int {
+			defer evsFiles.Forget()
+			return command(ctx, call)
+		}
 	}
 	commands["buffer"] = func(_ context.Context, call *bash.Call) int {
 		if err := evsFiles.Buffer(); err != nil {
@@ -79,9 +86,13 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		}
 		return call.FailFiles("/evs", err)
 	}
+	nameFiles := map[string]bash.Files{"evs": evsFiles, "tmp": args.Temporary}
+	if args.Mail != nil {
+		nameFiles["evs"] = NewEvsRoot(evsFiles, NewMailFiles(args.Mail, settings, args.Now))
+	}
 	status, err := bash.Run(ctx, &bash.Args{
-		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, map[string]bash.Files{"evs": evsFiles, "tmp": args.Temporary}, args.Now),
-		Dir: dir, Env: args.Env, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
+		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
 	if dropped := evsFiles.Drop(); 0 < dropped {

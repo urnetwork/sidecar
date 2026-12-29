@@ -105,6 +105,9 @@ func (self *Call) walk(ctx context.Context, name string, follow bool, visit func
 			return nil
 		}
 		for _, entry := range entries {
+			if info, err := entry.Info(); err == nil && isGenerated(info) {
+				continue
+			}
 			if err := step(joinName(name, entry.Name()), depth+1); err != nil {
 				return err
 			}

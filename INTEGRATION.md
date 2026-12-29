@@ -11580,14 +11580,15 @@ trying to trace it meanwhile.
    laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its sandbox
    user, its command line holding `/dev/fd/3`.
 2. Meanwhile the agent's `ps -E`, its reads of `/proc` and its trace find neither the process nor the value.
-3. On a laptop with no enclave Dana runs `ur bash 'echo hi'`: it refuses, "ur bash runs only in your enclaves; start
-   one in Harness › Enclaves", and runs nothing on the laptop.
+3. On a laptop with no enclave Dana runs `ur bash --enclave 'echo hi'`: it refuses, "a value that you type goes only to
+   a command in your enclave, with ur bash --enclave; start an enclave in Harness › Enclaves", and runs nothing on the
+   laptop. `ur bash 'read < ⟦ask:text:Demo⟧'`, without --enclave, is refused too, and names --enclave.
 
 **Holds**
 
 - No form of the value appears in argv, any environment or process list the agents can read, `/proc`, or a file the
   command didn't write itself.
-- No command runs on Dana's own computer through `ur bash`.
+- No program runs on Dana's own computer through `ur bash`, with `--enclave` or without.
 
 **Also:** `enclave_exec` through MCP fills a stand-in the same way.
 

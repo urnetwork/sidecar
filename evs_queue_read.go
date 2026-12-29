@@ -156,7 +156,8 @@ func (self *EvsRepo) queuedContent(ctx context.Context, args *EvsReadArgs) (*Evs
 		return nil, nil, fmt.Errorf("%w: a queued write with no content", ErrEvsQueueContent)
 	}
 	if 0 < args.MaxByteCount && args.MaxByteCount < write.Content.Size {
-		return nil, nil, fmt.Errorf("%w: %d bytes queued, past %d", ErrEvsReadTooLarge, write.Content.Size, args.MaxByteCount)
+		info.Size = uint64(write.Content.Size)
+		return nil, nil, &EvsReadTooLargeError{Info: info, text: fmt.Sprintf("%v: %d bytes queued, past %d", ErrEvsReadTooLarge, write.Content.Size, args.MaxByteCount)}
 	}
 	// checked whole into a blob before a byte goes out, as an online read releases nothing unchecked
 	blob, err := queue.contentBlob(self.repoId, record.QueueId, write.Content, self.client.newBlobBudget())

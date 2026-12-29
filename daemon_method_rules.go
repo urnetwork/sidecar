@@ -327,6 +327,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"assistants.turn_off":          methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"assistants.turn_on":           methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"areas":                        methodPlain,
+	"bash.missing.note":            methodPlain, // counts names, and only where the person turned that on
+	"bash.missing.set":             methodPersonOnly,
+	"bash.missing.show":            methodPlain,
 	"bridge.accept_invite":         methodPersonOnly | methodConfirm,
 	"bridge.activate":              methodPersonOnly | methodConfirm,
 	"bridge.block":                 methodConfirm,
@@ -553,6 +556,12 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"files.leave":                       methodContent | methodAsksAncestry | methodConfirm,
 	"files.open":                        methodContent | methodAsksAncestry | methodConfirm,
 	"files.rg":                          methodContent | methodTaints,
+	"files.script.copy":                 methodContent | methodGuarded,
+	"files.script.list":                 methodContent | methodGuarded,
+	"files.script.read":                 methodContent | methodGuarded,
+	"files.script.repos":                methodPlain, // names, and a locked repo's too
+	"files.script.save":                 methodGuarded,
+	"files.script.stat":                 methodContent | methodGuarded,
 	"files.rg_sparse":                   methodContent | methodAsksAncestry | methodTaints, // git.run's checks, by gitDaemonConnection
 	"files.save":                        methodContent | methodAsksAncestry | methodConfirm,
 	"files.status":                      methodContent | methodAsksAncestry | methodConfirm,
@@ -974,6 +983,13 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"sidecar.foreground":                      methodConfirm,
 	"sidecar.paused":                          methodPlain,
 	"sidecar.run_window":                      methodConfirm,
+	"skills.find":                             methodContent | methodGuarded, // an untrusted skill of the person's own taints; the library's go on as ours do (Q-SKL-7)
+	"skills.get":                              methodConfirm,
+	"skills.keep":                             methodPersonOnly,
+	"skills.library":                          methodAsksAncestry, // an agent may only turn it off, for its own session
+	"skills.remove":                           methodConfirm,
+	"skills.status":                           methodPlain,
+	"skills.update":                           methodPlain,
 	"socket.dial":                             methodConfirm,
 	"socket.drain":                            methodPlain,
 	"socket.list":                             methodPlain,

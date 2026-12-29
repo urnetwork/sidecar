@@ -1,5 +1,6 @@
-// ur bash (§37.16) forwards a single command to an attested enclave.
-// The invoking terminal can neither answer a prompt nor supply a value.
+// ur bash runs a script here, over the network's files (cmd_bash_here.go, DESIGN-COMPUTE
+// §61). With --enclave it forwards a single command to an attested enclave (§37.16), where
+// the invoking terminal can neither answer a prompt nor supply a value.
 package cli
 
 import (
@@ -8,23 +9,132 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/docopt/docopt-go"
-
 	"github.com/urnetwork/sidecar"
 )
 
-// The method is intentionally separate from a terminal shell. The daemon
+// The method of the enclave form, which is separate from the shell here. The daemon
 // serves it (sidecar.Daemon.HumanBashMethod) and binds it to its caller.
 const urBashMethod = sidecar.HumanBashMethod
+
+const urBashUsage = `Usage:
+  ur bash [--network=<net>] <script> [<argument>...]
+  ur bash [--network=<net>] -c <script> [<name> [<argument>...]]
+  ur bash [--network=<net>] <file> [<argument>...]
+  ur bash [--network=<net>] < <file>
+  ur bash --enclave[=<name>] [--network=<net>] [--] <command>
+  ur bash --missing[=(on|off)] [--network=<net>]
+
+Runs a bash script inside ur. Its files are the network's: /evs/<name> is a repository, and /tmp is this computer's
+own /tmp. It has the Unix commands and every command of ur by its plain name, and starts no program.
+
+  buffer ... sync   hold the changes between them, and save them together
+
+With --enclave it runs one command with real bash in your enclave, which a script that asks you for a value has to.
+
+--missing=on tells URnetwork which commands your scripts asked for that ur bash doesn't have, once a day: public names
+like ffmpeg and how often, never an argument, a script or who you are. It is off until you turn it on, for the session
+you are in or else for new ones. --missing alone shows what waits and what was sent.
+`
 
 // Registers the same caller and daemon path on every desktop.
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "bash",
-		usage:   "  ur bash [--enclave=<name>] [--] <command> [--network=<net>]",
-		summary: "run a command in your enclave with human-only input",
-		run:     runUrBash,
+		usage:   "  ur bash [--network=<net>] [-c] <script> [<argument>...]\n  ur bash --enclave[=<name>] [--network=<net>] [--] <command>\n  ur bash --missing[=(on|off)] [--network=<net>]",
+		summary: "run a bash script over the network's files, here with ur's own commands, or in your enclave",
+		raw:     runUrBash,
 	})
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
+		network, ok := target.(*urDaemonNetwork)
+		if !ok || network.daemon == nil {
+			return nil
+		}
+		return append(sidecar.DaemonScriptMethods(sidecar.DefaultScriptSettings()), urBashMissingMethods(network)...)
+	})
+}
+
+// What the words of ur bash ask for.
+type urBashArgs struct {
+	network string
+	// In the person's enclave, "" for the one their agents work in.
+	enclave   bool
+	place     string
+	script    string
+	hasScript bool
+	// The script is a text, and no file's name.
+	isText bool
+	name   string
+	words  []string
+	help   bool
+	// Shows the report of missing commands, and with a word turns it on or off.
+	missing    bool
+	missingSet string
+}
+
+func parseUrBash(args []string) (*urBashArgs, error) {
+	parsed := &urBashArgs{name: "bash"}
+	for 0 < len(args) && strings.HasPrefix(args[0], "-") && args[0] != "-" {
+		word := args[0]
+		args = args[1:]
+		name, value, joined := strings.Cut(word, "=")
+		switch {
+		case name == "--network" && joined:
+			parsed.network = value
+		case name == "--network" && 0 < len(args):
+			parsed.network, args = args[0], args[1:]
+		case name == "--enclave":
+			parsed.enclave, parsed.place = true, value
+		case name == "--missing" && (!joined || value == "on" || value == "off"):
+			parsed.missing, parsed.missingSet = true, value
+		case word == "--help" || word == "-h":
+			parsed.help = true
+		case word == "--":
+			parsed.isText = true
+		case word == "-c":
+			parsed.isText = true
+			if len(args) == 0 {
+				return nil, errors.New("-c needs a script")
+			}
+			parsed.script, parsed.hasScript, args = args[0], true, args[1:]
+			if 0 < len(args) && !parsed.enclave {
+				parsed.name, args = args[0], args[1:]
+			}
+			parsed.words = args
+			return parsed, nil
+		default:
+			return nil, fmt.Errorf("no option %s", word)
+		}
+		if word == "--" {
+			break
+		}
+	}
+	if 0 < len(args) {
+		parsed.script, parsed.hasScript, parsed.words = args[0], true, args[1:]
+	}
+	return parsed, nil
+}
+
+func runUrBash(ctx context.Context, cli *urCli, args []string) int {
+	parsed, err := parseUrBash(args)
+	if err != nil {
+		fmt.Fprintf(cli.stderr, "ur bash: %s\n\n%s", err, urBashUsage)
+		return urExitUsage
+	}
+	if parsed.help {
+		fmt.Fprint(cli.stdout, urBashUsage)
+		return urExitOk
+	}
+	if parsed.missing {
+		return cli.commandExit("bash", runUrBashMissing(ctx, cli, parsed))
+	}
+	if parsed.enclave {
+		if !parsed.hasScript || 0 < len(parsed.words) {
+			fmt.Fprint(cli.stderr, urBashUsage)
+			return urExitUsage
+		}
+		return cli.commandExit("bash", runUrBashInEnclave(ctx, cli, &sidecar.HumanBashParams{Network: parsed.network, Enclave: parsed.place, Command: parsed.script}))
+	}
+	return runUrBashHere(ctx, cli, parsed)
 }
 
 // Asks the person on their controlling terminal, never on stdin, before
@@ -53,8 +163,7 @@ func confirmUrBash(cli *urCli, params *sidecar.HumanBashParams) error {
 }
 
 // Prints only the redacted result supplied by the enclave call.
-func runUrBash(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &sidecar.HumanBashParams{Network: urOptionString(options, "--network"), Enclave: urOptionString(options, "--enclave"), Command: urOptionString(options, "<command>")}
+func runUrBashInEnclave(ctx context.Context, cli *urCli, params *sidecar.HumanBashParams) error {
 	reply := &sidecar.DaemonHumanBashReply{}
 	if err := cli.awaitDaemon(ctx, urBashMethod, params, false, reply); err != nil {
 		return err

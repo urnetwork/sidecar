@@ -24,7 +24,7 @@ const HumanBashOwnTool = "ur bash"
 
 // A command with no stand-in, sent from another surface than the person's
 // own terminal, which shows them nothing to approve.
-var ErrHumanBashConfirm = errors.New("this command asks for nothing in ur's dialog, so confirm it in a terminal on that device: run it there with ur bash")
+var ErrHumanBashConfirm = errors.New("this command asks for nothing in ur's dialog, so confirm it in a terminal on that device: run it there with ur bash --enclave")
 
 // The enclave started the command and its result never came whole, so it may
 // have done all of its work. Whoever reads this must not take it for a

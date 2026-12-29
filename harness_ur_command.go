@@ -75,6 +75,8 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "jobs stop", usage: "<id>", tool: "job_stop", positionals: "id"},
 		{name: "result read", usage: "<id>", tool: HarnessToolResultRead, positionals: "id"},
 		{name: "skills read", usage: "<name>", tool: "skill_read", positionals: "name"},
+		{name: "skillhub search", usage: "<what the work needs>", tool: HarnessToolSkillFind, positionals: "needed"},
+		{name: "skillhub show", usage: "<name> [file]", tool: HarnessToolSkillFind, positionals: "name file"},
 		{name: "memory note", usage: "<text> --why <reason> --how <application> --source <id|latest>", tool: "memory_note", positionals: "text"},
 		{name: "mentor ask", usage: "<question>", tool: "mentor_ask", positionals: "question"},
 		{name: "support ls", tool: HarnessToolSupportList},

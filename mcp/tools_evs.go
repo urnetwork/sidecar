@@ -260,12 +260,28 @@ var (
 )
 
 // The repo a call names, its id parsed.
-func mcpEvsRepoId(text string) (sidecar.Id, error) {
+func mcpEvsRepoId(call *McpCall, text string) (sidecar.Id, error) {
+	if named, ok := call.Network.(mcpNamedNetwork); ok {
+		// Targets and Access have no context of their own; the names are this device's
+		repoId, err := named.RepoIdNamed(context.Background(), text)
+		switch {
+		case errors.Is(err, sidecar.ErrRepoNameUnknown), errors.Is(err, sidecar.ErrRepoNameShared):
+			return sidecar.Id{}, NewMcpError(McpCodeInvalidArguments, err.Error(), false)
+		case err != nil:
+			return sidecar.Id{}, errMcpFailed
+		}
+		return repoId, nil
+	}
 	repoId, err := sidecar.ParseId(text)
 	if err != nil || repoId == (sidecar.Id{}) {
 		return sidecar.Id{}, errMcpEvsRepo
 	}
 	return repoId, nil
+}
+
+// The network of a call that knows its repositories' names: a *sidecar.Sidecar.
+type mcpNamedNetwork interface {
+	RepoIdNamed(ctx context.Context, text string) (sidecar.Id, error)
 }
 
 // A path a call names: names joined by /, none empty, "" the root alone where root is allowed.
@@ -1305,7 +1321,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Tier:        McpTierRead,
 		Description: "Lists a directory of a repo at its newest version: each child's name and kind. The search index's files are named only when asked.",
 		Targets: func(call *McpCall, in *mcpEvsListIn) ([]McpTarget, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
 				return nil, err
 			}
@@ -1316,14 +1332,14 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return []McpTarget{mcpEvsTarget(call, repoId, McpRepoList, path)}, nil
 		},
 		Access: func(call *McpCall, in *mcpEvsListIn) ([]McpAccess, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
 				return nil, err
 			}
 			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsListIn, result *McpResult) (*mcpEvsListOut, error) {
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		repoId, _ := mcpEvsRepoId(call, in.Repo)
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
 			return nil, err
@@ -1358,7 +1374,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Tier:        McpTierRead,
 		Description: "Lists a path's versions, newest first: each version's number, its push, its signer, its time and whether it removed the path.",
 		Targets: func(call *McpCall, in *mcpEvsHistoryIn) ([]McpTarget, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
 				return nil, err
 			}
@@ -1369,14 +1385,14 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return []McpTarget{mcpEvsTarget(call, repoId, McpRepoRead, path)}, nil
 		},
 		Access: func(call *McpCall, in *mcpEvsHistoryIn) ([]McpAccess, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
 				return nil, err
 			}
 			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsHistoryIn, result *McpResult) (*mcpEvsHistoryOut, error) {
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		repoId, _ := mcpEvsRepoId(call, in.Repo)
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
 			return nil, err
@@ -1452,7 +1468,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		// a dry run reads the path's history, so the guard's read rows hold: never a secret repo, the config's
 		// contents, the team directory, a mailbox's vault/ or rcpt/ families or the index's files
 		Targets: func(call *McpCall, in *mcpEvsDropPreviewIn) ([]McpTarget, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
 				return nil, err
 			}
@@ -1464,14 +1480,14 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		},
 		// an admin-scoped sidecar's alone (§16.5), as evs's preview route takes an admin's alone (§11.20)
 		Access: func(call *McpCall, in *mcpEvsDropPreviewIn) ([]McpAccess, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
 				return nil, err
 			}
 			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_ADMIN), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsDropPreviewIn, result *McpResult) (*mcpEvsDropPreviewOut, error) {
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		repoId, _ := mcpEvsRepoId(call, in.Repo)
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
 			return nil, err
@@ -1512,7 +1528,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 	})
 
 	writeTargets := func(call *McpCall, repoText string, pathText string, operation McpRepoOperation) ([]McpTarget, error) {
-		repoId, err := mcpEvsRepoId(repoText)
+		repoId, err := mcpEvsRepoId(call, repoText)
 		if err != nil {
 			return nil, err
 		}
@@ -1522,8 +1538,8 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		}
 		return []McpTarget{mcpEvsTarget(call, repoId, operation, path)}, nil
 	}
-	writeAccess := func(repoText string) ([]McpAccess, error) {
-		repoId, err := mcpEvsRepoId(repoText)
+	writeAccess := func(call *McpCall, repoText string) ([]McpAccess, error) {
+		repoId, err := mcpEvsRepoId(call, repoText)
 		if err != nil {
 			return nil, err
 		}
@@ -1539,7 +1555,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Targets: func(call *McpCall, in *mcpEvsWriteIn) ([]McpTarget, error) {
 			return writeTargets(call, in.Repo, in.Path, McpRepoWrite)
 		},
-		Access: func(call *McpCall, in *mcpEvsWriteIn) ([]McpAccess, error) { return writeAccess(in.Repo) },
+		Access: func(call *McpCall, in *mcpEvsWriteIn) ([]McpAccess, error) { return writeAccess(call, in.Repo) },
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsWriteIn, result *McpResult) (*mcpEvsWriteOut, error) {
 		switch in.Versioning {
 		case sidecar.EvsVersioningKeepSetting, sidecar.EvsVersioningOn, sidecar.EvsVersioningOff:
@@ -1554,7 +1570,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		repoId, _ := mcpEvsRepoId(call, in.Repo)
 		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, basePushId, baseQueued, []byte(in.Content), false, in.Message, in.Versioning, result)
 	})
 
@@ -1567,7 +1583,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Targets: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpTarget, error) {
 			return writeTargets(call, in.Repo, in.Path, McpRepoDelete)
 		},
-		Access: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpAccess, error) { return writeAccess(in.Repo) },
+		Access: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpAccess, error) { return writeAccess(call, in.Repo) },
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsDeleteIn, result *McpResult) (*mcpEvsWriteOut, error) {
 		baseQueued, err := mcpEvsQueueBase(in.BaseQueueId, in.BaseVersion)
 		if err != nil {
@@ -1577,7 +1593,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		repoId, _ := mcpEvsRepoId(call, in.Repo)
 		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, basePushId, baseQueued, nil, true, "", sidecar.EvsVersioningKeepSetting, result)
 	})
 }

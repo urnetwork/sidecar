@@ -92,6 +92,10 @@ func registerUrCommand(command *urCommand) {
 
 // Tunables of the ur process itself.
 type urSettings struct {
+	// How long a script of ur bash may run here.
+	ScriptTimeout time.Duration
+	// What such a script has as /tmp, "" for the computer's own.
+	ScriptTemporary string
 	// How long a relay, a control call or an app's start waits for a daemon it spawned to answer: 20 s, past a cold
 	// start's keychain and Argon2id run on a slow host and past DaemonSettleTimeout.
 	SpawnWaitTimeout time.Duration
@@ -243,6 +247,7 @@ func defaultUrSettings() *urSettings {
 		HandOverAskInterval:      20 * time.Minute,
 		HandOverQuietTimeout:     5 * time.Second,
 		DaemonEndTimeout:         90 * time.Second,
+		ScriptTimeout:            10 * time.Minute,
 		CallTimeout:              35 * time.Second,
 		KeyStoreOperationTimeout: 10 * time.Second,
 		HostProbeTimeout:         10 * time.Second,
@@ -520,6 +525,10 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	case "-h", "--help", "help":
 		self.printHelp(self.stdout)
 		return urExitOk
+	}
+	if said := urGuessedCommand(rest); said != "" {
+		fmt.Fprintln(self.stderr, said)
+		return urExitUsage
 	}
 	command, ok := urCommands[rest[0]]
 	if !ok {

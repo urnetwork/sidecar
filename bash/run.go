@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,6 +93,21 @@ type script struct {
 	depth int
 	// Its own standard error, for what is said after a command's is gone.
 	stderr io.Writer
+	// Its own standard input as the interpreter has it, to tell a pipe's from it.
+	ownInput io.Reader
+}
+
+// Whether a command has the script's own input: the same file, or the reader within what the interpreter put around it.
+func (self *script) isOwnInput(stdin io.Reader) bool {
+	if stdin == self.ownInput {
+		return true
+	}
+	within := reflect.ValueOf(stdin)
+	if within.Kind() != reflect.Struct {
+		return false
+	}
+	reader := within.FieldByName("Reader")
+	return reader.IsValid() && reader.CanInterface() && reader.Interface() == any(self.ownInput)
 }
 
 // What a script's interpreter begins with.
@@ -108,8 +124,13 @@ func (self *script) runner(args *scriptArgs) (*interp.Runner, error) {
 	self.stderr = args.stderr
 	stdin := args.stdin
 	if stdin == nil {
-		stdin = deviceFile{Reader: nameDevices["null"]()}
+		stdin = &deviceFile{Reader: nameDevices["null"]()}
 	}
+	stdin, err := openOwnInput(stdin)
+	if err != nil {
+		return nil, err
+	}
+	self.ownInput = stdin
 	runner, err := interp.New(
 		interp.StdIO(stdin, args.stdout, args.stderr),
 		interp.Env(args.environ),
@@ -240,6 +261,7 @@ func (self *script) newCall(ctx context.Context, args []string) *Call {
 		place:    self.at(ctx),
 		environ:  handler.Env,
 	}
+	call.hasInput = call.Stdin != nil && !self.isOwnInput(call.Stdin)
 	if call.Stdin == nil {
 		call.Stdin = nameDevices["null"]()
 	}

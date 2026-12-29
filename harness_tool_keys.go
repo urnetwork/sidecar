@@ -26,7 +26,7 @@
 //	          was called by
 //	enclave   ssh_exec writes enclave:<host>. One that may run in several enclaves (§35.16) is a build or a shard of its
 //	          own, so it only keeps the order of its own agent's calls
-//	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	none      result_read, skill_read, skill_find, web_search, web_fetch, compute_balance: nothing the run shares
 //	turn      ask_person, work_plan, work_items, tools_load, context_edit: the turn's own, which run in call order with
 //	          their batch and touch nothing a job or another agent of the workspace does
 //	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
@@ -267,7 +267,7 @@ func harnessCallKeysNamed(tool HarnessTool, args []byte, agentKey func(name stri
 		return []HarnessToolKey{harnessEvsKey(args, false)}
 	case HarnessToolEvsWrite, HarnessToolEvsDelete:
 		return []HarnessToolKey{harnessEvsKey(args, true)}
-	case HarnessToolEvsRepos, HarnessToolResultRead, HarnessToolSkillRead, WebSearchToolName, "web_fetch",
+	case HarnessToolEvsRepos, HarnessToolResultRead, HarnessToolSkillRead, HarnessToolSkillFind, WebSearchToolName, "web_fetch",
 		"compute_balance", "models_list", "listeners_list":
 		return []HarnessToolKey{}
 	}
