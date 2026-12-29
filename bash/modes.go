@@ -162,6 +162,11 @@ func (self *Call) mask() (mask uint32, isSet bool) {
 	return uint32(value), true
 }
 
+func (self *Call) hasMask() bool {
+	_, isSet := self.mask()
+	return isSet
+}
+
 // Sets a mode where the files have modes, or answers ErrUnsupported.
 func (self *Call) setModeOf(ctx context.Context, name string, mode fs.FileMode) error {
 	files, ok := self.Files.(DiskFiles)
