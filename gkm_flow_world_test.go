@@ -56,6 +56,8 @@ type gkmFlowDevice struct {
 	sourceAuth func(genesisSha256 []byte) sidecar.GkmAuthView
 	// checks of gkm's copy of the ReaderKey its client asked for
 	readerKeyCheckCount int
+	// how often the client said that RecoveryCodeOpens may answer otherwise
+	recoveryOpensCount int
 	// what its client asks its log with for a key made at a later entry, from its next restart: nil waits for none
 	awaitPin func(ctx context.Context, n uint64) error
 }
@@ -174,6 +176,8 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return self.sealAllowed(groupId)
 		},
+		RecoveryOpensChanged: func() { self.recoveryOpensCount += 1 },
+
 		ReportFork:  func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
 		AuthFork:    func() error { return self.authFork },
 		AwaitPin:    self.awaitPin,

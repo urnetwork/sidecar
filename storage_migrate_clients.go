@@ -438,6 +438,7 @@ func (self *Sidecar) storageMigrationGroupClient(
 	groupArgs.Secrets = self.storageMigrationSecrets(identity.NetworkId, scope)
 	groupArgs.RecoveryKeyAt = storageMigrationRecoveryKey(groupArgs.Secrets, configRepoId, genesis)
 	groupArgs.OwnRecoveryKey = nil
+	groupArgs.RecoveryOpensChanged = nil
 	groupArgs.AwaitPin = awaitPin
 	holdsState := groupArgs.HoldsState
 	groupArgs.HoldsState = func() bool { return driver.identity() != nil && (holdsState == nil || holdsState()) }
