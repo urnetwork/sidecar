@@ -138,6 +138,28 @@ func (self *testLateShutPlatform) OpenClient(context.Context, *SidecarPlatformCl
 	return nil, errors.New("synthetic: no client opens")
 }
 
+// Waits until the run loop is between two passes and running, whose client does not start, holds no token. The loop makes
+// another pass after it settled, as for its look at the host's stores, and each has the token in while it tries a client.
+func awaitTestNoClientToken(t *testing.T, running *Sidecar) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(20*time.Second))
+	defer cancel()
+	for {
+		reconciled, changed := running.reconciledInstanceState.Get()
+		if running.currentIdentity() == nil || running.runningGeneration() != nil {
+			t.Fatal("the fixture's client started, or its identity is gone")
+		}
+		if reconciled == SidecarInstanceOpen && running.sidecarApi.currentByJwt() == "" {
+			return
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Fatal("a device whose client does not start keeps a token")
+		}
+	}
+}
+
 // A device whose client does not start, as over a damaged subprotocol store, holds its identity and no token. Its logout
 // posts the sign-out with the token of its keychain, where each one was told to try again once api answers.
 func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
@@ -152,9 +174,7 @@ func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
 	if err := world.sidecar.WaitSettled(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if world.sidecar.currentIdentity() == nil || world.sidecar.runningGeneration() != nil || world.sidecar.sidecarApi.currentByJwt() != "" {
-		t.Fatal("the fixture's client started")
-	}
+	awaitTestNoClientToken(t, world.sidecar)
 	installTestRevocationAuthority(t, world.sidecar, identity.SidecarId, testAdmissionRow(identity.SidecarId, 0))
 	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
 		t.Fatal(err)
