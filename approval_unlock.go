@@ -280,10 +280,10 @@ func (self *ConfigApprovalStates) EvidenceAdmitsUnlock(action *StoredCanonicalAc
 	if action == nil || action.Action == nil {
 		return false
 	}
-	if self.local == nil && !self.acl.Rows().GetHasDocument() {
+	if self.unlocks == nil && !self.acl.Rows().GetHasDocument() {
 		return true
 	}
-	return self.local.EvidenceAdmitsUnlock(action.Action.GetRuleId())
+	return self.unlocks.EvidenceAdmitsUnlock(action.Action.GetRuleId())
 }
 
 var _ SpendUnlockState = (*ConfigApprovalStates)(nil)

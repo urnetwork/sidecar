@@ -175,6 +175,37 @@ func TestStandingRepoNames(t *testing.T) {
 	}
 }
 
+// A process that has just started holds no head until something reads one, and a person who picks files to bring back is
+// waiting for the names: they are read then, from the head the newest base names, and one that does not read is said to be
+// so, never taken for a config that names nothing.
+func TestStandingRepoNamesAreReadAfterAStart(t *testing.T) {
+	world := newTestImplicitTagPreviewWorld(t, "repo names after a start", testImplicitTagPreviewTags(t))
+	running := testImplicitTagPreviewSidecar(world, world.net.owner)
+	client := running.authority().(*ConfigAuthority).client
+	acl, err := client.State().Acl()
+	if err != nil || len(acl.RepoIds()) == 0 {
+		t.Fatalf("the world's repos: %v", err)
+	}
+	standing, gone := acl.RepoIds()[0], testConfigId("a repo that is gone")
+	head, err := world.head.withRepoNames(map[Id]string{standing: "notes", gone: "notes"}, DefaultConfigRepoNameSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.advanceHead(head)
+	client.localHead.Store(nil)
+	if names, known := running.StandingRepoNames(); known {
+		t.Fatalf("a device that holds no head names %v", names)
+	}
+	if names, err := running.readStandingRepoNames(t.Context()); err != nil || len(names) != 1 || names[standing] != "notes" {
+		t.Errorf("the repos that stand are named %v, %v", names, err)
+	}
+	version := client.State().Base().GetConfigVersion()
+	delete(world.heads, version)
+	if names, err := running.readStandingRepoNames(t.Context()); err == nil {
+		t.Errorf("a head that does not read names %v", names)
+	}
+}
+
 // A clock on which each wait passes at once, after doing what the wait was for.
 type testRepoNamesClock struct {
 	RealClock

@@ -156,6 +156,8 @@ func sameMergeActivation(repo *protocol.EvsRepoObject, migration []byte, expecte
 // it begins before the network's log says that the other log's store was given over (mergeArrivalGivenOver), and the copy
 // opens only as what its own device filed before that, whoever asks. A copy that the standing entry names otherwise, or not
 // at all, is BASE_STALE as one that isn't whole: STATEMENT_MISSING would have its asker wait for an entry that stands.
+// No entry ever gives a store over to one that a device holds for its own network (section 7.9's merge row). There the
+// device that brought the copy opens it, and nobody else: it closed the repo where it came from before it asked.
 func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 	arrival, migration, expected := self.mergeActivationRequest(request)
 	if arrival == nil {
@@ -169,11 +171,20 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return
 	}
-	named := false
+	named, own, known := false, true, true
 	if !self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) (given bool) {
+		if self.settings.LocalStoreRoutes && request.Http.URL.Query().Get("expect") != sidecar.EvsMergeActivationHeld {
+			own, known = self.mergeArrivalOwn(request, view, arrival)
+			named = own
+			return true
+		}
 		given, named = mergeArrivalGivenOver(view, request.RepoId, arrival.GetMigrationSourceGenesis(), migration, expected)
 		return given
-	}) {
+	}) || !known {
+		return
+	}
+	if !own {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 		return
 	}
 	if !named || !heldMergeExpectation(arrival, expected) {

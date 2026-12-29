@@ -727,3 +727,43 @@ func TestMigrateMergeArrivalNeedsADesignation(t *testing.T) {
 		}
 	}
 }
+
+// A device's store for its own network has no hosted designation to go by and no entry that gives a store over to it: an
+// island that joins, and an export that comes back, bring their repos on their admin's word (section 7.9's merge row).
+// The device that brought a copy opens it, as it filed it, and no other admin does.
+func TestMigrateMergeArrivesInADevicesOwnStore(t *testing.T) {
+	const missing, scope, stale = protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE
+	world := newMergeArrivalFixture(t)
+	repoId, refId, otherId := world.check.repoId, world.check.refId, world.check.signerId
+	world.pushFixture.auth.grant(otherId, repoId, sidecar.AclEvsAdmin)
+	other := world.pushFixture.token(otherId, "admin")
+	// the network's log says nothing of our servers
+	world.entry, world.designated, world.owners = nil, nil, []sidecar.Id{otherId}
+	place := "?migration=merge-" + sidecar.EvsKeyId(world.migrationId) + "&source_genesis=" + hex.EncodeToString(world.genesis[:])
+	requireRefusal(t, world.call(world.token, http.MethodPut, place, nil), http.StatusConflict, missing)
+	world.engine.settings.LocalStoreRoutes = true
+	if response := world.call(world.token, http.MethodPut, place, nil); response.Code != http.StatusOK {
+		t.Fatalf("its admin's arrival in a device's own store: %d %s", response.Code, refusalOf(t, response).GetCode())
+	}
+
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	path := world.activationPath(world.activationDigest())
+	requireRefusal(t, world.call(world.token, http.MethodPost, path, nil), http.StatusConflict, stale)
+	requireRefusal(t, world.call(other, http.MethodPut, path, nil), http.StatusForbidden, scope)
+	if response := world.call(world.token, http.MethodPut, path, nil); response.Code != http.StatusOK {
+		t.Fatalf("filed by its own device: %d %s", response.Code, refusalOf(t, response).GetCode())
+	}
+	requireRefusal(t, world.call(other, http.MethodPost, path, nil), http.StatusForbidden, scope)
+	// what evs holds opens for another device by an entry alone
+	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, missing)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("another device moved the arrival to %s", state)
+	}
+	if response := world.call(world.token, http.MethodPost, path, nil); response.Code != http.StatusOK {
+		t.Fatalf("opened by its own device: %d %s", response.Code, refusalOf(t, response).GetCode())
+	}
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("the arrival is %s", state)
+	}
+}
