@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -271,7 +270,8 @@ func TestDaemonLinkPlaceEndsWithItsSession(t *testing.T) {
 			world.clock.Advance(time.Millisecond)
 		}},
 	} {
-		t.Run(strings.ReplaceAll(end.name, " ", "_"), func(t *testing.T) {
+		t.Logf("the end: %s", end.name)
+		func() {
 			world := newTestDaemonLinkHosts(t)
 			view := world.attach(t)
 			agent, hosts := world.planner.parent, world.planner.harness.hosts
@@ -306,6 +306,6 @@ func TestDaemonLinkPlaceEndsWithItsSession(t *testing.T) {
 			if came := world.came(); len(came) != 0 {
 				t.Errorf("%d steps came to the other computer", len(came))
 			}
-		})
+		}()
 	}
 }
