@@ -24,10 +24,12 @@ type FileOpenArgs struct {
 	Restore   bool   `json:"restore,omitempty"`
 	NamesOnly bool   `json:"names_only,omitempty"`
 	// The words are still being typed: the first cards by name alone, with no file, session or mail opened.
-	Typing bool   `json:"typing,omitempty"`
-	Run    string `json:"run,omitempty"`
-	Node   string `json:"node,omitempty"`
-	Link   int    `json:"link,omitempty"`
+	Typing bool `json:"typing,omitempty"`
+	// Search more: also fetch the names this device put away, for a person who asked for it.
+	More bool   `json:"more,omitempty"`
+	Run  string `json:"run,omitempty"`
+	Node string `json:"node,omitempty"`
+	Link int    `json:"link,omitempty"`
 	// Opens a file the editor can't take, for Share and Export from its card (§39.14): no text, draft or save.
 	HandOver bool `json:"hand_over,omitempty"`
 }
@@ -77,6 +79,8 @@ type FileCardResult struct {
 
 	More     int      `json:"more,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
+	// As in FileFindResult: the repos that FileOpenArgs.More searches too.
+	Away *FileReposAway `json:"away,omitempty"`
 }
 
 // Re-read one candidate and re-check its target before displaying it.
@@ -158,7 +162,7 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 	if args.Typing && args.Query != "" && args.AgentId == "" {
 		return self.fileTypedCards(ctx, args.Query, settings)
 	}
-	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount, Mail: FileFindMailPerson}
+	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount, Mail: FileFindMailPerson, More: args.More}
 	if args.Typing {
 		query.Mail = FileFindMailNone
 	}
@@ -186,7 +190,7 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 	if err != nil {
 		return nil, err
 	}
-	result.More, result.Coverage = matches.Remaining, matches.Coverage
+	result.More, result.Coverage, result.Away = matches.Remaining, matches.Coverage, matches.Away
 	// Words typed in a session show the one strong match's card alone. A shell asks which of the matches to open.
 	strong := args.AgentId != "" && args.Query != "" && !args.NamesOnly && settings.CardLeadTierCount <= matches.lead
 	for index, match := range matches.Files {
