@@ -538,7 +538,10 @@ func TestGkmUpkeepRenewsTheHostedKeyWhileHomeIsSilent(t *testing.T) {
 	api.homeSilent.Store(false)
 	fixture.upkeep.pass(t.Context())
 	api.homeSilent.Store(true)
-	fixture.clock.Advance(settings.ReaderKeyReplaceAge)
+	fixture.clock.Advance(settings.ReaderKeyReplaceAge - settings.ReaderKeyRetryWait - settings.UpkeepInterval)
+	fixture.upkeep.pass(t.Context())
+	requireTaken("an hour before the key is due", 1, 1, 1)
+	fixture.clock.Advance(settings.UpkeepInterval)
 	fixture.upkeep.retryReaderKey(t.Context())
 	requireTaken("once the key is due", 1, 2, 2)
 	renewed := &protocol.ReaderKey{}
