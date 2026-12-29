@@ -5659,7 +5659,7 @@ retained  readers search every bucket present, expired ones included, so search 
           is found again (owner decision 393)
 collected a fetch of a replaced index file that answers `collected` (11.9) restarts the round on the new head, which
           brings every file to it, so no snapshot mixes two versions of the ref (DESIGN-DETAILS.md section 7,
-          7.2.7); only writers' heads change often, each one read, and all's shards change only at roll-ups and
+          7.2.7), and so does a push that lands while a round lists the index; only writers' heads change often, each one read, and all's shards change only at roll-ups and
           erasures
 subscribe file-mode refs need no new lease, since index files change in the same push as content; a repo whose
           git-mode refs or record streams are indexed adds one whole-ref lease on its ur/index ref (11.10)
