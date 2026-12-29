@@ -9,6 +9,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // The member's history projection and live pre-model check. A configuration without either refuses.
@@ -159,6 +160,22 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		tools.stateLock.Unlock()
 		return !exhausted && current(ctx)
 	}}
+	// what the run asked its person, which nobody is shown here: it ends the run, and the person reviews the model again
+	var asked atomic.Pointer[HarnessUiRequest]
+	ended := func(err error) error {
+		request := asked.Load()
+		if request == nil {
+			return err
+		}
+		if self.log != nil {
+			code := InferErrorCode("")
+			if request.Facts != nil {
+				code = request.Facts.Code
+			}
+			self.log.Infof("[harness]a program's editor asked its person, which ends it: method=%s purpose=%s code=%s", request.Method, request.Purpose, code)
+		}
+		return errProgramEditor
+	}
 	args := &HarnessArgs{
 		Settings: &settings, SkillSettings: self.skillSettings, Clock: self.clock, Log: self.log,
 		Skill: programEditorSkill{HarnessSkill: self.skill}, Router: router, Journal: self.journal,
@@ -169,6 +186,7 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 			tools.observeProposal(event)
 			// A new disclosure or a change of model during this call needs another review.
 			if event.Type == HarnessEventUiRequest {
+				asked.CompareAndSwap(nil, event.UiRequest())
 				cancel()
 			}
 			if self.observer != nil {
@@ -199,11 +217,11 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		return errProgramEditor
 	}
 	if err := agent.Prompt(ctx, review.Goal, nil); err != nil {
-		return err
+		return ended(err)
 	}
 	if err := agent.WaitForIdle(ctx); err != nil {
 		agent.Abort()
-		return err
+		return ended(err)
 	}
 	if !current(ctx) {
 		return errProgramEditor
