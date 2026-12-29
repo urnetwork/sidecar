@@ -1517,6 +1517,39 @@
   }
  },
  {
+  "script": "sort --version | head -n 1; sort --help | head -n 1",
+  "real": {
+   "stdout": "sort (GNU coreutils) 9.7\nUsage: sort [OPTION]... [FILE]...\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sort: unrecognized option '--version'\nsort: unrecognized option '--help'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -c <(printf 'b\\na\\n'); echo $?; sort -c <(printf 'a\\n') <(printf 'b\\n'); echo $?",
+  "real": {
+   "stdout": "1\n2\n",
+   "stderr": "sort: /dev/fd/63:2: disorder: a\nsort: extra operand '/dev/fd/62' not allowed with -c\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "LC_ALL=C.UTF-8 sort --debug b.txt",
+  "real": {
+   "stdout": "one\n___\ntwo\n___\n",
+   "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "one\n___\ntwo\n___\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\n",
+   "status": 0
+  }
+ },
+ {
   "script": "uniq words.txt",
   "real": {
    "stdout": "pear\napple\nApple\nfig\npear\nbanana\nfig\nBanana\n",

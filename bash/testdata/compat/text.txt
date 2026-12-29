@@ -114,6 +114,12 @@ corner: printf 'a\r' > x; printf '\nb' | cat -E x - | od -c; cat -E x
 corner: printf 'a\r\r\n\rb\n' | cat -E | od -c
 corner: cat dir/../a.txt dir/./../b.txt
 error: cat a.txt/../b.txt
+normal: cat --version | head -n 1; cat --help | head -n 1
+differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
+corner: echo a b c | tee x x | cat; cat x; echo -n a b | tee x x; echo -e 'a\tb' c | tee -a x x; echo 'a\tb\\' '%s' | cat; echo; echo -E 'x\n' -n
+corner: cat <(cat <(echo c) <(echo d)); cat <(echo a) <(echo b); echo <(echo a) <(echo b)
+empty: show() { sleep 0.2; cat "$1"; echo "$?"; }; show <(true); show <(printf ''); show <(echo a)
+corner: show() { cat "$1" <(echo b); cat "$1"; echo "$?"; }; show <(echo a)
 
 ## tac
 normal: tac a.txt
@@ -170,6 +176,10 @@ corner: tac a.txt - b.txt < nums.txt
 corner: printf 'x{2}y' | tac -r -s '{2}'
 corner: printf 'ab abab' | tac -r -s '\(ab\)\1'
 differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
+error: tac . b.txt; echo $?
+differs: what the real one says of a folder depends on the disk under it, "Invalid argument" here and "Is a directory" on others; ours says the second
+corner: printf 'one two' | tac -r -s '\<'; printf 'one two' | tac -r -s '\>'
+differs: not yet: \< and \> match at both ends of a word; the search commands' part replaces the pattern engine
 
 ## rev
 normal: rev a.txt
@@ -311,6 +321,8 @@ corner: (head -n 2; head -n 2 | tac; head -n 1) < nums.txt
 corner: (read x; head -n 1; read y; echo "$x $y") < nums.txt
 corner: seq 5 | (head -n 1; cat)
 corner: set -o pipefail; seq 300000 | head -n 1; echo $?
+corner: LC_ALL=C.UTF-8 head -n x a.txt
+differs: a script has the messages of the C locale whatever its locale is, with plain quotation marks around a word; the design has it so
 
 ## tail
 normal: tail rows.txt
@@ -502,6 +514,7 @@ corner: wc - - < a.txt; wc a.txt < b.txt
 corner: seq 100000 > big; (head -n 1 >/dev/null; wc -l) < big; wc -l big a.txt; rm big
 corner: wc -c --total=only a.txt dir
 corner: cat a.txt | wc - b.txt; wc -l < empty.txt; wc /dev/null a.txt
+empty: wc -c <(true) <(sleep 0.2; echo a)
 
 ## nl
 normal: nl a.txt
@@ -581,6 +594,8 @@ corner: printf 'a\nabcabc\nb\nabc\nc\n' | nl -d abc -fa; nl -d '' a.txt
 corner: nl -v 9223372036854775807 -bn b.txt
 corner: nl -b 'p\(a\)p\1' words.txt
 differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
+error: nl --h a.txt
+differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
 
 ## pr
 normal: pr a.txt
@@ -1076,6 +1091,7 @@ corner: paste bin.dat b.txt | od -c
 error: paste -d 'x\' b.txt b.txt; paste -s missing.txt b.txt; paste dir b.txt; paste -s dir b.txt
 corner: paste -d '\b\f\r\v\\\q' b.txt b.txt b.txt b.txt b.txt b.txt b.txt | od -c; paste -d é b.txt b.txt | od -c
 corner: paste -z b.txt b.txt | od -c; paste -sz b.txt b.txt | od -c; paste - b.txt - < nums.txt
+empty: paste <(seq 2) <(true) <(sleep 0.2)
 
 ## join
 normal: join sorted.txt sorted2.txt
@@ -1159,6 +1175,7 @@ error: join -v1 words.txt sorted.txt; echo $?; join -t: -1 2 colon.txt colon.txt
 corner: join words.txt words.txt; echo $?; join --nocheck-order words.txt sorted.txt; echo $?; join <(printf 'b 1\na 2\n') empty.txt; echo $?
 corner: join <(printf ' a  1 \n') <(printf 'a\tx\n') | cat -A; join -t ' ' <(printf 'a  1\n') <(printf 'a x \n') | cat -A; join -t $'\n' sorted.txt sorted2.txt
 corner: join -z <(printf 'a 1\0b 2\0') <(printf 'a x\0') | od -c; join -v 1 -a 2 sorted.txt sorted2.txt; join -i <(printf 'A 1\nb 2\n') <(printf 'a x\nB y\n')
+empty: join <(sleep 0.2; echo a) <(true); echo $?; join -a1 <(sleep 0.2; echo a) <(true)
 
 ## comm
 normal: comm sorted.txt sorted2.txt
@@ -1213,6 +1230,7 @@ error: comm --check-order sorted.txt words.txt; echo $?; comm --total words.txt 
 corner: comm words.txt words.txt; echo $?; comm --nocheck-order words.txt sorted.txt; echo $?
 corner: comm <(printf 'a\nc\nb\n') <(printf 'a\nc\nb\nd'); echo $?; comm --total -123 sorted.txt sorted2.txt; comm --total -z sorted.txt sorted2.txt | od -c
 corner: comm --output-delimiter=a --output-delimiter=a -3 sorted.txt sorted2.txt; comm --output-delimiter=, --total sorted.txt sorted2.txt
+empty: comm <(true) <(sleep 0.2; echo x); comm -13 <(grep nothing a.txt) <(sleep 0.2; sort b.txt)
 
 ## column
 normal: column -t a.txt
@@ -1312,6 +1330,10 @@ differs: not yet: util-linux shares out the room among columns that are too wide
 corner: column -t -c 15 -N A,B,C -W 0 a.txt
 differs: not yet: util-linux shares out the room among columns that are too wide by a rule of its own; ours takes from the widest first
 corner: column -t -c 30 -s: -N A,B,C -W C <<< $'1:2:the quick brown fox jumps over\n3:4:x'; column -t -c 30 -s: -N A,B,C -T C <<< $'1:2:the quick brown fox jumps over\n3:4:x'
+normal: column -V | head -c 6; column --version | head -c 6
+differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
+corner: column -t -N A,B -O B,B table.txt; column -t -N A,B,C -O B,A,B a.txt
+differs: the real one loses a column where another is named twice, a fault of its own; ours takes each once
 
 ## tr
 normal: tr a-z A-Z < a.txt
@@ -1525,6 +1547,11 @@ corner: split -n 700 rows.txt; ls x* | tail -n 2; ls x* | wc -l; rm x*; seq 300 
 corner: split -n 3 empty.txt; ls x*; rm x*; split -n 2/3 empty.txt; split -n l/5/9 b.txt; split -n 4/5 b.txt
 corner: split -t : -C 7 colon.txt; tail -n +1 x* | cat -A; split -5 -5 nums.txt y; ls y*; split -5d nums.txt z; ls z*
 corner: echo old > xaa; echo old > xab; echo old > xac; split -l 5 nums.txt; cat xac
+error: split -l 5 --filter=nosuch nums.txt; echo $?
+differs: Debian's sh is another shell than bash and has its own words for it; here both names are the one shell
+error: SHELL=/bin/bash split -l 5 --filter=nosuch nums.txt; echo $?; SHELL=bash split -l 5 --filter=cat nums.txt; echo $?
+error: split --hex-suffixes=ff -l 5 nums.txt; echo $?; ls x*
+differs: the real one reads past its own digits and names a part xfl, a fault of its own; ours says that the names have run out, as both do for other suffixes
 
 ## csplit
 normal: csplit nums.txt 4; head xx*
@@ -1610,6 +1637,8 @@ corner: csplit -n 0 nums.txt 5; ls xx*; rm xx*; csplit -f '' nums.txt 5; ls 0*; 
 corner: csplit nums.txt '//'; csplit crlf.txt '/^dos/'; csplit bin.dat /tail/; csplit words.txt '/\bfig\b/'; csplit utf8.txt '/é/'
 corner: csplit words.txt '/\(a\)p\1/'
 differs: not yet: a pattern can't have a back-reference; the engine that the search commands get has them
+error: csplit nums.txt '/[[.ab.]]/'; csplit nums.txt '/[z-a]/'; csplit nums.txt '/\{1\}/'
+differs: not yet: these three patterns are taken or refused the other way round; the search commands' part replaces the pattern engine
 
 ## shuf
 normal: shuf words.txt | sort | cmp - <(sort words.txt); echo $?
@@ -1827,6 +1856,7 @@ error: echo hi | tee --output-error=e x; echo hi | tee --output-error=exit dir x
 corner: echo hi | tee x y; cat x y; echo hi | tee -a x x; cat x; echo hi | tee -; ls ./-
 corner: set -o pipefail; seq 100000 | tee -p x | head -n 1; echo $?; wc -l x
 corner: set -o pipefail; seq 100000 | tee --output-error=warn x | head -n 1; echo $?; wc -l x; seq 100000 | tee --output-error=exit x | head -n 1; echo $?; rm x
+corner: tee >(cat > one.txt) > /dev/null <<< hi; sleep 0.3; cat one.txt
 
 ## strings
 # The real one is in Debian's binutils, so the image needs that to record these again.
@@ -1892,3 +1922,5 @@ error: strings ''; strings missing.txt a.txt; echo $?; strings /evs/keys; string
 corner: strings -n 0x5 a.txt; strings -n 010 a.txt; strings -n 3 -5 a.txt; strings - a.txt; printf 'abcd' | strings -f
 corner: printf 'abcd\r\nefgh\x7fijkl\x1bmnop\vqr\n' | strings -w | cat -A; printf 'abcd\r\nefgh\x7fijkl\x1bmnop\nab\tcd\n' | strings | cat -A
 corner: echo a.txt > opts; strings @opts; strings @nothing
+error: strings -n; echo $?
+differs: the real one lists the formats of programs that it was built for; ours reads bytes alone and has none

@@ -82,8 +82,11 @@ func (self *Call) shownWidth(text string) int {
 
 // A text with the bytes that are no characters of the locale as \x and their number, as util-linux shows them.
 func (self *Call) shownBytes(text string) string {
+	if strings.IndexFunc(text, func(c rune) bool { return utf8.RuneSelf <= c }) < 0 {
+		return text
+	}
 	byteLocale := self.isByteLocale()
-	if !byteLocale && utf8.ValidString(text) || strings.IndexFunc(text, func(c rune) bool { return utf8.RuneSelf <= c }) < 0 {
+	if !byteLocale && utf8.ValidString(text) {
 		return text
 	}
 	out := strings.Builder{}

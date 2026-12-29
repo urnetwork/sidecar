@@ -205,6 +205,11 @@ corner: sort -V <<< $'a.b\na\na.1\na1.b.c\na~\na.tar.gz\n..\n.\n.a\n.b1\n.b01\n1
 corner: sort -d <<< $'a-b\nab\na b\n_a\nA'; sort -df <<< $'B\na_\nA\nb-'; sort -fu <<< $'b\nB\na\nA'; sort -r -k1,1f <<< $'b\nB\na\nA'; sort -f <<< $'\303\251\n\303\211'
 corner: sort -R -k2 --random-source=rows.txt table.txt; sort -R -u --random-source=rows.txt words.txt; sort -Rf --random-source=rows.txt words.txt; sort -Rr --random-source=rows.txt words.txt
 corner: sort b.txt > b.txt; cat b.txt; sort -m a.txt a.txt -o a.txt; cat a.txt; sort -c -z <(printf 'b\0a\0') 2>/dev/null; echo $?
+normal: sort --version | head -n 1; sort --help | head -n 1
+differs: not yet: these commands have no --help and no --version; the search commands' part brings a way to answer them
+error: sort -c <(printf 'b\na\n'); echo $?; sort -c <(printf 'a\n') <(printf 'b\n'); echo $?
+corner: LC_ALL=C.UTF-8 sort --debug b.txt
+differs: a script has the messages of the C locale whatever its locale is; the order is the same one in both
 
 ## uniq
 normal: uniq words.txt

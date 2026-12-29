@@ -169,7 +169,8 @@ func (self optionSpec) longOption(word string) (given string, long string, err e
 			matches = []string{long}
 			break
 		}
-		if name != "" && strings.HasPrefix(whole, name) {
+		// --version is a question to every one of GNU's, and never short for another, as for sort's --version-sort
+		if name != "" && name != "version" && name != "help" && strings.HasPrefix(whole, name) {
 			matches = append(matches, long)
 		}
 	}

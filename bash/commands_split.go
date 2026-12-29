@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -88,7 +89,13 @@ func (self *splitter) put(part []byte) int {
 		}
 		inner := *call
 		inner.Stdin, inner.environ = bytes.NewReader(part), &changedEnviron{Environ: call.environ, nameValues: map[string]string{"FILE": name}, gone: map[string]bool{}}
-		if status := inner.script(self.ctx, "sh", self.filter, nil); status != 0 && status != StatusPipe {
+		status := 1
+		if shell := self.shell(); shell != "" {
+			status = inner.script(self.ctx, shell, self.filter, nil)
+		} else {
+			call.Fail("failed to run command: \"%s -c %s\": No such file or directory", call.Env("SHELL"), self.filter)
+		}
+		if status != 0 && status != StatusPipe {
 			call.Fail("with FILE=%s, exit %d from command: %s", call.quoteName(name), status, self.filter)
 			return status
 		}
@@ -104,6 +111,23 @@ func (self *splitter) put(part []byte) int {
 		return call.FailFile(name, err)
 	}
 	return splitGoesOn
+}
+
+// The shell that runs a filter: $SHELL by its path, or sh. Any is the one that is here, which another than bash calls
+// sh. "" is for a path that leads nowhere.
+func (self *splitter) shell() string {
+	const otherwise = "sh"
+	shell := self.call.Env("SHELL")
+	switch name := path.Base(shell); {
+	case shell == "":
+		return otherwise
+	case !path.IsAbs(shell):
+		// it isn't looked for as a command is
+		return ""
+	case name == "bash":
+		return name
+	}
+	return otherwise
 }
 
 // A number of split's, which may be more than there is.

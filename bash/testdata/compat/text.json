@@ -815,6 +815,49 @@
   }
  },
  {
+  "script": "cat --version | head -n 1; cat --help | head -n 1",
+  "real": {
+   "stdout": "cat (GNU coreutils) 9.7\nUsage: cat [OPTION]... [FILE]...\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "cat: unrecognized option '--version'\ncat: unrecognized option '--help'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a b c | tee x x | cat; cat x; echo -n a b | tee x x; echo -e 'a\\tb' c | tee -a x x; echo 'a\\tb\\\\' '%s' | cat; echo; echo -E 'x\\n' -n",
+  "real": {
+   "stdout": "a b c\na b c\na ba\tb c\na\\tb\\\\ %s\n\nx\\n -n\n",
+   "status": 0,
+   "changes": [
+    "file c68e9b1c46d10637 /evs/plum/x"
+   ]
+  }
+ },
+ {
+  "script": "cat <(cat <(echo c) <(echo d)); cat <(echo a) <(echo b); echo <(echo a) <(echo b)",
+  "real": {
+   "stdout": "c\nd\na\nb\n/dev/fd/63 /dev/fd/62\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "show() { sleep 0.2; cat \"$1\"; echo \"$?\"; }; show <(true); show <(printf ''); show <(echo a)",
+  "real": {
+   "stdout": "0\n0\na\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "show() { cat \"$1\" <(echo b); cat \"$1\"; echo \"$?\"; }; show <(echo a)",
+  "real": {
+   "stdout": "a\nb\n0\n",
+   "status": 0
+  }
+ },
+ {
   "script": "tac a.txt",
   "real": {
    "stdout": "delta epsilon zeta\ngamma\nalpha beta\n",
@@ -1201,6 +1244,30 @@
    "stdout": "",
    "stderr": "tac: a back-reference in a pattern isn't supported here\n",
    "status": 1
+  }
+ },
+ {
+  "script": "tac . b.txt; echo $?",
+  "real": {
+   "stdout": "two\none\n1\n",
+   "stderr": "tac: .: read error: Invalid argument\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "two\none\n1\n",
+   "stderr": "tac: .: read error: Is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'one two' | tac -r -s '\\<'; printf 'one two' | tac -r -s '\\>'",
+  "real": {
+   "stdout": "twoone  twoone",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "two onetwo one",
+   "status": 0
   }
  },
  {
@@ -2197,6 +2264,19 @@
   "real": {
    "stdout": "1\n141\n",
    "status": 0
+  }
+ },
+ {
+  "script": "LC_ALL=C.UTF-8 head -n x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "head: invalid number of lines: ‘x’\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "head: invalid number of lines: 'x'\n",
+   "status": 1
   }
  },
  {
@@ -3582,6 +3662,13 @@
   }
  },
  {
+  "script": "wc -c <(true) <(sleep 0.2; echo a)",
+  "real": {
+   "stdout": "      0 /dev/fd/63\n      2 /dev/fd/62\n      2 total\n",
+   "status": 0
+  }
+ },
+ {
   "script": "nl a.txt",
   "real": {
    "stdout": "     1\talpha beta\n     2\tgamma\n     3\tdelta epsilon zeta\n",
@@ -4136,6 +4223,18 @@
    "stdout": "",
    "stderr": "nl: a back-reference in a pattern isn't supported here\n",
    "status": 1
+  }
+ },
+ {
+  "script": "nl --h a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "nl: option '--h' is ambiguous; possibilities: '--header-numbering' '--help'\nTry 'nl --help' for more information.\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "",
+   "status": 0
   }
  },
  {
@@ -7633,6 +7732,13 @@
   }
  },
  {
+  "script": "paste <(seq 2) <(true) <(sleep 0.2)",
+  "real": {
+   "stdout": "1\t\t\n2\t\t\n",
+   "status": 0
+  }
+ },
+ {
   "script": "join sorted.txt sorted2.txt",
   "real": {
    "stdout": "apple\nfig\n",
@@ -8230,6 +8336,13 @@
   }
  },
  {
+  "script": "join <(sleep 0.2; echo a) <(true); echo $?; join -a1 <(sleep 0.2; echo a) <(true)",
+  "real": {
+   "stdout": "0\na\n",
+   "status": 0
+  }
+ },
+ {
   "script": "comm sorted.txt sorted2.txt",
   "real": {
    "stdout": "\t\tapple\nbanana\n\tcherry\n\t\tfig\npear\n",
@@ -8608,6 +8721,13 @@
   "script": "comm --output-delimiter=a --output-delimiter=a -3 sorted.txt sorted2.txt; comm --output-delimiter=, --total sorted.txt sorted2.txt",
   "real": {
    "stdout": "banana\nacherry\npear\n,,apple\nbanana\n,cherry\n,,fig\npear\n2,1,2,total\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "comm <(true) <(sleep 0.2; echo x); comm -13 <(grep nothing a.txt) <(sleep 0.2; sort b.txt)",
+  "real": {
+   "stdout": "\tx\none\ntwo\n",
    "status": 0
   }
  },
@@ -9301,6 +9421,29 @@
   "script": "column -t -c 30 -s: -N A,B,C -W C <<< $'1:2:the quick brown fox jumps over\\n3:4:x'; column -t -c 30 -s: -N A,B,C -T C <<< $'1:2:the quick brown fox jumps over\\n3:4:x'",
   "real": {
    "stdout": "A  B  C\n1  2  the quick brown fox jump\n      s over\n3  4  x\nA  B  C\n1  2  the quick brown fox jump\n3  4  x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -V | head -c 6; column --version | head -c 6",
+  "real": {
+   "stdout": "columncolumn",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "column: invalid option -- 'V'\ncolumn: unrecognized option '--version'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "column -t -N A,B -O B,B table.txt; column -t -N A,B,C -O B,A,B a.txt",
+  "real": {
+   "stdout": "A\n30\n4\n30\n25\n100\nA      B        C\nalpha  beta     \ngamma           \ndelta  epsilon  zeta\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "B    A\n30   bob\n4    ann\n30   cat\n25   ann\n100  dan\nB        A      C\nbeta     alpha  \n         gamma  \nepsilon  delta  zeta\n",
    "status": 0
   }
  },
@@ -11143,6 +11286,46 @@
   }
  },
  {
+  "script": "split -l 5 --filter=nosuch nums.txt; echo $?",
+  "real": {
+   "stdout": "127\n",
+   "stderr": "sh: 1: nosuch: not found\nsplit: with FILE=xaa, exit 127 from command: nosuch\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "127\n",
+   "stderr": "sh: line 1: nosuch: command not found\nsplit: with FILE=xaa, exit 127 from command: nosuch\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "SHELL=/bin/bash split -l 5 --filter=nosuch nums.txt; echo $?; SHELL=bash split -l 5 --filter=cat nums.txt; echo $?",
+  "real": {
+   "stdout": "127\n1\n",
+   "stderr": "bash: line 1: nosuch: command not found\nsplit: with FILE=xaa, exit 127 from command: nosuch\nsplit: failed to run command: \"bash -c cat\": No such file or directory\nsplit: with FILE=xaa, exit 1 from command: cat\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "split --hex-suffixes=ff -l 5 nums.txt; echo $?; ls x*",
+  "real": {
+   "stdout": "0\nxff\nxfl\n",
+   "status": 0,
+   "changes": [
+    "file f6b49467f595b1a4 /evs/plum/xff",
+    "file 73f41aed9d77c163 /evs/plum/xfl"
+   ]
+  },
+  "ours": {
+   "stdout": "1\nxff\n",
+   "stderr": "split: output file suffixes exhausted\n",
+   "status": 0,
+   "changes": [
+    "file f6b49467f595b1a4 /evs/plum/xff"
+   ]
+  }
+ },
+ {
   "script": "csplit nums.txt 4; head xx*",
   "real": {
    "stdout": "6\n15\n==> xx00 <==\n1\n2\n3\n\n==> xx01 <==\n4\n5\n6\n7\n8\n9\n10\n",
@@ -11967,6 +12150,19 @@
   "ours": {
    "stdout": "",
    "stderr": "csplit: '/\\\\(a\\\\)p\\\\1/': invalid regular expression: a back-reference in a pattern isn't supported here\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "csplit nums.txt '/[[.ab.]]/'; csplit nums.txt '/[z-a]/'; csplit nums.txt '/\\{1\\}/'",
+  "real": {
+   "stdout": "21\n21\n",
+   "stderr": "csplit: '/[[.ab.]]/': invalid regular expression: Invalid collation character\ncsplit: '/[z-a]/': match not found\ncsplit: '/\\\\{1\\\\}/': match not found\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "21\n",
+   "stderr": "csplit: '/[[.ab.]]/': match not found\ncsplit: '/[z-a]/': invalid regular expression: Invalid regular expression\ncsplit: '/\\\\{1\\\\}/': invalid regular expression: Invalid regular expression\n",
    "status": 1
   }
  },
@@ -13567,6 +13763,16 @@
   }
  },
  {
+  "script": "tee >(cat > one.txt) > /dev/null <<< hi; sleep 0.3; cat one.txt",
+  "real": {
+   "stdout": "hi\n",
+   "status": 0,
+   "changes": [
+    "file 98ea6e4f216f2fb4 /evs/plum/one.txt"
+   ]
+  }
+ },
+ {
   "script": "strings bin.dat",
   "real": {
    "stdout": "tail\n",
@@ -14011,6 +14217,19 @@
    "changes": [
     "file 10fbdce5d5e2ba7e /evs/plum/opts"
    ]
+  }
+ },
+ {
+  "script": "strings -n; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "strings: option requires an argument -- 'n'\nUsage: strings [option(s)] [file(s)]\n Display printable strings in [file(s)] (stdin by default)\n The options are:\n  -a - --all                Scan the entire file, not just the data section [default]\n  -d --data                 Only scan the data sections in the file\n  -f --print-file-name      Print the name of the file before each string\n  -n <number>               Locate & print any sequence of at least <number>\n    --bytes=<number>         displayable characters.  (The default is 4).\n  -t --radix={o,d,x}        Print the location of the string in base 8, 10 or 16\n  -w --include-all-whitespace Include all whitespace as valid string characters\n  -o                        An alias for --radix=o\n  -T --target=<BFDNAME>     Specify the binary file format\n  -e --encoding={s,S,b,l,B,L} Select character size and endianness:\n                            s = 7-bit, S = 8-bit, {b,l} = 16-bit, {B,L} = 32-bit\n  --unicode={default|locale|invalid|hex|escape|highlight}\n  -U {d|l|i|x|e|h}          Specify how to treat UTF-8 encoded unicode characters\n  -s --output-separator=<string> String used to separate strings in output.\n  @<file>                   Read options from <file>\n  -h --help                 Display this information\n  -v -V --version           Print the program's version number\nstrings: supported targets: elf64-littleaarch64 elf64-bigaarch64 elf32-littleaarch64 elf32-bigaarch64 elf32-littlearm elf32-bigarm pei-aarch64-little pe-aarch64-little elf64-little elf64-big elf32-little elf32-big srec symbolsrec verilog tekhex binary ihex plugin\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "1\n",
+   "stderr": "strings: option requires an argument -- 'n'\nUsage: strings [option(s)] [file(s)]\n Display printable strings in [file(s)] (stdin by default)\n The options are:\n  -a - --all                Scan the entire file, not just the data section [default]\n  -d --data                 Only scan the data sections in the file\n  -f --print-file-name      Print the name of the file before each string\n  -n <number>               Locate & print any sequence of at least <number>\n    --bytes=<number>         displayable characters.  (The default is 4).\n  -t --radix={o,d,x}        Print the location of the string in base 8, 10 or 16\n  -w --include-all-whitespace Include all whitespace as valid string characters\n  -o                        An alias for --radix=o\n  -T --target=<BFDNAME>     Specify the binary file format\n  -e --encoding={s,S,b,l,B,L} Select character size and endianness:\n                            s = 7-bit, S = 8-bit, {b,l} = 16-bit, {B,L} = 32-bit\n  --unicode={default|locale|invalid|hex|escape|highlight}\n  -U {d|l|i|x|e|h}          Specify how to treat UTF-8 encoded unicode characters\n  -s --output-separator=<string> String used to separate strings in output.\n  @<file>                   Read options from <file>\n  -h --help                 Display this information\n",
+   "status": 0
   }
  }
 ]
