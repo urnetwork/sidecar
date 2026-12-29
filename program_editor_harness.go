@@ -136,8 +136,8 @@ func (self *Sidecar) runProgramEditor(ctx context.Context, review *ProgramEditor
 	return host.runProgramEditor(ctx, review, tools, guards.programEditorRedactions)
 }
 
-// The editor's registry is passed to this Harness alone. A model in lean mode gets exactly the same
-// small tool set. Neither an agent registration nor a journal entry installs these tools for other runs.
+// The editor's registry is passed to this Harness alone. A model in a weak harness, as every frontier
+// model is, gets exactly the same small tool set. Neither an agent registration nor a journal entry installs these tools for other runs.
 func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditorReview, tools *programEditorTools, redactions func(*HarnessArgs) bool) error {
 	if self.skill == nil || self.ui == nil || self.settings == nil || review.AcknowledgmentRequired ||
 		tools.settings.EditorProposalMaxCount <= 0 || !tools.current(ctx) {
@@ -150,7 +150,7 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		names = append(names, "program_history")
 	}
 	settings := *self.settings
-	settings.SmallToolNames = slices.Clone(names)
+	settings.SmallToolNames, settings.SmallToolsInWeak = slices.Clone(names), true
 	current := func(call context.Context) bool {
 		return ctx.Err() == nil && call.Err() == nil && tools.current(call) && redactions(&HarnessArgs{})
 	}
