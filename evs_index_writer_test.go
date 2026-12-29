@@ -140,6 +140,56 @@ func TestIndexWriterAddsItsHeadToTheContentPlan(t *testing.T) {
 	}
 }
 
+// A guard that refuses everything, as an agent's does the index's files.
+type testIndexRefusingGuard struct{}
+
+var errTestIndexRefused = errors.New("refused")
+
+func (testIndexRefusingGuard) admitContent(context.Context, *EvsRepo, evsContentUse, string) error {
+	return errTestIndexRefused
+}
+
+func (testIndexRefusingGuard) taintContent(context.Context) error { return errTestIndexRefused }
+
+func (testIndexRefusingGuard) contentTainted() bool { return false }
+
+func (testIndexRefusingGuard) runsProvenance(context.Context) (bool, bool) { return false, false }
+
+// A store whose reads a call's guard judges, as the real one's are.
+type testIndexGuardedStore struct {
+	indexRefStore
+	listCount *atomic.Int32
+}
+
+func (self *testIndexGuardedStore) List(ctx context.Context, refVersion uint64) (*indexListing, error) {
+	self.listCount.Add(1)
+	if guard := evsContentGuardOf(ctx); guard != nil {
+		return nil, guard.admitContent(ctx, nil, evsContentRead, "")
+	}
+	return self.indexRefStore.List(ctx, refVersion)
+}
+
+// An agent's write goes with its index in one push, though the agent may not read the index's files.
+func TestIndexWriterReadsTheIndexForAGuardedWrite(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	indexWriter := testIndexWriterOn(t, writer, testNewIndexRef())
+	store, listCount := indexWriter.args.store, &atomic.Int32{}
+	indexWriter.args.store = func(repo *EvsRepo, refName []byte) indexRefStore {
+		return &testIndexGuardedStore{indexRefStore: store(repo, refName), listCount: listCount}
+	}
+	plan, err := writer.repo.PlanWrite(withEvsContentGuard(t.Context(), testIndexRefusingGuard{}), &EvsPlanArgs{
+		RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
+		Writes: []*EvsPathWrite{{Path: "notes/harbor.txt", Content: strings.NewReader("the evening ferry\n")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.closeContents()
+	if listCount.Load() == 0 || !plan.indexHooked || len(testIndexPlanned(plan)) == 0 {
+		t.Errorf("the index was read %d times, and %d of its files are written", listCount.Load(), len(testIndexPlanned(plan)))
+	}
+}
+
 // The installed writer reads this clock immediately after it loads the view.
 type testIndexWriterViewClock struct {
 	Clock

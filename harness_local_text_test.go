@@ -1,0 +1,178 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const testHarnessLocalModel = "local-gemma-4-e4b-off"
+
+// One model of this device and one of a provider, both with a window that takes the small set.
+func testHarnessLocalRouter(t *testing.T) *harnessScriptedRouter {
+	t.Helper()
+	local := testInferRemoteEntry("local", "gemma-4-e4b", ComputeLabelLocal, InferEffortOff)
+	local.Kind, local.Remote, local.Local = InferCatalogKindLocal, nil, &InferLocalModel{}
+	remote := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	local.ContextWindow, remote.ContextWindow = 32*1024, 32*1024
+	return newHarnessScriptedRouter(t, local, remote)
+}
+
+// What the first call of an agent on model sends, but for the run's own salt and note.
+func testHarnessFirstRequest(t *testing.T, model string, tools []string, change func(settings *HarnessSettings)) *InferRequest {
+	t.Helper()
+	shell, network, _ := newTestHarnessShell()
+	settings := DefaultHarnessSettings()
+	settings.SmallToolNames = []string{"read"}
+	change(settings)
+	router := testHarnessLocalRouter(t)
+	read := harnessTestSpec(&harnessTestTool{name: "read", tier: HarnessToolTierRead}, true, HarnessProfileLocal)
+	// so long that the whole set is past the budget of either model
+	long := harnessTestSpec(&harnessTestTool{name: "long", description: strings.Repeat("Reads much. ", 8*1024), tier: HarnessToolTierRead}, true, HarnessProfileLocal)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), "read": read, "long": long},
+		&HarnessArgs{Network: network, Settings: settings})
+	agent := world.agent(t, &HarnessAgentSpec{Model: model, Tools: tools})
+	router.script(harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "add up the bills")
+	harnessAwaitIdle(t, agent)
+	request := router.made()[0]
+	_, text := InferCacheSaltCut(request.Messages[0].Text())
+	request.Messages[0].Parts = []*InferPart{{Kind: InferPartText, Text: text}}
+	return request
+}
+
+// An agent on a model of this device starts with the text on ur and may call ur_bash, whatever the text is.
+func TestLocalModelStartsWithTheTextOnUr(t *testing.T) {
+	unchanged := func(*HarnessSettings) {}
+	request := testHarnessFirstRequest(t, testHarnessLocalModel, nil, unchanged)
+	names := []string{}
+	for _, tool := range request.Tools {
+		names = append(names, tool.Name)
+	}
+	if !slices.Equal(names, []string{"read", HarnessToolUrBash}) {
+		t.Errorf("the tools are %v", names)
+	}
+	system := request.Messages[0].Text()
+	if strings.Count(system, SkillStandingLocalText()) != 1 {
+		t.Errorf("the system text is %q", system)
+	}
+	other := testHarnessFirstRequest(t, testHarnessLocalModel, nil, func(settings *HarnessSettings) { settings.LocalStandingText = "Another text." })
+	if text := other.Messages[0].Text(); text != strings.Replace(system, SkillStandingLocalText(), "Another text.", 1) {
+		t.Errorf("another text makes %q", text)
+	}
+	without := testHarnessFirstRequest(t, testHarnessLocalModel, nil, func(settings *HarnessSettings) { settings.LocalStandingText = "" })
+	if text := without.Messages[0].Text(); text+"\n\n"+SkillStandingLocalText() != system {
+		t.Errorf("no text makes %q", text)
+	}
+	// one that may not call ur_bash isn't told of it
+	limited := testHarnessFirstRequest(t, testHarnessLocalModel, []string{"read"}, unchanged)
+	if len(limited.Tools) != 1 || strings.Contains(limited.Messages[0].Text(), "ur_bash") {
+		t.Errorf("an agent with one tool reads %q", limited.Messages[0].Text())
+	}
+}
+
+// An agent on any other model sends the same bytes with the local text and tool as with none.
+func TestOtherModelsRequestsHoldTheirBytes(t *testing.T) {
+	encoded := func(change func(settings *HarnessSettings)) string {
+		t.Helper()
+		data, err := json.Marshal(testHarnessFirstRequest(t, harnessTestModel, nil, change))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the ids of the run and the agent are drawn anew
+		return regexp.MustCompile(`"[0-9a-f-]{32,36}"`).ReplaceAllString(string(data), `"id"`)
+	}
+	with := encoded(func(*HarnessSettings) {})
+	without := encoded(func(settings *HarnessSettings) { settings.LocalStandingText, settings.LocalToolNames = "", nil })
+	if with != without || strings.Contains(with, HarnessToolUrBash) {
+		t.Errorf("a model of a provider reads %s\nand without the local text %s", with, without)
+	}
+}
+
+// A run that goes on with another model leaves the text behind, and one that never had it writes nothing about it.
+func TestContinuedRunLeavesTheLocalText(t *testing.T) {
+	entry := func(sections ...*HarnessPiSection) *HarnessPiEntry {
+		return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", newHarnessTestClock().Now(), NewHarnessPiSystemMessage(sections, nil, 1))
+	}
+	local := &HarnessPiSection{Name: harnessLocalTextSection, Text: "On ur."}
+	other := &HarnessPiSection{Name: "other", Text: "Other."}
+	cleared := func(systems []*HarnessPiEntry, sections ...*HarnessPiSection) int {
+		return len(harnessLocalTextCleared(systems, sections))
+	}
+	if cleared([]*HarnessPiEntry{entry(other, local)}, other) != 1 {
+		t.Error("the text of the continued run stays")
+	}
+	if cleared([]*HarnessPiEntry{entry(other, local)}, other, local) != 0 {
+		t.Error("a run with the text empties it")
+	}
+	if cleared([]*HarnessPiEntry{entry(other)}, other) != 0 || cleared([]*HarnessPiEntry{entry(local), entry(&HarnessPiSection{Name: harnessLocalTextSection})}, other) != 0 {
+		t.Error("a run that has no text to leave empties one")
+	}
+}
+
+// Every tool that the local text names is one that an agent on a model of this device has, and every command of ur's one
+// that a script of its may run. scriptevs holds the Unix commands to the shell's.
+func TestLocalTextNamesOnlyWhatIsThere(t *testing.T) {
+	text := SkillStandingLocalText()
+	settings := DefaultHarnessSettings()
+	names := append(slices.Clone(settings.SmallToolNames), settings.LocalToolNames...)
+	for _, name := range regexp.MustCompile("`([a-z]+(?:_[a-z]+)+)`").FindAllStringSubmatch(text, -1) {
+		if name[1] != "approval_pending" && !slices.Contains(names, name[1]) {
+			t.Errorf("the agent has no tool %s", name[1])
+		}
+	}
+	for _, name := range regexp.MustCompile("the tool `([a-z]+)`|with `([a-z]+)`").FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(names, name[1]+name[2]) {
+			t.Errorf("the agent has no tool %s", name[1]+name[2])
+		}
+	}
+	for _, span := range regexp.MustCompile("`ur ([a-z][a-z -]*)").FindAllStringSubmatch(text, -1) {
+		if !slices.ContainsFunc(harnessUrCommands(), func(command harnessUrCommand) bool {
+			return strings.HasPrefix(strings.TrimSpace(span[1])+" ", command.name+" ")
+		}) {
+			t.Errorf("there is no ur %s", span[1])
+		}
+	}
+	// the window is small, and so is its budget for tools and skills
+	if 4000 < len(text) || !strings.Contains(text, "`ur_bash`") {
+		t.Errorf("%d bytes", len(text))
+	}
+}
+
+// A script of an agent on a model of this device reads before the run's first plan, and its first change waits for it. On any
+// other model the script waits whole, as it did.
+func TestLocalScriptReadsBeforeTheFirstPlan(t *testing.T) {
+	for _, row := range []struct {
+		model string
+		reads bool
+	}{{model: testHarnessLocalModel, reads: true}, {model: harnessTestModel}} {
+		shell, network, repo := newTestHarnessShell()
+		repo.put("lamps.md", "Three lamps\n", network.identity.SidecarId, &EvsPushProvenance{})
+		router := testHarnessLocalRouter(t)
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+			&HarnessArgs{Network: network})
+		agent := world.agent(t, &HarnessAgentSpec{Model: row.model, Tools: []string{HarnessToolUrBash, AgentToolWorkPlan}}).(*harnessAgent)
+		router.script(harnessToolsCall(shellCall("read", "cat lamps.md")), harnessTextCall("Done."))
+		harnessPromptIdle(t, agent, "count the lamps")
+		harnessAwaitIdle(t, agent)
+		messages := router.made()[1].Messages
+		if read := messages[len(messages)-1].Text(); strings.Contains(read, "Three lamps") != row.reads || strings.Contains(read, errHarnessFirstPass.Error()) == row.reads {
+			t.Errorf("%s: a script that reads answers %q", row.model, read)
+		}
+		// what a save asks before it sends anything (EvsRepo.admitWrites)
+		guard := &harnessShellGuard{network: network, call: agent.newLoopCall(agent.run, &HarnessPiToolCall{Id: "c", Name: HarnessToolUrBash})}
+		saved := &EvsRepo{repoId: shell.repoId}
+		if err := guard.admitContent(t.Context(), saved, evsContentRead, "lamps.md"); err != nil {
+			t.Errorf("%s: a read is refused: %v", row.model, err)
+		}
+		err := guard.admitContent(t.Context(), saved, evsContentWrite, "notes.txt")
+		if refusal := scriptRefusalOf(err); !errors.Is(err, errHarnessFirstPass) || refusal == nil || refusal.Text != errHarnessFirstPass.Error() {
+			t.Errorf("%s: the first change answers %v, and the script hears %+v", row.model, err, refusal)
+		}
+	}
+}

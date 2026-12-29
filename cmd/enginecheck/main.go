@@ -2,7 +2,7 @@
 // fast. It is for the machines that no build host has, a Mac with an Intel processor and Windows on ARM among them. The
 // scripts that start it are build/all/ur/macos/engine-check.zsh and build/all/ur/windows/engine-check.ps1.
 //
-//	enginecheck -engine <ur-engine> [-model gemma-4-e2b] [-from <folder>] [-out <file>] [-env NAME=VALUE]... [-keep]
+//	enginecheck -engine <ur-engine> [-model gemma-4-e2b] [-from <folder>] [-files <folder>] [-out <file>] [-env NAME=VALUE]... [-keep]
 //
 // It goes the way that ur and the apps go: this build's own manifest, the catalog that says whether the device has the
 // memory and the speed, the pull that holds each file to its SHA-256, and ur-engine in the confinement it ships with. So a
@@ -11,7 +11,8 @@
 // same pins check it. It signs in nowhere and sends nothing of the computer's.
 //
 // The first line of <file> is yes or no and why; what was measured follows. The files lie in a folder of their own beside
-// ur's (engine-check) and go away at the end, without -keep.
+// ur's (engine-check) and go away at the end, without -keep. With -files they stay in the folder it names, for the tests that
+// ask the model something (bench/session/prepare.sh), which ur-engine must then be allowed to read.
 //
 // exit: 0 yes; 1 no; 64 usage
 //
@@ -58,8 +59,10 @@ type checkOptions struct {
 	enginePath string
 	model      string
 	fromFolder string
-	helperEnv  []string
-	keep       bool
+	// where the files stay, "" for a folder of the check's own
+	filesFolder string
+	helperEnv   []string
+	keep        bool
 	// where the engine's log and the progress go
 	log io.Writer
 }
@@ -95,6 +98,7 @@ func run(args []string, stdout io.Writer, stderr io.Writer) int {
 	flags.StringVar(&options.enginePath, "engine", "", "the built ur-engine")
 	flags.StringVar(&options.model, "model", "gemma-4-e2b", "the model, by its name in the manifest")
 	flags.StringVar(&options.fromFolder, "from", "", "a folder with the engine's archive and the model's file, in place of the publishers")
+	flags.StringVar(&options.filesFolder, "files", "", "a folder where the downloaded files stay")
 	flags.BoolVar(&options.keep, "keep", false, "leave the downloaded files")
 	flags.Func("env", "NAME=VALUE for ur-engine's environment, which is empty otherwise", func(value string) error {
 		if !strings.Contains(value, "=") {
@@ -149,9 +153,17 @@ func check(ctx context.Context, options *checkOptions, report *checkReport) erro
 	if err != nil {
 		return err
 	}
+	if options.filesFolder != "" {
+		if files, err = filepath.Abs(options.filesFolder); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(files, 0o755); err != nil {
+			return err
+		}
+	}
 	defer func() {
 		os.RemoveAll(stateDirectory)
-		if !options.keep {
+		if !options.keep && options.filesFolder == "" {
 			os.RemoveAll(files)
 		}
 	}()

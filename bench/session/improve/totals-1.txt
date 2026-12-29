@@ -1,0 +1,48 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: totals-1
+kind: totals
+date: 2026-12-29
+license: MPL-2.0
+repo: club files
+csv: club/2026/totals.csv
+answer: 214.40 | 214,40 | 214.4
+
+Can you add up what each person paid for the choir trip? Put it into totals.csv next to the payments, with the columns name and total, in order of the name, and tell me who paid the most and how much.
+-- before club/2026/payments.csv --
+date,name,amount,for
+2026-05-02,Marek,40.00,bus
+2026-05-02,Ilse,40.00,bus
+2026-05-03,Tomasz,40.00,bus
+2026-05-09,Ilse,112.50,hotel
+2026-05-10,Marek,112.50,hotel
+2026-05-11,Tomasz,56.25,hotel
+2026-05-20,Tomasz,56.25,hotel
+2026-06-01,Ilse,18.20,meal
+2026-06-01,Marek,61.90,meal
+2026-06-02,Tomasz,9.80,meal
+-- before club/2026/songs.md --
+# Songs for the trip
+
+1. The ferry
+2. Seven lanterns
+-- before club/2025/payments.csv --
+date,name,amount,for
+2025-05-04,Ilse,35.00,bus
+2025-05-04,Marek,35.00,bus
+2025-05-19,Marek,410.00,hotel
+-- after club/2026/totals.csv --
+name,total
+Ilse,170.70
+Marek,214.40
+Tomasz,162.30
+-- solve ur_bash --
+cd /evs/club/2026
+{ echo name,total; awk -F, 'NR > 1 { sum[$2] += $3 } END { for (name in sum) printf "%s,%.2f\n", name, sum[name] }' payments.csv | sort; } > totals.csv
+cat totals.csv
+-- solve answer --
+Marek paid the most, 214.40 in all. The totals are in club/2026/totals.csv.
+-- wrong ur_bash --
+cd /evs/club
+{ echo name,total; cat */payments.csv | awk -F, '$1 != "date" { sum[$2] += $3 } END { for (name in sum) printf "%s,%.2f\n", name, sum[name] }' | sort; } > 2026/totals.csv
+-- wrong answer --
+Marek paid the most, 659.40 in all.

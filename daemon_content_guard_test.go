@@ -996,8 +996,10 @@ func TestContentGuardIsLeftAsideByTheseAlone(t *testing.T) {
 		"daemon_content_guard.go admitContent", // the mail settings the table itself asks
 		"evs_config_head.go",                   // the config head's own files
 		"evs_content_guard.go trustsVersion",   // a push's provenance
+		"evs_index_writer.go Prepare",          // the index that a push updates, which no caller sees
 		"evs_local_serve.go ReplayFollowed",    // a replay, which fills the disk; AdmitCaller asks before a caller has it
 		"evs_local_serve.go ServeGit",          // the same, after it asked
+		"evs_plan.go planPath",                 // the index file that a push's own one replaces
 		"skill_library.go PersonRepoNames",     // the person's names of their repositories, as evs_repos gives them
 		"skill_library.go openOwn",             // a skill's file, whose reader Open taints before an untrusted one is given
 		"skill_library.go own",                 // the person's skills for every caller to come; each is judged as it is opened

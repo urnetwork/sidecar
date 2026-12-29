@@ -94,7 +94,7 @@ func (self *harnessAgent) checkRenderedToolBudget(selection *InferCatalogResolut
 	self.stateLock.Lock()
 	strongSmall := self.strength.effective() == HarnessStrengthStrong && self.toolSet.small
 	self.stateLock.Unlock()
-	settings := self.harness.settings
+	settings := self.harness.settings.localFor(selection.Entry)
 	if strongSmall && !slices.ContainsFunc(request.Tools, func(tool *InferTool) bool {
 		return !slices.Contains(settings.SmallToolNames, tool.Name)
 	}) {

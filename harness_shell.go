@@ -11,6 +11,8 @@
 //	          tier, checks, gate and record of taint
 //	waits     a command that the person has to allow parks as any call does (§34.6), and the script ends there: what came
 //	          before it is done, and what comes after it didn't run
+//	plan      a script waits for the run's first plan (§33.6), as any tool that writes. On a model of this device, whose way
+//	          to look around it is, only its first change does
 //	taint     what any command reads marks the run before the script sees it. The result is then untrusted as a whole
 //	limits    ScriptTimeout and ScriptOutputByteCount
 //
@@ -301,6 +303,11 @@ func (self *harnessShellGuard) admitContent(ctx context.Context, repo *EvsRepo, 
 		operation = harnessRepoList
 	case evsContentWrite:
 		operation = harnessRepoWrite
+		if agent := self.call.agent; agent != nil {
+			if err := agent.firstPlanMissing(agent.deadlineSnapshot(agent.harness.clock.Now())); err != nil {
+				return err
+			}
+		}
 	case evsContentWhole, evsContentUnnamed:
 		if self.network.RepoKind(repoId) != protocol.RepoKind_REPO_KIND_GENERAL {
 			return errHarnessDesignNotAllowed

@@ -241,6 +241,12 @@ type HarnessSettings struct {
 	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile, with
 	// skill_read, so an agent on it reads the area skills its system message lists (DESIGN-COMPUTE §20.9; QD-1869).
 	SmallToolNames []string
+	// What the small set gains where the agent's model runs on this device (harness_local_text.go): ur_bash, the network's
+	// files as bash knows them, and evs_repos, which alone gives the address that git clones. Empty adds nothing.
+	LocalToolNames []string
+	// The text on ur in the system text of an agent on a model of this device that has ur_bash: skill_standing_local.md.
+	// Empty leaves it out.
+	LocalStandingText string
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), and in a message with sections no more
 	// than they leave of the item, so a message journals within it (harnessPiSystemToolRuns). A run's start or a historical strength change that declares more journals the rest in system messages that
@@ -629,6 +635,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolSkillFind, HarnessToolThreadFile, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop, HarnessToolReportProblem,
 		},
+		LocalToolNames:         []string{HarnessToolUrBash, HarnessToolEvsRepos},
+		LocalStandingText:      SkillStandingLocalText(),
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
 		ToolsLoadNameByteCount: 128,

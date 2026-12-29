@@ -191,6 +191,8 @@ type harnessContextNode struct {
 type harnessAgent struct {
 	// /tmp of its scripts, as its shell keeps it (harness_shell.go), nil before the first.
 	shellFiles any
+	// Whether it started on a model that runs on this device (harness_local_text.go).
+	onDevice   bool
 	cacheBurst *harnessCacheBurst
 	lease      *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
@@ -717,12 +719,13 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		controls.Jobs = HarnessSwitchOff
 	}
 	skillText = self.withThreadGuidance(strength, controls, skillText)
-	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
+	toolSet, err := scheduled.toolSet(self.settings.localFor(resolution.Entry).parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
 	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
+	toolSet.localText(self.settings, resolution.Entry)
 	if err := self.addMentor(ctx, spec, resolution, toolSet, harnessStrengthSkillText(strength, skillText)); err != nil {
 		return nil, err
 	}
@@ -860,6 +863,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
 	agent.template = start.template
+	agent.onDevice = resolution.Entry.Kind == InferCatalogKindLocal
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)
@@ -948,6 +952,9 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
 	sections := harnessStrengthSections(self.strength, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	if continuation != nil {
+		sections = append(sections, harnessLocalTextCleared(continuation.Systems, sections)...)
+	}
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiSystemToolRuns(sections, harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()

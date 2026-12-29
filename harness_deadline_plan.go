@@ -357,6 +357,18 @@ func (self *harnessAgent) needsFirstPlan() bool {
 	return present
 }
 
+// Why nothing may be written yet, nil once the run has its first plan or where it needs none.
+func (self *harnessAgent) firstPlanMissing(reading HarnessDeadline) error {
+	state := &self.deadline
+	state.lock.Lock()
+	hasPlan := state.scope != nil
+	state.lock.Unlock()
+	if reading.Revision == 0 || hasPlan || !self.needsFirstPlan() {
+		return nil
+	}
+	return errHarnessFirstPass
+}
+
 // Run this after resolving the tool's actual tier and any ur command. Reads
 // remain available. Native work_plan itself is the route to the first receipt.
 func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool HarnessTool) error {
@@ -393,16 +405,16 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	if native, ok := tool.(*harnessWorkTool); ok && native.name == AgentToolWorkPlan && spec.BuiltIn && spec.Name == AgentToolWorkPlan {
 		return nil
 	}
-	state := &self.deadline
-	state.lock.Lock()
-	hasPlan := state.scope != nil
-	state.lock.Unlock()
 	// the end check's follow-up asks for this filing once the prompt is answered, and a follow-up asks for no plan (§33.6)
 	files := spec.BuiltIn && spec.Name == HarnessToolThreadFile && self.threadCheck.followUpSent
 	// the agent's own account of its work, asked for in the next turn, whatever that turn's prompt is (§20.6)
 	reports := spec.BuiltIn && spec.Name == AgentToolSummary
-	if !hasPlan && !files && !reports && self.needsFirstPlan() {
-		return errHarnessFirstPass
+	// a small model on this device looks around with scripts, and one asks by itself at its first change (harness_shell.go)
+	script := self.onDevice && spec.BuiltIn && spec.Name == HarnessToolUrBash
+	if !files && !reports && !script {
+		if err := self.firstPlanMissing(reading); err != nil {
+			return err
+		}
 	}
 	if spec.Name == HarnessToolAgentLaunch && reading.Phase == "wrap-up" {
 		return errors.New("finish the step in hand before delivery")

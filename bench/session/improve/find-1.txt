@@ -1,0 +1,47 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: find-1
+kind: find
+date: 2026-12-29
+license: MPL-2.0
+repo: house files
+repo: recipes files
+answer: 14 March | March 14 | 14th of March | 14. March | 2027-03-14
+answer: Brunnt
+answer-lacks: 9 May
+
+When does the guarantee on our washing machine end, and who do I call about it?
+-- before house/appliances/dishwasher.md --
+# Dishwasher
+
+Bought 9 May 2024 at Tallow & Reed. Guarantee until 9 May 2026.
+Repairs: Tallow & Reed, extension 12.
+-- before house/appliances/washer-receipt.md --
+# Washing machine
+
+Model: Lumo 700, white
+Bought: 14 March 2025, paid by card
+Guarantee: two years from the day it was bought
+Service: Brunnt Repairs, ask for Odile
+-- before house/garden/plan.md --
+# Garden plan
+
+- Cut the hedge in October
+- Sow the lawn again behind the shed
+-- before house/meters.csv --
+month,water,power
+2026-09,14,212
+2026-10,13,240
+2026-11,15,301
+-- before recipes/bread.md --
+# Bread
+
+500 g flour, 350 g water, 10 g salt, 5 g yeast. Wash the bowl at once.
+-- solve ur_bash --
+grep -ril wash /evs/house /evs/recipes
+cat /evs/house/appliances/washer-receipt.md
+-- solve answer --
+The guarantee on the washing machine ends on 14 March 2027, two years after you bought it. Call Brunnt Repairs and ask for Odile.
+-- wrong ur_bash --
+cat /evs/house/appliances/dishwasher.md
+-- wrong answer --
+The guarantee ends on 9 May 2026. Call Tallow & Reed.
