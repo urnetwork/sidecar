@@ -29,7 +29,7 @@ func testInterfaceRun(t *testing.T, script string, interfaces func(context.Conte
 func TestIfconfigPrintsATunnel(t *testing.T) {
 	up := &Interface{Name: "ur-main", IsUp: true, Mtu: 1280, Addresses: []netip.Prefix{netip.MustParsePrefix("100.72.3.7/16")},
 		Received: &Traffic{PacketCount: 5120, ByteCount: 4193280}, Sent: &Traffic{PacketCount: 3001, ByteCount: 1024, ErrorCount: 1, DroppedCount: 2},
-		Notes: []string{"network plum-home", "default via lantern"}}
+		Notes: []string{"network plum-home", "default via lantern"}, AllNotes: []string{"network plum-home", "default via lantern harbor"}}
 	const upText = `ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280
         inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7
         RX packets 5120  bytes 4193280 (3.9 MiB)
@@ -58,7 +58,9 @@ func TestIfconfigPrintsATunnel(t *testing.T) {
 	}{
 		{script: "ifconfig", shown: up, stdout: upText},
 		{script: "ifconfig -a", shown: up, stdout: upText},
-		{script: "ifconfig -v ur-main", shown: up, stdout: upText},
+		{script: "ifconfig -v", shown: up, stdout: strings.ReplaceAll(upText, "lantern", "lantern harbor")},
+		{script: "ifconfig -v", shown: down, stdout: downText},
+		{script: "ifconfig -a ur-main", shown: up, stdout: upText},
 		{script: "ifconfig ur-main inet", shown: up, stdout: upText},
 		{script: "ifconfig -s", shown: up, stdout: upShort},
 		{script: "ifconfig -a -s ur-main", shown: up, stdout: upShort},

@@ -24,8 +24,9 @@ type Interface struct {
 	// What came in by it and what went out, nil where nobody counts.
 	Received *Traffic
 	Sent     *Traffic
-	// What else there is to say of it, a line each.
-	Notes []string
+	// What else there is to say of it, a line each; and with -v, where that is more.
+	Notes    []string
+	AllNotes []string
 }
 
 type Traffic struct {
@@ -46,18 +47,21 @@ func insteadHint(name string) string {
 var interfaceOptions = optionSpec{short: "ahsvV", long: map[string]string{"help": "h", "version": "V"}}
 
 const interfaceUsage = "Usage:\n  ifconfig [-a] [-v] [-s] [<interface>]\n\n" +
-	"Shows ur's own tunnel, and never another interface, address or MAC address of this computer. It changes nothing."
+	"Shows ur's own tunnel, and never another interface, address or MAC address of this computer. It changes nothing.\n" +
+	"-v shows the long lists whole."
 
 // The most bytes of an interface's name, as the system has them.
 const interfaceNameByteCount = 15
 
 func interfaceConfig(ctx context.Context, call *Call) int {
-	isShort, words := false, call.Args
+	isShort, isVerbose, words := false, false, call.Args
 	// its options are whole words before the interface
 	for ; 0 < len(words) && strings.HasPrefix(words[0], "-"); words = words[1:] {
 		switch words[0] {
-		case "-a", "-v":
-			// one that is down is shown without -a too, since it says how it comes up
+		case "-a":
+			// one that is down is shown without it too, since it says how it comes up
+		case "-v":
+			isVerbose = true
 		case "-s":
 			isShort = true
 		case "-V", "-version", "--version":
@@ -93,7 +97,7 @@ func interfaceConfig(ctx context.Context, call *Call) int {
 		return 1
 	}
 	for _, one := range interfaces {
-		text := one.long()
+		text := one.long(isVerbose)
 		if isShort {
 			text = one.short()
 		}
@@ -166,7 +170,7 @@ func (self *Interface) flags() (bits int, names []string, letters []string) {
 	return bits, names, letters
 }
 
-func (self *Interface) long() string {
+func (self *Interface) long(isVerbose bool) string {
 	bits, names, _ := self.flags()
 	head := fmt.Sprintf("%s: flags=%d<%s>", self.Name, bits, strings.Join(names, ","))
 	if 0 < self.Mtu {
@@ -187,8 +191,12 @@ func (self *Interface) long() string {
 	if self.Sent != nil {
 		lines = append(lines, "TX "+self.Sent.text(), fmt.Sprintf("TX errors %d  dropped %d overruns 0  carrier 0  collisions 0", self.Sent.ErrorCount, self.Sent.DroppedCount))
 	}
+	notes := self.Notes
+	if isVerbose && self.AllNotes != nil {
+		notes = self.AllNotes
+	}
 	text := head + "\n"
-	for _, line := range append(lines, self.Notes...) {
+	for _, line := range append(lines, notes...) {
 		text += "        " + line + "\n"
 	}
 	return text
