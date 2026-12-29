@@ -203,6 +203,7 @@ corner: grep temporary /tmp/work/link
 corner: grep -r inner /tmp/work/tree
 corner: grep fig words.txt > words.txt; echo $?; cat words.txt
 corner: grep fig < words.txt >> words.txt; echo $?
+differs: not yet: a command here isn't told which file < reads, so grep can't see that it is also the one it writes
 corner: cat words.txt | grep fig - sorted.txt
 corner: cat words.txt | grep -H --label=words fig
 corner: grep one b.txt - < words.txt
@@ -245,6 +246,78 @@ corner: grep "it's" a.txt || echo "none: $?"
 corner: grep '$' b.txt
 corner: grep 'a^b\|c$d' a.txt || echo no
 corner: grep one b.txt | grep -v one; echo $?
+error: grep -D what x a.txt; grep -D skip fig words.txt | head -1; grep -A x fig a.txt; grep -A -1 fig a.txt; grep -5x fig words.txt; grep -C x fig a.txt
+error: grep -m x fig a.txt; grep -m -1 fig words.txt; grep -m 1K fig words.txt; grep -A 99999999999999999999 fig words.txt | head -2
+error: GREP_COLORS='mt=01;32:fn=34' grep --color=always -H fig words.txt; GREP_COLOR='01;32' grep --color=always fig words.txt; GREP_COLORS='ne' grep --color=always fig words.txt; GREP_COLORS='sl=1:cx=2:rv' grep --color=always -v -n -A1 -i apple words.txt
+error: grep -lv . empty.txt a.txt; echo $?; grep -L -v alpha a.txt; echo $?; grep -q -L zebra a.txt; echo $?; grep -c -L zebra a.txt b.txt
+error: grep x bin.dat; echo $?; grep tail bin.dat; grep -c tail bin.dat; grep -a tail bin.dat | od -c; grep -o tail bin.dat; grep -l tail bin.dat
+error: grep -I tail bin.dat; echo $?; grep -v tail bin.dat; grep -U tail bin.dat; grep --binary-files=text -c tail bin.dat; grep -r tail .
+error: cat bin.dat | grep tail; grep -q tail bin.dat; echo $?; grep -z tail bin.dat | od -c; grep -L tail bin.dat
+error: printf 'abc\nx\0\nabc\n' | grep abc; printf 'abc\nx\0\nabd\n' > /tmp/t; grep -n ab /tmp/t; grep -n -m1 ab /tmp/t; grep -A1 abc /tmp/t; grep -v x /tmp/t
+error: echo 'foobar foo' | grep -w 'foo.*'; echo 'foobar foo' | grep -wo 'fo*[a-z]*'; echo 'xfoo foox' | grep -wo 'foo\|foox'; echo 'a.b' | grep -wF '.'
+error: grep -e fig -e pear -o words.txt; grep -e '' -o words.txt; echo $?; printf 'fig\npear\n' > /tmp/p; grep -f /tmp/p words.txt; printf 'fig\n\n' > /tmp/p; grep -c -f /tmp/p words.txt; printf '' > /tmp/p; grep -c -f /tmp/p words.txt; grep -cv -f /tmp/p words.txt; grep -f /tmp/p -e pear words.txt; echo pear | grep -f - words.txt; grep -f dir words.txt
+error: grep -r --exclude-dir=dir/deep deep .; echo $?; grep -r --exclude='./dir/in.txt' inner . ; echo $?; grep -r --exclude='dir/in.txt' inner . ; echo $?; grep -r --exclude-dir='d*' inner dir ; echo $?; printf 'in*\n' > /tmp/x; grep -r --exclude-from=/tmp/x inner dir; echo $?; grep --exclude-from=missing inner a.txt; echo $?; grep -r --include='*.TXT' inner dir; echo $?
+error: grep -s x missing.txt; echo $?; grep -s x dir; echo $?; grep -sr x missing.txt; echo $?; grep -q x missing.txt; echo $?
+error: grep -q alpha a.txt missing.txt; echo $?; grep -q alpha missing.txt a.txt; echo $?; grep x dir a.txt; echo $?; grep -d read x dir; echo $?
+error: grep -d recurse inner dir; grep -d skip x dir; echo $?; grep alpha a.txt/; echo $?
+error: grep -e x; grep -E; echo $?; grep -m1 fig words.txt words.txt; grep fig words.txt words.txt -m1; grep -- -n a.txt; echo $?; grep -n -- fig words.txt
+error: grep '[:a]' a.txt; grep '[:a:]' a.txt; grep '[a:]' a.txt; grep '[::]' a.txt; grep '[:a-z:]' a.txt; grep '[^:a:]' b.txt
+error: grep -r x /tmp/work/broken; echo $?; grep -r temporary /tmp/work | sort; grep -r inner /tmp/work; echo $?; grep temporary /tmp/work/link
+error: grep -r temporary /tmp/work/link; grep -R inner /tmp/work | sort; grep -R . /tmp/work/hollow; echo $?; grep -r . /evs/keys; echo $?
+error: grep -r brass /evs | sort; grep -rs brass /evs | sort
+error: grep -P 'a\K' a.txt | head -1; grep -oP 'a\Kl' a.txt; grep -oP '\bz\w+' a.txt; grep -P 'a' -e b a.txt; echo $?; grep -P -e a -e b a.txt; echo $?
+error: grep -P "$(printf 'a\nb')" a.txt; echo $?
+error: yes abc | head -c 100000 > /tmp/big; printf 'abc\0\nabc\n' >> /tmp/big; grep -c abc /tmp/big; grep abc /tmp/big | wc -l; grep -n abc /tmp/big | tail -1; rm /tmp/big
+error: printf 'a\n\377b\nab\n' | LC_ALL=C.UTF-8 grep b | od -c; printf 'ab\n\377b\nab\n' | LC_ALL=C.UTF-8 grep b | od -c
+corner: for c in a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 _ - % @ ! '"' '#' '&' "'" , / : ';' '<' '=' '>' '`' '~' '}' '{' '(' ')' '+' '?' '|' ' ' '.' '*' '[' ']' '^' '$' '\'; do printf '%s: ' "$c"; printf 'xxx%sxxx\n' "$c" | grep -o -e "x\\$c" 2>&1 | head -1; echo; done
+corner: for c in a b c d e f g h i j k l m n o p q r s t u v w x y z _ - % @ ! '"' '#' '&' "'" , / : ';' '<' '=' '>' '`' '~' '}' '{' '(' ')' '+' '?' '|' ' ' '.' '*' '[' ']' '^' '$' '\'; do printf '%s: ' "$c"; printf 'xxx%sxxx\n' "$c" | grep -E -o -e "x\\$c" 2>&1 | head -1; echo; done
+corner: for p in 'a\' '[a' '[[:alpha:]' '[[.a.]]' '[[=a=]]' '[[.ab.]]' '[[.space.]]' '[a-' '[]' '[]a]' '[^]a]' '\(' '\)' '(' ')' 'a\{' 'a\{1' 'a\{1a\}' 'a\{,3\}' 'a\{1,2\}\{2\}' 'a\{99999\}' 'a\{40000\}' '*a' '\(*a\)' '\(^a\)' 'a\|*b' '^*' 'a^b' 'a$b' '\(a$\)' '[[:alpha:][:digit:]]' '[[:space:]' '[:space:]' '[:alpha' '[.a.]' '[=a=]' 'a**' 'a*\{2\}' '\+a' '\?a' '\{1\}' 'a\{1,0\}' '[z-a]' '[a-\]' '[\n]' '\n' 'a\1' '\(a\)\1\2' '[[:ALPHA:]]' '[a[:digit:]' '[--/]' 'x[%--]' ''; do echo "== $p"; printf 'a\nb\naa\n1\n*a\n^\na^b\na$b\n:\nn\n\\\n+a\n' | grep -e "$p" 2>&1 ; echo "$?"; done
+corner: for p in 'a\' '(' ')' '()' '(|a)' 'a|' '|a' 'a||b' '(a' 'a)' '*' '+a' '?a' '{1}' '{' 'a{' 'a{1' 'a{x}' 'a{1,2,3}' 'a{,2}' 'a{,}' 'a{1,}' 'a{2}{2}' 'a**' 'a+*' '(*a)' '(+a)' 'a|*b' '^*' 'a^b' 'a$b' '(^a)' '(a$)' '\(a' 'a{99999}' 'a{1a' 'a{ 1}' '(a)(b)\3' '(a)\1' '\<a' 'a\>' '\ba\b' '\Ba' '\w+' '\W' '\s' '\S' "\\\`a" "a\\'" 'a{0}' 'a{0,1}b?' ; do echo "== $p"; printf 'a\nb\naa\n1\n*a\n^\na^b\na$b\n:\nn\na{\na{x}\na{1,2,3}\n+a\n{1}\n(a\na{1\n{\n' | grep -E -e "$p" 2>&1 ; echo "$?"; done
+corner: grep -T -n fig words.txt nums.txt; grep -T -b fig words.txt; grep -T -H fig words.txt; grep -T -c fig words.txt; grep -T -nb fig words.txt a.txt
+corner: grep -T fig words.txt; seq 1 20000 | grep -Tn 0000; grep -T -n '^$' blank.txt; grep -TnA1 '^y' blank.txt
+corner: for o in '-E -G' '-F -E' '-P -E' '-E -P' '-E -E' '-G -F' '-F -P' '-P -P' '-G -E' '-F -F'; do echo "$o"; grep $o fig words.txt 2>&1 | head -1; done
+corner: grep --colour fig words.txt | head -1
+corner: grep --color=always -v fig words.txt; grep --color=always -n -C1 '^Apple' words.txt; grep --color=always -c fig words.txt a.txt
+corner: grep --color=always -l fig words.txt a.txt; grep --color=always -b -H fig words.txt; grep --color=always -vn fig words.txt
+corner: grep --color=always -Z -l fig words.txt; grep --color=always '' b.txt; grep --color=always -o 'z*' b.txt; grep --color=always -e a -e app words.txt
+corner: grep --color=always -T -n fig words.txt
+corner: grep -L zebra a.txt; echo $?; grep -L alpha a.txt; echo $?; grep -L alpha a.txt b.txt; echo $?; grep -l alpha b.txt; echo $?
+corner: grep -c fig words.txt a.txt; grep -c -v fig words.txt; grep -m2 -c fig words.txt; grep -o -c a words.txt; grep -l -c fig words.txt
+corner: grep -o -v fig words.txt; grep -o -A1 fig words.txt; grep -o -b a words.txt | head -3
+corner: grep -m1 -A2 fig words.txt; grep -m2 -A1 fig words.txt; grep -m0 fig words.txt; echo $?; grep -m1 -A5 fig words.txt sorted.txt
+corner: grep -B1 -A1 -m1 -n fig words.txt
+corner: grep -A1 -B1 -n '[159]' nums.txt; grep --group-separator=XX -A0 '[19]' nums.txt; grep --group-separator= -A0 '[19]' nums.txt
+corner: grep --no-group-separator -A0 '[19]' nums.txt; grep -C0 '[19]' nums.txt
+corner: printf 'a\nb\0c\nd\0' | grep -z . | od -c; printf 'a\nb\0c\nd\0' | grep -z '^b' | od -c; printf 'a\nb\0c\nd\0' | grep -z 'a.b' | od -c
+corner: printf 'a\nb\0c\nd\0' | grep -z 'a[^x]b' | od -c; printf 'a\nb\0c\nd\0' | grep -zP '^b' | od -c; printf 'a\nb\0c\nd\0' | grep -zx 'b' | od -c
+corner: printf 'a\nb\0c\nd\0' | grep -zP 'a$' | od -c
+corner: grep -w '' b.txt; echo $?; grep -w '' blank.txt | wc -l; grep -x '' blank.txt | wc -l; grep -wo 'o' b.txt; echo 'foo foobar foo-bar' | grep -wo 'foo'
+corner: echo '..' | grep -wF '.'; echo 'abc abd' | grep -ow 'ab.\?'
+corner: grep -r inner; grep -r inner .; grep -r inner dir; grep -r inner dir/; grep -rh inner dir; grep -rL . dir; grep -r --include='*.txt' inner dir
+corner: grep -r --exclude='in*' inner dir; echo $?; grep -r --exclude-dir=deep deep dir; echo $?; grep -r --exclude-dir=dir inner dir; echo $?
+corner: grep -r --exclude-dir=. inner .; echo $?; grep -r --include=in.txt --exclude='*.txt' inner dir; echo $?; grep --exclude='*.txt' fig words.txt; echo $?
+corner: grep --include='*.go' fig words.txt; echo $?
+corner: grep -H inner - < dir/in.txt; grep --label=foo -H inner < dir/in.txt; grep --label=foo -c inner - dir/in.txt < dir/in.txt
+corner: grep -r inner - < dir/in.txt
+corner: grep -i É utf8.txt; grep '[[:alpha:]]*' -o utf8.txt | od -c | head -3; grep -c '' bin.dat; LC_ALL=C.UTF-8 grep -o 'caf.' utf8.txt; LC_ALL=C.UTF-8 grep -io 'CAFÉ' utf8.txt; LC_ALL=C.UTF-8 grep -o '\w*' utf8.txt; LC_ALL=C.UTF-8 grep -ow 'na.ve' utf8.txt; LC_ALL=C.UTF-8 grep -oP '\w+' utf8.txt; LC_ALL=C.UTF-8 grep -oP 'na\x{ef}ve' utf8.txt
+corner: grep -y FIG words.txt; grep -i --no-ignore-case FIG words.txt; echo $?; grep --no-ignore-case -i FIG words.txt; grep -hH fig sorted.txt
+corner: grep -Hh fig sorted.txt; grep -1 -0 fig sorted.txt; grep -12 fig words.txt | wc -l; grep -1n fig sorted.txt
+corner: grep fig -n words.txt
+corner: grep '[:]' a.txt;grep '[[:alpha:]:]' b.txt; grep '[:x[:alpha:]:]' b.txt
+corner: grep -Tn 'row 1 ' rows.txt; grep -Tb 'row 100 ' rows.txt; grep -Tnb 'row 100 ' rows.txt; grep -TnH 'row 100 ' rows.txt; grep -TnHc 'row 100 ' rows.txt
+corner: grep -E 'x{1,2}{3}' a.txt; echo $?; grep -E '(a|b){2}' words.txt; echo $?; grep -E 'a{2,}' words.txt; echo $?; echo aXbXc | grep -oE '(X.)*'
+corner: echo abcabcabc | grep -oE '(abc){2}'; echo abab | grep -E '^(ab)\1$'; echo 'aa bb cc' | grep -oE '(.)\1'; echo abcd | grep -oE 'ab|abcd'
+corner: echo 'the the cat' | grep -E '\b(\w+) \1\b'; echo 'x=1' | grep -oE '[[:alnum:]]+'; echo '[x]' | grep -o '[]x[]*'
+corner: grep --exclude-dir=dir/ -r inner dir; echo $?; grep --exclude-dir=dir -r inner ./dir/; echo $?; grep --include='*.md' --exclude='r*' -r TODO docs; echo $?
+corner: grep --exclude='r*' --include='*.md' -r TODO docs; echo $?; grep -r --exclude='*' --include='*.md' TODO docs; echo $?
+corner: grep -r --include='*.{md,go}' TODO docs; echo $?; grep -r --include='[r]eadme.md' TODO docs
+corner: grep -r --include=readme.md --include='*.go' TODO . | sort
+corner: printf 'ab\n\377c\nab\n' | LC_ALL=C.UTF-8 grep b | od -c; printf '\377b\n' | LC_ALL=C.UTF-8 grep -a . | od -c
+corner: printf '\377b\n' | LC_ALL=C.UTF-8 grep -ao . | od -c; printf '\377b\n' | LC_ALL=C.UTF-8 grep -c b
+corner: grep -Tn fig < words.txt
+differs: not yet: a command here isn't told which file < reads, so grep -T can't fit its columns to that file's size
+corner: grep -P '(a)(?(1)b|c)' words.txt; echo $?
+differs: not yet: grep -P has no conditions, no patterns that call themselves and no groups that share a number; it says so
 
 ## egrep
 normal: egrep 'apple|fig' words.txt
@@ -482,6 +555,97 @@ corner: rg -e 'a' -e 'an' -o words.txt
 corner: rg --no-line-number -n one b.txt
 corner: rg -n --no-line-number one b.txt
 corner: rg --glob-case-insensitive -g '*.GO' -l hello | sort
+error: rg --stop-on-nonmatch fig words.txt; rg -m1 fig words.txt sorted.txt --sort path; rg -m -1 fig words.txt
+error: rg --path-separator '|' TODO docs; rg --path-separator 'xx' TODO docs; rg --path-separator '' --sort path TODO docs
+error: rg one -A; rg one -Ax; rg one -A -1 b.txt; rg --context x one b.txt; rg --bad; rg -Q x; rg --type nope x b.txt; rg -t nope x; rg -T nope x
+error: rg --type-add 'x' y; rg --type-add 'x:*.md' -tx TODO; rg --type-add 'x:include:go,md' -tx -l 'TODO' --sort path; rg --type-add 'x:include:zz' -tx TODO
+error: rg --files --sort name; rg --files --sort none docs | sort; rg --sortr path -l one; rg --files b.txt a.txt --sort path
+error: rg --max-depth 0 one; echo $?; rg -d 0 one b.txt; rg -d 1 TODO docs; rg -d 0 TODO docs; echo $?; rg --maxdepth 2 -l hello --sort path
+error: rg -d 3 -l hello --sort path; rg --max-filesize 5 -l one; echo $?; rg --max-filesize 1K -l one --sort path; rg --max-filesize 1X one
+error: rg --max-filesize '' one; rg --max-filesize 5 one b.txt; echo $?; rg --max-filesize 1T -l one b.txt
+error: printf 'a\r\nb\r\n' > c; rg 'a$' c; echo $?; rg --crlf 'a$' c | od -c; rg --crlf -o 'a$' c | od -c; rg --crlf '^b$' -r X c | od -c; rg '^a\r$' c | od -c; rg --crlf --no-crlf 'a$' c; printf 'x\0y\ny\0' > z; rg --null-data y z | od -c; rg --null-data -c y z; rg --null-data '^y$' z; echo $?; rg --null-data -o 'y\ny' z | od -c; rg -a '\x00' z -c; rg '\x00' z; rg -a '\0' z; rg -E latin1 'é' <(printf '\351\n'); rg -E bad x b.txt; rg -E none 'h\x00i' -a /tmp/none; printf '\376\377\0h\0i\0\n' > be; rg hi be; rg -c 'hi' be; rg -b hi be; printf '\357\273\277hi\n' > bom; rg '^hi' bom | od -c; rg -E utf-8 one b.txt; rg -E auto one b.txt; rg -E UTF-16 hi be; rg --encoding shift_jis one b.txt
+error: rg --color=always --colors match:none one b.txt; rg --colors bad one b.txt; rg --colors match:fg:zzz one; rg --colors nope:fg:red one
+error: rg --colors match:style:zz one; rg --colors match:fg one; rg --color=always -v one b.txt; rg --color=always -r '<$0>' one b.txt
+error: rg -e '(' -e x a.txt; rg -e x -e 'y)' a.txt; rg -F -e '(' -e x a.txt; rg -w '(' a.txt; rg -x '[z-a]' a.txt; rg -P '(' a.txt; rg -P 'a)' a.txt
+error: rg -P '[a' a.txt; rg -P '*a' a.txt; rg -P 'a{3,1}' a.txt; rg -P '\' a.txt; rg -P '(?<x' a.txt; rg -P '\1' a.txt; rg -P '(?z)' a.txt
+error: rg -P '\p{Foo}' a.txt; rg -P '[[:foo:]]' a.txt; rg -P '\x{zz}' a.txt; rg -P -e '(' -e x a.txt; rg -P '(?<=a+)b' a.txt; rg -P '(?<=a)l' words.txt -o
+error: rg -P 'a\nb' a.txt; echo $?; rg -Po '\w+' utf8.txt; rg --engine auto '(?<=o)n' b.txt; rg --engine auto '(' b.txt; rg --engine default -P o b.txt -c
+error: rg --engine zz o; rg --auto-hybrid-regex '(?<=o)n' b.txt -o
+error: rg --hidden=x o; rg -n=x o; rg --no-such; rg --regexp; rg --glob; rg -g; rg --sort; rg -eone b.txt; rg -ne one b.txt; rg --regexp=one b.txt
+error: rg -- one b.txt; rg -- -dash -- -dash.txt; rg dashed -- -dash.txt; rg dashed -dash.txt; rg -j x o; rg -j 0 one b.txt; rg --threads=-1 o
+error: rg --regex-size-limit x o; rg --regex-size-limit 1 one b.txt; rg --dfa-size-limit 1K one b.txt; rg --hostname-bin; rg --hyperlink-format zz o
+error: rg --hyperlink-format none one b.txt; rg --pre nosuch one b.txt; rg --pre cat one b.txt; rg --pre-glob '*.x' --pre nosuch one b.txt; rg -z one b.txt
+error: rg --no-config one b.txt; rg --generate zz; rg --no-pcre2 one b.txt; rg --no-json one b.txt; rg --no-stats one b.txt; rg --color; rg --crlf=1 x
+error: rg --no-line-number=1 x
+error: rg -n 'x*' b.txt; rg -no 'x*' b.txt; rg -c 'x*' b.txt; rg --count-matches 'x*' b.txt; rg -r '-' 'x*' b.txt; rg -o '$' b.txt | od -c; rg -r ! '$' b.txt; rg -r ! '^' b.txt; rg --vimgrep '^' b.txt; rg '^$' blank.txt -n; rg -c '^$' blank.txt; rg -e '' -e zz -c b.txt; rg '\s' b.txt; echo $?; rg 'one\s' b.txt; echo $?; rg '\W' b.txt; rg '[^a]' b.txt -o | head -2; rg 'e$' b.txt; rg -U 'e\s' b.txt; rg '(?s)e.' b.txt; rg 'e[\s\S]' b.txt; rg 'one\r?\n' b.txt; rg '[\n]' b.txt; rg '\x0a' b.txt; rg -F 'a
+	b' b.txt; rg --null-data 'e\nt' b.txt; rg '(?m)^o' b.txt; rg '(?-m)^t' b.txt; rg '(?x) o n # c' b.txt; rg '\bo|(?i)TW' -o b.txt; rg 'o{,2}n' b.txt; rg '(?u:\w)' -c b.txt
+error: rg --block-buffered one b.txt; rg --no-unicode é utf8.txt -c; rg --no-unicode -i É utf8.txt -c; rg --no-fixed-strings -F 'o.' b.txt
+error: rg --search-zip one b.txt; rg --no-trim --trim lead spaces.txt; rg --no-messages one b.txt missing
+error: rg -g '!' one -l --sort path
+error: rg -g ' b.txt' one; rg -g 'b.txt ' one
+error: rg -e one -f missing b.txt; printf 'one\r\ntwo\r\n' > /tmp/p; rg -c -f /tmp/p b.txt; rg -f /tmp/p -e x b.txt -c; rg -F -f words.txt sorted.txt -c; rg -F -x -f sorted.txt words.txt; rg -vf /tmp/p b.txt; echo $?; rg -v -f empty.txt b.txt; echo $?; rg -F '' b.txt; rg -Fw 'one' b.txt; rg -F -i ONE b.txt; rg -Fo 'o' b.txt; rg -F -S One b.txt; echo $?
+corner: rg --stats fig words.txt | sed -E 's/[0-9]\.[0-9]+ s/T s/g'; rg --stats zebra a.txt b.txt | sed -E 's/[0-9]\.[0-9]+ s/T s/g'
+corner: rg --stats -c fig words.txt sorted.txt --sort path | sed -E 's/[0-9]\.[0-9]+ s/T s/g'
+corner: rg --stats -l fig words.txt sorted.txt --sort path | sed -E 's/[0-9]\.[0-9]+ s/T s/g'; rg --stats -q fig words.txt | sed -E 's/[0-9]\.[0-9]+ s/T s/g'
+corner: rg --stats -v fig words.txt | sed -E 's/[0-9]\.[0-9]+ s/T s/g'
+corner: rg --sort path -c fig; rg --sort path -c --with-filename fig words.txt; rg -c -I fig words.txt sorted.txt --sort path
+corner: rg --count-matches -v fig words.txt; rg --files-without-match fig words.txt a.txt b.txt --sort path; echo $?; rg --files-without-match fig words.txt; echo $?
+corner: rg -l fig words.txt a.txt; rg -l0 fig words.txt | od -c; rg -0 fig words.txt sorted.txt --sort path | od -c | head; rg -c0 fig words.txt -H | od -c
+corner: rg -n --heading --sort path -A1 one b.txt docs/readme.md; rg -A1 -B1 --sort path -n 'INFO st' logs; rg -A1 --sort path fig sorted.txt words.txt
+corner: rg --heading -A1 --sort path fig sorted.txt words.txt; rg --heading -c --sort path fig sorted.txt words.txt; rg --heading --sort path -l fig
+corner: rg --heading -0 one b.txt a.txt; rg --heading fig words.txt; rg --no-heading -p fig words.txt
+corner: rg -H fig words.txt; rg -IH fig words.txt | head -1; rg -HI fig words.txt | head -1; rg --vimgrep -A1 one b.txt; rg --vimgrep a sorted.txt
+corner: rg --vimgrep -N one b.txt; rg --column a sorted.txt; rg --column -N a sorted.txt; rg --no-column --vimgrep one b.txt; rg --column -o a sorted.txt
+corner: rg -bo a sorted.txt; rg -bn --column a sorted.txt -A1; rg --vimgrep -r X a sorted.txt; rg --vimgrep -o a sorted.txt; rg -b -v a sorted.txt
+corner: rg -r '$0$0' fig sorted.txt; rg -r '$1' fig sorted.txt; rg -r '$$1' fig sorted.txt; rg -r '$' fig sorted.txt; rg -r '${1' fig sorted.txt; rg -r '$1a' '(f)ig' sorted.txt; rg -r '${1}a' '(f)ig' sorted.txt; rg -r '$x' '(?P<x>f)ig' sorted.txt; rg -r '$y-' '(?P<x>f)ig' sorted.txt; rg -r '\n' fig sorted.txt; rg -r '' fig sorted.txt; rg --replace=Z 'i|a' sorted.txt; rg -r X -A1 fig sorted.txt -n --column; rg -r X --passthru fig sorted.txt; rg -r X -v fig sorted.txt; rg -rX -c fig sorted.txt; rg --color=always -r X fig sorted.txt; rg -r 'a$b_c' '(?P<b_c>i)' sorted.txt
+corner: rg -M4 a words.txt; rg -M4 -n a words.txt; rg -M 4 --max-columns-preview a words.txt; rg -M4 -r XXXXXX a words.txt; rg -M4 -o . words.txt | head -2
+corner: rg -M40 o long.txt; rg -M40 --max-columns-preview o long.txt; rg -M4 -A1 fig words.txt; rg -M4 -v fig words.txt; rg -M4 -r '' a words.txt
+corner: rg -M0 a words.txt | head -1; rg -M4 --max-columns-preview -A1 fig words.txt; rg -M10 --vimgrep o long.txt | head -2
+corner: rg -M20 --max-columns-preview -r YY o long.txt; rg -M20 -c o long.txt; rg --color=always -M10 --max-columns-preview quick long.txt
+corner: rg -m1 fig words.txt; rg -m0 fig words.txt; echo $?; rg -m2 -c fig words.txt; rg -m1 -A2 fig words.txt; rg -m1 --count-matches a words.txt
+corner: rg -m1 --stats fig words.txt | head -3; rg -m1 -v fig words.txt; rg -m1 -o a words.txt; rg -m1 --passthru fig words.txt
+corner: rg -m 1 --files-without-match fig words.txt a.txt
+corner: rg -w fig words.txt; rg -w 'a|b' words.txt; echo $?; rg -w -- '-dash' -; echo '-dash x-dash' | rg -ow -- '-dash'; rg -x fig words.txt
+corner: rg -x 'fig|pea' words.txt; rg -xw fig words.txt -c; rg -xo 'ap|apple' words.txt; echo 'foo_bar foo-bar foo' | rg -wo 'foo'
+corner: echo 'éfoo foo' | rg -wo 'foo' -b; rg -wF 'fi' words.txt; rg -xF fig -c words.txt; rg -wi FIG words.txt -c; echo 'a.b' | rg -w '\.' -o; echo $?
+corner: rg --no-unicode -o '\w+' utf8.txt; rg -xv fig words.txt | head -2
+corner: rg -S Fig words.txt; echo $?; rg -S fig words.txt -c; rg -S APPLE words.txt; rg -S '\Wa' words.txt; rg -S -e fig -e Zz words.txt -c
+corner: rg -i -S APPLE words.txt; rg -s -i APPLE words.txt; rg -S '\pL+PLE' words.txt; rg -S '(?i)APPLE' words.txt; rg -Si 'a' words.txt -c
+corner: rg -S '\x41pple' words.txt; echo 'É' | rg -i é; echo 'ſ K' | rg -io 's|k'
+corner: rg -U 'fig\n\w+' words.txt -n; rg -Uo 'fig\nfig' words.txt -n; rg -Un 'a.txt|e\nb' words.txt; rg -Uc 'fig\nfig' words.txt
+corner: rg -U --count-matches 'fig\nfig' words.txt; rg -U -v 'fig\nfig' words.txt; rg -U '(?s)a.*e' sorted.txt; rg -U 'a.*\n.*n' sorted.txt -r X
+corner: rg -U '^fig$' words.txt -c; rg -U '\Aapple' sorted.txt -n; rg '\Afig' sorted.txt; rg -U 'pear\n\z' sorted.txt; rg -U -A1 'apple\nba' sorted.txt
+corner: rg -Un --column 'e\nb|i' sorted.txt; rg -U --vimgrep 'e\nb|i' sorted.txt; rg --multiline --passthru -n 'e\nb' sorted.txt; rg -U -b 'e\nb' sorted.txt
+corner: rg -U -m1 'a' sorted.txt; rg -U 'zz\nyy' sorted.txt; echo $?
+corner: rg --passthru -n fig sorted.txt; rg --passthru -c fig sorted.txt; rg --passthru zebra sorted.txt; echo $?; rg --passthru -v fig sorted.txt
+corner: rg --passthru -A1 fig sorted.txt; rg --passthru -o fig sorted.txt; rg --passthru -H fig sorted.txt; rg --trim -n '\S' spaces.txt
+corner: rg --trim -o ' \w' spaces.txt; rg --trim -A1 --column lead spaces.txt; rg --trim -r '  X' lead spaces.txt
+corner: rg --field-context-separator=@ --field-match-separator '\t' -n -A1 fig sorted.txt; rg --context-separator '\n%\x41' -A1 fig words.txt
+corner: rg --files b.txt a.txt --sortr path; rg --files ./docs --sort path; rg --files docs/ --sort path; rg --files ../plum/docs --sort path
+corner: rg --color=always -n one b.txt docs/readme.md --sort path; rg --color=always --heading -n -A1 one b.txt a.txt; rg --color=always -c one b.txt a.txt
+corner: rg --color=always -0 -H one b.txt; rg --color ansi one b.txt; rg --color auto one b.txt
+corner: rg --color=always --colors match:fg:blue --colors 'match:style:nobold' --colors path:none --colors 'line:bg:0x12' --colors column:fg:1,2,3 --column -H one b.txt
+corner: rg --color=always '' b.txt; rg --color=always tail bin.dat -H; rg --color=always -e one -e two b.txt; rg --color=always 'o|n' b.txt
+corner: rg -P '(a)\1|(p)\2' words.txt -o; rg -Pw 'fig|ap' words.txt -c; rg -Pi APPLE words.txt; rg -Pr '[$1]' '(\w+)$' b.txt; rg -PU 'fig\nfig' -c words.txt
+corner: rg -v -C1 fig sorted.txt; rg -v --color=always -C1 fig sorted.txt; rg -vn --column -A1 -r X fig words.txt; rg -vo -A1 fig words.txt
+corner: rg -v --vimgrep fig sorted.txt; rg -v --column fig sorted.txt; rg -A1 -C2 fig sorted.txt; rg -C2 -A0 fig sorted.txt
+corner: rg -B1 -A1 -n 'apple|fig' words.txt; rg -B9 -n 'Banana' words.txt; rg -n -B1 -o fig words.txt; rg -A1 -B1 -m1 fig words.txt; rg -A5 -m1 fig words.txt
+corner: rg -. dot; rg --no-hidden --hidden dot; rg --hidden --no-hidden dot; echo $?; rg --one-file-system one -l b.txt; rg --line-buffered one b.txt
+corner: rg --text one b.txt; rg --no-text one b.txt; rg --byte-offset one b.txt; rg --no-byte-offset -b one b.txt; rg --files-with-matches one b.txt a.txt
+corner: rg --smart-case ONE b.txt; echo $?; rg --case-sensitive ONE b.txt; rg --ignore-case ONE b.txt; rg --line-regexp one b.txt; rg --word-regexp one b.txt
+corner: rg --invert-match one b.txt; rg --no-invert-match -v one b.txt; rg --max-count=1 o b.txt; rg --count one b.txt; rg --only-matching o b.txt
+corner: rg --with-filename one b.txt; rg --no-heading one b.txt; rg --null one b.txt -H | od -c | head -1; rg --null-data one b.txt | od -c
+corner: rg -g '' -l one --sort path
+corner: rg -nA5 -m1 fig words.txt
+corner: rg -M4 -r '' a words.txt; rg -M4 -r 'zz' l words.txt; rg -M4 -r 'zz' --max-columns-preview l words.txt; rg -M3 -r '' a words.txt
+corner: rg -v -c -U 'fig\nfig' words.txt; rg -U -m1 -c 'a' words.txt; rg -U -m1 'fig\npear' words.txt; rg -U -m1 --stats 'fig\n' words.txt | head -3; rg -Un -C1 'fig\nfig' words.txt; rg -Un --passthru 'fig\nfig' words.txt; rg -U --color=always 'fig\nfig' words.txt; rg -U --color=always -n -o 'fig\nfig' words.txt; rg -U -M3 'fig\nfig' words.txt; rg -U -r 'X' 'fig\nfig\n' words.txt; rg -U -r 'X' 'g\nf' words.txt; rg -U --trim -n ' le\w*\n ' spaces.txt; rg -Uw 'fig\nfig' words.txt -c; rg -Ux 'fig\nfig' words.txt -c; rg -UF 'fig
+	fig' words.txt; rg -Uon '(?s).*' b.txt; rg -Uc '' b.txt; rg -U '\z' b.txt; echo $?
+corner: rg -n 'é|ï' utf8.txt --column; rg -b 've' utf8.txt -o; rg --no-unicode '\W' utf8.txt -o | od -c | head -3; rg '[^\x00-\x7F]' utf8.txt -o
+corner: rg -i 'CAFÉ' utf8.txt; rg '\bna' utf8.txt; rg 've\b' utf8.txt -o; rg 'na\b' utf8.txt -o; echo $?; rg -w 'na' utf8.txt; echo $?
+corner: rg --no-unicode -w na utf8.txt -o; rg 'caf\x{e9}' utf8.txt; rg '(?-u)\xc3' utf8.txt -c; rg '(?-u:\xc3\xa9)' utf8.txt -o
+corner: rg -g '!!b.txt' one -l | sort
+corner: rg --stop-on-nonmatch -v fig words.txt
+differs: ripgrep 14 goes on past the first line that doesn't match where -v is given; ours stops there, as the option says
 
 ## sed
 normal: sed -n '5,7p;7q' nums.txt
@@ -849,6 +1013,70 @@ corner: sed 's/a.*a/X/' words.txt
 corner: sed -n -e '/one/{' -e p -e '}' b.txt
 corner: sed '1v;1d' b.txt
 corner: sed '1!s/^/	/' b.txt
+error: printf 'a\nb\n' | sed -e '1a\' -e 'hello' -e '1i first'; printf 'a\nb\n' | sed -e '1a hello\' -e 'there'; printf 'a\nb\n' | sed -e 'a\'; printf 'a\nb\n' | sed 'a'; echo $?; printf 'a\nb\n' | sed '1i\  x'; printf 'a\nb\n' | sed '1c\'; printf 'a\nb\n' | sed '1{a foo
+	}'; printf 'a\nb\n' | sed '1{a foo}' ; echo $?; printf 'a\nb\n' | sed 'a\
+	
+	x' ; printf 'a\nb\n' | sed '1a\
+	a\x41b\tc'
+error: sed '1e echo hi; echo there' b.txt; sed -n '1{e
+	p}' <<< 'echo ran'; echo 'printf x' | sed 's/x/yz/e'; sed '1e false' b.txt; echo $?; echo 'echo a; echo b' | sed 'e'; echo x | sed '1!e echo no'; sed --sandbox '1e echo hi' b.txt; echo $?; sed --sandbox 's/a/b/e' b.txt; sed --sandbox 'r x' b.txt;  sed --sandbox 'p' noend.txt
+error: sed -f /dev/stdin b.txt <<< 's/o/0/'; printf '#n\np\n' > /tmp/x.sed; sed -f /tmp/x.sed b.txt; printf '#!/bin/sed -f\ns/o/0/\n' > /tmp/x.sed; sed -f /tmp/x.sed b.txt; printf 's/o/0/' > /tmp/x.sed; sed -f /tmp/x.sed -e 'p' b.txt; printf 'a\\\n' > /tmp/x.sed; sed -f /tmp/x.sed -e 'txt' b.txt; printf 'p\n\n  k' > /tmp/x.sed; sed -f /tmp/x.sed b.txt; printf '1{\np\n' > /tmp/x.sed; sed -f /tmp/x.sed b.txt; printf 's/a/b\n' > /tmp/x.sed; sed -f /tmp/x.sed b.txt; printf 'b x\n' > /tmp/x.sed; sed -f /tmp/x.sed b.txt; echo $?
+error: sed 'w /tmp/w1' b.txt > /dev/null; cat /tmp/w1; sed -n '/zz/w /tmp/w2' b.txt; ls -s /tmp/w2 | cut -c1-2; sed -n 's/o/0/w /tmp/w3
+	s/t/T/w /tmp/w3' b.txt; cat /tmp/w3; sed -n 'w /dev/stderr' b.txt; sed 'w /dev/stdout' b.txt; sed 'w dir' b.txt; echo $?; sed 'R a.txt' b.txt; sed 'R noend.txt' nums.txt | head -5; sed 'W /tmp/w4' b.txt > /dev/null; cat /tmp/w4
+error: sed --expression=p -n b.txt; sed -n --expression p b.txt; sed --quiet p b.txt; sed --in-place=.o p b.txt; cat b.txt b.txt.o; sed -ni p b.txt; cat b.txt; sed -i -e 1d -- b.txt; cat b.txt; sed -Ei.x 's/(o)/\1\1/' b.txt; ls b.txt*; sed -i'*_old' p b.txt; ls | grep old; sed --in-place p; echo $?; cat a.txt | sed -i p -; echo $?
+error: sed -n '' b.txt; sed -s -n p missing b.txt; echo $?; sed p - < b.txt
+error: echo 'a:b/c' | sed 's/[[:alpha:]/]/x/g'; echo 'a[b/c' | sed 's/[[/]/x/g'; echo 'a.b/c' | sed 's/[[././.]]/x/g'; echo 'a/b' | sed 's/\[/]/x/'
+error: echo 'a/b' | sed 's/[/x/'; echo 'a,b' | sed 'y,\,,x,'; printf 'a\nb\n' | sed 'N;s/[\n]/x/'; printf 'a\\b\n' | sed 's/[\n]/x/'
+error: sed -z F b.txt | od -c | head -2; sed -z 'i x' b.txt | od -c; sed -i p; echo $?; sed -e p -e '{p' b.txt; sed -e '{p' -e 'p' b.txt; sed -f missing -e '{' b.txt; printf 'a\nb' | sed -n 'H;x;s/\n/,/g;$p'; printf 'a\nb' | sed 'x;p;x'; printf 'a' | sed 'x;p;x;G'; printf 'a\nb' | sed '1!G;h;$!d'
+corner: echo a/b | sed 's/[/]/x/'; echo 'a]b' | sed 's/[]/]/x/'; echo a/b | sed -n '/[/]/p'; echo 'a,b' | sed 's,[,],x,'; echo 'a/b' | sed 's/a[^/]*/x/'
+corner: echo a.b | sed 's.a\.b.x.'; echo a.b axb | sed 's.a\.b.x.g'; echo 'a+b aab' | sed 's+a\+b+x+g'; echo 'a+b aab' | sed -E 's+a\+b+x+g'
+corner: echo 'a{2} aa' | sed -E 's{a\{2}{x{g'; echo 'a^b' | sed 's^a\^b^x^'; echo 'a&b' | sed 's&a&\&&'; echo 'a|b' | sed -E 's|a\|b|x|g'
+corner: echo 'axb' | sed 'sxa\xbxyx'; echo 'anb' | sed 'sna\nbnyn'; echo 'a(b' | sed 's(a\(b(x('
+corner: echo HELLO world | sed 's/.*/\u\L&/'; echo HELLO world | sed 's/.*/\L\u&/'; echo hello world | sed -E 's/(\w+) (\w+)/\U\1\E \2/'
+corner: echo hello world | sed -E 's/(\w+) (\w+)/\u\1 \U\2x\Ey/'; echo hello | sed 's/l/\U&x\n/'; echo 'foo bar' | sed 's/\w\+/\L\u&/g'
+corner: echo ABC | sed 's/B/\l&/;s/A/\l&\E&/'; echo abc | sed 's/b/\u/'; echo abc | sed 's/b/\ux/'; echo abc | sed 's/\(b\)\(c\)/\u\1\2/'
+corner: echo abc | sed 's/\(x*\)b\(c\)/\u\1\2/'
+corner: echo 'a&b' | sed 's/&/\x26\x26/'; echo ab | sed 's/b/\x26/'; echo ab | sed 's/b/[\x5c&]/'; echo ab | sed 's/a/\cA/' | od -c | head -1; echo ab | sed 's/a/\d065\o101\x41/'; echo ab | sed 's/a/\q\-\./'; echo 'a	b' | sed 's/\t/T/;s/[\t]/x/'; echo ab | sed 's/a/x\
+	y/'; printf 'a\tb\n' | sed 's/[\t]/T/'; echo 'a\b' | sed 's/[\]/x/;s/[\n]/y/'; echo 'a*b' | sed 's/\x2a/x/;s/\*/y/'
+corner: printf 'a\nb\n' | sed 'N;s/\n/ /'; printf 'a\nb\n' | sed 'N;s/^b/x/M'; printf 'a\nb\n' | sed 'N;s/a$/x/M'; printf 'a\nb\n' | sed 'N;s/a./x/M'
+corner: printf 'a\nb\n' | sed 'N;s/a[^x]/x/M'; printf 'a\nb\n' | sed 'N;s/\`b/x/M;s/a\`/y/M'; printf 'a\nb\n' | sed 'N;s/.*/x/M'
+corner: printf 'a\nb\n' | sed 'N;s/.*/x/Mg'; printf 'a\nb\n' | sed 'N;s/$/x/Mg'
+corner: printf 'a\nb\nc\n' | sed '1a hello'; printf 'a\nb\n' | sed '1a\  hello'; printf 'a\nb\n' | sed '1a\
+	  hello\
+	  there'; printf 'a\nb\n' | sed '1a   hello\nthere\ttab'; printf 'a\nb\n' | sed '1a\hello'; printf 'a\nb\n' | sed '1a\\hello'; printf 'a\nb\n' | sed '1a\	tab'; printf 'a\nb\n' | sed '1a he\llo\\x'; printf 'a\nb\n' | sed '$a\'; printf 'a\nb' | sed '$a\'; printf 'a\nb' | sed '$a x'
+corner: printf '1\n2\n3\n4\n5\n' > /tmp/n; sed '2,3c X' /tmp/n; sed '2,3!c X' /tmp/n; sed '$!N;c X' /tmp/n; sed '2,3{c X
+	}' /tmp/n; sed '2c\X' /tmp/n; sed '/2/,/4/{/3/c X
+	}' /tmp/n;  sed '3,2c X' /tmp/n
+corner: sed -i 2q nums.txt; cat nums.txt; sed -i -n '3p' rows.txt; cat rows.txt; sed -i '1h;$G' b.txt sorted.txt; cat b.txt sorted.txt; sed -i '$!d' words.txt; cat words.txt; sed -i 2Q table.txt; cat table.txt; sed -i.bak '1d' colon.txt; ls colon*; sed -i '1!G;h;$!d' a.txt; cat a.txt
+corner: sed -s -n '$=' b.txt a.txt; sed -n '$=' b.txt a.txt; sed -s '1F' b.txt noend.txt; sed -s 'x;G' noend.txt b.txt; sed -s '1,2d' b.txt a.txt
+corner: sed -sn '2,1p' a.txt b.txt; sed -s '$a end' noend.txt b.txt; sed '$a end' noend.txt; sed '$r b.txt' noend.txt
+corner: sed 'r noend.txt' b.txt | od -c | tail -3; sed '1r missing' b.txt
+corner: sed G noend.txt | od -c | tail -2; sed 'x;$G' noend.txt | od -c| tail -2; sed '$!d;h;g' noend.txt | od -c; sed -n 'H;${x;p}' noend.txt | od -c; sed 'N;P;D' noend.txt | od -c; sed '$=' noend.txt; sed -n 'l;$p;$p' noend.txt | od -c; sed '$i x' noend.txt | od -c; sed 's/last/&\n/' noend.txt | od -c; sed '$!N;s/\n/ /' noend.txt; echo; sed 'w /tmp/o' noend.txt; echo; od -c /tmp/o; sed -n '$p;$w /tmp/o' noend.txt noend.txt; od -c /tmp/o
+corner: sed -n '2{p;q}' nums.txt; sed '2q5' nums.txt; echo $?; sed '2Q6' nums.txt; echo $?; sed -n '3,+2p' nums.txt; sed -n '2,~4p' nums.txt
+corner: sed -n '4,~4p' nums.txt; sed -n '0~3p' nums.txt; sed -n '2~3p' nums.txt; sed -n '2~0p' nums.txt;sed -n '5,2p' nums.txt; sed -n '0,/1/p' nums.txt
+corner: sed -n '1,/1/p' nums.txt; sed -n '3,+0p' nums.txt; sed -n '/3/,~0p' nums.txt; sed -n '9,$p' nums.txt; sed -n '$!{$!p}' b.txt
+corner: sed -n '/2/,/2/p' nums.txt; sed -n '/[24]/,+1p' nums.txt
+corner: seq 1 9 | sed -n '/[1256]/,3{N;N;p;s/$/-/p}'; seq 1 9 | sed -n '2,4{N;N;N;N;p}'; seq 1 9 | sed -n '/[258]/,+1{N;N;s/\n/,/gp}'
+corner: seq 1 9 | sed '2,3{N;N;N;d}'; seq 1 9 | sed -n '/2/,4{N;N;N;s/\n/,/gp};/6/,5p'
+corner: sed -s n b.txt noend.txt a.txt; sed -s 'N;s/\n/-/' a.txt b.txt; sed 'n;n;s/^/>/' nums.txt | head -4; sed -i 'N;s/\n/-/' a.txt b.txt; cat a.txt b.txt; sed '$!n;d' a.txt
+corner: printf 'a\0b\0' | sed -z 's/^/x/' | od -c; printf 'a\nb\0c' | sed -z 's/\n/,/;$!s/$/!/' | od -c; printf 'a\nb\0' | sed -z 's/^b/x/M' | od -c
+corner: printf 'a\0b\0' | sed -z 'N;P;D' | od -c; printf 'a\0b\0' | sed -z -n 'l;=' | od -c; printf 'a\0b\0' | sed -z 'a x' | od -c
+corner: sed -n 'l' tabs.txt bin.dat utf8.txt; LC_ALL=C.UTF-8 sed -n l utf8.txt; sed -n 'l 0' long.txt; sed -l 0 -n l long.txt; sed -l 1 -n 'l 5' b.txt; sed -l x -n l b.txt; echo $?; sed -n 'l 2' b.txt; seq 1 40 | paste -sd: | sed -n l; printf '%068d\\\n' 1 | sed -n l
+corner: echo ab | sed -E 's/(a)|(b)/[\1\2]/g'; echo abc | sed -E 's/(a|ab)(c|bcd)?/[\1|\2]/'; echo aaa | sed 's/a*/x/g'; echo baaac | sed 's/a*/x/g'; echo baaac | sed 's/a*/x/2'; echo abc | sed 's/x*/-/g'; echo abc | sed 's/b*/-/2'; echo hello | sed 's/l*/L/3g'; echo aaaa | sed 's/a/b/2g'; echo 'foo.bar.baz' | sed 's/\.[^.]*$//'; echo abc | sed 's/$/!/;s/^/>/'; echo 'a,b,c' | sed 's/,/\n/g'; echo aXbX | sed 's/\(.*\)X/\1Y/'
+corner: sed -n '/start/,/stop/{//!p}' logs/one.log; sed '/disk/s//DISK/' logs/one.log; sed -e '/x/!s/one/x/' -e '/x/s//y/' b.txt; sed 's/a/b/;s//c/' a.txt
+corner: sed -n '/a/{s//b/;/b/p}' a.txt
+corner: echo 'a/b\c' | sed 's/[\/]/x/g'; echo 'a/b\c' | sed 's/[^\/]/x/g'; echo 'a]b/c' | sed 's/[]/]/x/g'; echo 'a]b/c' | sed 's/[^]/]/x/g'
+corner: echo 'a/b' | sed 's/x\|[/]/-/'
+corner: echo aBc | sed 's/b/\U&\n/I;s/x/y/'; echo 'one two' | sed 's/\(one\) \(two\)/\2\n\1/'; echo abc | sed 's/b/\
+	/'; echo abc | sed "s/b/'/"; echo 'a\nb' | sed 's/\\n/\n/'; echo a | sed 's/a/\\n/'; echo a | sed 's/a/\\\n/'; echo a.b | sed 's/\./\\./'; echo path/to | sed 's/\//\\\//g'; echo '$x' | sed 's/$x/y/'; echo 'a^b$c' | sed 's/a^b$c/y/'; echo '^a' | sed 's/^^/y/'; echo 'a$' | sed 's/$$/y/'; echo 'ab' | sed 's/\(a\|b\)*/x/'; echo 'x*y' | sed 's/x*y/z/'; echo 'aaa' | sed 's/a\{2\}/b/'; echo 'a{2}' | sed 's/a{2}/b/'
+corner: sed 5q nums.txt | sed -n '$p'; sed '1d;n;d' nums.txt | head -3; sed -n '1!{$!p}' nums.txt | wc -l; sed '/^$/d' blank.txt; sed '/^$/N;/\n$/D' blank.txt
+corner: sed -n '2{N;N;P;D}' nums.txt; sed '$!{h;d};x;G' b.txt; sed 's/^[ \t]*//;s/[ \t]*$//' spaces.txt; sed -n '/one/,/two/{=;p}' b.txt
+corner: sed '/^#/d;s/#.*//' docs/conf.ini; sed = b.txt | sed 'N;s/\n/\t/'; sed -e :a -e 's/^.\{1,5\}$/ &/;ta' b.txt; sed '1~3d' nums.txt | tr '\n' ' '
+corner: sed 's/\(.\)/\1\n/2;P;D' b.txt
+error: sed p < dir; echo $?
+differs: not yet: a command here isn't told what < reads or that it can't be read, so a folder there reads as nothing
+corner: sed -n 'L' b.txt; echo $?
+differs: sed 4.9 has a rest of a command L that it took out, and fails inside itself; ours says that there is no such command
 
 ## awk
 normal: awk -F, '{print $2}' stock.csv
@@ -987,7 +1215,9 @@ empty: awk 'BEGIN{print x; print x+0; print length(x)}'
 empty: awk '{print NF}' newline.txt
 empty: awk 'BEGIN{print}'
 error: awk
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 error: awk -f
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 error: awk '{print}' missing.txt
 error: awk '{print}' missing.txt b.txt
 error: awk '{print}' b.txt missing.txt; echo $?
@@ -1015,12 +1245,18 @@ error: awk 'BEGIN{print > "/evs/out.txt"}'
 error: awk 'BEGIN{print > "dir"}'
 error: awk -f missing.awk a.txt
 error: awk --no-such-option '{print}' a.txt
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 error: awk -K '{print}' a.txt
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 error: awk -v 1x=2 'BEGIN{print 1}'
 error: awk -v x 'BEGIN{print 1}'
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 error: awk -F
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 error: awk 'BEGIN{r=system("nosuchcommand"); print r}'
+differs: the words are the shell's that awk runs: Debian's sh is dash, and here it is bash
 error: awk 'BEGIN{"nosuchcommand" | getline x; print "[" x "]"}'
+differs: the words are the shell's that awk runs: Debian's sh is dash, and here it is bash
 error: awk 'function f(x) {return x} function f(y) {return y} BEGIN{print f(1)}'
 error: awk 'BEGIN{x=1; x[1]=2}'
 error: awk 'BEGIN{x[1]=2; print x}'
@@ -1045,9 +1281,11 @@ corner: awk '{print}' ./-dash.txt
 corner: awk -- '{print $1}' a.txt
 corner: awk '{print}' a=b.txt; echo $?
 corner: awk 'BEGIN{print 1e6, 1000000, 1e16, 123456789012, 0.1+0.2, 1e300*1e10, 100000 * 100000, 3.0, 1e-5, 17/3}'
+differs: GoAWK, the awk here, writes a number without an end as inf, and gawk as +inf
 corner: awk 'BEGIN{print 2^53, 2^53+1, 2^31, -2^63, 2^64}'
 corner: awk 'BEGIN{print -0, 0*-1, -3%2, 3%-2, 2^-1, 2^3^2, -2^2, !0, !1, !"", !"a"}'
 corner: awk 'BEGIN{print 010+0, "010"+0, "0x10"+0, "1e2"+0, " 12abc"+0, "+5"+0, ".5"+0, "abc"+0}'
+differs: GoAWK, the awk here, reads a text such as 0x10 as a number in base 16, as POSIX has it, and gawk doesn't
 corner: awk 'BEGIN{print ("10" < "9"), (10 < 9), ("a" < "b"), ("" < 0), (x < 1), (x == ""), (x == 0)}'
 corner: echo '10 9 abc 1e1' | awk '{print ($1 < $2), ($1 == $4), ($1 < $3), ($1 "" < $2 "")}'
 corner: echo ' 10 ' | awk -F, '{print ($1 == 10), ($1 == "10")}'
@@ -1078,6 +1316,7 @@ corner: awk -v s="$(printf 'one\ntwo')" 'BEGIN{print s}'
 corner: awk 'BEGIN{print "tab\there", "nl\\n", "q\"q", "\x41\101\/"}'
 corner: awk 'BEGIN{printf "%s"}' ; echo "status $?"
 corner: awk 'BEGIN{printf "%d %d %s %s\n", "0x1A", "3abc", 1e3, 0.1}'
+differs: GoAWK, the awk here, reads a text such as 0x1A as a number in base 16, as POSIX has it, and gawk doesn't
 corner: awk 'BEGIN{printf "%5s|%-5s|%.2s|%*d|%+d|% d|%05.1f|%#o|%#x|%i\n", "abc", "abc", "abc", 5, 42, 5, 5, 3.14159, 8, 255, 7.9}'
 corner: awk 'BEGIN{printf "%c%c%c\n", 256, "", 0}' | od -c
 corner: awk 'BEGIN{printf "%g %g %G %E %f\n", 1e10, 0.0001, 1e-10, 3.5, 2}'
@@ -1140,6 +1379,46 @@ corner: awk 'END{print NR; print $1}' a.txt b.txt
 corner: awk 'BEGIN{"date +%Y" | getline y; print (y > 2000)}'
 corner: awk '{ print $1, $2 }' FS=: colon.txt FS=' ' table.txt | head -n 6
 corner: awk 'NR==FNR{n=NR; next} FNR==1{print n}' empty.txt b.txt
+error: awk '{print}' dir; echo $?; awk '{print}' missing.txt a.txt; echo $?; awk '{print FILENAME}' dir b.txt; echo $?; awk 'BEGIN{while((getline l < "missing") > 0) print l; print "x"}'; awk 'BEGIN{print (getline l < "missing")}'; awk 'BEGIN{print (getline l < "dir")}'; awk 'BEGIN{print (getline l < "b.txt"), l}'; awk 'BEGIN{"echo hi" | getline x; print x; close("echo hi")}'; awk 'BEGIN{print "b\na" | "sort"; close("sort"); print "end"}'; awk 'BEGIN{print "x" > "/tmp/o"; print "y" >> "/tmp/o"; close("/tmp/o"); while ((getline l < "/tmp/o")>0) print l}'
+corner: printf 'a\r\nb\r\n' | awk '{print length($0)}'; awk -v 'x=a\tb\n\"q\\' 'BEGIN{print x}'; echo z | awk '{print x}' 'x=a\tb'
+corner: awk 'BEGIN{print ENVIRON["LC_ALL"]}'; printf 'a b\n' | awk -F '\t' '{print NF}'; printf 'a\tb\n' | awk -F '\t' '{print NF, $2}'
+corner: printf 'a\tb\n' | awk -Ft '{print NF, $2}'; awk -F '|' '{print $2}' <<< 'a|b'; awk -F '\\|' '{print $2}' <<< 'a|b'; awk -F. '{print $2}' <<< a.b
+corner: awk -F ' ' '{print $2}' <<< ' a  b'; awk -F '[ ]' '{print $2}' <<< ' a  b'
+corner: awk 'BEGIN{print substr("hello",0,2), substr("hello",-1), substr("hello",2,100), substr("hello",1.5,1)}'; awk 'BEGIN{print length()}'
+corner: awk '{print NR, FNR, FILENAME}' b.txt sorted2.txt; awk 'NR==FNR{a[$1];next} $1 in a' sorted.txt sorted2.txt; awk 'END{print NR, $0}' b.txt
+corner: awk '{$2="x"; print; print NF}' <<< 'a b c'; awk '{$5="e"; print; print NF}' <<< 'a b c'; awk '{NF=2; print}' <<< 'a b c'
+corner: awk 'BEGIN{OFS="-"} {$1=$1; print}' <<< 'a b c'; awk 'BEGIN{RS=""} {print NR": "$1; print NF}' blank.txt; awk 'BEGIN{RS="[0-9]"} {print}' <<< 'a1b2c'
+corner: awk 'BEGIN{RS="[0-9]"} {print RT}' <<< 'a1b2c'; awk -v RS=';' '{print}' <<< 'a;b'; awk 'BEGIN{ORS="|"} {print}' b.txt; echo
+corner: awk 'BEGIN{SUBSEP=":"; a[1,2]; for(k in a) print k; if((1,2) in a) print "in"}'; awk '/one/,/two/' b.txt; awk '!s[$0]++' words.txt
+corner: awk 'BEGIN{CONVFMT="%.2g"; a=3.14159; print (a "")}; BEGIN{OFMT="%.3f"; print 3.14159, 3}'
+corner: awk 'BEGIN{print int(-3.7), sqrt(16), exp(0), log(1), sin(0), cos(0), atan2(0,-1)}'
+corner: awk 'BEGIN{print 2^10, 2**3, 7%3, -7%3, 1==1.0, "10"<"9", 10<9, "a"<"b"}'
+corner: awk 'BEGIN{x=5; x+=2; x-=1; x*=3; x/=2; x%=5; x^=2; print x, x++, ++x, x--, --x, !x, -x, +x}'
+corner: awk 'BEGIN{print 100000000000000000000, 2^53, 2^53+1, 0.1+0.2, 1e6, 1e16, 123456789012, 1/3}'
+corner: awk 'BEGIN{s="aaa"; print gsub(/a/,"b&\\&",s), s; print sub(/x/,"y",s), s; t="hello"; gsub(//,"-",t); print t}'
+corner: awk 'BEGIN{print match("aaa",/b/), RSTART, RLENGTH; print split("",a), split("a b  c",b), split("a:b",c,":"), split("abc",d,"")}'
+corner: awk '
+	function walk(node, depth,   k) { for (k in t) if (t[k] == node) { printf "%*s%s\n", depth*2, "", k; walk(k, depth+1) } }
+	BEGIN { t["b"]="a"; t["c"]="a"; t["d"]="b"; t["e"]="d"; walk("a", 1) }'
+corner: awk -F: '{ n[$2]++ } END { for (g in n) print g, n[g] }' colon.txt | sort; awk '{for(i=NF;i>0;i--) printf "%s%s", $i, (i>1?" ":"\n")}' a.txt; awk 'NR%2' nums.txt | tr '\n' ' '; awk 'NR>=2 && NR<=4' nums.txt; awk 'length > 5' words.txt; awk 'length($0) > 5 {n++} END {print n+0}' words.txt; awk '{$1=$1};1' spaces.txt; awk '{gsub(/[aeiou]/,"<&>")}1' a.txt; awk '{sub("a","b")}1' a.txt; awk 'BEGIN{while(("ls dir" | getline f)>0) print "f:" f}'; awk '{print $1 > "/tmp/" NR ".x"} END{close("/tmp/1.x"); while((getline l < "/tmp/1.x")>0) print l}' a.txt
+corner: awk '$1 ~ /^a/ {print "A:" $0; next} $1 !~ /a$/ {print "B"} {print "C"}' a.txt; awk '/alpha/{f=1} f; /gamma/{f=0}' a.txt; awk '$0 == "gamma"' a.txt
+corner: awk 'BEGIN{print (2>1), 1<2}'; awk 'BEGIN{print 1==1?"y":"n"; print 1 in a; x="A"; print x "" 1+2 "b"; print -2^2, 2^3^2, 2**2; print 5 -3, 5 " " -3}'
+corner: awk 'BEGIN{print substr("hello",2,3); print index("foobar","bar"); print tolower("ABC") toupper("abc")}'
+corner: awk 'BEGIN{a["x"]=1; f(a); print a["x"]; print g(3,4)} function f(b){b["x"]=9} function g(x,y){return x*y}'
+corner: awk 'function f(x){x=5} BEGIN{y=1; f(y); print y}'; awk 'BEGIN { if (!(3 in a)) print "no"; a[3]; if (3 in a) print "yes" }'
+corner: awk 'BEGIN{n=split("2026-12-01",d,"-"); print n, d[1]+0, d[2]+0}'; awk 'BEGIN{n=split("a.b.c",d,"."); print n, d[3]}'
+corner: awk 'BEGIN{n=split("a  b",d,/ /); print n}'
+corner: awk 'BEGIN{s = sprintf("%03d|%-4s|%4s|%.2f|%5.1f|%e|%x|%X|%o|%c", 7, "ab", "cd", 2.345, 1.25, 12345, 255, 255, 8, 65); print s}'
+corner: awk 'BEGIN{printf "%s %s %s\n", "a", "b", "c"; printf "%5s|%-5s|\n", "ab", "cd"; printf "%%\n"; printf "a\tb\n"}'
+corner: awk 'BEGIN{FS=","} {print $2}' stock.csv; awk 'BEGIN{FS=OFS=","} {$2="X"} 1' stock.csv; awk -F, -v OFS=';' 'NR>1{print $1,$2}' stock.csv; awk -F'[,"]' '{print NF}' stock.csv; awk 'BEGIN{OFS=","; print "a","b"}'; awk '{print NR": "$0}' b.txt; awk 'END{print $1}' b.txt; awk -v n=2 'NR==n' a.txt; awk 'NR==n' n=2 a.txt; awk '{print x}' x=1 b.txt x=2 b.txt; awk 'BEGIN{print x}' x=1; awk 'BEGIN{print ARGC, ARGV[1], ARGV[2]}' a b=c; awk 'BEGIN{ARGV[1]="b.txt"} 1' missing
+corner: printf 'a:1\nb:2\r\nc:3\n' | awk -F: '{print $2+1}'; printf 'k v\r\nk2 v2\r\n' | awk '{print $2}' | od -c | head -3
+corner: printf 'a\r\n\r\nb\r\n' | awk 'NF' | od -c; printf 'a\r\n' | awk '{gsub(/\r/,""); print length($0)}'
+corner: printf 'a\r\n' | awk 'BEGIN{RS="\r\n"} {print length($0)}'; printf 'a b\r' | awk '{print length($0)}'
+corner: awk '/a[[:space:]]b/' tabs.txt; awk '/\./{print "dot"}' versions.txt | head -2; awk '/^$/{n++} END{print n}' blank.txt; awk 'BEGIN{r="^a.c$"; if ("abc" ~ r) print "m"; if ("a+b" ~ /a\+b/) print "p"; if ("a/b" ~ /a\/b/) print "s"; if ("a/b" ~ "/") print "t"; if ("a.b" ~ "a\\.b") print "d"; if ("x[y" ~ /[[]/) print "b"; if ("]" ~ /[]]/) print "c"; if ("a\\b" ~ /\\/) print "e"}'; awk 'BEGIN{s="foo bar foo"; n=gsub("foo","[&]",s); print n, s; sub(/o+/,"\\&",s); print s; gsub(/\[|\]/,"",s); print s}'; awk 'BEGIN{if ("foo bar" ~ "\\<bar\\>") print 1; w="bar"; if ("foo bar" ~ "\\<" w "\\>") print 2; if ("foobar" ~ "\\<" w) print 3; if ("ab" ~ /a{1}b{1,2}/) print 4}'; awk 'BEGIN{print match("xxabbb", /ab+/), RSTART, RLENGTH; print match("x", /y/), RSTART, RLENGTH}'
+corner: printf 'k v\r\n' | awk '{$1="x"; print}' | od -c
+differs: GoAWK, the awk here, takes a carriage return for a blank between fields; ours cuts the fields itself, but not where one is set
+corner: awk 'BEGIN{print log(-1), -log(0), 0x11, index("abc", "")}' 2>&1
+differs: GoAWK, the awk here, writes a number without an end as inf, and gawk as +inf
 
 ## gawk
 normal: gawk 'BEGIN{print gensub(/(a)(b)/, "\\2\\1", "g", "abab")}'
@@ -1166,12 +1445,14 @@ error: gawk '{print' a.txt
 error: gawk '{print}' missing.txt
 error: gawk 'BEGIN{print gensub(/(/, "x", "g", "a")}'
 error: gawk
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 error: gawk 'BEGINFILE{if (ERRNO) {print FILENAME, "skipped"; nextfile}} {print}' missing.txt b.txt
 corner: gawk --csv '{print $2}' stock.csv
 differs: gawk reads CSV since 5.3, Debian's is 5.2.1, and ours has --csv as the newer one does
 corner: gawk -F, --posix '{print NF}' stock.csv
 corner: gawk -e 'BEGIN{print 1}' -e 'BEGIN{print 2}'
 corner: gawk 'BEGIN{print typeof(1), typeof("a"), typeof(x), typeof(a[1])}'
+differs: GoAWK, the awk here, doesn't tell a function what kind of value it gets, so typeof can't be; it says so
 corner: gawk 'BEGIN{print length(sprintf("%c", 228))}'
 corner: gawk 'BEGIN{printf "%'"'"'d\n", 1234567}'
 corner: gawk 'BEGIN{cmd="sort"; print "b\na" |& cmd; close(cmd, "to"); while ((cmd |& getline l) > 0) print l}'
@@ -1182,6 +1463,23 @@ corner: gawk 'BEGIN{s="aXbXc"; print gensub(/X/, "&&", 1, s), gensub("x", "-", "
 corner: gawk 'BEGIN{print substr(strftime(), 1, 0) "ok", (systime() > 0)}'
 corner: gawk --lint=what 'BEGIN{print 1}'
 corner: gawk 'BEGIN{print toupper(substr("word", 1, 1)) substr("word", 2)}'
+corner: gawk 'BEGIN{IGNORECASE=1; s="FooBar"; gsub(/o/,"0",s); print s; n=split("aXbxc",p,/x/); print n, p[2]}'
+corner: gawk 'BEGIN{PROCINFO["sorted_in"]="@ind_str_asc"; a["c"];a["a"];a["b"]; for(k in a) print k}'
+corner: gawk 'BEGIN{PROCINFO["sorted_in"]="@val_num_desc"; a["c"]=1;a["a"]=3;a["b"]=2; for(k in a) print k}'
+corner: gawk 'BEGIN{PROCINFO["sorted_in"]="f"; a[3];a[1];a[2]; for(k in a) print k} function f(i,x,j,y){return j-i}'
+corner: gawk 'BEGIN{PROCINFO["sorted_in"]="@ind_num_desc"; a[10];a[9];a[100]; for(k in a) printf "%s ", k; print ""; PROCINFO["sorted_in"]="@val_str_asc"; b[1]="z"; b[2]="a"; for(k in b) print k, b[k]; PROCINFO["sorted_in"]="cmp"; for (k in a) printf "%s ", k; print ""} function cmp(i1,v1,i2,v2) {return i2 - i1}'
+corner: gawk 'BEGIN{a["x"]=3;a["y"]=1;a["z"]=2; n=asort(a,b); for(i=1;i<=n;i++) print b[i]; n=asort(a,b,"@val_num_desc"); print b[1]; n=asorti(a,c,"@ind_str_desc"); print c[1], length(a)}'
+corner: gawk 'BEGIN{n=split("a1b2",p,/[0-9]/,s); print n, p[1], p[2], p[3] "|", s[1], s[2]; n=split(" a  b ",p," ",s); print n, "[" s[0] "]", "[" s[1] "]", "[" s[2] "]"}'
+corner: gawk 'BEGIN{print gensub(/a/,"b",1,"aaa"), gensub("a","b","G","aaa"), gensub(/(.)(.)/,"\\2\\1 \\0","g","ab")}'
+corner: gawk 'BEGIN{print strftime("%Y", 0, 1), mktime("1970 01 01 00 00 10"), strtonum("0b1"), strtonum(" 0x10 "), strtonum(5), strtonum("-0x10")}'
+corner: gawk 'BEGIN{IGNORECASE=1; print ("A"=="a"), ("A"~"a")}'
+differs: GoAWK, the awk here, compares texts letter by letter, so IGNORECASE holds for patterns alone; a warning says so
+error: gawk 'BEGIN{switch(3){case 1: print "a"; break; default: print "b"}}'
+differs: GoAWK, the awk here, reads POSIX's awk and has no switch statement; it says so
+corner: gawk 'BEGIN{a[1][2]=3; print a[1][2], isarray(a[1])}'
+differs: GoAWK, the awk here, reads POSIX's awk and has no arrays of arrays; it says so
+error: gawk '@include "x"'
+corner: gawk 'BEGIN{print gensub(/(a)(b)/, "\\2\\1", "g", "abab"), and(5, 3), or(5, 3), compl(0)}'
 
 ## mawk
 normal: mawk '{print $2, $1}' table.txt
@@ -1193,9 +1491,12 @@ empty: mawk '{print}' empty.txt
 empty: mawk '/zebra/' a.txt
 error: mawk '{print}' missing.txt
 error: mawk '{print' a.txt
+differs: one awk answers to all four names here, and says a mistake as gawk does
 error: mawk 'BEGIN{print 1/0}'
+differs: one awk answers to all four names here, and a division by zero ends it as it ends gawk
 error: mawk -f missing.awk a.txt
 error: mawk
+differs: one awk answers to all four names here, and says how it is used as gawk does
 corner: mawk 1 noend.txt | od -c
 corner: mawk 'BEGIN{print substr("hello", 0, 2), 2^53, 1e6, 0.1+0.2}'
 corner: mawk '{print length($0)}' utf8.txt
@@ -1210,6 +1511,7 @@ empty: nawk '/zebra/' a.txt
 error: nawk '{print}' missing.txt
 error: nawk '{print' a.txt
 error: nawk
+differs: ours says which options it has, and not where gawk's makers want to hear of mistakes
 corner: nawk 'END{print}' noend.txt
 corner: nawk '{print substr($0, 0, 2)}' b.txt
 
@@ -1520,6 +1822,7 @@ corner: jq -nc '{} | .a.b.c = 1, (.a[2] = 1), (.["x"] += 1), .["y"]'
 corner: jq -c 'if . > 2 then "big" end' <<< '1 3'
 corner: jq -nc '[splits("a";"b")]?' ; echo $?
 corner: jq -nc '"\u00e9" == "é", ("aé" | .[1:]), ("aéb" | index("b")), ("aéb" | indices("b"))'
+differs: jq 1.7.1 counts bytes in index and characters everywhere else, which 1.8 mended; ours counts characters
 corner: jq -nc 'getpath(["a"]) as $x | $x, ([] | first), ({} | .[]?), ([[]] | .[0][0])'
 corner: jq -nc '@json "x\(1+1)", ("a" | . as $x | "b" | $x + .), (["a","b"] | .[0] as $x | $x), ([1,2] | [.[] as $x | $x * 2])'
 corner: jq -nc 'significand?, (8 | logb?, exp2, log2, cbrt), (10 | exp10?), ([5,3] | min, max), (7 | . as $n | [$n % 2, $n / 2 | floor])'
@@ -1535,6 +1838,22 @@ corner: jq -nc '"x" as $x | {$x, "y": $x, ("z" + $x): 1, @base64 "k": 2, "\($x)q
 corner: jq -nc 'getpath(["a","b","c"]), ([[1,2],[1]] | sort), ({"a":[1,2]} | tostream), (fromstream(1 | truncate_stream([[0],1],[[1,0],2],[[1,0]],[[1]])))'
 corner: jq -nc 'ltrimstr("x") // "alt", (false // null // 1), (empty // 2), ((null,1,2) // 3), (null | not), ([] | not), (1 and null), (null or 1)'
 corner: jq -nc '[limit(5; def f: 1, f; f)], [.[]?] , (try ([1] | .["a"]) catch .), (try ({} | .[0]) catch .), (try (1 | .[0]) catch .)'
+error: jq -c --stream . <<< '3 [] {} [[]] {"a":[]} [1,2] {"a":{"b":1},"c":2} "x" [[1],[2,[3]]]'; jq -c --stream . <<< '[1,{"a":2'
+error: jq -c --stream . <<< '[1,x]'; jq -c --stream-errors . <<< '[1,x]'; echo $?; jq -c --stream -s . <<< '[1,2]'; jq -c -n --stream '[inputs]' <<< '[1,2]'
+error: jq -c '[tostream]|fromstream(.[])' <<< '{"b":[1,2],"a":{}}'; printf '\0361\n\036[2]\n' | jq -c --seq .; printf '\0361\036[2' | jq -c --seq .; echo $?
+error: echo '1 2 3' | jq -n '[inputs]|add'; echo '1 2 3' | jq -n 'input, input'; echo '1 2 3' | jq '[., input]' -c; jq -n '1,2|tostring' -r; jq -n '"a\tb"'
+error: jq -nr '"a\tb"'; jq -nj '1,"a"'; jq -na '"é😀"'; jq -n '[1,2]' --tab; jq -n '{"a":[1]}' --indent 1; jq -n 'halt_error("x\n")'; echo $?
+error: jq -n '"a"|halt_error'; echo $?; jq -n 'halt'; echo $?; jq -n '{}|halt_error(2)'; echo $?
+corner: jq -C . shop.json | od -c | head -60; jq -C . <<< '[]'; jq -C . <<< '{}'; jq -C . <<< '[1,[],{},null,true,false,"x",{"a":[]}]'; jq -Cc . <<< '[1,[],{},null,true,false,"x",{"a":[]}]'; jq -C . <<< '"x"'; JQ_COLORS='0;31:0;32' jq -C -c . <<< '[null,false,1]'; jq -CS -c . <<< '{"b":1,"a":2}'; jq -C --tab . <<< '{"b":1}'
+corner: jq -c --stream 'select(length==2)|.[0]' shop.json; jq -c -n 'fromstream(inputs)' --stream shop.json
+corner: jq -cn --stream 'fromstream(1|truncate_stream(inputs))' shop.json; jq -c 'tostream' <<< '{"b":[1,2],"a":{}}'
+corner: printf 'a b\nc d\n' | jq -R .; printf 'a b\nc d\n' | jq -Rs .; printf 'a b\nc d\n' | jq -Rc 'split(" ")'
+corner: printf 'a b\nc d\n' | jq -Rnc '[inputs|split(" ")|{(.[0]):.[1]}]|add'; printf 'a\nb' | jq -R 'input_line_number'
+corner: jq -n --arg a 1 --argjson b '{"z":1,"a":2}' -c '{$a,$b,c:$ENV.HOME,d:env.TZ}'; jq -nc '$ARGS' --args a --arg n v b
+corner: jq -c --stream . <<< '[1,x]'
+normal: jq -c 'reduce .items[] as $i ({}; .[$i.name] += $i.qty)' shop.json
+error: jq -n '{(1): 2}'
+corner: jq -nc '{"z": 1} + {"a": 2} | .m = 3 | to_entries'
 
 ## find
 normal: find . -type f -printf '%s\t%p\n' | sort -rn | head -n 5
@@ -1788,6 +2107,43 @@ corner: find --version > /dev/null; echo $?
 corner: find . -type f -name '*.txt' -newermt '2026-12-05 23:59:58' -not -newermt '2026-12-05 23:59:59'
 corner: find . -type f -newermt '2026-12-05 23:59:59'
 corner: seq 1 300 | sed 's/^/\/tmp\/f/' | xargs touch; find /tmp -name 'f*' | wc -l; find /tmp -name 'f*' -delete
+empty: find . -newerma b.txt | head -0
+error: find . -name x \); find . ! ! -name a.txt -name '*.txt' | wc -l; find . -not; find . -name x -o -o; find . \( -name x \) \)
+error: find . -name; find . -type; find . -maxdepth; find . -maxdepth x; find . -maxdepth -1; find . -mtime x; find . -size 5k5; find . -size ''
+error: find . -size +; find . -size +k; find . -perm 9; find . -perm u; find . -newer missing; find . -newermt nonsense; find . -exec echo; find . -exec
+error: find . -exec \;; find . -exec echo {} +x; find . -exec echo {} x +; find . -printf; find . -foo; find . -foo bar; find . -type x; find . -type ''
+error: find . -type f,; find . -type f,d,x; find . -links x; find . -samefile missing; find . -inum x; find . -empty x
+error: find dir -name in.txt -exec nosuch {} +; echo $?; find dir -name in.txt -execdir pwd \;
+error: find dir -name in.txt -ok echo {} \; <<< y; find dir -name in.txt -ok echo {} \; <<< n; find dir -name in.txt -okdir echo {} \; <<< yes
+error: find dir -name in.txt -ok echo {} ';' -print <<< y
+error: cp -r dir /tmp/d; find /tmp/d -name '*.txt' -delete; find /tmp/d | sort; find /tmp/d -delete; ls /tmp; mkdir -p /tmp/e/f; touch /tmp/e/f/g; find /tmp/e -name f -delete; echo $?; find /tmp/e -type f -delete -print; find /tmp/e -empty -delete; ls /tmp; find /tmp/work -maxdepth 0 -prune -delete; echo $?
+error: find -name a.txt; find a.txt b.txt missing.txt; echo $?; find -- -dash.txt; find ./-dash.txt; find -dash.txt; echo $?; find a.txt/; echo $?
+error: find dir/ | sort; find dir// | sort | head -2; find /evs/keys; echo $?; find /evs -maxdepth 2 -name 'a.txt' | sort; find . a.txt -name a.txt
+error: find -name '*.go' src | sort; find src -name '*.go' -print0 | tr '\0' '\n' | sort
+error: find . -newerBB a.txt; find . -newerxy a.txt; find . -newermx a.txt; find . -newerat 2026-12-01 | head -0; find . -newermm b.txt -name a.txt
+error: find a.txt -perm +111; find dir -maxdepth 0 -perm 755; find a.txt -perm 0644; find a.txt -perm -g=r,o=r; find a.txt -perm u+x; echo $?
+corner: for t in findutils-default ed emacs gnu-awk grep posix-awk awk posix-basic posix-egrep egrep posix-extended posix-minimal-basic sed; do for p in '.*/[a-z]+\.go' '.*/[a-z]\+\.go' '\./\(a\|b\)\.txt' '\./(a|b)\.txt' '\./a\{1\}\.txt' '\./a{1}\.txt' '\./b?\.txt' '\./b\?\.txt' '\./[[:alpha:]]\.txt' '.*/\w\.txt' 'a.txt'; do echo "$t $p: $(find . -regextype $t -regex "$p" 2>&1 | sort | tr '\n' ' ')"; done; done
+corner: find . -regex '\./a.*' | sort; find . -iregex '\./A\.TXT'; find dir -regex 'dir/.*' | sort; find dir -regex 'in.txt'
+corner: find . -regextype posix-extended -regex '.*\.(go|md)' | sort; find . -regex '.*\.\(go\|md\)' | sort
+corner: find dir -exec echo {} \; -name in.txt | sort; find dir -type f -exec echo a {} b {} \; | sort; find dir -type f -exec echo x{}y \; | sort
+corner: find dir -name in.txt -exec false \; -print; find dir -name in.txt -exec false {} +; echo $?; find dir -name in.txt -exec false \;; echo $?
+corner: find /tmp/work -printf '%p %y %l %d %f %h %P %H %Y\n' | sort; find -L /tmp/work -printf '%p %y %l %Y\n' 2>&1 | sort; find -L /tmp/work -type l
+corner: find /tmp/work -type l | sort; find /tmp/work -xtype l; find /tmp/work -xtype f | sort; find -L /tmp/work -xtype l | sort
+corner: find -L /tmp/work -name in.txt; find -H /tmp/work/link; find -P /tmp/work/tree; find /tmp/work -lname '*.txt'; find /tmp/work -follow -name in.txt
+corner: find . -name '*.txt' -size -1k | sort | head -3; find . -size 0 | sort; find . -size +2k | sort; find . -size 1c; find . -size 8c | sort
+corner: find . -size -8c -type f | sort | head -3; find . -size +0 -size -2 -type f | wc -l; find . -empty | sort; find /tmp/work -empty | sort
+corner: find dir -depth | sort; find dir -depth -print | tail -1; find dir -mindepth 1 -maxdepth 1 | sort; find . -maxdepth 0; find . -mindepth 3 | sort
+corner: find dir -prune; find . -name dir -prune -o -name '*.txt' -print | sort | head -3; find . -path ./dir -prune -o -type d -print | sort
+corner: find . -path './d*/*' | sort; find . -path '*/deep/*'; find . -wholename ./a.txt; find . -name dir -quit; find a.txt b.txt -quit
+corner: find a.txt b.txt -print -quit
+corner: find . -newer b.txt -name '*.txt' | wc -l; find . -newer a.txt; find . ! -newer b.txt; find . -newermt 2026-12-02
+corner: find . -newermt '2026-12-05 23:59:58'; find . -newermt '2026-12-05 23:59:59'; find . -anewer a.txt | head -0; find . -mtime +1 -name b.txt | head -0
+corner: find a.txt -perm 644; find a.txt -perm -644; find a.txt -perm /111; find a.txt -perm -u+r; find a.txt -perm u=rw,go=r; find a.txt -perm /u=x
+corner: find a.txt -perm a=r; find a.txt -readable; find a.txt -executable; find dir -maxdepth 0 -executable; find a.txt -writable
+corner: find . -name 'a\*b.txt'; find . -name 'a[*]b.txt'; find . -name '[!a-z]*' -maxdepth 1 | sort; find . -name '[ab].txt' | sort; find . -name '.*' | sort
+corner: find . -name '*' -maxdepth 1 | wc -l; find . -iname 'READ*'; find . -name '?.txt' | sort; find . -name 'with space.txt'; find . -name 'dir/in.txt'
+corner: find . -name '[a'; find . -ipath './DIR/*' | sort; find dir -name dir; find ./ -name .; find . -name ./
+corner: find dir -type f -execdir echo {} + | tr ' ' '\n' | sort
 
 ## xargs
 normal: echo a b c | xargs
@@ -1914,6 +2270,42 @@ corner: echo x | xargs --version > /dev/null; echo $?
 corner: echo 1 | xargs -I{} expr {} + 1
 corner: printf 'a\nb\n' | xargs -t -I{} echo '{} x'
 corner: printf 'a b\n' | xargs -t -n1 echo "q r" "it's"
+error: echo a b c d | xargs -n2 -L1 echo; echo a b c d | xargs -L1 -I{} echo {}; echo a b | xargs -I{} -L1 echo {}; echo a b | xargs -I{} -n1 echo {}
+error: echo a b | xargs -I{} -n2 echo {}; echo a b | xargs -n2 -I{} echo x {}; echo a b | xargs -l1 -n1 echo; echo a b | xargs -i -l echo {}
+error: echo a b | xargs -n1 -l2 echo; echo a b c | xargs -n 1 -n 2 echo
+error: printf 'x\n' | xargs -I{} echo {}{} a{}b {; printf 'x\n' | xargs -I{} {} hi; printf 'a\nb' | xargs -I % sh -c 'echo %-%'; printf 'a\n' | xargs -i echo {}; printf 'a\n' | xargs -iX echo X; printf 'a\n' | xargs -I '' echo; echo a | xargs -I{} echo x; printf '"" a\n' | xargs -n1 echo; printf "'' b\n" | xargs echo x
+error: printf 'a\0b c\0' | xargs -0 -n1 echo; printf 'a\0\0b\0' | xargs -0 echo | cat -A; printf 'a\0b' | xargs -0 -I{} echo '<{}>'; printf 'a:b\n:c' | xargs -d: echo; printf 'a:b\n:c' | xargs -d: -n1 echo; printf 'a\nb c\n' | xargs -d '\n' -n1 echo; printf 'axbxc' | xargs -d '\x78' echo; printf 'axbxc' | xargs -d '\170' echo; printf 'a\tb' | xargs -d '\t' echo; echo a | xargs -d ab echo; echo a | xargs -d '' echo; echo a | xargs -d '\x' echo; echo a | xargs -d '\x1234' echo; echo a | xargs -d '\' echo; echo a | xargs -d '\999' echo
+error: printf 'a\nEND\nb\n' | xargs -E END -I{} echo {}; printf 'a\0END\0b\0' | xargs -0 -E END echo; printf 'a\nEND\nb\n' | xargs --eof=END echo
+error: echo 'a b' | xargs false; echo $?; echo 'a b' | xargs nosuch; echo $?; echo 'a b' | xargs -n1 nosuch; echo $?; echo 1 2 | xargs -n1 sh -c 'exit 255'; echo $?
+error: echo 1 2 | xargs -n1 sh -c 'echo $0; exit $0'; echo $?; echo 3 | xargs sh -c 'exit 126'; echo $?; echo a | xargs ./a.txt; echo $?; echo a | xargs dir; echo $?
+error: echo a | xargs ./dir; echo $?; echo b.txt | xargs cat missing.txt; echo $?; echo a | xargs -n1 sh -c 'exit 124'; echo $?
+error: seq 1 30 | xargs -s 30 echo; echo aaaaaaaaaa bbbbb | xargs -s 12 echo; echo $?; echo aaa bbb | xargs -s 9 echo; seq 5 | xargs -s 8 -n 3 echo; echo $?
+error: seq 5 | xargs -s 8 -n 3 -x echo; echo $?; echo a | xargs -s 3 echo; echo $?; echo a | xargs -s 5 echo; echo $?; echo a | xargs -s 6 echo
+error: echo a | xargs -s -5 echo
+error: echo a | xargs -n x echo; echo a | xargs -n 1x echo; echo a | xargs -n; echo $?; echo a | xargs -L x echo; echo a | xargs -l0 echo
+error: echo a | xargs -lx echo; echo a | xargs -P0 echo; echo a b c | xargs -P 3 -n 3 echo; echo a | xargs -K echo; echo $?; echo a | xargs --nosuch echo; echo $?
+error: echo a | xargs -n 99999999999999999999 echo; echo a | xargs -E; echo a | xargs -I; echo a | xargs --max-args=2 echo; echo a | xargs --max-a 2 echo
+error: echo a | xargs --max 2 echo; echo a | xargs --replace echo {}; echo a | xargs --replace=R echo R; echo a | xargs --max-lines echo
+error: xargs -a b.txt echo; echo in | xargs -a b.txt cat -; echo in | xargs -a b.txt sh -c 'cat; echo $0 $@'; xargs -a missing echo; echo $?
+error: echo in | xargs sh -c 'cat; echo $0'; xargs -a empty.txt echo e; xargs -a /evs/keys echo; echo $?; xargs --arg-file=b.txt -n1 echo
+error: yes | xargs -n1 echo | head -n 2; yes a | head -n 100000 | xargs -n 1000 echo | wc -l; seq 100000 | xargs echo | wc -l
+error: seq 100000 | xargs echo | head -c 20
+error: printf "a'b\"c'd\n" | xargs -n1 echo; printf 'a\vb\fc\rd\n' | xargs -n1 echo | od -c; printf 'a\\' | xargs echo; printf '"a\nb"\n' | xargs echo; echo $?
+error: printf 'x y "a\n' | xargs -n1 echo; echo $?; printf 'a b\n"c\n' | xargs -L1 echo; echo $?
+corner: printf 'a  b\n  c d  \n\n"e  f" g\\ h\n' | xargs -I{} echo '[{}]'; printf 'a  b\n  c d  \n\n"e  f" g\\ h\n' | xargs -n1 echo
+corner: printf 'a\nb\nc\nd\ne\n' | xargs -L2 echo; printf 'a b\n\n\nc\n' | xargs -L1 echo; printf 'a b\n\nc\n' | xargs -L 2 echo
+corner: printf 'a\t\nb\nc' | xargs -L1 echo; printf 'a\0b\0c\0' | xargs -0 -L2 echo; printf 'a b\nc d\n' | xargs -l2 echo; seq 5 | xargs -l echo x
+corner: printf 'a\nEND\nb\n' | xargs -EEND echo; printf 'a END b\n' | xargs -E END echo; printf 'END\n' | xargs -E END echo; echo $?
+corner: printf 'a\nEND\nb\n' | xargs -eEND echo; printf 'a\n_\nb\n' | xargs -e echo; printf 'a\n_\nb\n' | xargs echo
+corner: printf 'xEND\nEND x\n' | xargs -E END echo
+corner: printf '' | xargs echo none; printf '' | xargs -r echo none; printf '\n \n' | xargs echo none; printf '' | xargs -I{} echo {}
+corner: printf '' | xargs -n1 echo none; printf '' | xargs -L1 echo none; printf ' ' | xargs --no-run-if-empty echo none; xargs echo < /dev/null
+corner: xargs < b.txt; echo a | xargs
+corner: echo a | xargs --delimiter=, echo
+corner: echo b.txt | xargs -I{} cat {}; ls *.log dir/*.txt 2>/dev/null | xargs wc -l
+corner: echo a b | xargs -t echo 2>&1
+corner: echo a | xargs -t echo '$x' 'a"b' "it's \"q\"" '' '*' '~' 'a=b' '#c' 'x#' '-n' 'é' 'tab	x' '!' '{}' '[a]' 'a,b' '%@:+./' 2>&1
+corner: printf 'a\\\nb\n' | xargs echo; printf 'a\\ b\n' | xargs -n1 echo; printf '\\"a\\"\n' | xargs echo; printf 'a"b c"d\n' | xargs -n1 echo
 
 ## diff
 normal: diff sorted.txt sorted2.txt
@@ -2073,6 +2465,59 @@ corner: diff b.txt b.txt > b.txt; echo $?; cat b.txt
 corner: diff sorted.txt sorted2.txt | head -n 1
 corner: diff --version > /dev/null; echo $?
 corner: diff --help > /dev/null; echo $?
+error: diff -c --color=always --label a --label b sorted.txt sorted2.txt; diff -y --color=always sorted.txt sorted2.txt; diff --color=always noend.txt b.txt
+error: diff -T sorted.txt sorted2.txt; diff -T -u --label a --label b sorted.txt sorted2.txt; diff -T -c --label a --label b sorted.txt sorted2.txt
+error: diff -t -u --label a --label b tabs.txt b.txt; diff --tabsize=4 -t tabs.txt b.txt
+error: diff -f sorted.txt sorted2.txt; diff -e words.txt sorted.txt; diff -f words.txt sorted.txt; diff -n words.txt sorted.txt
+error: diff -e b.txt noend.txt; echo $?; diff -f b.txt noend.txt; echo $?; diff -e b.txt b.txt; diff -e empty.txt b.txt; diff -e b.txt empty.txt
+error: diff -y b.txt b.txt; diff -y --suppress-common-lines b.txt b.txt; echo $?; diff -y --left-column b.txt b.txt; diff -y -t -W 40 sorted.txt sorted2.txt
+error: diff -y -W 7 b.txt words.txt; diff -y -W 1 b.txt words.txt | head -3; diff -y -W 20 tabs.txt spaces.txt; diff -y -t -W 30 tabs.txt spaces.txt
+error: diff -y b.txt noend.txt; echo; diff -y noend.txt b.txt; diff -y -W 41 a.txt b.txt; diff -y -W 80 utf8.txt long.txt; diff -y b.txt empty.txt
+error: diff -D X b.txt b.txt; diff -D X empty.txt b.txt; diff -D X words.txt sorted.txt; diff --ifdef=X noend.txt b.txt
+error: diff --old-line-format='' --new-line-format='%L' --unchanged-line-format='' b.txt sorted.txt; diff --unchanged-line-format='' b.txt sorted.txt
+error: diff --old-group-format='<%<>' --new-group-format='[%>]' --changed-group-format='{%<|%>}' --unchanged-group-format='=%=' sorted.txt sorted2.txt; diff --changed-group-format='%de %df %dl %dm %dn;%dE %dF %dL %dM %dN
+	' --unchanged-group-format='' --old-group-format='o%de %df %dl %dm %dn;%dE %dF %dL %dM %dN
+	' --new-group-format='n%de %df %dl %dm %dn;%dE %dF %dL %dM %dN
+	' words.txt sorted.txt; diff --changed-group-format='%(n=1?one:many)%(N=N?same:other)%(1=2?a:b)%c'"'\\012'" --unchanged-group-format='' sorted.txt sorted2.txt; diff --unchanged-group-format='' sorted.txt sorted2.txt; diff --GTYPE-group-format=x a.txt b.txt; diff --line-format='%q' b.txt a.txt; echo $?; diff --line-format='%' b.txt a.txt;  diff --old-group-format='%z' b.txt a.txt
+error: diff -B blank.txt <(sed '/^$/d' blank.txt); echo $?; diff -B blank.txt <(printf 'x\ny\nw\nz\n')
+error: diff -I '^#' docs/conf.ini <(sed 's/note/x/;s/plum/p/' docs/conf.ini)
+error: diff -U1 -I '^#' --label a --label b docs/conf.ini <(sed 's/note/x/;s/plum/p/' docs/conf.ini)
+error: diff -B <(printf 'a\n \nb\n') <(printf 'a\nb\n')
+error: diff -p src/main.go <(sed 's/hello/x/' src/main.go) | tail -n +3; diff -up --label a --label b src/pkg/add.go <(sed 's/a + b/b/' src/pkg/add.go)
+error: diff -U0 -p --label a --label b src/main.go <(sed 's/hello/x/' src/main.go)
+error: diff -U0 -F '^func' --label a --label b src/main.go <(sed 's/hello/x/' src/main.go);diff -C0 -F '^func' --label a --label b src/main.go <(sed 's/hello/x/' src/main.go)
+error: diff -F '^row 1' -U1 --label a --label b rows.txt <(sed '200d' rows.txt); diff -F '(' a.txt b.txt; diff -F '[' a.txt b.txt; echo $?
+error: diff -I '[' a.txt b.txt; echo $?
+error: diff -5 -u --label a --label b nums.txt <(sed '5d' nums.txt); diff -U1 --label a --label b nums.txt <(sed '5d' nums.txt)
+error: diff -u1 --label a --label b nums.txt <(sed '5d' nums.txt); diff -1u --label a --label b nums.txt <(sed '5d' nums.txt)
+error: diff -U 1 -4 --label a --label b nums.txt <(sed '5d' nums.txt); diff -c1 --label a --label b nums.txt <(sed '5d' nums.txt)
+error: diff -C 1 --label a --label b nums.txt <(sed '1d;$d' nums.txt); diff --unified=0 --label a --label b nums.txt <(sed '1d;5a x' nums.txt)
+error: diff --context=0 --label a --label b nums.txt <(sed '1d;5a x' nums.txt); diff -2 nums.txt <(sed '5d' nums.txt)
+error: diff --unified --label a --label b b.txt sorted.txt
+error: diff -r dir docs; echo $?; diff dir docs; echo $?; cp -r dir /tmp/d; echo x >> /tmp/d/in.txt; rm /tmp/d/deep/d.txt; echo n > /tmp/d/new; diff -r dir /tmp/d; diff -rq dir /tmp/d; diff -rN dir /tmp/d; diff -ruN --label a --label b dir /tmp/d; diff -r -x '*.txt' dir /tmp/d; diff -r --exclude=new -s dir /tmp/d; diff -rP dir /tmp/d; diff -rP /tmp/d dir; printf 'new\n*.txt\n' > /tmp/x; diff -r -X /tmp/x dir /tmp/d; echo $?; diff -r -S in.txt dir /tmp/d; diff -rN -x new dir /tmp/d
+error: mkdir -p /tmp/p/a /tmp/q; echo 1 > /tmp/p/f; mkdir /tmp/q/f; echo 1 > /tmp/q/a; : > /tmp/p/e; mkdir /tmp/q/e; diff -r /tmp/p /tmp/q; echo $?; diff /tmp/p/f /tmp/q; echo $?; diff /tmp/p/f /tmp/q/f; diff b.txt /evs/lamps; diff /evs/lamps b.txt; diff b.txt dir; echo $?; diff dir b.txt; echo $?; diff b.txt missing; echo $?; diff -N b.txt missing; echo $?; diff -N missing missing2; echo $?; diff -N missing b.txt; diff -P missing b.txt; echo $?; diff -P b.txt missing; echo $?; diff missing dir; echo $?; diff -N missing dir; echo $?; diff dir missing; diff /evs/keys dir; echo $?; diff a.txt /evs/keys; echo $?
+error: ln -s b.txt /tmp/l1; ln -s a.txt /tmp/l2; ln -s b.txt /tmp/l3; diff --no-dereference /tmp/l1 /tmp/l2; echo $?; diff --no-dereference /tmp/l1 /tmp/l3; echo $?; diff --no-dereference /tmp/l1 b.txt; echo $?; diff /tmp/work/link /tmp/work/t.txt; echo $?; diff --no-dereference /tmp/work/link /tmp/work/t.txt; mkdir /tmp/o; ln -s x /tmp/o/link; diff -r --no-dereference /tmp/work /tmp/o; diff -s b.txt b.txt; diff -qs b.txt b.txt; diff -s b.txt ./b.txt; diff -s bin.dat bin.dat; diff bin.dat a.txt; echo $?; diff -a bin.dat a.txt | cat -v; diff -y bin.dat a.txt; diff -u bin.dat a.txt
+error: diff -u -y a.txt b.txt; diff -e -n a.txt b.txt; diff -u -U2 --label a --label b a.txt b.txt | head -3; diff --normal -u a.txt b.txt
+error: diff --normal a.txt b.txt | head -1; diff -q a.txt b.txt; diff -q -u a.txt b.txt; diff --brief a.txt a.txt; diff -W 5x -y a.txt b.txt
+error: diff --tabsize=0 a.txt b.txt; diff --horizon-lines=5 a.txt b.txt | head -1; diff -H a.txt b.txt | head -1; diff -l a.txt b.txt | head -1
+error: diff -h a.txt b.txt | head -1; diff --wid a.txt; diff --ignore a.txt b.txt; diff --speed-large-files a.txt b.txt | head -1
+error: diff --from-file=a.txt --to-file=b.txt; echo $?; diff --from-file=a.txt; echo $?; diff --to-file=/evs/lamps/b.txt a.txt b.txt -q
+error: diff -X missing a.txt b.txt; echo $?
+corner: diff --color=always -e sorted.txt sorted2.txt; diff --color=always -r dir /evs/lamps/parts; diff --color=auto sorted.txt sorted2.txt | head -1
+corner: diff --color=never sorted.txt sorted2.txt | head -1; diff --color sorted.txt sorted2.txt | head -1
+corner: diff --suppress-blank-empty -u --label a --label b blank.txt <(sed 's/y/Y/' blank.txt) | cat -A
+corner: diff --suppress-blank-empty -T -c --label a --label b blank.txt <(sed 's/y/Y/' blank.txt) | cat -A
+corner: diff -e b.txt <(printf 'one\n.\nx\n.\n'); diff -f b.txt <(printf 'one\n.\nx\n'); diff -n noend.txt b.txt; diff -n b.txt noend.txt; echo
+corner: diff -y empty.txt b.txt; printf 'a\bb\rc\n' | diff -y -W 40 - b.txt | cat -v
+corner: diff --line-format='%dn %l|' b.txt sorted.txt; echo
+corner: diff --line-format='%5dn:%-4dn:%.3dn:%xn:%on:%Xn:%%:%c'"'x'"':%c'"'\\101'"' %L' nums.txt sorted.txt | head -14
+corner: diff -B -u --label a --label b blank.txt <(printf 'x\ny\nw\nz\n'); diff -I '^#' docs/conf.ini <(sed 's/note/x/' docs/conf.ini); echo $?
+corner: diff -U3 -I '^#' --label a --label b docs/conf.ini <(sed 's/note/x/;s/plum/p/' docs/conf.ini); diff -q -B blank.txt <(sed '/^$/d' blank.txt); echo $?
+corner: diff -i words.txt <(tr a-z A-Z < words.txt); echo $?; diff -b spaces.txt <(printf 'a b c\n lead\n eight spaces\n'); echo $?
+corner: diff -w spaces.txt <(printf 'abc\nlead\neightspaces\n'); echo $?; diff -Z b.txt <(printf 'one  \ntwo\t\n'); echo $?
+corner: diff --strip-trailing-cr crlf.txt <(printf 'win\ndos\n'); echo $?; diff -b b.txt <(printf ' one\ntwo\n'); diff -w noend.txt <(printf 'first\nlast\n'); echo $?
+corner: diff noend.txt <(printf 'first\nlast\n'); diff -b noend.txt <(printf 'first\nlast\n'); echo $?; diff -Bb <(printf 'a\n \nb\n') <(printf 'a\nb\n'); echo $?
+corner: diff -ru dir /evs/lamps/parts 2>&1 | head; cp b.txt '/tmp/b c'; diff -u b.txt '/tmp/b c'; echo 2 >> '/tmp/b c'; diff -u b.txt '/tmp/b c' | sed 's/	.*/	T/'; mkdir /tmp/m; echo 1 > '/tmp/m/b c'; diff -r -x zz -U 1 dir /tmp/m; mkdir /tmp/n; echo 2 > '/tmp/n/b c'; diff -r -x zz --exclude yy -I 'a b' /tmp/m /tmp/n; diff -r -x zz -U 1 --label a --label b -- /tmp/m /tmp/n; echo 'é' > '/tmp/é'; diff -u b.txt '/tmp/é' | sed 's/	.*/	T/'
 
 ## cmp
 normal: cmp a.txt b.txt
@@ -2135,6 +2580,17 @@ corner: cmp -- -dash.txt 'a*b.txt'
 corner: sed '200s/$/x/' rows.txt | cmp rows.txt -
 corner: cmp <(head -c 200000 /dev/zero) <(head -c 199999 /dev/zero; echo) | sed 's,/dev/fd/[0-9]*,F,g'
 corner: cmp --version > /dev/null; echo $?
+error: cmp a.txt a.txt; cmp -s a.txt b.txt; echo $?; cmp -b a.txt b.txt; cmp --print-bytes a.txt b.txt 1; cmp -l a.txt b.txt | head -3; cmp -n 0 a.txt b.txt; echo $?
+error: cmp -n 3 a.txt /evs/lamps/a.txt; echo $?; cmp -n1K a.txt b.txt; cmp -i 1K a.txt b.txt; echo $?; cmp -i 100 a.txt b.txt; echo $?; cmp a.txt b.txt 0 0
+error: cmp missing.txt a.txt; echo $?; cmp a.txt missing.txt; echo $?; cmp -s missing.txt a.txt; echo $?; cmp dir a.txt; echo $?; cmp a.txt dir; echo $?
+error: cmp -s dir a.txt; echo $?; cmp /evs/keys a.txt; echo $?; cmp dir dir/deep; echo $?; cmp a.txt; echo $?; cmp - a.txt < a.txt; echo $?
+error: cmp a.txt < b.txt; cmp a.txt ./a.txt; echo $?; cmp /dev/null empty.txt; echo $?; cmp /dev/null a.txt; echo $?
+error: printf 'a\nb' > /tmp/1; printf 'a\nb\n' > /tmp/2; cmp /tmp/1 /tmp/2; cmp -l /tmp/1 /tmp/2; cmp -s /tmp/1 /tmp/2; echo $?; cmp -b /tmp/1 /tmp/2; printf 'a\n' > /tmp/3; cmp /tmp/3 /tmp/2; cmp /tmp/2 /tmp/3; printf 'x\ny\nz' > /tmp/4;  cmp /tmp/4 <(printf 'x\ny\nz\nw') | sed 's,/dev.*,F,'; cmp -l /tmp/3 /tmp/2; cmp -n 2 /tmp/3 /tmp/2; echo $?; cmp -n 3 /tmp/3 /tmp/2; echo $?
+error: cmp -x a.txt b.txt; cmp --byte a.txt b.txt; cmp --i 1 a.txt b.txt; cmp -i 1:x a.txt b.txt; cmp -i '' a.txt b.txt; cmp -i 1: a.txt b.txt
+error: cmp -n -1 a.txt b.txt; cmp -n 1Q a.txt b.txt; cmp a.txt b.txt 1 x; cmp a.txt b.txt 1kB; cmp -i 5 a.txt b.txt 1; cmp --verbose --quiet a.txt b.txt
+error: head -c 300 /dev/zero > /tmp/z; head -c 299 /dev/zero > /tmp/y; printf '\001' >> /tmp/y; cmp -l /tmp/z /tmp/y; cmp -lb /tmp/z /tmp/y; cmp /tmp/z /tmp/y; cmp -l a.txt nums.txt | tail -2;  cmp -lb a.txt nums.txt | tail -2; cmp -l -n 5 a.txt nums.txt; seq 1 40000 | cmp -l - <(seq 2 40001) | tail -1
+corner: cmp a.txt a.txt 1; cmp nums.txt rows.txt 0 4; cmp -i 0x2 a.txt b.txt; cmp -i 010 a.txt a.txt; cmp -n 2 -i 1:1 a.txt a.txt; echo $?
+corner: cmp -bs a.txt b.txt; echo $?
 
 ## patch
 normal: printf '%s\n' '--- b.txt' '+++ b.txt' '@@ -1,2 +1,3 @@' ' one' '+new' ' two' | patch; cat b.txt
@@ -2219,6 +2675,34 @@ corner: printf '%s\n' '2c2' '< two' '---' '> 2' | patch b.txt; cat b.txt
 corner: printf '%s\n' '--- b.txt' '+++ b.txt' '@@ -1 +1 @@' '-one' '+1' '@@ -2 +2 @@' '-two' '+2' | patch; cat b.txt
 corner: printf '%s\n' '--- b.txt' '+++ b.txt' '@@ -1,2 +1,2 @@' ' one' '-two' '+2' | (cd dir && patch ../b.txt); cat b.txt
 corner: patch --version > /dev/null; echo $?
+error: printf 'diff --git a/x.txt b/x.txt\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/x.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n' > /tmp/p; patch -p1 < /tmp/p; cat x.txt; patch -p1 -R < /tmp/p; ls x.txt; patch -p1 < /tmp/p; patch -p1 < /tmp/p; echo $?; patch -p1 -f < /tmp/p; echo $?; ls x*
+error: printf 'diff --git a/b.txt b/b.txt\ndeleted file mode 100644\nindex 814f4a4..0000000\n--- a/b.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-one\n-two\n' > /tmp/p; patch -p1 < /tmp/p; ls b.txt; patch -p1 < /tmp/p; echo $?; patch -Rp1 < /tmp/p; cat b.txt; echo three >> b.txt; patch -p1 < /tmp/p; echo $?; cat b.txt
+error: printf 'diff --git a/b.txt b/dir/c.txt\nsimilarity index 80%%\nrename from b.txt\nrename to dir/c.txt\n--- a/b.txt\n+++ b/dir/c.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n' | patch -p1; ls b.txt; cat dir/c.txt; printf 'diff --git a/a.txt b/z.txt\nsimilarity index 100%%\ncopy from a.txt\ncopy to z.txt\n' | patch -p1; cat z.txt a.txt; printf 'diff --git a/run b/run\nold mode 100644\nnew mode 100755\n' | patch -p1; echo $?
+error: printf 'Hello\n\nSome text\n--- b.txt\t2026-01-01\n+++ b.txt\t2026-01-02\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n-- \nsig\n' > /tmp/p; patch < /tmp/p; echo $?; cat b.txt; printf 'garbage\nmore\n' | patch; echo $?; printf 'garbage\nmore\n' | patch b.txt; echo $?; printf 'Index: b.txt\n===\n--- x\n+++ y\n@@ -1 +1 @@\n-one\n+1\n' | patch -p0; echo $?; printf '\n' | patch; echo $?
+error: printf -- '--- dir/in.txt\n+++ dir/in.txt\n@@ -1 +1 @@\n-inner\n+out\n' > /tmp/p; patch < /tmp/p; echo $?; patch -p0 < /tmp/p; cat dir/in.txt; cd dir; patch -R < /tmp/p; cat in.txt; cd ..; patch -d dir -p1 < /tmp/p; cat dir/in.txt; patch -d dir -i /tmp/p -p1 -R; cd /tmp; patch /evs/plum/dir/in.txt < /tmp/p; patch -d /evs/plum -p0 -i p -R; cat /evs/plum/dir/in.txt
+error: printf 'a\nb\nc\nd\ne\nf\ng\n' > n; printf -- '--- n\n+++ n\n@@ -2,5 +2,5 @@\n b\n c\n-d\n+D\n e\n f\n' > /tmp/p; sed -i 's/b/B/' n; patch < /tmp/p; cat n; printf 'a\nX\nY\nd\nZ\nW\ng\n' > n; patch < /tmp/p; echo $?; printf 'a\nb\nc\nd\ne\nF\ng\n' > n; patch -F1 < /tmp/p; echo $?; printf 'a\nb\nc\nd\ne\nF\ng\n' > n; patch -F0 < /tmp/p; echo $?; printf 'q\nq\nq\na\nb\nc\nd\ne\nF\ng\n' > n; patch < /tmp/p; patch -F x < /tmp/p; echo $?; patch -F -1 < /tmp/p; echo $?
+error: printf '*** b.txt\t2026-01-01 00:00:00\n--- b.txt\t2026-01-02 00:00:00\n***************\n*** 1,2 ****\n  uno\n! dos\n--- 1,2 ----\n  uno\n! 2\n' > /tmp/p; patch < /tmp/p; cat b.txt.rej; patch --reject-format=unified < /tmp/p; cat b.txt.rej; patch -R < /tmp/p; cat b.txt.rej; printf '3a4,5\n> x\n> y\n' | patch b.txt; cat b.txt.rej; printf '1,5d0\n< x\n< y\n' | patch b.txt; echo $?
+error: printf -- '--- f\n+++ f\n@@ -1 +1 @@\n-x\n+y\n@@ bad\n' > /tmp/p; printf 'x\n' > f; patch < /tmp/p; echo $?; printf -- '--- f\n+++ f\n@@ -1 +1 @@\n-y\n+y2\n@@ -1,x @@\n' | patch; echo $?; printf -- '--- f\n+++ f\n@@ -1,2 +1 @@\n-y\n+y2\n@@ -5 +5 @@\n' | patch; echo $?; printf -- '--- f\n+++ f\n@@ -1 +1 @@\n+y2\n-y2\n' | patch; echo $?; cat f; printf -- '--- f\n+++ f\n@@ -1 +1 @@\n y2\n' | patch; echo $?; printf '*** f\n--- f\n***************\n*** 1 ****\n! y2\n--- 1 ----\n! y3\n' | patch; cat f; printf '1c1,2\n< y3\n---\n> y4\n' | patch f; echo $?; cat f
+error: cmp --bad=x a.txt b.txt; diff --bad=x a.txt b.txt; patch --bad=x; grep --bad=x a; sed --bad=x a; xargs --bad=x a; cat --bad=x; sort --bad=x; cat --number=x; diff --brief=x a.txt b.txt; diff --lab
+error: printf 'diff --git a/x.txt b/x.txt\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/x.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n' > /tmp/p; echo one > x.txt;  patch -p1 -f < /tmp/p; cat x.txt.rej; printf 'diff --git a/b.txt b/b.txt\nindex 0000000..1111111 100644\n--- a/b.txt\n+++ b/b.txt\n@@ -1,2 +1,2 @@\n uno\n-two\n+2\n' | patch -p1; cat b.txt.rej; printf 'diff --git a/a.txt b/c.txt\nrename from a.txt\nrename to c.txt\n--- a/a.txt\n+++ b/c.txt\n@@ -1,2 +1,2 @@\n uno\n-two\n+2\n' | patch -p1; ls; cat c.txt.rej
+corner: seq 1 20 > n; for e in '3d' '15a x' '5s/$/x/;12,14d' '1i a' '$a z' '1,3d;18,20d'; do sed "$e" n > m; diff n m > /tmp/p1; diff -u --label n --label n n m > /tmp/p2; diff -c --label n --label n n m > /tmp/p3; for p in 1 2 3; do cp n w; patch w /tmp/p$p; cmp w m && echo ok; patch -R w /tmp/p$p; cmp w n && echo back; done; done; ls
+corner: seq 1 20 > n; sed '5s/$/x/' n | diff -u --label n --label n n - > /tmp/p; sed -i '1i a\nb' n; patch -b n /tmp/p; cmp n.orig <(printf 'a\nb\n'; seq 20) && echo orig; patch -R -z .bak n /tmp/p; ls; patch --dry-run n /tmp/p; patch -s n /tmp/p; patch -N n /tmp/p; echo $?; patch -N -r - n /tmp/p; echo $?; cat n.rej; patch -t n /tmp/p; echo $?; patch n /tmp/p < /dev/null; echo $?
+corner: seq 1 20 > n; sed '5s/$/x/' n | diff -c --label n --label n n - > /tmp/p; sed -i '4,6d' n; patch n /tmp/p; echo $?; cat n.rej; diff n <(seq 1 20) > /tmp/q; seq 1 3 > n; patch n /tmp/q; echo $?; cat n.rej; printf '5c5\n< zz\n---\n> yy\n' | patch n; cat n.rej
+corner: printf -- '--- a/b.txt\n+++ b/b.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-alpha beta\n+A\n' > /tmp/p; patch -p1 < /tmp/p; patch -p1 < /tmp/p; echo $?; patch -R -p1 < /tmp/p; patch < /tmp/p; echo $?; cat b.txt a.txt; patch -p1 b.txt < /tmp/p; echo $?; patch -p5 < /tmp/p; echo $?; ls *.rej *.orig
+corner: printf -- '--- noend.txt\n+++ noend.txt\n@@ -1,2 +1,2 @@\n first\n-last\n\\ No newline at end of file\n+LAST\n\\ No newline at end of file\n' > /tmp/p; patch < /tmp/p; od -c noend.txt; patch -R < /tmp/p; od -c noend.txt;  printf -- '--- noend.txt\n+++ noend.txt\n@@ -1,2 +1,2 @@\n first\n-last\n\\ No newline at end of file\n+last\n' | patch; od -c noend.txt; printf -- '--- b.txt\n+++ b.txt\n@@ -2 +2 @@\n-two\n+two\n\\ No newline at end of file\n' | patch; od -c b.txt; printf -- '--- empty.txt\n+++ empty.txt\n@@ -0,0 +1 @@\n+x\n' | patch; cat empty.txt; printf -- '--- empty.txt\n+++ empty.txt\n@@ -1 +0,0 @@\n-x\n' | patch; ls -s empty.txt | cut -c1; printf -- '--- b.txt\n+++ b.txt\n@@ -1 +0,0 @@\n-one\n-two\n' | patch; echo $?
+corner: printf -- '--- a/b.txt\t2026-01-01 00:00:00.000000000 +0000\n+++ b/b.txt\t2026-01-02 00:00:00.000000000 +0000\n@@ -1,2 +1,2 @@ func x\n uno\n-dos\n+2\n' > /tmp/p; patch -p1 < /tmp/p; cat b.txt.rej; patch -R -p1 < /tmp/p; cat b.txt.rej; patch --reject-format=context -p1 < /tmp/p; cat b.txt.rej; patch -p1 -s < /tmp/p; echo $?
+corner: patch -b newf <<< '0a1
+	> x'; ls newf*; patch -b -p0 <<'E'
+	--- /dev/null
+	+++ q/w/e.txt
+	@@ -0,0 +1 @@
+	+hi
+	E
+	cat q/w/e.txt; ls q/w; printf -- '--- q/w/e.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-hi\n' | patch -p0; ls q; seq 1 40 > n; sed '3d;30s/$/x/' n | diff -u --label n --label n n - > /tmp/p; sed -i '3s/$/z/' n; patch < /tmp/p; echo $?; cat n.rej; sed -n '28,31p' n; ls n*; patch --no-backup-if-mismatch -N < /tmp/p; echo $?
+corner: printf 'x\n' > f; printf -- '--- f\n+++ f\n@@ -1 +1 @@\n-x\n+y\n' > /tmp/p; patch --verbose < /tmp/p; patch --verbose -R < /tmp/p; printf 'junk\n' >> /tmp/p; patch --verbose < /tmp/p; printf 'a\n--- f\n+++ f\n@@ -1 +1 @@\n-y\n+z\nb\n--- f\n+++ f\n@@ -1 +1 @@\n-z\n+w\n' | patch --verbose; cat f
+corner: printf -- '--- f\n+++ f\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -8,3 +8,3 @@\n h\n-i\n+I\n j\n' > /tmp/p; printf 'a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n' > f; patch < /tmp/p; cat f | tr '\n' ' '; printf 'z\nz\na\nb\nc\nd\ne\nf\ng\nh\ni\nj\n' > f; patch < /tmp/p; printf 'a\nb\nc\nd\ne\nf\ng\nq\nh\ni\nj\n' > f; patch < /tmp/p; printf 'h\ni\nj\na\nb\nc\n' > f; patch < /tmp/p; echo $?; printf 'a\nb\nc\nh\nX\nj\n' > f; patch < /tmp/p; echo $?; cat f.rej
+corner: printf -- '--- f\n+++ f\n@@ -1 +1,2 @@\n x\n+y\n' > /tmp/p; printf 'x\ny\n' > f; patch < /tmp/p; echo $?; cat f; printf 'x\ny\n' > f; patch -N < /tmp/p; echo $?; printf -- '--- f\n+++ f\n@@ -0,0 +1 @@\n+y\n' > /tmp/p; printf 'y\n' > f; patch < /tmp/p; echo $?; cat f; : > f;  patch < /tmp/p; echo $?; patch -R < /tmp/p; ls -s f | cut -c1; patch -R -E < /tmp/p; ls f; printf -- '--- f\n+++ f\n@@ -1,3 +1,2 @@\n a\n-b\n c\n' | patch; echo $?
+corner: printf -- '--- a/b.txt\n+++ b/b.txt\n@@ -1,2 +1,2 @@\n one\n-2\n+3\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-alpha beta x\n+A\n' > /tmp/p; patch -p1 b.txt < /tmp/p; cat b.txt.rej; patch -p1 -r /tmp/r < /tmp/p; cat /tmp/r; patch -p1 b.txt < /tmp/p; cat b.txt.rej
 
 ## bc
 normal: echo '1 + 2' | bc
@@ -2362,6 +2846,131 @@ corner: bc --help > /dev/null; echo $?
 corner: echo '5' | bc -- -
 corner: echo 'auto x' | bc
 corner: echo 'n = 10; while (n > 1) { if (n % 2 == 0) { n = n / 2 } else { n = 3 * n + 1 }; n }' | bc
+empty: echo '5; quit' | bc
+empty: echo 5 | bc -q -i 2>&1 < /dev/null | head -3
+error: echo '0^-1; 0^0; 2^-2; scale=5; 2^-2; 3^-3; (-2)^3; 1.5^2; 1.23^3' | bc
+error: echo 'a[1.7]=3; a[1]; a[16777216]=1' | bc
+error: echo 'define f(a[],n) { auto i,s; for(i=0;i<n;i++) s+=a[i]; return s }; b[0]=1; b[1]=2; f(b[],2); f(b,2); f(1)' | bc
+error: echo 'return 5' | bc
+error: echo 'define f(x) { return }; f(2); define g(x) { x }; g(3); define h() { return(); } h()' | bc
+error: echo 'e(1,2)' | bc -l
+error: printf 'if (1) { 5 }\nelse { 6 }\n' | bc
+error: echo '1; 2; ); 3' | bc
+error: printf '1; )\n2\n3 3\n4\n' | bc
+error: echo 'x = 5 y = 6' | bc
+error: echo 'define f(x) { auto x; return x }; f(1)' | bc
+error: echo 'define f(x, x) { return x }; f(1, 2)' | bc
+error: bc -s <<< 'x = 1; print x'
+error: bc -w <<< 'if (1) 2 else 3; return_x = 1 && 2; define f(x) { return x }'
+error: bc -s <<< 'define f(x) { return x }; 1 && 1; while (1) { break }; a = 1 > 0'
+error: echo '/* open' | bc
+error: echo '@' | bc; echo '?' | bc; echo "'a'" | bc; echo '`' | bc
+error: echo '1 = 2' | bc; echo 'a + = 2' | bc; echo '++5' | bc; echo '5++' | bc
+error: echo 'a =+ 3; a' | bc
+error: echo '1/0; 5' | bc; echo $?
+error: printf '1/0\n5\n' | bc; echo $?
+error: echo 'x=1; { x=2; 1/0; x=3 }; x' | bc
+error: printf 'x=1; { x=2; 1/0; x=3 }\nx\n' | bc
+error: echo 'define f() { return 1/0 }; f(); 6' | bc
+error: echo 'define f() { return 1/0 }
+	f()
+	6' | bc
+error: echo 'f(1)
+	define f(x) { return x*2 }
+	f(4)
+	define f(x) { return x*3 }
+	f(4)' | bc
+error: echo 'print "a", ; 5' | bc
+error: printf 'x=3' > /tmp/in.bc; echo 'x' | bc /tmp/in.bc
+error: echo 5 | bc missing.bc a.txt; echo $?
+error: echo 'define void f() { return 5 }; f()' | bc; echo 'define void f() { 5 }; x = f()' | bc; echo 'define void f() { 5 }; f(); 1+f()' | bc
+error: echo 'if 1 2' | bc; echo 'while (0)' | bc; echo 'if (1) ' | bc; echo '}' | bc; echo '{' | bc
+error: echo 'scale=99999999999; scale' | bc; echo 'obase=99999999999; obase' | bc; echo 'obase=-1; obase; ibase=-1; ibase=1' | bc
+error: echo 'b[0]=1; 1/0' | bc
+error: echo 'b[1]=2; 1/0' | bc
+error: echo 'define f(a[],n) { return 1 }; f(b[],2); 1/0' | bc
+error: echo 'define f(a[],n) { return 1 }; f(b,2)' | bc
+error: echo 'define f(a[],n) { return 1 }; f(b[],2); f(b,2)' | bc
+error: echo 'define f(n,m) { return 1 }; f(1)' | bc
+error: echo 'define f(n) { return 1 }
+	define f(n) { return ( }
+	f(2)' | bc
+error: echo 'define f(n) { return 1 }
+	define f(n,n) { return 2 }
+	f(2)
+	f(2,3)' | bc
+error: echo 'define f(n) { ) }
+	f(2)' | bc
+error: echo 'define f(n) { 1; ) ; 5 }
+	f(2)' | bc
+error: printf '{ 1; ) }\n5\n6\n' | bc
+error: printf '{ 1\n ) }\n5\n6\n' | bc
+error: printf '{ 1\n ) 2 }\n5\n6\n' | bc
+error: printf '1 1; 2\n3\n' | bc
+error: printf ')\n5\n6\n' | bc
+error: printf '1; (\n5\n6\n' | bc
+error: printf '(\n5\n6\n' | bc
+error: printf '1; 2 2\n5\n6\n' | bc
+error: bc -w <<< 'ab = 1; ab; foo(1); define gg(xx) { return (xx) }'
+error: bc -s <<< 'ab = 1; ab; define gg(xx) { return (xx) }'
+error: echo 'while (1) { return 3 }' | bc
+error: echo 'return' | bc
+error: echo 'scale=99999999999; scale; 1+1; 2*3' | bc
+corner: printf '5\nquit\n6\n' | bc
+corner: echo '-0; 0.00; -(0.5); .5-.5; 00012; 5.; 0.; 1.500' | bc
+corner: echo 'scale=5; 10%3; -10%3; 10%-3; 10.5%3; 1/3*3; -7/2; 7.123456%0.01' | bc
+corner: echo '2^99999999999' | bc 2>&1
+corner: printf 'define f(*a[]) {\n a[0] = 9\n}\nb[0] = 1\nf(b[])\nb[0]\n' | bc
+corner: echo 'sqrt(2); scale=30; sqrt(2); sqrt(16); sqrt(0.04); sqrt(1.00); scale(sqrt(1.00)); sqrt(10^40)' | bc
+corner: echo 'e(0); e(1); scale(e(1)); l(1); l(10); s(0); s(1000); s(-1); c(3); a(10^10); a(-0.5); a(-5); j(2, 3.5); j(-1,2); j(0,20); e(-60)' | bc -l
+corner: echo 'scale=50; e(1); l(2); a(1)*4; s(.5); c(.5); j(1,1)' | bc -l
+corner: echo 'scale=0; e(1); l(10); s(1); 7/2' | bc -l
+corner: echo 'scale=3; e(3.7); l(0.001); l(.5); s(2); c(-2); a(3)' | bc -l
+corner: printf 'if (1)\n5\n' | bc
+corner: printf 'if (0) { 5\n} else { 6 }\n' | bc
+corner: printf 'while (i<3)\n{ i++ }\ni\n' | bc
+corner: printf 'for (;;) { if (i++ > 3) break }; i\n' | bc
+corner: printf 'for (i=0; i<2; i++) for (j=0; j<2; j++) { print i, j, "\\n" }\n' | bc
+corner: printf '{ 1; 2 }\n{ 3\n4 }\n' | bc
+corner: echo '1 == 1; 1 < 2 < 3; !5; !0; 1 && 0; 0 || 3; !1 == 0; 2 + 1 == 3' | bc
+corner: echo 'a = b == 0; a; -2^2; 2^3^2; 2^-1; 10 - 5 - 3; 100/10/2; 2*3+4*5; -a+3' | bc
+corner: echo 'obase=16; 65535; -255.5; .1; 0; obase=17; 300; 1.5; obase=36; 12345; obase=1000; 1234567.891' | bc
+corner: echo 'obase=2; 255; 1/8; scale=4; 1/8; 0.125' | bc
+corner: echo 'ibase=16; Z; ZZ; 1F.8; .F; ibase=2; 102; 9; 1.1; .9' | bc
+corner: echo 'ibase=16; obase=10; FF; obase; ibase' | bc
+corner: echo 'print 5; print "x", 3+4, "y\n"; print "a\b\zc"; "plain\n"' | bc | od -c
+corner: printf '"multi\nline"\n' | bc
+corner: echo 'warn = 2; x_y = 3; x_y; warn' | bc
+corner: echo 'A; AB; a=ABC; a; XYZ' | bc
+corner: echo 'length(123.456); length(.5); length(100); scale(1.2300); length(1.0)' | bc
+corner: echo '1.10 + 2.2; 1.1 * 1.1; 1.10 * 2; 3 * .333; 1.5 - 0.50' | bc
+corner: echo 'last = 7; last; .+1; x = 3; last' | bc
+corner: echo 'scale = 2; 1 / 3; x = 1/3; x * 3; scale = 0; 5 / 2 * 2.0' | bc
+corner: echo 'define f(x) { x = x + 1; return (x) } ; x = 5; f(x); x' | bc
+corner: printf 'define f(x)\n{\nreturn x+1\n}\nf(1)\n' | bc
+corner: echo 'define fib(n) { if (n < 2) return n; return fib(n-1) + fib(n-2) }; fib(15)' | bc
+corner: echo '#comment only' | bc; echo '1 # c' | bc
+corner: printf '1 \\\n+ 2\n12\\\n34\n' | bc
+corner: echo 'a=-3; a; a--; a; b = a-- - 1; b; a' | bc
+corner: echo 'halt' | bc; echo $?
+corner: echo 'define f(a[]) { return a[1] }; x[1]=5; f(x[ ])' | bc
+corner: echo 'limits' | bc
+corner: echo 'for (i=0; i<3; i++) { print "row ", i, ": "; for (j=0;j<i;j++) print j, " "; print "\n" }' | bc
+corner: echo '2^200; 2^400' | BC_LINE_LENGTH=0 bc
+corner: echo '2^200' | BC_LINE_LENGTH=2 bc; echo '2^200' | BC_LINE_LENGTH=x bc; echo '2^200' | BC_LINE_LENGTH=3 bc | head -3
+corner: echo '100000000000000000000 / 7; scale=100; 1/3' | bc
+corner: echo 'x' > /tmp/in.bc; echo 'y=2; y' | bc /tmp/in.bc
+corner: printf 'x=3\nquit\n' > /tmp/in.bc; echo 'x' | bc /tmp/in.bc
+corner: echo 'scale(2.50); scale = 2.9; scale; ibase = 8.5; ibase' | bc
+corner: seq 1 10 | paste -sd+ | bc
+corner: echo "scale=2; $(echo '10/4')" | bc
+corner: echo "3.14 > 3.1" | bc; echo "$(echo '5 > 3' | bc) -eq 1"
+corner: echo 'x=1; while (x<10^30) x=x*7; x' | bc
+corner: echo 'scale=200; l(2); e(1); s(1); a(2)' | bc -l
+corner: for x in .1 .2 .3 .7 1.1 1.5 2.7 3.3 5.9 9.9 17 40; do echo "e($x); l($x); s($x); c($x); a($x); j(0,$x); j(3,$x)"; done | bc -l
+corner: for x in .1 .2 .3 .7 1.1 1.5 2.7 3.3 5.9 9.9 17 40; do echo "e(-$x); s(-$x); c(-$x); a(-$x); j(1,-$x)"; done | bc -l
+corner: echo 'scale=1; c(1.5)' | bc -l
+differs: GNU's c(x) is wrong here, whose value is .0707 and so 0 with one digit; ours reckons with more digits before it cuts
 
 ## expr
 normal: expr 1 + 2
@@ -2503,3 +3112,17 @@ corner: expr --version x
 corner: expr a = -- ; echo $?
 corner: expr '*' = '*'
 corner: n=5; while [ "$(expr $n \> 0)" = 1 ]; do printf '%s ' $n; n=$(expr $n - 2); done; echo
+error: expr 10 \< 9; expr 10 \< 9a; expr -0; echo $?; expr 00; echo $?; expr -; echo $?; expr ''; echo $?; expr +; echo $?; expr + +; echo $?
+error: expr 1 + a; echo $?; expr 1 + ''; echo $?; expr 1 2; echo $?; expr \); echo $?; expr \( 1 2 \); echo $?; expr 1 \|; echo $?; expr 1 / 0; echo $?
+error: expr 1 % 0; echo $?; expr 1 \| \( 2; echo $?; expr \( \); echo $?
+error: expr 0 \| 0; echo $?; expr '' \| ''; echo $?; expr '' \| a; expr 0 \& a; expr a \& b; expr 1 \| 1 + a; expr 0 \& 1 + a; expr 1 \| length; echo $?
+error: expr 1 \| \( length; echo $?; expr 1 = 1 = 1; expr 1 \< 2 \< 3; expr a == a; expr a != b; expr 010 = 10; expr 1.5 + 1; echo $?
+error: for p in '[' '[a' 'a**' '*a' '\{1\}' 'a\{1' '[z-a]' '\(a' 'a\)' '\2' '[[:foo:]]' 'a\' '^*' 'a\{1,2\}\{2\}' '[:alpha:]'; do echo "== $p"; expr 'aaa*' : "$p"; echo $?; done
+error: expr 3 + + + 4; expr length ''; echo $?
+corner: expr 1 + 2 \* 3; expr \( 1 + 2 \) \* 3; expr 7 / -2; expr -7 % 3; expr 10 - 3 - 2; expr 100000000000000000000 + 1; expr 5 = 5; expr a \< b
+corner: expr length + length; expr + length; expr index abcdef xfd; expr index abc z; echo $?; expr substr hello 2 3; expr substr hello 0 3; echo $?
+corner: expr substr hello 2 99999999999999999999; expr substr hello x 1; echo $?; expr match abcabc 'a.*b'; expr match abc 'x'; echo $?
+corner: expr match abc '\(x\)'; echo $?
+corner: expr length abc : 1; expr abc : 'a\|b'; expr abc : '^a'; expr abc : 'b'; echo $?; expr abc : '\(.\)\(.\)'; expr foo.txt : '\(.*\)\.txt$'
+corner: expr 12 : '[0-9]*$'; expr 'a+b' : 'a+b'; expr aab : 'a\+b'; expr abc : '.\{2\}'
+corner: LC_ALL=C.UTF-8 expr length "$(cat utf8.txt)"; LC_ALL=C.UTF-8 expr substr "$(cat utf8.txt)" 4 1; LC_ALL=C.UTF-8 expr index "$(cat utf8.txt)" é; LC_ALL=C.UTF-8 expr "$(cat utf8.txt)" : 'caf.'; expr "$(cat utf8.txt)" : 'caf.'
