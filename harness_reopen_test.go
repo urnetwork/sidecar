@@ -5,7 +5,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The open-run registry as a test keeps it, in memory: what a daemon's sealed store holds across its restart.
@@ -282,6 +287,86 @@ func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 	// a second reopen takes nothing it holds open already
 	if more, err := restarted.Reopen(context.Background()); err != nil || len(more) != 0 {
 		t.Fatalf("a second reopen: %d, %v", len(more), err)
+	}
+}
+
+// A record that answers a read with err while there is one.
+type harnessTestAnswerlessRunReader struct {
+	*harnessTestRunReader
+	err       atomic.Pointer[error]
+	readCount atomic.Int64
+}
+
+// The run's nodes, or err.
+func (self *harnessTestAnswerlessRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	self.readCount.Add(1)
+	if err := self.err.Load(); err != nil {
+		return nil, *err
+	}
+	return self.harnessTestRunReader.Nodes(ctx, runId)
+}
+
+// A daemon that starts before the network is there, or while the store's holder is away, has no answer to the read of its open
+// runs: it asks again by itself until it has one, and the run is the same (DESIGN-COMPUTE 7.10, R-HARN-13). A refusal is an
+// answer, so that run waits for the next start.
+func TestHarnessRunReopenedOnceItsRecordAnswers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	for _, test := range []struct {
+		name    string
+		err     error
+		isLater bool
+	}{
+		{name: "the holder is away", err: &EvsHolderOfflineError{}, isLater: true},
+		{name: "no network", err: fmt.Errorf("evs read: %w", storeTransportFailure{error: errTestNoRoute}), isLater: true},
+		{name: "refused", err: &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}},
+	} {
+		openRuns := newHarnessTestOpenRuns()
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: openRuns})
+		before := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+		record := &harnessTestAnswerlessRunReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}}
+		record.err.Store(&test.err)
+		clock := newHarnessTestClock()
+		restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+			Clock: clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+			WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: record})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(restarted.Close)
+		if opened, err := restarted.Reopen(ctx); len(opened) != 0 || !errors.Is(err, test.err) || !errors.Is(err, ErrHarnessReopenUnread) {
+			t.Fatalf("%s: a run that doesn't read back was reopened: %d, %v", test.name, len(opened), err)
+		}
+		if runs, err := openRuns.List(); err != nil || len(runs) != 1 {
+			t.Fatalf("%s: the registry holds %d runs, %v", test.name, len(runs), err)
+		}
+		if !test.isLater {
+			followed := make(chan struct{})
+			go func() {
+				defer close(followed)
+				restarted.followers.Wait()
+			}()
+			select {
+			case <-followed:
+			case <-ctx.Done():
+				t.Fatalf("%s: a refused read is asked again", test.name)
+			}
+			continue
+		}
+		ask := restarted.settings.SessionClaimAskAgainAfter
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(ask))
+		clock.Advance(ask)
+		// no answer yet, so it waits for the next pass
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(ask))
+		if count := record.readCount.Load(); count != 2 || len(restarted.Agents()) != 0 {
+			t.Fatalf("%s: %d reads without an answer opened %d agents", test.name, count, len(restarted.Agents()))
+		}
+		record.err.Store(nil)
+		clock.Advance(ask)
+		awaitTestState(t, "the run is open", func() bool { return len(restarted.Agents()) == 1 })
+		if again := restarted.Agents()[0]; again.Id() != before.Id() || again.Run().Id() != before.Run().Id() {
+			t.Fatalf("%s: the reopened agent is another: %s %s", test.name, again.Id(), again.Run().Id())
+		}
 	}
 }
 

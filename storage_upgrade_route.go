@@ -88,6 +88,9 @@ type storageHostedRepos struct {
 	// When the hosted store was asked last, and the sources the log named then.
 	askedAt      time.Time
 	askedSources []Id
+	// The last question got no answer, or the store at home fell silent too soon after it: it is asked once more as soon as
+	// storageHostedReposAskInterval has passed.
+	askOwed bool
 }
 
 // The list as it is on the disk.
@@ -260,6 +263,18 @@ func (self *storageHostedRepos) remove(repoId Id) {
 	}
 }
 
+// Adds a repo by the word of the store at home that it went to the hosted one. The settings go there before every other
+// repo. So where this device doesn't know that the log is there, the hosted store's last answer is from before they
+// arrived, as at the very start of a move, and the question goes once more, although the log names the same sources.
+func (self *storageHostedRepos) went(repoId Id) {
+	self.add(repoId)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.logThere {
+		self.askedSources = nil
+	}
+}
+
 // Whether the log is with the hosted store, as far as this device knows.
 func (self *storageHostedRepos) hasLog() bool {
 	if self.merging() {
@@ -310,7 +325,7 @@ func (self *storageHostedRepos) moving(view *storageHostedView) bool {
 }
 
 // Asks the hosted store in the background where that is due: at the first use after a start, when a source came or went
-// in the log, and until the end of a move is taken in.
+// in the log, until the end of a move is taken in, and again after a question that got no answer.
 func (self *storageHostedRepos) wake() {
 	self.wakeFor(false)
 }
@@ -324,8 +339,9 @@ func (self *storageHostedRepos) wakeFor(silent bool) {
 	due := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.askOwed = self.askOwed || silent
 		return self.askedAt.IsZero() ||
-			self.restedWithLock() && (silent || !slices.Equal(self.askedSources, view.sources) || self.overWithLock(view))
+			self.restedWithLock() && (self.askOwed || !slices.Equal(self.askedSources, view.sources) || self.overWithLock(view))
 	}()
 	if !due {
 		return
@@ -384,13 +400,17 @@ func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHosted
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.askedAt, self.askedSources = self.args.Clock.Now(), slices.Clone(view.sources)
+		self.askedAt, self.askedSources, self.askOwed = self.args.Clock.Now(), slices.Clone(view.sources), false
 	}()
 	askCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer self.args.Clock.AfterFunc(storageHostedReposAskTimeout, cancel)()
 	there, err := self.args.Ask(askCtx, view.configRepoId, view.repoIds)
 	if err != nil {
+		// as our servers refuse a device that asks before they took the log, at the start of a move
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.askOwed = true
 		return err
 	}
 	if self.merging() {
@@ -445,7 +465,7 @@ func (self *storageHostedRepos) left(ctx context.Context, repoId Id, err error) 
 		if claim.Mode != StorageModeHosted {
 			return false
 		}
-		self.add(repoId)
+		self.went(repoId)
 		return true
 	}
 	if ctx.Err() != nil {
@@ -456,7 +476,7 @@ func (self *storageHostedRepos) left(ctx context.Context, repoId Id, err error) 
 		self.ask(ctx)
 	case gkmRepoRefused(err) && self.moving(self.args.View()):
 		if claim, ok := StorageMoveClaimOf(self.args.AskHome(ctx, repoId)); ok && claim.Mode == StorageModeHosted {
-			self.add(repoId)
+			self.went(repoId)
 		}
 	}
 	return self.has(repoId)
@@ -721,8 +741,12 @@ func storageHostedViewOf(device weak.Pointer[Sidecar]) func() *storageHostedView
 	}
 }
 
-// Goes over to the hosted store for everything, once nothing comes from a device any more. The device whose store it was
-// goes over as it removes that store (storageTeamMover.leaveHome).
+// The device keeps the store at home in use while changes that it made for it wait: from there each goes to where its repo
+// is by now, and the hosted store has no queue that would take them along.
+var errStorageQueueFirst = errors.New("storage: what waits for the store at home goes first")
+
+// Goes over to the hosted store for everything, once nothing comes from a device any more and nothing of this device's waits
+// for the store at home. The device whose store it was goes over as it removes that store (storageTeamMover.leaveHome).
 func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
 	tracker := self.storeTracker()
 	tracker.stateLock.Lock()
@@ -733,6 +757,16 @@ func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
 		return nil
 	}
 	if !storageRefHosted(inUse) {
+		if client := self.EvsClient(); client != nil {
+			waits, err := client.queueWaitsHere()
+			if err != nil {
+				return err
+			}
+			if waits {
+				client.writeQueue().wakeDelivery()
+				return errStorageQueueFirst
+			}
+		}
 		if _, err := self.followStoreMoved(&selection, StorageMoveClaim{Mode: StorageModeHosted}); err != nil {
 			return err
 		}

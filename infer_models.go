@@ -386,6 +386,13 @@ func (self *Sidecar) reviewedInferModels(ctx context.Context, filter *InferModel
 
 // InferModels without the reviewer beside the picker, whose own choice reads this list.
 func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
+	return self.inferModelsByKey(ctx, filter, pull, self.ModelsKey)
+}
+
+// inferModels with the person's picks from the models key that readKey reads: ModelsKey, or ModelsKeyOnDevice for the
+// reviewer of a run that goes on without a network.
+func (self *Sidecar) inferModelsByKey(ctx context.Context, filter *InferModelsFilter, pull *InferPull,
+	readKey func(ctx context.Context) (*HarnessModelsKeyRead, error)) (*InferModelsListing, error) {
 	router, err := self.InferRouter()
 	if err != nil {
 		return nil, err
@@ -409,7 +416,7 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 		if err != nil {
 			return nil, err
 		}
-		settings, err := self.InferModelsSettings(ctx)
+		read, err := readKey(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -419,7 +426,7 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 		if filter.TaskEstimate == nil {
 			listing.placeTask(table, PickerTask(filter.Task))
 		}
-		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, settings.Picks[filter.Task])
+		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, InferModelsSettingsOf(read.Key, read).Picks[filter.Task])
 		if err != nil {
 			return nil, err
 		}

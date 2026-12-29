@@ -233,7 +233,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 		}
 		self.notifySidecarEntryListeners(entry)
 		if sidecarRecoveryBindingMoved(entry) {
-			self.recoveryBindingChanged()
+			self.recoveryOpensChanged()
 		}
 	})
 	func() {
@@ -247,7 +247,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 	self.settleOwnProposals(authority, nil, false)
 	self.watchOwnProposals()
 	self.notifySidecarEntryListeners(nil)
-	self.recoveryBindingChanged()
+	self.recoveryOpensChanged()
 }
 
 // Whether the entry bound, replaced or voided a member's recovery code.
@@ -258,7 +258,7 @@ func sidecarRecoveryBindingMoved(entry *SidecarAuthorityEntry) bool {
 }
 
 // A phone's storage screen says whether the member's code opens its island after a restore (BackupRecovery).
-func (self *Sidecar) recoveryBindingChanged() {
+func (self *Sidecar) recoveryOpensChanged() {
 	if self.storagePhone() {
 		self.StorageChanged()
 	}

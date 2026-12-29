@@ -83,6 +83,28 @@ func TestAgentPromptReachesAnEnclavesAgent(t *testing.T) {
 	}
 }
 
+// A prompt to an agent elsewhere that is idle says that it waits until the person writes there, since it starts no turn
+// (§20.7, owner decision 1477). One that is read without them doesn't say so, nor one whose agent waits for something else.
+func TestAgentPromptSaysThatAnIdleAgentWaitsForThePerson(t *testing.T) {
+	const waits = "builder is idle. The message waits for builder's next turn, which your person starts by writing to it. Its report goes to your person in that thread."
+	for name, answered := range map[string]struct {
+		sent *AgentSendResult
+		want string
+	}{
+		"idle":            {sent: &AgentSendResult{RecipientState: AgentStateIdle}, want: waits},
+		"at work":         {sent: &AgentSendResult{RecipientState: AgentStateWorking}, want: "builder is working. Its report"},
+		"away":            {sent: &AgentSendResult{RecipientState: AgentStateOffline}, want: "builder is offline. Its report"},
+		"stopped":         {sent: &AgentSendResult{RecipientState: AgentStateIdle, RecipientStopped: true}, want: "builder was stopped, and reads it at its next prompt. Its report"},
+		"another harness": {sent: &AgentSendResult{RecipientState: AgentStateIdle, Waits: "its harness's next turn"}, want: "builder is idle. The message waits for its harness's next turn. Its report"},
+		"sent before":     {sent: &AgentSendResult{RecipientState: AgentStateIdle, Duplicate: true}, want: "builder is idle. Its report"},
+	} {
+		answered.sent.Message = &AgentMessage{Kind: AgentMessageKindMessage, Seq: 1, To: &AgentAddress{Name: "builder"}, ReplyTo: &AgentAddress{Name: AgentNameMe}}
+		if text := agentPromptAnswer(answered.sent).Text; !strings.Contains(text, answered.want) {
+			t.Errorf("%s: the prompt answered %q, wanted %q", name, text, answered.want)
+		}
+	}
+}
+
 // From a tainted run the prompt is kind 24, filed for agent_prompt with the enclave's agent as its target, and nothing is
 // written before the person decided.
 func TestAgentPromptFromTaintedRunIsKind24(t *testing.T) {

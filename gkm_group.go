@@ -143,6 +143,10 @@ type GkmGroupClientArgs struct {
 	// (gkm_log.go). Nil takes no carried form over generations this sidecar holds, but one it signed itself.
 	// Sidecar.GkmSourceAuth answers it from what the sidecar kept of that log.
 	SourceAuth func(genesisSha256 []byte) GkmAuthView
+	// Whether the newest move of this sidecar's between two stores that names the repo has not brought it over yet, or
+	// was told to leave it out: records of another log are then what the move left, and raise no alarm (gkm_log.go).
+	// Nil knows of no move.
+	OwnMove func(repoId Id) bool
 	// The reader key of the Delegation that admitted this sidecar, which its pre-approved auth key's bundle left in the
 	// keychain (§10.5's covered row; identity_bundle.go): what opens that Delegation's wraps. ErrGkmKeyMissing where none
 	// is kept. Nil reads by ReaderWraps alone.
@@ -168,6 +172,8 @@ type GkmGroupClientArgs struct {
 	RecoveryKeyAt          func(state GkmAuthView, memberId Id) (*GkmRecoveryKey, error)
 	OwnRecoveryKey         func(*GkmRecoveryKey) error
 	AwaitingRecoveryAnchor func() bool
+	// Told where RecoveryCodeOpens may answer otherwise than before. It must not call back into a rebind. Nil tells nobody.
+	RecoveryOpensChanged func()
 	// The repos this sidecar reads at its newest state, the list its token scopes come from: what each resync takes
 	// keys of. Nil follows only the repos this device already holds.
 	ReaderRepoIds func() []Id

@@ -110,7 +110,7 @@ func MailIndexFirstBuild(ctx context.Context, args *MailIndexBuildArgs) (*MailIn
 		return nil, err
 	}
 	defer content.close()
-	return content.build(ctx, args.GroupInbox)
+	return content.build(ctx, args.GroupInbox, false)
 }
 
 // The first build where one is owed: the repo holds mail, its index is on, and no whole build of it ever stood, so what
@@ -141,7 +141,8 @@ func MailIndexBuildOnce(ctx context.Context, args *MailIndexBuildArgs) (*MailInd
 	if err != nil || len(listed) == 0 {
 		return nil, err
 	}
-	return content.build(ctx, args.GroupInbox)
+	// another device may have built it since the status was read
+	return content.build(ctx, args.GroupInbox, true)
 }
 
 // One message of the list, as its m/ entry stands.
@@ -193,9 +194,12 @@ func newMailIndexContent(ctx context.Context, repo *EvsRepo, settings *MailIndex
 	return &mailIndexContent{repo: repo, store: newMailEvsStore(repo, nil, settings.Store), refId: refId, settings: settings, log: log}, nil
 }
 
-// The repo's index built whole from this mail.
-func (self *mailIndexContent) build(ctx context.Context, groupInbox bool) (*MailIndexBuildResult, error) {
-	rebuilt, err := self.repo.IndexRebuild(ctx, &EvsIndexRebuildArgs{contents: []indexContentRef{self}, groupInbox: groupInbox})
+// The repo's index built whole from this mail. With once, nil where a whole build of it stands by then.
+func (self *mailIndexContent) build(ctx context.Context, groupInbox bool, once bool) (*MailIndexBuildResult, error) {
+	rebuilt, err := self.repo.IndexRebuild(ctx, &EvsIndexRebuildArgs{contents: []indexContentRef{self}, groupInbox: groupInbox, once: once})
+	if rebuilt == nil && err == nil {
+		return nil, nil
+	}
 	result := &MailIndexBuildResult{RefId: self.refId, MessageCount: self.messageCount(), LeftOutCount: self.leftOut}
 	if rebuilt != nil {
 		result.Version, result.Skipped, result.EntryCount = rebuilt.Version, rebuilt.Skipped, rebuilt.EntryCount

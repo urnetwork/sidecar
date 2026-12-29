@@ -127,7 +127,7 @@ func TestEvsExportBundleHasAnErasedBlobAsItsStub(t *testing.T) {
 func TestEvsStandingRefsNameABranchMadeAgainBetweenTwoKeys(t *testing.T) {
 	refs := newEvsTestExportRefs(t)
 	refs.madeAgainBetweenTwoKeys()
-	refs.nameless()
+	refs.unnamed("nameless")
 	standing, err := refs.world.reader(t, evsTestId("standing")).client.Repo(refs.world.repoId).standingRefs(t.Context())
 	if err != nil {
 		t.Fatal(err)

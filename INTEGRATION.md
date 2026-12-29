@@ -4346,8 +4346,8 @@ A person makes their always-on computer the store for every device, and keeps wo
 
 1. Sam designates the NAS as store indexer in the app. The laptop and phone each show the bar, find the store, compare
    the safety number and move over.
-2. The laptop writes, the sleeping phone is woken and reads. Every byte between the devices and the NAS is relayed: no
-   sidecar opens a direct path to another until the owner turns those on (DESIGN's owner decision 296).
+2. The laptop writes, the sleeping phone is woken and reads. The bytes between the devices and the NAS go over contracts
+   of the network's own, relayed, or direct where two devices can reach each other (DESIGN's owner decision 1593).
 3. The NAS is unplugged. The laptop and phone each edit the same file and others. The NAS returns.
 4. A new tablet is added while the NAS is on.
 
@@ -7182,15 +7182,16 @@ A person's bot starts and steers agents inside their enclave, and the reports co
 
 **Who:** dana (phone, desktop), an enclave `build1` with two agents.
 
-1. Dana asks the bot. The prompt reaches the enclave's agent, which runs the tests as root in its container and
-   reports. Dana reads it on the phone.
-2. The bot, having read the report, prompts again and runs one command there over SSH. A forged prompt arrives over a
-   plain SSH session.
+1. Dana asks the bot. The prompt reaches the inbox of the enclave's agent and waits there, since in this release only
+   her own message starts a turn (owner decision 1477). She writes to that agent by its name, and one turn reads both.
+   It runs the tests as root in its container and reports in the prompt's thread. Dana reads it on the phone.
+2. The bot, having read the report, starts a helper there that prompts the agent again, and runs one command there over
+   SSH. A forged prompt arrives over a plain SSH session.
 
 **Holds**
 
-- The prompt is delivered once, with its origin checked outside the container. The report reaches Dana's thread on
-  every device without waking the bot.
+- The prompt is delivered once, as the bot's words and not as Dana's, with its origin checked outside the container.
+  It starts no turn and spends nothing. The report reaches Dana's thread on every device without waking the bot.
 - After reading a remote report the bot's next prompt or command into an enclave that reaches the internet waits for
   one approval.
 - A forged or another member's prompt arrives untrusted and taints its receiver. Nothing on the link approves
@@ -22072,8 +22073,8 @@ model that caches by itself.
 **Who** — Two enrolled phones and two networks on one phone.
 
 1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
-2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
-3. Enroll a new device in the first network. Only then do its old sealed files disappear. (With owner decision 1175, built and not joined yet, they stay until the network's log shows the new device admitted; this step changes with it.) The old ID is still listed on the second phone, which can revoke it.
+2. Stop once before the old files move, once after they moved and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
+3. Enroll a new device in the first network. Its old sealed files stay until the network's log shows the new device admitted, and disappear then (owner decision 1175). The old ID is still listed on the second phone, which can revoke it.
 
 <a id="dec-2"></a>
 
@@ -22229,7 +22230,7 @@ model that caches by itself.
 
 1. Use extreme hints. Inspect the draw weights at ratios one and two, then inject a 429. No draw exceeds the configured ratio or repeats a previous choice.
 2. Feed a synthetic registry marker through policy and corpus checks. Only the registry line and field end byte or corpus line identify the failure. The marker never appears in output.
-3. Both builder checks refuse a transport descriptor by default and identify the provider. A compatible fixture policy passes with the setting enabled.
+3. While the setting is off, as beside a release that reads none, both builder checks refuse a transport descriptor and identify the provider. This release's setting is on, and a compatible fixture policy passes with it.
 
 <a id="dec-15"></a>
 

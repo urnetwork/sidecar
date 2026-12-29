@@ -29,6 +29,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -640,8 +641,12 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 	if served.Log != StorageServedLogDevices {
 		return nil, nil
 	}
-	// which one they don't know where the network has three devices or more
-	return &StorageTeamLook{Blocked: StorageMoveBlockedDevice, BlockedName: served.LogDeviceName}, nil
+	// which one they don't know where the network has three devices or more, and this device does where it uses that store
+	name := served.LogDeviceName
+	if mode, holderId, _ := self.sidecar.knownStorageModeAndHolder(); mode == StorageModeNetwork && holderId != nil {
+		name = cmp.Or(self.sidecar.storageServedName(*holderId), name)
+	}
+	return &StorageTeamLook{Blocked: StorageMoveBlockedDevice, BlockedName: name}, nil
 }
 
 // Whether both name the same devices, in any order.
@@ -1034,12 +1039,14 @@ func (self *StorageMoves) Elsewhere() *StorageServedMoves {
 	if self.elsewhere == nil {
 		return &StorageServedMoves{}
 	}
-	return self.elsewhere
+	return self.elsewhere.named(self.sidecar.storageServedName)
 }
 
 // Asks our servers for Elsewhere. Without an answer the last one stays.
 func (self *StorageMoves) askElsewhere() {
-	served, err := self.Served(self.sidecar.ctx)
+	servedCtx, cancel := context.WithTimeout(self.sidecar.ctx, storageMoveServedTimeout)
+	defer cancel()
+	served, err := self.served(servedCtx)
 	own := map[Id]bool{}
 	if engine := self.sidecar.StorageMigrations(); err == nil && engine != nil {
 		if migrations, err := engine.List(); err == nil {
@@ -1101,7 +1108,11 @@ func (self *StorageMoves) LostSignOut(ctx context.Context, move *StorageServedMo
 func (self *StorageMoves) Served(ctx context.Context) (*StorageServedMoves, error) {
 	ctx, cancel := context.WithTimeout(ctx, storageMoveServedTimeout)
 	defer cancel()
-	return self.served(ctx)
+	served, err := self.served(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return served.named(self.sidecar.storageServedName), nil
 }
 
 // Runs the open move if it may run, or lets its run look again at what it waits for.

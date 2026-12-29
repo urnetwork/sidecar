@@ -199,6 +199,8 @@ type testStandingGate struct {
 	// the action each approval was given for, by its id
 	decided   map[sidecar.Id][]byte
 	effectKey []byte
+	// the uses that ended with nothing done, by their effect keys: presented again, each answers that alone
+	ended map[string]bool
 	// what happens between the approval's use and its effect, nil for nothing
 	using func()
 }
@@ -219,6 +221,10 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 	actionId := sidecar.ApprovalActionId(self.approvalId, action.Canonical)
 	effectKey := sidecar.ApprovalEffectKey(self.approvalId, actionId)
 	self.effectKey = effectKey[:]
+	if self.ended[string(self.effectKey)] {
+		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeNotDone}
+		return nil
+	}
 	if self.using != nil {
 		self.using()
 	}
@@ -231,6 +237,10 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeDone, EffectRef: ref}
 	case errors.Is(err, sidecar.ErrSidecarEffectNotDone):
 		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeNotDone, Err: err}
+		if self.ended == nil {
+			self.ended = map[string]bool{}
+		}
+		self.ended[string(self.effectKey)] = true
 	default:
 		action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeUncertain, Err: err}
 	}
@@ -1421,6 +1431,53 @@ func TestProgramStandingOpensAgentsRepo(t *testing.T) {
 			}
 			if versions := len(world.schedules(review.Approval.Schedule.ScheduleId)); (versions == 1) != test.filed {
 				t.Fatalf("the vault holds %d versions of the schedule", versions)
+			}
+		}()
+	}
+}
+
+// A store that gives no answer as a schedule's approval is used says nothing of the schedule. The approval isn't used up
+// with nothing done: it stays the person's, and its next use files the schedule. One that the store refuses ends it.
+func TestAScheduleApprovalOutlivesASilentStore(t *testing.T) {
+	refused := errors.New("the store refuses this")
+	for _, test := range []struct {
+		name    string
+		enclave bool
+		answer  error
+		ends    bool
+	}{
+		{name: "the agents' repo, whose store is away", enclave: true, answer: &sidecar.EvsHolderOfflineError{Holder: "desk"}},
+		{name: "the agents' repo, refused", enclave: true, answer: refused, ends: true},
+		{name: "the reviewers, whose store is away", answer: &sidecar.EvsHolderOfflineError{Holder: "desk"}},
+		{name: "the reviewers, overtaken by the vault's other writers", answer: sidecar.ErrEvsReadStale},
+		{name: "the reviewers, refused", answer: refused, ends: true},
+	} {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, test.name)()
+			world := newTestStandingWorld(t)
+			answer := test.answer
+			request := world.request()
+			if test.enclave {
+				sidecar.ProgramAgentsRepoForTest(world.standing, func(context.Context) error { return answer })
+				request.RunnerSidecarId = sidecar.NewId()
+				world.record.Bind(world.device.tap, func() sidecar.RecordAuthView {
+					return sidecar.TemplateEnclaveAuthForTest(world.records.auth.Tip(), world.records.memberId, world.records.vaultId, request.RunnerSidecarId)
+				})
+				if err := world.record.PrepareDirectWrites(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				sidecar.StandingReviewersEndForTest(world.standing, func() error { return answer })
+			}
+			review := world.review(request)
+			world.gate.approved = true
+			if _, err := world.standing.File(t.Context(), review); !errors.Is(err, test.answer) || errors.Is(err, sidecar.ErrSidecarEffectNotDone) != test.ends {
+				t.Fatalf("the use while the store gives %v ended with %v", test.answer, err)
+			}
+			answer = nil
+			_, err := world.standing.File(t.Context(), review)
+			if versions := len(world.schedules(review.Approval.Schedule.ScheduleId)); (err == nil) == test.ends || (versions == 1) == test.ends {
+				t.Fatalf("the approval's next use wrote %d versions of the schedule: %v", versions, err)
 			}
 		}()
 	}

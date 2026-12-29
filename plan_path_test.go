@@ -7,6 +7,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -47,8 +48,14 @@ type testPlanPath struct {
 // Start with a ready, acknowledged plan on a device with no broker credit.
 func newTestPlanPath(t *testing.T) *testPlanPath {
 	t.Helper()
+	return newTestPlanPathOf(t, testPlanCatalog())
+}
+
+// The same with these models.
+func newTestPlanPathOf(t *testing.T, models []computetest.FakePlanModel) *testPlanPath {
+	t.Helper()
 	fixture := newTestPlanFixture(t)
-	api, err := computetest.NewFakePlanApi(&computetest.FakePlanApiArgs{Issuer: fixture.issuer, Models: testPlanCatalog()})
+	api, err := computetest.NewFakePlanApi(&computetest.FakePlanApiArgs{Issuer: fixture.issuer, Models: models})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,13 +92,19 @@ func (self *testPlanPath) model() *sidecar.InferCatalogEntry {
 // A successful streamed turn under the fixture's model.
 func (self *testPlanPath) answer(turns ...computetest.FakePlanTurn) *sidecar.InferUsage {
 	self.t.Helper()
+	return self.answerUnder(self.t.Context(), turns...)
+}
+
+// answer, its call made under ctx.
+func (self *testPlanPath) answerUnder(ctx context.Context, turns ...computetest.FakePlanTurn) *sidecar.InferUsage {
+	self.t.Helper()
 	turns = append(turns, computetest.FakePlanTurn{Model: "plain", TextDeltas: []string{"an", "swer"},
 		Reasoning: "private-summary", EncryptedReasoning: "provider-only",
 		Usage: computetest.FakeInferenceUsage{InputTokens: 13, OutputTokens: 7, CachedInputTokens: 2, ReasoningTokens: 1}})
 	if err := self.api.Script(turns...); err != nil {
 		self.t.Fatal(err)
 	}
-	stream, err := self.router.Infer(self.t.Context(), self.request)
+	stream, err := self.router.Infer(ctx, self.request)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -456,6 +469,39 @@ func TestPlanStoreFalseAndHostedToolsOff(t *testing.T) {
 	}
 	if json.Unmarshal(path.api.Requests()[1].Body, &body) != nil || body.Store == nil || *body.Store || !body.Stream || len(body.Tools) != 1 || body.Tools[0].Type != "function" {
 		t.Fatal("unexpected plan wire")
+	}
+}
+
+// A call on a plan tells the bytes it sent, so a miss of the company's cache is labeled there as on every other route
+// (D-CACHE-23): a change of effort, which moves the settings that lead the prefix, is the break the Harness planned.
+func TestPlanCallTellsTheBytesItSent(t *testing.T) {
+	path := newTestPlanPathOf(t, []computetest.FakePlanModel{{Id: "plain", Visible: true, ContextWindow: 8192, Efforts: []string{"low", "high"}}})
+	labeler := sidecar.NewInferCacheMissLabeler(sidecar.DefaultInferCacheMissSettings())
+	usage := &sidecar.InferUsage{InputTokens: 4096}
+	for i, call := range []struct {
+		model string
+		label string
+	}{{model: "grok-plain-low"}, {model: "grok-plain-high", label: "planned break (setting_change)"}} {
+		path.request.Model = call.model
+		ctx, sent := sidecar.PlanWatchForTest(t.Context())
+		path.answerUnder(ctx)
+		requests := path.api.Requests()
+		wire, err := sidecar.InferCachePrefixOfBody(requests[len(requests)-1].Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix := sent()
+		if prefix == nil || prefix.ByteCount() != wire.ByteCount() || prefix.SharedByteCount(wire) != wire.ByteCount() {
+			t.Fatalf("call %d of %s told no bytes, or others than the company received", i+1, call.model)
+		}
+		label := ""
+		if miss := labeler.Observe(prefix, []sidecar.InferCacheBreak{sidecar.InferCacheBreakSettingChange}, usage); miss != nil {
+			label = miss.Text()
+		}
+		if label != call.label {
+			t.Fatalf("call %d of %s is labeled %q, want %q", i+1, call.model, label, call.label)
+		}
+		usage = &sidecar.InferUsage{InputTokens: 4200, CachedTokens: 512}
 	}
 }
 

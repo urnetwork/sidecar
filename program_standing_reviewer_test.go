@@ -35,6 +35,19 @@ func StandingReviewersReadForTest(standing *ProgramStanding) {
 	}
 }
 
+// Has the read of the fixture's reviewers end with what answer gives as an approved schedule is written.
+func StandingReviewersEndForTest(standing *ProgramStanding, answer func() error) {
+	resolve := standing.reviewers
+	standing.reviewers = func(ctx context.Context, program *Program, entryId Id, store *ProgramStore) (map[string]ProgramStandingReviewer, error) {
+		if store != nil {
+			if err := answer(); err != nil {
+				return nil, err
+			}
+		}
+		return resolve(ctx, program, entryId, store)
+	}
+}
+
 // Preserve old canonical bytes while refusing unknown prices, an extra
 // recipient under an old card, and a review over the narrowed budget.
 func TestProgramStandingResolvedReviewers(t *testing.T) {

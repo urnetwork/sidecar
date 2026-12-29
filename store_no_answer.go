@@ -46,6 +46,11 @@ func storeDidNotAnswer(err error) bool {
 	if errors.Is(err, ErrStorageHolderOffline) {
 		return true
 	}
+	// the dial of a holder begins with a Find, and without an answer to that one nobody was reached either
+	var unavailable *SocketCodeError
+	if errors.As(err, &unavailable) && errors.Is(unavailable.Err, ErrSocketUnavailable) && unavailable.Cause != nil {
+		return storeDidNotAnswer(storeTransportFailure{error: unavailable.Cause})
+	}
 	var dns *net.DNSError
 	var op *net.OpError
 	var timed net.Error

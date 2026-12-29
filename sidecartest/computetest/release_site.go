@@ -4,7 +4,7 @@
 // uninstall.sh read, on one FakeFileSite (file_site.go), which logs every request and holds the faults:
 //
 //	github.com      the sidecar repository's releases: every file a release publishes at download/v<version>/<name>, and
-//	                the newest one's ur-release.json at latest/download, each a redirect on the way to the object host, as
+//	                the newest one's at latest/download/<name> too, each a redirect on the way to the object host, as
 //	                GitHub answers
 //	object host     the files themselves
 //	ur.io           the install and uninstall scripts, and the key it publishes, which neither ur nor install.sh reads
@@ -41,7 +41,8 @@ import (
 const (
 	// The addresses a release build reads, cmd_update.go's and install.sh's own (identifiers).
 	FakeReleaseBaseUrl      = "https://github.com/urnetwork/sidecar/releases"
-	FakeReleaseStatementUrl = FakeReleaseBaseUrl + "/latest/download/" + FakeReleaseStatementName
+	FakeReleaseLatestUrl    = FakeReleaseBaseUrl + "/latest/download"
+	FakeReleaseStatementUrl = FakeReleaseLatestUrl + "/" + FakeReleaseStatementName
 	FakeReleaseArtifactUrl  = FakeReleaseBaseUrl + "/download"
 	FakeReleaseScriptUrl    = "https://ur.io/app"
 	// Where the stand-in GitHub sends a download, in place of GitHub's object store.
@@ -90,8 +91,7 @@ func (self *FakeReleaseSite) Promote(release *FakeRelease) error {
 	if release == nil {
 		return fmt.Errorf("%w: no release", ErrFakeReleaseArgs)
 	}
-	files := release.Published()
-	maps.Copy(files, release.Files)
+	files := fakeReleaseSiteFiles(release)
 	// a release of this version promoted before may have had one that this one lacks
 	for _, name := range []string{releasesig.SigName, FakeReleaseInstallSignatureName} {
 		if files[name] == nil {
@@ -121,11 +121,33 @@ func (self *FakeReleaseSite) Promote(release *FakeRelease) error {
 	return self.point(release)
 }
 
+// Makes release the Latest, whose files alone are the ones at latest/download.
 func (self *FakeReleaseSite) point(release *FakeRelease) error {
+	files := fakeReleaseSiteFiles(release)
 	self.releaseLock.Lock()
+	previous := self.latest
 	self.latest = release
 	self.releaseLock.Unlock()
-	return self.Redirect(FakeReleaseStatementUrl, FakeReleaseArtifactUrl+"/v"+release.Version+"/"+FakeReleaseStatementName)
+	if previous != nil {
+		for name := range fakeReleaseSiteFiles(previous) {
+			if files[name] == nil {
+				self.Remove(FakeReleaseLatestUrl + "/" + name)
+			}
+		}
+	}
+	for name := range files {
+		if err := self.Redirect(FakeReleaseLatestUrl+"/"+name, FakeReleaseArtifactUrl+"/v"+release.Version+"/"+name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Every file a release's page on GitHub has, by its name.
+func fakeReleaseSiteFiles(release *FakeRelease) map[string][]byte {
+	files := release.Published()
+	maps.Copy(files, release.Files)
+	return files
 }
 
 // Makes version the Latest again, everything about it still signed: the replay that whoever controls the repository, and

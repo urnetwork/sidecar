@@ -3,9 +3,12 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A hosted store that answers for a list of repos, and what the device's log says.
@@ -122,6 +125,48 @@ func TestStorageHostedReposAreAskedFor(t *testing.T) {
 	}
 }
 
+// Our servers refuse a device that asks before they took the network's log, at the start of a move, and the log names no
+// other source after that: the question that got no answer goes again a minute later, at the next call about any repo. So
+// does one that a silent store at home called for within that minute. One that was answered goes again for neither.
+func TestStorageHostedReposAreAskedForAgain(t *testing.T) {
+	configId, source := NewId(), NewId()
+	clock := newEvsTestClock()
+	stand := &testHostedStand{
+		view: &storageHostedView{configRepoId: configId, repoIds: []Id{configId}, sources: []Id{source}},
+		err:  errors.New("refused"),
+	}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), clock, stand)
+	requireAsked := func(when string, count int) {
+		t.Helper()
+		repos.wakeForTest()
+		if len(stand.asked) != count {
+			t.Fatalf("%s the hosted store was asked %d times, not %d", when, len(stand.asked), count)
+		}
+	}
+	requireAsked("at the start of the move", 1)
+	requireAsked("within a minute of a refusal", 1)
+	stand.err = nil
+	clock.advance(storageHostedReposAskInterval)
+	requireAsked("a minute after a refusal", 2)
+	clock.advance(storageHostedReposAskInterval)
+	requireAsked("a minute after an answer", 2)
+	repos.wakeFor(true)
+	repos.asking <- struct{}{}
+	<-repos.asking
+	if len(stand.asked) != 3 {
+		t.Fatalf("with home silent the hosted store was asked %d times", len(stand.asked))
+	}
+	// the last of the store went, and home closes it, less than a minute after that
+	repos.wakeFor(true)
+	requireAsked("with home silent again within a minute", 3)
+	stand.there = map[Id]bool{configId: true}
+	clock.advance(storageHostedReposAskInterval)
+	requireAsked("a minute later", 4)
+	if !repos.hasLog() {
+		t.Fatal("the log that went to the hosted store isn't known of")
+	}
+}
+
 // A source that ends before the settings arrived, as "Not now" ends one, changes no store.
 func TestStorageHostedReposDontSettleWithoutTheSettings(t *testing.T) {
 	configId, first := NewId(), NewId()
@@ -138,6 +183,43 @@ func TestStorageHostedReposDontSettleWithoutTheSettings(t *testing.T) {
 	if len(stand.asked) != 1 {
 		t.Fatal("asked again with nothing new")
 	}
+}
+
+// A device that asks as the log has just gone, and the settings haven't, hears that nothing is there, and the log names no
+// other source after that. The store at home stays up and says of a repo that it went. By then the settings are there too,
+// so the question goes once more, and the device knows where the log is. With that known no repo that goes has it asked.
+func TestStorageHostedReposAreAskedForOnceARepoGoes(t *testing.T) {
+	configId, first, second, source := NewId(), NewId(), NewId(), NewId()
+	clock := newEvsTestClock()
+	stand := &testHostedStand{view: &storageHostedView{configRepoId: configId, repoIds: []Id{configId, first, second}, sources: []Id{source}}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), clock, stand)
+	requireAsked := func(when string, count int) {
+		t.Helper()
+		repos.wakeForTest()
+		if len(stand.asked) != count {
+			t.Fatalf("%s the hosted store was asked %d times, not %d", when, len(stand.asked), count)
+		}
+	}
+	goes := func(repoId Id) {
+		t.Helper()
+		if !repos.left(t.Context(), repoId, &EvsError{
+			Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
+		}) {
+			t.Fatal("the store at home wasn't heard")
+		}
+	}
+	requireAsked("as the log went", 1)
+	clock.advance(storageHostedReposAskInterval)
+	requireAsked("with nothing heard since", 1)
+	stand.there = map[Id]bool{configId: true, first: true}
+	goes(first)
+	requireAsked("after a repo went", 2)
+	if !repos.hasLog() {
+		t.Fatal("the log that went to the hosted store isn't known of")
+	}
+	clock.advance(storageHostedReposAskInterval)
+	goes(second)
+	requireAsked("with the log known there", 2)
 }
 
 // A repo that comes to the list has its hints asked for where it is now, once.

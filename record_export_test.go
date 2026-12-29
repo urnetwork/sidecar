@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -422,6 +423,87 @@ func TestRecordExportRecordsItselfBeforeItsFirstLine(t *testing.T) {
 	// a sidecar that does not read the log exports nothing
 	if _, err := world.memberRecord.Export().Export(t.Context(), &sidecar.RecordExportArgs{LogId: world.teamRecordId, Format: sidecar.RecordExportFormatJsonl}); !errors.Is(err, sidecar.ErrRecordNotReader) {
 		t.Fatalf("an export by a sidecar that does not read the log: %v", err)
+	}
+}
+
+// An act whose record stands before its effect goes on in the first moments of a start too. The device has not read its
+// own stream yet, so what it captures waits in the spool, and the act's record seals behind that and lands (RECORD.md 5.3
+// and sections 9, 10.2 and 11).
+func TestAnActThatIsRecordedFirstGoesOnJustAfterAStart(t *testing.T) {
+	for name, act := range map[string]struct {
+		kind sidecar.RecordKind
+		run  func(world *testDiscloseWorld, record *sidecar.SidecarRecord) error
+	}{
+		"an export": {
+			kind: sidecar.RecordKindDisclosure,
+			run: func(world *testDiscloseWorld, record *sidecar.SidecarRecord) error {
+				_, err := record.Export().Export(t.Context(), &sidecar.RecordExportArgs{LogId: world.teamRecordId, Format: sidecar.RecordExportFormatJsonl})
+				return err
+			},
+		},
+		"a disclosure": {
+			kind: sidecar.RecordKindDisclosure,
+			run: func(world *testDiscloseWorld, record *sidecar.SidecarRecord) error {
+				_, err := record.Disclosure().Disclose(t.Context(), world.approvalArgs())
+				return err
+			},
+		},
+		"a log's settings": {
+			kind: sidecar.RecordKindLogSettings,
+			run: func(world *testDiscloseWorld, record *sidecar.SidecarRecord) error {
+				return record.Log().On(t.Context(), &sidecar.RecordLogOnArgs{LogId: world.teamRecordId, Interval: time.Hour, Confirmed: true})
+			},
+		},
+	} {
+		world := newTestDiscloseWorld(t)
+		// the entries are under a checkpoint already, so only the act's own record is left to land
+		testLogCheckpoint(t, world.testLogWorld, world.adminRecord)
+		before := len(world.entriesOf(act.kind))
+		captured := len(world.entriesOf(sidecar.RecordKindInventory))
+
+		record := world.admin.cold()
+		if ref := testRecordAppend(t, record, &sidecar.RecordDraft{
+			Kind: sidecar.RecordKindInventory, Source: sidecar.RecordSourceObserved, NoSession: true,
+			Body: &protocol.InventoryBody{Agents: []*protocol.InventoryAgent{{AgentId: sidecar.NewId().Bytes()}}},
+		}); !ref.Spooled {
+			t.Fatalf("%s: a capture before the device read its stream has the number %d", name, ref.Seq)
+		}
+		if err := act.run(world, record); err != nil {
+			t.Fatalf("%s just after a start: %v", name, err)
+		}
+		if acts, captures := len(world.entriesOf(act.kind))-before, len(world.entriesOf(sidecar.RecordKindInventory))-captured; acts != 1 || captures != 1 {
+			t.Errorf("%s just after a start left %d entries of its own and %d of what waited", name, acts, captures)
+		}
+		if waiting := world.admin.spool.waitingCount(); waiting != 0 {
+			t.Errorf("%s just after a start left %d captures in the spool", name, waiting)
+		}
+	}
+}
+
+// The same where nothing waits in the spool: a device that started without a network has read no stream of its own when evs
+// answers again, and a person's act then goes on at its first try.
+func TestAnActThatIsRecordedFirstGoesOnOnceEvsAnswers(t *testing.T) {
+	world := newTestDiscloseWorld(t)
+	testLogCheckpoint(t, world.testLogWorld, world.adminRecord)
+	before := len(world.entriesOf(sidecar.RecordKindDisclosure))
+	answering := world.admin.tap.RecordStreams
+	world.admin.tap.RecordStreams = &testRecordLaggedListing{RecordStreams: answering, readErr: io.ErrUnexpectedEOF}
+	record := world.admin.cold()
+	if err := record.PrepareDirectWrites(t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("a start without a network read its streams: %v", err)
+	}
+	if err := record.DrainSpool(t.Context()); err != nil {
+		t.Fatalf("a start without a network has nothing to seal: %v", err)
+	}
+	world.admin.tap.RecordStreams = answering
+	if _, err := record.Export().Export(t.Context(), &sidecar.RecordExportArgs{LogId: world.teamRecordId, Format: sidecar.RecordExportFormatJsonl}); err != nil {
+		t.Fatalf("an export once evs answers again: %v", err)
+	}
+	if acts := len(world.entriesOf(sidecar.RecordKindDisclosure)) - before; acts != 1 {
+		t.Errorf("the export left %d entries of its own", acts)
+	}
+	if waiting := world.admin.spool.waitingCount(); waiting != 0 {
+		t.Errorf("the export left %d captures in the spool", waiting)
 	}
 }
 
