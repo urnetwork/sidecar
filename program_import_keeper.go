@@ -25,6 +25,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -344,24 +345,45 @@ func (self *programImportOwner) wakeImport(ctx context.Context, b programImportB
 	return "", err
 }
 
-// The name of the running import that has been idle the longest, empty where every one that runs has a turn.
+// The name of the running import that has been idle the longest, empty where every one that runs has a turn. The log has
+// why each other that runs is not it.
 func (self *programImportOwner) oldestIdleImport(ctx context.Context) string {
+	passed := func(which string, why any) {
+		if self.member.log != nil {
+			self.member.log.Infof("[import] %s is not offered to be stopped for another's start: %v", which, why)
+		}
+	}
 	items, err := self.ListImports(ctx)
 	if err != nil {
+		passed("any import", err)
 		return ""
 	}
 	oldest, name := time.Duration(0), ""
 	for _, item := range items {
+		which := "the import of enclave " + item.Reference.Enclave
 		if item.installedEntryId == (Id{}) {
+			passed(which, "this device holds no receipt of it that reads")
 			continue
 		}
 		state, facts, err := self.keptState(ctx, item)
-		if err != nil || state.binding.Phase != "ready" || !state.canStop || facts.observation.idle == nil {
+		if err != nil {
+			passed(which, err)
+			continue
+		}
+		if state.binding.Phase == "stopped" {
+			continue
+		}
+		if state.binding.Phase != "ready" || !state.canStop || facts.observation.idle == nil {
+			passed(which, fmt.Sprintf("it is %s, may be stopped: %t, open on a device or not yet idle: %t",
+				state.binding.Phase, state.canStop, facts.observation.idle == nil))
 			continue
 		}
 		if idle := *facts.observation.idle; name == "" || oldest < idle {
 			oldest, name = idle, item.Reference.Name
 		}
+	}
+	if name != "" && self.member.log != nil {
+		self.member.log.Infof("[import] another's start found the plan's enclaves running, and the one idle the longest is offered to be stopped, for %s", oldest)
 	}
 	return name
 }

@@ -7,6 +7,8 @@
 //	          it has ended the agent is over: Done closes, and whoever started it starts it again
 //	message   what the person typed goes to the harness as typed, one message at a time. What comes for the agent
 //	          meanwhile waits for the turn's end. Text from anyone else goes between untrusted-data markers
+//	inbox     what others wrote to the agent goes after the next message that is no command, in the same turn: it
+//	          starts none by itself, as with every agent (harness_inbox.go)
 //	check     the import's owner is asked before each message, which goes nowhere without their yes. The harness's own
 //	          ways to start a turn by itself, its schedules and background work, are off
 //	events    the harness's text, tool calls and results are this Harness's events, journaled as any agent's
@@ -505,8 +507,16 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 		entryId, text, err := self.deliver(ctx, agent, item, newMessages)
 		if err == nil {
 			taken = nil
+			if input.delivered != nil {
+				// the run's own message came to the agent's inbox, and is in the record now
+				input.delivered()
+				input.delivered = nil
+			}
 			// after the message is in the record, so the person sees which one was not sent
 			if err = self.start.Check(ctx); err == nil {
+				text, err = self.withInbox(ctx, agent, text, newMessages)
+			}
+			if err == nil {
 				err = self.turn(ctx, agent, entryId, text, newMessages)
 			}
 		}
@@ -547,6 +557,17 @@ func (self *HarnessDriven) deliver(ctx context.Context, agent *harnessAgent, ite
 	seq := agent.emitDeliveredMessage(message, newMessages)
 	item.calendar.publish(ctx, agent, item.origin, message, seq)
 	return entry.Id(), text, nil
+}
+
+// text, and after it what waits in the agent's inbox, which this turn's request to the model is the next one for
+// (harness_inbox.go). Each of those reads as another's words, between the markers. A command goes as typed alone, and
+// they wait for the message after it.
+func (self *HarnessDriven) withInbox(ctx context.Context, agent *harnessAgent, text string, newMessages *[]*HarnessPiMessage) (string, error) {
+	if strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return text, nil
+	}
+	waiting, err := agent.deliverInbox(ctx, newMessages)
+	return strings.Join(append([]string{text}, waiting...), "\n\n"), err
 }
 
 // Runs one message to its turn's end.
