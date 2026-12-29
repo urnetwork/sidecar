@@ -360,6 +360,13 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 		ownIds = document.retainedDeviceIds(networkId)
 	}
 	ownIds = append(ownIds, identity.SidecarId)
+	if cleans, err := self.cleansUp(service, state); err != nil {
+		return nil, err
+	} else if cleans != nil && cleans.leavesStore() {
+		return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil
+	} else if cleans != nil {
+		return &SidecarLogoutStorage{State: SidecarLogoutStorageUnknown, Moving: true}, nil
+	}
 	if service == self.held() {
 		if gave, err := self.gaveAll(ctx); err != nil {
 			return nil, err
@@ -474,6 +481,33 @@ func (self *storageComponent) freedRepos(state *ConfigState, ownIds []Id) (freed
 		}
 	}
 	return freed, moving, nil
+}
+
+// The move to our servers that brought everything out of this store, whose log stands at state, and still cleans up in it
+// (storage_upgrade_clean.go); nil for none. For some minutes, and for up to 7 days after a folder was deleted there, the store
+// stays the one in use here, though everybody finds the folders with our servers by then. It is nobody's only copy, and no
+// longer what the others use. But until its end is in the log the other devices wait for this one, so the move isn't finished
+// before that. Nil too while another member's folders are still in use here, until that person's own device brings them
+// (storage_stays.go).
+func (self *storageComponent) cleansUp(service StorageHeld, state *ConfigState) (*SidecarMigration, error) {
+	engine, identity := self.sidecar.StorageMigrations(), self.sidecar.currentIdentity()
+	if engine == nil || identity == nil {
+		return nil, nil
+	}
+	migrations, err := engine.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, migration := range migrations {
+		if !migration.cleansUpAt(identity.SidecarId) || !slices.Equal(migration.Source.GenesisSha256, state.genesisChain[:]) {
+			continue
+		}
+		if left := migration.Upgrade.LeftStore; left != "" && left != service.Directory() || slices.ContainsFunc(migration.Repos, migration.repoStays) {
+			return nil, nil
+		}
+		return migration, nil
+	}
+	return nil, nil
 }
 
 // Whether nothing is left of the storage that this device gave whole to another one (StoreLeft), by the store's own word:

@@ -24553,7 +24553,9 @@ group       by agent: key (network, sidecar_id, agent label, else agent_id), sho
             a run's cards joined by run_id, started the earliest, last activity the latest, title and fields the
             card's whose row time is newer (owner decisions 459, 467), runs (run_id, title, harness, started,
             last activity, ended), claims (entry_id or claim_id, text, targets, expires, state), hit_count and
-            its top 3 hits; active groups first, then the newest; by run: key run_id; by repo: key repo_id
+            its top 3 hits; active groups first, then the newest; by run: key run:<run_id>; by repo: key
+            repo:<repo_id>; a group that no hit names: key hidden:<hash>; an id alone in a field named key reads as a
+            secret (16.7), and the answer would be refused
 agents      search_agents(task) is search(task, kind [claim, handoff, ask, note, run], group_by agent), since 30 d
             unless set; without a task it lists the agents active in the window; in a team network it groups the
             directory's run announcements, adding the caller's own vault run cards and, for admins and auditors,

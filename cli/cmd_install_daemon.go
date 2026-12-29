@@ -787,6 +787,9 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 			}
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageShared)
 		case sidecar.SidecarLogoutStorageUnknown:
+			if signOut.Moving {
+				return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, errUrLogoutMoving)
+			}
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageUnknown)
 		}
 		if what == "" {

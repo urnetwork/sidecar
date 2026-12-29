@@ -312,6 +312,7 @@ gkm_paths.go
 gkm_pin_wait.go
 gkm_pinned_read.go
 gkm_pins.go
+gkm_records_earlier.go
 gkm_recovery.go
 gkm_reform.go
 gkm_rotate.go
@@ -482,6 +483,7 @@ record_writer_extension.go
 request_pause.go
 rpc_admission.go
 rpc_call.go
+rpc_contract_ack.go
 rpc_contract_class.go
 rpc_direct_links.go
 rpc_features.go

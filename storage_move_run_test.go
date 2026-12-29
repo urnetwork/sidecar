@@ -802,6 +802,54 @@ func TestAnotherDevicesMoveIsAskedForAgainWithoutAnAnswer(t *testing.T) {
 	})
 }
 
+// The log goes to our servers while they are being asked about other devices' moves. Their answer is from before that and
+// names none, so an open page is told once more as it comes: it looks again and shows the move. With nothing heard meanwhile an
+// answer that says the same tells nobody.
+func TestAnotherDevicesMoveIsShownWhereTheLogWentDuringAQuestion(t *testing.T) {
+	for _, heard := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			moves, _, served := newTestStorageMoves(t, ctx)
+			moves.Elsewhere()
+			synctest.Wait()
+			hold := make(chan struct{})
+			served.set(func() { served.hold = hold })
+			time.Sleep(storageMoveElsewhereQuietInterval)
+			moves.Elsewhere()
+			synctest.Wait()
+			if asked := served.askedCount(); asked != 2 {
+				t.Fatalf("CONTROL FAILED: our servers were asked %d times", asked)
+			}
+			if heard {
+				moves.sidecar.hostedRepos().setLog(true)
+				// the page looks as it is told, and the question under way is the only one
+				moves.Elsewhere()
+				time.Sleep(storageMoveElsewhereInterval)
+			}
+			synctest.Wait()
+			version := moves.sidecar.StorageStatus().MoveVersion
+			close(hold)
+			synctest.Wait()
+			if told := moves.sidecar.StorageStatus().MoveVersion != version; told != heard {
+				t.Errorf("the log went %t while our servers were asked, and as they answer the open page is told to look again: %t", heard, told)
+			}
+			if !heard {
+				return
+			}
+			nas := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, ClientId: NewId(), DeviceName: "nas", HeardAtMs: time.Now().UnixMilli()}
+			served.set(func() {
+				served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{nas}}
+			})
+			moves.Elsewhere()
+			synctest.Wait()
+			if known := moves.Elsewhere().Moves; served.askedCount() != 3 || len(known) != 1 {
+				t.Errorf("as the page looks again our servers were asked %d times, and it shows %d moves", served.askedCount(), len(known))
+			}
+		})
+	}
+}
+
 // Going on without a device is a confirmed act with the person's presence key, and our servers are asked again at once.
 func TestGoingOnWithoutADeviceIsThePersonsAct(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

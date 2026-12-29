@@ -25,6 +25,11 @@ type programTemplateRunAccess struct {
 // A health observation moves the program tip. Only the verified direct
 // successor recording this same occurrence is eligible for retention.
 func (self *ProgramScheduler) currentTemplateReview(ctx context.Context, start *ProgramScheduledStart, observed Id) error {
+	return programProved(ctx, func(ctx context.Context) error { return self.currentTemplateReviewOnce(ctx, start, observed) })
+}
+
+// One such proof.
+func (self *ProgramScheduler) currentTemplateReviewOnce(ctx context.Context, start *ProgramScheduledStart, observed Id) error {
 	if _, err := self.checkTemplateStart(ctx, start); err != nil {
 		return err
 	}
