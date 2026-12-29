@@ -274,7 +274,9 @@ func TestComputeChutesProviderRelaysARefusalsStatus(t *testing.T) {
 			if err != nil || answer.Refused != refused || answer.StatusCode != status || answer.ReadError != nil || len(answer.Answer) != 0 || answer.ChargeId != nil {
 				t.Fatalf("stream %v: a refusal with %d read %v, %+v", stream, status, err, answer)
 			}
-			if received := api.requests(); len(received) != 2 || relay.operations.finished || relay.operations.reopened != (refused != 0) {
+			// a release of both holds ends the operation and gives its request id back
+			if received := api.requests(); len(received) != 2 || relay.operations.finished != (refused != 0) || relay.operations.reopened != (refused != 0) ||
+				(relay.operations.decision != nil && relay.operations.decision.release) != (refused != 0) {
 				t.Fatalf("stream %v: after a refusal with %d the API received %d requests, the operation finished: %v, given back: %v",
 					stream, status, len(received), relay.operations.finished, relay.operations.reopened)
 			}
