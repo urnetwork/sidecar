@@ -295,8 +295,8 @@ func (self *Harness) reopenLost(ctx context.Context, runId Id) bool {
 	}
 	agent, err := self.reopenOnce(ctx, runs[i])
 	if err != nil {
-		// held still, or no answer that says who has it
-		return !errors.Is(err, ErrSessionClaimHeld) && !errors.Is(err, ErrSessionClaimUnavailable)
+		// held still, or no answer that says who has it or what the run recorded
+		return !harnessReopensLater(err)
 	}
 	if agent != nil {
 		self.takeUntaken(ctx, agent)
