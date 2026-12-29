@@ -1224,9 +1224,9 @@ confirmed 401 for generation g    -> unenrolled(session_ended if its cause is se
 strict_exp passed unrefreshed     -> unenrolled(expired)
 parent client removed or reaped   -> the child's confirmed 401 above, unenrolled(parent_lost): no server signal
                                      tells it from a refusal, and the remedy is the same
-a confirmed 401 for generation g  -> ask for the log once more with the refused credential, whose refusal carries the
-  not of an expired credential         signed entry that removed this device (D-CORE-29): revoked(signed) only if it
-                                       verifies, else as below
+a confirmed 401 for generation g  -> ask for the log again with the refused credential, for 2 min while no refusal
+  not of an expired credential         carries the signed entry that removed this device (D-CORE-29): revoked(signed)
+                                       only if it verifies, else as below
 a core revocation hint, or a bind -> fetch the config: revoked(signed) only if a SidecarRevoke{sidecar_id}
   refused with sidecar_revoked       verifies against it, else unenrolled(refused) and an alarm
 re-enrollment (EnrollWithDevice,  -> offline, binding generation n+1 under the same sidecar_id

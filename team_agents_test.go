@@ -80,7 +80,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 	sidecar.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
 	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	store := storeOf(t, instance, testNetworkId, teamAgentsName)
-	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
+	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[teamAgentLinkKey]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
 		store: func() (SidecarStore, error) { return store, nil }}
 	keeper.ctx, keeper.cancel = context.WithCancel(ctx)
 	world.answers = newTestGuestAnswers(t)

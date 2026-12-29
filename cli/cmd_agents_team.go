@@ -8,6 +8,7 @@
 //	ur agents asked                    this person's own requests, and teammates' for theirs; --cancel takes one back
 //	ur agents answer <request>         yes or no to a teammate's, by ur approve's own path
 //	ur agents use <agent> [<text>]     what a teammate's session does and what came of the last task, or gives it one
+//	                                   Either opens the way to their device with this computer's unlock
 //	ur agents answers [<answer>]       what this person's sessions answered teammates, which goes out only once they read
 //	                                   the whole of it here and send it
 //	ur agents share <agent> on|off     shows a session of this device to the team, or no longer
@@ -86,7 +87,17 @@ func urAgentsTeamAct(ctx context.Context, cli *urCli, method string, params any,
 	if !yes {
 		return errUrAgentsTeamNothing
 	}
+	switch method {
+	case sidecar.DaemonMethodTeamAgentTask, sidecar.DaemonMethodTeamAgentStop:
+		return urAgentsTeamReach(ctx, cli, method, params, true, reply)
+	}
 	return cli.callDaemon(ctx, method, params, true, reply)
+}
+
+// A call that opens the way to a teammate's device: ur daemon asks for this computer's unlock first, and says why there is
+// no way where it doesn't come.
+func urAgentsTeamReach(ctx context.Context, cli *urCli, method string, params any, confirmed bool, reply any) error {
+	return urHarnessLinkError(cli.callDaemonUnlocks(ctx, 0, method, params, confirmed, reply))
 }
 
 // The team's sessions, each printed text safe.
@@ -511,7 +522,7 @@ func runUrAgentsUse(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		return nil
 	}
 	use := &sidecar.TeamAgentUse{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodTeamAgentUse, &sidecar.DaemonTeamAgentParams{Network: network, Ref: &agent.TeamAgentRef}, false, use); err != nil {
+	if err := urAgentsTeamReach(ctx, cli, sidecar.DaemonMethodTeamAgentUse, &sidecar.DaemonTeamAgentParams{Network: network, Ref: &agent.TeamAgentRef}, false, use); err != nil {
 		return err
 	}
 	agent.Work = use.Work

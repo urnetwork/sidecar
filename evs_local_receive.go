@@ -36,7 +36,7 @@
 //	               meanwhile answers 412 TIP, settle moving the commits to a conflict branch. Their count is the write
 //	               queue's status's git updates (evs_queue.go)
 //	moved          an update that is on its way as the device goes over to another store, nothing of it taken by the one it was
-//	               for, is taken again for the store now in use, by the row that applies there: git hears `ok` where that
+//	               for, which may answer no more by then, is taken again for the store now in use, by the row that applies there: git hears `ok` where that
 //	               one is another device's and away, and never that the store changed (§11.13)
 //	removed        a device that knows it is out of the network can deliver nothing it queues, so no row above takes a push
 //	               there, and one that its own removal cut off as it was sent is refused, in the words of the device's next
@@ -459,9 +459,11 @@ func (self *EvsGitReceiver) receive(ctx context.Context, session *EvsGitReceiveS
 	}
 }
 
-// Whether err says that the device went over to another store since ctx was bound to one, which command then waits for.
+// Whether err says that the device went over to another store since ctx was bound to one, which command then waits for. The
+// one it left can also just answer no more.
 func (self *EvsGitReceiver) leftStore(ctx context.Context, command *evsGitReceiveCommand, err error) bool {
-	if !errors.Is(err, errEvsQueueStoreChanged) || !self.client.http.queueEndpointLeft(ctx) {
+	_, away := EvsHolderOfflineOf(err)
+	if !away && !errors.Is(err, errEvsQueueStoreChanged) || !self.client.http.queueEndpointLeft(ctx) {
 		return false
 	}
 	command.storeLeft = true
@@ -649,7 +651,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		return ng(evsLfsTipCheckRefusal)
 	}
 	checked, err := self.lfsTipCheck(ctx, checkOld, command.new)
-	if self.queuesAway(err) {
+	if self.queuesAway(ctx, update, err) {
 		// the check runs again before the queue's push
 		return self.receiveAway(ctx, refId, update, command)
 	}
@@ -712,7 +714,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	if killErr := evsLocalKilled(evsLocalReceiveKillHook, "publish.answer"); killErr != nil {
 		return ng("killed")
 	}
-	if !sent && self.queuesAway(err) {
+	if !sent && self.queuesAway(ctx, update, err) {
 		// nothing of it reached the holder: accepted as an owned ref's update is (the file header's away row)
 		return self.receiveAway(ctx, refId, update, command)
 	}
@@ -813,7 +815,8 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 		// no wait ends it: the store's device has to get room first
 		drop()
 		return ng(evsGitStorageFullRefusal)
-	case evsQueueStoreCutover(err), errors.Is(err, errEvsQueueStoreChanged) && (!sent || errors.As(err, &unsent)):
+	case evsQueueStoreCutover(err), errors.Is(err, errEvsQueueStoreChanged) && (!sent || errors.As(err, &unsent)),
+		!sent && self.leftStore(ctx, command, err):
 		// the store took nothing of it: where the device has gone over to the next one by now, it is taken there (receive)
 		drop()
 		command.storeLeft = self.client.http.queueEndpointLeft(ctx)
@@ -1049,11 +1052,12 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 	return answer
 }
 
-// Whether err leaves an update to the queue: the store's holder is away. One that is there and refuses this device would
-// refuse it later too, so git hears that now, and not `ok` for a push that no store takes.
-func (self *EvsGitReceiver) queuesAway(err error) bool {
+// Whether err leaves update to the queue: the holder of the store it was made for is away. One that is there and refuses this
+// device would refuse it later too, so git hears that now, and not `ok` for a push that no store takes. Where the device
+// has gone over to another store since, which may be ours and keep no queue, the update is taken there instead (receive).
+func (self *EvsGitReceiver) queuesAway(ctx context.Context, update *EvsJournalUpdate, err error) bool {
 	_, away := EvsHolderOfflineOf(err)
-	return away && !evsHolderRefuses(err) && self.client.queueApplies()
+	return away && !evsHolderRefuses(err) && update.Queue != nil && !self.client.http.queueEndpointLeft(ctx)
 }
 
 // A shared ref's update the store's holder was away for, nothing of it sent, or that a store changing hands refused (the

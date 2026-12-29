@@ -937,7 +937,7 @@ func computeBudgetRefusal(model string, err error) *InferError {
 	refusal := &InferError{Code: InferErrorInsufficientQuota, Model: model, Reason: InferQuotaReasonBudget, Message: err.Error()}
 	var exceeded *ComputeBudgetExceededError
 	if errors.As(err, &exceeded) {
-		refusal.Budget, refusal.Period = exceeded.Budget, exceeded.Period.String()
+		refusal.Budget, refusal.Period, refusal.exceeded = exceeded.Budget, exceeded.Period.String(), exceeded
 		// in the broker's own words, since a person reads either
 		refusal.Message = inferBudgetRanOut(refusal.Budget, refusal.Period)
 	}

@@ -1732,6 +1732,55 @@ func TestStorageCurrentRemoteSilenceHasTheHostedStoreAsked(t *testing.T) {
 	}
 }
 
+// A device that was away saved a file while the network's storage moved to our servers. Back on the network it finds the move
+// over: the file goes to our servers first, where its repo is by now, and only then does the device use them for everything,
+// since what waits for the store at home is delivered nowhere from there.
+func TestStorageCurrentRemoteQueueGoesBeforeTheStoreAtHomeIsLeft(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	client := writer.test.client
+	holder := newStorageCurrentRemoteTestHolder(t, writer.server)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: holder.peer.SidecarId, NetworkId: testNetworkId})
+	device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, `{}`))
+	device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{&EvsComponent{client: client}}}
+	repos := device.hostedRepos()
+	repos.args.View = func() *storageHostedView { return nil }
+	repos.args.Evs = func() (StorageEndpoint, error) {
+		return StorageEndpoint{
+			Url: client.args.EvsUrl, Transport: client.args.Transport,
+			Token: client.args.ServiceToken, ForgetToken: client.args.ForgetServiceToken,
+		}, nil
+	}
+	handle := storageCurrentRemoteTestUse(t, writer.test, device)
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	if result, err := writer.write(t, "docs/plan.md", []byte("written on the way")); err != nil || result.Queued == nil {
+		t.Fatalf("a file saved away from the store: %+v, %v", result, err)
+	}
+
+	hosted := true
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
+	repos.add(writer.world.repoId)
+	if err := device.leaveHomeStore(repos); !errors.Is(err, errStorageQueueFirst) {
+		t.Errorf("the store at home is left with %d changes waiting for it: %v", client.QueueCount(), err)
+	}
+	if err := client.SetStoreEndpoint(device.CurrentStore().Evs()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Errorf("what waited, now that our servers have the storage: %v", err)
+	}
+	if version, _ := writer.world.head(); version != 1 || client.QueueCount() != 0 {
+		t.Errorf("our servers are at version %d, and %d changes wait", version, client.QueueCount())
+	}
+	if err := device.leaveHomeStore(repos); err != nil {
+		t.Fatalf("with nothing waiting: %v", err)
+	}
+	if _, inUse := device.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
+		t.Fatalf("in use with nothing waiting: %+v", inUse)
+	}
+}
+
 // The word of a holder that was away for hours reaches its store at once, and where the store opens a moment after it, within
 // a second. No other device's word does, nor that of the device that held the store before.
 func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {

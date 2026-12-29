@@ -122,3 +122,5 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` ef01bc915d5aec511c4f292d40111942c16c37c698356f597866d4a3919e2b90: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
 - `local-strong` 42a5b81e2b1b981468757cce517a0603a406c594a025c410714796f0960f44ee: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
 - `local-weak` b5f07a6a593930fd3191843b3fe133af53167ebaddbfb9a9ffc0dc78880ca964: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
+- `local-strong` 1f5b11dd7e72e06dc7ec2a2a0bc95b03a1d41c2052eb52e5e726c46f602f0aa5: A prompt to an idle agent waits for the person (owner decision 1477). Each run on this head rewrites its cache once.
+- `local-weak` 64290820a6151cf6d57f89982436ac3099a5eb3499f993209c2cfd138d8a15e7: A prompt to an idle agent waits for the person (owner decision 1477). Each run on this head rewrites its cache once.

@@ -108,7 +108,7 @@ func (self *planPath) offers(ctx context.Context, table *PickerTable) []*InferMo
 				continue
 			}
 			offer := &InferModelsEntry{
-				Name: model.Id, Names: []string{model.Id}, Provider: id, Kind: InferCatalogKindPlan, Label: ComputeLabelNone,
+				Name: model.Id, Names: []string{model.Id}, Provider: id, Kind: InferCatalogKindPlan, Label: ComputeLabelNone, Tier: ModelTierNotPrivate,
 				Efforts: []InferEffort{name.Effort}, DefaultEffort: name.Effort, PlanName: "your " + definition.Name + " plan",
 				DisclosureId: PlanDisclosureId(id), Signed: true,
 			}

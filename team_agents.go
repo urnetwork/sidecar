@@ -268,6 +268,13 @@ func (self *teamAgents) readWork(ctx context.Context, agents map[TeamAgentRef]*T
 				}
 				return err
 			})
+			if errors.Is(err, errTeamAgentLinkClosed) {
+				// it wasn't asked, so nobody says that it doesn't answer
+				for _, agent := range given {
+					agent.Work = ""
+				}
+				return
+			}
 			if err != nil && ctx.Err() == nil {
 				self.sidecar.log.Infof("[team]a teammate's device didn't say what its sessions do: %v", err)
 			}
@@ -278,7 +285,7 @@ func (self *teamAgents) readWork(ctx context.Context, agents map[TeamAgentRef]*T
 // withLink for a read, which may be asked again on a new link where the one that stood had ended.
 func (self *teamAgents) reading(ctx context.Context, device Id, call func(ctx context.Context, session *HarnessRemoteSession) error) error {
 	err := self.withLink(ctx, device, call)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, errTeamAgentLinkClosed) {
 		err = self.withLink(ctx, device, call)
 	}
 	return err

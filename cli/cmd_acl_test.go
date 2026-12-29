@@ -76,11 +76,14 @@ func (self *testUrAclTarget) aclLog(hello *sidecar.DaemonHello, network string) 
 	return self.logEntry, nil
 }
 
-func (self *testUrAclTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error) {
+// The config version of the target's source.
+const testUrAclSourceVersion = 41
+
+func (self *testUrAclTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, uint64, error) {
 	if self.source == "" {
-		return nil, sidecar.ErrAclPolicyEditNoDocument
+		return nil, 0, sidecar.ErrAclPolicyEditNoDocument
 	}
-	return []byte(self.source), nil
+	return []byte(self.source), testUrAclSourceVersion, nil
 }
 
 // A policy file whose one test fails on its own world: dana dials no one.

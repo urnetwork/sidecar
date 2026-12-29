@@ -58,6 +58,18 @@ type harnessReviewOffer struct {
 	success      float64
 	disclosed    bool
 	acknowledged bool
+	// the budget that has no room for a call to it, nil where that isn't known
+	exceeded *ComputeBudgetExceededError
+}
+
+// Whether err, the check of a call to the offer, is that a budget has no room for it, which the offer keeps then.
+func (self *harnessReviewOffer) lacksRoom(err error) bool {
+	var refusal *InferError
+	if !errors.As(err, &refusal) || refusal.Code != InferErrorInsufficientQuota || refusal.Reason != InferQuotaReasonBudget {
+		return false
+	}
+	self.exceeded = refusal.exceeded
+	return true
 }
 
 // What the reviewer sheet presents and the run holds fixed until delivery.

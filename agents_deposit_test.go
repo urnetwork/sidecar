@@ -769,6 +769,9 @@ func TestAWatchWithoutOneLeaseTakesWhatTheOthersHear(t *testing.T) {
 			world.timers = newHarnessTestClock()
 			world.settings.WatchPassMinInterval = pause
 			env := newTestAgentsCrossEnvOf(t, world)
+			if _, err := env.b.Register(ctx, &AgentRegisterArgs{Name: "carol", Harness: "ur 1.0"}); err != nil {
+				t.Fatal(err)
+			}
 			place, err := env.b.placeWithRepo()
 			if err != nil {
 				t.Fatal(err)
@@ -817,13 +820,14 @@ func TestAWatchWithoutOneLeaseTakesWhatTheOthersHear(t *testing.T) {
 			if err := world.timers.AwaitTimerAt(ctx, world.timers.Now().Add(pause)); err != nil {
 				t.Fatalf("the watch holds up what the other repos hear until it tries the lease again: %v", err)
 			}
-			if _, err := env.a.Send(ctx, &AgentSendArgs{From: "alice", ToAddress: env.bobAddress(), Body: "look at the diff"}); err != nil {
-				t.Fatal(err)
-			}
 			if name == "the inbox" {
-				if _, err := env.b.IngestDeposits(ctx, &AgentIngestArgs{Agents: []AgentName{"bob"}}); err != nil {
-					t.Fatal(err)
-				}
+				// of bob's own member, whose message bob takes at once: another member's waits for a turn that his person drives
+				_, err = env.b.Send(ctx, &AgentSendArgs{From: "carol", To: "bob", Body: "look at the diff"})
+			} else {
+				_, err = env.a.Send(ctx, &AgentSendArgs{From: "alice", ToAddress: env.bobAddress(), Body: "look at the diff"})
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 			world.timers.Advance(pause)
 			pass("once a message came")
