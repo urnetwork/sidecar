@@ -390,9 +390,9 @@ type ComputePolicyReplayed struct {
 type ComputePolicyDirectLine struct {
 	Providers []*ComputePolicyDirect `json:"providers"`
 	// Canonical model names without their effort, <provider>-<model>, a TEE provider's or a direct one's, whose
-	// provider's written terms bar training, keeping and reading (§5.4, §25.10); and key:<provider>, a company whose
-	// written terms rule out training on what its API gets, for any of its models on a person's own key there, once that
-	// person said yes (limited_use_yes.go).
+	// provider's written terms bar training, keeping and reading (§5.4, §25.10); and key:<provider>, a company that says it
+	// doesn't train its models on what its API gets unless the customer allows it, for any of its models on a person's own
+	// key there, once that person said yes (limited_use_yes.go).
 	LimitedUse []string `json:"limited_use"`
 }
 

@@ -150,6 +150,53 @@ func TestLimitedUseKeyStaysRefused(t *testing.T) {
 	}
 }
 
+// One company's key and its plan are two things: in the same session, after the person's yes to the key, the key's call
+// passes and the plan's is refused, whatever the signed line names.
+func TestLimitedUseKeysYesOpensNoPlan(t *testing.T) {
+	for plan, provider := range map[string]string{PlanIdChatGpt: ProviderKeyOpenAi, PlanIdGrok: ProviderKeyXai} {
+		world := newTestLimitedUseKeyWorld(t)
+		session := NewId()
+		world.marks.mark(session, inferMarkLimitedUse)
+		policy, err := world.policy.PolicyCurrent()
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy.Direct.LimitedUse = append(policy.Direct.LimitedUse, providerKeyDisclosurePrefix+ProviderKeyXai, plan+"-plain", providerKeyDisclosurePrefix+plan)
+		world.acks.acknowledge(limitedUseYesId(provider, session), 1)
+		checker := world.router.checker.(*inferSourceChecker)
+		check := func(entry *InferCatalogEntry) error {
+			call := &InferCall{Name: entry.Provider + "-plain", Entry: entry, Request: &InferRequest{Model: entry.Provider + "-plain", RunId: &session}}
+			if err := checker.checkMarks(t.Context(), call, policy); err != nil {
+				return err
+			}
+			return checker.checkLimitedUseYes(t.Context(), call, policy)
+		}
+		key := &InferCatalogEntry{Kind: InferCatalogKindKey, Provider: provider + "key", Model: "plain", Key: &InferKeyModel{Provider: provider}}
+		if err := check(key); err != nil {
+			t.Fatalf("%s's key after the yes: %v", provider, err)
+		}
+		if err := check(&InferCatalogEntry{Kind: InferCatalogKindPlan, Provider: plan, Model: "plain"}); InferErrorCodeOf(err) != InferErrorServiceModel {
+			t.Errorf("the %s plan after the yes to %s's key: %v", plan, provider, err)
+		}
+	}
+}
+
+// The text for OpenAI, and that of its key, say that some customers' content may train the systems that detect abuse, and
+// no text says that a company never trains on anything.
+func TestLimitedUseYesTextOfOpenAi(t *testing.T) {
+	registry := newTestDisclosureRegistry(t, &testDisclosureSource{})
+	for _, id := range []string{limitedUseYesId(ProviderKeyOpenAi, NewId()), "key:" + ProviderKeyOpenAi} {
+		disclosure, err := registry.Disclosure(id)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		whole := strings.Join(disclosure.Text("").Exposed, "\n")
+		if !strings.Contains(whole, "doesn't train its models on what the API gets unless you opt in, but may use some customers' content to train the systems that detect abuse") {
+			t.Errorf("%s: %s", id, whole)
+		}
+	}
+}
+
 // Another harness's call through the gateway asks no one: it needs the yes for every marked session its process may
 // speak for, and none covers a run of another network.
 func TestLimitedUseKeyThroughTheGateway(t *testing.T) {
