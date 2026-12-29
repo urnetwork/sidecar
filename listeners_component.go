@@ -153,6 +153,8 @@ type ListenersComponentArgs struct {
 	// What Bridge's blocked endpoint plans a rule over and adds it with (listeners_rule_plan.go). Nil plans and adds
 	// none.
 	Rules ListenersRules
+	// What a person asks for access to a blocked entry through (listeners_access.go). Nil asks for none.
+	Access ListenersAccessRequests
 }
 
 // A host's binding: what Bind started. Bind sets every field before it publishes the binding, and none changes after, so
@@ -210,6 +212,8 @@ type ListenersComponent struct {
 	watchRoundEnded  chan struct{}
 	// the rules PlanRule planned and AddRule has not taken, by plan id (listeners_rule_plan.go)
 	rulePlans map[string]*listenersRulePlanHeld
+	// held by the one ask for access, or its cancel, that runs (listeners_access.go)
+	accessTurn chan struct{}
 }
 
 // A component over args, bound to no host yet.
@@ -237,6 +241,7 @@ func NewListenersComponent(args *ListenersComponentArgs) (*ListenersComponent, e
 		ackReady:             make(chan struct{}),
 		watchRoundEnded:      make(chan struct{}),
 		socketsReadCallbacks: NewCallbackList[func()](),
+		accessTurn:           make(chan struct{}, 1),
 	}
 	if args.ViewNetwork != nil && args.ViewFiles != nil {
 		viewer, err := NewListenersViewer(&ListenersViewerArgs{
@@ -306,6 +311,7 @@ func newSidecarListenersComponent(sidecar *Sidecar) (*ListenersComponent, error)
 		Ask:             &listenersSidecarAsker{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 		RootSession:     newListenersRootSession(sidecar),
 		Rules:           &listenersSidecarRules{sidecar: sidecar},
+		Access:          &listenersSidecarAccess{sidecar: sidecar},
 	})
 }
 

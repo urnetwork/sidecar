@@ -4,9 +4,10 @@
 //
 //	shown     a session that its person shows to the team is announced again within DirectoryRunsSettings.RenewInterval
 //	          while it is open here. One that isn't lapses, and is there again once it is open
-//	granted   a yes to a request that this device filed becomes access once the request's own bytes are presented again
-//	          (record_gate.go). That is done as soon as the decision is read here, and at each start for one that came
-//	          while the device was off
+//	granted   a yes to a request that this device filed, for a session or for a port of another device
+//	          (listeners_access.go), becomes access once the request's own bytes are presented again (record_gate.go).
+//	          That is done as soon as the decision is read here, and at each start for one that came while the device was
+//	          off
 //	answers   what is kept for an access that ended goes (harness_guest_answer.go)
 //	links     one management link to each device whose session this person uses, closed after teamAgentLinkIdle
 //
@@ -181,7 +182,7 @@ func (self *teamAgents) pass(ctx context.Context) time.Duration {
 	self.watchGate()
 	present, err := self.presentGranted(ctx)
 	if err != nil && ctx.Err() == nil {
-		self.sidecar.log.Warningf("[team]an approved request for a session gives no access yet: %v", err)
+		self.sidecar.log.Warningf("[team]an approved request gives no access yet: %v", err)
 	}
 	if answers, err := self.sidecar.guestAnswers(); err == nil {
 		if _, err := answers.waiting(); err != nil {
@@ -427,10 +428,10 @@ func (self *teamAgents) filed() (*ApprovalInbox, []*StoredApprovalRequest, error
 	return gate.Inbox(), requests, err
 }
 
-// Presents each approved request again, which files its grant, and answers when the next one is due, 0 for never. The
-// ledger's own rows wake the keeper, so one that gave no access waits, each time longer, however often this is called.
+// Presents each approved request for a session or a port again, which files its grant, and answers when the next one is
+// due, 0 for never.
 func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, error) {
-	inbox, requests, err := self.filed()
+	inbox, sessions, err := self.filed()
 	if err != nil {
 		// no gate stands yet: its installation asks for the next pass
 		return 0, nil
@@ -440,6 +441,33 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 		// nor a policy: its first entry does
 		return 0, nil
 	}
+	again, err := self.presentApproved(inbox, filer, sessions, func(request *StoredApprovalRequest) error {
+		return self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
+	})
+	_, ports, portsErr := self.sidecar.filedPortRequests()
+	if portsErr != nil {
+		return again, errors.Join(err, portsErr)
+	}
+	ports = slices.DeleteFunc(ports, func(request *StoredApprovalRequest) bool {
+		if waits, err := teamAgentGrantWaits(inbox, request, false, clockOrReal(self.sidecar.clock).Now()); err != nil || !waits {
+			return false
+		}
+		forward, err := self.sidecar.personPortRequest(request)
+		return err == nil && forward == nil
+	})
+	portsAgain, portsErr := self.presentApproved(inbox, filer, ports, func(request *StoredApprovalRequest) error {
+		return self.sidecar.presentPortRequest(ctx, request)
+	})
+	if again == 0 || 0 < portsAgain && portsAgain < again {
+		again = portsAgain
+	}
+	return again, errors.Join(err, portsErr)
+}
+
+// Presents each approved one of requests, and answers when the next is due, 0 for never. The ledger's own rows wake the
+// keeper, so one that gave no access waits, each time longer, however often this is called.
+func (self *teamAgents) presentApproved(inbox *ApprovalInbox, filer *AclGrantFiler, requests []*StoredApprovalRequest,
+	present func(request *StoredApprovalRequest) error) (time.Duration, error) {
 	again, errs := time.Duration(0), []error{}
 	for _, request := range slices.Backward(requests) {
 		approvalId, now := request.ApprovalId(), clockOrReal(self.sidecar.clock).Now()
@@ -460,7 +488,7 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 			next.next = now.Add(teamAgentTryWaitOf(next.count))
 			// kept first: what this files wakes the keeper before it returns
 			self.tried(approvalId, next)
-			err := self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
+			err := present(request)
 			if waits, statusErr := teamAgentGrantWaits(inbox, request, held, now); statusErr != nil {
 				err = errors.Join(err, statusErr)
 			} else if !waits {
