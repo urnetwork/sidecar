@@ -144,7 +144,7 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 	defer child.Close()
 	defer child.Abort()
 
-	registration := &harnessChildRegistration{Agent: child.id, Run: child.run.Id(), Name: child.name, Card: child.statusCardId}
+	registration := &harnessChildRegistration{Agent: child.id, Run: child.run.Id(), Name: child.cardName(), Card: child.cardId()}
 	if !registration.valid() || !current() {
 		return ErrHarnessRpcRefused
 	}

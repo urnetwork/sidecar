@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,6 +45,9 @@ type harnessSessionLease struct {
 	asked chan struct{}
 	// The run was open on this device before the app was started again, or before another device took it (harness_session_moved.go).
 	resumes bool
+	// The card of the session's agent, where it began before the card was written (harness_late_card.go). Set before the agent is
+	// published, nil for every other agent.
+	agentCard atomic.Pointer[harnessLateCard]
 
 	stateLock sync.Mutex
 	// Whether the vault has all of the run: nil answers yes. Set before the agent is published, nil where there is no run in the vault.
@@ -56,8 +60,10 @@ type harnessSessionLease struct {
 	proof    context.Context
 	endProof context.CancelFunc
 	// what the last look said and when, and whether it was only late; changed is closed at each change of it
-	standing      sessionStanding
-	askedAt       time.Time
+	standing sessionStanding
+	askedAt  time.Time
+	// when a look or a claim last said that this device has the session, zero for never
+	heldAt        time.Time
 	isLate        bool
 	changed       chan struct{}
 	takingAnswers *storeAnswers

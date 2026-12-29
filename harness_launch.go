@@ -292,7 +292,7 @@ func (self *Harness) agentByIdOrName(name string) (*harnessAgent, error) {
 	defer self.stateLock.Unlock()
 	var found *harnessAgent
 	for _, agent := range self.agents {
-		if agent.name != name || agent.closed {
+		if agent.cardName() != name || agent.closed {
 			continue
 		}
 		if found != nil {
@@ -564,7 +564,7 @@ func (self *harnessAgent) journalChild(ctx context.Context, entry *HarnessPiEntr
 
 // The child as agent_spawned and agent_exited name it.
 func (self *harnessAgent) link() *HarnessAgentLink {
-	return &HarnessAgentLink{ChildId: self.id, Name: self.name, Model: self.currentModel(), Where: HarnessLaunchWhereLocal,
+	return &HarnessAgentLink{ChildId: self.id, Name: self.cardName(), Model: self.currentModel(), Where: HarnessLaunchWhereLocal,
 		RunId: self.run.Id()}
 }
 

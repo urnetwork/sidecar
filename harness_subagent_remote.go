@@ -458,7 +458,7 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	}
 	var child *HarnessRemoteChild
 	if err == nil {
-		name := strings.TrimRight(agent.name[:min(len(agent.name), 40)], "-") + "-remote"
+		name := strings.TrimRight(agent.cardName()[:min(len(agent.cardName()), 40)], "-") + "-remote"
 		child, err = h.launchRemote(ctx, agent, self.target, &HarnessLaunchSpec{Where: self.target.Name, Name: name,
 			Model: model, Instructions: task, Deadline: deadline})
 	}
@@ -529,7 +529,7 @@ func (self *harnessAgent) awaitCarriedStatus(ctx context.Context) error {
 	for {
 		client, err := skill.client()
 		if err == nil && client != nil {
-			status, statusErr := client.Status(ctx, AgentName(self.name))
+			status, statusErr := client.Status(ctx, AgentName(self.cardName()))
 			if statusErr == nil && status != nil && status.Status != nil && status.Status.RunId == self.run.Id() {
 				return nil
 			}

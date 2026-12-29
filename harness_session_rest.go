@@ -206,7 +206,7 @@ func (self *harnessAgent) sessionAtRest() bool {
 		}
 		return self.closed || self.running || self.paused != nil || len(self.steering) != 0 || len(self.followUps) != 0, childIds
 	}()
-	if isBusy || self.jobs.atWork() || self.harness.parked.has(self.id) {
+	if isBusy || self.jobs.atWork() || self.harness.parked.has(self.id) || self.lease.lateCard().isOpen() {
 		return false
 	}
 	for _, childId := range childIds {
@@ -259,6 +259,9 @@ func (self *Harness) restIdle(ctx context.Context) {
 
 // How a run ends that a fatal error doesn't let go on. A lost session ends the run's ctx too, and still says who has it.
 func (self *harnessAgent) fatalEnd(ctx context.Context, err error) *harnessRunEnd {
+	if end := self.cardEnd(); end != nil {
+		return end
+	}
 	if ctx.Err() != nil && !errors.Is(err, ErrSessionMoved) && !errors.Is(err, ErrSessionClaimHeld) {
 		return self.aborted()
 	}

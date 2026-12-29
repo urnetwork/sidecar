@@ -278,7 +278,7 @@ func (self *harnessDrivenTurn) put(ctx context.Context, ask *harnessDrivenAsk, o
 	waits := self.driven.settings.PromptTimeout
 	harness := self.agent.harness
 	call := NewHarnessCall(&HarnessCallArgs{
-		Run: self.agent.run, AgentName: self.agent.name, ToolCallId: "prompt-" + strconv.FormatUint(order, 10), ToolName: HarnessToolAskPerson,
+		Run: self.agent.run, AgentName: self.agent.cardName(), ToolCallId: "prompt-" + strconv.FormatUint(order, 10), ToolName: HarnessToolAskPerson,
 	})
 	resolution, err := harness.questions.askPrompt(self.agent.workContext(ctx), call, harnessQuestionTurn{
 		id:        entryId,

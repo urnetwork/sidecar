@@ -281,7 +281,7 @@ func wakeEndReasonOf(stopReason string) string {
 	case HarnessStopEnded, HarnessStopPlanPending:
 		return WakeEndReasonAnswered
 	case HarnessStopError, HarnessStopLostCall, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed,
-		HarnessStopSessionNotAsked:
+		HarnessStopSessionNotAsked, HarnessStopAgentRefused:
 		return string(ProgramFinishReasonFailed)
 	}
 	return string(ProgramFinishReasonStopped)

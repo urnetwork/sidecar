@@ -17,7 +17,8 @@
 // So nobody who answers can keep a device going: only silence does, and that can't be told from no network.
 //
 // The claim's proof is something else than the session: it ends with its term, and at once at any answer but held. What needs the
-// claim itself hangs on the proof (live, verify, proved): another device's Join, and each outward action (HarnessRun.authorize).
+// claim itself hangs on the proof (live, verify, proved): another device's Join, and each outward action (HarnessRun.authorize), but for
+// one that the person approves on this device while the store is silent (HarnessRun.actsAway).
 // While the claim isn't proved the lease asks for it every SessionClaimAskAgainAfter, against the version that it last had.
 //
 // A store that is read-only until the network pays refuses every device's claim alike. Where its answer just before says that this
@@ -299,8 +300,10 @@ func harnessSessionStop(err error) string {
 		return HarnessStopSessionHeld
 	case errors.Is(err, ErrSessionConnectionUnsafe):
 		return HarnessStopConnectionUnsafe
-	case errors.Is(err, ErrSessionUnconfirmed):
+	case errors.Is(err, ErrSessionUnconfirmed), errors.Is(err, errAgentCardUnconfirmed):
 		return HarnessStopSessionUnconfirmed
+	case errors.Is(err, ErrAgentCardRefused):
+		return HarnessStopAgentRefused
 	case errors.Is(err, ErrSessionNotAsked):
 		return HarnessStopSessionNotAsked
 	}
@@ -321,6 +324,9 @@ func (self *harnessSessionLease) noted(ctx context.Context, standing sessionStan
 		}
 		self.askedAt = self.claims.clock.Now()
 		self.isLate = errors.Is(cause, errStoreLate)
+		if standing == sessionHeld {
+			self.heldAt = self.askedAt
+		}
 		if standing != sessionHeld {
 			self.endProof()
 		}
@@ -341,6 +347,9 @@ func (self *harnessSessionLease) noted(ctx context.Context, standing sessionStan
 			self.claims.silence.begin(self.claims.clock.Now(), settings.SessionClaimAskAgainAfter+settings.SessionClaimTimeout+settings.SessionClaimOfflineAfter)
 		}
 	case sessionLost:
+		if late := self.lateCard(); late.isOpen() && self.isRevoked(self.claim.Holder) {
+			late.refuse(errAgentCardDeviceLeft)
+		}
 		self.cancel()
 	default:
 		self.claims.silence.end()
@@ -400,7 +409,10 @@ func (self *harnessSessionLease) work(ctx context.Context) error {
 	if standing == sessionOffline && self.isUnasked() {
 		return ErrSessionNotAsked
 	}
-	if standing == sessionHeld || standing == sessionOffline {
+	switch standing {
+	case sessionHeld:
+		return self.cardWorks(ctx)
+	case sessionOffline:
 		return nil
 	}
 	return sessionStopped(standing, cause)
@@ -424,11 +436,14 @@ func (self *harnessSessionLease) proved() context.Context {
 	return self.proof
 }
 
-// Waits for the claim, until which an outward action does not run. False where the session is lost, at until, and once ctx ends.
+// Waits for the claim, until which an outward action does not run. False where the session is lost, at until, zero for no end, and once
+// ctx ends.
 func (self *harnessSessionLease) awaitHeld(ctx context.Context, until time.Time) bool {
 	late := make(chan struct{})
-	stop := ClockAfterFuncAt(self.claims.clock, until, func() { close(late) })
-	defer stop()
+	if !until.IsZero() {
+		stop := ClockAfterFuncAt(self.claims.clock, until, func() { close(late) })
+		defer stop()
+	}
 	for {
 		self.stateLock.Lock()
 		changed := self.changed
@@ -500,22 +515,39 @@ func (self *harnessSessionLease) keep() {
 	}
 }
 
-// Whether an outward action may run now. It needs the claim: a slow answer is waited for, an absence is not. Any other lease was
-// looked at before the call that the action is of, and ends with its proof.
+// Whether an outward action may run now. It needs the claim and the agent's card: a slow answer is waited for, an absence is not. Any
+// other lease was looked at before the call that the action is of, and ends with its proof.
 func (self *harnessSessionLease) admitsAction(ctx context.Context) bool {
-	if self == nil || !self.goesOn || self.live() {
+	if self.actsNow() {
 		return true
 	}
 	self.stateLock.Lock()
 	isAway := self.standing == sessionOffline && !self.isLate
 	self.stateLock.Unlock()
-	return !isAway && self.awaitHeld(ctx, self.claims.clock.Now().Add(self.claims.settings.SessionClaimTimeout))
+	until := self.claims.clock.Now().Add(self.claims.settings.SessionClaimTimeout)
+	return !isAway && self.awaitHeld(ctx, until) && self.awaitCard(ctx, until, false) == nil
+}
+
+// Whether nothing is missing for an outward action as far as this device knows.
+func (self *harnessSessionLease) actsNow() bool {
+	return self == nil || !self.goesOn || self.live() && !self.lateCard().isOpen()
+}
+
+// Since when nothing says that this device has the session, where only silence does, so that the person can be asked (HarnessRun.actsAway).
+// Not for a session that was opened again and that no store was asked about yet: another device may have it.
+func (self *harnessSessionLease) offlineSince() (heldAt time.Time, isOffline bool) {
+	if self == nil || !self.goesOn || self.ctx.Err() != nil {
+		return time.Time{}, false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.heldAt, self.standing == sessionOffline && !(self.resumes && self.isUnaskedWithLock())
 }
 
 // Waits for the claim before an approved call that parked is made again, as a wait of its own row that the run shows. It holds no
-// other call up, and no key. False where the claim isn't proved by the approval's end.
+// other call up, and no key. False where the claim isn't proved by the approval's end. An approval that needs no claim waits for none.
 func (self *harnessAgent) awaitSession(ctx context.Context, entry *harnessParkedCall) bool {
-	if self.lease == nil || !self.lease.goesOn || entry.view.ApprovalId == (Id{}) || self.lease.live() {
+	if entry.view.ApprovalId == (Id{}) || self.lease.actsNow() || self.run.actsAway(entry.view.ApprovalId) {
 		return true
 	}
 	waiting, cancel := context.WithCancel(ctx)
@@ -524,7 +556,7 @@ func (self *harnessAgent) awaitSession(ctx context.Context, entry *harnessParked
 	isHeld := false
 	go func() {
 		defer close(held)
-		isHeld = self.lease.awaitHeld(waiting, entry.view.Expires)
+		isHeld = self.lease.awaitHeld(waiting, entry.view.Expires) && self.lease.awaitCard(waiting, entry.view.Expires, true) == nil
 	}()
 	err := self.harness.Wait(ctx, &HarnessWait{Row: "K-144", Cause: HarnessWaitStore, Holds: HarnessWaitHoldsCall,
 		On: "the network, to check that this session is still on this device", Deadline: entry.view.Expires,
@@ -540,7 +572,9 @@ func (self *harnessAgent) sessionResumes(ctx context.Context, entry *harnessPark
 		return nil
 	case self.lease.goesOn && entry.view.ApprovalId == (Id{}):
 		return self.lease.work(ctx)
-	case self.sessionHeld(ctx):
+	case self.run.actsAway(entry.view.ApprovalId):
+		return nil
+	case self.sessionHeld(ctx) && !self.lease.lateCard().isOpen():
 		return nil
 	}
 	return ErrSessionActionWaits

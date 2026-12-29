@@ -146,7 +146,7 @@ func (self *agentsHarnessInbox) openAgents() []*harnessAgent {
 	}
 	open := []*harnessAgent{}
 	for _, agent := range harness.Agents() {
-		if inner, ok := agent.(*harnessAgent); ok && inner.name != "" && inner.takesInbox() {
+		if inner, ok := agent.(*harnessAgent); ok && inner.cardName() != "" && inner.takesInbox() {
 			open = append(open, inner)
 		}
 	}
@@ -157,7 +157,7 @@ func (self *agentsHarnessInbox) openAgents() []*harnessAgent {
 func (self *agentsHarnessInbox) openAgent(name AgentName) *harnessAgent {
 	var found *harnessAgent
 	for _, agent := range self.openAgents() {
-		if AgentName(agent.name) != name {
+		if AgentName(agent.cardName()) != name {
 			continue
 		}
 		if found != nil {
@@ -173,8 +173,8 @@ func (self *agentsHarnessInbox) names() []AgentName {
 	names, watched := []AgentName{}, map[Id]bool{}
 	for _, agent := range self.openAgents() {
 		watched[agent.id] = true
-		if !slices.Contains(names, AgentName(agent.name)) {
-			names = append(names, AgentName(agent.name))
+		if !slices.Contains(names, AgentName(agent.cardName())) {
+			names = append(names, AgentName(agent.cardName()))
 		}
 	}
 	self.stateLock.Lock()
@@ -264,7 +264,7 @@ func (self *agentsHarnessInbox) startTurn(agent *harnessAgent) {
 	}
 	taken := &agentsStoreTaken{client: client}
 	for _, first := range starting {
-		if isTaken, err := taken.Taken(AgentName(agent.name), first.read.Message.Thread, first.read.Message.Id); err == nil && isTaken {
+		if isTaken, err := taken.Taken(AgentName(agent.cardName()), first.read.Message.Thread, first.read.Message.Id); err == nil && isTaken {
 			// the agent read it with agent_inbox meanwhile
 			self.drop(agent.id, first)
 			continue
@@ -312,7 +312,7 @@ func (self *agentsHarnessInbox) Take(ctx context.Context, agent HarnessAgent) er
 func (self *agentsHarnessInbox) personInput(agent *harnessAgent) {
 	agent.setInboxWait("")
 	agent.setInboxHeld("")
-	self.limiter.PersonInput(AgentName(agent.name))
+	self.limiter.PersonInput(AgentName(agent.cardName()))
 	self.signal()
 }
 
@@ -364,7 +364,7 @@ func (self *agentsHarnessInbox) next(agent *harnessAgent) []*harnessInboxMessage
 	if err != nil {
 		return nil
 	}
-	name, taken := AgentName(agent.name), &agentsStoreTaken{client: client}
+	name, taken := AgentName(agent.cardName()), &agentsStoreTaken{client: client}
 	for _, message := range delivered {
 		self.take(client, agent, message)
 	}
@@ -407,7 +407,7 @@ func (self *agentsHarnessInbox) messageOf(client *AgentsClient, agent *harnessAg
 
 // Records a message as taken that the journal of agent's run has.
 func (self *agentsHarnessInbox) take(client *AgentsClient, agent *harnessAgent, message *agentsHeldMessage) {
-	if err := client.Take(AgentName(agent.name), message.read); err != nil {
+	if err := client.Take(AgentName(agent.cardName()), message.read); err != nil {
 		agent.harness.log.Warningf("[agents]a message an agent read was not recorded as taken: %v", err)
 		return
 	}
@@ -467,7 +467,7 @@ func agentWakeLimitActivity(refusal AgentWakeRefusal) string {
 func (self *harnessAgent) takesInbox() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return !self.closed && self.run != nil && self.run.schedule == nil && self.spec != nil && self.spec.attemptDir == ""
+	return !self.closed && self.run != nil && self.run.schedule == nil && self.spec != nil && self.spec.attemptDir == "" && !self.run.awaitsCard()
 }
 
 // The person spoke to the agent: what its inbox held for a turn they drive comes now.

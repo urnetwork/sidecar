@@ -348,6 +348,16 @@ func (self *harnessSidecarApprovals) Status(approvalId Id) (*ApprovalStatus, err
 	return approvals.Status(approvalId)
 }
 
+// See harnessAwayApprovals. Without a gate nobody approved anything.
+func (self *harnessSidecarApprovals) approvedAway(approvalId Id, since time.Time) bool {
+	approvals, err := self.approvals()
+	if err != nil {
+		return false
+	}
+	away, ok := approvals.(harnessAwayApprovals)
+	return ok && away.approvedAway(approvalId, since)
+}
+
 // The installed gate's render of the approval.
 func (self *harnessSidecarApprovals) Render(approvalId Id) (*ApprovalRender, error) {
 	approvals, err := self.approvals()

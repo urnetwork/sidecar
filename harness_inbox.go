@@ -39,7 +39,7 @@ func harnessInboxOf(untaken HarnessUntaken) harnessInbox {
 
 // Whether agents' messages reach this agent's run: it has a name, and no schedule directs it.
 func (self *harnessAgent) hearsInbox() bool {
-	return self.harness.inbox != nil && self.name != "" && self.run != nil && self.run.schedule == nil
+	return self.harness.inbox != nil && self.cardName() != "" && self.run != nil && self.run.schedule == nil && !self.run.awaitsCard()
 }
 
 // Starts a run on the person's own message where the agent is idle, and answers whether it did. Nothing starts where the

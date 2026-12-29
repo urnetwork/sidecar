@@ -593,7 +593,7 @@ func programFinishOutcome(stopReason string) AgentWorkOutcome {
 	switch stopReason {
 	case HarnessStopAborted, HarnessStopLostCall:
 		return AgentWorkOutcomeStopped
-	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked:
+	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked, HarnessStopAgentRefused:
 		return AgentWorkOutcomeFailed
 	}
 	return ""

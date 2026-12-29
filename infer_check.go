@@ -366,6 +366,9 @@ func (self *inferSourceChecker) charging(ctx context.Context, call *InferCall) *
 
 // See inferChecker.
 func (self *inferSourceChecker) check(ctx context.Context, call *InferCall, selectionBound bool) error {
+	if call.Request != nil && call.Request.awaitsCard && call.Entry.Kind != InferCatalogKindLocal {
+		return inferRefused(call, InferRefusedRuleConnection, "%s", ErrAgentCardPending)
+	}
 	if call.Entry.Kind == InferCatalogKindPlan {
 		return self.checkPlan(ctx, call)
 	}

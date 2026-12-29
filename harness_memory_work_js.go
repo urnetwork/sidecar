@@ -37,7 +37,7 @@ func (self *Harness) MemoryWork(ctx context.Context) ([]*HarnessMemorySession, e
 			return nil, err
 		}
 		if !work.none() {
-			sessions = append(sessions, &HarnessMemorySession{HarnessMemoryWork: work, RunId: agent.run.Id(), AgentId: agent.id, Name: agent.name})
+			sessions = append(sessions, &HarnessMemorySession{HarnessMemoryWork: work, RunId: agent.run.Id(), AgentId: agent.id, Name: agent.cardName()})
 		}
 	}
 	return sessions, nil

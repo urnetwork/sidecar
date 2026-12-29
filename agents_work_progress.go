@@ -165,7 +165,7 @@ func (self AgentWorkProgress) end(plan *agentWorkSnapshot, stopReason string, at
 		return self
 	case HarnessStopAborted, HarnessStopLostCall:
 		outcome = AgentWorkOutcomeStopped
-	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked:
+	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked, HarnessStopAgentRefused:
 		outcome = AgentWorkOutcomeFailed
 	default:
 		outcome = AgentWorkOutcomeEnded
@@ -434,7 +434,7 @@ func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentW
 	}
 	if stopping && (state.pendingStop != "" || closingAgent && (state.running || plan != nil)) {
 		switch state.pendingStop {
-		case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked:
+		case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked, HarnessStopAgentRefused:
 			// A failure already observed belongs to the run, including on shutdown.
 		case HarnessStopSessionMoved, HarnessStopSessionHeld:
 			// nobody stopped it: it goes on on another device, which says how it ends

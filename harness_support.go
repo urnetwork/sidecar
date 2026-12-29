@@ -430,7 +430,7 @@ func (self *Harness) supportUpdated(update *SupportUpdate, settings *SupportSett
 		defer self.stateLock.Unlock()
 		agents := []*harnessAgent{}
 		for _, agent := range self.agents {
-			if slices.Contains(update.Agents, agent.name) {
+			if slices.Contains(update.Agents, agent.cardName()) {
 				agents = append(agents, agent)
 			}
 		}

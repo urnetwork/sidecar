@@ -266,7 +266,7 @@ func (self *Sidecar) fileWorkspaceMention(ctx context.Context, key fileIdentity,
 			}
 		}
 		if removed := removedFileSeconds(snapshot.turns, key); removed != 0 {
-			return self.fileRemovedCard(link, link.GetPath(), agent.name, removed), nil
+			return self.fileRemovedCard(link, link.GetPath(), agent.cardName(), removed), nil
 		}
 	}
 	return nil, errHarnessDesignNotAllowed

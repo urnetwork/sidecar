@@ -218,6 +218,9 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id, file
 	if waiting.Retired {
 		return nil, ErrApprovalRetired
 	}
+	if err := approvalAwayRefusal(waiting); err != nil {
+		return nil, err
+	}
 	return self.unlockAsk(ctx, waiting, identity, own, filesShown)
 }
 

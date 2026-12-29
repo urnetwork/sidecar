@@ -519,15 +519,23 @@ func TestSessionOfflineCommunityHolder(t *testing.T) {
 // An agent on this device whose session has its claim in the synthetic store, reopened as the app does at its start.
 func newTestOfflineAgent(t *testing.T, approval *harnessApprovalWorld, tools map[string]*HarnessToolSpec) (*testOfflineSession, *harnessTestWorld, *harnessAgent) {
 	t.Helper()
-	registry := newHarnessTestOpenRuns()
-	args := &HarnessArgs{OpenRuns: registry}
+	args := &HarnessArgs{}
 	if approval != nil {
 		args.Gate, args.Approvals = approval.gate, approval.approvals
 	}
-	world := newHarnessTestWorld(t, nil, tools, args)
+	session, world, agent := newTestOfflineAgentOn(t, args, tools)
 	if approval != nil {
 		approval.gate.runs = world.runs
 	}
+	return session, world, agent
+}
+
+// newTestOfflineAgent, with the gate and the approvals of args.
+func newTestOfflineAgentOn(t *testing.T, args *HarnessArgs, tools map[string]*HarnessToolSpec) (*testOfflineSession, *harnessTestWorld, *harnessAgent) {
+	t.Helper()
+	registry := newHarnessTestOpenRuns()
+	args.OpenRuns = registry
+	world := newHarnessTestWorld(t, nil, tools, args)
 	if tools == nil {
 		tools = map[string]*HarnessToolSpec{}
 	}
@@ -594,7 +602,8 @@ func TestSessionTurnsWithoutTheStore(t *testing.T) {
 	}
 }
 
-// An outward action needs the claim, offline too where nobody has to approve it: it says so, and nothing runs.
+// An outward action needs the claim, offline too where nobody has to approve it: it says so, and nothing runs. These approvals can't say
+// where the person gave one, so nobody is asked either (harness_session_approved_here_test.go has those that can).
 func TestSessionOutwardActionWaitsForTheClaim(t *testing.T) {
 	session := newTestOfflineSession(t, NewId())
 	lease := session.own(t)

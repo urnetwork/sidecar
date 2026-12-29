@@ -241,6 +241,9 @@ var _ harnessRecordedRunReader = (*harnessSidecarRunReader)(nil)
 
 // The run's nodes, and the recorder's part of its record where the reader answers it.
 func (self *Harness) recordedRun(ctx context.Context, runId Id) ([]*HarnessJournalNode, *harnessRecordedRun, error) {
+	if err := self.sendRun(ctx, runId); err != nil {
+		return nil, nil, err
+	}
 	if reader, ok := self.runReader.(harnessRecordedRunReader); ok {
 		return reader.recordedRun(ctx, runId)
 	}

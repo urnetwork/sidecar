@@ -411,6 +411,8 @@ type ApprovalEarlierAct struct {
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
 	mayReserve func(Id) bool
+	// The same before an effect whose use was reserved earlier runs again. An outcome that stands is answered without it.
+	mayRetry func(Id) bool
 	// Additional local refusal before a person is asked, for an effect that would refuse whatever they answered. Not
 	// consulted where a decision or a use of this action stands already. Never authorizes. Nil asks.
 	mayAsk func(context.Context) error
