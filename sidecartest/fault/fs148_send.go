@@ -191,6 +191,11 @@ func Fs148SendDesktopReceiverQueuesTheSend(t testing.TB, net *sidecartest.Net) {
 	if err != nil || again.SendId != result.SendId || world.RouteCallCount(e, sidecar.MailRemoteCallSend) != 1 || len(world.M9.Outbox()) != 1 {
 		t.Fatalf("a retry of E's send %+v: %v, %d sends at D, %d entries", again, err, world.RouteCallCount(e, sidecar.MailRemoteCallSend), len(world.M9.Outbox()))
 	}
+	// which asked D whether the first one stands (owner decision 1461)
+	asked := world.RouteCallCount(e, sidecar.MailRemoteCallSendResult)
+	if asked == 0 {
+		t.Fatalf("E's retry didn't ask D whether the send stands")
+	}
 
 	// D's runner sends it: one connection, Bcc gone, signed under D's keys
 	if pass := world.M9.RunOutbox(); pass.Sent != 1 {
@@ -216,8 +221,8 @@ func Fs148SendDesktopReceiverQueuesTheSend(t testing.TB, net *sidecartest.Net) {
 		t.Fatalf("E's send_result: %v", err)
 	}
 	if outcome := fs148SendDomains(atE)["outside.example"]; outcome == nil || outcome.Outcome != sidecar.SmtpOutcomeSent ||
-		world.RouteCallCount(e, sidecar.MailRemoteCallSendResult) != 1 {
-		t.Fatalf("the outcome E read at D %+v", outcome)
+		world.RouteCallCount(e, sidecar.MailRemoteCallSendResult) != asked+1 {
+		t.Fatalf("the outcome E read at D %+v, %d reads of it", outcome, world.RouteCallCount(e, sidecar.MailRemoteCallSendResult)-asked)
 	}
 	// a draft checked at D, as D would send it
 	check, err := e.Mail.CheckSend(ctx, args)
