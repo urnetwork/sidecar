@@ -1057,6 +1057,9 @@ func (self *cloudCreateRun) admit(ctx context.Context, record *CloudStackRecord)
 	}
 	approvalId, err := network.OpenCloudIndexerAdmission(ctx, *record.SidecarId, record.SafetyNumber)
 	switch {
+	case err != nil && network.cloudAdmitted(*record.SidecarId):
+		// the admission took effect while its card was asked for, which no longer opens
+		return "", nil
 	case errors.Is(err, ErrCloudIndexerAdmissionDenied):
 		return "", cloudRefusal(CloudCodeDenied, "the VM's admission was denied")
 	case errors.Is(err, ErrCloudIndexerAdmissionDecided):

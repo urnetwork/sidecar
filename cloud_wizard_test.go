@@ -41,6 +41,8 @@ type testCloudNetwork struct {
 	admitted   map[Id]bool
 	approvals  map[Id]Id
 	designated []Id
+	// the next admission asked for takes effect meanwhile, and so is refused
+	admitsMeanwhile bool
 	// the enclaves that the network names as its mail computer, and those whose designation a delete ended
 	indexers map[Id]bool
 	ended    []Id
@@ -102,6 +104,10 @@ func (self *testCloudNetwork) OpenCloudIndexerAdmission(ctx context.Context, ser
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.admitsMeanwhile {
+		self.admitsMeanwhile, self.admitted[serialId] = false, true
+		return Id{}, ErrSidecarApprovalAuthority
+	}
 	approvalId, ok := self.approvals[serialId]
 	if !ok {
 		approvalId = NewId()
@@ -865,6 +871,24 @@ func TestCloudCreateResumesAtEveryStep(t *testing.T) {
 			len(record.Devices) != 1 || record.Devices[0].SidecarId != world.store.phone || record.CreatorSidecarId != world.store.phone {
 			t.Errorf("%s: record %+v", c.step, record)
 		}
+	}
+}
+
+// An admission that takes effect between the create's look at it and its asking for the card ends the wait, not the create.
+func TestCloudCreateGoesOnWhenItsVmIsAdmittedMeanwhile(t *testing.T) {
+	world := newTestCloudWizardWorld(t)
+	pending, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+	if err != nil || pending.Pending != "admission" {
+		t.Fatalf("the create before its admission: %+v, %v", pending, err)
+	}
+	stackId := world.onlyStackId(t)
+	world.network.admitsMeanwhile = true
+	result, err := world.wizard.Create(t.Context(), &CloudCreateParams{StackId: &stackId})
+	if err != nil || result.Pending != "" || result.Record.Step != CloudStepDesignate {
+		t.Fatalf("the create whose VM was admitted meanwhile ended at %+v, %v", result, err)
+	}
+	if len(world.network.designated) != 1 || world.network.designated[0] != world.adapter.vmSidecarId {
+		t.Errorf("designated %v", world.network.designated)
 	}
 }
 
