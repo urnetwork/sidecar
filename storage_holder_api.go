@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // What an Owner's device tells our servers of which device has the network's own storage (owner decision 1661), and how they
 // check it (server's sidecar_storage_holder_model.go). storage_holder_tell.go says when.
 //
@@ -5,7 +7,7 @@
 // purpose of its own: our servers hold it, and it must never count in the network's log. For a start of an enclave
 // enclave_id beside it holds the enclave's tag (EnclaveIdTagAtom), since each start is a device of its own.
 //
-// On every leg: root Id, no connect type.
+// On every leg but the ios_extension ones, which name no holder: root Id, no connect type.
 
 package sidecar
 
@@ -22,9 +24,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// The purpose of an IndexerSet that is told to our servers alone, no purpose of the log's.
-const storageHolderPurpose = "storage-holder"
 
 // The device that has the network's own storage, as an Owner's device signed it.
 type StorageHolderNamed struct {
