@@ -54,7 +54,9 @@ func (self *sshInteractive) resize(size sshShellSize) error {
 
 // One caller owns this result. Archive no proof or secret on failure.
 type sshCommandClient struct {
-	matches    func(*sshDeviceGrant) bool
+	matches func(*sshDeviceGrant) bool
+	// those that the command shares with others, nil for a connection of its own
+	shared     *sshCommandConnections
 	onStart    func()
 	op         sshOperation
 	settings   *SshSettings
@@ -116,7 +118,7 @@ func (self *sshCommandClient) copyShaped(link *sshDeviceLink, live func() bool) 
 // A private dial is bound both to the exact peer and to the same
 // authority used at the last dispatch check.
 func (self *sshCommandClient) dial(ctx context.Context, target Id) context.Context {
-	request := &sshCommandDial{origin: self.origin, current: self.current, user: self.op.user, target: target,
+	request := &sshCommandDial{origin: self.origin, current: self.current, user: self.op.user, target: target, connections: self.shared,
 		serve: func(link *sshDeviceLink, requests <-chan *ssh.Request, binding *HarnessAttachOriginArgs, sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) error {
 			return self.serve(ctx, link, requests, binding, sign)
 		}}
@@ -128,7 +130,7 @@ func (self *sshCommandClient) dial(ctx context.Context, target Id) context.Conte
 // ctx bounds the wait for a configuration this device was told of.
 func (self *sshCommandClient) serve(ctx context.Context, link *sshDeviceLink, requests <-chan *ssh.Request, binding *HarnessAttachOriginArgs, sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) error {
 	live := func() bool {
-		return self.current != nil && self.current() && link.grant.verifyFollowed(ctx) == nil && link.grant.login == self.op.user
+		return ctx.Err() == nil && self.current != nil && self.current() && link.grant.verifyFollowed(ctx) == nil && link.grant.login == self.op.user
 	}
 	if !live() || self.matches != nil && !self.matches(link.grant) || !sshEffectSameOrigin(self.origin, binding.Origin) || self.op.operation == "shell" && self.onOpen == nil || self.op.operation != "lookup" && self.onOutput == nil {
 		return ErrSshCommandRefused
