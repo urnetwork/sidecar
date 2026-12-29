@@ -49,8 +49,9 @@ type EvsSettings struct {
 	// after place/. A request judged against either after the change would be refused for the rest of RepoCacheTtl:
 	// a push right after the activation, on another process that read repo/ keying, 409 REPO_KEYING, recorded, and the
 	// activation, on a process that read a reader's 404 between place/ and repo/, 404. Its default 0, so the window
-	// does not occur: each request to a repo in its creation reads repo/ as it issues, a creation's few. At most
-	// RepoCacheTtl; non-positive caches neither. Whatever it is, a push records no refusal on a keying or deleted
+	// does not occur: each request to a repo in its creation reads repo/ as it issues, a creation's few. A repo that
+	// moved away stays cached no longer: once it comes back its mover's first upload may reach any process. At most
+	// RepoCacheTtl; non-positive caches none of them. Whatever it is, a push records no refusal on a keying or deleted
 	// repo/ the cache answered (push.go's restsOnCache).
 	RepoKeyingCacheTtl time.Duration
 	// The most repo/ objects one process caches; past it one is evicted. Non-positive caches none.
