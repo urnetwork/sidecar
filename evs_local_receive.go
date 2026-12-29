@@ -39,6 +39,9 @@
 //	               there, and one that its own removal cut off as it was sent is refused, in the words of the device's next
 //	               push: `this computer is no longer one of the network's devices` (§11.11's queue row). The store that the
 //	               device holds itself takes pushes as ever
+//	refused        the store's holder is there and refuses this device, as one that its log has removed or suspended: a push
+//	               is refused too, `the device that keeps this repo doesn't let this computer in`, though the device hasn't
+//	               read of its removal, since the queue is for a holder that is away
 //	restart        stale git lock files removed; journals read; RECEIVED settled (shared deleted; owned moved when its
 //	               local ref is still old, then LOCAL); settle where applied_tip is not the tip; resolve for each SENT
 //	               (evs_local_journal.go); a conflict branch with no journal queued; then listeners open
@@ -607,9 +610,13 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		return ng(evsLfsTipCheckRefusal)
 	}
 	checked, err := self.lfsTipCheck(ctx, checkOld, command.new)
-	if _, offline := EvsHolderOfflineOf(err); offline && self.client.queueApplies() {
+	if self.queuesAway(err) {
 		// the check runs again before the queue's push
 		return self.receiveAway(ctx, refId, update, command)
+	}
+	if evsHolderRefuses(err) {
+		self.dropReceived(ctx, refId, update)
+		return ng(evsGitHolderRefusal)
 	}
 	if err != nil {
 		self.dropReceived(ctx, refId, update)
@@ -658,7 +665,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	if killErr := evsLocalKilled(evsLocalReceiveKillHook, "publish.answer"); killErr != nil {
 		return ng("killed")
 	}
-	if _, offline := EvsHolderOfflineOf(err); offline && !sent && self.client.queueApplies() {
+	if !sent && self.queuesAway(err) {
 		// nothing of it reached the holder: accepted as an owned ref's update is (the file header's away row)
 		return self.receiveAway(ctx, refId, update, command)
 	}
@@ -732,6 +739,9 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 		// whatever ended it, no later try of this device's lands either
 		drop()
 		return ng(evsGitOutRefusal)
+	case !sent && evsHolderRefuses(err):
+		drop()
+		return ng(evsGitHolderRefusal)
 	case errors.As(err, &ruleErr):
 		// the prefix check refused before any request for this attempt: nothing planned, sealed or sent
 		drop()
@@ -983,6 +993,13 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 		self.queue(refId, self.settings.QueueFirstDelay)
 	}
 	return answer
+}
+
+// Whether err leaves an update to the queue: the store's holder is away. One that is there and refuses this device would
+// refuse it later too, so git hears that now, and not `ok` for a push that no store takes.
+func (self *EvsGitReceiver) queuesAway(err error) bool {
+	_, away := EvsHolderOfflineOf(err)
+	return away && !evsHolderRefuses(err) && self.client.queueApplies()
 }
 
 // A shared ref's update the store's holder was away for, nothing of it sent, or that a store changing hands refused (the
