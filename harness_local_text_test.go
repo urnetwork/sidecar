@@ -121,6 +121,26 @@ func TestLocalTextNamesOnlyWhatIsThere(t *testing.T) {
 	text := SkillStandingLocalText()
 	settings := DefaultHarnessSettings()
 	names := append(slices.Clone(settings.SmallToolNames), settings.LocalToolNames...)
+	// what it says to put into work_plan is what work_plan takes
+	before, plan, _ := strings.Cut(text, "call `work_plan` once with ")
+	arguments, after, ok := strings.Cut(plan, ".")
+	schema := struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}{}
+	world := newHarnessTestWorld(t, testHarnessLocalRouter(t), map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, &HarnessArgs{Settings: settings})
+	tool, err := harnessToolSpecs[AgentToolWorkPlan].New(world.harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(tool.Schema(), &schema); err != nil || !ok {
+		t.Fatalf("the text names no arguments of work_plan, or its schema doesn't read: %v", err)
+	}
+	for _, name := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(arguments, -1) {
+		if schema.Properties[name[1]] == nil {
+			t.Errorf("work_plan takes no %s", name[1])
+		}
+	}
+	text = before + "`work_plan`" + after
 	for _, name := range regexp.MustCompile("`([a-z]+(?:_[a-z]+)+)`").FindAllStringSubmatch(text, -1) {
 		if name[1] != "approval_pending" && !slices.Contains(names, name[1]) {
 			t.Errorf("the agent has no tool %s", name[1])

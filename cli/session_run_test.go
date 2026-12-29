@@ -16,7 +16,8 @@ package cli
 //	UR_SESSION_NAME       the model's name in the release's list, gemma-4-e4b without it
 //	UR_SESSION_ONLY       ids of scenarios, with commas between them, in place of all
 //
-// A run that is in the results already isn't made again, so the same command goes on after a stop. A broken one is.
+// A run that is in the results already isn't made again, so the same command goes on after a stop. A broken one is, and so
+// is every run of another build of this program or of ur-engine, whose tools and prompt may be others.
 
 import (
 	"bytes"
@@ -25,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -55,6 +57,9 @@ const (
 
 // A token's bytes, as the Harness estimates them.
 const testSessionTokenByteCount = 4
+
+// How many characters of a refusal's first line a result keeps.
+const testSessionRefusalCharCount = 160
 
 type testSessionSettings struct {
 	// The turns after which a run ends, and about how many tokens the model may write in it.
@@ -88,6 +93,8 @@ type testSessionModel struct {
 	name         string
 	modelSha256  string
 	engineSha256 string
+	// ur-engine's file
+	helper string
 
 	stateLock sync.Mutex
 	calls     []*testSessionCall
@@ -158,6 +165,7 @@ func newTestSessionModel(t *testing.T, folder string, name string, settings *tes
 	if _, err := os.Stat(helper); err != nil {
 		helper = filepath.Join(folder, "ur-engine")
 	}
+	self.helper = helper
 	self.InferEngineProcess, err = sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
 		HelperPath: helper, EngineDirectory: sidecar.InferEngineDirectory(folder), ModelDirectory: sidecar.InferModelDirectory(folder),
 		StateDirectory: t.TempDir(), Models: pull, Manifest: manifest, Settings: inferSettings, Log: testSessionLog{Logger: sidecar.NewNoopLogger(), t: t},
@@ -235,6 +243,7 @@ type testSessionEvents struct {
 	lines     bytes.Buffer
 	turns     int
 	tools     map[string]int
+	refused   map[string]int
 	waits     map[string]string
 	answer    string
 	failed    string
@@ -242,7 +251,7 @@ type testSessionEvents struct {
 }
 
 func newTestSessionEvents() *testSessionEvents {
-	return &testSessionEvents{settled: make(chan struct{}), tools: map[string]int{}, waits: map[string]string{}}
+	return &testSessionEvents{settled: make(chan struct{}), tools: map[string]int{}, refused: map[string]int{}, waits: map[string]string{}}
 }
 
 func (self *testSessionEvents) take(event *sidecar.HarnessEvent) {
@@ -263,6 +272,20 @@ func (self *testSessionEvents) take(event *sidecar.HarnessEvent) {
 		name := ""
 		event.Decode("toolName", &name)
 		self.tools[name] += 1
+	case sidecar.HarnessEventToolExecutionEnd:
+		name, failed := "", false
+		said := struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}{}
+		event.Decode("toolName", &name)
+		event.Decode("isError", &failed)
+		event.Decode("result", &said)
+		if failed && len(said.Content) != 0 {
+			line, _, _ := strings.Cut(strings.TrimSpace(said.Content[0].Text), "\n")
+			self.refused[fmt.Sprintf("%s: %.*s", name, testSessionRefusalCharCount, line)] += 1
+		}
 	case sidecar.HarnessEventCallParked:
 		if call := event.ParkedCall(); call != nil {
 			self.waits[call.Id.String()] = call.ToolName
@@ -348,7 +371,7 @@ func runTestSession(t *testing.T, scenario *session.Scenario, engine sidecar.Inf
 	func() {
 		run.events.stateLock.Lock()
 		defer run.events.stateLock.Unlock()
-		run.result.Turns, run.result.Tools = run.events.turns, run.events.tools
+		run.result.Turns, run.result.Tools, run.result.Refused = run.events.turns, run.events.tools, run.events.refused
 		run.state.Answer = run.events.answer
 		for _, tool := range run.events.waits {
 			run.state.Waits = append(run.state.Waits, tool)
@@ -373,6 +396,39 @@ func runTestSession(t *testing.T, scenario *session.Scenario, engine sidecar.Inf
 func testSessionSha256(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// The digest of what the model reads before the person's first word: the system text but for its first line, which is the
+// run's own salt, and the tools.
+func testSessionPromptSha256(request *sidecar.InferRequest) string {
+	tools, err := json.Marshal(request.Tools)
+	if err != nil {
+		return ""
+	}
+	_, system, _ := strings.Cut(request.Messages[0].Text(), "\n")
+	return testSessionSha256(append([]byte(system), tools...))
+}
+
+// The digest of this program and the engine's helper, which together hold every tool, prompt and message of a run.
+func testSessionBuildSha256(t *testing.T, helper string) string {
+	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.New()
+	for _, name := range []string{program, helper} {
+		file, err := os.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.Copy(sum, file)
+		file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // What a transcript keeps: each call's request, whole for the first and its new messages after, with its times and
@@ -456,11 +512,12 @@ func TestSessionRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	model := newTestSessionModel(t, folder, name, settings)
+	build := testSessionBuildSha256(t, model.helper)
 	// one of each scenario before the second of any, so that a stop leaves as many of each
 	for iteration := 1; iteration <= count; iteration += 1 {
 		for _, scenario := range scenarios {
 			trial := session.Result{Scenario: scenario.Id, ScenarioSha256: scenario.Sha256, TextSha256: testSessionSha256([]byte(text)),
-				ModelSha256: model.modelSha256, EngineSha256: model.engineSha256, Model: name, Iteration: iteration}
+				ModelSha256: model.modelSha256, EngineSha256: model.engineSha256, BuildSha256: build, Model: name, Iteration: iteration}
 			if session.Made(results, &trial) {
 				continue
 			}
@@ -491,12 +548,16 @@ func testSessionTrial(t *testing.T, scenario *session.Scenario, model *testSessi
 		events = run.events
 		made := run.result
 		result.Broken, result.Passed, result.Why, result.Ended = made.Ended == "time", made.Passed, made.Why, made.Ended
-		result.Turns, result.Tools, result.Seconds, result.SetupSeconds = made.Turns, made.Tools, made.Seconds, made.SetupSeconds
+		result.Turns, result.Tools, result.Refused = made.Turns, made.Tools, made.Refused
+		result.Seconds, result.SetupSeconds = made.Seconds, made.SetupSeconds
 	})
 	if events == nil {
 		events = newTestSessionEvents()
 	}
 	calls := model.taken()
+	if len(calls) != 0 {
+		result.PromptSha256 = testSessionPromptSha256(calls[0].request)
+	}
 	for _, call := range calls {
 		if call.err != nil && result.Broken {
 			result.Why = "the engine: " + call.err.Error()
@@ -647,5 +708,18 @@ Done.
 	}
 	if strings.Count(script.system, text) != 1 || strings.Contains(script.system, sidecar.SkillStandingLocalText()) {
 		t.Errorf("the system text is %q", script.system)
+	}
+}
+
+// Nothing of a run leaves the computer: a page that the model asks for ends at the network's own refusal, before anybody is
+// asked for its name.
+func TestSessionPagesStayOnTheComputer(t *testing.T) {
+	scenario, err := session.ReadFolder(filepath.Join("..", "bench", "session", "improve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newTestSessionWorld(t, scenario[0], &testSessionScript{}, "", defaultTestSessionSettings().WorldTimeout)
+	if _, err := world.running.FetchPage(world.ctx, "https://lamp.invalid/"); err == nil || !strings.Contains(err.Error(), "no route to dns.sidecartest.example") {
+		t.Errorf("a page's fetch answers %v", err)
 	}
 }

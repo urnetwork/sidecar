@@ -131,10 +131,11 @@ func TestResultsGoOnAfterAStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	results, err := ReadResults(name)
-	if err != nil || len(results) != 2 || !Made(results, first) || Made(results, broken) || Made(results, &Result{Scenario: "find-1", TextSha256: "bb", Iteration: 1}) {
+	if err != nil || len(results) != 2 || !Made(results, first) || Made(results, broken) || Made(results, &Result{Scenario: "find-1", TextSha256: "bb", Iteration: 1}) ||
+		Made(results, &Result{Scenario: "find-1", TextSha256: "aa", Iteration: 1, BuildSha256: "cc"}) {
 		t.Fatalf("%+v, %v", results, err)
 	}
-	if err := AppendResult(name, &Result{Scenario: "find-1", TextSha256: "aa", Iteration: 2, Why: "no answer", Model: "small"}); err != nil {
+	if err := AppendResult(name, &Result{Scenario: "find-1", TextSha256: "aa", Iteration: 2, Why: "no answer", Model: "small", Refused: map[string]int{"find: no such folder": 3}}); err != nil {
 		t.Fatal(err)
 	}
 	if results, err = ReadResults(name); err != nil || len(results) != 3 {
@@ -142,7 +143,7 @@ func TestResultsGoOnAfterAStop(t *testing.T) {
 	}
 	var out bytes.Buffer
 	Summarize(results, &out)
-	if text := out.String(); !strings.Contains(text, "1 of 2") || !strings.Contains(text, "1 no answer") {
+	if text := out.String(); !strings.Contains(text, "1 of 2") || !strings.Contains(text, "1 no answer") || !strings.Contains(text, "3 refused  find: no such folder") {
 		t.Error(text)
 	}
 	if none, err := ReadResults(filepath.Join(t.TempDir(), "none")); err != nil || len(none) != 0 {

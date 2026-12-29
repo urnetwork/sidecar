@@ -93,6 +93,13 @@ func newTestSessionWorld(t *testing.T, scenario *session.Scenario, engine sideca
 	if err := running.SetInferLocalEngine(engine); err != nil {
 		t.Fatal(err)
 	}
+	// as every daemon gives its networks: without it skill_find answers what no person's device does
+	(&urSkillsHost{}).start(world.ctx, running, t.TempDir(), sidecar.NewNoopLogger())
+	if skills, err := running.Skills(); err != nil {
+		t.Fatal(err)
+	} else if _, err := skills.Host(); err != nil {
+		t.Fatal(err)
+	}
 	for _, repo := range scenario.Repos {
 		self.make(repo, scenario)
 	}

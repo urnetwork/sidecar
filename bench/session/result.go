@@ -3,6 +3,7 @@ package session
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +24,9 @@ type Result struct {
 	TextSha256     string `json:"text_sha256"`
 	ModelSha256    string `json:"model_sha256"`
 	EngineSha256   string `json:"engine_sha256"`
-	Model          string `json:"model"`
+	// Of the test program and ur-engine together. A tool that changed makes earlier results another build's.
+	BuildSha256 string `json:"build_sha256"`
+	Model       string `json:"model"`
 	// From 1.
 	Iteration int  `json:"iteration"`
 	Passed    bool `json:"passed"`
@@ -38,6 +41,11 @@ type Result struct {
 	Turns int    `json:"turns"`
 	// The calls of each tool.
 	Tools map[string]int `json:"tools,omitempty"`
+	// The calls that were refused or failed, by the tool and the first line of what it said: "find: Path not found: src".
+	Refused map[string]int `json:"refused,omitempty"`
+	// Of what the model reads before the person's first word: the system text without its salt, and the tools. "" where no
+	// call was made.
+	PromptSha256 string `json:"prompt_sha256,omitempty"`
 	// From the prompt to its end, and the network's making before it.
 	Seconds      float64 `json:"seconds"`
 	SetupSeconds float64 `json:"setup_seconds"`
@@ -55,7 +63,7 @@ type Result struct {
 
 // What makes two runs the same trial.
 func (self *Result) key() string {
-	return strings.Join([]string{self.Scenario, self.ScenarioSha256, self.TextSha256, self.ModelSha256, self.EngineSha256, fmt.Sprint(self.Iteration)}, " ")
+	return strings.Join([]string{self.Scenario, self.ScenarioSha256, self.TextSha256, self.ModelSha256, self.EngineSha256, self.BuildSha256, fmt.Sprint(self.Iteration)}, " ")
 }
 
 // Whether results hold a run of wanted's trial that wasn't broken.
@@ -126,13 +134,13 @@ func median[T int | uint64 | float64](values []T) T {
 	return values[len(values)/2]
 }
 
-// Prints one table for each model and text: a line a scenario with how many runs passed, how many broke, the medians, and
-// why the others failed.
+// Prints one table for each model, text and build: a line a scenario with how many runs passed, how many broke, the
+// medians, how many calls were refused in all, and why the others failed. Under it the refusals, the most frequent first.
 func Summarize(results []*Result, out io.Writer) {
 	groups := map[string][]*Result{}
 	order := []string{}
 	for _, result := range results {
-		name := fmt.Sprintf("%s, text %.12s", result.Model, result.TextSha256)
+		name := fmt.Sprintf("%s, text %.12s, build %.12s", result.Model, result.TextSha256, result.BuildSha256)
 		if groups[name] == nil {
 			order = append(order, name)
 		}
@@ -145,10 +153,11 @@ func Summarize(results []*Result, out io.Writer) {
 		}
 		fmt.Fprintf(out, "%s\n", name)
 		table := tabwriter.NewWriter(out, 0, 1, 2, ' ', 0)
-		fmt.Fprintln(table, "scenario\tpassed\tbroken\tseconds\tturns\tread\theld\twrote\twhy not")
+		fmt.Fprintln(table, "scenario\tpassed\tbroken\tseconds\tturns\tread\theld\twrote\trefused\twhy not")
 		passed, whole := 0, 0
+		refusals := map[string]int{}
 		for _, scenario := range slices.Sorted(maps.Keys(scenarios)) {
-			broken, count, passes := 0, 0, 0
+			broken, count, passes, refused := 0, 0, 0, 0
 			seconds, turns, read, held, wrote, whys := []float64{}, []int{}, []uint64{}, []uint64{}, []uint64{}, map[string]int{}
 			for _, result := range scenarios[scenario] {
 				if result.Broken {
@@ -163,16 +172,26 @@ func Summarize(results []*Result, out io.Writer) {
 				}
 				seconds, turns = append(seconds, result.Seconds), append(turns, result.Turns)
 				read, held, wrote = append(read, result.InputTokens), append(held, result.CachedTokens), append(wrote, result.OutputTokens)
+				for refusal, times := range result.Refused {
+					refusals[refusal] += times
+					refused += times
+				}
 			}
 			reasons := []string{}
 			for _, why := range slices.SortedFunc(maps.Keys(whys), func(a string, b string) int { return whys[b] - whys[a] }) {
 				reasons = append(reasons, fmt.Sprintf("%d %s", whys[why], why))
 			}
-			fmt.Fprintf(table, "%s\t%d of %d\t%d\t%.0f\t%d\t%d\t%d\t%d\t%s\n", scenario, passes, count, broken, median(seconds), median(turns),
-				median(read), median(held), median(wrote), strings.Join(reasons, "; "))
+			fmt.Fprintf(table, "%s\t%d of %d\t%d\t%.0f\t%d\t%d\t%d\t%d\t%d\t%s\n", scenario, passes, count, broken, median(seconds), median(turns),
+				median(read), median(held), median(wrote), refused, strings.Join(reasons, "; "))
 			passed, whole = passed+passes, whole+count
 		}
 		table.Flush()
-		fmt.Fprintf(out, "%d of %d passed\n\n", passed, whole)
+		fmt.Fprintf(out, "%d of %d passed\n", passed, whole)
+		for _, refusal := range slices.SortedFunc(maps.Keys(refusals), func(a string, b string) int {
+			return cmp.Or(refusals[b]-refusals[a], strings.Compare(a, b))
+		}) {
+			fmt.Fprintf(out, "%4d refused  %s\n", refusals[refusal], refusal)
+		}
+		fmt.Fprintln(out)
 	}
 }
