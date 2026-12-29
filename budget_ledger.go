@@ -79,7 +79,7 @@ type ComputeBudgetExceededError struct {
 
 // The budget, its period and its room.
 func (self *ComputeBudgetExceededError) Error() string {
-	return fmt.Sprintf("%s: the %s budget's %s has %d nano-USD left", ErrBudgetExceeded, self.Budget, self.Period, self.RoomNanoUsd)
+	return fmt.Sprintf("%s: the %s budget for the %s has %s left", ErrBudgetExceeded, self.Budget, self.Period, computeBudgetMoneyText(self.RoomNanoUsd))
 }
 
 // ErrBudgetExceeded.

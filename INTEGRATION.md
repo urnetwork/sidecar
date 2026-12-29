@@ -21242,7 +21242,8 @@ left.
 
 **Holds**
 
-- At $0.10 the run doesn't start, and offers the budget raise (kind 21) or the switch off.
+- At $0.10 the run doesn't start, and offers the budget raise or the switch off, in plain words with what is left in
+  dollars.
 - At $2 the hold is taken at the start, and the review runs at delivery though the rest is spent; the hold's unused
   part returns at the end.
 - The meter's line reads "reviewer 1 check" with what it cost.
