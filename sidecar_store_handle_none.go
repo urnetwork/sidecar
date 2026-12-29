@@ -8,7 +8,10 @@
 package sidecar
 
 import (
+	"context"
 	"net/http"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // One service a client reaches: its base url and transport, and on hosted, today's token functions. A
@@ -33,7 +36,7 @@ type StorageEndpoint struct {
 	observeStoreStop func(repoId Id)
 }
 
-// The log a pending statement posts to (identity_pending.go): api's on this leg, as before the store handle.
-func (self *Sidecar) storeLogClient() (*SidecarApi, error) {
-	return self.sidecarApi, nil
+// Posts a pending statement (identity_pending.go): to api's log on this leg, as before the store handle.
+func (self *Sidecar) postConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
+	return self.sidecarApi.PostConfigDelta(ctx, signed)
 }
