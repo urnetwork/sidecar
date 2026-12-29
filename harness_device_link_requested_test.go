@@ -14,7 +14,7 @@ import (
 )
 
 // Once another member grants the management of their device, the person's own daemon, which has no member replica, opens it
-// by name after this computer's unlock, and no longer once the grant is taken back (DESIGN-COMPUTE 7.10).
+// by name after this computer's unlock, for the person alone, and no longer once the grant is taken back (DESIGN-COMPUTE 7.10).
 func TestDaemonLinkOpensADeviceItsOwnerGranted(t *testing.T) {
 	device, net, client, transport := newTestSshRegistration(t)
 	device.compute.Store(newSidecarComputeComponents(device, slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations), func(registration *sidecarComputeRegistration) bool {
@@ -59,8 +59,9 @@ func TestDaemonLinkOpensADeviceItsOwnerGranted(t *testing.T) {
 	}
 	defer detach()
 	person, record := &testLinkPerson{}, &testLinkRecord{}
+	confirmed := true
 	links := &harnessDeviceLinks{
-		core: device, life: t.Context(), admitted: func(context.Context) bool { return true },
+		core: device, life: t.Context(), admitted: func(context.Context) bool { return confirmed },
 		ask:    func() harnessLinkAsk { return person.ask },
 		record: func() (RecordWriter, error) { return record.writer(device) },
 		turn:   make(chan struct{}, 1), deviceIdPermit: map[Id]*harnessDevicePermit{},
@@ -72,9 +73,22 @@ func TestDaemonLinkOpensADeviceItsOwnerGranted(t *testing.T) {
 	log := client.configLog.Load()
 	before := log.state.Load()
 	log.state.Store(testHarnessGranted(t, net, before, device.Identity().SidecarId, theirs, net.ownerMemberId))
+	// an agent's call and a connection that no person confirmed get neither the prompt nor the device
+	call := harnessCallContext(t.Context(), &HarnessCall{})
+	if permit, err := links.permit(call, name); permit != nil || !errors.Is(err, ErrHarnessRpcRefused) || person.askedCount() != 0 {
+		t.Errorf("an agent's call: %v, asked %d times", err, person.askedCount())
+	}
+	confirmed = false
+	if permit, err := links.permit(t.Context(), name); permit != nil || !errors.Is(err, ErrHarnessPersonOnly) || person.askedCount() != 0 {
+		t.Errorf("a connection that no person confirmed: %v, asked %d times", err, person.askedCount())
+	}
+	confirmed = true
 	permit, err := links.permit(t.Context(), name)
 	if err != nil || !slices.Equal(person.asked, []string{theirs.String() + "|"}) {
 		t.Fatalf("the device that its owner granted: %v, asked for %q", err, person.asked)
+	}
+	if _, err := device.openHarnessManagementAs(call, permit, name); !errors.Is(err, ErrHarnessRpcRefused) || len(dialed) != 0 {
+		t.Errorf("an agent's call by the person's permission: %v, dialed %d times", err, len(dialed))
 	}
 	if _, err := device.openHarnessManagementAs(t.Context(), permit, name); !errors.Is(err, errDialed) {
 		t.Errorf("opened by the permission: %v", err)
