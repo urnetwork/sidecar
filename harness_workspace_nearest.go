@@ -24,6 +24,9 @@ func harnessMissingFile(ctx context.Context, workspace *harnessWorkspace, held s
 func harnessMissingFolder(ctx context.Context, workspace *harnessWorkspace, name string) error {
 	err := fmt.Errorf("Path not found: %s", name)
 	held, pathErr := harnessWorkspacePath(name)
+	if errors.Is(pathErr, errHarnessNetworkPath) {
+		return pathErr
+	}
 	if pathErr != nil {
 		return err
 	}

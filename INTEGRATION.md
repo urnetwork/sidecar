@@ -23728,9 +23728,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-249; §31.5, §33.5*
 
-**It holds when** — A question with a title of any length reaches the person, its card showing the whole words that fit in 12 characters. The question and its choices are never cut: one that is too long is refused. A repository's name works where its id does
+**It holds when** — A question with a title of any length reaches the person, its card showing the whole words that fit in 12 characters. The question and its choices are never cut: one that is too long is refused. A plan with long texts is taken, each cut to its room. A clone comes before the plan, and a commit after it. A path of `/evs` given to a tool of the workspace is answered with `ur_bash`. A repository's name works where its id does
 
-*In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`.
+*In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`.
 
 #### SHL. `ur bash`
 

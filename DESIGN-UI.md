@@ -1055,7 +1055,7 @@ The sdk's `Programs()` gives each program's status as one object, and `Subscribe
 
 **Limits.**
 
-- A goal, a step title or an item name of at most 120 characters, and a note of at most 200. An `ask` or `done` of at most 300, up to 5 `also` items and 3 `unclear` items of 120 each.
+- A goal, a step title or an item name of at most 120 characters, and a note of at most 200. An `ask` or `done` of at most 300, up to 5 `also` items and 3 `unclear` items of 120 each. A longer one is cut, with an ellipsis for its last character (CO-249).
 - At most 100 steps in a plan. At most 10,000 items in a step, sent at most 500 in a call. A count for anything bigger.
 - Live events batched to at most 2 a second for each agent. The plan in the status file at most 32 KiB.
 - An open-ended goal's finished steps leave the list after 24 hours and stay in its counts.
