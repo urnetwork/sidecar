@@ -98,3 +98,24 @@ func TestFileEditorExportIsOwedToTheRecord(t *testing.T) {
 		t.Fatal("a copy of another vault's stayed")
 	}
 }
+
+// A browser's download is recorded before it starts, and one that can't be recorded doesn't start (DESIGN-COMPUTE
+// §39.19): the record is owed nothing of it, neither at the next copy nor as the editor is left.
+func TestFileEditorDownloadThatWasNotRecordedIsNotOwed(t *testing.T) {
+	full := errors.New("the record is full")
+	base := &fileEditorVersion{path: "notes.md", token: "committed", data: []byte("mine")}
+	for _, action := range []string{"share", "export", "open"} {
+		editor := &fileOpenSession{}
+		packet, err := editor.prepareExport(base, action, nil, newFileIdentity())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = editor.endExport(packet.Ticket, &FileDestination{Kind: "download"}, func(*fileExportTicket) error { return full })
+		if !errors.Is(err, full) || editor.export != nil {
+			t.Fatalf("%s: %v, and the record is owed %+v", action, err, editor.export)
+		}
+		if _, err := editor.prepareExport(base, action, nil, newFileIdentity()); err != nil {
+			t.Fatalf("%s: the next copy: %v", action, err)
+		}
+	}
+}
