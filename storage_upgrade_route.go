@@ -91,8 +91,8 @@ type storageHostedRepos struct {
 	// When the hosted store was asked last, and the sources the log named then.
 	askedAt      time.Time
 	askedSources []Id
-	// The last question got no answer, or the store at home fell silent too soon after it: it is asked once more as soon as
-	// it has rested (restedWithLock).
+	// The last question got no answer, or the store at home fell silent or named a repo that went (went) too soon after it:
+	// it is asked once more as soon as it has rested (restedWithLock).
 	askOwed bool
 	// The questions in a row that got no answer.
 	refusedCount int
@@ -270,13 +270,14 @@ func (self *storageHostedRepos) remove(repoId Id) {
 
 // Adds a repo by the word of the store at home that it went to the hosted one. The settings go there before every other
 // repo. So where this device doesn't know that the log is there, the hosted store's last answer is from before they
-// arrived, as at the very start of a move, and the question goes once more, although the log names the same sources.
+// arrived, as at the very start of a move, and the question goes once more, whatever sources the log names by then: a small
+// storage has moved whole, and names none, before the last question has rested.
 func (self *storageHostedRepos) went(repoId Id) {
 	self.add(repoId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !self.logThere {
-		self.askedSources = nil
+		self.askOwed = true
 	}
 }
 
@@ -761,6 +762,20 @@ func storageHostedViewOf(device weak.Pointer[Sidecar]) func() *storageHostedView
 // is by now, and the hosted store has no queue that would take them along.
 var errStorageQueueFirst = errors.New("storage: what waits for the store at home goes first")
 
+// errStorageQueueFirst while a change of this device's waits for the store at home in use, which has it delivered now.
+func (self *Sidecar) queueGoesFirst() error {
+	client := self.EvsClient()
+	if client == nil {
+		return nil
+	}
+	waits, err := client.queueWaitsHere()
+	if err != nil || !waits {
+		return err
+	}
+	client.writeQueue().wakeDelivery()
+	return errStorageQueueFirst
+}
+
 // Goes over to the hosted store for everything, once nothing comes from a device any more and nothing of this device's waits
 // for the store at home. The device whose store it was goes over as it removes that store (storageTeamMover.leaveHome).
 func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
@@ -773,15 +788,8 @@ func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
 		return nil
 	}
 	if !storageRefHosted(inUse) {
-		if client := self.EvsClient(); client != nil {
-			waits, err := client.queueWaitsHere()
-			if err != nil {
-				return err
-			}
-			if waits {
-				client.writeQueue().wakeDelivery()
-				return errStorageQueueFirst
-			}
+		if err := self.queueGoesFirst(); err != nil {
+			return err
 		}
 		if _, err := self.followStoreMoved(&selection, StorageMoveClaim{Mode: StorageModeHosted}); err != nil {
 			return err

@@ -14,7 +14,8 @@
 //	          tombstone. The holder's own moved answer switches it soonest. It looks itself as well: at a start and a
 //	          foreground, when the holder falls silent, then at the wait a redial takes, when the holder is back, and
 //	          every Storage.Device.ListenersListInterval while it answers. A holder that came back from a copy of its
-//	          store older than the move knows of none, and takes writes that never reach the hosted store
+//	          store older than the move knows of none, and takes writes that never reach the hosted store. What the device
+//	          had waiting for the held store goes first, as the hosted one has no queue (queueGoesFirst)
 //	withdraw  a tier that falls again takes back the merge of an island whose join to the hosted log never came about
 //
 // An island whose network's hosted log is another store's joins that log and merges into it (storage_join_hosted.go).
@@ -195,7 +196,9 @@ func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarS
 	readCtx, cancel := context.WithTimeout(ctx, least)
 	err := self.followStoreUpgrade(readCtx)
 	cancel()
-	if err != nil && ctx.Err() == nil {
+	if errors.Is(err, errStorageQueueFirst) {
+		self.log.Infof("[storage]the store another device holds moved up and stays in use for now: %s", err)
+	} else if err != nil && ctx.Err() == nil {
 		self.log.Infof("[storage]whether the store another device holds moved up is not known yet: %s", err)
 	}
 	if _, remote = self.remoteStoreBeforeUpgrade(); remote == nil {
@@ -245,6 +248,9 @@ func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
 	}
 	serves, err := self.hostedConfigServed(ctx, held.SignedGenesis)
 	if err != nil || !serves {
+		return err
+	}
+	if err := self.queueGoesFirst(); err != nil {
 		return err
 	}
 	_, err = self.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted})

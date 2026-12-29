@@ -261,6 +261,32 @@ func TestStorageHostedReposAreAskedForOnceARepoGoes(t *testing.T) {
 	requireAsked("with the log known there", 2)
 }
 
+// The same device, where the whole move ends within the minute that a question rests: by the log nothing comes from a device
+// any more, as nothing did before the first question. It asks all the same, and goes over to the hosted store.
+func TestStorageHostedReposAreAskedForOnceTheWholeStorageWent(t *testing.T) {
+	configId, first, source := NewId(), NewId(), NewId()
+	clock := newEvsTestClock()
+	stand := &testHostedStand{view: &storageHostedView{configRepoId: configId, repoIds: []Id{configId, first}, sources: []Id{source}}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), clock, stand)
+	repos.wakeForTest()
+	if !repos.left(t.Context(), first, &EvsError{
+		Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
+	}) {
+		t.Fatal("the store at home wasn't heard")
+	}
+	stand.there = map[Id]bool{configId: true, first: true}
+	stand.view = &storageHostedView{configRepoId: configId, repoIds: []Id{configId, first}}
+	repos.wakeForTest()
+	if len(stand.asked) != 1 {
+		t.Fatalf("asked %d times within a minute", len(stand.asked))
+	}
+	clock.advance(storageHostedReposAskInterval)
+	repos.wakeForTest()
+	if len(stand.asked) != 2 || !repos.hasLog() || stand.settled != 1 {
+		t.Fatalf("after the move the hosted store was asked %d times, its log known: %t, gone over %d times", len(stand.asked), repos.hasLog(), stand.settled)
+	}
+}
+
 // A repo that comes to the list has its hints asked for where it is now, once.
 func TestStorageHostedReposTellWhatCame(t *testing.T) {
 	stand := &testHostedStand{view: &storageHostedView{configRepoId: NewId()}, there: map[Id]bool{}}
