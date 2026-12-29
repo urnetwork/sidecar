@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/protobuf/proto"
 
@@ -373,7 +375,7 @@ func TestGkmUpkeepAtTwoStores(t *testing.T) {
 	if len(api.hosted.readerKeys) != 0 {
 		t.Fatal("something went to the hosted store that holds nothing")
 	}
-	api.beside = true
+	api.beside.Store(true)
 	for range 2 {
 		fixture.upkeep.pass(t.Context())
 	}
@@ -385,13 +387,49 @@ func TestGkmUpkeepAtTwoStores(t *testing.T) {
 	}
 }
 
+// A device let in while the storage moves uses the hosted store alone, so this one's key goes there with the first repo that
+// does, and not with the next hour's pass, and is sent again soon where the hosted gkm refused it.
+func TestGkmUpkeepGoesToTheHostedStoreWithTheFirstRepo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newGkmUpkeepFixture(t)
+		api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}}
+		came := &storageReposCame{}
+		fixture.upkeep.args.Api, fixture.upkeep.args.reposCame = api, came.get
+		go fixture.upkeep.run()
+		defer fixture.upkeep.Close()
+		synctest.Wait()
+		requireSent := func(when string, taken int, tried int) {
+			t.Helper()
+			if hostedTaken, hostedTried := api.hosted.readerKeyCounts(); hostedTaken != taken || hostedTried != tried {
+				t.Fatalf("%s: the hosted store took %d keys of %d sent, not %d of %d", when, hostedTaken, hostedTried, taken, tried)
+			}
+		}
+		requireSent("before the move", 0, 0)
+		func() {
+			api.hosted.stateLock.Lock()
+			defer api.hosted.stateLock.Unlock()
+			api.hosted.readerKeyRefusals = []error{&GkmError{Status: http.StatusForbidden}}
+		}()
+		api.beside.Store(true)
+		came.add()
+		synctest.Wait()
+		requireSent("with the first repo", 0, 1)
+		fixture.clock.Advance(DefaultGkmSettings().ReaderKeyRetryWait)
+		synctest.Wait()
+		requireSent("a second later", 1, 2)
+		came.add()
+		synctest.Wait()
+		requireSent("with the next repo", 1, 2)
+	})
+}
+
 type gkmTestTwoStoresApi struct {
 	*gkmTestUpkeepApi
 	hosted *gkmTestUpkeepApi
-	beside bool
+	beside atomic.Bool
 }
 
-func (self *gkmTestTwoStoresApi) hostedBeside() bool { return self.beside }
+func (self *gkmTestTwoStoresApi) hostedBeside() bool { return self.beside.Load() }
 
 func (self *gkmTestTwoStoresApi) at(ctx context.Context) *gkmTestUpkeepApi {
 	if ctx.Value(gkmHostedKey{}) != nil {
