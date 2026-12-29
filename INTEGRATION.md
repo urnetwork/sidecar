@@ -22069,8 +22069,8 @@ model that caches by itself.
 **Who** — Two enrolled phones and two networks on one phone.
 
 1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
-2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
-3. Enroll a new device in the first network. Only then do its old sealed files disappear. (With owner decision 1175, built and not joined yet, they stay until the network's log shows the new device admitted; this step changes with it.) The old ID is still listed on the second phone, which can revoke it.
+2. Stop once before the old files move, once after they moved and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
+3. Enroll a new device in the first network. Its old sealed files stay until the network's log shows the new device admitted, and disappear then (owner decision 1175). The old ID is still listed on the second phone, which can revoke it.
 
 <a id="dec-2"></a>
 
