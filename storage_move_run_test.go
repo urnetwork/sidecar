@@ -568,6 +568,58 @@ func TestTheSecondDeviceWaitsForItsOwnYes(t *testing.T) {
 	})
 }
 
+// Another device's move is shown by the name that the network gives the device, as every other page does. Our servers can't
+// read that one, and the account has none of its own for a computer that an auth key let in. A device that has not read the
+// network's settings yet, as an app that has just been opened, says the name they last gave the store's holder.
+func TestAnotherDevicesMoveHasTheNetworksNameForIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		nasId, phoneId, oldId := NewId(), NewId(), NewId()
+		authority := &storageHolderNameTestAuthority{names: map[Id]string{nasId: "nas", phoneId: "Sam's phone"}}
+		moves.sidecar.authorities.authority = authority
+		now := time.Now().UnixMilli()
+		move := func(sidecarId Id, name string) *StorageServedMove {
+			return &StorageServedMove{
+				StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, SidecarId: sidecarId, ClientId: NewId(),
+				DeviceName: name, HeardAtMs: now,
+			}
+		}
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo,
+				Moves: []*StorageServedMove{move(nasId, ""), move(phoneId, "Pixel"), move(oldId, "old-laptop")}}
+		})
+		moves.Elsewhere()
+		synctest.Wait()
+		shows := func(when string, want ...string) {
+			t.Helper()
+			names := []string{}
+			for _, device := range moves.Devices(t.Context(), nil) {
+				names = append(names, device.Name)
+			}
+			if shown := moves.ElsewhereShown(); shown == nil || shown.DeviceName != want[0] || !slices.Equal(names, want) {
+				t.Errorf("%s the move is shown as %+v, and the devices as %q, not %q", when, shown, names, want)
+			}
+		}
+		shows("with the settings read", "nas", "Sam's phone", "old-laptop")
+		moves.sidecar.storageHolderName(nasId)
+		authority.names = nil
+		shows("before they are read", "nas", "Pixel", "old-laptop")
+		if served.answer.Moves[0].DeviceName != "" {
+			t.Error("our servers' answer was changed")
+		}
+
+		// the page before a move names the device that has the storage the same way
+		moves.mover = nil
+		moves.sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &nasId, "", true })
+		served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices, LogDeviceName: ""} })
+		if look, err := moves.Look(t.Context()); err != nil || look == nil || look.Blocked != StorageMoveBlockedDevice || look.BlockedName != "nas" {
+			t.Errorf("the storage is named to be at %+v, %v", look, err)
+		}
+	})
+}
+
 // Another device's move is shown as our servers said it last, at once and also while they don't answer. An older answer is
 // asked for again beside it, and the pages are told of another one. This device's own move is none of them.
 func TestAnotherDevicesMoveIsShownWithoutWaiting(t *testing.T) {

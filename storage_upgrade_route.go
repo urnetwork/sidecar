@@ -88,6 +88,9 @@ type storageHostedRepos struct {
 	// When the hosted store was asked last, and the sources the log named then.
 	askedAt      time.Time
 	askedSources []Id
+	// The last question got no answer, or the store at home fell silent too soon after it: it is asked once more as soon as
+	// storageHostedReposAskInterval has passed.
+	askOwed bool
 }
 
 // The list as it is on the disk.
@@ -310,7 +313,7 @@ func (self *storageHostedRepos) moving(view *storageHostedView) bool {
 }
 
 // Asks the hosted store in the background where that is due: at the first use after a start, when a source came or went
-// in the log, and until the end of a move is taken in.
+// in the log, until the end of a move is taken in, and again after a question that got no answer.
 func (self *storageHostedRepos) wake() {
 	self.wakeFor(false)
 }
@@ -324,8 +327,9 @@ func (self *storageHostedRepos) wakeFor(silent bool) {
 	due := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.askOwed = self.askOwed || silent
 		return self.askedAt.IsZero() ||
-			self.restedWithLock() && (silent || !slices.Equal(self.askedSources, view.sources) || self.overWithLock(view))
+			self.restedWithLock() && (self.askOwed || !slices.Equal(self.askedSources, view.sources) || self.overWithLock(view))
 	}()
 	if !due {
 		return
@@ -384,13 +388,17 @@ func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHosted
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.askedAt, self.askedSources = self.args.Clock.Now(), slices.Clone(view.sources)
+		self.askedAt, self.askedSources, self.askOwed = self.args.Clock.Now(), slices.Clone(view.sources), false
 	}()
 	askCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer self.args.Clock.AfterFunc(storageHostedReposAskTimeout, cancel)()
 	there, err := self.args.Ask(askCtx, view.configRepoId, view.repoIds)
 	if err != nil {
+		// as our servers refuse a device that asks before they took the log, at the start of a move
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.askOwed = true
 		return err
 	}
 	if self.merging() {
