@@ -302,13 +302,21 @@ func harnessQuestionHeader(header string) string {
 		longer := strings.TrimSpace(title + " " + word)
 		if harnessQuestionHeaderCharCount < utf8.RuneCountInString(longer) {
 			if title == "" {
-				return harnessDrivenCut(word, harnessQuestionHeaderCharCount)
+				return harnessCut(word, harnessQuestionHeaderCharCount)
 			}
 			break
 		}
 		title = longer
 	}
 	return title
+}
+
+// text cut to count characters, a cut shown by its last one.
+func harnessCut(text string, count int) string {
+	if utf8.RuneCountInString(text) <= count {
+		return text
+	}
+	return string([]rune(text)[:max(count-1, 0)]) + "…"
 }
 
 // Normalizes decorative formatting before comparing choice labels.

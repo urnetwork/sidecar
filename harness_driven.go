@@ -26,7 +26,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 // The harnesses an agent can be driven by, by the names of owner decision 818.
@@ -632,7 +631,7 @@ func harnessDrivenCommands(listed []*harnessDrivenCommand, aboutCharCount int) [
 			command.name = name
 		}
 		about, _, _ := strings.Cut(strings.TrimSpace(command.about), "\n")
-		command.about = harnessDrivenCut(harnessDrivenLine(about), aboutCharCount)
+		command.about = harnessCut(harnessDrivenLine(about), aboutCharCount)
 	}
 	return commands
 }
@@ -643,11 +642,3 @@ const (
 	// The line of a command whose pack gives it none that can be shown.
 	harnessDrivenNoAbout = "Its pack doesn't say what it does."
 )
-
-// text cut to count characters, a cut shown by its last one.
-func harnessDrivenCut(text string, count int) string {
-	if utf8.RuneCountInString(text) <= count {
-		return text
-	}
-	return string([]rune(text)[:max(count-1, 0)]) + "…"
-}

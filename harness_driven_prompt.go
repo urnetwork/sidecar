@@ -94,7 +94,7 @@ func newHarnessDrivenPermission(id string, act *harnessDrivenAct, check func(tex
 	}
 	ask.questions = []HarnessQuestion{{
 		Header:   "Permission",
-		Question: harnessDrivenCut(harnessDrivenLine(check(act.wants)), harnessDrivenQuestionCharCount),
+		Question: harnessCut(harnessDrivenLine(check(act.wants)), harnessDrivenQuestionCharCount),
 		Options: []HarnessQuestionOption{
 			harnessDrivenAllow: {Label: "Allow once", Description: "Lets it do exactly this, this once.", Preview: shown},
 			harnessDrivenDeny:  {Label: "Deny", Description: "Nothing is done, and it's told so."},
@@ -223,7 +223,7 @@ func newHarnessDrivenQuestions(id string, asked []harnessDrivenQuestion, check f
 	for _, one := range asked {
 		question := HarnessQuestion{
 			Header:      harnessQuestionHeader(harnessDrivenLine(check(cmp.Or(strings.TrimSpace(one.header), "Question")))),
-			Question:    harnessDrivenCut(harnessDrivenLine(check(one.question)), harnessDrivenQuestionCharCount),
+			Question:    harnessCut(harnessDrivenLine(check(one.question)), harnessDrivenQuestionCharCount),
 			MultiSelect: one.multi,
 		}
 		for _, option := range one.options {
@@ -232,14 +232,14 @@ func newHarnessDrivenQuestions(id string, asked []harnessDrivenQuestion, check f
 				// a card keeps both words for its own use
 				label = "Choose: " + label
 			}
-			label = harnessDrivenCut(label, harnessDrivenLabelCharCount)
+			label = harnessCut(label, harnessDrivenLabelCharCount)
 			preview := ""
 			if text := harnessDrivenContents(check(option.preview), harnessQuestionPreviewByteCount); strings.TrimSpace(option.preview) != "" {
 				preview = strings.TrimPrefix(text, "\n")
 			}
 			question.Options = append(question.Options, HarnessQuestionOption{
 				Label:       label,
-				Description: harnessDrivenCut(harnessDrivenLine(check(cmp.Or(strings.TrimSpace(option.description), label))), harnessDrivenDescriptionCharCount),
+				Description: harnessCut(harnessDrivenLine(check(cmp.Or(strings.TrimSpace(option.description), label))), harnessDrivenDescriptionCharCount),
 				Preview:     preview,
 			})
 		}
