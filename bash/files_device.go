@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,31 @@ type deviceFiles struct {
 type substitutionPipes struct {
 	stateLock sync.Mutex
 	namePipes map[string]*substitutionPipe
+}
+
+// Names a pipe by the highest number that no other has, as bash takes them, and above those of a script's redirections.
+func (self *substitutionPipes) add(pipe *substitutionPipe, highest int) string {
+	const leastNumber = 10
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for number, step := highest, -1; ; number += step {
+		if number < leastNumber {
+			number, step = highest+1, 1
+		}
+		name := deviceFolder + "/fd/" + strconv.Itoa(number)
+		if self.namePipes[name].isOver() {
+			self.namePipes[name] = pipe
+			return name
+		}
+	}
+}
+
+// Ends a pipe with its statement: what is inside writes to nobody then, or has read all.
+func (self *substitutionPipes) begin(pipe *substitutionPipe, statement context.Context) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	pipe.statement = statement
+	context.AfterFunc(statement, func() { _ = pipe.consumer().Close() })
 }
 
 func newDeviceFiles(files Files) *deviceFiles {
@@ -109,7 +135,10 @@ func (self *deviceFiles) deviceInfo(name string) (info fs.FileInfo, ok bool, err
 func (self *deviceFiles) pipe(name string) *substitutionPipe {
 	self.pipes.stateLock.Lock()
 	defer self.pipes.stateLock.Unlock()
-	return self.pipes.namePipes[name]
+	if pipe := self.pipes.namePipes[name]; !pipe.isOver() {
+		return pipe
+	}
+	return nil
 }
 
 // The devices are nobody's to change.
@@ -133,6 +162,12 @@ type substitutionPipe struct {
 	writer *io.PipeWriter
 	// Whether the script's inner commands write and the outer one reads.
 	inward bool
+	// Done once the statement is over that the pipe is for. None before the inner commands begin.
+	statement context.Context
+}
+
+func (self *substitutionPipe) isOver() bool {
+	return self == nil || self.statement != nil && self.statement.Err() != nil
 }
 
 func (self *substitutionPipe) consumer() File {

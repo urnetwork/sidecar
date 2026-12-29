@@ -10,7 +10,6 @@ import (
 	"path"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,8 +37,7 @@ type shell struct {
 	now      func() time.Time
 	zone     *time.Location
 
-	stateLock         sync.Mutex
-	substitutionCount int
+	stateLock sync.Mutex
 	// Redirections whose file couldn't be closed, and so may not be saved, by their place in the script.
 	unsavedPlaces map[uint]bool
 	// The files that redirections gave as standard input, by the stream the interpreter reads each from.
@@ -221,8 +219,41 @@ func (self *script) call(ctx context.Context, args []string) ([]string, error) {
 		return []string{"echo", commandFolder + "/" + args[2]}, nil
 	case args[0] == "hash":
 		return []string{"true"}, nil
+	case args[0] == "echo":
+		return echoAtOnce(args), nil
 	}
 	return args, nil
+}
+
+// An echo that writes its line in one piece, as bash's does: the interpreter's writes word by word, and a tee or a cat
+// at the other end of a pipe then has them one by one.
+func echoAtOnce(args []string) []string {
+	// a longer one goes through a pipe in pieces anyway
+	const longestByteCount = 4096
+	words, ends, byteCount := args[1:], true, 0
+	for 0 < len(words) {
+		flags, ok := strings.CutPrefix(words[0], "-")
+		if !ok || flags == "" || strings.Trim(flags, "neE") != "" {
+			break
+		}
+		if strings.Contains(flags, "e") {
+			// that one is written at once
+			return args
+		}
+		ends = ends && !strings.Contains(flags, "n")
+		words = words[1:]
+	}
+	for _, word := range words {
+		byteCount += len(word) + 1
+	}
+	if len(words) == 0 || longestByteCount < byteCount {
+		return args
+	}
+	flags := "-e"
+	if !ends {
+		flags = "-ne"
+	}
+	return []string{"echo", flags, strings.ReplaceAll(strings.Join(words, " "), `\`, `\\`)}
 }
 
 func (self *script) exec(ctx context.Context, args []string) error {
@@ -372,34 +403,25 @@ func (self *shell) access(ctx context.Context, name string, mode interp.AccessMo
 	return nil
 }
 
+// Makes the pipe of a `<(…)` or `>(…)`. Its name is there until the statement is over that it stands in, whether what is
+// inside has ended or not: a command that opens it late reads all, which may be nothing.
 func (self *shell) substitute(ctx context.Context, operator syntax.ProcOperator) (*interp.ProcSubstFile, error) {
 	reader, writer := io.Pipe()
 	pipe := &substitutionPipe{reader: reader, writer: writer, inward: operator == syntax.CmdIn}
-	name := func() string {
-		self.files.pipes.stateLock.Lock()
-		defer self.files.pipes.stateLock.Unlock()
-		self.substitutionCount += 1
-		// above the numbers a script's own redirections take
-		name := deviceFolder + "/fd/" + strconv.Itoa(self.settings.SubstitutionNumber+self.substitutionCount)
-		self.files.pipes.namePipes[name] = pipe
-		return name
-	}()
+	name := self.files.pipes.add(pipe, self.settings.SubstitutionNumber)
 	// a command that never opens its end must not hold the other one up
 	stop := context.AfterFunc(ctx, func() {
 		_ = reader.Close()
 		_ = writer.Close()
 	})
 	return &interp.ProcSubstFile{
-		Path:         name,
-		OpenSubshell: func(context.Context) (io.ReadWriteCloser, error) { return pipe.inner(), nil },
-		OpenConsumer: func(context.Context, int) (io.ReadWriteCloser, error) { return pipe.consumer(), nil },
-		Cleanup: func() error {
+		Path: name,
+		OpenSubshell: func(statement context.Context) (io.ReadWriteCloser, error) {
+			self.files.pipes.begin(pipe, statement)
 			stop()
-			self.files.pipes.stateLock.Lock()
-			defer self.files.pipes.stateLock.Unlock()
-			delete(self.files.pipes.namePipes, name)
-			return nil
+			return pipe.inner(), nil
 		},
+		OpenConsumer: func(context.Context, int) (io.ReadWriteCloser, error) { return pipe.consumer(), nil },
 	}, nil
 }
 

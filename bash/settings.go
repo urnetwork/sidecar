@@ -23,7 +23,7 @@ type Settings struct {
 	LinkCount int
 	// How many scripts may run inside each other.
 	ScriptDepth int
-	// The number process substitutions count on from, above those a script's redirections take.
+	// The number that process substitutions count down from, above those a script's redirections take.
 	SubstitutionNumber int
 	// How many names mktemp draws before it gives up.
 	NameAttemptCount int
