@@ -166,8 +166,13 @@ func finishUrCalendarLinkSet(ctx context.Context, cli *urCli, tty urTty, params 
 		fmt.Fprintf(tty, "  through   your %s connection %s\n", sidecar.HarnessSanitizeLine(check.Provider), sidecar.HarnessSanitizeLine(check.Connection))
 	}
 	printUrCalendarCheck(tty, check)
-	if params.Egress == sidecar.AclComputeEgressDirect {
+	switch {
+	case check.Egress == sidecar.AclComputeEgressDirect && params.Egress == sidecar.AclComputeEgressDirect:
 		fmt.Fprintf(tty, "Its calls leave from this device's own address, not an exit (--egress direct).\n")
+	case check.Egress == sidecar.AclComputeEgressDirect:
+		fmt.Fprintf(tty, "Your network's rules send its calls from this device's own address, not an exit.\n")
+	case check.Egress != "" && params.Egress == sidecar.AclComputeEgressDirect:
+		fmt.Fprintf(tty, "Your network's rules send its calls through an exit, whatever --egress says.\n")
 	}
 	fmt.Fprintf(tty, "Save this link? [y/N] ")
 	answer, err := tty.readLine()

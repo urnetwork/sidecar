@@ -21,6 +21,7 @@ func TestScrubReservedWire(t *testing.T) {
 		{body: &RedactedBody{}, fields: "original original_kind body erasure_id first reasoning_dropped", kinds: "message uint32 bytes bytes message bool"},
 		{body: &RedactionConfirmBody{}, fields: "decision_ids erasure_ids sweeps full_ids rules_version rules_read_ms", kinds: "bytes bytes message bytes uint32 int64"},
 		{body: &RedactionSweep{}, fields: "decision_id confirm_ids erasure_ids place_count reasoning_count read_ms", kinds: "bytes bytes bytes uint32 uint32 int64"},
+		{body: &ShownAgainBody{}, fields: "eraser_sidecar_id entry_ids", kinds: "bytes bytes"},
 	} {
 		fields := row.body.ProtoReflect().Descriptor().Fields()
 		names := strings.Fields(row.fields)

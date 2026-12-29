@@ -80,6 +80,7 @@ const (
 	RecordKindLedgerScope    RecordKind = 43
 	// DESIGN-COMPUTE.md §37.9's confirms row: a holder's word on a redaction, owner-bound as 62 and 63 are.
 	RecordKindRedactionConfirm RecordKind = 44
+	RecordKindShownAgain       RecordKind = 45
 
 	// 48 to 63: raw capture.
 	RecordKindTranscript RecordKind = 48
@@ -286,6 +287,7 @@ var recordKindRows = map[RecordKind]recordKindRow{
 		name: "redaction_confirm", class: RecordClassLog,
 		body: func() proto.Message { return &protocol.RedactionConfirmBody{} },
 	},
+	RecordKindShownAgain: {name: "shown_again", class: RecordClassLog, body: func() proto.Message { return &protocol.ShownAgainBody{} }},
 
 	RecordKindTranscript: {name: "transcript", class: RecordClassCapture, body: func() proto.Message { return &protocol.TranscriptBody{} }},
 	RecordKindToolCall:   {name: "tool_call", class: RecordClassCapture, body: func() proto.Message { return &protocol.ToolCallBody{} }},

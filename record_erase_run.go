@@ -141,6 +141,16 @@ func (self *RecordEraser) WithSessionBlobs(ctx context.Context, logId Id, entryI
 			}
 		}
 	}
+	// a hidden message's too, whose body no reader gives out (record_hidden_answer.go): its parts are its text as well
+	blobIds, err := reader.hiddenSessionBlobs(ctx, logId, entryIds)
+	if err != nil {
+		return nil, err
+	}
+	for _, blobId := range blobIds {
+		if !slices.Contains(all, blobId) {
+			all = append(all, blobId)
+		}
+	}
 	return all, nil
 }
 

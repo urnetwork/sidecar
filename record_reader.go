@@ -232,6 +232,8 @@ type RecordReadEntry struct {
 	VouchedBy Id
 	// The eraser whose ERASE hides it, zero for any other entry (record_hidden.go).
 	HiddenBy Id
+	// what a hidden entry read as before
+	hiddenState RecordEntryState
 	// Every copy, first read first.
 	Copies []*RecordEntryCopy
 }
@@ -892,6 +894,9 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		return err
 	}
 	if err := self.settleApart(ctx, auth, log, complete); err != nil {
+		return err
+	}
+	if err := self.readShownAgain(ctx, streams, log); err != nil {
 		return err
 	}
 	if err := self.checkChains(ctx, streams, auth, log); err != nil {
@@ -1829,6 +1834,9 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 	if entry.Kind() == RecordKindErasure && entry.Body != nil && entry.Right == RecordEntryRightJudged && self.erasureStands(log.logId, entry) {
 		self.applyErasureEntry(log, entry)
 	}
+	if entry.Kind() == RecordKindShownAgain {
+		self.applyShownAgainEntry(log, entry)
+	}
 	if entry.Kind() == RecordKindCoverage && entry.Body != nil {
 		self.applyCoverageEntry(log, writerId, entry)
 	}
@@ -2533,6 +2541,8 @@ type recordBodySelection struct {
 	selects      func(entry *RecordReadEntry) bool
 	// Takes each body as it opens, the newest entry's first. The reader keeps none: its entry stays deferred.
 	visit func(entry *RecordReadEntry) error
+	// With visit, hidden entries' bodies too, which stay hidden (hiddenSessionBlobs).
+	hidden bool
 	// Fetches the newest entry's body first, so a fetch that runs out of time has kept what the person saw last.
 	newest bool
 }
@@ -2642,7 +2652,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		defer self.stateLock.Unlock()
 		pendings := []*pending{}
 		for _, entry := range log.shownWithLock() {
-			if entry.State != RecordEntryDeferred {
+			if entry.State != RecordEntryDeferred && !(selection.hidden && entry.State == RecordEntryHidden) {
 				continue
 			}
 			index := slices.IndexFunc(entry.Copies, func(entryCopy *RecordEntryCopy) bool { return entryCopy.BodyVersion != 0 })
@@ -3229,7 +3239,7 @@ func recordEraseEntryWithLock(entry *RecordReadEntry) {
 	entry.BodyGeneric = false
 	entry.BodyInvalid = false
 	entry.State = RecordEntryErased
-	entry.HiddenBy = Id{}
+	entry.HiddenBy, entry.hiddenState = Id{}, ""
 }
 
 // The log's entries as read, in read order, each a copy.

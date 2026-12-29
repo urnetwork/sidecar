@@ -560,6 +560,10 @@ verify      per entry, in stream order, on every reader:
             pass, no take-over, no BASE, no refused deposit, no merge, no index mask, no ERASE sent again on a
             restored store. What a person then erases here is this device's own ERASE. An erasure entry of a
             compromised writer hides in the same way. An entry whose key is gone reads erased whoever took it.
+            A person brings a hidden text back with a shown_again entry (section 8), which names the eraser and the
+            entries. Every reader then passes over that eraser's unchecked erasures of them, whether it read the answer
+            before or after them, and the entries read as they would without. An erasure that counts takes them all
+            the same, and another eraser's unchecked one hides them until it is answered too
             A BASE counts by the same rule, though never by an earlier judgement: one that doesn't destroyed no key,
             so a reader goes on reading the entry files it removed while their keys stand
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
@@ -749,6 +753,7 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 42 | `checkpoint` | log | none | T, R | the log's checkpointer | observed | M6 |
 | 43 | `ledger_scope` | log | none | R (owner decision 454) | a log admin's device | approver | M6 |
 | 44 | `redaction_confirm` | log | V | V | the owner's daemon or sdk, or their agents' enclave | observed | second pass, entry 6 |
+| 45 | `shown_again` | log | V | the log of the hidden texts | an approval-capable device: in V one of its owner's, elsewhere a log admin's, each in its own stream | approver | third pass, D-UI-102 |
 | 48 | `transcript` | capture | V | V | the daemon | hook | M3 |
 | 49 | `tool_call` | capture | V | V | the daemon | hook; observed for its own MCP calls | M3 |
 | 50 | `hook_event` | capture | V | V | the daemon | hook; observed for `ur-tty-confirm` (section 5.1) and `human_input` (DESIGN-COMPUTE.md 37.17) | M3 |
@@ -1054,6 +1059,10 @@ message ErasureBody {                       // erasure: §16.8's entry in the er
                                             // which every ERASE note of its erasure names (§16.11's moderation
                                             // row; owner decision 664); never an entry's id, which entry_ids
                                             // alone names
+}
+message ShownAgainBody {                    // shown_again: a person's answer to an erasure nobody can check
+  bytes eraser_sidecar_id = 1;              // 16 B: the removed device whose unchecked erasures it answers
+  repeated bytes entry_ids = 2;             // 1 to 1,024, each once: the entries whose text comes back; more take several
 }
 message ThreadBody {                        // thread (second pass, entry 4)
   bytes thread_id = 1;                      // 16 bytes, the same in every version
@@ -1393,8 +1402,8 @@ class         1 capture        transcript, tool_call, hook_event, file_event, bl
               4 announce       announce (§16.11's keep_days 30, from a newer entry or file or the item's expiry)
               5 request        request, decision, erasure_request
               6 accounting     membership, key, coverage, read, erasure, inventory, disclosure, copy
-              7 log            retention, log_settings, checkpoint, ledger_scope, redaction_confirm: no policy
-                               applies, and they last as long as the log, or a tree could no longer be rebuilt
+              7 log            retention, log_settings, checkpoint, ledger_scope, redaction_confirm, shown_again: no
+                               policy applies, and they last as long as the log, or a tree could no longer be rebuilt
                                (section 10)
               8 bulk           session_blob: a run's large parts, which a policy of their own expires while the
                                nodes that name them stay, a pruned part reading by its size and hash in a rebuild
@@ -1439,6 +1448,8 @@ ur record erase --log l --entry id... --reason r                                
 **Redaction.** A reason-5 erasure names the entries a replacement stands for (section 6.4), under the `erasure_id` that replacement carries, so a device that finds the replacement and no erasure makes it. Its source is the person's where a decision of theirs is among those it carries out, else observed. Any other erasure of an entry, and its expiry, names each replacement of it too. A policy holds a replacement to the class and time of the entry it stands for.
 
 **Who erases.** Only `admin` on the log (§11.12): V's owner, T's and R's repo admins, D's admins and runner (§16.11). An author cannot erase a T entry: a member asks an admin, and an `erasure` entry names nothing to a reader or an ingester unless it sits in the own stream of a device that administered the log at its push. An Owner's or Admin's device that administers T by its role alone files its own `RepoAdmin{add}` before the first erasure a person confirms there, as a vault owner's other device does in V, whether or not it keeps T by then, so the network's log says which device erases before anything goes; an expiry files none. That row, like the one of the `RepoCreate`, counts only while its device writes config heads and is consented (§8.8), so a person whose role ended erases, deletes and reads nothing there by it. An erasure names entries in one log, and §11.12's closure covers an entry's own representations, never its twin or `copy` in another log, so taking a run's facts out of V and T is an erasure in each. `ur record erase` runs §16.8's erasure and writes the `erasure` entry, reason 1 or 3, source `approver`. Erasure cannot be undone, so, like `ur directory erase` (§16.11) and a history drop (D-MCP-32), a person does it: the command lists what it will destroy, saying for a context entry that the run's other entry documents written before the erasure keep the agent label and session ids it gave them, so a person who wants those gone erases the run's other indexed entries too (owner decision 460), and signs only once confirmed on /dev/tty or in an app's UI (§5.8), no MCP tool reaches it, and a command with a harness process as its ancestor is refused, so a prompt-injected agent's shell cannot run it. It refuses a class 7 entry, which lasts as long as the log. A `ur record retention set` that shortens a class's life takes the same refusal, since its next expiry pass erases those entries with no further act. Only expiry, under a policy a person signed, erases with no person at the keys.
+
+**Show them again.** An unchecked erasure hides a text and destroys nothing (section 5.5's hidden row; DESIGN-UI.md D-UI-102). The person answers it in one of two ways, with none chosen ahead. "Keep them erased" is the ordinary erasure above. "Show them again" writes a `shown_again` entry (section 6.4) into the log, source `approver`, naming the removed device and the texts of its that come back. Only a person's act makes one, confirmed on /dev/tty or in an app's UI: no MCP tool reaches it, no schedule, program or agent writes one, and a command with a harness process as its ancestor is refused, as an erasure's is. A reader takes it only where all of this holds, and passes over any other: the writer's right is judged and not only vouched for; it stands in the writer's own stream, since a deposit is no person's word; it names no agent and no action; the writer was at its push's pin a device that answers approvals, so untagged and neither read_only nor ephemeral nor an enclave, and one of V's owner, or in another log its admin; and the writer wasn't removed as lost or stolen since. One in a merged vault's history has no effect, since a vault with hidden texts isn't merged. It undoes no erasure that counts, brings back nothing whose key is gone, and holds for that one eraser: whatever else that device's key signs over the same texts, at whatever pin, hides them no more, while a second removed device's erasure asks again. There is no entry that takes it back: a person who wants the texts gone after all erases them. Search, a page, an export, a fork and an agent's read all take the state from the reader, so a text that is back is back in each.
 
 **Every copy.** An entry's copies are representations of it, so an erasure reaches them all (owner decision 61; REC:221). The eraser reads every stream and deposit ref of the log to its head first, then names in one ERASE each copy's `(key_slot_id, key_index)` (section 5.4's `twice`) and any unconsumed deposit's slot holding the entry, which §11.12's closure row asks for. That slot's key opens a whole batch, so the eraser first ingests the deposit, step 6 refusing the erased entry, and its CONSUME deletes the slot; an ERASE names the slot itself only where ingest cannot run, such as at the storage limit, and the batch's other entries then read as a gap. An ingester's push can still race that read, so ingest refuses an erased entry (section 5.4's step 6), and a log admin's daemon that later reads a live copy of an entry an erasure names ERASEs that copy's row under the same `erasure_id`, at its next sync, with no time limit. So it does where the erasure found no copy at all, the entry still on its way from its device: it made no ERASE then, and its erasure entry names the entry. A reader that holds the ERASE treats every copy as erased, whichever row it named. Where search indexes the entry each copy is its own document (section 7.1), so the erasure's CUT lists each.
 

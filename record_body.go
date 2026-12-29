@@ -96,7 +96,7 @@ type RecordBodySettings struct {
 	RestoredCopyCount int
 	// A read receipt's object ids: 64.
 	ReadObjectCount int
-	// An erasure's entries: 1,024.
+	// An erasure's entries, and those a shown_again answers for: 1,024.
 	ErasureEntryCount int
 	// A redaction decision's postings: 1,000.
 	RedactionPostingCount int
@@ -455,6 +455,17 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 		}
 		for _, entryId := range typed.GetEntryIds() {
 			checks = append(checks, recordBodyRule(len(entryId) == recordIdByteCount, "an erased entry id of %d bytes", len(entryId)))
+		}
+		return errors.Join(checks...)
+	case *protocol.ShownAgainBody:
+		checks := []error{
+			recordBodyRule(recordBodyLength(typed.GetEraserSidecarId(), recordIdByteCount, false), "eraser_sidecar_id of %d bytes", len(typed.GetEraserSidecarId())),
+			recordBodyRule(1 <= len(typed.GetEntryIds()) && len(typed.GetEntryIds()) <= settings.ErasureEntryCount, "%d entries shown again", len(typed.GetEntryIds())),
+		}
+		named := map[string]bool{}
+		for _, entryId := range typed.GetEntryIds() {
+			checks = append(checks, recordBodyRule(len(entryId) == recordIdByteCount && !named[string(entryId)], "an entry id of %d bytes shown again, or one named twice", len(entryId)))
+			named[string(entryId)] = true
 		}
 		return errors.Join(checks...)
 	case *protocol.RedactionBody:

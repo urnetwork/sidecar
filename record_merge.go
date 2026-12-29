@@ -843,9 +843,15 @@ func (self *recordVaultMerge) readSlot(ctx context.Context, slotId Id) (map[uint
 	return rows, nil
 }
 
-// Whether the source's entry is an erasure that names nothing there (recordErasureStands).
+// Whether the source's entry is an erasure that erases nothing there: it names nothing (recordErasureStands), or its
+// writer was removed as compromised, so that it only hides (record_hidden.go), and a person may have shown the texts
+// again, which merged it would erase.
 func (self *recordVaultMerge) erasesNothing(entry *RecordReadEntry) bool {
-	return entry.Kind() == RecordKindErasure && !recordErasureStands(self.sourceAuth, self.args.SourceLogId, entry)
+	if entry.Kind() != RecordKindErasure {
+		return false
+	}
+	_, compromised := self.sourceAuth.CompromisedSince(recordIdOf(entry.Header.Header.GetWriterSidecarId()))
+	return compromised || !recordErasureStands(self.sourceAuth, self.args.SourceLogId, entry)
 }
 
 // One source entry from its copy: keyed, its body inline or joined from its file, where the source reads it with its

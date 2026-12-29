@@ -89,7 +89,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"models.egresses", "models.list", "models.settings", "models.tiers.page", "network.unsaved_work", "network.waiting", "plan.ls", "program.finishes", "program.items",
 		"program.list", "program.show", "program.status", "program.template.checks", "program.template.finding",
 		"program.template.preview", "program.template.report", "record.cost", "record.disclose.plan",
-		"record.erase.plan", "record.log.status", "record.model.show", "record.retention.plan",
+		"record.erase.plan", "record.hidden", "record.log.status", "record.model.show", "record.retention.plan",
 		"record.retention.show", "redactions.list", "redactions.preview", "runs.list", "runs.offers", "search",
 		"search.agents", "search.status", "search.verify", "secrets.choices", "secrets.list", "share.list", "sidecar.enrollment",
 		"sidecar.paused", "socket.list", "socket.listeners", "socket.local", "status", "status.context",

@@ -771,6 +771,10 @@ message ErasureBody {                       // erasure: §16.8's entry in the er
                                             // card held, leaving it out of every card after; never an entry's id, which
                                             // entry_ids alone names; no reader takes it from an erasure entry
 }
+message ShownAgainBody {                    // shown_again: a person's answer to an erasure nobody can check
+  bytes eraser_sidecar_id = 1;              // 16 B: the removed device whose unchecked erasures it answers
+  repeated bytes entry_ids = 2;             // 1 to 1,024, each once: the entries whose text comes back; more take several
+}
 message InventoryBody {                     // inventory: one a sidecar a UTC day it ran anything
   bytes sponsor_member_id = 1;              // the member, or a tagged sidecar's sponsor
   uint32 day = 2;                           // days since 1970-01-01, UTC
