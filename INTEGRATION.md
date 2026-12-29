@@ -24351,16 +24351,16 @@ which could pass here, that owner decision 1599 took out (10.1).
 | START | 7 | 4 | 3 | 0 | 13 | 13 | 27 | 0 | 1 |
 | STORE | 5 | 1 | 3 | 1 | 10 | 9 | 11 | 1 | 0 |
 | HOME | 12 | 3 | 8 | 1 | 17 | 17 | 52 | 0 | 0 |
-| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
+| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 26 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 16 | 0 | 3 |
-| NET | 7 | 3 | 4 | 0 | 11 | 11 | 12 | 0 | 0 |
+| NET | 7 | 3 | 4 | 0 | 11 | 11 | 13 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
 | FIND | 4 | 2 | 2 | 0 | 7 | 7 | 11 | 0 | 0 |
-| MODEL | 10 | 4 | 5 | 1 | 11 | 11 | 19 | 0 | 5 |
+| MODEL | 10 | 4 | 5 | 1 | 11 | 11 | 20 | 0 | 5 |
 | GATE | 4 | 1 | 3 | 0 | 4 | 4 | 3 | 0 | 2 |
 | PAY | 7 | 2 | 5 | 0 | 7 | 7 | 40 | 0 | 4 |
-| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 31 | 0 | 5 |
+| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 32 | 0 | 5 |
 | ENC | 7 | 2 | 5 | 0 | 7 | 7 | 30 | 4 | 4 |
 | TOOL | 4 | 2 | 2 | 0 | 4 | 4 | 19 | 0 | 4 |
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
@@ -24397,7 +24397,8 @@ which could pass here, that owner decision 1599 took out (10.1).
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
-| **All** | **614** | **289** | **304** | **21** | **704** | **697** | **625** | **30** | **51** |
+| WASM | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
+| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **629** | **30** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24514,7 +24515,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [TEAM-1](#team-1) | P0 | hosted | `DeskFinishesTheRecord`, `DesktopJoins`, `FilesItsRepos`, `InTheApp`, `SignsInToTheOtherTeam`, `SwitchesBack`, `TwoDevicesFileAtOnce` (hosted) | — |
 | [TEAM-2](#team-2) | P1 | hosted | `MovesDeeAndCutsOffEd` (hosted) | live leg: Okta or Entra test tenants |
 | [TEAM-3](#team-3) | P1 | hosted | `EnclaveJoinsUnderBen`, `EveryWayInWaitsForBen`, `OwnRole` (hosted) | — |
-| [TEAM-4](#team-4) | P0 | hosted | `NarrowsAContractor` (hosted) | — |
+| [TEAM-4](#team-4) | P0 | hosted | `NarrowsAContractor`, `RulesTaken` (hosted) | — |
 | [TEAM-5](#team-5) | P0 | hosted | `AppAndTerminal`, `LyingKeyServer` (hosted) | — |
 | [TEAM-6](#team-6) | P1 | hosted | `AgentAsks`, `Terminals` (hosted) | — |
 | [TEAM-7](#team-7) | P1 | hosted | `HostedStrongCaaConfiguration` (hosted) | live leg: a test domain |
@@ -24557,7 +24558,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | --- | --- | --- | --- | --- |
 | [NET-1](#net-1) | P0 | hosted, store, island | `Desktop`, `PhoneJoinsAnotherStore` (store); `Names`, `Tun` (hosted); `PairedAgain`, `Phone` (hosted, store) | — |
 | [NET-2](#net-2) | P0 | hosted | `Offices` (hosted) | — |
-| [NET-3](#net-3) | P1 | hosted, store | `Database` (hosted) | — |
+| [NET-3](#net-3) | P1 | hosted, store | `Access`, `Database` (hosted) | — |
 | [NET-4](#net-4) | P1 | hosted | `Traffic` (hosted) | — |
 | [NET-5](#net-5) | P1 | fixture | — | — |
 | [NET-6](#net-6) | P0 | hosted, island | — | — |
@@ -24594,7 +24595,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 <!-- schedule: MODEL -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [MODEL-1](#model-1) | P0 | fake-engine | `ExistingVaultOffline`, `Interruptions`, `PastBudgets`, `SecondPhone` (fake-engine) | — |
+| [MODEL-1](#model-1) | P0 | fake-engine | `ExistingVaultOffline`, `Interruptions`, `NewChatOffline`, `PastBudgets`, `SecondPhone` (fake-engine) | — |
 | [MODEL-2](#model-2) | P2 | fake-engine | — | live leg: a Linux machine with a GPU |
 | [MODEL-3](#model-3) | P0 | default | `Browser`, `Overruns`, `Phone` (default) | live leg: engy, SayGM |
 | [MODEL-4](#model-4) | P1 | default | `MemberCacheSalt`, `PastTheHold` (default) | live leg: Chutes, after its gate |
@@ -24639,7 +24640,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [BOT-1](#bot-1) | P0 | hosted, store, island | `HostedFiles` (hosted) | — |
 | [BOT-2](#bot-2) | P1 | default | `ChildLoop`, `HostedFanout`, `HostedHiring` (default) | — |
 | [BOT-3](#bot-3) | P0 | hosted, store | `Asked`, `Conversation`, `Team` (hosted) | — |
-| [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `OtherWriter`, `Shared`, `Storage`, `Terminal` (hosted) | — |
+| [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `NotChecked`, `OtherWriter`, `Shared`, `Storage`, `Terminal` (hosted) | — |
 | [BOT-5](#bot-5) | P1 | node | `DeskSession`, `OtherMember`, `Page`, `Terminal` (node) | — |
 | [BOT-6](#bot-6) | P0 | recorded-harnesses | `EveryHarness`, `HostedRecorded` (recorded-harnesses) | live leg: each vendor's release |
 | [BOT-7](#bot-7) | P1 | scripted-model, lean-test-policy | `Backstops`, `HostedRecordAndTaint`, `OnPlan` (scripted-model) | live leg: one model the harness bench measured lean |
@@ -25425,6 +25426,9 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 #### 11.4.13 WASM: Go apps
 
 <!-- schedule: WASM -->
+| Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
+| --- | --- | --- | --- | --- |
+| [WASM-14](#wasm-14) | P0 | default | — | — |
 <!-- /schedule -->
 
 ## Appendix A: the compute end-to-end tasks handed to you
