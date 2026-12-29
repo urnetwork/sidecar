@@ -597,6 +597,10 @@ func TestPlanModelsInPicker(t *testing.T) {
 		if row.Disabled != offer || row.Connect != sidecar.PlanIdGrok || row.Group != "Your plans" || row.Worker.RefusedBy != "" || row.Rank != 0 {
 			t.Errorf("%s is offered as %+v", id, row)
 		}
+		// under the privacy tier that it has once the person signed in
+		if row.Tier != sidecar.ModelTierNotPrivate {
+			t.Errorf("%s is offered under the privacy tier %q", id, row.Tier)
+		}
 		// and says how strong a harness the model would run in
 		want := sidecar.HarnessStrengthStrong
 		if id == "grok-larger-high" {
