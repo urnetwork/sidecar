@@ -9,6 +9,7 @@ package sidecar
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -200,6 +201,75 @@ func TestRulesGainedNamesWhatTheNewRulesAllowMore(t *testing.T) {
 		})
 		if count != len(gains) || !reach || slices.ContainsFunc(gains, func(effect *AclPolicyEffect) bool { return !effect.Gains }) {
 			t.Errorf("wider rules allow %d more: %+v", count, gains)
+		}
+	}
+}
+
+// What a change of the rules says of people's own devices, which a rule for everybody's own devices opens and a rule that
+// names every member's devices opens as well: only what neither opened before is gained, and only what neither opens after
+// is lost. The person who saves is warned of a loss only where there is one.
+func TestPeoplesOwnDevicesAreGainedAndLostOnce(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	state := world.net.log.State()
+	base, compile := state.Base(), ConfigCompileRowsOf(state)
+	head, err := world.heads.ReadConfigHead(t.Context(), base.GetConfigVersion(), base.GetConfigHeadSha256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(dst string, more string) string {
+		return `{ "grants": [ { "src": ["autogroup:member"], "dst": ["` + dst + `"], "allow": ["dial"]` + more + ` } ] }`
+	}
+	const web, both = `, "ip": ["tcp:443"]`, `, "ip": ["tcp:443", "tcp:22"]`
+	laptop := "sidecar:" + world.laptop.sidecarId.String()
+	for name, each := range map[string]struct {
+		from string
+		to   string
+		// what is said of the member's own devices, and which of the two warnings of a loss stand
+		own   []string
+		warns []string
+	}{
+		"to everybody's":               {from: testRulesTakenOwn, to: testRulesTakenAll},
+		"from everybody's":             {from: testRulesTakenAll, to: testRulesTakenOwn, warns: []string{AclPolicyWarnYou}},
+		"on a port to everybody's":     {from: grant("autogroup:self", web), to: testRulesTakenAll},
+		"on a port from everybody's":   {from: testRulesTakenAll, to: grant("autogroup:self", web), warns: []string{AclPolicyWarnYou}},
+		"on a port more than before":   {from: grant("autogroup:member", web), to: grant("autogroup:self", both), own: []string{"+own tcp:22"}, warns: []string{AclPolicyWarnYou}},
+		"on a port that only they had": {from: grant("autogroup:self", both), to: grant("autogroup:member", web), own: []string{"-own tcp:22"}, warns: []string{AclPolicyWarnYou}},
+		"from nobody's":                {from: `{ "grants": [] }`, to: testRulesTakenOwn, own: []string{"+own"}},
+		"to nobody's":                  {from: testRulesTakenOwn, to: `{ "grants": [] }`, own: []string{"-own"}, warns: []string{AclPolicyWarnYou, AclPolicyWarnOwn}},
+		"to one of them alone":         {from: testRulesTakenOwn, to: grant(laptop, ""), own: []string{"-own"}, warns: []string{AclPolicyWarnYou, AclPolicyWarnOwn}},
+	} {
+		numbers := map[Id]int{}
+		side := func(policy string) *aclPolicyEffectSide {
+			plan, err := PlanAclSave(t.Context(), &AclSaveInput{Policy: []byte(policy), Head: head, State: state, Now: world.clock.Now(), Random: world.filer.random})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			side, err := newAclPolicyEffectSideOf(state, plan.Head, compile, plan.Rows, plan.Local, numbers)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return side
+		}
+		before, after := side(each.from), side(each.to)
+		effects, warnings := aclPolicyEffects(state, before, after, numbers, world.member, state.TimeMs())
+		own := []string{}
+		for _, effect := range effects {
+			if effect.Kind != AclPolicyEffectOwn || !slices.Contains(effect.Members, world.member) && !slices.ContainsFunc(effect.Devices, func(id Id) bool {
+				return id == world.laptop.sidecarId || id == world.hostId
+			}) {
+				continue
+			}
+			sign := map[bool]string{true: "+", false: "-"}[effect.Gains]
+			own = append(own, strings.TrimSpace(sign+effect.Kind+" "+strings.Join(effect.Ports, " ")))
+		}
+		warns := []string{}
+		for _, warning := range warnings {
+			if warning.Id == AclPolicyWarnYou || warning.Id == AclPolicyWarnOwn {
+				warns = append(warns, warning.Id)
+			}
+		}
+		if !slices.Equal(own, each.own) || !slices.Equal(warns, each.warns) {
+			t.Errorf("%s: %q with the warnings %q, not %q with %q", name, own, warns, each.own, each.warns)
 		}
 	}
 }
