@@ -309,13 +309,14 @@ func (self *EvsGitSyncEngine) filesAlone(ctx context.Context) bool {
 // offline rows). A push is taken then, its update queued for the holder, and a clone or a fetch gets what the mount's
 // repository holds, as this device last read it. Where this device has read nothing of the repo there is nothing to
 // fetch, and git would call it an empty repository. Nor is a repository served that was made again and lacks its history
-// yet (ready): a fetch would prune what the client holds.
+// yet (ready): a fetch would prune what the client holds. A holder that is there and refuses this device takes no push of
+// it later either (evsHolderRefuses).
 func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 	if !errors.Is(err, ErrEvsHolderOffline) || self.awaitsHistory() {
 		return false
 	}
 	if service == daemonGitReceivePack {
-		return true
+		return !evsHolderRefuses(err)
 	}
 	refs, err := self.GitRefs()
 	return err == nil && slices.ContainsFunc(refs, func(ref *EvsGitRef) bool { return ref.Version != 0 })
@@ -324,6 +325,17 @@ func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 // What git hears on a device that knows it is out of the network and cannot read the store: it shows nothing of what it
 // holds (owner decision 816).
 const evsGitOutRefusal = "this computer is no longer one of the network's devices"
+
+// What git hears where the store's holder is there and refuses this device, which may not have read why.
+const evsGitHolderRefusal = "the device that keeps this repo doesn't let this computer in"
+
+// Whether err is the refusal of the store's holder, which is there and denies this device its streams, as it does one that
+// its log has removed or suspended. The transport's error is the same as for a holder that is away (EvsHolderOfflineError),
+// and the device may not know of its removal: api tells it only where api took it out too, which it does at no word of a
+// device that an auth key let in.
+func evsHolderRefuses(err error) bool {
+	return errors.Is(err, ErrEvsHolderOffline) && errors.Is(err, ErrSocketDenied)
+}
 
 // Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
 // anything else, evs out of reach above all, as what may pass.
@@ -338,6 +350,8 @@ func evsGitReadRefusal(err error) string {
 		return "this computer's disk is full: no space left on device for the repo's newest history"
 	case away && offline.Moving:
 		return "this repo is still moving to the hosted store from the device that kept it; try again once it has moved"
+	case evsHolderRefuses(err):
+		return evsGitHolderRefusal
 	case errors.Is(err, ErrEvsHolderOffline):
 		return "the device that keeps this repo is offline, and this computer has read nothing of the repo yet"
 	case errors.Is(err, ErrEvsFirstKeyWaits):
