@@ -40,7 +40,8 @@ func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) stri
 		}
 		at := slices.IndexFunc(items, func(item *urRequestItem) bool { return item.ApprovalId != nil && *item.ApprovalId == approvalId })
 		if 0 <= at {
-			if item := items[at]; (item.Channel == "unlock" || item.Channel == "presence") && slices.Contains(item.Decisions, sidecar.SidecarDecisionApprove) {
+			item := items[at]
+			if (item.Channel == "unlock" || item.Channel == "presence" && !item.KeyMissing) && slices.Contains(item.Decisions, sidecar.SidecarDecisionApprove) {
 				return urApproveOnThisComputer
 			}
 			return urApproveElsewhere

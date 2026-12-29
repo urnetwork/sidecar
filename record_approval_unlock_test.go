@@ -557,11 +557,20 @@ func TestUnlockFollowsTheNetworksPolicy(t *testing.T) {
 func TestAPresenceKeyKeepsItsPlaceInTheTerminal(t *testing.T) {
 	world := newTestUnlockWorld(t)
 	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
+	// a rule that takes no unlock leaves the key alone to approve it here, and says where there is none
+	world.states.documentRefuses = true
+	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || !item.KeyMissing {
+		t.Errorf("with no key and no unlock the terminal lists %+v", item)
+	}
+	world.states.documentRefuses = false
+	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != ApprovalChannelUnlock || item.KeyMissing {
+		t.Errorf("with no key the terminal lists %+v", item)
+	}
 	addTestPresenceKey(t, world.authority)
 	world.authority.stateLock.Lock()
 	world.authority.liveKeys[len(world.authority.liveKeys)-1].MemberId = world.memberId.Bytes()
 	world.authority.stateLock.Unlock()
-	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || item.Review != "" {
+	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || item.Review != "" || item.KeyMissing {
 		t.Errorf("the terminal lists %+v", item)
 	}
 	if item := world.listed(world.remote, own.ApprovalId()); item.Channel != ApprovalChannelUnlock {

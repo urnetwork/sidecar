@@ -166,6 +166,9 @@ type SidecarRequestItem struct {
 	// The rule that governs the action counts no approval on Channel, so Decide signs none here; a denial counts. Read
 	// on a daemon's host alone, as Elsewhere is.
 	Uncounted bool
+	// Channel is presence and no presence key of the person's is registered on this device, so nothing here can sign an
+	// approval. Read on a daemon's host alone.
+	KeyMissing bool
 	// The member's other devices whose approval the rule counts, by name.
 	Elsewhere []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
@@ -583,7 +586,7 @@ func approverChannel(host ApprovalHost, request *StoredApprovalRequest, identity
 // The requests waiting for this device's decision, each rendered, or shown refused. Empty on a device that is no
 // consented, approval-capable device of its member, which shows nothing to sign (D-MCP-14).
 func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestItem, error) {
-	_, identity, own, err := self.standing()
+	authority, identity, own, err := self.standing()
 	if errors.Is(err, ErrSidecarApprovalNotEligible) {
 		return []*SidecarRequestItem{}, nil
 	}
@@ -631,6 +634,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		}
 		if self.host == ApprovalHostDaemon {
 			self.readWhere(ctx, item, waiting.Request, identity.SidecarId, own.MemberId)
+			item.KeyMissing = item.Channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && !approvalHoldsPresenceKey(authority, identity, own)
 		}
 		if item.Channel == ApprovalChannelUnlock || self.asksKey(item.Channel) && render.RequesterSidecarId == identity.SidecarId {
 			if asked, err := self.unlockAsk(ctx, waiting, identity, own, approvalFilesNamed(waiting.Request)); err == nil && counts[item.ApprovalId] == 1 {
