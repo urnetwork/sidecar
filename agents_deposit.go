@@ -636,11 +636,15 @@ func (self *AgentDepositWatch) signal() {
 func (self *AgentDepositWatch) run() {
 	defer close(self.done)
 	pause := &agentsWatchPause{settings: self.client.settings}
+	// ends the wait for the read after a pass that lacked a lease
+	stopAgain := func() bool { return false }
+	defer func() { stopAgain() }()
 	for self.ctx.Err() == nil {
 		select {
 		case <-self.ctx.Done():
 		case <-self.wake:
 		}
+		stopAgain()
 		if self.ctx.Err() != nil {
 			return
 		}
@@ -652,7 +656,10 @@ func (self *AgentDepositWatch) run() {
 			return
 		}
 		wait := pause.after(err)
-		if err != nil {
+		if pause.withoutLease(err, wait) {
+			stopAgain = self.client.clock.AfterFunc(wait, self.signal)
+			wait = self.client.settings.WatchPassMinInterval
+		} else if err != nil {
 			// the next pass tries again
 			self.signal()
 		}
@@ -695,8 +702,8 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	if err == nil {
 		err = readErr
 	}
-	if err == nil {
-		err = leaseErr
+	if err == nil && leaseErr != nil {
+		err = &agentsUnleasedError{err: leaseErr}
 	}
 	return result, err
 }

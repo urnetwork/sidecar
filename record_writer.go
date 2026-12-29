@@ -529,9 +529,10 @@ func (self *SidecarRecord) appendLanded(ctx context.Context, draft *RecordDraft)
 
 // Seals what waits in the spool, for a caller whose own entry must follow it with a number at once. A capture never
 // waits for the network, so in the first moments of a start, before the writer read its own stream, one waits in the
-// spool. A person's act waits for evs in any case. What stops this meets the caller's own entry again.
+// spool. A person's act waits for evs in any case. With nothing in the spool the stream may be unread too, as after a start
+// without a network, and the caller's own entry would be the first to wait there. What stops this meets that entry again.
 func (self *SidecarRecord) sealBacklog(ctx context.Context) {
-	if self.writer.backlogged() {
+	if self.writer.backlogged() || !self.writer.directLogsReady() {
 		_ = self.DrainSpool(ctx)
 	}
 }
