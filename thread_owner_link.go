@@ -5,7 +5,6 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 )
 
@@ -61,19 +60,12 @@ func (self *harnessSidecarThreads) threadAct(ctx context.Context, device, agent 
 // probes neither. ur daemon, which has no member replica, names the member's enclaves alone, as it opens a link to them
 // alone.
 func (self *Sidecar) remoteHarnessNameOf(ctx context.Context, device Id) (string, error) {
-	ctx, capture := self.remoteHarnessListScope(ctx)
-	for {
-		list, targets, _, err := self.remoteHarnessListFor(ctx, capture, remoteHarnessNoProbe, Id{})
-		var busy *memberTeamScopeBusy
-		if errors.As(err, &busy) && busy.wait(ctx) == nil {
-			// a lock that other work held for a moment says nothing of the device
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		return list.joinName("device:"+device.String(), targets)
+	selected := "device:" + device.String()
+	list, targets, _, err := self.remoteHarnessList(ctx, remoteHarnessNoProbe)
+	if err != nil {
+		return "", err
 	}
+	return list.joinName(selected, targets)
 }
 
 // Selects no harness, so a read of the roster probes none.

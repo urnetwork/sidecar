@@ -107,6 +107,9 @@ func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
 			dialed = append(dialed, target.Name)
 			return nil, errDialed
 		},
+		launch: func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error) {
+			return nil, errDialed
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +129,18 @@ func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
 		if _, err := threads.threadAct(t.Context(), incarnation.sidecarId, NewId(), &HarnessRemoteThread{Run: NewId(), Choice: &ThreadChoice{}}); !errors.Is(err, errDialed) ||
 			!slices.Equal(dialed, []string{"enclave:studio"}) {
 			t.Errorf("with a member replica %t, a choice on the enclave's thread dialed %q: %v", replica, dialed, err)
+		}
+	}
+	// harness_run with on, from a session under ur mcp (DESIGN-MCP §51.11): the enclave is found, and a device is not looked for
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: core}}
+	if target, _, err := harness.remoteSubagentTarget(t.Context(), "enclave:studio"); err != nil || target.writer != incarnation.sidecarId {
+		t.Errorf("with no member replica, a helper in the enclave: %v", err)
+	}
+	for on, want := range map[string]string{"desktop": HarnessRemoteSubagentUnavailable, "device:" + desktop.sidecarId.String(): HarnessRemoteSubagentUnavailable,
+		net.sponsorDevice.sidecarId.String(): HarnessRemoteSubagentHere} {
+		var refused *HarnessRemoteSubagentError
+		if _, _, err := harness.remoteSubagentTarget(t.Context(), on); !errors.As(err, &refused) || refused.Code != want {
+			t.Errorf("with no member replica, a helper on %s: %v, want %s", on, err, want)
 		}
 	}
 	dialed = nil
@@ -329,7 +344,7 @@ func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
 		"captureDaemonMemberTeamScope":         {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
 		"withDaemonMemberTeamScope":            {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
-		"captureEnclaveMemberTeamScope":        {"harness_remote_controller.go", "harness_remote_roster.go", "member_team_scope.go"},
+		"captureEnclaveMemberTeamScope":        {"harness_remote_roster.go", "member_team_scope.go"},
 		"captureSettledEnclaveMemberTeamScope": {"enclave_tools.go", "harness_remote_roster.go", "member_team_scope.go"},
 		"withMemberTeamScopeOf":                {"member_team_scope.go", "program_editor_review.go"},
 		"memberTeamScopeCaptureOf":             {"member_team_scope.go", "program_export_sheet.go"},
