@@ -215,6 +215,19 @@ func (self *harnessDeviceLinks) requested(ctx context.Context, identity *Sidecar
 		Name: deviceId.String(), requested: true}, true, nil
 }
 
+// The permission that stands for another member's device, nil for none. Nobody is asked for one.
+func (self *harnessDeviceLinks) stands(ctx context.Context, deviceId Id) *harnessLinkPermit {
+	identity := self.core.currentIdentity()
+	if identity == nil || !self.admitted(ctx) {
+		return nil
+	}
+	target, theirs, err := self.requested(ctx, identity, deviceId)
+	if err != nil || !theirs {
+		return nil
+	}
+	return self.standing(target)
+}
+
 // Whether a person may have given two devices one name: the signed config's names tell a second one of a name apart by
 // a number at its end (ConfigNames), which says nothing to someone who did not number them.
 func harnessLinkNamesAlike(a string, b string) bool {
