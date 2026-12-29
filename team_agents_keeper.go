@@ -459,7 +459,7 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 			next.next = now.Add(teamAgentTryWaitOf(next.count))
 			// kept first: what this files wakes the keeper before it returns
 			self.tried(approvalId, next)
-			err := self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
+			outcome, err := self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
 			if waits, statusErr := teamAgentGrantWaits(inbox, request, held, now); statusErr != nil {
 				err = errors.Join(err, statusErr)
 			} else if !waits {
@@ -469,6 +469,9 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 			}
 			if err == nil {
 				err = errors.New("the network's log hasn't confirmed it")
+				if outcome != nil && outcome.Err != nil {
+					err = fmt.Errorf("%w: %w", err, outcome.Err)
+				}
 			}
 			errs = append(errs, fmt.Errorf("try %d, the next in %s: %w", next.count, teamAgentTryWaitOf(next.count), err))
 			try = next

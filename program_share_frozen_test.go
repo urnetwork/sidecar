@@ -133,7 +133,7 @@ func TestProgramExportCapturesPastAKeychainWrite(t *testing.T) {
 			want error
 		}{
 			{name: "the capture", read: func(ctx context.Context) error {
-				_, err := fixture.host.captureSettledMemberTeamScope(ctx, fixture.net.ownerMemberId)
+				_, err := fixture.host.settleMemberTeamScope(ctx, fixture.host.CaptureMemberTeamScope, fixture.net.ownerMemberId)
 				return err
 			}},
 			// past the capture the read asks for the vault, which the reader here may not read

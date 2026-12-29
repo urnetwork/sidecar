@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -148,10 +149,34 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 
 // The member scope over the daemon's own follower, for the person's own control session (decided 2026-12-23, §7.10): it
 // lists the member's other devices, which asks nothing and opens no link, and opens links to one by the person's
-// permission (harness_device_link.go). An agent's tools, an enclave's commands and a program's export keep the replica's
-// form, which ur daemon has none of.
+// permission (harness_device_link.go). An agent's tools reach the member's enclaves by a form of their own
+// (captureEnclaveMemberTeamScope); another device and a program's export keep the replica's form for them, which ur
+// daemon has none of.
 func harnessDaemonScope(core *Sidecar) memberTeamScopeCapture {
 	return core.captureDaemonMemberTeamScope
+}
+
+// RemoteHarnessSnapshot for ur harness ls, whose daemon method checked that a person calls it from a control session of
+// their own. The member's other devices are listed beside the enclaves, which asks nothing and opens no link, so a live
+// read has the enclaves' agents alone, and of another device's it has names, ids and states.
+func (self *Sidecar) DaemonRemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
+	selected := ""
+	if enclave != "" {
+		selected = self.namedRemoteHarness(ctx, "enclave:"+enclave)
+	}
+	list, err := self.remoteHarnessSnapshot(ctx, harnessDaemonScope(self), selected, live, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range list.Harnesses {
+		if strings.HasPrefix(row.Id, "enclave:") {
+			continue
+		}
+		for i := range row.Agents {
+			row.Agents[i].Summary = nil
+		}
+	}
+	return list, nil
 }
 
 // Leaves names, ids and states in a listing that no link was opened for. What an agent wrote of its own work is for

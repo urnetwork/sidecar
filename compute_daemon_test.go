@@ -24,10 +24,13 @@ import (
 // A daemon hosting one network's Sidecar, the compute methods registered over a client on a scripted api.
 type testComputeDaemonWorld struct {
 	daemon    *Daemon
+	client    *ComputeClient
 	networkId Id
 	transport *scriptedApiTransport
 	checkouts *atomic.Int32
 	price     *atomic.Int64
+	// the period the plans are read with, as JSON, nil for none
+	period *atomic.Pointer[string]
 }
 
 // The world, its api answering redeem with a lot, or code_redeemed for the code the test names refused, and the
@@ -44,9 +47,14 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(contex
 	checkouts := &atomic.Int32{}
 	price := &atomic.Int64{}
 	price.Store(29_990_000_000)
+	period := &atomic.Pointer[string]{}
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
 		"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) {
-			return http.StatusOK, fmt.Sprintf(`{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro","tier":"pro","month_nano_usd":%d},{"plan":"ultra"},{"plan":"team"}],"may_buy":true,"sales_open":true,"network_plan":"network_pro","paygo":{"state":"off"},"price_list":{}}`, price.Load())
+			current := ""
+			if held := period.Load(); held != nil {
+				current = `,"period":` + *held
+			}
+			return http.StatusOK, fmt.Sprintf(`{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro","tier":"pro","month_nano_usd":%d},{"plan":"ultra"},{"plan":"team"}],"may_buy":true,"sales_open":true,"network_plan":"network_pro","paygo":{"state":"off"},"price_list":{}%s}`, price.Load(), current)
 		},
 		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) {
 			checkouts.Add(1)
@@ -106,7 +114,7 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(contex
 			t.Fatal(err)
 		}
 	}
-	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport, checkouts: checkouts, price: price}
+	return &testComputeDaemonWorld{daemon: daemon, client: client, networkId: identity.NetworkId, transport: transport, checkouts: checkouts, price: price, period: period}
 }
 
 // A balance read never purchases credit. The human prompt stays off the
@@ -556,6 +564,35 @@ func TestDaemonComputeTierReviewBeforeCheckout(t *testing.T) {
 	changed := &ComputeCheckout{}
 	if reply.Error != nil || json.Unmarshal(reply.Result, changed) != nil || !changed.Changed || world.checkouts.Load() != 1 {
 		t.Fatalf("matched review %s %v", reply.Result, reply.Error)
+	}
+}
+
+// An app paired with this daemon changes a plan that a store sold: the review it sends back names the device whose app
+// reported that plan, by its id and by its name in the network's config, and holds at the daemon's own read of it. A
+// review that names another device does not.
+func TestDaemonComputeTierReviewOfAStoresPlan(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	phoneId := NewId()
+	world.client.host = &testComputeStoreHost{computeClientHost: world.client.host, names: map[Id]string{phoneId: "Dana's iPhone"}}
+	period := fmt.Sprintf(`{"tier":"mini","state":"active","market":"app_store","start_ms":1,"end_ms":2,"store_sidecar_id":%q}`, phoneId)
+	world.period.Store(&period)
+	network := world.networkId.String()
+	list := world.call(t, DaemonModeControl, DaemonMethodComputeTiers, &DaemonComputeParams{Network: network}, false)
+	tiers := &ComputeTiers{}
+	if list.Error != nil || json.Unmarshal(list.Result, tiers) != nil || tiers.Period == nil || tiers.Period.StoreSidecarId == nil || *tiers.Period.StoreSidecarId != phoneId {
+		t.Fatalf("the plans %s, %v", list.Result, list.Error)
+	}
+	reviewed := tiers.Review(ComputeTierPro)
+	elsewhere, otherId := *reviewed, NewId()
+	elsewhere.Current.StoreSidecarId = &otherId
+	send := func(review *ComputeTierReview) *daemonRpcResponse {
+		return world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, &DaemonComputeCheckoutParams{Network: network, Review: review, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}}, true)
+	}
+	if send(&elsewhere).Error == nil || world.checkouts.Load() != 0 {
+		t.Fatal("a review of another device's plan reached checkout")
+	}
+	if reply := send(reviewed); reply.Error != nil || world.checkouts.Load() != 1 {
+		t.Fatalf("a change of a store's plan: %s, %v, %d checkouts", reply.Result, reply.Error, world.checkouts.Load())
 	}
 }
 

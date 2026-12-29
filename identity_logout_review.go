@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -165,7 +166,12 @@ func (self *Sidecar) logoutVaultEmpty(vaultId Id) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	objectCount, _, err := storageMigrateCountObjects(ctx, client, vaultId)
+	objectCount := int64(0)
+	err := storageMigrateListObjects(ctx, client, vaultId, func(*protocol.EvsListedObject) error {
+		// one says it, and the join's page asks each time it is read
+		objectCount += 1
+		return io.EOF
+	})
 	return storageMigrateHoldsNone(objectCount, err)
 }
 

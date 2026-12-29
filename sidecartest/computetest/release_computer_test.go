@@ -19,9 +19,9 @@ import (
 
 // install.sh as the site serves it, cut to what it does once its checks have passed: the server repository's tests run the
 // real one. It reads the same addresses and leaves the same files.
-const testInstallScript = "#!/bin/sh\nbase=" + computetest.FakeReleaseStatementUrl + "\nartifacts=" + computetest.FakeReleaseArtifactUrl + `
+const testInstallScript = "#!/bin/sh\nlatest=" + computetest.FakeReleaseStatementUrl + "\nartifacts=" + computetest.FakeReleaseArtifactUrl + `
 set -eu
-version=$(curl -fsSL $base/latest.json | sed -n 's/^  "version": "\(.*\)",$/\1/p')
+version=$(curl -fsSL $latest | sed -n 's/^  "version": "\(.*\)",$/\1/p')
 work=$(mktemp -d)
 curl -fsSL -o "$work/ur.tar.gz" "$artifacts/v$version/ur-$version-linux-$(uname -m | sed 's/aarch64/arm64/;s/x86_64/amd64/').tar.gz"
 sudo mkdir -p /usr/local/bin "/usr/local/lib/ur/$version"

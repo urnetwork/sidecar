@@ -75,7 +75,14 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	program, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Pair: pair, Featured: &FakeFeaturedRelease{Json: []byte("[]"),
+	spare, err := NewFakeReleasePair("", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Spare: spare}); !errors.Is(err, ErrFakeReleaseArgs) {
+		t.Fatalf("a spare beside no pair: %v", err)
+	}
+	program, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Pair: pair, Spare: spare, Featured: &FakeFeaturedRelease{Json: []byte("[]"),
 		Identities: map[string]FakeFeaturedIdentity{"stackpack": {Repo: "stackpack/stackpack", Category: "Engineering"}}},
 		Harnesses: []string{"claude", "agy"}, GrokTui: true, Models: []byte(`{"version":7}`), Lacks: []string{"implicit_tag_owners"}})
 	if err != nil {
@@ -89,7 +96,12 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	if err := json.Unmarshal(written[8:8+binary.BigEndian.Uint64(written)], got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != "2026.12.10+2" || !bytes.Equal(got.Ed25519, pair.Keys().Ed25519[0]) || !bytes.Equal(got.Mldsa, pair.Keys().MlDsa87[0].Bytes()) || string(got.Featured) != "[]" ||
+	for index, held := range []*FakeReleasePair{pair, spare} {
+		if len(got.Ed25519) != 2 || len(got.Mldsa) != 2 || !bytes.Equal(got.Ed25519[index], held.Keys().Ed25519[0]) || !bytes.Equal(got.Mldsa[index], held.Keys().MlDsa87[0].Bytes()) {
+			t.Fatalf("the region holds %d and %d keys, and its key %d is not the pair's", len(got.Ed25519), len(got.Mldsa), index)
+		}
+	}
+	if got.Version != "2026.12.10+2" || string(got.Featured) != "[]" ||
 		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" || len(got.Harnesses) != 2 || got.Harnesses[1] != "agy" || !got.GrokTui || string(got.Models) != `{"version":7}` ||
 		len(got.Lacks) != 1 || got.Lacks[0] != "implicit_tag_owners" {
 		t.Fatalf("the region holds %+v", got)

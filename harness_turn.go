@@ -658,7 +658,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			pending = nil
 			followUp = false
 			if !resuming {
-				if err := self.deliverInbox(ctx, newMessages); err != nil {
+				if _, err := self.deliverInbox(ctx, newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 			}

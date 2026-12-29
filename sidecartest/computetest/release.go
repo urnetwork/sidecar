@@ -6,13 +6,10 @@
 //	artifacts       every file all/ur/artifacts.txt lists, by name, and the two uninstall scripts and the browser
 //	                bundle a promotion requires; what a test installs is real (release_packages.go), the rest stand-ins
 //	                a line long, so the statement and the sums always list a whole release
-//	latest.json     ur-release.json's exact form: version, artifacts, signed, expires, sizes
+//	ur-release.json its exact form: version, artifacts, sizes, signed, expires
 //	SHA256SUMS      `shasum -a 256`'s lines over the artifacts and ur-release.json, sorted by name
 //	SHA256SUMS.sig  the Ed25519 key's signature, base64; SHA256SUMS.sigs both keys' with their keys' ids, connect's
 //	                releasesig form; SHA256SUMS.sshsig the Ed25519 key's again for install.sh (owner decision 1149)
-//
-// RsaSignature and MldsaSignature are the two signatures of before that decision. FakeReleaseSite still serves them under
-// the names they had, SHA256SUMS.sig and SHA256SUMS.mldsa, and no `ur` reads them any more.
 //
 // A release broken one way (FakeReleaseBreak) is a good one with that one thing wrong, so what refuses it refuses it
 // for that. release_site.go serves releases.
@@ -41,18 +38,19 @@ type FakeReleaseBreak string
 
 const (
 	// The sums are published without one of their signatures.
-	FakeReleaseNoRsaSignature   FakeReleaseBreak = "no-rsa-signature"
-	FakeReleaseNoMldsaSignature FakeReleaseBreak = "no-mldsa-signature"
+	FakeReleaseNoEd25519Signature FakeReleaseBreak = "no-ed25519-signature"
+	FakeReleaseNoMldsaSignature   FakeReleaseBreak = "no-mldsa-signature"
 	// One signature is another pair's, whole and valid under its own key.
-	FakeReleaseOtherRsaKey   FakeReleaseBreak = "rsa-signature-by-another-key"
-	FakeReleaseOtherMldsaKey FakeReleaseBreak = "mldsa-signature-by-another-key"
-	// One signature is the right key's under another namespace or context.
-	FakeReleaseOtherRsaNamespace FakeReleaseBreak = "rsa-signature-under-another-namespace"
+	FakeReleaseOtherEd25519Key FakeReleaseBreak = "ed25519-signature-by-another-key"
+	FakeReleaseOtherMldsaKey   FakeReleaseBreak = "mldsa-signature-by-another-key"
+	// The signature for install.sh is the right key's under another namespace. ur never reads that one.
+	FakeReleaseOtherInstallNamespace FakeReleaseBreak = "install-signature-under-another-namespace"
+	// The ML-DSA-87 signature is the right key's under another context.
 	FakeReleaseOtherMldsaContext FakeReleaseBreak = "mldsa-signature-under-another-context"
 	// One signature is over other bytes.
-	FakeReleaseRsaOverOtherBytes   FakeReleaseBreak = "rsa-signature-over-other-bytes"
-	FakeReleaseMldsaOverOtherBytes FakeReleaseBreak = "mldsa-signature-over-other-bytes"
-	// The signed sums' line for ur-release.json is not latest.json's.
+	FakeReleaseEd25519OverOtherBytes FakeReleaseBreak = "ed25519-signature-over-other-bytes"
+	FakeReleaseMldsaOverOtherBytes   FakeReleaseBreak = "mldsa-signature-over-other-bytes"
+	// The signed sums' line for ur-release.json is not that of the one served.
 	FakeReleaseOtherStatement FakeReleaseBreak = "statement-not-the-one-listed"
 	// The signed sums hold no line for ur-release.json.
 	FakeReleaseUnlistedStatement FakeReleaseBreak = "statement-not-listed"
@@ -63,8 +61,8 @@ const (
 // Every way a release can be broken, for a test that serves each in turn.
 func FakeReleaseBreaks() []FakeReleaseBreak {
 	return []FakeReleaseBreak{
-		FakeReleaseNoRsaSignature, FakeReleaseNoMldsaSignature, FakeReleaseOtherRsaKey, FakeReleaseOtherMldsaKey,
-		FakeReleaseOtherRsaNamespace, FakeReleaseOtherMldsaContext, FakeReleaseRsaOverOtherBytes,
+		FakeReleaseNoEd25519Signature, FakeReleaseNoMldsaSignature, FakeReleaseOtherEd25519Key, FakeReleaseOtherMldsaKey,
+		FakeReleaseOtherInstallNamespace, FakeReleaseOtherMldsaContext, FakeReleaseEd25519OverOtherBytes,
 		FakeReleaseMldsaOverOtherBytes, FakeReleaseOtherStatement, FakeReleaseUnlistedStatement, FakeReleaseOtherArtifacts,
 	}
 }
@@ -168,11 +166,9 @@ type FakeRelease struct {
 
 	// The artifacts by name.
 	Files map[string][]byte
-	// latest.json's bytes, ur-release.json's in the sums.
-	Statement      []byte
-	Sums           []byte
-	RsaSignature   []byte
-	MldsaSignature []byte
+	// ur-release.json's bytes.
+	Statement []byte
+	Sums      []byte
 	// SHA256SUMS.sig, SHA256SUMS.sigs and SHA256SUMS.sshsig.
 	Signature        []byte
 	Signatures       []byte
@@ -256,10 +252,10 @@ func (self *FakeRelease) sum() {
 	}
 	switch self.Break {
 	case FakeReleaseOtherStatement:
-		sums["ur-release.json"] = append(bytes.Clone(self.Statement), ' ')
+		sums[FakeReleaseStatementName] = append(bytes.Clone(self.Statement), ' ')
 	case FakeReleaseUnlistedStatement:
 	default:
-		sums["ur-release.json"] = self.Statement
+		sums[FakeReleaseStatementName] = self.Statement
 	}
 	names := make([]string, 0, len(sums))
 	for name := range sums {
@@ -281,86 +277,60 @@ func (self *FakeRelease) sum() {
 	}
 }
 
-// Signs the sums as Break leaves it. What is wrong with the RSA key's signature is wrong with the Ed25519 key's too,
-// whose raw one has no namespace: that break is in the one for install.sh alone.
+// Signs the sums as Break leaves it.
 func (self *FakeRelease) sign() error {
-	rsaPair, mldsaPair := self.Pair, self.Pair
-	rsaNamespace, mldsaContext := FakeReleaseContext, FakeReleaseContext
-	installNamespace, releaseContext := FakeInstallNamespace, releasesig.ReleaseContext
-	rsaMessage, mldsaMessage := self.Sums, self.Sums
+	ed25519Pair, mldsaPair := self.Pair, self.Pair
+	namespace, context := FakeInstallNamespace, releasesig.ReleaseContext
+	ed25519Message, mldsaMessage := self.Sums, self.Sums
 	otherMessage := append([]byte("other "), self.Sums...)
-	if self.Break == FakeReleaseOtherRsaKey || self.Break == FakeReleaseOtherMldsaKey {
-		// a pair no build pins and no key statement announces
+	switch self.Break {
+	case FakeReleaseOtherEd25519Key, FakeReleaseOtherMldsaKey:
+		// a pair no build pins
 		other, err := NewFakeReleasePair("another holder", 1)
 		if err != nil {
 			return err
 		}
-		if self.Break == FakeReleaseOtherRsaKey {
-			rsaPair = other
+		if self.Break == FakeReleaseOtherEd25519Key {
+			ed25519Pair = other
 		} else {
 			mldsaPair = other
 		}
-	}
-	switch self.Break {
-	case FakeReleaseOtherRsaNamespace:
-		rsaNamespace, installNamespace = "ur-compute-policy", "ur-compute-policy"
+	case FakeReleaseOtherInstallNamespace:
+		namespace = "ur-compute-policy"
 	case FakeReleaseOtherMldsaContext:
-		mldsaContext, releaseContext = "ur-compute-policy", "ur-compute-policy"
-	case FakeReleaseRsaOverOtherBytes:
-		rsaMessage = otherMessage
+		context = "ur-compute-policy"
+	case FakeReleaseEd25519OverOtherBytes:
+		ed25519Message = otherMessage
 	case FakeReleaseMldsaOverOtherBytes:
 		mldsaMessage = otherMessage
 	}
-	rsaSignature, err := rsaPair.SignRsa(rsaNamespace, rsaMessage)
-	if err != nil {
-		return err
-	}
-	mldsaSignature, err := mldsaPair.SignMldsa(mldsaContext, mldsaMessage)
-	if err != nil {
-		return err
-	}
-	installSignature, err := rsaPair.SignInstall(installNamespace, rsaMessage)
-	if err != nil {
-		return err
-	}
-	mldsaLine, err := mldsaPair.mldsaLine(releaseContext, mldsaMessage)
-	if err != nil {
-		return err
-	}
 	sigLines := []releasesig.SigLine{}
-	if self.Break != FakeReleaseNoRsaSignature {
-		ed25519Line := rsaPair.ed25519Line(rsaMessage)
-		self.RsaSignature, self.InstallSignature = rsaSignature, installSignature
-		self.Signature = []byte(base64.StdEncoding.EncodeToString(ed25519Line.Signature) + "\n")
-		sigLines = append(sigLines, ed25519Line)
+	if self.Break != FakeReleaseNoEd25519Signature {
+		installSignature, err := ed25519Pair.SignInstall(namespace, ed25519Message)
+		if err != nil {
+			return err
+		}
+		line := ed25519Pair.ed25519Line(ed25519Message)
+		self.InstallSignature = installSignature
+		self.Signature = []byte(base64.StdEncoding.EncodeToString(line.Signature) + "\n")
+		sigLines = append(sigLines, line)
 	}
 	if self.Break != FakeReleaseNoMldsaSignature {
-		self.MldsaSignature = mldsaSignature
-		sigLines = append(sigLines, mldsaLine)
+		line, err := mldsaPair.mldsaLine(context, mldsaMessage)
+		if err != nil {
+			return err
+		}
+		sigLines = append(sigLines, line)
 	}
 	self.Signatures = releasesig.RenderSigs(sigLines)
 	return nil
 }
 
-// The same artifacts signed again at another time, by the same pair or a newer one, as the holders' refresh does.
-func (self *FakeRelease) Refresh(signed time.Time, pair *FakeReleasePair) (*FakeRelease, error) {
-	if pair == nil {
-		pair = self.Pair
-	}
-	return NewFakeRelease(&FakeReleaseArgs{
-		Version: self.Version, Pair: pair, Signed: signed, Files: self.Files,
-		Settings: &FakeReleaseSettings{
-			Lifetime:           self.Expires.Sub(self.Signed),
-			OtherArtifactNames: DefaultFakeReleaseSettings().OtherArtifactNames,
-		},
-	})
-}
-
-// The published files `ur release verify` and install.sh read, by name, for a folder of a release.
+// The published files ur and install.sh read of a release beside its artifacts, by name.
 func (self *FakeRelease) Published() map[string][]byte {
-	published := map[string][]byte{"ur-release.json": self.Statement, releasesig.Sha256SumsName: self.Sums, releasesig.SigsName: self.Signatures}
+	published := map[string][]byte{FakeReleaseStatementName: self.Statement, releasesig.Sha256SumsName: self.Sums, releasesig.SigsName: self.Signatures}
 	if self.Signature != nil {
-		published[releasesig.SigName], published["SHA256SUMS.sshsig"] = self.Signature, self.InstallSignature
+		published[releasesig.SigName], published[FakeReleaseInstallSignatureName] = self.Signature, self.InstallSignature
 	}
 	return published
 }

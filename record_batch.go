@@ -623,12 +623,27 @@ func (self *recordWriter) Flush(ctx context.Context) error {
 	return self.pump(ctx, true)
 }
 
+// Flush, which ends once sent holds: what others recorded since waits for the loop's next pass, and where another pass
+// took the caller's entries along nothing is sent. Many agents that close at once so share their pushes, and none waits
+// for what the others go on recording.
+func (self *recordWriter) flushUntil(ctx context.Context, sent func() bool) error {
+	return self.pumpUntil(ctx, true, sent)
+}
+
 // One pass over every queue: each due log sends plans until one fails or nothing is due. A log whose key was made past
 // what this device has read holds up no other: it goes again at its next attempt.
 func (self *recordWriter) pump(ctx context.Context, force bool) error {
+	return self.pumpUntil(ctx, force, func() bool { return false })
+}
+
+// pump, which ends between two pushes once enough holds.
+func (self *recordWriter) pumpUntil(ctx context.Context, force bool, enough func() bool) error {
 	ctx = withoutGkmPinWait(ctx)
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
+	if enough() {
+		return nil
+	}
 	if owner := self.privateQueue; owner != nil {
 		if !owner.enter(self.boundStreams()) {
 			return ErrRecordStreamsUnavailable
@@ -640,6 +655,9 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 	}
 	errs := []error{}
 	for _, logId := range self.queueLogIds() {
+		if enough() {
+			break
+		}
 		self.atStep("sending log " + logId.String())
 		if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); ok && !deposit {
 			if err := self.adopt(ctx, logId); err != nil {
@@ -654,7 +672,7 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 				continue
 			}
 		}
-		for {
+		for !enough() {
 			if err := ctx.Err(); err != nil {
 				return err
 			}

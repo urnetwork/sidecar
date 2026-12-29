@@ -229,11 +229,12 @@ func (self *Sidecar) programExportRead(ctx context.Context, id Id) (*programExpo
 
 // The signed capture time of the program's first version, found by following version's links back through the vault's
 // complete verified history, so a later favorite, trust or rename never moves the manifest's created (§29.8). Taken
-// from the export candidate's controller (85ef67b1).
+// from the export candidate's controller (85ef67b1). It is of what its own sync read: another's, cut off since the
+// version was read, would leave the history incomplete, and the export refused though nothing in the vault is amiss.
 func programExportCreated(ctx context.Context, store *ProgramStore, vaultId Id, version *ProgramVersion) (time.Time, error) {
 	var created time.Time
 	programId := version.Program.Id
-	err := store.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
+	err := store.record.Reader().syncPinned(ctx, vaultId, func(log *recordReadLog, _ *recordPins) {
 		if log == nil || !log.complete {
 			return
 		}

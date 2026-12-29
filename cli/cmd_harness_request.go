@@ -114,7 +114,8 @@ func (self *urHarnessAttach) requestManagement(ctx context.Context, tty urTty, d
 	case sidecar.HarnessManagementRefused:
 		return fmt.Errorf("the owner of device %s said no; you can ask again after %s", device, until)
 	case sidecar.HarnessManagementNoRule:
-		return fmt.Errorf("this network's rules don't let you ask to manage device %s, or not for so long; an Owner or Admin can add a requests rule for ssh, which `ur acl push` files", device)
+		return fmt.Errorf("this network's rules don't let you ask to manage device %s, or not for so long; an Owner or Admin can add a requests rule for ssh, which `ur acl push` files. "+
+			"In a team with agent_requests on, a teammate's own device is asked for one session at a time instead: `ur agents team` lists those they show", device)
 	case sidecar.HarnessManagementGranted:
 	default:
 		return sidecar.ErrHarnessRpcRefused
