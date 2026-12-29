@@ -58,8 +58,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -646,6 +648,8 @@ type evsHttp struct {
 	// nothing waits
 	writeCount  int
 	writesEnded chan struct{}
+	// how many of them each route has, for the log of who waits
+	writeRoutes map[string]int
 	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
 	fetches bool
 	// whether that browser says its device has no network, where no read is asked for again
@@ -765,15 +769,22 @@ func (self *evsHttp) endpointUntilSwapped() (*evsHttpEndpoint, <-chan struct{}) 
 	return self.currentEndpoint(), self.swapped
 }
 
-// Counts a request that may write from before it takes its endpoint until its answer: the function ends it.
-func (self *evsHttp) beginWrite() func() {
+// Counts a request of route that may write from before it takes its endpoint until its answer: the function ends it.
+func (self *evsHttp) beginWrite(route string) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.writeCount += 1
+	if self.writeRoutes == nil {
+		self.writeRoutes = map[string]int{}
+	}
+	self.writeRoutes[route] += 1
 	return func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.writeCount -= 1
+		if self.writeRoutes[route] -= 1; self.writeRoutes[route] == 0 {
+			delete(self.writeRoutes, route)
+		}
 		if self.writeCount == 0 && self.writesEnded != nil {
 			close(self.writesEnded)
 			self.writesEnded = nil
@@ -783,7 +794,7 @@ func (self *evsHttp) beginWrite() func() {
 
 // Closed once no request that may write is under way, nil where none is. After a setEndpoint, none that began before it
 // is left then: each is answered, or has failed at its caller, which still holds what it sent.
-func (self *evsHttp) writesUnderWay() <-chan struct{} {
+func (self *evsHttp) writesUnderWay() *RetiredStorageWrites {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.writeCount == 0 {
@@ -792,7 +803,7 @@ func (self *evsHttp) writesUnderWay() <-chan struct{} {
 	if self.writesEnded == nil {
 		self.writesEnded = make(chan struct{})
 	}
-	return self.writesEnded
+	return &RetiredStorageWrites{ended: self.writesEnded, routes: slices.Sorted(maps.Keys(self.writeRoutes))}
 }
 
 // The endpoint an attempt takes now.
@@ -1133,7 +1144,7 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoi
 // gave it: the queue, the journals and the cache go by the store in use.
 func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
 	if call.role != evsScopeRead {
-		defer self.beginWrite()()
+		defer self.beginWrite(call.route)()
 	}
 	endpoint, err := self.endpointFor(ctx)
 	if err != nil {
