@@ -151,6 +151,35 @@ func TestADeviceThatLeftStartsAgainOnItsOwnIsland(t *testing.T) {
 	}
 }
 
+// A device that was off while the store it uses moved up to the hosted one and came home, and left it, still has what it
+// learned of the move as it begins its own island: the island's log is its own all the same, with nobody else to ask.
+func TestADeviceThatLeftReadsItsIslandsLogAtHome(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	phoneId, laptopId, repoId := NewId(), NewId(), NewId()
+	device := newTestStorageSidecar(t, instance, phoneId)
+	device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, "{}"))
+	kept := storageStateStoreRef(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &laptopId, GenesisSha256: storageCurrentTestGenesis("the store that left it")})
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId, record.StoreInUse = string(StorageModeNetwork), &laptopId, &kept
+	}); err != nil {
+		t.Fatal(err)
+	}
+	device.hostedRepos().add(repoId)
+	device.hostedRepos().setLog(true)
+	if err := device.selectNewIsland(phoneId, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, inUse := device.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeIsland, &phoneId) {
+		t.Fatalf("the island it began: %+v", inUse)
+	}
+	// also once it starts again before the island has its Genesis
+	for _, running := range []*Sidecar{device, newTestStorageSidecar(t, instance, phoneId)} {
+		if repos := running.hostedRepos(); repos.has(repoId) || repos.hasLog() {
+			t.Errorf("the hosted store is held to have the island's log: %t, a repo of the store left: %t", repos.hasLog(), repos.has(repoId))
+		}
+	}
+}
+
 // Its person can name the island the network's store before the pass that ends the going over: the going over ends all the
 // same, and the device seals and serves in it. While its Genesis, its log or its holder is not the island's own, it goes on.
 func TestALeftDeviceNamedAtOnceEndsItsGoingOver(t *testing.T) {

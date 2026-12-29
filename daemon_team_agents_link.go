@@ -82,7 +82,9 @@ func (self *daemonTeamAgentLinks) open(ctx context.Context, call *DaemonCall, re
 		return nil
 	}
 	_, err := links.permit(ctx, "device:"+ref.DeviceId.String())
-	if errors.Is(err, ErrRemoteHarnessUnavailable) {
+	// the person's no is one of these too, and a caller hears it
+	refusal := (*HarnessLinkRefusal)(nil)
+	if errors.Is(err, ErrRemoteHarnessUnavailable) && !errors.As(err, &refusal) {
 		// what was given ended meanwhile
 		return nil
 	}
