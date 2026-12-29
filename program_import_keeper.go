@@ -348,16 +348,26 @@ func (self *programImportOwner) wakeImport(ctx context.Context, b programImportB
 // The name of the running import that has been idle the longest, empty where every one that runs has a turn. The log has
 // why each other that runs is not it.
 func (self *programImportOwner) oldestIdleImport(ctx context.Context) string {
-	passed := func(which string, why any) {
-		if self.member.log != nil {
-			self.member.log.Infof("[import] %s is not offered to be stopped for another's start: %v", which, why)
-		}
-	}
 	items, err := self.ListImports(ctx)
 	if err != nil {
-		passed("any import", err)
+		self.notOffered("any import", err)
 		return ""
 	}
+	return self.oldestIdleOf(ctx, items, self.keptState)
+}
+
+// Says in the log why an import is not offered.
+func (self *programImportOwner) notOffered(which string, why any) {
+	if self.member.log != nil {
+		self.member.log.Infof("[import] %s is not offered to be stopped for another's start: %v", which, why)
+	}
+}
+
+// oldestIdleImport among items by what look, keptState but in a test, finds of each: one that moved under its look is
+// looked at again, as for its own page.
+func (self *programImportOwner) oldestIdleOf(ctx context.Context, items []*ProgramImportProgress,
+	look func(ctx context.Context, receipt *ProgramImportProgress) (*programImportState, *programImportFacts, error)) string {
+	passed := self.notOffered
 	oldest, name := time.Duration(0), ""
 	for _, item := range items {
 		which := "the import of enclave " + item.Reference.Enclave
@@ -365,8 +375,12 @@ func (self *programImportOwner) oldestIdleImport(ctx context.Context) string {
 			passed(which, "this device holds no receipt of it that reads")
 			continue
 		}
-		state, facts, err := self.keptState(ctx, item)
-		if err != nil {
+		var state *programImportState
+		var facts *programImportFacts
+		if err := self.settings.readImport(ctx, self.importClock(), func() (err error) {
+			state, facts, err = look(ctx, item)
+			return err
+		}); err != nil {
 			passed(which, err)
 			continue
 		}
