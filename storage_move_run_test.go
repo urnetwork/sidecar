@@ -612,6 +612,7 @@ func TestAnotherDevicesMoveHasTheNetworksNameForIt(t *testing.T) {
 
 		// the page before a move names the device that has the storage the same way
 		moves.mover = nil
+		moves.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity, StorageMoveOpen: true})
 		moves.sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &nasId, "", true })
 		served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices, LogDeviceName: ""} })
 		if look, err := moves.Look(t.Context()); err != nil || look == nil || look.Blocked != StorageMoveBlockedDevice || look.BlockedName != "nas" {

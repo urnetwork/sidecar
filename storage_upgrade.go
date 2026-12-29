@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -106,6 +107,9 @@ func (self *storageTeamMover) Look(ctx context.Context) (*StorageTeamLook, error
 	if source.ref.Mode == StorageModeIsland && self.sidecar.storageJoinIslandWaits() {
 		return nil, nil
 	}
+	if moved, err := self.onlyCleans(source); err != nil || moved {
+		return nil, err
+	}
 	hosted, err := hostedLogStand(ctx, source.api)
 	if err != nil {
 		return nil, err
@@ -125,6 +129,24 @@ func (self *storageTeamMover) Look(ctx context.Context) (*StorageTeamLook, error
 		return self.lookOn(ctx, source)
 	}
 	return self.lookAt(ctx, source)
+}
+
+// Whether everything of source is with our servers, and this device still uses it only until it has cleaned up what it
+// kept, which may take days (§11.13.1): its move is done for the person (SidecarMigration.shownState), and nothing is left
+// to offer.
+func (self *storageTeamMover) onlyCleans(source *storageUpgradeSource) (bool, error) {
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return false, ErrStorageMoveAway
+	}
+	migrations, err := engine.List()
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool {
+		return migration.toServers() && migration.State != SidecarMigrationDone && migration.shownState() == SidecarMigrationDone &&
+			bytes.Equal(migration.Source.GenesisSha256, source.ref.GenesisSha256)
+	}), nil
 }
 
 // The look at a storage whose log the hosted store has, or is writing, while this device's record of that move is lost:
