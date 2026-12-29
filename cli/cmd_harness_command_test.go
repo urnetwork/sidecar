@@ -51,6 +51,13 @@ func TestUrHarnessCommandHelpWithoutAnyRun(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "help", "jobs", "read"}); code != urExitOk || !strings.Contains(stdout.String(), "jobs read") {
 		t.Fatalf("help %d %q %q", code, stdout.String(), stderr.String())
 	}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "help", "skills", "read"}); code != urExitOk || !strings.Contains(stdout.String(), "skills read <name>") {
+		t.Fatalf("help %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if params, _, err := urHarnessCommandParams([]string{"skills", "read", "sidecar-go"}); err != nil || !slices.Equal(params.Words, []string{"skills", "read", "sidecar-go"}) {
+		t.Fatalf("words %+v %v", params, err)
+	}
 	cli.stdinIsTerminal = func() bool { return true }
 	if code := cli.main(t.Context(), []string{"ur", "evs", "write", "ur://acme/docs/test.md"}); code != urExitUsage || !strings.Contains(stderr.String(), "stdin") {
 		t.Fatalf("stdin %d %q", code, stderr.String())
