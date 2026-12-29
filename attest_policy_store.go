@@ -54,9 +54,6 @@ var ErrComputePolicyStale = errors.New("compute policy older than the newest hel
 // An offered policy of the newest held version with other bytes: one version has one document.
 var ErrComputePolicyConflict = errors.New("compute policy conflicts with the one held at its version")
 
-// SidecarEventComputePolicyChanged tells readers to refresh the disclosures of the newest verified policy.
-const SidecarEventComputePolicyChanged SidecarEventKind = "compute_policy_changed"
-
 // What NewComputePolicyStore builds on.
 type ComputePolicyStoreArgs struct {
 	// The component's sealed directory. Required.

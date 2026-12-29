@@ -53,6 +53,16 @@ func (self *AclGrantAsk) harnessRequest() bool {
 	return self != nil && slices.Contains(self.Allow, protocol.AclAction_ACL_ACTION_SSH)
 }
 
+// Whether target is a person's own device in a network whose people ask for one session at a time. Nobody asks for all of
+// it there: such a grant has no spending limit, and what the sessions answer would go out unread.
+func (self *AclState) harnessAskedBySession(target AclSubject, now time.Time) bool {
+	if self == nil {
+		return false
+	}
+	features, ok := self.view.(aclAuthFeatureView)
+	return ok && features.AuthFeatureOn(AuthFeatureAgentRequests) && self.harnessDeviceMember(target, now.UnixMilli()) != (Id{})
+}
+
 // The destination owner for a single Harness request. An admitted
 // agents' incarnation names its sponsor only for this purpose. It
 // remains a tagged sidecar for every general ownership decision.
@@ -77,9 +87,7 @@ func (self *AclState) harnessRequestOwner(rule *protocol.AclRequestRule, ask *Ac
 	member := self.harnessDeviceMember(AclSidecarSubject(ask.Subject), now.UnixMilli())
 	target := AclSidecarSubject(id)
 	owner := self.harnessDeviceMember(target, now.UnixMilli())
-	if owner != (Id{}) && ask.agent == nil && features.AuthFeatureOn(AuthFeatureAgentRequests) {
-		// where people ask for one session at a time, nobody asks for all of a person's device: such a grant has no
-		// spending limit, and what the sessions answer would go out unread
+	if ask.agent == nil && self.harnessAskedBySession(target, now) {
 		return Id{}
 	}
 	if owner == (Id{}) {

@@ -824,11 +824,17 @@ func deviceSealHolder(acl *AclState, device Id, memberId Id, now time.Time) bool
 	return acl.ConsentedFor(device, memberId) || acl.EvsMember(device, memberId, now)
 }
 
-// See deviceSealHost: §8.5's one predicate.
+// See deviceSealHost: §8.5's one predicate. This device holds nothing once its signed removal stands beside its log
+// (ConfigClient.TakeRemoval), whose state still counts it in.
 func (self *deviceSealSidecarHost) consented(device Id, memberId Id) (bool, error) {
 	state, err := self.state()
 	if err != nil {
 		return false, err
+	}
+	if follower := self.sidecar.ConfigFollower(); follower != nil {
+		if client := follower.Client(); client != nil && client.Removed(device) {
+			return false, nil
+		}
 	}
 	acl, err := state.Acl()
 	if err != nil {
