@@ -952,6 +952,16 @@ func (self *programStandingEffect) Stands(ctx context.Context, effectKey []byte,
 	return bytes.Equal(key[:], effectKey), nil
 }
 
+// err, which kept a use of an approval from writing its schedule. Not done is the approval's end, so it is said only of an
+// err that speaks of the schedule. One that says that the use was stopped, that the vault's other writers overtook a read
+// or that a store gave no answer leaves the approval the person's, to be used again.
+func programStandingNotDone(ctx context.Context, err error) error {
+	if ctx.Err() != nil || evsReadOvertaken(err) || harnessStoreAway(err) || StoreUnanswered(err) {
+		return err
+	}
+	return errors.Join(ErrSidecarEffectNotDone, err)
+}
+
 // Writes the schedule's kind-59 version for the approval approvalId names, once per effect key: the version already
 // written where its header's action_id is the use's, else, where the history still lets the approval stand, a new one.
 // reviewed is what the review held of the schedule.
@@ -969,7 +979,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		return nil, self.logReadFailure(approvalId, err)
 	}
 	if err := self.openAgentsRepo(ctx, record, approval.Schedule.RunnerSidecarId); err != nil {
-		return nil, errors.Join(ErrSidecarEffectNotDone, err)
+		return nil, programStandingNotDone(ctx, err)
 	}
 	write := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
@@ -1001,7 +1011,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			return nil, fmt.Errorf("%w: %s", ErrSidecarEffectNotDone, start.Reason)
 		}
 		if _, err := self.resolvedReviewers(ctx, start.Version, approval, programReviewFile, store); err != nil {
-			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+			return nil, programStandingNotDone(ctx, err)
 		}
 		schedule := &approval.Schedule
 		previous, err := catalog.admit(ctx, store, vaultId, schedule)
@@ -1021,7 +1031,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			}
 		}
 		if current, err := self.reviewTiming(ctx, approval); err != nil || current != reviewed.timing {
-			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramStandingNotCovered)
+			return nil, programStandingNotDone(ctx, ErrProgramStandingNotCovered)
 		}
 		// no narrowing: a new approval starts from the scope the person approved
 		body := &protocol.ProgramScheduleBody{

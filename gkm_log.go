@@ -16,6 +16,9 @@
 //	         same migration takes the records that an earlier one took (checkFormLog)
 //	refused  a repo of the state whose records are of another log isn't followed, and nothing this device does by itself
 //	         ends that: it raises an alarm (alarmOtherLog)
+//	moving   but for a repo that a move of this device's own names and has not ended (GkmGroupClientArgs.OwnMove). Its
+//	         RepoCreate stands in the new log before the form that brings its keys, for as long as the move waits, for
+//	         room there, say. It isn't followed either, and no alarm says so
 
 package sidecar
 
@@ -159,10 +162,12 @@ func (self *gkmGroupManager) recordsFloor(newest *gkmHeldGeneration) (*bridge.Au
 	return held.generation.Rotate.GetAuth(), nil
 }
 
-// errGkmOtherLog, with an alarm the first time this process meets it for a repo that state holds: this device goes on
-// reading what it kept of the repo and follows it no further. A repo of the other log alone is nothing to follow here.
+// errGkmOtherLog, with an alarm the first time this process meets it for a repo that state holds and no move of this
+// device's own is about: this device goes on reading what it kept of the repo and follows it no further. A repo of the
+// other log alone is nothing to follow here.
 func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGeneration) error {
-	if !self.otherLogAlarmed && state.Repo(self.repoId) != nil {
+	ownMove := self.client.args.OwnMove
+	if !self.otherLogAlarmed && state.Repo(self.repoId) != nil && (ownMove == nil || !ownMove(self.repoId)) {
 		self.otherLogAlarmed = true
 		self.client.alarm(&GkmAlarm{
 			Kind: GkmAlarmRefused, RepoId: self.repoId, GroupId: Id(newest.generation.Rotate.GetGroupId()),

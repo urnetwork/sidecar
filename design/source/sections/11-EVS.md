@@ -2335,7 +2335,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
           goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
-          it taken yet, is taken for that one, and git hears nothing of the change; a device that took the store over itself delivers what it had waiting to its own
+          it taken yet, is taken for that one, and git hears nothing of the change, nor does it of one that comes while it
+          reads a repo; a device that took the store over itself delivers what it had waiting to its own
           store, and the files, git pushes and record pushes it writes meanwhile go behind that until the last of
           it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
           record push that a device made while it held the store itself goes to the next holder too, once that
@@ -6531,8 +6532,9 @@ never     a query, which documents match it, or which trigrams documents share: 
        GET /evs/v1/repos/<id>/refs[?moved_after=<push sequence>], /log?ref=&since=
   POST /evs/v1/repos/<id>/slots/delete (admin, the team directory's included);  POST|DELETE /evs/v1/subscriptions
        EvsSubscriptionRequest, GET ?repo_id= EvsSubscriptionsReply (11.10's lease row)
-  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its through_version the one a
-       drop now would keep} -> 202 {preview_id}; 429 past evs_drop_previews_per_day; one at a time a repo, P2
+  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its map_parts empty, since the
+       answer gives them, its through_version the one a drop now would keep} -> 202 {preview_id}; 429 past
+       evs_drop_previews_per_day; one at a time a repo, P2
   GET  /evs/v1/repos/<id>/drops/preview/<preview_id> (admin) -> state, progress, list_match per path, versions,
        frees, shared, inline, packed, young, snapshot;  GET /evs/v1/repos/<id>/drops (r) -> each drop's state,
        progress and freed bytes, a held drop reading done and leaving the list when its done twin would (owner

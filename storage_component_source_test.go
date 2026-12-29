@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -94,6 +95,47 @@ func TestStorageComponentKeepsTheIslandItLeftAsTheMovesSource(t *testing.T) {
 	if component.Service() != nil || component.sourceService(source) != nil {
 		t.Fatal("Close left a store open")
 	}
+}
+
+// The key client of a device asks its own moves about a repo: one it is still bringing, or was told to leave out, it names,
+// and one that is over there or that no move names it doesn't. The newest move that names a repo answers.
+func TestAKeyClientKnowsWhatItsOwnMovesBring(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId, holderId := NewId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	args, err := sidecar.GkmGroupClientArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moving, left, freed, waiting, stranger := NewId(), NewId(), NewId(), NewId(), NewId()
+	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	destination := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}
+	names := func(when string, want ...Id) {
+		t.Helper()
+		for name, repoId := range map[string]Id{"moving": moving, "left out": left, "freed": freed, "waiting": waiting, "of no move": stranger} {
+			if got := args.OwnMove(repoId); got != slices.Contains(want, repoId) {
+				t.Errorf("%s, the repo %s: its own move names it %t", when, name, got)
+			}
+		}
+	}
+	record := func(state SidecarMigrationState, repos ...*SidecarMigrationRepo) {
+		t.Helper()
+		if err := sidecar.StorageMigrations().save(&SidecarMigration{
+			MigrationId: NewId(), Reason: SidecarMigrationDesignated, State: state,
+			Source: source, Destinations: []StorageStoreRef{destination}, Destination: &destination, Repos: repos,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names("with no move")
+	record(SidecarMigrationClashed,
+		&SidecarMigrationRepo{RepoId: moving, Admin: true, Step: SidecarMigrationStepPlaced},
+		&SidecarMigrationRepo{RepoId: left, Admin: true, Step: SidecarMigrationStepSkipped},
+		&SidecarMigrationRepo{RepoId: freed, Admin: true, Step: SidecarMigrationStepFreed},
+		&SidecarMigrationRepo{RepoId: waiting, Admin: true})
+	names("with the store full", moving, left, waiting)
+	record(SidecarMigrationDone, &SidecarMigrationRepo{RepoId: left, Admin: true, Step: SidecarMigrationStepFreed})
+	names("once a later move brought the one left out", moving, waiting)
 }
 
 // The device that held the network's store until another took it, and that the log then let go, opens the store it gave
