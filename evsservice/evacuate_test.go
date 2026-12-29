@@ -1645,10 +1645,9 @@ func TestEvacuationPacksNoRawParcelThatLacksAnEntry(t *testing.T) {
 	refIds := []sidecar.Id{fixture.check.refId, testId("another ref")}
 	records := []*ContainerRecord{}
 	for i, refId := range refIds {
-		recordBytes := append([]byte{byte(protocol.EvsBatchRecordType_EVS_BATCH_PUSH)}, "a small push"...)
-		records = append(records, &ContainerRecord{RefId: refId, Version: 1, Bytes: recordBytes, Place: &protocol.EvsPlace{
-			Minute: 29_000_000, Instance: 7, Seq: uint32(i), Offset: sidecar.EvsBatchHeaderByteCount, Length: uint32(len(recordBytes)),
-		}})
+		// a record as its batch held it, and the batch itself nowhere in the store
+		batch := newContainerTestBatch(t, 29_000_000, uint32(i), repoId, refId, 1, []protocol.EvsBatchRecordType{protocol.EvsBatchRecordType_EVS_BATCH_PUSH})
+		records = append(records, batch.records...)
 	}
 	parcel, err := BuildContainer(protocol.EvsContainerKind_EVS_CONTAINER_PARCEL, records, nil)
 	if err != nil {
