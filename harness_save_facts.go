@@ -174,6 +174,8 @@ const (
 	HarnessSaveWordShareUsed         = "share_used"
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
+	HarnessSaveWordRefineOn          = "refine_on"
+	HarnessSaveWordRefineOff         = "refine_off"
 	HarnessSaveWordSupportAgents     = "support_agents_on"
 	HarnessSaveWordSupportLogs       = "support_logs_on"
 	HarnessSaveWordSupportReports    = "support_reports_on"
