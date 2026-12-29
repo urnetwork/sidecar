@@ -266,6 +266,9 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	// 2: the retry path. A use reserved before a crash lost what the person typed with it, so it is asked for again here:
 	// asked for by the effect itself, the wait would end the use not_done
 	if existing != nil {
+		if action.mayRetry != nil && !action.mayRetry(approvalId) {
+			return nil, ErrApprovalRefused
+		}
 		if asking, ok := action.Effect.(SidecarAskingEffect); ok && !now.After(self.completeBy(plan)) {
 			plan.asks = asking.Asks(ctx, existing.EffectKey)
 		}

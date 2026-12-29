@@ -269,10 +269,15 @@ func (self *ApprovalApprover) countingState() SpendState {
 
 // The requests that wait for this device's member: the log's unanswered ones, and those an approval stands on whose rule
 // still wants this member's. None whose grant the network's log holds: its answer was filed where this device does not
-// read, and the grant is what it asked for.
+// read, and the grant is what it asked for. Where the store gives no answer, what record_approval_away.go says.
 func (self *ApprovalApprover) waiting(ctx context.Context) ([]*RecordPendingApproval, error) {
-	pending, err := self.log.Pending(ctx)
+	pending, isSilent, err := self.pendingInLog(ctx)
 	if err != nil {
+		if isSilent {
+			if away := self.waitingAway(); 0 < len(away) {
+				return away, nil
+			}
+		}
 		return nil, err
 	}
 	log, ok := self.log.(approverApprovals)

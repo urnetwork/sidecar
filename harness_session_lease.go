@@ -60,8 +60,10 @@ type harnessSessionLease struct {
 	proof    context.Context
 	endProof context.CancelFunc
 	// what the last look said and when, and whether it was only late; changed is closed at each change of it
-	standing      sessionStanding
-	askedAt       time.Time
+	standing sessionStanding
+	askedAt  time.Time
+	// when a look or a claim last said that this device has the session, zero for never
+	heldAt        time.Time
 	isLate        bool
 	changed       chan struct{}
 	takingAnswers *storeAnswers

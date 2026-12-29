@@ -15,6 +15,10 @@
 // first (kinds 23-27 in their tainted cases, §7.8's last bullet), is the gate's and SAFE's: this file presents and
 // waits.
 //
+// While the store is silent the run has no claim: the action then waits for it (harness_session_standing.go), but for one that the person
+// approves on this device since (actsAway). So they are asked whatever a grant or that check would say, and once the claim is there again
+// what waits is judged anew.
+//
 // Safe for concurrent use.
 
 package sidecar
@@ -24,6 +28,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -173,10 +179,6 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	}
 	payloadSha256 := request.Action.PayloadSha256()
 	step := self.actStep(action, payloadSha256[:], call)
-	action.mayReserve = func(approvalId Id) bool {
-		// the mark comes last, right before the effect
-		return (call == nil || call.mayReserve(approvalId)) && step.begin(ctx, approvalId)
-	}
 	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
 	action.Uses = request.Uses
@@ -230,13 +232,27 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			self.emitLeft(announcedIds)
 			return nil, err
 		}
-		if !self.lease.admitsAction(ctx) {
+		// without the claim the person alone lets the action go (actsAway), and only silence has them asked
+		isAway := !self.lease.admitsAction(ctx)
+		if isAway && !self.asksAway() {
 			self.emitLeft(announcedIds)
 			return nil, ErrSessionActionWaits
 		}
+		isHeldBack := atomic.Bool{}
+		action.mayRetry = func(approvalId Id) bool {
+			mayAct := !isAway || self.lease.actsNow() || self.actsAway(approvalId)
+			if !mayAct {
+				isHeldBack.Store(true)
+			}
+			return mayAct
+		}
+		action.mayReserve = func(approvalId Id) bool {
+			// the mark comes last, right before the effect
+			return action.mayRetry(approvalId) && (call == nil || call.mayReserve(approvalId)) && step.begin(ctx, approvalId)
+		}
 		actVersion := self.openActs.judgedVersion()
 		action.earlier = step.look(ctx)
-		action.asksPerson = step.asksPerson
+		action.asksPerson = step.asksPerson || isAway
 		if step.isDone() {
 			return nil, step.alreadyDone(ctx, announcedIds)
 		}
@@ -244,6 +260,10 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		step.end(ctx, action.Outcome)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
+			if err != nil && isHeldBack.Load() {
+				self.emitLeft(announcedIds)
+				return nil, ErrSessionActionWaits
+			}
 			if err == nil {
 				call.noteUse(action.Outcome)
 				self.emitGateDecisions(action.Outcome, announcedIds)
@@ -291,6 +311,9 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			presentedWith = status
 			continue
 		}
+		if isAway && !step.asksPerson {
+			self.judgeOnceHeld()
+		}
 		// nothing new for the gate (no decision yet, or one it did not count): the loop parks the call where it may,
 		// else waits for the approval to move
 		if loopCall != nil && loopCall.parkable != nil && loopCall.parkable() {
@@ -330,12 +353,57 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 				self.emitResolved(approvalId)
 				return nil, fmt.Errorf("%w: %w: approval %s", ErrHarnessApprovalRefused, ErrApprovalCancelled, approvalId)
 			}
-			moved = harnessApprovalMoved(status, now) || step.isJudged()
+			moved = harnessApprovalMoved(status, now) || step.isJudged() || isAway && self.lease.actsNow()
 			presentedWith = now
 		}
 		// the gate may be able to spend the approval and run the effect now
 		setWaiting(false)
 	}
+}
+
+// The approvals that can say whether the person gave one on this device while its store was silent, after since (record_approval_away.go).
+type harnessAwayApprovals interface {
+	approvedAway(approvalId Id, since time.Time) bool
+}
+
+var _ harnessAwayApprovals = (*harnessGateApprovals)(nil)
+
+// See harnessAwayApprovals.
+func (self *harnessGateApprovals) approvedAway(approvalId Id, since time.Time) bool {
+	return self.gate.Inbox().approvedAway(approvalId, since)
+}
+
+// Whether the person can be asked for an action that has no claim.
+func (self *HarnessRun) asksAway() bool {
+	_, canSay := self.approvals.(harnessAwayApprovals)
+	_, isOffline := self.lease.offlineSince()
+	return canSay && isOffline
+}
+
+// The one exception to an outward action's need of the claim (DESIGN-COMPUTE 7.10): the store is silent, and the person approved this very
+// request on this device since then. What nobody decided there and then waits, as does what was approved elsewhere or before, and an approval
+// of which this process can't say when it was given.
+func (self *HarnessRun) actsAway(approvalId Id) bool {
+	approvals, canSay := self.approvals.(harnessAwayApprovals)
+	if !canSay || approvalId == (Id{}) {
+		return false
+	}
+	heldAt, isOffline := self.lease.offlineSince()
+	return isOffline && approvals.approvedAway(approvalId, heldAt)
+}
+
+// Has what the person was asked for without the claim judged again once it is there: a grant, or this device's own check, counts then.
+func (self *HarnessRun) judgeOnceHeld() {
+	if !self.isAskedAway.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		isHeld := self.lease.awaitHeld(self.lease.ctx, time.Time{}) && self.lease.awaitCard(self.lease.ctx, time.Time{}, true) == nil
+		self.isAskedAway.Store(false)
+		if isHeld {
+			self.openActs.judged()
+		}
+	}()
 }
 
 // Why a call asks for nothing more: its context ended, or its agent was stopped. A call's context can end a moment after

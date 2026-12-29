@@ -221,15 +221,17 @@ func (self *harnessSessionLease) cardWorks(ctx context.Context) error {
 	return err
 }
 
-// Waits for the card until a time, nil at once where the agent has one.
+// Waits for the card until a time, zero for no end; nil at once where the agent has one.
 func (self *harnessSessionLease) awaitCard(ctx context.Context, until time.Time, isPatient bool) error {
 	late := self.lateCard()
 	if !late.isOpen() {
 		return nil
 	}
 	over := make(chan struct{})
-	stop := ClockAfterFuncAt(self.claims.clock, until, func() { close(over) })
-	defer stop()
+	if !until.IsZero() {
+		stop := ClockAfterFuncAt(self.claims.clock, until, func() { close(over) })
+		defer stop()
+	}
 	return late.await(ctx, over, isPatient)
 }
 

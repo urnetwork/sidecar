@@ -90,6 +90,8 @@ type HarnessRun struct {
 	readerTargets harnessReaderTargets
 	// the outward acts that may already have been done (harness_act_mark.go)
 	openActs harnessOpenActs
+	// the person was asked for an action without the session's claim, which is waited for (judgeOnceHeld)
+	isAskedAway atomic.Bool
 	// Serialize the private and container transitions on a measured guest.
 	crossingLock harnessCrossingLock
 	harness      *Harness
