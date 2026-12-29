@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -31,8 +30,11 @@ func newTestDirectoryLeaveWorld(t *testing.T) *testDirectoryLeaveWorld {
 	t.Helper()
 	self := &testDirectoryLeaveWorld{testTeamAccessWorld: newTestTeamAccessWorld(t)}
 	network, addresses := self.network, self.addresses()
-	network.SetServiceSettings(&protocol.ServiceSettings{AuthFeatures: uint32(sidecar.AuthFeatureTeamRoles)})
 	self.client = self.standing(self.running, network)
+	// a network's first head turns it on (config_bootstrap.go)
+	if !self.client.State().AuthFeatureOn(sidecar.AuthFeatureTeamRoles) {
+		t.Fatal("the network begins without team_roles")
+	}
 
 	left := network.Clock().Now().Add(-48 * time.Hour).UnixMilli()
 	follows := func(label string) (*sidecar.DirectoryGroup, string) {

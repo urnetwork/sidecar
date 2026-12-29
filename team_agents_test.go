@@ -492,20 +492,21 @@ func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	if request := world.request(t); request == nil || request.State != DirectoryRequestApproved || !request.Landing {
 		t.Errorf("while nobody knows, the request reads %+v", request)
 	}
-	world.clock.advance(teamAgentTryWait - time.Second)
+	// the log's time moves with the device's: api dates what it takes by its own
+	world.advance(teamAgentTryWait - time.Second)
 	if posts, _ := wakes(); posts != 0 {
 		t.Errorf("%d posts before the wait was over", posts)
 	}
-	world.clock.advance(time.Second)
+	world.advance(time.Second)
 	if posts, again := wakes(); posts == 0 || posts > first || again != 2*teamAgentTryWait {
 		t.Errorf("after the first wait %d posts, the first try made %d, the next in %s", posts, first, again)
 	}
-	world.clock.advance(teamAgentTryWait)
+	world.advance(teamAgentTryWait)
 	if posts, _ := wakes(); posts != 0 {
 		t.Errorf("%d posts though the second wait is longer", posts)
 	}
 	world.api.answers = nil
-	world.clock.advance(teamAgentTryWait)
+	world.advance(teamAgentTryWait)
 	if _, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
 		t.Errorf("once api answers there is no access, the next in %s", again)
 	}
