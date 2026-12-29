@@ -148,8 +148,9 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 
 // The member scope over the daemon's own follower, for the person's own control session (decided 2026-12-23, §7.10): it
 // lists the member's other devices, which asks nothing and opens no link, and opens links to one by the person's
-// permission (harness_device_link.go). An agent's tools, an enclave's commands and a program's export keep the replica's
-// form, which ur daemon has none of.
+// permission (harness_device_link.go). An agent's tools reach the member's enclaves by a form of their own
+// (captureEnclaveMemberTeamScope); another device and a program's export keep the replica's form for them, which ur
+// daemon has none of.
 func harnessDaemonScope(core *Sidecar) memberTeamScopeCapture {
 	return core.captureDaemonMemberTeamScope
 }
