@@ -306,12 +306,25 @@ func TestFakeReleaseSiteServesReplaysAndLogs(t *testing.T) {
 	if _, body, err := releaseGet(t, site.Client(), latest); err != nil || !bytes.Equal(body, older.Statement) {
 		t.Fatalf("a replay does not serve the older statement: %v", err)
 	}
+	// GitHub answers every file of the Latest by its name alone, and none of a release that isn't the Latest
+	index := len(site.Requests())
+	for name, want := range older.Published() {
+		if status, body, err := releaseGet(t, site.Client(), computetest.FakeReleaseLatestUrl+"/"+name); err != nil || status != http.StatusOK || !bytes.Equal(body, want) {
+			t.Errorf("the Latest's %s answers %d: %v", name, status, err)
+		}
+	}
+	name := computetest.FakeReleaseArtifactName("0.4.5-1", computetest.FakeReleaseTarGz, "linux", "arm64")
+	if status, _, err := releaseGet(t, site.Client(), computetest.FakeReleaseLatestUrl+"/"+name); err != nil || status != http.StatusNotFound {
+		t.Errorf("a file of another release answers %d among the Latest's: %v", status, err)
+	}
+	if asked := site.StatementsAsked(index); asked != 1 {
+		t.Errorf("the newest statement was asked for %d times among the Latest's files", asked)
+	}
 	if err := site.Replay("0.4.6-1"); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
 		t.Fatalf("a replay of a release never promoted: %v", err)
 	}
 
-	index := len(site.Requests())
-	name := computetest.FakeReleaseArtifactName("0.4.5-1", computetest.FakeReleaseTarGz, "linux", "arm64")
+	index = len(site.Requests())
 	status, body, err := releaseGet(t, site.Client(), computetest.FakeReleaseArtifactUrl+"/v0.4.5-1/"+name)
 	if err != nil || status != http.StatusOK || !bytes.Equal(body, newer.Files[name]) {
 		t.Fatalf("the archive answers %d: %v", status, err)
@@ -324,7 +337,7 @@ func TestFakeReleaseSiteServesReplaysAndLogs(t *testing.T) {
 		t.Fatalf("a download reads %q", read)
 	}
 	// a check asks once which release is the Latest, whatever redirects it follows from there
-	if asked := site.StatementsAsked(0); asked != 3 || site.StatementsAsked(index) != 0 {
+	if asked := site.StatementsAsked(0); asked != 4 || site.StatementsAsked(index) != 0 {
 		t.Fatalf("the newest statement was asked for %d times, and %d by a download", asked, site.StatementsAsked(index))
 	}
 	for name, want := range newer.Published() {
@@ -340,6 +353,9 @@ func TestFakeReleaseSiteServesReplaysAndLogs(t *testing.T) {
 	for _, name := range []string{releasesig.SigName, computetest.FakeReleaseInstallSignatureName} {
 		if status, _, err := releaseGet(t, site.Client(), computetest.FakeReleaseArtifactUrl+"/v0.4.5-1/"+name); err != nil || status != http.StatusNotFound {
 			t.Errorf("%s of a release without one answers %d: %v", name, status, err)
+		}
+		if status, _, err := releaseGet(t, site.Client(), computetest.FakeReleaseLatestUrl+"/"+name); err != nil || status != http.StatusNotFound {
+			t.Errorf("%s of a Latest without one answers %d: %v", name, status, err)
 		}
 	}
 	if err := site.CheckAnonymous(0, "0.4.2", "dana"); err != nil {
