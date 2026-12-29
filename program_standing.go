@@ -879,7 +879,9 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 		return nil, fmt.Errorf("%w: the use spends another action than this schedule's approval", ErrSidecarEffectNotDone)
 	}
 	if self.pending != (Id{}) && spend.ApprovalId != self.pending {
-		return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
+		// The request names another approval than the one the person gave. Not done would be the end of theirs, and it
+		// stays there for the request that names it.
+		return nil, ErrProgramVersionConflict
 	}
 	if change := self.draftChange; change != nil {
 		request := change.request
