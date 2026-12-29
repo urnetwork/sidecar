@@ -128,6 +128,69 @@ func TestModelCallWaitsForTheHeadsPolicy(t *testing.T) {
 	}
 }
 
+// The calendar goes by the network's rules too: a person who checks a link's password, or an agent that reads the
+// calendar, as another device's statement lands is not told that the provider did not answer (TOOL-3). It fails closed
+// where the policy never comes, and a device without any is refused at once.
+func TestCalendarWaitsForTheHeadsPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	clock := &testReadRuleClock{now: testAttestNow}
+	fixture.core.clock = clock
+	transport, err := newSidecarCalendarTransport(fixture.core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := newSidecarCalendarTools(fixture.core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance := func(connect string) {
+		entry := fixture.extend(connect)
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+	}
+	for _, test := range []struct {
+		name           string
+		before, behind string
+		ask            func() error
+	}{
+		{name: "a call's session", before: `{"services":["alpha"]}`, behind: `{"services":["zeta"]}`, ask: func() error {
+			_, err := transport.policy(t.Context())
+			return err
+		}},
+		{name: "an agent's tool", before: `{"services":["beta"]}`, behind: `{"services":["eta"]}`, ask: func() error {
+			return tools.enabled(t.Context())
+		}},
+	} {
+		advance(test.before)
+		if _, err := fixture.core.ComputePolicy(); !errors.Is(err, ErrComputePolicyUnread) {
+			t.Fatalf("%s: the fixture's head is not ahead of its policy: %v", test.name, err)
+		}
+		waits := 0
+		clock.waited = func() {
+			waits += 1
+			if waits == 2 {
+				fixture.compileACL()
+			}
+		}
+		if err := test.ask(); err != nil || waits != 2 {
+			t.Fatalf("%s: while the policy was installed: %v after %d waits", test.name, err, waits)
+		}
+
+		advance(test.behind)
+		clock.waited = nil
+		began := clock.now
+		if err := test.ask(); !errors.Is(err, ErrComputePolicyUnread) || clock.now.Sub(began) != DefaultModelsKeySettings().ReadRuleMovedTimeout {
+			t.Fatalf("%s: a policy that never came: %v after %s", test.name, err, clock.now.Sub(began))
+		}
+		fixture.compileACL()
+	}
+	clock.waited = func() { t.Fatal("a device without a policy waited for one") }
+	fixture.replica.follower.aclEngine = nil
+	if _, err := transport.policy(t.Context()); !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("a device without a policy: %v", err)
+	}
+}
+
 // A model call by way of an enclave is judged at both its ends, each of which installs a statement's policy at a moment of
 // its own. An end asked in the moment before waits for that policy, and refuses where the policy never comes (MODEL-9).
 func TestEnclaveModelRouteWaitsForTheHeadsPolicy(t *testing.T) {

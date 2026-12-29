@@ -52,6 +52,12 @@ func HarnessHeldMessageCountForTest(sidecar *Sidecar) (int, error) {
 	return count, nil
 }
 
+// The entry of an open run in this device's registry, for a test that reads it across a restart.
+func HarnessVaultTestOpenRunFile(sidecar *Sidecar, runId Id) (SidecarStore, string, error) {
+	store, err := sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
+	return store, harnessOpenRunName(runId), err
+}
+
 // Binds the local fixture's config poster before it registers a native agent.
 func SetHarnessVaultTestStatementPoster(sidecar *Sidecar, poster EvsFileStatementFunction) (func(), error) {
 	evs := sidecar.EvsClient()

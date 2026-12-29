@@ -549,9 +549,14 @@ type ForwarderArgs struct {
 	// forward_client_lapsed, so a host answers true only once its sink holds the lapse's pending, and no status reports
 	// a lapse while the posture still serves its state. Nil never.
 	ClientLapsed func() bool
-	Store        ForwarderStore
-	Keys         ForwarderKeys
-	Sink         ForwarderSink
+	// Hears the status that shows a compile the sink took, after each and once at the start for one in force since
+	// before a restart: on the loop's goroutine with no lock of the Forwarder's held, so it may call into the sink and
+	// the keys. The sink has its new state before any status shows its compile, so what a host does by a status, a key
+	// set's promotion (4.2.6's C8), it does from here and not from its sink. Nil tells no one.
+	Compiled func(status ForwarderStatus)
+	Store    ForwarderStore
+	Keys     ForwarderKeys
+	Sink     ForwarderSink
 	// The zones the private names answer under and the labels the network's zone publishes (§12.9), as the component kept
 	// them from the app's last hand-over, until SetNameZones gives others. Nil answers no name: a forwarding token may not
 	// read the network's label, so only the app can tell.
@@ -1169,6 +1174,9 @@ func (self *Forwarder) start() {
 	case decision.State == BridgeSinkEnforcing && self.shareSignersUnread():
 		// the shares' signers went with the process
 		self.wantCompileAt(startedAt)
+	}
+	if self.args.Compiled != nil && self.compiledInForce() {
+		self.args.Compiled(self.Status())
 	}
 }
 

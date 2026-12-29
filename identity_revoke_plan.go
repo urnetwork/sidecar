@@ -197,12 +197,15 @@ type sidecarRevokePlanSettings struct {
 	// How long one look for the keys of all the inboxes of a plan, or of the list of open changes, may take
 	// (config_inbox_keys.go, config_member_cosign.go).
 	inboxKeyLook time.Duration
+	// How long a role's plan, a role change or a cosign waits for api's count of the Team's paid seats
+	// (config_member_seats.go).
+	teamSeatsLook time.Duration
 }
 
 // The preview limits a Sidecar starts with.
 func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
 	return &sidecarRevokePlanSettings{previewMaxCount: 32, vaultReadTimeout: 5 * time.Second,
-		inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second, inboxKeyLook: 5 * time.Second}
+		inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second, inboxKeyLook: 5 * time.Second, teamSeatsLook: 5 * time.Second}
 }
 
 // The previews a Sidecar holds, in memory only, under their own lock.

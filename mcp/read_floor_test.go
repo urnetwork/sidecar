@@ -416,3 +416,63 @@ func TestMcpFloorHoldsASessionsOpenThreads(t *testing.T) {
 	}
 	check("the handle lost while the threads were read", false, 3, 3)
 }
+
+// Every R tool the daemon lists and every ur:// resource it serves is refused to a session on the person's own plan,
+// whatever family it belongs to (DESIGN-COMPUTE §47.6), before its arguments or its URI are looked at. Only skill_read
+// answers, which gives the release's own text.
+func TestMcpFloorHoldsEveryReadToolAndResource(t *testing.T) {
+	const version = "2025-11-25"
+	env := newTestEvsRepoEnv(t)
+	env.server.settings.Support = sidecar.DefaultSupportSettings()
+	env.server.settings.Support.ServiceEnabled = true
+	catalog := NewDaemonMcpCatalog(env.server, nil)
+	catalog.Install(env.server)
+	resources := NewDaemonMcpResources(t.Context(), env.server)
+	resources.Install()
+	conn := env.conn(version)
+	process := env.claude.Process().Identity
+	uris := map[string]string{
+		"ur://acl/grants": "", mcpSupportResourceUri: "", "ur://approval/{id}": McpApprovalUri(sidecar.NewId()),
+		"ur://evs/{repo}/{+path}": McpEvsUri(env.general, "notes.md"), "ur://mail/{alias}": "ur://mail/dana",
+		"ur://mail/{repo}/{month}/{message}": "ur://mail/" + env.general.String() + "/2026-12/" + sidecar.NewId().String(),
+		"ur://record/{log}":                  "ur://record/" + sidecar.NewId().String(),
+		"ur://record/{log}/{entry}":          "ur://record/" + sidecar.NewId().String() + "/" + sidecar.NewId().String(),
+	}
+	for _, floor := range []struct {
+		rule sidecar.ComputeModelRule
+		why  string
+	}{{sidecar.ComputeModelRuleTeeOnly, "Not private is off"}, {sidecar.ComputeModelRuleFloor, "Your team allows models in a TEE or on your device"}} {
+		env.tools.setReadFloor(floor.rule, process, sidecar.Id{}, nil)
+		released := []string{}
+		for _, tool := range catalog.sorted() {
+			if tool.tier != McpTierRead {
+				continue
+			}
+			if tool.release {
+				released = append(released, tool.tool.Name)
+				continue
+			}
+			response := env.callTool(conn, version, tool.tool.Name, map[string]any{})
+			if response.Error == nil || response.Error.Code != McpCodeRefused || !strings.Contains(response.Error.Message, floor.why) {
+				t.Errorf("%s under %s answered %s %+v", tool.tool.Name, floor.rule, response.Result, response.Error)
+			}
+		}
+		if len(released) != 1 || released[0] != sidecar.HarnessToolSkillRead {
+			t.Errorf("under %s these tools answer without the floor: %v", floor.rule, released)
+		}
+		for _, template := range resources.Templates() {
+			uri, known := uris[template]
+			if !known {
+				t.Errorf("the resource family %s has no URI here", template)
+				continue
+			}
+			if uri == "" {
+				uri = template
+			}
+			response := conn.call("resources/read", map[string]any{"uri": uri})
+			if response.Error == nil || response.Error.Code != McpCodeRefused || !strings.Contains(response.Error.Message, floor.why) {
+				t.Errorf("%s under %s answered %s %+v", uri, floor.rule, response.Result, response.Error)
+			}
+		}
+	}
+}

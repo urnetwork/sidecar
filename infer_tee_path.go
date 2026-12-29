@@ -881,7 +881,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	if err != nil || opened == nil {
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerSealing, newInferError(InferErrorTeeUnverified, "the answer does not open under the call's envelope"))
 	}
-	emit(&InferEvent{Kind: InferEventAttestation, Attest: invocation.attestation})
+	emit(&InferEvent{Kind: InferEventAttestation, Attest: invocation.attestation, requestId: plan.requestId})
 	reader := &inferTeeOpenedReader{opened: opened}
 	end, err := plan.half.ReadStream(ctx, &InferProviderAnswer{
 		StatusCode:      relayed.StatusCode,

@@ -55,7 +55,7 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 		t.Fatal(err)
 	}
 	tools, err := NewCalendarTools(&CalendarToolsArgs{Links: links, Transport: transport,
-		Policy:    func() (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: true}, nil },
+		Policy:    func(context.Context) (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: true}, nil },
 		MailReads: mail.tools, Clock: approval.clock,
 		Component: func() (*CalendarComponent, error) { return component, nil }})
 	if err != nil {

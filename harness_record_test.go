@@ -320,6 +320,47 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	}
 }
 
+// Where no call keeps a signed receipt, a call's record still names the request id its remote path sent it under, by which
+// its charge leads to the run (§6.8): a finished call's, and one whose stream broke before its usage. A subscriber never
+// receives the id.
+func TestHarnessRunRecordsTheRequestOfEachCall(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	world := newHarnessRecordTestWorld(t, router, nil)
+	world.harness.settings.RetryCount = 0
+	finished, cut := NewId(), NewId()
+	router.script(
+		&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart, requestId: finished}, {Kind: InferEventText, Text: "It is 42."},
+			{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 10, OutputTokens: 2, requestId: finished}}, {Kind: InferEventEnd}}},
+		&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart, requestId: cut}, {Kind: InferEventText, Text: "It is"},
+			{Kind: InferEventError, Error: &InferError{Code: InferErrorEngineFailed, Message: "the stream was cut"}}}})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "researcher"})
+	if agent.(*harnessAgent).receiptJournal() != nil {
+		t.Fatal("this router's calls keep signed receipts, so the test does not reach the record written without one")
+	}
+	log := harnessCollect(t, agent)
+	for _, prompt := range []string{"What is the answer?", "And again?"} {
+		if err := agent.Prompt(t.Context(), prompt, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range log.until(t, HarnessEventAgentSettled) {
+			if event.callRequestId != (Id{}) {
+				t.Errorf("a subscriber received the request id of a call with its %s event", event.Type)
+			}
+		}
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	named := []string{}
+	modelCalls, _ := world.record.ofKind(RecordKindModelCall)
+	for _, modelCall := range modelCalls {
+		named = append(named, harnessRecordBody(t, modelCall, &protocol.ModelCallBody{}).GetRequestId())
+	}
+	if !slices.Equal(named, []string{finished.String(), cut.String()}) {
+		t.Fatalf("the model_calls name %q, the calls went as %s and %s", named, finished, cut)
+	}
+}
+
 // A call's record says no less than the time it took, also where the wall clock was set back while it ran, and keeps the
 // times of a machine that slept meanwhile, which its count of elapsed time may leave out (PAR-5).
 func TestHarnessRecordCallTimeOutlastsAClockSetBack(t *testing.T) {

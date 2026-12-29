@@ -132,7 +132,8 @@ type DaemonRpcError struct {
 type DaemonRpcErrorData struct {
 	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting, vault_key_no_device,
 	// storage_switching or storage_switching_waits; SidecarDeletionRefusalReason's: account_stands, deletion_unheard or
-	// deletion_no_sign_in; SidecarTakeBackRefusalReason's; or SidecarHostCredentialStoreRefused.
+	// deletion_no_sign_in; SidecarTakeBackRefusalReason's; SidecarHostCredentialStoreRefused; or a limit's own key,
+	// team_seats, for a role that takes a paid seat where the Team has none free (config_member_seats.go).
 	Reason string `json:"reason"`
 	// The network's Sidecar here was still starting as the call began (sidecar_starting.go): DaemonStartRuns, so the same
 	// read answers in a moment, or DaemonStartWaits, empty for neither. An act may have been done for all it says.
@@ -144,7 +145,8 @@ type DaemonRpcErrorData struct {
 	Disclosure string                 `json:"disclosure,omitempty"`
 	Version    uint32                 `json:"version,omitempty"`
 	Scope      ComputeDisclosureScope `json:"scope,omitempty"`
-	// device_limit's: how many devices the plan lets connect at once, and how many are in use.
+	// device_limit's: how many devices the plan lets connect at once, and how many are in use. team_seats': the Team's
+	// paid seats, and the members that hold one.
 	Limit int64 `json:"limit,omitempty"`
 	Used  int64 `json:"used,omitempty"`
 	// program_run_refused's: why a program's run did not start.
@@ -224,6 +226,9 @@ func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	if full := (*EnclaveDeviceLimitError)(nil); reason == "" && errors.As(err, &full) {
 		return &DaemonRpcErrorData{Reason: DaemonReasonDeviceLimit, Limit: full.Limit, Used: full.Used}
 	}
+	if full := (*TeamSeatsError)(nil); reason == "" && errors.As(err, &full) && full.Refusal != nil {
+		return &DaemonRpcErrorData{Reason: QuotaLimitKeyTeamSeats, Limit: full.Refusal.Limit, Used: full.Refusal.Used}
+	}
 	if reason == "" && errors.Is(err, ErrEnclaveCreditFirst) {
 		reason = DaemonReasonCreditFirst
 	}
@@ -277,6 +282,8 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrEnclaveCreditFirst
 	case DaemonReasonDeviceLimit:
 		return &EnclaveDeviceLimitError{Limit: self.Data.Limit, Used: self.Data.Used}
+	case QuotaLimitKeyTeamSeats:
+		return &TeamSeatsError{Refusal: &QuotaRefusal{LimitKey: QuotaLimitKeyTeamSeats, Limit: self.Data.Limit, Used: self.Data.Used, Upgrade: true}}
 	case DaemonReasonTierOff:
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: self.Message}
 	case SidecarAccountStands:

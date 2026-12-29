@@ -483,6 +483,11 @@ var inferEmittedEventKinds = []InferEventKind{
 // One event of a call's stream (§6.4). Each kind carries only its own fields: Text for text and reasoning, ToolCall
 // for the tool call kinds, Usage, Attest and Error for theirs; start and end carry none.
 type InferEvent struct {
+	// The device's own request id of a TEE or direct call (InferUsage's requestId), on the event that says its provider
+	// answered: a TEE call's attestation, a direct call's start. A call that ends before its usage can still be charged,
+	// and its model_call names this id as the charge does (§6.8, §9.4). Zero elsewhere, and for a call no broker charges.
+	requestId Id
+
 	Kind     InferEventKind              `json:"kind"`
 	Text     string                      `json:"text,omitempty"`
 	ToolCall *InferToolCall              `json:"tool_call,omitempty"`
@@ -500,7 +505,7 @@ func inferEventEmitted(event *InferEvent) *InferEvent {
 	}
 	switch event.Kind {
 	case InferEventStart:
-		return &InferEvent{Kind: InferEventStart}
+		return &InferEvent{Kind: InferEventStart, requestId: event.requestId}
 	case InferEventText, InferEventReasoning:
 		if event.Text == "" {
 			return nil
@@ -534,7 +539,8 @@ func inferEventEmitted(event *InferEvent) *InferEvent {
 		if event.Attest == nil {
 			return nil
 		}
-		return &InferEvent{Kind: InferEventAttestation, Attest: proto.Clone(event.Attest).(*protocol.AttestationResult)}
+		return &InferEvent{Kind: InferEventAttestation, Attest: proto.Clone(event.Attest).(*protocol.AttestationResult),
+			requestId: event.requestId}
 	}
 	// error and end are the router's, and an unknown kind carries nothing a reader knows
 	return nil

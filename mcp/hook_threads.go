@@ -33,6 +33,21 @@ var hookThreadOpening = func(ctx context.Context, host ingestThreadHost, source 
 	return harness.SessionThreadOpening(ctx, source, limit)
 }
 
+// What a hook hands caller's session of the network's own, held to the floor as a read is (§47.6), or the floor's refusal.
+// recheckReadFloor is asked again before it leaves.
+func (self *McpServer) floorAtHook(ctx context.Context, hello *sidecar.DaemonHello, network McpNetwork, networkId sidecar.Id, caller mcpCallerProcess) (*McpResult, error) {
+	// a hook's network is the bare Sidecar, which answers no policy: the floor is read on the view the tools have of it
+	view, ok := self.daemon.Network(networkId)
+	if !ok || mcpSidecarOf(view) != mcpSidecarOf(network) {
+		return nil, errMcpFloorUnknown
+	}
+	floor := newMcpResult(&McpCall{Session: &McpSession{server: self, hello: *hello, caller: caller}, NetworkId: networkId, Network: view})
+	if err := floor.UnderReadFloor(ctx, nil); err != nil {
+		return nil, err
+	}
+	return floor, nil
+}
+
 // The context of the session event starts, nil for none. The folder is the one the capture recorded, never the
 // caller's word. The floor is read for caller, the harness process hello's hook runs under, before the threads are and
 // again before they leave. The session's runs are tainted, and private where a connection of the person's was read,
@@ -50,13 +65,8 @@ func (self *McpServer) contextAtHook(ctx context.Context, hello *sidecar.DaemonH
 	if !ok {
 		return nil
 	}
-	// a hook's network is the bare Sidecar, which answers no policy: the floor is read on the view the tools have of it
-	view, ok := self.daemon.Network(networkId)
-	if !ok || mcpSidecarOf(view) != mcpSidecarOf(network) {
-		return nil
-	}
-	floor := newMcpResult(&McpCall{Session: &McpSession{server: self, hello: *hello, caller: caller}, NetworkId: networkId, Network: view})
-	if err := floor.UnderReadFloor(ctx, nil); err != nil {
+	floor, err := self.floorAtHook(ctx, hello, network, networkId, caller)
+	if err != nil {
 		// ur status names the session with the rule, and threads_list answers its agent with it
 		return nil
 	}

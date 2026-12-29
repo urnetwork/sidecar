@@ -310,7 +310,9 @@ type harnessAgent struct {
 	idle          chan struct{}
 	// agent_settled is out and the run is only leaving, its last record with it, so a prompt that isn't kept waits
 	// instead of being refused (takePrompt). A stop from then on refuses it
-	leaving   bool
+	leaving bool
+	// the compaction a person asked for, while it works
+	pressed   *harnessPressedCompaction
 	cancelRun context.CancelFunc
 	// agent_settled was said and endRun is still to come: a person's text is kept for the run that endRun starts
 	settled bool
@@ -1394,14 +1396,14 @@ func (self *harnessAgent) queues() ([]string, []string) {
 }
 
 // The steering queue as a person sees it, with stateLock held: after a stop, without the results of the agent's own work,
-// which wait for the next prompt.
+// which wait for the next prompt, how a child it launched ended among them.
 func (self *harnessAgent) shownSteeringWithLock() []*harnessQueued {
 	if !self.stopped {
 		return self.steering
 	}
 	return slices.DeleteFunc(slices.Clone(self.steering), func(item *harnessQueued) bool {
 		// a child's end wakes nobody where the person stopped it with its parent
-		return item.wake || item.origin != nil && item.origin.Kind == HarnessOriginRun
+		return item.wake || item.answers != nil || item.origin != nil && item.origin.Kind == HarnessOriginRun
 	})
 }
 
@@ -1540,7 +1542,12 @@ func (self *harnessAgent) keepPrompt(ctx context.Context, origin *HarnessOrigin,
 
 // Whether a person's prompt is kept now for the next run, with stateLock held.
 func (self *harnessAgent) keepsWithLock() bool {
-	return self.running && self.settled && !self.stopping && !self.closed && self.paused == nil && self.lease.admitsWork() && !self.scheduleFailedWithLock()
+	return self.betweenRunsWithLock() && !self.stopping && !self.closed && self.paused == nil && self.lease.admitsWork() && !self.scheduleFailedWithLock()
+}
+
+// Whether what runs takes no more text of a person's, with stateLock held: a settled run, or a summary they asked for.
+func (self *harnessAgent) betweenRunsWithLock() bool {
+	return self.running && (self.settled || self.pressed != nil)
 }
 
 // Whether a prompt that isn't kept waits until the settled run is gone, with stateLock held.
@@ -1695,6 +1702,8 @@ func (self *harnessAgent) endRun() {
 		self.cancelRun = nil
 	}
 	self.running, self.leaving = false, false
+	// what comes from here on is the next run's
+	self.pressed = nil
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	if self.spec != nil && self.spec.attemptDir != "" {
 		self.attemptIdleAt = self.harness.clock.Now()
@@ -1853,7 +1862,7 @@ func (self *harnessAgent) queuePersonText(ctx context.Context, origin *HarnessOr
 			return false, nil
 		}
 		item := self.queuedTextWithLock(origin, text)
-		item.typed, item.late = true, self.running && self.settled
+		item.typed, item.late = true, self.betweenRunsWithLock()
 		// no turn is left to steer once the run settled: the text comes after what was queued before it
 		self.queueWithLock(item, steer && !item.late)
 		return true, nil
@@ -2269,7 +2278,10 @@ func (self *harnessAgent) currentModel() string {
 	return self.model
 }
 
-// Compacts the context now, while idle.
+// Compacts the context now, while idle. The summary works for as long as its model does: Abort stops it, and the end of
+// ctx, as when the app or the terminal that asked is gone, does not. A press while one works joins it and answers as it
+// does, whatever it asked the summary to keep, so one summary is paid for. A person's text that comes meanwhile starts
+// the next run.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
 	if self.driver != nil {
 		return ErrHarnessDriven
@@ -2277,17 +2289,44 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 	if err := self.lease.work(ctx); err != nil {
 		return err
 	}
-	runCtx, err := self.startRun()
+	pressed, runCtx, err := self.pressCompaction()
 	if err != nil {
 		return err
 	}
-	defer self.endRun()
+	if runCtx == nil {
+		select {
+		case <-pressed.done:
+			return pressed.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	defer func() {
+		self.endRun()
+		close(pressed.done)
+	}()
 	// it may have been given up between the look and the start
-	if err := self.lease.wake(runCtx); err != nil {
-		return err
+	if pressed.err = self.lease.wake(runCtx); pressed.err != nil {
+		return pressed.err
 	}
 	self.workActivityChanged()
-	return self.compact(runCtx, HarnessCompactionManual, instructions)
+	pressed.err = self.compact(runCtx, HarnessCompactionManual, instructions)
+	return pressed.err
+}
+
+// The compaction a press of the person's belongs to: the one that works, with no context, or a new one with its run's.
+func (self *harnessAgent) pressCompaction() (*harnessPressedCompaction, context.Context, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pressed != nil {
+		return self.pressed, nil, nil
+	}
+	runCtx, err := self.startRunWithLock()
+	if err != nil {
+		return nil, nil, err
+	}
+	self.pressed = &harnessPressedCompaction{done: make(chan struct{})}
+	return self.pressed, runCtx, nil
 }
 
 // Ends the run for good: its loop stops and its workspace is removed. The card stays (§20.7).

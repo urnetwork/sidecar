@@ -489,7 +489,7 @@ func calendarLinkCheckIcs(ctx context.Context, transport *CalendarTransport, arg
 			return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarDiscoveryAddress)
 		}
 	}
-	http, err := transport.openSave(&calendarHttpSaveArgs{Target: raw, Private: private, PlainHttp: plainHttp, Pin: pin,
+	http, err := transport.openSave(ctx, &calendarHttpSaveArgs{Target: raw, Private: private, PlainHttp: plainHttp, Pin: pin,
 		Egress: egress, RepoId: repoId, Exit: exit})
 	if err != nil {
 		return nil, err

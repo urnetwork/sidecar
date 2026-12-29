@@ -194,6 +194,9 @@ type HarnessEvent struct {
 	fields harnessPiObject
 	// Execution evidence on the copy given to the Harness's synchronous observer.
 	localModelCall bool
+	// On an ended call's own event only, as far as the same observer: the id its remote path sent it under, which the message
+	// does not carry.
+	callRequestId Id
 	// An original native assistant event carries this only as far as its synchronous recorder.
 	turnReceipt *harnessTurnReceipt
 	// An original or copied end must never fall back to the legacy recorder after it loses the receipt.
@@ -265,6 +268,7 @@ func (self *HarnessEvent) Clone() *HarnessEvent {
 	clone := *self
 	clone.fields = self.fields.clone()
 	clone.localModelCall = false
+	clone.callRequestId = Id{}
 	if clone.Type == HarnessEventMessageEnd && clone.turnReceipt != nil {
 		clone.turnReceiptHandled = true
 	}

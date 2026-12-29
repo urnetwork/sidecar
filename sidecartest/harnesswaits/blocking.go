@@ -103,6 +103,8 @@ var Exceptions = map[string]string{
 	"harness_agent.go:startPrompt:<-ctx.Done()":                                "The caller gives up that wait; the kept prompt stays.",
 	"harness_agent.go:awaitLeft:<-idle":                                        "A prompt that isn't kept waits until the settled run, which only leaves, is gone.",
 	"harness_agent.go:awaitLeft:<-ctx.Done()":                                  "Give up that wait with the prompt that asked for it.",
+	"harness_agent.go:Compact:<-pressed.done":                                  "A person's second press joins the summary that works, whose own call waits under K-25. No agent waits.",
+	"harness_agent.go:Compact:<-ctx.Done()":                                    "The end of that press's app or terminal, which leaves the summary to the first.",
 	"harness_agent.go:closeAgentWhere:self.parkedWorkers.Wait()":               "Join approved actions before deleting the workspace.",
 	"harness_wait_outside.go:waitForWork:<-done":                               "Join work once its registered wait has ended and its context with it.",
 	"harness_wait.go:renderHarnessWait:event.Wait()":                           "Decode the event record without waiting.",

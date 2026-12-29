@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -129,8 +130,11 @@ func testHarnessGnuGrepFrontend(t *testing.T, optIn *HarnessToolSpec, calls []ha
 	if string(tool.Schema()) != wantSchema {
 		t.Fatal("the private grep schema changed")
 	}
-	if _, _, ok := harness.Tools().Tool("grep", HarnessProfileEnclave); ok {
-		t.Fatal("enclave exposes workspace grep")
+	// the opt-in grep serves the desktop alone; the registry's own is one of the file tools, which the measured guest's
+	// build has in its enclave too (harnessFileProfiles)
+	inEnclave := optIn == nil && slices.Contains(harnessFileProfiles(), HarnessProfileEnclave)
+	if _, _, ok := harness.Tools().Tool("grep", HarnessProfileEnclave); ok != inEnclave {
+		t.Fatalf("the enclave has workspace grep: %v, want %v", ok, inEnclave)
 	}
 	agent, err := harness.NewAgent(t.Context(), &HarnessAgentSpec{
 		Name: "grep-fixture", Model: harnessTestModel, Profile: HarnessProfileLocal, Tools: []string{"grep"},

@@ -27,30 +27,30 @@ $ 0 ["--json", "foo", "ur://fixture/repo"]
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"foo é\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
 {"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":264,"matched_lines":1,"matches":1}}}
-{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":3268,"bytes_searched":147,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":14,"matches":15,"searches":7,"searches_with_match":7}},"type":"summary"}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":3268,"bytes_searched":163,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":14,"matches":15,"searches":10,"searches_with_match":7}},"type":"summary"}
 $ 0 ["--json", "-m1", "foo", "ur://fixture/repo"]
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo one\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":0,"bytes_printed":259,"matched_lines":1,"matches":1}}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":8,"bytes_printed":259,"matched_lines":1,"matches":1}}}
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/bad.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"lines":{"bytes":"Zm9vIP/+IGJhZAo="},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":0,"bytes_printed":271,"matched_lines":1,"matches":1}}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":11,"bytes_printed":271,"matched_lines":1,"matches":1}}}
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/bom.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"foo bom\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":0,"bytes_printed":263,"matched_lines":1,"matches":1}}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":8,"bytes_printed":263,"matched_lines":1,"matches":1}}}
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":2,"bytes_printed":263,"matched_lines":1,"matches":1}}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":6,"bytes_printed":263,"matched_lines":1,"matches":1}}}
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/esc.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"lines":{"text":"aa \"q\" \\ \t\u0001 <&>   foo\r\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":21,"end":24}]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":0,"bytes_printed":293,"matched_lines":1,"matches":1}}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":26,"bytes_printed":293,"matched_lines":1,"matches":1}}}
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":3,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":3,"bytes_printed":263,"matched_lines":1,"matches":1}}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":7,"bytes_printed":263,"matched_lines":1,"matches":1}}}
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"foo é\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":0,"bytes_printed":264,"matched_lines":1,"matches":1}}}
-{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":1876,"bytes_searched":5,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":7,"matches":7,"searches":7,"searches_with_match":7}},"type":"summary"}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":7,"bytes_printed":264,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":1876,"bytes_searched":89,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":7,"matches":7,"searches":10,"searches_with_match":7}},"type":"summary"}
 $ 0 ["--json", "-m1", "-A5", "foo", "ur://fixture/repo/early.txt"]
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
@@ -62,8 +62,8 @@ $ 0 ["--json", "-m1", "-A1", "foo", "ur://fixture/repo/early.txt"]
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
 {"type":"context","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"bar\n"},"line_number":3,"absolute_offset":6,"submatches":[]}}
-{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":0,"bytes_printed":414,"matched_lines":1,"matches":1}}}
-{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":414,"bytes_searched":0,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":1,"matches":1,"searches":1,"searches_with_match":1}},"type":"summary"}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":6,"bytes_printed":414,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":414,"bytes_searched":6,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":1,"matches":1,"searches":1,"searches_with_match":1}},"type":"summary"}
 $ 0 ["--json", "-v", "-C1", "foo", "ur://fixture/repo/a.txt"]
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
 {"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo one\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
@@ -128,7 +128,7 @@ $ 0 ["--json", "-U", "fn\\nfoo", "ur://fixture/repo"]
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\nfoo\nfn\nfoo tail\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"fn\nfoo"},"start":0,"end":6},{"match":{"text":"fn\nfoo"},"start":7,"end":13}]}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\nfoo"},"line_number":7,"absolute_offset":30,"submatches":[{"match":{"text":"fn\nfoo"},"start":0,"end":6}]}}
 {"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":36,"bytes_printed":531,"matched_lines":6,"matches":3}}}
-{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":531,"bytes_searched":36,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":6,"matches":3,"searches":1,"searches_with_match":1}},"type":"summary"}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":531,"bytes_searched":160,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":6,"matches":3,"searches":10,"searches_with_match":1}},"type":"summary"}
 $ 0 ["--json", "-U", "fn\\nfoo", "ur://fixture/repo/nul.dat"]
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/nul.dat"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"fn\nfoo\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"fn\nfoo"},"start":0,"end":6}]}}
@@ -158,7 +158,227 @@ $ 0 ["-l", "--json", "-w", "one", "ur://fixture/repo"]
 {"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
 {"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo one\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"one"},"start":4,"end":7}]}}
 {"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":36,"bytes_printed":259,"matched_lines":1,"matches":1}}}
-{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":259,"bytes_searched":36,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":1,"matches":1,"searches":1,"searches_with_match":1}},"type":"summary"}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":259,"bytes_searched":163,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":1,"matches":1,"searches":10,"searches_with_match":1}},"type":"summary"}
 $ 1 ["--json", "no such word", "ur://fixture/repo"]
-{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":0,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":0,"matches":0,"searches":0,"searches_with_match":0}},"type":"summary"}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":163,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":0,"matches":0,"searches":10,"searches_with_match":0}},"type":"summary"}
 $ 1 ["--json", "-m0", "foo", "ur://fixture/repo"]
+$ 1 ["--json", "no such", "ur://fixture/repo"]
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":163,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":0,"matches":0,"searches":10,"searches_with_match":0}},"type":"summary"}
+$ 0 ["--json", "-m1", "-A1", "-n", "foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo one\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"bar\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":8,"bytes_printed":406,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bad.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"lines":{"bytes":"Zm9vIP/+IGJhZAo="},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":11,"bytes_printed":271,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bom.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"foo bom\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":8,"bytes_printed":410,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"bar\n"},"line_number":3,"absolute_offset":6,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":6,"bytes_printed":414,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/esc.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"lines":{"text":"aa \"q\" \\ \t\u0001 <&>   foo\r\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":21,"end":24}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"lines":{"text":"foo\r\n"},"line_number":2,"absolute_offset":26,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":31,"bytes_printed":485,"matched_lines":2,"matches":2}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":3,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":3,"absolute_offset":7,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":7,"bytes_printed":413,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"foo é\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":7,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":7,"bytes_printed":412,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":2811,"bytes_searched":91,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":8,"matches":8,"searches":10,"searches_with_match":7}},"type":"summary"}
+$ 0 ["--json", "-v", "-m1", "foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"bar\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":20,"bytes_printed":213,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bom.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":215,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"x\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":2,"bytes_printed":219,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":3,"bytes_printed":220,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/none.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/none.txt"},"lines":{"text":"nothing here\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/none.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":13,"bytes_printed":228,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/nul.dat"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":3,"bytes_printed":216,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":7,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":217,"matched_lines":1,"matches":0}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":1528,"bytes_searched":102,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":7,"matches":0,"searches":10,"searches_with_match":7}},"type":"summary"}
+$ 0 ["--json", "-v", "-m1", "-A1", "foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"bar\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo foo\n"},"line_number":3,"absolute_offset":12,"submatches":[{"match":{"text":"foo"},"start":0,"end":3},{"match":{"text":"foo"},"start":4,"end":7}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":20,"bytes_printed":450,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bom.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":215,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"x\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"bar\n"},"line_number":3,"absolute_offset":6,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":559,"matched_lines":3,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":3,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":3,"absolute_offset":7,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":559,"matched_lines":3,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/none.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/none.txt"},"lines":{"text":"nothing here\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/none.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":13,"bytes_printed":228,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/nul.dat"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"binary_offset":7,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":3,"bytes_printed":216,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":7,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":217,"matched_lines":1,"matches":0}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":2444,"bytes_searched":117,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":11,"matches":2,"searches":10,"searches_with_match":7}},"type":"summary"}
+$ 0 ["--json", "--stop-on-nonmatch", "fn|foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo one\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":12,"bytes_printed":259,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bad.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"lines":{"bytes":"Zm9vIP/+IGJhZAo="},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":11,"bytes_printed":271,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bom.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"foo bom\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":263,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":263,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/esc.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"lines":{"text":"aa \"q\" \\ \t\u0001 <&>   foo\r\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":21,"end":24}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"lines":{"text":"foo\r\n"},"line_number":2,"absolute_offset":26,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":31,"bytes_printed":485,"matched_lines":2,"matches":2}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"fn"},"start":0,"end":2}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":3,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":3,"absolute_offset":7,"submatches":[{"match":{"text":"fn"},"start":0,"end":2}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo tail\n"},"line_number":4,"absolute_offset":10,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":23,"bytes_printed":838,"matched_lines":4,"matches":4}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/nul.dat"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"fn"},"start":0,"end":2}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"binary_offset":7,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":3,"bytes_printed":257,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"foo é\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":264,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":2900,"bytes_searched":122,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":12,"matches":12,"searches":10,"searches_with_match":8}},"type":"summary"}
+$ 0 ["--json", "--stop-on-nonmatch", "-v", "-A1", "foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"bar\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"baz\n"},"line_number":4,"absolute_offset":20,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"qux\n"},"line_number":5,"absolute_offset":24,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo last"},"line_number":6,"absolute_offset":28,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":36,"bytes_printed":698,"matched_lines":3,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bom.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":215,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"x\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":6,"bytes_printed":412,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":3,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":7,"bytes_printed":413,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/none.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/none.txt"},"lines":{"text":"nothing here\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/none.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":13,"bytes_printed":228,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/nul.dat"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"binary_offset":7,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":3,"bytes_printed":216,"matched_lines":1,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":7,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":217,"matched_lines":1,"matches":0}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":2399,"bytes_searched":126,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":9,"matches":0,"searches":10,"searches_with_match":7}},"type":"summary"}
+$ 0 ["--json", "-U", "-m1", "fn\\nfoo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\nfoo\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"fn\nfoo"},"start":0,"end":6}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":36,"bytes_printed":271,"matched_lines":2,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":271,"bytes_searched":160,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":2,"matches":1,"searches":10,"searches_with_match":1}},"type":"summary"}
+$ 0 ["--json", "--passthru", "-m1", "foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/a.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo one\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"bar\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo foo\n"},"line_number":3,"absolute_offset":12,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"baz\n"},"line_number":4,"absolute_offset":20,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"qux\n"},"line_number":5,"absolute_offset":24,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/a.txt"},"lines":{"text":"foo last"},"line_number":6,"absolute_offset":28,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/a.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":36,"bytes_printed":1005,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bad.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"lines":{"bytes":"Zm9vIP/+IGJhZAo="},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":11,"bytes_printed":271,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bom.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"foo bom\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":8,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bom.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":10,"bytes_printed":410,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"x\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":2,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"bar\n"},"line_number":3,"absolute_offset":6,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"foo\n"},"line_number":4,"absolute_offset":10,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":14,"bytes_printed":715,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/esc.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"lines":{"text":"aa \"q\" \\ \t\u0001 <&>   foo\r\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":21,"end":24}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"lines":{"text":"foo\r\n"},"line_number":2,"absolute_offset":26,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/esc.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":31,"bytes_printed":445,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo\n"},"line_number":2,"absolute_offset":3,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":3,"absolute_offset":7,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo tail\n"},"line_number":4,"absolute_offset":10,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"mid\n"},"line_number":5,"absolute_offset":19,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn foo\n"},"line_number":6,"absolute_offset":23,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\n"},"line_number":7,"absolute_offset":30,"submatches":[]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"foo"},"line_number":8,"absolute_offset":33,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":36,"bytes_printed":1328,"matched_lines":1,"matches":1}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/none.txt"}}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/none.txt"},"lines":{"text":"nothing here\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/none.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":0,"bytes_searched":13,"bytes_printed":230,"matched_lines":0,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/nul.dat"}}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"fn\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"binary_offset":7,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":0,"bytes_searched":3,"bytes_printed":218,"matched_lines":0,"matches":0}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"foo é\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"context","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"x\n"},"line_number":2,"absolute_offset":7,"submatches":[]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":412,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":5034,"bytes_searched":163,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":7,"matches":7,"searches":10,"searches_with_match":7}},"type":"summary"}
+$ 0 ["--json", "-E", "utf-8", "bad", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bad.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"lines":{"text":"foo �� bad\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"bad"},"start":11,"end":14}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bad.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":15,"bytes_printed":272,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":272,"bytes_searched":167,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":1,"matches":1,"searches":10,"searches_with_match":1}},"type":"summary"}
+$ 0 ["--json", "-E", "utf-16le", "foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/wide.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"lines":{"text":"foo é\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/wide.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":264,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":264,"bytes_searched":286,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":1,"matches":1,"searches":10,"searches_with_match":1}},"type":"summary"}
+$ 0 ["-q", "--json", "--binary", "-U", "fn\\nfoo", "ur://fixture/repo"]
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":0,"bytes_searched":173,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":10,"matches":5,"searches":10,"searches_with_match":2}},"type":"summary"}
+$ 0 ["--json", "-x", "--null-data", "foo", "ur://fixture/repo"]
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/bin.dat"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bin.dat"},"lines":{"text":"foo\nab\u0000"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/bin.dat"},"lines":{"text":"cd\nfoo\n"},"line_number":2,"absolute_offset":7,"submatches":[{"match":{"text":"foo"},"start":3,"end":6}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/bin.dat"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":14,"bytes_printed":460,"matched_lines":2,"matches":2}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/early.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/early.txt"},"lines":{"text":"x\nfoo\nbar\nfoo\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":2,"end":5},{"match":{"text":"foo"},"start":10,"end":13}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/early.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":14,"bytes_printed":321,"matched_lines":1,"matches":2}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/lines.txt"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"lines":{"text":"fn\nfoo\nfn\nfoo tail\nmid\nfn foo\nfn\nfoo"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":3,"end":6},{"match":{"text":"foo"},"start":33,"end":36}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/lines.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":36,"bytes_printed":346,"matched_lines":1,"matches":2}}}
+{"type":"begin","data":{"path":{"text":"ur://fixture/repo/nul.dat"}}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"fn\nfoo\n\u0000"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":3,"end":6}]}}
+{"type":"match","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"lines":{"text":"z\nfn\nfoo\n"},"line_number":2,"absolute_offset":8,"submatches":[{"match":{"text":"foo"},"start":5,"end":8}]}}
+{"type":"end","data":{"path":{"text":"ur://fixture/repo/nul.dat"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":17,"bytes_printed":465,"matched_lines":2,"matches":2}}}
+{"data":{"elapsed_total":{"human":"0s","nanos":0,"secs":0},"stats":{"bytes_printed":1592,"bytes_searched":191,"elapsed":{"human":"0s","nanos":0,"secs":0},"matched_lines":6,"matches":8,"searches":10,"searches_with_match":4}},"type":"summary"}

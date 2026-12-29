@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -144,6 +145,43 @@ func TestAWaitingChangeIsSignedThroughTheDaemon(t *testing.T) {
 	if _, _, err := world.twoCalls(app, sidecar.DaemonMethodTeamChangesSignBegin, params, sidecar.DaemonMethodTeamChangesSignFinish); err == nil ||
 		!strings.Contains(err.Error(), sidecar.ErrSidecarTeamProposalUnknown.Error()) {
 		t.Errorf("signed again: %v", err)
+	}
+}
+
+// With no paid seat free the daemon plans the role with what refuses it, signs nothing at the person's yes, and answers the
+// limit's key with the Team's numbers, by which an app offers the seat. With one bought the same plan signs.
+func TestTheDaemonNamesTheSeatThatARoleLacks(t *testing.T) {
+	world := newTestRoleWorld(t, 0, nil, []string{"kim"})
+	seats := func(limit int64, used int64) {
+		world.world.net.Fakes().Quota.SetTeamSeats(connect.Id(world.admission.NetworkId()), &FakeTeamSeats{Limit: limit, Used: used})
+	}
+	world.change("owner", "kim", bridge.MemberRole_MEMBER_ROLE_AUDITOR)
+	seats(3, 3)
+	plan := world.daemonPlan("owner", "kim", "member")
+	if plan.Seats == nil || plan.Seats.LimitKey != sidecar.QuotaLimitKeyTeamSeats || plan.Seats.Limit != 3 || plan.Seats.Used != 3 {
+		t.Fatalf("the plan with no seat free: %+v", plan.Seats)
+	}
+	address := testRoleAddress("kim")
+	params := &sidecar.DaemonTeamRoleParams{MemberId: world.memberIds["kim"], Role: "member", Address: &address, Digest: plan.Digest}
+	err := world.hosts["owner"].Call(sidecar.DaemonModeControl, true, sidecar.DaemonMethodTeamRolesChange, params, nil)
+	refused := &sidecar.DaemonRpcError{}
+	if !errors.As(err, &refused) || refused.Data == nil || refused.Data.Reason != sidecar.QuotaLimitKeyTeamSeats || refused.Data.Limit != 3 || refused.Data.Used != 3 ||
+		refused.Message != plan.Seats.Notice {
+		t.Fatalf("the change with no seat free: %+v, %v", refused, err)
+	}
+	if refusal := sidecar.TeamSeatsRefusalOf(err); refusal == nil || sidecar.LimitSentence(refusal) != plan.Seats.Notice {
+		t.Errorf("what ur has in hand: %+v", refusal)
+	}
+	if role := world.role("kim"); role != bridge.MemberRole_MEMBER_ROLE_AUDITOR {
+		t.Fatalf("kim is %s", role)
+	}
+	seats(4, 3)
+	reply := &sidecar.DaemonTeamRoleReply{}
+	if err := world.hosts["owner"].Call(sidecar.DaemonModeControl, true, sidecar.DaemonMethodTeamRolesChange, params, reply); err != nil || reply.Position == 0 {
+		t.Fatalf("the change with a seat free: %+v, %v", reply, err)
+	}
+	if role := world.role("kim"); role != bridge.MemberRole_MEMBER_ROLE_MEMBER {
+		t.Errorf("kim is %s", role)
 	}
 }
 

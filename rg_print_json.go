@@ -1,8 +1,9 @@
 //go:build !ios_extension
 
 // Writes ripgrep's --json: one object on each line. A file with a match has a begin, its matches and context lines and
-// an end with its counts, and one summary of all of them ends a finished search. A file without a match prints nothing
-// and is counted nowhere, as ripgrep counts none either.
+// an end with its counts, and one summary of all of them ends a finished search. A file without a match prints nothing,
+// and the summary counts it among those searched with its bytes, as ripgrep does since 15.0. So it counts one that the
+// index ruled out, by the size the tree states (DESIGN-COMPUTE §32.4).
 
 package sidecar
 
@@ -19,7 +20,7 @@ import (
 type rgPrintJsonStats struct {
 	// How long the searches took.
 	elapsed time.Duration
-	// Files searched, and those of them with a match. A file that printed nothing is in neither.
+	// Files searched, and those of them with a match.
 	searchCount        uint64
 	matchedSearchCount uint64
 	// Decoded bytes the search passed, and the bytes of every begin, match and context line.
@@ -39,6 +40,12 @@ func (self *rgPrintJsonStats) add(file rgPrintJsonStats) {
 	self.printedByteCount += file.printedByteCount
 	self.matchedLineCount += file.matchedLineCount
 	self.matchCount += file.matchCount
+}
+
+// Counts a file that the index showed to hold no match. Its bytes are those of the tree, which are the ones searched
+// except where the text is decoded first or ends at a NUL that the index did not meet.
+func (self *rgPrintJsonStats) addRuledOut(byteCount uint64) {
+	self.add(rgPrintJsonStats{searchCount: 1, searchedByteCount: byteCount})
 }
 
 // Prints one file's lines as the matcher settles them.
@@ -80,6 +87,7 @@ func newRgPrintJsonFile(
 // Prints one physical line, which the line printer has settled as a match or as context.
 func (self *rgPrintJsonFile) record(record rgPrintLineRecord) rgPrintLineDecision {
 	text := record.contents
+	self.follows = record.follows
 	switch record.Kind {
 	case rgPrintLineBreak:
 		// a gap between groups has no object
@@ -106,6 +114,9 @@ func (self *rgPrintJsonFile) record(record rgPrintLineRecord) rgPrintLineDecisio
 
 // Yes: --json goes on past a NUL in a file named on the command line.
 func (self *rgPrintJsonFile) printsPastNul() bool { return true }
+
+// Nothing to do: no NUL ends the printing.
+func (self *rgPrintJsonFile) stopAtNul() {}
 
 // Prints a multiline match with every line it touches as one object.
 func (self *rgPrintJsonFile) group(text []byte, group rgPatternLine) rgPrintLineDecision {
@@ -208,17 +219,18 @@ func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offs
 	return decision
 }
 
-// Writes the file's end where it has a begin. binaryAt is the offset of the first NUL the search met, or negative.
+// Counts the file's search and writes its end where it has a begin. binaryAt is the offset of the first NUL the search
+// met, or negative.
 func (self *rgPrintJsonFile) finish(binaryAt int) {
-	if !self.began {
-		return
-	}
 	self.stats.elapsed = RealClock{}.Now().Sub(self.started)
 	self.stats.searchCount = 1
 	if self.stats.matchedLineCount != 0 {
 		self.stats.matchedSearchCount = 1
 	}
 	self.stats.searchedByteCount = uint64(self.searchedByteCount)
+	if !self.began {
+		return
+	}
 
 	line := append(self.line[:0], `{"type":"end","data":{"path":`...)
 	line = rgPrintJsonData(line, []byte(self.path))

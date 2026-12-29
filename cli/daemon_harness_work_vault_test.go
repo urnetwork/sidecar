@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -192,6 +193,18 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 		t.Fatalf("the independent reader saw %d pre-restart model calls, want 2", len(before.Calls))
 	}
 
+	store, name, err := sidecar.HarnessVaultTestOpenRunFile(writer, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker, err := store.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := io.ReadAll(marker)
+	if err := errors.Join(err, marker.Close()); err != nil {
+		t.Fatal(err)
+	}
 	settleWorkUpdates()
 	if err := world.instance.Restart(); err != nil {
 		t.Fatal(err)
@@ -202,7 +215,23 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	}
 	world.standing(restarted, world.networks[0])
 	writerRecord = prepareWriter(restarted)
-	// an ordinary stop closes no run: the registry names it still, and nothing here puts it back
+	store, name, err = sidecar.HarnessVaultTestOpenRunFile(restarted, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// an ordinary stop closes no run: the registry names it still, as it was, and nothing here puts it back
+	// (DESIGN-COMPUTE 20.7)
+	marker, err = store.Open(name)
+	if err != nil {
+		t.Fatalf("the restarted writer no longer holds its open run: %v", err)
+	}
+	kept, err := io.ReadAll(marker)
+	if err := errors.Join(err, marker.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(kept, saved) {
+		t.Fatalf("the restart changed the open run's entry: %d bytes, %d before", len(kept), len(saved))
+	}
 	harness, err = restarted.Harness()
 	if err != nil {
 		t.Fatal(err)

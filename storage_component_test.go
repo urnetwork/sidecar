@@ -15,11 +15,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -227,6 +230,80 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	component.Close()
 	if component.Service() != nil {
 		t.Fatal("Close left the store open")
+	}
+}
+
+// The component's own ask of the limits fails, its answer lost on the way, and another part of the Sidecar asks and learns
+// that this device holds an island: the follower's first use once that ask ended, or a join while it was still under way.
+// The island opens on that answer, with no time passing, and its listeners hear a store they reach, which is what the
+// follower waits for (START-1).
+func TestStorageComponentOpensTheIslandOnAnothersAnswer(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			instance, _, _ := enrolledInstance(t)
+			thisId := NewId()
+			sidecar := newTestStorageSidecar(t, instance, thisId)
+			sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+			var asks atomic.Int32
+			lost := make(chan struct{})
+			api := newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+				if asks.Add(1) == 1 {
+					<-lost
+					return nil, io.EOF
+				}
+				return syntheticResponse(request, http.StatusOK, `{"tier": "free", "limits": {}}`, nil), nil
+			}})
+			sidecar.sidecarApi = api
+			sidecar.expectStorageLimits()
+			component := newTestStorageComponent(t, sidecar, true)
+			leg := &sidecarConnectLeg{sidecar: sidecar}
+			if err := leg.addComponent(component); err != nil {
+				t.Fatal(err)
+			}
+			sidecar.leg = leg
+			component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+			reached := 0
+			defer sidecar.AddStoreListener(func(handle *StorageStoreHandle) {
+				if handle.Err() == nil && handle.Ref().Mode == StorageModeIsland {
+					reached += 1
+				}
+			})()
+			ctx, cancel := context.WithCancel(t.Context())
+			ended := make(chan struct{})
+			go func() {
+				defer close(ended)
+				sidecar.runStorageLimits(ctx, api, component.limitsAnswered)
+			}()
+			defer func() {
+				cancel()
+				<-ended
+			}()
+			synctest.Wait()
+			if component.Service() != nil {
+				t.Fatal("a store opened before any answer said the mode")
+			}
+			if during {
+				if err := sidecar.refreshStorageLimits(t.Context(), api); err != nil {
+					t.Fatal(err)
+				}
+				close(lost)
+			} else {
+				close(lost)
+				if err := sidecar.learnStorageMode(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Wait()
+			if mode := sidecar.StorageMode(); mode != StorageModeIsland || asks.Load() != 2 {
+				t.Fatalf("the mode is %s after %d asks", mode, asks.Load())
+			}
+			if component.Service() == nil {
+				t.Fatalf("the island stayed closed on another's answer, during the component's ask %t", during)
+			}
+			if reached == 0 {
+				t.Fatal("no listener heard that the island is served")
+			}
+		})
 	}
 }
 
@@ -1099,7 +1176,8 @@ func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
 	})
 }
 
-// The jobs stop as the host reports the app away, and go on with the app back, before its next generation too.
+// The jobs stop as the app leaves the foreground, before its grace ends, and go on as it comes back. A generation that
+// ends or starts meanwhile doesn't change that.
 func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second})
 	tasks := NewStorageTasks(t.Context(), clock, DefaultStorageTasksSettings())
@@ -1113,6 +1191,18 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 			return tasks.inUse == want
 		})
 	}
+	leg := local.leg.(*sidecarConnectLeg)
+	setComponents := func(components []SidecarComponent) {
+		leg.stateLock.Lock()
+		defer leg.stateLock.Unlock()
+		leg.components = components
+	}
+	listed := leg.componentList()
+	setComponents(append(slices.DeleteFunc(slices.Clone(listed), func(other SidecarComponent) bool {
+		return other.Name() == component.Name()
+	}), component))
+	// the sidecar's own again before it closes them: this service has jobs and no store to close
+	t.Cleanup(func() { setComponents(listed) })
 	generationCtx, endGeneration := context.WithCancel(t.Context())
 	defer endGeneration()
 	if err := component.Attach(&SidecarEnv{Ctx: generationCtx, SidecarApi: local.sidecarApi}); err != nil {
@@ -1120,24 +1210,19 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	}
 	awaitInUse(true, "with the app open")
 
-	// this Sidecar lists no storage component, so each report reaches it by hand, as sidecarStorageAppOpen does
-	report := func(on bool) {
-		local.SetForeground(on)
-		component.followApp()
-	}
-	report(false)
+	local.SetForeground(false)
 	awaitInUse(false, "with the app in the background")
 	clock.Advance(2 * time.Second)
 	endGeneration()
 	awaitInUse(false, "with the app in the background past its grace")
 
-	report(true)
+	local.SetForeground(true)
 	awaitTestState(t, "the end of the pause, with the app back", func() bool { return !local.ForegroundPaused() })
-	awaitInUse(true, "with the app back, before its generation")
+	awaitInUse(true, "with the app back and no new generation")
 	nextCtx, endNext := context.WithCancel(t.Context())
 	defer endNext()
 	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {
 		t.Fatal(err)
 	}
-	awaitInUse(true, "with the app back")
+	awaitInUse(true, "with the app back and a new generation")
 }

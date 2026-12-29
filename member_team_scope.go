@@ -307,11 +307,15 @@ func (self *Sidecar) memberTeamScopeCaptureOf(ctx context.Context) memberTeamSco
 	return self.CaptureMemberTeamScope
 }
 
-// The scope capture gives, once every lock it reads that other work holds has been let go: a daemon's own method, which
-// checked the person's control session, hands its own form over.
+// The scope capture gives, once every lock it reads that other work holds has been let go, and captured again at once where
+// a pin moved meanwhile, as at a head that arrived: a daemon's own method, which checked the person's control session,
+// hands its own form over.
 func (self *Sidecar) settleMemberTeamScope(ctx context.Context, capture memberTeamScopeCapture, expectedMemberId Id) (*MemberTeamScope, error) {
 	for {
 		scope, err := capture(ctx, expectedMemberId)
+		if errors.Is(err, errMemberTeamScopeMoved) && ctx.Err() == nil {
+			continue
+		}
 		var busy *memberTeamScopeBusy
 		if !errors.As(err, &busy) {
 			return scope, err

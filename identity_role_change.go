@@ -16,7 +16,8 @@
 //	threshold  a set asks as many signatures as the one before, but never as many as there are Owners and Admins
 //	refused    a role the person has, the last Owner's, an admin role for a person with no device of their own let in,
 //	           which nobody could let in afterwards by their invite, and Billing admin or Auditor for an admin, who
-//	           becomes a Member first
+//	           becomes a Member first. Nor is a role signed, by whoever proposes or cosigns it, that takes a paid seat
+//	           where the Team has none free, a *TeamSeatsError (config_member_seats.go)
 //
 // CosignTeamProposal signs a role change or a removal another admin proposed, by the digest of what was read.
 
@@ -79,6 +80,9 @@ type SidecarRolePlan struct {
 	// moved into them, as PlanRoleChangeWithKeys finds them; none in a plan read from the log alone, which can't tell. No
 	// part of Digest: a key that arrives meanwhile makes it no other change.
 	Inboxes []*InboxKeysAnswer `json:"inboxes,omitempty"`
+	// What refuses a role that takes a paid seat where the Team has none free, nil for every other change. Read and left
+	// out of Digest as Inboxes are: a seat that is bought meanwhile makes it no other change.
+	Seats *TeamSeatsAnswer `json:"seats,omitempty"`
 	// What SignRoleChange takes: SHA-256 of the rest, in hex.
 	Digest string `json:"digest"`
 
@@ -196,7 +200,7 @@ func (self *Sidecar) PlanRoleChange(memberId Id, role bridge.MemberRole, address
 }
 
 // PlanRoleChange's plan with what the change takes along (config_inbox_keys.go), having waited a moment for the keys on
-// their way to this device.
+// their way to this device, and with the paid seat it lacks.
 func (self *Sidecar) PlanRoleChangeWithKeys(ctx context.Context, memberId Id, role bridge.MemberRole, address string) (*SidecarRolePlan, error) {
 	return self.planRoleChangeWithKeys(ctx, memberId, role, map[Id]string{memberId: address})
 }
@@ -212,7 +216,25 @@ func (self *Sidecar) planRoleChangeWithKeys(ctx context.Context, memberId Id, ro
 		return nil, err
 	}
 	plan.Inboxes = InboxKeysAnswersOf(inboxes)
+	refusal, err := self.roleSeatsRefusal(ctx, memberId, role)
+	if err != nil {
+		return nil, err
+	}
+	plan.Seats = TeamSeatsAnswerOf(refusal)
 	return plan, nil
+}
+
+// What refuses the member's role for want of a paid seat at the newest state, nil for nothing.
+func (self *Sidecar) roleSeatsRefusal(ctx context.Context, memberId Id, role bridge.MemberRole) (*QuotaRefusal, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, err
+	}
+	move, err := roleChangeMove(state, memberId, role)
+	if err != nil {
+		return nil, err
+	}
+	return self.teamSeatsRefusal(ctx, []MemberRoleMove{move}), nil
 }
 
 // Whether the change waits until the keys are here or the person says to lose them.
@@ -365,7 +387,8 @@ func (self *Sidecar) memberHasDevice(authority SidecarAuthority, memberId Id) bo
 // ErrSidecarApprovalChanged, with nothing signed, where the newest state would make it another by the time of the first
 // signature. ErrSidecarActPresence where the log asks a presence check and check is nil. A change that would lose the
 // admin inbox's or the Team record's keys, or what was moved into a repo, is an *InboxKeysError, nothing signed:
-// SignRoleChangeWith signs it all the same.
+// SignRoleChangeWith signs it all the same. One that takes a paid seat where none is free is a *TeamSeatsError, whatever
+// the person says.
 func (self *Sidecar) SignRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, address string, digest string, origin SidecarActOrigin,
 	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	return self.SignRoleChangeWith(ctx, &SidecarRoleChangeArgs{MemberId: memberId, Role: role, Address: address, Digest: digest, Origin: origin, Check: check})
@@ -408,8 +431,18 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 		}
 		return plan, err
 	}
+	seated := func() error {
+		refusal, err := self.roleSeatsRefusal(ctx, memberId, role)
+		if err == nil && refusal != nil {
+			err = &TeamSeatsError{Refusal: refusal}
+		}
+		return err
+	}
 	plan, err := shown()
 	if err != nil {
+		return nil, err
+	}
+	if err := seated(); err != nil {
 		return nil, err
 	}
 	if err := self.holdRoleChange(ctx, memberId, role, loseInboxes); err != nil {
@@ -429,8 +462,11 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 		act.losses = inboxKeysHeld(inboxes)
 	}
 	act.ready = func() error {
-		_, err := shown()
-		return err
+		if _, err := shown(); err != nil {
+			return err
+		}
+		// a seat that was free as the person read the plan may be taken by now
+		return seated()
 	}
 	if 1 < plan.Needed {
 		err = act.addProposal(plan.signedType, plan.statement, nil)
@@ -460,6 +496,10 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 	if errors.Is(err, ErrSidecarActPending) {
 		result.Pending = true
 		return result, nil
+	}
+	if refusal := TeamSeatsRefusalOf(err); refusal != nil {
+		// api's own, in the words of this device's
+		return nil, &TeamSeatsError{Refusal: refusal}
 	}
 	if err != nil {
 		return nil, err
@@ -523,8 +563,9 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 // need. addresses has the one that was shown for each person whom the change gives more, as PlanRoleChange takes one.
 // ErrSidecarApprovalChanged where the change would do something else now; the reasons of identity_admin_set_sign.go;
 // ErrSidecarRoleNoDevice where somebody it makes an Owner or gives a right has no device of their own;
-// ErrSidecarRoleOwner where it would pass without an Owner's signature; and ErrSidecarTeamProposalUnknown where the
-// signature would not count. An enclave's admission goes by CosignEnclaveAdmitProposal's own act and refusals.
+// ErrSidecarRoleOwner where it would pass without an Owner's signature; a *TeamSeatsError where it takes a paid seat and
+// none is free; and ErrSidecarTeamProposalUnknown where the signature would not count. An enclave's admission goes by
+// CosignEnclaveAdmitProposal's own act and refusals.
 func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, addresses map[Id]string, digest string, origin SidecarActOrigin,
 	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if origin != SidecarActConfirmed {
@@ -561,9 +602,28 @@ func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, 
 	if err != nil {
 		return nil, ErrSidecarTeamProposalUnknown
 	}
+	seated := func() error {
+		state, err := self.memberRevokeState()
+		if err != nil {
+			return err
+		}
+		moves, err := state.ProposalRoleMoves(idBytes)
+		if err != nil {
+			return err
+		}
+		if refusal := self.teamSeatsRefusal(ctx, moves); refusal != nil {
+			return &TeamSeatsError{Refusal: refusal}
+		}
+		return nil
+	}
+	if err := seated(); err != nil {
+		return nil, err
+	}
 	ready := func() error {
-		_, err := shown()
-		return err
+		if _, err := shown(); err != nil {
+			return err
+		}
+		return seated()
 	}
 	if proposal.Change == TeamAccessChangeEnclaveAdmit {
 		return self.cosignEnclaveAdmit(ctx, idBytes, origin, check, ready)

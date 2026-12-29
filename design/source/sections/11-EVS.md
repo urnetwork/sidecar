@@ -5655,11 +5655,12 @@ confirm   hosts with the document's text (a desktop or indexer mirroring the ref
           answering a remote search, whose verified hits the phone labels "verified by <device>") verify each
           candidate, decrypted, normalized and checked for every term and phrase, lazily in rank order until a
           page (50) is full, the count reading "about n" until all are checked, with a snippet around the first
-          match; other hosts confirm a hit whose display fields contain the query, or, for mail, whose i/ address or
-          200 B snippet does (§15.7), or whose body they already cache, and show the rest as possible matches from
-          subject, from and date, fetching no body to check them, opening one confirming or rejecting it (owner
-          decision 155); a desktop without a document's text shows it as possible; on 20 Newsgroups, headers alone
-          confirmed 11% of true rare-word matches, headers and the snippet 26%
+          match; other hosts verify a hit whose body they already cache in the same way, naming no other device,
+          confirm one whose display fields contain the query, or, for mail, whose i/ address or 200 B snippet does
+          (§15.7), and show the rest as possible matches from subject, from and date, fetching no body to check them,
+          opening one confirming or rejecting it (owner decision 155); a desktop without a document's text shows it as
+          possible; on 20 Newsgroups, headers alone confirmed 11% of true rare-word matches, headers and the snippet
+          26%
 rank      1 matches (verified and confirmed), newest first, or by term density on hosts with the text; 2 possible
           matches by trigram overlap J = |T(q)| / n_d (n_d the row's trigram count), fewest distinct trigrams first,
           ties newest first, the app able to switch to newest first; 3 near hits (typos, below) by J against the
@@ -6307,7 +6308,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-40 (proposed).** Directory removals and ref DELETEs list each versionless file below them, and the removal fold carries an omitted file's content ids into its marker, whose collection deletes them. *Why:* evs computes candidates at the commit; an omission costs at most a marker's life of storage.
 
-**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no tip, commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). *Why:* owner decisions 141 and 162; reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
+**D-EVS-41 (proposed).** From v1, git-lfs pointers are backed by the repo's versionless `ur/lfs` store through a standalone transfer agent that touches each object it uploads; before a git-mode tip commits, the local tier's tip check touches each object the tip requires that the old tip did not and whose newest version is 5 days old or more, and refuses the update, naming the objects and `git lfs push --object-id`, when one is gone; an indexer or a device holding every ref prunes daily, from one read of every ref's head, what no tip of that read and no tip, commit, upload or touch of the last N days references, N being 30 or a repo setting of at least 7 days (11.11). That it also keeps what a ref's tip needed when the N days began, which is more than owner decision 162 says, was confirmed by the owner, 2026-12-26. *Why:* owner decisions 141 and 162; reachability is a client computation; git-lfs uploads only what the remote's old tip does not reach, so a force push to an ancestor, a new ref at old history or a skipped hook uploads nothing; touches settle a prune's race at path-level CAS, and a version under 5 days old outlasts every prune start that could miss the tip.
 
 **D-EVS-42 (proposed).** Writers set a new path's versioning from the rules in force at its creation: the repo's, else its network's, else versionless above 64 MiB, a present rule set replacing the next entirely; it persists until a writer changes it. *Why:* owner decision 164; no rule edit flips existing paths (owner decision 167).
 

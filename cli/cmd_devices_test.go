@@ -787,6 +787,50 @@ func TestRevokePrintsRefusalsAndTheProposal(t *testing.T) {
 	}
 }
 
+// A revocation or a cosign of one that the daemon did not finish in time may have landed all the same: ur says so, and
+// what shows it, where a bare "the call timed out" told a person of a device that is gone that its removal failed.
+func TestRevokeAndCosignSayWhatAnUnfinishedCallMayLeave(t *testing.T) {
+	phoneId := sidecar.NewId()
+	proposalId := strings.Repeat("ab", 32)
+	devices := &testUrDevices{
+		preview: &sidecar.DaemonDevicesPreviewReply{Plan: testDevicesPlan(phoneId)},
+		proposal: &sidecar.DaemonDevicesProposalReply{Proposal: &sidecar.DaemonDeviceRevokeProposal{
+			ProposalId: proposalId, SidecarId: phoneId, Reason: sidecar.DeviceRevokeLost, Signatures: 2, ProposedAt: 30,
+		}},
+	}
+	local := sidecar.DefaultSidecarSettings().LocalSettings
+	local.RequestTimeout = 200 * time.Millisecond
+	release := make(chan struct{})
+	daemon := startTestUrDaemonLocal(t, shortTestDirectory(t), local, func(daemon *sidecar.Daemon) {
+		for _, method := range devices.methods() {
+			if method.Confirm {
+				method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+					<-release
+					return nil, errors.New("the call was given up")
+				}
+			}
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	// before the daemon's own end, which waits for the calls
+	defer close(release)
+	for _, argv := range [][]string{{"ur", "devices", "revoke", phoneId.String()}, {"ur", "approve", proposalId}} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if code := cli.main(context.Background(), argv); code != urExitFailed {
+			t.Errorf("%v: exit %d", argv, code)
+		}
+		if want := "had not finished in time and may still do it: ur devices shows whether the device is revoked"; !strings.Contains(stderr.String(), want) {
+			t.Errorf("%v: stderr %q names no %q", argv, stderr.String(), want)
+		}
+		if strings.Contains(stdout.String(), "revoked at") || strings.Contains(stdout.String(), "approved at") {
+			t.Errorf("%v: stdout %q", argv, stdout.String())
+		}
+	}
+}
+
 // ur approve <proposal_id>: the proposal's plan on the terminal, then this device's cosign only after a yes there;
 // with no terminal nothing is signed, --deny takes no proposal, and an id no open proposal has is said so.
 func TestApproveProposalCosignsOnTheTerminal(t *testing.T) {

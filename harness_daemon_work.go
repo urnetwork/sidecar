@@ -6,7 +6,10 @@
 //	harness.agents      every open agent, as Harness.AgentStates reads it
 //	harness.compact     {agent, instructions, wait_ms}: compacts the idle agent's context. The model writes the summary,
 //	                    which can take longer than one request may, so a reply can say that it still runs, and the call
-//	                    is made again with its id. The compaction ends with the agent, never with the caller's session
+//	                    is made again with its id. The compaction ends with the agent, never with the caller's session,
+//	                    and harness.prompt's mode abort stops it. Another call that starts one while it works joins it,
+//	                    so one summary is paid for, a prompt sent meanwhile runs after it, and harness.events shows it
+//	                    from compaction_start to compaction_end
 //	harness.work.state  {agent, run, after, wait_ms}: the run's plan, progress and activity. With a wait it follows the
 //	                    run for the life of the session: each reply is the newest state past the last, at most one each
 //	                    WorkUpdateMinInterval, then the final report once the agent closed
@@ -71,7 +74,8 @@ func HarnessWorkDaemonMethods(args *HarnessWorkDaemonArgs) []*DaemonMethod {
 	}
 	return []*DaemonMethod{
 		{Name: HarnessDaemonMethodAgents, Network: true, Handler: work.agents},
-		{Name: HarnessDaemonMethodCompact, Network: true, Confirm: true, Handler: work.compact},
+		// a caller with no session to ask again from waits past the bound of a request, for as long as the model works
+		{Name: HarnessDaemonMethodCompact, Network: true, Confirm: true, Finishes: true, Handler: work.compact},
 		{Name: HarnessDaemonMethodWorkState, Network: true, Handler: work.state},
 		{Name: HarnessDaemonMethodWorkItems, Network: true, Handler: work.items},
 	}

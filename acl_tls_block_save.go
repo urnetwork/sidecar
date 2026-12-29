@@ -329,7 +329,8 @@ func (self *Sidecar) saveTlsBlockIn(ctx context.Context, networkId *Id, edit fun
 	})
 }
 
-// Saves what planned answers once the person confirmed it where a browser runs this (the file header's asked).
+// Saves what planned answers once the person confirmed it where a browser runs this (the file header's asked). Where the
+// log takes an entry before the base, planned answers again and the person isn't asked again (saveOverNewEntries).
 func (self *Sidecar) tlsBlockSaveAsked(ctx context.Context, planned func() (*ConfigWriter, *TlsBlockSavePlan, *ConfigHeadTip, error)) (*bridge.AuthPin, error) {
 	writer, plan, tip, err := planned()
 	if err != nil || plan.Unchanged {
@@ -340,16 +341,20 @@ func (self *Sidecar) tlsBlockSaveAsked(ctx context.Context, planned func() (*Con
 	if err != nil {
 		return nil, err
 	}
-	if asked {
-		// the network can have gone on while the person was asked: what is saved is what they confirmed, or nothing
-		if writer, plan, tip, err = planned(); err != nil {
-			return nil, err
+	again := asked
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		if again {
+			if writer, plan, tip, err = planned(); err != nil {
+				return nil, err
+			}
+			// the network can have gone on while the person was asked: what is saved is what they confirmed, or nothing
+			if saved, savedDigest := plan.saved(); asked && (savedDigest != digest || !bytes.Equal(saved, confirmed)) {
+				return nil, ErrAclSaveUnconfirmed
+			}
 		}
-		if again, againDigest := plan.saved(); againDigest != digest || !bytes.Equal(again, confirmed) {
-			return nil, ErrAclSaveUnconfirmed
-		}
-	}
-	return TlsBlockSave(ctx, writer, plan, tip)
+		again = true
+		return TlsBlockSave(ctx, writer, plan, tip)
+	})
 }
 
 // What the save changes, in the document or in the record.

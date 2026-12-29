@@ -26,6 +26,9 @@
 // apply; RegisterRestoreEffectLookup is what a daemon's gate wiring calls at its start (until it does, a restart's
 // reconcile of a restore use reads uncertain until its retry).
 //
+// Under TEE only or a Team's floor both calls are refused to a session without the gateway's handle, as a read is
+// (read_floor.go, DESIGN-COMPUTE §47.6).
+//
 // Trap: never a foreign path, never bytes changed since the preview: both are the apply's (restore_apply.go), which
 // checks the bytes it moves aside, so no tool argument widens what a preview binds.
 
@@ -198,6 +201,15 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	}
 	if in.DryRun == (in.PreviewId != "") {
 		return nil, errMcpRestorePreviewId
+	}
+	// a preview names the files a run changed, any run's on this device, and an apply repeats it: that is a read of them,
+	// which the floor holds before anything is looked at or moved
+	ran := errMcpFloorRestoreRan
+	if in.DryRun {
+		ran = nil
+	}
+	if err := result.UnderReadFloor(ctx, ran); err != nil {
+		return nil, err
 	}
 	if self.captured != nil {
 		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned

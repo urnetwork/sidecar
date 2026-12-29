@@ -506,6 +506,14 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	event.answerNeedsCapture = takesTask
 	event.noteAttached = func(ctx context.Context) {
 		if reply != nil && 0 < len(reply.Saves) {
+			if _, err := self.floorAtHook(ctx, hello, network, networkId, caller); err != nil {
+				// under TEE only or a Team's floor a hook brings work in and hands nothing out (DESIGN-COMPUTE §47.6): the
+				// saves are told at the session's first prompt after it may read again
+				reply.takeBack()
+				reply.Saves = nil
+			}
+		}
+		if reply != nil && 0 < len(reply.Saves) {
 			// the hook leaves after HookExitTimeout with whatever it was answered by then, so a wait that long would lose
 			// the person's saves: they go out at once, and the observation goes on without the hook
 			self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, 0)

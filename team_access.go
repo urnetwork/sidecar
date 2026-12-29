@@ -808,11 +808,12 @@ func (self *Sidecar) TeamAccess() (*TeamAccess, error) {
 	return access, nil
 }
 
-// TeamAccess with the keys that each waiting removal or role change may take along (config_member_cosign.go), for the
-// person who decides whether to sign it. It looks for keys only where such a change waits, a moment in all.
+// TeamAccess with the keys that each waiting removal or role change may take along and the paid seat it lacks
+// (config_member_cosign.go), for the person who decides whether to sign it. It looks only where such a change waits, a
+// moment in all.
 func (self *Sidecar) ReadTeamAccess(ctx context.Context) (*TeamAccess, error) {
 	access, err := self.TeamAccess()
-	if err != nil || !slices.ContainsFunc(access.Proposals, func(proposal *TeamAccessProposal) bool { return proposal.takesKeys() }) {
+	if err != nil || !slices.ContainsFunc(access.Proposals, func(proposal *TeamAccessProposal) bool { return proposal.takesKeys() || proposal.takesSeat() }) {
 		return access, err
 	}
 	proposals, err := self.ReadMemberProposals(ctx)
@@ -824,6 +825,7 @@ func (self *Sidecar) ReadTeamAccess(ctx context.Context) (*TeamAccess, error) {
 		return access, nil
 	}
 	access.nameLostKeys(proposals)
+	access.nameLackingSeats(proposals)
 	return access, nil
 }
 
@@ -833,6 +835,17 @@ func (self *TeamAccess) nameLostKeys(proposals []*MemberProposal) {
 		for _, proposal := range self.Proposals {
 			if proposal.ProposalId == hex.EncodeToString(read.ProposalId) && len(read.Inboxes) != 0 {
 				proposal.Inboxes = InboxKeysAnswersOf(read.Inboxes)
+			}
+		}
+	}
+}
+
+// Gives each waiting change what was read that refuses it for want of a paid seat.
+func (self *TeamAccess) nameLackingSeats(proposals []*MemberProposal) {
+	for _, read := range proposals {
+		for _, proposal := range self.Proposals {
+			if proposal.ProposalId == hex.EncodeToString(read.ProposalId) {
+				proposal.Seats = TeamSeatsAnswerOf(read.Seats)
 			}
 		}
 	}

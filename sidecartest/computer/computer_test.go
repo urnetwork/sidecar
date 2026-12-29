@@ -512,6 +512,37 @@ func TestComputerIsAMacToAScript(t *testing.T) {
 	}
 }
 
+// A Windows account's folders for a script that runs in its own interpreter: a \ in a path is a /, and the names a
+// program makes are the ones a test reads.
+func TestComputerIsWindowsToAScript(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Windows, Programs: map[string][]byte{`/Windows/System32/schtasks.exe`: []byte("#!/bin/sh\necho \"schtasks $*\"\n")}})
+	got := shell(t, on, 0, `echo "$HOME"; mkdir "$HOME\\AppData" "$HOME/AppData\\ur"; echo there > "$HOME\\AppData\\ur\\file"; cat "$HOME/AppData/ur/file"; ls "$HOME"; '/Windows\System32\schtasks.exe' /Query; command -v sudo || true; rm "$HOME\\AppData\\ur\\file"; ls "$HOME/AppData/ur"`).Stdout
+	if want := "/Users/dana\nthere\nAppData\nschtasks /Query\n"; got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	writes := []string{}
+	for _, write := range on.Writes() {
+		writes = append(writes, write.Kind+" "+write.Path)
+	}
+	if want := []string{"mkdir /Users/dana/AppData", "mkdir /Users/dana/AppData/ur", "open /Users/dana/AppData/ur/file", "unlink /Users/dana/AppData/ur/file"}; !slices.Equal(writes, want) {
+		t.Fatalf("got %q, want %q", writes, want)
+	}
+}
+
+// A program that asks where the cursor is has a terminal's answer, whatever the pieces its request comes in.
+func TestComputerTerminalSaysWhereItsCursorIs(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	terminal, err := on.OpenTerminal(&computer.Command{Argv: []string{"/bin/sh", "-c",
+		`stty raw -echo; printf 'one\r\n\033[1mtwo\033[6n'; first=$(dd bs=1 count=6 2>/dev/null); printf '\033['; sleep 0.2; printf 6n; second=$(dd bs=1 count=6 2>/dev/null); stty sane; echo " at ${first#?} and ${second#?}"`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer terminal.Close()
+	if result, err := terminal.Wait(t.Context()); err != nil || !strings.HasSuffix(result.Stdout, " at [2;4R and [2;4R\n") {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+}
+
 // Two people on one computer: each has their own home, name and sudo, neither reaches what the other keeps closed, and a
 // socket tells who is at its other end.
 func TestComputerHasOtherPeople(t *testing.T) {

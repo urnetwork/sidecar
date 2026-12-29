@@ -2978,6 +2978,8 @@ So the Harness is sidecar's own code, `harness_*.go`, modeled on Pi's agent core
 
 **Manual compaction (QD-1748).** In manual compaction, stop the backward read at `cut == len(nodes)`. An idle run or one ending with a tool result must not index past the last node.
 
+The summary a person asks for (`harness.compact`) takes as long as its model works: neither the daemon, the app nor the terminal gives it up after a time. The app and the terminal show that it is still working and let the person stop it at any time. A stop (`harness.prompt`'s mode `abort`, `/abort`, Stop in the app) ends its model call, what it cost is recorded as any call's cost is, and the conversation stays as it was. A caller that goes away without a stop leaves the daemon to finish it, and a press while one works joins it, so the model is asked once. With nothing said since the last summary there is nothing to compact. A whole summary that the record holds for the same place in the conversation and the same instruction, as after a stop beside its answer, is taken from there and not paid for again.
+
 **Mode changes (QD-1785, Q-HARN-33).** A run records its mode in its own record. Every `model_change` the Harness journals, the run’s first included, carries a `harnessMode` member, `"guided"` or `"lean"`. Where only the selected model’s verified record changed its mode, because a signed policy refresh repinned the name or measured another mode, journal a `model_change` of the same name with `changedBy: "policy"`. Where the mode changes, a system message hanging from that `model_change` gives the new mode’s skill section and adds the new mode’s tools. A later system message cannot take a tool back, so the run keeps the tools it had. Reopen reads the newest `model_change` on the path. A record without the member ran guided, as every earlier release did. The next call records any change the current policy makes.
 
 The member is sidecar’s addition to Pi’s entry, which sidecar already extends with `previousModelId` and `changedBy`. harness-2 and the recorder ignore it, so no renderer ID changes and earlier records stay valid. The context owners confirm the member’s name when they review the patch encoding for `tools_load` and `context_edit`. The answer named no entry for an interrupted change. The build’s reading adds one: before a `model_change` that changes the mode, a custom entry `ur-harness-mode-transition` names the change’s last system message, so Reopen can recover the earlier path after an interruption. The mode itself is read only from the `model_change`. §42 calls these the strong (`"guided"`) and weak (`"lean"`) harness. The earlier spellings remain valid in the record.
@@ -13367,6 +13369,14 @@ whole     a query with no trigram (`.`, `\w+`, a literal under 3 bytes) and -v r
           --files lists the files in scope from the names index, -g and -t narrowing it there, and reads none
           (§39.12); --files-without-match prints the files the index rules out without reading them, and
           reads only the rest
+counts    --stats, and -q with --json, read every file in scope. --json alone does not: its summary counts a file
+          the index rules out among those searched, as ripgrep counts each file it opens, with the bytes the tree
+          states for it, which costs no read. That is ripgrep's count too, except for a file whose text is not
+          its bytes: one in UTF-16, one with a UTF-8 mark, one whose first NUL lies past the index's sniff. Only a
+          read tells those apart, so for them bytes_searched may say more than ripgrep's. A link, and a file past
+          --max-filesize, is not searched and not counted
+proposed  a flag in the index's rows for a file whose text is not its bytes, set when it is indexed: --json would
+          read such a file as one the index doesn't cover, and bytes_searched be ripgrep's always
 all       where the scope reaches past the latest buckets and the device lacks `all`'s current files, it fetches
           them first when they are smaller than the files they would rule out, as "search more" does
 ```

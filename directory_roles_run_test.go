@@ -32,6 +32,8 @@ type testDirectoryActor struct {
 	// what each change of a built-in role may lose, and the yeses to lose it
 	inboxes   []*InboxKeysAnswer
 	losesKeys int
+	// how many more people a built-in role finds a paid seat for, nil for a Team held to no number
+	freeSeats *int
 
 	made []string
 	// differs with each head
@@ -101,8 +103,12 @@ func (self *testDirectoryActor) SignDirectoryRights(ctx context.Context, step *D
 }
 
 func (self *testDirectoryActor) PlanDirectoryRole(ctx context.Context, step *DirectoryRolesStep) (*SidecarRolePlan, error) {
-	return &SidecarRolePlan{MemberId: step.MemberIds[0], Needed: self.neededFor(step), Digest: fmt.Sprintf("role at %d", self.head),
-		Roles: []*TeamAccessRoleChange{{MemberId: step.MemberIds[0], After: step.Role}}, Inboxes: self.inboxes}, nil
+	plan := &SidecarRolePlan{MemberId: step.MemberIds[0], Needed: self.neededFor(step), Digest: fmt.Sprintf("role at %d", self.head),
+		Roles: []*TeamAccessRoleChange{{MemberId: step.MemberIds[0], After: step.Role}}, Inboxes: self.inboxes}
+	if self.freeSeats != nil && *self.freeSeats <= len(self.made) {
+		plan.Seats = TeamSeatsAnswerOf(&QuotaRefusal{LimitKey: QuotaLimitKeyTeamSeats, Limit: 3, Used: 3, Upgrade: true})
+	}
+	return plan, nil
 }
 
 func (self *testDirectoryActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string, losesKeys bool) (*DirectoryRolesStepSigned, error) {
@@ -289,6 +295,32 @@ func TestDirectoryRolesLosingKeys(t *testing.T) {
 	actor.inboxes = []*InboxKeysAnswer{record}
 	if signed, err := SignDirectoryRoles(t.Context(), actor, plan, true); err != nil || signed.StepCount != 2 || actor.losesKeys != 2 {
 		t.Fatalf("with the yes: made %q, %+v, %v", actor.made, signed, err)
+	}
+}
+
+// A role that takes a paid seat where the Team has none free is refused before the first step, by the limit's sentence. A
+// seat that goes between the plan and the signature, or between one person and the next, refuses the step that lacks it,
+// and what was made before it counts.
+func TestDirectoryRolesNeedAFreeSeat(t *testing.T) {
+	seats := func(count int) *int { return &count }
+	actor, _, _ := newTestDirectoryActor()
+	give := &DirectoryRolesChange{Act: DirectoryRolesGive, People: actor.read.Waiting[2:4]}
+	actor.freeSeats = seats(0)
+	_, err := PlanDirectoryRoles(t.Context(), actor, give)
+	requireTestSeatsRefusal(t, "the plan", err)
+
+	for free := range 2 {
+		actor.freeSeats = seats(2)
+		plan, err := PlanDirectoryRoles(t.Context(), actor, give)
+		if err != nil || len(plan.People) != 2 || len(actor.made) != 0 {
+			t.Fatalf("with seats free: %+v, %v, made %q", plan, err, actor.made)
+		}
+		actor.freeSeats = seats(free)
+		signed, err := SignDirectoryRoles(t.Context(), actor, plan, false)
+		requireTestSeatsRefusal(t, fmt.Sprintf("a yes with %d left", free), err)
+		if signed.StepCount != free || len(actor.made) != free {
+			t.Errorf("a yes with %d left: %+v, made %q", free, signed, actor.made)
+		}
 	}
 }
 

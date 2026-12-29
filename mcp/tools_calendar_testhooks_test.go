@@ -105,7 +105,7 @@ func newTestMcpCalendarStand(t *testing.T) *testMcpCalendarStand {
 		}
 		return sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
 			Egress:  func() (*sidecar.ServiceEgress, error) { return egress, nil },
-			Policy:  func() (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
+			Policy:  func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
 			Exits:   func() (sidecar.CalendarExitKeeper, error) { return &testMcpCalendarExits{}, nil },
 			Clock:   stand.clock,
 			Version: "2026.12.1-test",

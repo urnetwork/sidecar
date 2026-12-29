@@ -631,10 +631,11 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 			return router.inferObserved(ctx, request, expected, observed)
 		}
 	}
+	sent := checked
 	if request != nil && expected != nil && expected.Entry != nil && expected.Entry.Kind == InferCatalogKindLocal {
+		// the engine is handed the watched copy, while request and checked stay what maskedFrom compares
 		var loaded func()
-		// what the engine is sent, or its load is told to nobody
-		checked, loaded = self.watchModelLoad(checked)
+		sent, loaded = self.watchModelLoad(checked)
 		defer loaded()
 		inner := receive
 		receive = func(event *InferEvent) {
@@ -642,7 +643,7 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 			inner(event)
 		}
 	}
-	events, err := open(ctx, checked)
+	events, err := open(ctx, sent)
 	if err != nil {
 		return err
 	}

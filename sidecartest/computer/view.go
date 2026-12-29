@@ -28,6 +28,8 @@ type view struct {
 	// A folder of the machine, on the root's file system, where a folder is put together before it takes its place.
 	scratch   string
 	linkCount int
+	// Whether a \ in a name is a /, as on Windows.
+	windows bool
 
 	// Held to write while a lent folder becomes the computer's own.
 	stateLock sync.RWMutex
@@ -63,6 +65,9 @@ func (self *view) resolve(dir string, name string, follow bool, who *asker) (*pl
 	defer self.stateLock.RUnlock()
 	if name == "" {
 		return nil, syscall.ENOENT
+	}
+	if self.windows {
+		name = strings.ReplaceAll(name, `\`, "/")
 	}
 	if !strings.HasPrefix(name, "/") {
 		name = dir + "/" + name

@@ -169,6 +169,10 @@ func planDirectoryRolesStep(ctx context.Context, actor DirectoryRolesActor, step
 		if err != nil {
 			return nil, err
 		}
+		if err := read.Seats.err(); err != nil {
+			// told before the first step is made
+			return nil, err
+		}
 		// how many sign, and how many from then on, may be others after the person before this one: the log counts them
 		planned.digest, planned.needed, needsOwner = read.Digest, read.Needed, read.NeedsOwner
 		planned.effect = teamAccessDigest(&SidecarRolePlan{MemberId: read.MemberId, Roles: read.Roles, Address: read.Address, NoAddress: read.NoAddress, Replaces: read.Replaces})

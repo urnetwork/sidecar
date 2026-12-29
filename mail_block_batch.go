@@ -76,6 +76,7 @@ type mailBlockMessage struct {
 	dmarc       bool
 	verified    bool
 	protected   bool
+	needed      bool // its sender checks passed, and its words or its code say that the person needs it
 	excluded    bool
 	direct      bool // B26 only, outside the batch folders or time window
 }
@@ -108,7 +109,8 @@ func mailBlockPublicInbox(domain string) bool {
 // The hard exclusions precede the list/spam filter. A receipt, even one
 // without a list header, protects every message from its address and keeps
 // the organization from becoming the target of a domain block. Each phrase tells of something that happened to the person:
-// one that asks for money, "payment due", is as much a swindler's, whose card must show.
+// one that asks for money, "payment due", is as much a swindler's, whose card must show. Anybody can write the words, so
+// they count only in mail whose sender checks passed (mailBlockRead).
 func mailBlockSensitive(subject, snippet string) bool {
 	text := strings.ToLower(subject + " " + snippet)
 	for _, word := range []string{
@@ -128,6 +130,7 @@ func mailBlockSensitive(subject, snippet string) bool {
 func mailBlockCandidates(settings *MailBlockSettings, now time.Time, messages []*mailBlockMessage, covered map[string]bool, own map[string]bool, only string) []*mailBlockCandidate {
 	cutoff := now.AddDate(0, 0, -settings.ScanDays)
 	protected := map[string]bool{}
+	needed := map[string]bool{}
 	protectedLists := map[string]bool{}
 	restricted := map[string]bool{}
 	spammers := map[string]map[string]bool{}
@@ -151,8 +154,12 @@ func mailBlockCandidates(settings *MailBlockSettings, now time.Time, messages []
 		if own[domain] || own[organization] {
 			continue
 		}
-		if message.protected {
-			protected[address] = true
+		if message.protected || message.needed {
+			if message.protected {
+				protected[address] = true
+			} else {
+				needed[address] = true
+			}
 			if message.list != "" {
 				protectedLists[message.list] = true
 			}
@@ -179,7 +186,10 @@ func mailBlockCandidates(settings *MailBlockSettings, now time.Time, messages []
 			sender = mailBlockSender{Kind: "domain", Value: organization}
 		}
 		key := sender.key()
-		if only == "" && (covered[key] || protected[address] || protectedLists[message.list]) {
+		// A block refuses its key whoever writes under it, so a needed sender's own address and list make no card, a
+		// forger's mail under them included. Under a list of its own the forger is offered.
+		spared := protected[address] || protectedLists[message.list] || needed[address] && (message.list == "" || message.dmarc)
+		if only == "" && (covered[key] || spared) {
 			continue
 		}
 		if message.ref == only && only != "" {

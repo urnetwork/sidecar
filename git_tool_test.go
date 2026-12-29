@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -224,13 +225,17 @@ func gitTestTreeOf(t *testing.T, dir string) string {
 	return strings.Join(lines, "\n")
 }
 
-// In a Harness the tool serves the local profile alone, built in; each call's tier is R where it writes nothing, W
-// otherwise; a call in the enclave profile's run is refused before it runs.
+// In a Harness the tool serves the local profile alone, built in, but in the measured guest's build, whose enclave
+// profile has git too (harnessFileProfiles); each call's tier is R where it writes nothing, W otherwise; a call in the
+// enclave profile's run is refused before it runs where the tool serves the local profile alone.
 func TestGitToolTierInAHarness(t *testing.T) {
 	spec := harnessToolSpecs[HarnessToolGit]
-	if spec == nil || !spec.BuiltIn || len(spec.Profiles) != 1 || spec.Profiles[0] != HarnessProfileLocal {
+	if spec == nil || !spec.BuiltIn || !slices.Equal(spec.Profiles, harnessFileProfiles()) || !slices.Contains(spec.Profiles, HarnessProfileLocal) {
 		t.Fatalf("the git tool's registration: %+v", spec)
 	}
+	desktop := *spec
+	desktop.Profiles = []HarnessProfile{HarnessProfileLocal}
+	spec = &desktop
 	harness := &Harness{network: newHarnessTestNetwork()}
 	registry := newHarnessToolRegistry(harness, map[string]*HarnessToolSpec{HarnessToolGit: spec})
 	tool, _, ok := registry.Tool(HarnessToolGit, HarnessProfileLocal)

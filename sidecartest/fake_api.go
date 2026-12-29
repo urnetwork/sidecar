@@ -285,6 +285,12 @@ func newFakeApi(ctx context.Context, clock Clock, faults *FaultQueue, barriers *
 	return self
 }
 
+// GET /sidecar/limits' body: the limits, and the Team's paid seats where the request asks for them.
+type fakeApiLimits struct {
+	*sidecar.QuotaLimits
+	TeamSeats *FakeTeamSeats `json:"team_seats,omitempty"`
+}
+
 // An api on the Net's host: its Blobs' first cluster, its clock, faults and barriers, and its exchange minting with
 // the Net's FakeHost authenticator, so the engines on the Net take the service tokens it issues. Each client token and
 // auth key it mints is a secret the Net's capture scans for. settings may be nil for the defaults.
@@ -304,7 +310,11 @@ func (self *Net) AddApi(settings *FakeApiSettings) (*FakeApi, error) {
 			http.Error(w, "limits unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		fakeApiWriteJson(w, http.StatusOK, limits)
+		answer := &fakeApiLimits{QuotaLimits: limits}
+		if request.URL.Query().Get("team_seats") == "true" {
+			answer.TeamSeats = self.fakes.Quota.TeamSeats(connect.Id(client.networkId))
+		}
+		fakeApiWriteJson(w, http.StatusOK, answer)
 	}))
 	api.secretSink = self.capture.AddSecret
 	// §6.8's sync routes from the Net's hint state (fake_api_sync.go)

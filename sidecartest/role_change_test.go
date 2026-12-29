@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -326,6 +327,77 @@ func TestNoSetAsksEveryAdmin(t *testing.T) {
 	}
 	if err := world.cosign("lin", proposal); !errors.Is(err, sidecar.ErrSidecarRoleThreshold) {
 		t.Errorf("signed: %v", err)
+	}
+}
+
+// A role that takes a paid seat, proposed while one was free: with none left the change that waits says so to the admin
+// who is asked to sign it, whose signature is refused, also where the seat goes while they are asked for their key. Once
+// one is bought the same digest signs, since a seat makes it no other change.
+func TestAWaitingChangeNeedsAFreeSeat(t *testing.T) {
+	world := newTestRoleWorld(t, 0, []string{"lin", "sam"}, []string{"kim"})
+	seats := func(limit int64, used int64) {
+		world.world.net.Fakes().Quota.SetTeamSeats(connect.Id(world.admission.NetworkId()), &FakeTeamSeats{Limit: limit, Used: used})
+	}
+	world.change("owner", "kim", bridge.MemberRole_MEMBER_ROLE_AUDITOR)
+	seats(4, 3)
+	proposalId := world.change("owner", "kim", bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN).ProposalId
+	read := func() *sidecar.TeamAccessProposal {
+		t.Helper()
+		access, err := world.running("lin").ReadTeamAccess(world.admission.Context())
+		if err != nil || len(access.Proposals) != 1 || access.Proposals[0].ProposalId != proposalId || !access.Proposals[0].MaySign {
+			t.Fatalf("the changes that wait: %+v, %v", access, err)
+		}
+		return access.Proposals[0]
+	}
+	refused := func(name string, err error) {
+		t.Helper()
+		if refusal := sidecar.TeamSeatsRefusalOf(err); refusal == nil || refusal.LimitKey != sidecar.QuotaLimitKeyTeamSeats || err.Error() != sidecar.LimitSentence(refusal) {
+			t.Errorf("%s with no seat free: %v", name, err)
+		}
+		if world.role("kim") != bridge.MemberRole_MEMBER_ROLE_AUDITOR {
+			t.Fatalf("%s: kim is %s", name, world.role("kim"))
+		}
+	}
+	free := read()
+	if free.Seats != nil {
+		t.Errorf("with a seat free: %+v", free.Seats)
+	}
+	seats(3, 3)
+	full := read()
+	if full.Seats == nil || full.Seats.Limit != 3 || full.Seats.Used != 3 || full.Seats.Notice == "" || full.Digest != free.Digest {
+		t.Fatalf("with no seat free: %+v", full)
+	}
+	refused("a signature", world.cosign("lin", full))
+	if plan, err := world.running("lin").PlanRoleChangeWithKeys(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_IT_ADMIN, testRoleAddress("kim")); err != nil ||
+		plan.Seats == nil || plan.Seats.Notice != full.Seats.Notice {
+		t.Errorf("the plan of another role with no seat free: %+v, %v", plan, err)
+	}
+
+	// free as the person reads the change, and taken while they are asked for their key
+	lin := world.hosts["lin"]
+	if _, err := lin.AddPresenceKey(); err != nil {
+		t.Fatal(err)
+	}
+	world.world.Settle()
+	seats(4, 3)
+	prompt, asked := lin.Daemon.PresencePrompt(world.running("lin")), 0
+	check := func(taken func()) error {
+		_, err := world.running("lin").CosignTeamProposal(world.admission.Context(), proposalId, world.addresses(), full.Digest, sidecar.SidecarActConfirmed,
+			func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+				asked += 1
+				taken()
+				return prompt(countersignedBytes)
+			})
+		world.world.Settle()
+		return err
+	}
+	refused("a signature that lost its seat", check(func() { seats(4, 4) }))
+	if asked != 1 {
+		t.Errorf("asked for the key %d times", asked)
+	}
+	seats(5, 4)
+	if err := check(func() {}); err != nil || world.role("kim") != bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN {
+		t.Errorf("with a seat free: %v, kim is %s", err, world.role("kim"))
 	}
 }
 

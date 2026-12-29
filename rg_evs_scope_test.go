@@ -458,7 +458,8 @@ func (self *rgCountingHandler) ServeHTTP(writer http.ResponseWriter, request *ht
 
 // With its store out of reach a device rules files out by the index an earlier search of the same head left: those were
 // never read, so it holds no copy of them to search instead. The index of a repo git pushes to is in a ref of its own,
-// whose head nobody can ask for then.
+// whose head nobody can ask for then. A statement of the network that landed after that search takes nothing from it, since
+// nobody can read the index to judge it anew (FIND-4's search away); a search that reaches the store judges it anew.
 func TestRgEvsRulesFilesOutByTheIndexHeldWhileItsStoreIsAway(t *testing.T) {
 	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	world.write(t, "first.txt", "omega\n", false)
@@ -483,12 +484,14 @@ func TestRgEvsRulesFilesOutByTheIndexHeldWhileItsStoreIsAway(t *testing.T) {
 	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: counted})
 	content := evsFileVersionHead{repoId: world.repo.repoId, refId: listing.RefId, version: listing.HeadVersion, chain: pin.Chain}
 	for _, c := range []struct {
-		name  string
-		git   bool
-		index evsFileVersionHead
+		name   string
+		git    bool
+		index  evsFileVersionHead
+		policy string
 	}{
-		{name: "an index in the ref itself", index: content},
-		{name: "an index in a ref of its own", git: true, index: evsFileVersionHead{repoId: world.repo.repoId, refId: evsTestId("its index's ref"), version: 9}},
+		{name: "an index in the ref itself", index: content, policy: world.repo.searchPolicy()},
+		{name: "an index in a ref of its own", git: true, index: evsFileVersionHead{repoId: world.repo.repoId, refId: evsTestId("its index's ref"), version: 9}, policy: world.repo.searchPolicy()},
+		{name: "an index judged before the network's newest statement", index: content, policy: "an earlier statement's chain"},
 	} {
 		client.searchIndexes.forget(world.repo.repoId)
 		counted.count = 0
@@ -496,7 +499,7 @@ func TestRgEvsRulesFilesOutByTheIndexHeldWhileItsStoreIsAway(t *testing.T) {
 			t.Fatalf("%s: a device that searched nothing before holds one", c.name)
 		}
 		left := indexNewMergeWinners()
-		client.searchIndexes.get(t.Context(), evsIndexCacheKey{content: content, index: c.index, policy: world.repo.searchPolicy()}, 1<<20, time.Minute,
+		client.searchIndexes.get(t.Context(), evsIndexCacheKey{content: content, index: c.index, policy: c.policy}, 1<<20, time.Minute,
 			func() (any, int64) { return left, 1 })
 		if held := world.repo.rgIndexAt(t.Context(), nil, listing.RefId, listing.HeadVersion, query, c.git, true); held == nil || held.winners != left {
 			t.Fatalf("%s: the one an earlier search left is not used", c.name)
@@ -526,6 +529,12 @@ func TestRgEvsRulesFilesOutByTheIndexHeldWhileItsStoreIsAway(t *testing.T) {
 		}
 		if ref.candidates == nil || ref.candidates.winners != left {
 			t.Fatalf("%s: a search with the store away goes by %+v", c.name, ref.candidates)
+		}
+		if c.policy != world.repo.searchPolicy() {
+			counted.count = 0
+			if online := world.repo.rgIndexAt(t.Context(), nil, listing.RefId, listing.HeadVersion, query, c.git, false); online != nil && online.winners == left || counted.count == 0 {
+				t.Fatalf("%s: a search that reaches the store goes by it after %d requests", c.name, counted.count)
+			}
 		}
 	}
 }
@@ -716,7 +725,7 @@ func TestRgEvsIndexedLinkIsNoFileWithoutMatch(t *testing.T) {
 	policy := world.repo.searchPolicy()
 	client.searchIndexes.get(ctx, evsIndexCacheKey{content: head, index: head, policy: policy}, client.settings.SearchIndexCacheByteCount,
 		client.settings.SearchIndexKeepTimeout, func() (any, int64) { return winners, winners.byteCount() })
-	if client.searchIndexes.held(head, policy) != any(winners) {
+	if client.searchIndexes.held(head) != any(winners) {
 		t.Fatal("the search has no index to ask")
 	}
 	out, err := world.access(false).Search(ctx, &RgArgs{Args: []string{"--files-without-match", "alpha", "ur://fixture/repo"}})

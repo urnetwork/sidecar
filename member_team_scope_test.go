@@ -556,6 +556,50 @@ func TestMemberTeamScopeSettlesPastEachHeldLock(t *testing.T) {
 	}
 }
 
+// The config moves on while a capture waits for a keychain write, as on a device its team has just let in: that says
+// nothing of the member, so the capture says that it may be made again, and the next one captures the member under the
+// head that stands.
+func TestMemberTeamScopeCaptureNamesAConfigThatMovedOn(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	budget, cancel := context.WithTimeout(t.Context(), testMemberTeamCaptureTimeout)
+	defer cancel()
+	secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	release := holdTestMemberTeamKeychainWrite(t, budget, core, func() error {
+		return secrets.Put("team-test-unrelated", []byte("synthetic"))
+	})
+	request := &testMemberTeamWaitContext{Context: budget, waiting: make(chan struct{})}
+	finished := startTestMemberTeamCapture(core, request, net.ownerMemberId)
+	awaitTestMemberTeamCaptureWait(t, budget, request, finished)
+	memberId, _ := net.consentedMember("new member while the capture waited")
+	release()
+	result := awaitTestMemberTeamCapture(t, budget, finished)
+	if result.scope != nil || !errors.Is(result.err, ErrMemberTeamScopeBusy) || !errors.Is(result.err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("a capture whose config moved on answered %v", result.err)
+	}
+	scope, err := core.settleMemberTeamScope(budget, core.CaptureMemberTeamScope, net.ownerMemberId)
+	if err != nil || !scope.Current() {
+		t.Fatalf("the member was not captured under the head that stands: %v", err)
+	}
+	if _, ok := scope.MemberRole(memberId); !ok {
+		t.Fatal("the next capture did not hold the head that stands")
+	}
+}
+
+// A settled capture is made again at once where a pin moved under it, with no lock to wait for, and holds what stands then.
+func TestMemberTeamScopeSettlesPastAPinThatMoved(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	captures := 0
+	scope, err := core.settleMemberTeamScope(t.Context(), func(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+		if captures += 1; captures == 1 {
+			return nil, errMemberTeamScopeMoved
+		}
+		return core.CaptureMemberTeamScope(ctx, expectedMemberId)
+	}, net.ownerMemberId)
+	if err != nil || captures != 2 || !scope.Current() {
+		t.Fatalf("after %d captures: %v", captures, err)
+	}
+}
+
 // Each lock the capture tries, held by other work: the capture says that it was busy, which the sdk asks again on, and
 // captures the member once that work lets go. The keychain's own state lock is left out, which the capture waits for in
 // any case. An ended enrollment is refused and never told as a busy one.

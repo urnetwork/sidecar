@@ -587,6 +587,7 @@ func urTeamChangesToSign(ctx context.Context, cli *urCli, network string) ([]*ur
 // ur approve <proposal_id> for a change of the Team, as ur admin changes sign takes it, in the network it waits in. errs
 // is what the networks answered instead of a device's proposal of that id.
 func runUrApproveTeamChange(ctx context.Context, cli *urCli, options docopt.Opts, proposalId string, errs []error) error {
+	revocationsRead := len(errs) == 0
 	for _, network := range urApproveNetworksOf(ctx, cli, options) {
 		access, err := cli.teamAccess(ctx, network)
 		if err != nil {
@@ -600,8 +601,11 @@ func runUrApproveTeamChange(ctx context.Context, cli *urCli, options docopt.Opts
 			return runUrAdminChangeSign(ctx, cli, docopt.Opts{"<change>": proposalId}, network)
 		}
 	}
-	if 0 < len(errs) {
-		return errors.Join(errs...)
+	switch err := errors.Join(errs...); {
+	case err != nil && revocationsRead:
+		return fmt.Errorf("no open revocation proposal has that id, and the changes to the team's people did not list: %w", err)
+	case err != nil:
+		return err
 	}
 	return errors.New("no open proposal has that id: it was approved, it expired, or this device has not read it yet")
 }
@@ -780,7 +784,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		reply := &sidecar.DaemonDevicesRevokeReply{}
 		params := &sidecar.DaemonDevicesRevokeParams{Network: item.Network, PlanId: revokePlan.PlanId, Loses: revokePlan.Loses.Digest}
 		if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke, params, reply); err != nil {
-			return err
+			return cli.unansweredError(ctx, err, "ur devices shows whether the device is revoked")
 		}
 		return urPrintDeviceRevoked(ctx, cli, item.Network, revokePlan, reply)
 	}
@@ -922,7 +926,7 @@ func runUrApproveOwnProposal(ctx context.Context, cli *urCli, network string, it
 
 // ur approve <proposal_id>: an open revocation proposal's plan on the terminal, the person's yes, then this device's
 // cosign under the daemon's presence prompt. An id that is no revocation's is a change to the Team's people
-// (cmd_admin_member_role.go), or nothing's.
+// (runUrApproveTeamChange), or nothing's.
 func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string, options docopt.Opts) error {
 	if urOptionBool(options, "--deny") || urOptionBool(options, "--revoke") {
 		return errors.New("a proposal is approved or left to expire: it takes no --deny or --revoke")
@@ -992,7 +996,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 	}
 	reply := &sidecar.DaemonDevicesCosignReply{}
 	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesCosign, params, reply); err != nil {
-		return err
+		return cli.unansweredError(ctx, err, "ur devices shows whether the device is revoked")
 	}
 	switch {
 	case reply.Refusal != nil:

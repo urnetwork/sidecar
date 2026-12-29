@@ -305,7 +305,7 @@ func newTestCalendarStand(t *testing.T) *testCalendarStand {
 func (self *testCalendarStand) newTransport() *sidecar.CalendarTransport {
 	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
 		Egress:  func() (*sidecar.ServiceEgress, error) { return self.egress, nil },
-		Policy:  func() (*sidecar.ComputeRoutePolicy, error) { return self.policy, nil },
+		Policy:  func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return self.policy, nil },
 		Exits:   func() (sidecar.CalendarExitKeeper, error) { return self.exits, nil },
 		Clock:   self.clock,
 		Version: "2026.11.30-test",
@@ -446,7 +446,7 @@ func TestCalendarHttpUncheckedRefused(t *testing.T) {
 	stand.dialer.refuse = false
 	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
 		Egress: func() (*sidecar.ServiceEgress, error) { return stand.egress, nil },
-		Policy: func() (*sidecar.ComputeRoutePolicy, error) { return nil, sidecar.ErrComputePolicyUnread },
+		Policy: func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return nil, sidecar.ErrComputePolicyUnread },
 		Clock:  stand.clock,
 	})
 	if err != nil {

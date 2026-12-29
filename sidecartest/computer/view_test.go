@@ -81,6 +81,22 @@ func TestViewFindsPathsAsTheComputersKernelWould(t *testing.T) {
 	}
 }
 
+// A \ is part of a name, except where the computer's folders are Windows'.
+func TestViewReadsWindowsPaths(t *testing.T) {
+	tested, _ := newTestView(t)
+	const name = `/usr\bin\..\../etc\hosts`
+	if found, err := tested.resolve("/", name, true, nil); !errors.Is(err, syscall.ENOENT) {
+		t.Fatalf("got %+v and %v, want no such folder", found, err)
+	}
+	tested.windows = true
+	if found, err := tested.resolve("/home/dana", name, true, nil); err != nil || found.guest != "/etc/hosts" {
+		t.Fatalf("got %+v and %v", found, err)
+	}
+	if found, err := tested.resolve("/home/dana", `work\new`, true, nil); err != nil || found.guest != "/home/dana/work/new" || found.info != nil {
+		t.Fatalf("got %+v and %v", found, err)
+	}
+}
+
 func TestViewRefusesAsTheKernelDoes(t *testing.T) {
 	tested, _ := newTestView(t)
 	for name, want := range map[string]syscall.Errno{

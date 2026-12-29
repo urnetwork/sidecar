@@ -219,16 +219,19 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 // head on, and where its K_sock does, drawn again since who left held it (§9.4; socket_key_rotate.go). Nothing where no
 // ConfigClient is installed, no writer runs, this device writes no config head, or neither needs a head.
 //
-// The revocation stands whatever the save does. Its answer waits for the save RevocationAnswerWait at most, and no longer
-// than ctx: with the config repo's store out of reach the save goes on until the Sidecar ends or its tries are used up,
-// each of its waits bounded by the writer's PublishTimeout. A failure is logged and answers nothing. The log then still
-// says what is owed, so the next head of a device that may do either does it, whichever head that lands on; and a
-// removed device is refused by the log alone, with its old K_sock or without it.
+// The revocation stands whatever the save does, so none of this counts against the bound of the request that signed: one
+// that ended here would tell the person of a removal that took effect as one that failed. The looks at what the devices
+// that are gone moved have ends of their own (sidecar_moved_again.go). The answer then waits for the save
+// RevocationAnswerWait at most, and no longer than ctx: with the config repo's store out of reach the save goes on until
+// the Sidecar ends or its tries are used up, each of its waits bounded by the writer's PublishTimeout. A failure is logged
+// and answers nothing. The log then still says what is owed, so the next head of a device that may do either does it,
+// whichever head that lands on; and a removed device is refused by the log alone, with its old K_sock or without it.
 func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.AuthPin) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok || entry == nil {
 		return
 	}
+	defer pauseRequest(ctx)()
 	client := authority.client
 	// first, since the save's base would pass what the devices that are gone signed (sidecar_moved_again.go)
 	self.signMovedAgainAfter(ctx, client, entry)

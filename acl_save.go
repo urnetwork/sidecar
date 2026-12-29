@@ -1055,7 +1055,8 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 // Saves what plan answers, which refuses one that isn't what the person confirmed. In a browser the person's presence
 // key confirms the plan and its document over the exact head it takes the place of, right before the save (owner decision 1165),
 // since whoever runs the page could change the rules otherwise; save is what the page says beside that prompt. An app's
-// own confirmation stands before the save.
+// own confirmation stands before the save. Where the log takes an entry before the base, plan answers again and the person
+// isn't asked again (saveOverNewEntries).
 func (self *Sidecar) aclSaveAsked(ctx context.Context, save HarnessSave, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
 	writer, planned, err := plan()
 	if err != nil {
@@ -1065,17 +1066,41 @@ func (self *Sidecar) aclSaveAsked(ctx context.Context, save HarnessSave, plan fu
 	if err != nil {
 		return nil, err
 	}
-	if asked {
-		// the network can have gone on while the person was asked, and a new name can mean somebody else by now
-		confirmed := planned.Digest
-		if writer, planned, err = plan(); err != nil {
-			return nil, err
+	// the network can have gone on while the person was asked, and a new name can mean somebody else by now
+	confirmed, again := planned.Digest, asked
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		if again {
+			if writer, planned, err = plan(); err != nil {
+				return nil, err
+			}
+			if asked && planned.Digest != confirmed {
+				return nil, ErrAclSaveUnconfirmed
+			}
 		}
-		if planned.Digest != confirmed {
-			return nil, ErrAclSaveUnconfirmed
+		again = true
+		return AclSave(ctx, writer, planned)
+	})
+}
+
+// Makes a save a person confirmed. save holds its plan to what they confirmed and saves it. The log may take an entry
+// between that plan and its base, another device's statement say, and the plan is refused then with nothing saved
+// (ErrAclSaveStale). The person has nothing new to look at, so save is made again over the entry, planned at the newest
+// verified state, as often as the writer plans one base again under a moved tip (PublishAttemptCount). They are asked
+// again only where the config head moved or save finds that what they confirmed changed (§7's native ACL confirmation).
+func (self *Sidecar) saveOverNewEntries(ctx context.Context, save func() (*bridge.AuthPin, error)) (*bridge.AuthPin, error) {
+	attemptCount := 1
+	if authority, ok := self.authority().(*ConfigAuthority); ok {
+		if writer := authority.client.aclPolicyWriter(); writer != nil {
+			attemptCount = writer.settings.PublishAttemptCount
 		}
 	}
-	return AclSave(ctx, writer, planned)
+	for {
+		pin, err := save()
+		attemptCount -= 1
+		if attemptCount <= 0 || !errors.Is(err, ErrAclSaveStale) || ctx.Err() != nil {
+			return pin, err
+		}
+	}
 }
 
 // Asks for the person's presence key where a browser runs this, and answers whether it was asked.

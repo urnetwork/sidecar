@@ -140,6 +140,9 @@ type rgWalkRead struct {
 	cached    bool
 	content   []byte
 	byteCount int64
+	// The text of a file that is withheld and was searched all the same, without a match, had this many bytes.
+	unmatched          bool
+	unmatchedByteCount int
 }
 
 // Used by directory providers that account for bytes they cannot deliver.
@@ -862,9 +865,10 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 	name := entry.name
 	fileType := self.options.FileType
 	if entry.mode.Type() == fs.ModeSymlink {
-		// Both probe modes and the resolved target keep the link's discovery policy.
-		fileType = nil
-		if self.options.LinkMode != rgWalkLinksAll || !self.visible(scope, path, display, name, fs.ModeSymlink, fileType) && !self.visible(scope, path, display, name, fs.ModeDir, fileType) {
+		// What it leads to is not known yet: it is followed where a link, a directory or a file of its name would be
+		// taken. A file it leads to is then judged by the link's name, its type with it.
+		if self.options.LinkMode != rgWalkLinksAll || !self.visible(scope, path, display, name, fs.ModeSymlink, nil) &&
+			!self.visible(scope, path, display, name, fs.ModeDir, nil) && !self.visible(scope, path, display, name, 0, fileType) {
 			return
 		}
 		var linksFollowed int
@@ -876,7 +880,7 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 			candidate := rgWalkCandidate{
 				Path: rgWalkChildPath(path, name), DisplayPath: self.displayChild(display, name), Name: name, UnresolvedLink: true,
 			}
-			if self.visible(scope, path, display, name, fs.ModeSymlink, fileType) && self.allows(candidate) {
+			if self.visible(scope, path, display, name, fs.ModeSymlink, nil) && self.allows(candidate) {
 				self.linkIssue(candidate.DisplayPath, err)
 			}
 			return

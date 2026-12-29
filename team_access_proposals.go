@@ -125,6 +125,9 @@ type TeamAccessProposal struct {
 	// repos that may lose what was moved into them, as this device sees them: ReadTeamAccess' alone. Shown and never held,
 	// since whoever proposed it was asked. No part of Digest, as in SidecarRolePlan.
 	Inboxes []*InboxKeysAnswer `json:"inboxes,omitempty"`
+	// What refuses a change that takes a paid seat where the Team has none free, ReadTeamAccess' alone and no part of
+	// Digest: nobody signs it until a seat is bought.
+	Seats *TeamSeatsAnswer `json:"seats,omitempty"`
 	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
 	// what a signature names, so nobody signs another change than the one they read.
 	Digest string `json:"digest"`
@@ -217,6 +220,11 @@ func (self *TeamAccessProposal) takesKeys() bool {
 	return self.Change == TeamAccessChangeRoles || self.Change == TeamAccessChangeMemberRemove || self.Change == TeamAccessChangeMemberAdmit && self.RoleBefore != ""
 }
 
+// Whether the change may take a paid seat: whoever is let in or gets another role may take one.
+func (self *TeamAccessProposal) takesSeat() bool {
+	return self.Change == TeamAccessChangeRoles || self.Change == TeamAccessChangeMemberAdmit
+}
+
 // The statements waiting at this state that have not lapsed by now, the first to lapse first.
 func (self *TeamAccessView) proposals() []*TeamAccessProposal {
 	proposals := []*TeamAccessProposal{}
@@ -296,7 +304,7 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 // See TeamAccessProposal.Digest. Further signatures that leave this device's one short change nothing a person read.
 func teamAccessProposalDigest(proposal *TeamAccessProposal) string {
 	said := *proposal
-	said.Digest, said.Signers, said.Counted, said.Signed, said.MaySign, said.Inboxes = "", nil, 0, false, false, nil
+	said.Digest, said.Signers, said.Counted, said.Signed, said.MaySign, said.Inboxes, said.Seats = "", nil, 0, false, false, nil, nil
 	return teamAccessDigest(&said)
 }
 

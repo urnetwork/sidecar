@@ -22,6 +22,8 @@ type rgPrintFile interface {
 	group(text []byte, group rgPatternLine) rgPrintLineDecision
 	// Prints a multiline match past a NUL too, in a file that was named.
 	printsPastNul() bool
+	// Takes a match past a NUL that ends the search: --stats counts it, and it is not printed.
+	stopAtNul()
 }
 
 // The output of a whole search, which holds only so much.
@@ -45,6 +47,9 @@ type rgLineMatches struct {
 	unprintedByteCount uint64
 	// Matches or replacements of the line were left out, as past the output's room, so the search ends with the line.
 	cut bool
+	// Text stands before the next line that the pattern sees, so \A matches in no line but the line buffer's first. That is
+	// ripgrep's way, which also selects a line by itself alone.
+	follows bool
 	// The matcher failed, which ends the search.
 	err error
 }
@@ -59,6 +64,9 @@ func (self *rgLineMatches) noRoom() rgPrintLineDecision {
 func (self *rgLineMatches) of(text []byte, span rgPatternSpan) []rgPatternSpan {
 	if self.machine == nil {
 		self.machine = newRgPatternMachine(self.compiled.program)
+	}
+	if self.follows && span.Start == 0 && self.compiled.looksForStart {
+		text, span = append([]byte{'\n'}, text...), rgPatternSpan{Start: 1, End: span.End + 1}
 	}
 	found := []rgPatternSpan{}
 	matches := rgPatternMatches{machine: self.machine, text: text, next: span.Start, prevEnd: -1}
@@ -127,6 +135,8 @@ type rgPrintTextFile struct {
 	// Something of this file is out.
 	printed bool
 	matched bool
+	// The search met a NUL, so a match is counted and not printed.
+	stopped bool
 	stats   rgPrintJsonStats
 	line    []byte
 }
@@ -153,6 +163,9 @@ func newRgPrintTextFile(
 
 // No: to text output a NUL is binary data, in a file named on the command line too.
 func (self *rgPrintTextFile) printsPastNul() bool { return false }
+
+// What is offered from here on is only counted.
+func (self *rgPrintTextFile) stopAtNul() { self.stopped = true }
 
 // One line, or one multiline match with every line it touches.
 type rgPrintTextLines struct {
@@ -195,6 +208,7 @@ func (self *rgPrintTextFile) record(record rgPrintLineRecord) rgPrintLineDecisio
 	if record.Kind == rgPrintLineBreak {
 		return self.contextBreak()
 	}
+	self.follows = record.follows
 	lines := newRgPrintTextLines(record.contents, record.LineNumber, record.Text.Start)
 	lines.context = record.Kind == rgPrintLineContext
 	if !lines.context || self.compiled.invertMatch {
@@ -435,6 +449,9 @@ func (self *rgPrintTextFile) print(lines *rgPrintTextLines) rgPrintLineDecision 
 		self.stats.matchedLineCount += lines.lineCount
 		self.stats.matchCount += uint64(lines.originalCount)
 	}
+	if self.stopped {
+		return rgPrintLineReject
+	}
 	multiline := self.compiled.multiline && !lines.context
 	physical := func(visit func(line rgPatternSpan, number uint64) bool) {
 		number := lines.number
@@ -602,7 +619,12 @@ func (self *rgPrintTextFile) writeCut(lines *rgPrintTextLines, part rgPatternSpa
 func (self *rgPrintTextFile) exceed(lines *rgPrintTextLines, line rgPatternSpan, matches []rgPatternSpan) {
 	switch {
 	case self.args.MaxColumnsPreview:
-		end := line.Start + rgGraphemesByteCount(lines.text[line.Start:line.End], self.args.MaxColumnCount)
+		held := lines.text[line.Start:line.End]
+		if self.args.NullData {
+			// CR LF is one character, and stands in the text as CR NUL
+			held = rgSwapLineEnds(held)
+		}
+		end := line.Start + rgGraphemesByteCount(held, self.args.MaxColumnCount)
 		shown := lines.text[line.Start:end]
 		self.line = append(self.line, shown[:len(shown)-self.terminatorByteCount(shown)]...)
 		if len(matches) == 0 {
@@ -694,7 +716,7 @@ func rgPrintStats(stats *rgPrintJsonStats, elapsed time.Duration) string {
 		line = append(strconv.AppendUint(line, row.count, 10), row.what...)
 	}
 	line = append(strconv.AppendFloat(line, stats.elapsed.Seconds(), 'f', 6, 64), " seconds spent searching\n"...)
-	line = append(strconv.AppendFloat(line, elapsed.Seconds(), 'f', 6, 64), " seconds\n"...)
+	line = append(strconv.AppendFloat(line, elapsed.Seconds(), 'f', 6, 64), " seconds total\n"...)
 	return string(line)
 }
 

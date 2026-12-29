@@ -595,7 +595,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	reply := &sidecar.DaemonDevicesRevokeReply{}
 	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke,
 		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep, Loses: loses}, reply); err != nil {
-		return err
+		return cli.unansweredError(ctx, err, "ur devices shows whether the device is revoked")
 	}
 	if err := urPrintDeviceRevoked(ctx, cli, network, plan, reply); err != nil {
 		return err

@@ -16,7 +16,8 @@
 //	         first, and refuses its streams since, can hand that over instead
 //	hear     the peer's word, under the key its stream's Hello verified and this island admits: the pairing ends here as
 //	         not filed by the peer, its reach, SSH key and mail receiver's place refused at once and after a restart.
-//	         Its person pairs again, which lifts it, or unpairs, which signs this island's own revocation
+//	         Its person pairs again, which lifts it, or unpairs, which signs this island's own revocation. A word that
+//	         comes once the peer has offered again is of the run before: it waits until the new one ended
 
 package sidecar
 
@@ -341,10 +342,11 @@ func (self *islandPairingEngine) tryTellUnfiled(peerId Id) bool {
 }
 
 // The peer's word that its island never recorded the pairing: refused here from now on, and its person is told. While
-// this side's own admission, or a new pairing with the peer, is under way it asks the peer to say it again, and so while
-// this island's own unpairing is on its way there, which ends both sides. A word that could not be kept is kept at the
-// next, and so one whose sender no longer waits for the answer: it may have ended the word for a new pairing, which its
-// person confirmed while the word waited for the journal here (beginUnfiledPost).
+// this side's own admission, or a new pairing with the peer, is under way it asks the peer to say it again, one that the
+// peer offered to a side that still reads as paired included, and so while this island's own unpairing is on its way
+// there, which ends both sides. A word that could not be kept is kept at the next, and so one whose sender no longer
+// waits for the answer: it may have ended the word for a new pairing, which its person confirmed while the word waited
+// here (beginUnfiledPost).
 func (self *islandPairingEngine) serveUnfiled(ctx context.Context, peer *islandPairingPeer) *IslandPairingAnswer {
 	again := &IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}
 	taken := &IslandPairingAnswer{State: IslandPairingAnswerUnpaired}
@@ -359,31 +361,39 @@ func (self *islandPairingEngine) serveUnfiled(ctx context.Context, peer *islandP
 			self.changed()
 		}
 	}()
-	if ctx.Err() != nil {
-		return again
-	}
 	admission := self.admission(peer.sidecarId)
 	matches := admission.matchesKey(peer.identityPublicKey)
 	self.stateLock.Lock()
 	entry := self.entries[peer.sidecarId]
-	running := entry != nil && entry.state != IslandPairingEnded && entry.state != IslandPairingPaired && bytes.Equal(entry.peerKey, peer.identityPublicKey)
+	running := entry != nil && entry.state != IslandPairingEnded && (entry.state != IslandPairingPaired || entry.peerRuns) &&
+		bytes.Equal(entry.peerKey, peer.identityPublicKey)
 	unread := entry != nil && entry.state == IslandPairingPaired && !admission.standing && !admission.revoked
 	unpairing := entry != nil && entry.unpair != nil && entry.unpair.flags&(islandUnpairInTurn|islandUnpairAcknowledged) == 0
 	ended, heard := self.refused[peer.sidecarId], self.unfiled[peer.sidecarId].byPeer()
-	self.stateLock.Unlock()
+	unfiled := islandPairingUnfiled{peerKeySha256: bridge.SigningKeyHash(peer.identityPublicKey), flags: islandUnfiledByPeer}
+	var answer *IslandPairingAnswer
 	switch {
+	case ctx.Err() != nil:
+		// looked at with the entry, whose new run the sender confirms only once it ended the word
+		answer = again
 	case admission.standing && !matches:
-		return &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}
+		answer = &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}
 	case running || unread || unpairing:
-		return again
+		answer = again
 	case !admission.standing || ended:
-		return taken
-	}
-	err := self.setUnfiledWithJournal(peer.sidecarId, &islandPairingUnfiled{peerKeySha256: bridge.SigningKeyHash(peer.identityPublicKey), flags: islandUnfiledByPeer})
-	if !heard {
-		self.stateLock.Lock()
+		answer = taken
+	case !heard:
+		// in the step that looked, ahead of the record: an offer that comes while the record is written begins its run on
+		// what this leaves, and does not end with the run before
+		self.unfiled[peer.sidecarId] = islandPairingUnfiled{peerKeySha256: unfiled.peerKeySha256, flags: unfiled.flags, unkept: true}
 		self.unfiledEntryWithLock(peer.sidecarId)
-		self.stateLock.Unlock()
+	}
+	self.stateLock.Unlock()
+	if answer != nil {
+		return answer
+	}
+	err := self.setUnfiledWithJournal(peer.sidecarId, &unfiled)
+	if !heard {
 		self.forgetStatedWithJournal(peer.sidecarId)
 		changed = true
 	}

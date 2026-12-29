@@ -62,7 +62,9 @@ func testUrCalendarListCli(t *testing.T, trace *testUrCalendarListTrace) (*urCli
 	links := &testUrCalendarListLinks{trace: trace, entry: &sidecar.CalendarLinkEntry{RepoId: sidecar.NewId(), Link: &sidecar.CalendarLink{
 		Format: 1, Label: "holidays", Form: sidecar.CalendarLinkFormIcs, Url: "https://ics.calendar.example/holidays.ics",
 	}}}
-	policy := func() (*sidecar.ComputeRoutePolicy, error) { return &sidecar.ComputeRoutePolicy{Enabled: true}, nil }
+	policy := func(context.Context) (*sidecar.ComputeRoutePolicy, error) {
+		return &sidecar.ComputeRoutePolicy{Enabled: true}, nil
+	}
 	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
 		Egress: func() (*sidecar.ServiceEgress, error) { return nil, errors.New("this test dials nothing") },
 		Policy: policy,

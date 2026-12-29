@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Content-free event. The person-facing screen reads the authorized view.
@@ -236,7 +237,9 @@ func (self *Sidecar) liftDirectStop(ctx context.Context, decision ComputeProvide
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
 // In a browser it takes the person's presence key once, since the work of every
-// agent of the network follows it (harness_save.go).
+// agent of the network follows it (harness_save.go). Where the log takes an entry
+// before the base, it is planned and checked again and the person isn't asked
+// again (saveOverNewEntries).
 func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
 	actor, err := self.directStopActor(ctx, decision)
 	if err != nil {
@@ -254,20 +257,28 @@ func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProvi
 	if err != nil {
 		return err
 	}
-	if gate.waits(nil) {
+	asked := gate.waits(nil)
+	if asked {
 		if err := gate.confirm(ctx, actor.state.NetworkId()); err != nil {
 			return err
 		}
-		// the person took their time: they confirmed one change to the policy they were shown
-		confirmed := actor.tip
-		if actor, err = self.directStopActor(ctx, decision); err != nil {
-			return err
-		}
-		if actor.tip.Version != confirmed.Version || actor.tip.Chain != confirmed.Chain || !self.mayAnswerOverrun() {
-			return ErrComputeProviderChoice
-		}
 	}
-	return self.finishPolicySave(ctx, actor.writer, actor.setDirectStopped(ctx, decision.Provider, decision.Answer == "stop"))
+	// the person took their time: they confirmed one change to the policy they were shown
+	writer, confirmed, again := actor.writer, actor.tip, asked
+	_, err = self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		if again {
+			if actor, err = self.directStopActor(ctx, decision); err != nil {
+				return nil, err
+			}
+			if asked && (actor.tip.Version != confirmed.Version || actor.tip.Chain != confirmed.Chain || !self.mayAnswerOverrun()) {
+				return nil, ErrComputeProviderChoice
+			}
+			writer = actor.writer
+		}
+		again = true
+		return nil, actor.setDirectStopped(ctx, decision.Provider, decision.Answer == "stop")
+	})
+	return self.finishPolicySave(ctx, writer, err)
 }
 
 // The writer of a stop or a resume at the head it edits. A stop is refused

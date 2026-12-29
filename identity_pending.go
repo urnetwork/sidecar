@@ -237,10 +237,15 @@ func decodeSidecarPendingAct(record []byte) (*sidecarPendingAct, error) {
 	return act, nil
 }
 
-// Whether a limit's refusal ends the statement: a grant's activation past the plan's public addresses, which no wait
-// lifts. Kept, it would activate a grant that nobody holds any more as soon as another address ends. Every other
-// statement at a limit stays pending, as an admission does until the network has room.
+// Whether a limit's refusal ends the statement: one that gives a role which takes a paid seat where the Team has none free
+// (config_member_seats.go), and a grant's activation past the plan's public addresses, which no wait lifts. Kept, the first
+// would land by itself with a seat bought for somebody else, and the second would activate a grant that nobody holds any
+// more as soon as another address ends. Every other statement at a limit stays pending, as an admission does until the
+// network has room.
 func (self *sidecarPendingStatement) endsAtLimit(apiErr *SidecarApiError) bool {
+	if apiErr.refusesSeats() {
+		return true
+	}
 	if apiErr.QuotaRefusal == nil || apiErr.QuotaRefusal.LimitKey != AclTlsEndpointsLimitKey {
 		return false
 	}

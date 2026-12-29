@@ -9,8 +9,10 @@
 //	head     an answer holds for one head of the ref and of its index, under one signed policy: any other loads anew, and
 //	         a newer head's displaces it
 //	erasure  a deletion of what this device's search holds of a repo takes its indexes here too (memberSearchHost)
-//	idle     EvsSettings.SearchIndexKeepTimeout after its last search it goes. Until then it also answers with the store
-//	         out of reach, when no index can be read
+//	idle     EvsSettings.SearchIndexKeepTimeout after its last search it goes
+//	away     until then it also answers for its head with the store out of reach, under whatever policy it was judged: a
+//	         statement that came since says nothing of the files of that head, no index can be read to judge anew, and
+//	         such an answer says as of when it speaks
 //	bound    past EvsSettings.SearchIndexCacheByteCount the least recently searched go first, and one larger than that is
 //	         never kept
 
@@ -89,13 +91,14 @@ func (self *evsIndexCache) get(ctx context.Context, key evsIndexCacheKey, maxByt
 	return value
 }
 
-// The index kept for a content head under a signed configuration, nil when none is. It is the last one a search read,
-// whatever the head of a ref the index has to itself, which nobody can ask for with the store out of reach.
-func (self *evsIndexCache) held(content evsFileVersionHead, policy string) any {
+// The index kept for a content head, nil when none is, for a search with the store out of reach (the file header's away
+// row). It is the last one a search read, whatever the head of a ref the index has to itself and the signed configuration
+// it was judged under: nobody can ask for another then.
+func (self *evsIndexCache) held(content evsFileVersionHead) any {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	entry := self.entries[evsIndexCacheKey{content: content}.ref()]
-	if entry == nil || entry.key.content != content || entry.key.policy != policy {
+	if entry == nil || entry.key.content != content {
 		return nil
 	}
 	entry.usedAt = self.clock.Now()

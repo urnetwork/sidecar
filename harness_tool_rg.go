@@ -398,7 +398,7 @@ func (self harnessRgFileOutput) diagnostic(failed bool, parts ...string) bool {
 }
 
 // The reference emits one stdout warning for each binary file with a settled match.
-func (self harnessRgFileOutput) binaryWarning(file rgWalkFile, offset int) {
+func (self harnessRgFileOutput) binaryWarning(file rgWalkFile, offset int) int {
 	path, separator := "", ""
 	if file.PrefixPath {
 		path, separator = file.DisplayPath, ": "
@@ -407,7 +407,9 @@ func (self harnessRgFileOutput) binaryWarning(file rgWalkFile, offset int) {
 	if file.Explicit {
 		message = "binary file matches"
 	}
-	self.stdout(path, separator, message, ` (found "\0" byte around offset `, strconv.Itoa(offset), ")\n")
+	line := path + separator + message + ` (found "\0" byte around offset ` + strconv.Itoa(offset) + ")\n"
+	self.stdout(line)
+	return len(line)
 }
 
 // Prints traversal errors and nonfatal ignore-file diagnostics.
@@ -819,6 +821,10 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			if maxCountZero {
+				// ripgrep searches nothing then, and never looks at the pattern
+				return output.result(self.settings.OutputByteCount)
+			}
 			var patternError *rgPatternError
 			if errors.As(err, &patternError) && patternError.diagnostic != nil {
 				if len(patternError.diagnostic.pattern) >= output.remaining {
@@ -1140,13 +1146,18 @@ type harnessRgLineBuffer struct {
 	explicit   bool
 	binarySeen bool
 	eof        bool
-	// The search ended before the text did, at -m or because its printer asked.
+	// The search ended before the text did, at -m, at --stop-on-nonmatch or because its printer asked, and stood here.
 	stopped bool
+	passed  int
 }
 
-// The bytes ripgrep counts as searched: all of them at the end of the text, and else those it had let go of.
+// The bytes ripgrep counts as searched: those it had passed where it stopped, all of them at the end of the text, and at
+// a NUL those it had let go of.
 func (self *harnessRgLineBuffer) searchedByteCount() int {
-	if self.eof && !self.stopped {
+	switch {
+	case self.stopped:
+		return self.passed
+	case self.eof:
 		return self.readEnd
 	}
 	return self.start
@@ -1255,13 +1266,16 @@ func harnessRgLinePrinter(
 }
 
 // Rediscovers occurrences within one confirmed selection using the sink's input bounds.
-func harnessRgSummaryOccurrences(ctx context.Context, machine *rgPatternMachine, text []byte, span rgPatternSpan, multiline bool) (uint64, error) {
+func harnessRgSummaryOccurrences(ctx context.Context, machine *rgPatternMachine, text []byte, span rgPatternSpan, multiline bool, crlf bool) (uint64, error) {
 	const lookAhead = 128
 	end := span.End
 	if multiline {
 		end += min(lookAhead, len(text)-end)
 	} else if text[end-1] == '\n' {
 		end--
+		if crlf && span.Start < end && text[end-1] == '\r' {
+			end--
+		}
 	}
 	matches := rgPatternMatches{machine: machine, text: text[:end], next: span.Start, prevEnd: -1}
 	var count uint64
@@ -1278,28 +1292,225 @@ func harnessRgSummaryOccurrences(ctx context.Context, machine *rgPatternMachine,
 	}
 }
 
-// Reuses the line-mode matcher and renderer across reference fills without copying the input.
+// Reuses the line-mode matcher and renderer across reference fills without copying the input. Like the reference it has
+// two ways through a fill, which differ in what follows the last line -m allows, and so in where the search stands then:
+//
+//	matches  it looks for the next match, and with -v for the next line without one. Past the limit the after-context
+//	         still owed is told apart by the pattern, and the search stands behind the last line that this selected
+//	lines    it looks at each line alone, with --passthru, --null-data and, once a line is selected, --stop-on-nonmatch.
+//	         Past the limit no line matches any more: each is context, or selected with -v
 func harnessRgPrintBufferedLines(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, file rgWalkFile,
-	buffer *harnessRgLineBuffer, visit func(rgPrintLineRecord) rgPrintLineDecision, summary *harnessRgSummaryCounts,
+	buffer *harnessRgLineBuffer, visit func(rgPrintLineRecord) rgPrintLineDecision, summary *harnessRgSummaryCounts, printed rgPrintFile,
 ) (bool, error) {
 	patterns := *compiled
 	matched := false
-	printer := harnessRgLinePrinter(ctx, args, &patterns, file, buffer.text, func(record rgPrintLineRecord) rgPrintLineDecision {
+	// the limit of -m is reached, and the search stopped at it
+	limited, stopped := false, false
+	// what was offered past a NUL and not printed
+	contextRefused, matchRefused := false, false
+	var printer rgPrintLineOutput
+	machine := newRgPatternMachine(patterns.program)
+	// Counts one selected line for a search that prints only counts.
+	count := func(line rgPatternSpan) bool {
+		if summary == nil {
+			return true
+		}
+		summary.selected++
+		summary.lineCount++
+		if summary.countLineOccurrences {
+			held := rgPatternSpan{Start: line.Start - buffer.start, End: line.End - buffer.start}
+			occurrences, err := harnessRgSummaryOccurrences(ctx, printer.machine(), buffer.text[buffer.start:buffer.lineEnd], held, false, patterns.crlf)
+			if err != nil {
+				printer.err = err
+				return false
+			}
+			summary.occurrences += occurrences
+		}
+		return true
+	}
+	printer = harnessRgLinePrinter(ctx, args, &patterns, file, buffer.text, func(record rgPrintLineRecord) rgPrintLineDecision {
 		if args.Mode == rgArgsModeLines && buffer.binarySeen && record.Kind != rgPrintLineBreak {
-			matched = matched || record.Kind == rgPrintLineMatch
+			if record.Kind == rgPrintLineMatch {
+				matched, matchRefused = true, true
+				if printed != nil {
+					printed.stopAtNul()
+					printed.record(record)
+				}
+			} else {
+				contextRefused = true
+			}
 			return rgPrintLineReject
 		}
+		record.follows = buffer.start < record.Text.Start
 		return visit(record)
 	})
-	machine := newRgPatternMachine(patterns.program)
 	buffer.keepContext = args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0
 	var lineNumberBase uint64
-	limited := false
-	for !buffer.eof && !printer.counts.Stopped && ctx.Err() == nil {
-		if limited && printer.afterContextLeft == 0 {
-			break
+	selected := func(hit rgPatternHit) bool {
+		before := buffer.passed
+		if hit.StartsSelection {
+			buffer.passed = hit.Text.End
+			matched = matched || !buffer.binarySeen
+			if !count(hit.Text) {
+				return false
+			}
+			if summary != nil && args.Mode == rgArgsModeFilesWithMatches && !args.Stats {
+				printer.counts.Stopped = true
+				return false
+			}
 		}
+		kept := printer.hit(hit)
+		if contextRefused {
+			// the search comes to a line only once the context before it is printed
+			buffer.passed = before
+		}
+		return kept
+	}
+	// Passes the lines without a match that begin at start or next after it, and the match that ends them: with -v they are
+	// looked for together, whatever part of them was wanted.
+	passUnmatched := func(start int, end int) error {
+		matches, inRun := patterns, false
+		matches.invertMatch, matches.hasMaxCount = false, false
+		buffer.passed = end
+		_, err := matches.scanLines(ctx, machine, buffer.text[start:end], func(hit rgPatternHit) bool {
+			if inRun {
+				buffer.passed = start + hit.Text.End
+			}
+			return !inRun
+		}, func(rgPatternLine) bool {
+			inRun = true
+			return true
+		})
+		return err
+	}
+	// Where the last line that a scan came to begins.
+	lineStart := 0
+	// Searches the complete lines of span up to the limit.
+	scan := func(span rgPatternSpan, selected func(rgPatternHit) bool, unselected func(rgPatternLine) bool) error {
+		var lastNumber, selections uint64
+		var err error
+		limited, err = patterns.scanLines(ctx, machine, buffer.text[span.Start:span.End], func(hit rgPatternHit) bool {
+			lastNumber = hit.LineNumber
+			if hit.StartsSelection {
+				selections++
+			}
+			hit.LineNumber += lineNumberBase
+			hit.Text.Start += span.Start
+			hit.Text.End += span.Start
+			hit.Match.Start += span.Start
+			hit.Match.End += span.Start
+			lineStart = hit.Text.Start
+			return selected(hit)
+		}, func(line rgPatternLine) bool {
+			lastNumber = line.number
+			line.number += lineNumberBase
+			line.text.Start += span.Start
+			line.text.End += span.Start
+			lineStart = line.text.Start
+			return unselected(line)
+		})
+		lineNumberBase += lastNumber
+		if patterns.hasMaxCount {
+			patterns.maxCount -= selections
+		}
+		return err
+	}
+	// Looks at each line of span alone.
+	eachLine := func(span rgPatternSpan) error {
+		selected := func(hit rgPatternHit) bool {
+			if hit.StartsSelection {
+				// the context owed was offered line by line, without a line passed over before
+				printer.afterContextLeft = 0
+			}
+			return selected(hit)
+		}
+		unselected := func(line rgPatternLine) bool {
+			if !printer.unselectedLine(line) {
+				return false
+			}
+			printer.counts.Stopped = args.StopOnNonmatch && printer.counts.Matched
+			return !printer.counts.Stopped
+		}
+		for span.Start < span.End && !printer.counts.Stopped && printer.err == nil && ctx.Err() == nil {
+			if limited && printer.afterContextLeft == 0 && !args.Passthru {
+				stopped = true
+				return nil
+			}
+			line := rgPatternLineAt(buffer.text[:span.End], span.Start, lineNumberBase+1)
+			span.Start, buffer.passed = line.text.End, line.text.End
+			if !limited {
+				if err := scan(line.text, selected, unselected); err != nil {
+					return err
+				}
+				continue
+			}
+			lineNumberBase++
+			if !patterns.invertMatch {
+				unselected(line)
+			} else {
+				selected(rgPatternHit{LineNumber: line.number, Text: line.text, StartsSelection: true})
+			}
+		}
+		return nil
+	}
+	// Looks for one match after the other in span.
+	eachMatch := func(span rgPatternSpan) error {
+		if !limited {
+			// the line that ended the first run of lines without a match, which --stop-on-nonmatch passes over
+			ended := 0
+			if err := scan(span, selected, func(line rgPatternLine) bool {
+				if args.StopOnNonmatch && printer.counts.Matched {
+					ended = line.text.End
+					return false
+				}
+				return printer.unselectedLine(line)
+			}); err != nil || printer.err != nil {
+				return err
+			}
+			if printer.counts.Stopped {
+				if !patterns.invertMatch || !matchRefused && !contextRefused {
+					return nil
+				}
+				if printer.counts.Stopped = limited || contextRefused || printer.afterContextLeft != 0; printer.counts.Stopped {
+					return passUnmatched(lineStart, span.End)
+				}
+				// a line refused past a NUL ends this fill alone, where no context is owed
+				matchRefused = false
+				buffer.passed = span.End
+				return nil
+			}
+			if ended != 0 {
+				return eachLine(rgPatternSpan{Start: ended, End: span.End})
+			}
+			if !limited {
+				return nil
+			}
+			if patterns.invertMatch {
+				if err := passUnmatched(lineStart, span.End); err != nil {
+					return err
+				}
+			}
+		} else if patterns.invertMatch {
+			// past the limit the reference finds no match, so a later fill that still owes context begins with a run of
+			// lines without one, whose first it selects
+			line := rgPatternLineAt(buffer.text[:span.End], span.Start, printer.lastLine.number+1)
+			if !selected(rgPatternHit{LineNumber: line.number, Text: line.text, StartsSelection: true}) {
+				return nil
+			}
+			buffer.passed = span.End
+		}
+		printer.limitedMatch = func(line rgPatternLine) bool {
+			buffer.passed = line.text.End
+			return count(line.text)
+		}
+		if !printer.afterContext(span.End, true) {
+			return nil
+		}
+		stopped = printer.afterContextLeft == 0
+		return nil
+	}
+	for !buffer.eof && !printer.counts.Stopped && !stopped && ctx.Err() == nil {
 		if !buffer.roll(ctx, args.BeforeContextLineCount, printer.lastLine.text.End) {
 			break
 		}
@@ -1308,74 +1519,19 @@ func harnessRgPrintBufferedLines(
 			break
 		}
 		printer.text = buffer.text[:buffer.readEnd]
-		if !limited {
-			var lastNumber, selections uint64
-			var err error
-			limited, err = patterns.scanLines(ctx, machine, buffer.text[span.Start:span.End], func(hit rgPatternHit) bool {
-				lastNumber = hit.LineNumber
-				if hit.StartsSelection {
-					selections++
-					matched = matched || !buffer.binarySeen
-					if summary != nil {
-						summary.selected++
-						summary.lineCount++
-						if summary.countLineOccurrences {
-							line := rgPatternSpan{
-								Start: span.Start + hit.Text.Start - buffer.start,
-								End:   span.Start + hit.Text.End - buffer.start,
-							}
-							count, err := harnessRgSummaryOccurrences(ctx, printer.machine(), buffer.text[buffer.start:span.End], line, false)
-							if err != nil {
-								printer.err = err
-								return false
-							}
-							summary.occurrences += count
-						}
-						if args.Mode == rgArgsModeFilesWithMatches && !args.Stats {
-							printer.counts.Stopped = true
-							return false
-						}
-					}
-				}
-				hit.LineNumber += lineNumberBase
-				hit.Text.Start += span.Start
-				hit.Text.End += span.Start
-				hit.Match.Start += span.Start
-				hit.Match.End += span.Start
-				return printer.hit(hit)
-			}, func(line rgPatternLine) bool {
-				lastNumber = line.number
-				line.number += lineNumberBase
-				line.text.Start += span.Start
-				line.text.End += span.Start
-				if !printer.unselectedLine(line) {
-					return false
-				}
-				if args.StopOnNonmatch && printer.counts.Matched {
-					printer.counts.Stopped = true
-					return false
-				}
-				return true
-			})
-			if err != nil {
-				return matched, err
-			}
-			if printer.err != nil {
-				return matched, printer.err
-			}
-			lineNumberBase += lastNumber
-			if patterns.hasMaxCount {
-				patterns.maxCount -= selections
-			}
+		buffer.passed = span.Start
+		search := eachMatch
+		if args.Passthru || args.NullData || args.StopOnNonmatch && (!patterns.invertMatch || printer.counts.Matched) {
+			search = eachLine
 		}
-		if limited && !printer.counts.Stopped && !printer.afterContext(span.End, true) {
-			break
+		if err := search(span); err != nil {
+			return matched, err
 		}
 		if printer.err != nil {
 			break
 		}
 	}
-	buffer.stopped = printer.counts.Stopped || limited && printer.afterContextLeft == 0
+	buffer.stopped = printer.counts.Stopped || stopped
 	return matched, printer.scanError()
 }
 
@@ -1437,7 +1593,7 @@ func (self *harnessRgMultilineBinary) afterContext(upto int, limited, quotaPendi
 		}
 		if quotaPending && (self.file != nil || printer.args.OnlyMatching || printer.args.LineNumber || printer.pathPrefixByteCount > 0) {
 			// The reference classifies limited context with a match on one line without its LF.
-			text := bytes.TrimSuffix(printer.text[line.text.Start:line.text.End], []byte{'\n'})
+			text := rgLimitedText(printer.text[line.text.Start:line.text.End], printer.compiled.crlf)
 			_, found, err := printer.machine().find(printer.ctx, text, 0)
 			if err != nil {
 				printer.err = err
@@ -1502,13 +1658,17 @@ func (self *harnessRgMultilineBinary) selected(group rgPatternLine, limited bool
 	}
 	self.matched = true
 	if binary {
+		if self.file != nil {
+			self.file.stopAtNul()
+			self.file.group(self.printer.text, group)
+		}
 		return false
 	}
 	printer := &self.printer
 	if self.summary != nil {
 		self.summary.lineCount += rgPhysicalLineCount(printer.text[group.text.Start:group.text.End])
 		if printer.args.Mode == rgArgsModeCount || printer.args.Stats {
-			count, err := harnessRgSummaryOccurrences(printer.ctx, printer.machine(), printer.text, group.text, true)
+			count, err := harnessRgSummaryOccurrences(printer.ctx, printer.machine(), printer.text, group.text, true, false)
 			if err != nil {
 				printer.err = err
 				return false
@@ -1584,6 +1744,8 @@ func harnessRgPrintMultilineBinary(
 	// How far the search has come, which --json and --stats count as searched where the search ends early.
 	passed := 0
 	keepGoing := true
+	// Where the line begins at which a group or the context after it was refused.
+	refusedAt := -1
 	settleGroup := func(limited bool) bool {
 		if group.number != 0 {
 			keepGoing = binary.selected(group, limited)
@@ -1598,13 +1760,15 @@ func harnessRgPrintMultilineBinary(
 			if binary.afterContextDeferred {
 				return true
 			}
-			if !settleGroup(false) {
-				return false
+			if settleGroup(false) {
+				if args.Passthru {
+					keepGoing = binary.passed(line)
+				} else {
+					keepGoing = binary.afterContext(line.text.End, false, compiled.hasMaxCount)
+				}
 			}
-			if args.Passthru {
-				keepGoing = binary.passed(line)
-			} else {
-				keepGoing = binary.afterContext(line.text.End, false, compiled.hasMaxCount)
+			if !keepGoing {
+				refusedAt = line.text.Start
 			}
 			return keepGoing
 		}
@@ -1650,11 +1814,38 @@ func harnessRgPrintMultilineBinary(
 	if err != nil {
 		return binary.matched, binary.binaryAt, passed, err
 	}
-	if keepGoing && ctx.Err() == nil && settleGroup(limited) {
-		binary.afterContext(len(text), limited, false)
+	if keepGoing && ctx.Err() == nil {
+		if !settleGroup(limited) {
+			// nothing follows to be looked for
+			refusedAt = len(text)
+		} else if args.Passthru {
+			// past the limit of -m every line left is context
+			for last := binary.printer.lastLine; last.text.End < len(text) && keepGoing && ctx.Err() == nil; last = binary.printer.lastLine {
+				keepGoing = binary.passed(rgPatternLineAt(text, last.text.End, last.number+1))
+			}
+		} else {
+			binary.afterContext(len(text), limited, false)
+		}
 	}
-	if keepGoing && !limited {
+	if 0 <= binary.binaryAt && 0 <= refusedAt {
+		// the reference offers a group only after it looked for the match that follows
 		passed = len(text)
+		next := *compiled
+		next.hasMaxCount = false
+		if err := next.scan(ctx, text[refusedAt:], func(hit rgPatternHit) bool {
+			passed = refusedAt + hit.Match.End
+			return false
+		}); err != nil {
+			return binary.matched, binary.binaryAt, passed, err
+		}
+	}
+	if keepGoing {
+		// at the limit of -m too: the reference then finds no further match, and passes the rest
+		passed = len(text)
+	}
+	if args.quietJson && 0 <= firstNUL && firstNUL < harnessRgReferenceLineBufferBytes {
+		// --json's printer ends a file at its NUL with -q too, where nothing is printed
+		passed = min(passed, firstNUL)
 	}
 	if 0 <= binary.binaryAt {
 		passed = min(passed, binary.binaryAt)
@@ -1706,6 +1897,12 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	}
 	var terminal error
 	unsearched := &rgUnsearchedFiles{}
+	// Counts a file that was judged without being read among those --json's summary counts as searched.
+	countRuledOut := func(file rgWalkFile, byteCount uint64) {
+		if jsonMode && (args.MaxFileByteCount == nil || file.Explicit || byteCount <= *args.MaxFileByteCount) {
+			output.json.addRuledOut(byteCount)
+		}
+	}
 	visit := func(file rgWalkFile) bool {
 		if args.WithFilename || args.NoFilename {
 			file.PrefixPath = args.WithFilename
@@ -1723,6 +1920,8 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			}
 			if !ruledOut {
 				unsearched.unsearchedCount += 1
+			} else if byteCount, searched := directory.ref.candidates.ruledOutByteCount(file.HeldPath); searched {
+				countRuledOut(file, byteCount)
 			}
 			return ctx.Err() == nil
 		}
@@ -1770,6 +1969,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		if sparse := rgSparseSearchOf(plan.roots[file.source]); sparse != nil {
 			if unfetched := sparse.visited(ctx, file); unfetched != nil && unfetched.ruledOut {
 				if args.Mode != rgArgsModeFilesWithoutMatch && !(args.Mode == rgArgsModeCount && args.IncludeZero) {
+					countRuledOut(file, unfetched.byteCount)
 					return true
 				}
 				fileOutput.summary(args, file, &harnessRgSummaryCounts{}, false)
@@ -1783,6 +1983,9 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			if info, excluded := directory.ref.candidates.excludes(ctx, file.HeldPath, negative); excluded {
 				if !negative || info.Mode == EvsGitModeSymlink {
 					// a link is no file of its own, with a match or without
+					if byteCount, searched := directory.ref.candidates.ruledOutByteCount(file.HeldPath); searched {
+						countRuledOut(file, byteCount)
+					}
 					return true
 				}
 				if sizeLimited {
@@ -1848,6 +2051,10 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			return false
 		}
 		if errors.Is(err, errRgWalkWithheld) {
+			if jsonMode && read.unmatched {
+				// as where the index had ruled it out
+				output.json.add(rgPrintJsonStats{searchCount: 1, searchedByteCount: uint64(read.unmatchedByteCount)})
+			}
 			return afterRead(readRemaining)
 		}
 		var utf16Reader *harnessRgUTF16Reader
@@ -1915,13 +2122,14 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		switch {
 		case !lineBuffered && (args.Mode == rgArgsModeCount || printer != nil || args.Stats || binaryAt >= 0 && (!summaryMode || !explicit)):
 			matched, warningAt, searchedByteCount, err = harnessRgPrintMultilineBinary(ctx, scanArgs, compiled, printFile, content, binaryAt, printRecord, summary, printer)
-		case lineBuffered && (printer != nil || args.Stats || args.StopOnNonmatch || utf16Reader != nil || binaryAt >= 0 || summary != nil && summary.countLineOccurrences ||
+		case lineBuffered && (printer != nil || args.Stats || args.StopOnNonmatch || utf16Reader != nil || binaryAt >= 0 ||
+			summary != nil && (summary.countLineOccurrences || compiled.hasMaxCount && (args.Passthru || args.AfterContextLineCount != 0)) ||
 			mayHaveLaterFiles && len(content) >= lineBufferCapacity):
 			buffer := harnessRgLineBuffer{
 				text: content, utf16: utf16Reader, capacity: &lineBufferCapacity, firstRead: firstRead,
 				binaryAt: binaryAt, noBinary: noBinary, explicit: explicit,
 			}
-			matched, err = harnessRgPrintBufferedLines(ctx, scanArgs, compiled, printFile, &buffer, printRecord, summary)
+			matched, err = harnessRgPrintBufferedLines(ctx, scanArgs, compiled, printFile, &buffer, printRecord, summary, printer)
 			if buffer.binarySeen {
 				warningAt = buffer.binaryAt
 			}
@@ -1979,7 +2187,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			if matched && warningAt >= 0 && output.stop == "" {
 				warned := file
 				warned.Explicit = explicit
-				fileOutput.binaryWarning(warned, warningAt)
+				output.json.printedByteCount += uint64(fileOutput.binaryWarning(warned, warningAt))
 			}
 		}
 		return afterRead(readRemaining)

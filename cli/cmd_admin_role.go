@@ -4,7 +4,8 @@
 //	ur admin members role <member> <role>   gives a person a role. Among the admins' roles it takes as many admins as a
 //	                                        change of the admins does, and waits for the others 3 days at the most. One
 //	                                        that would lose the admin inbox's or the Team record's keys, or what was
-//	                                        moved into a repo, is held, unless --lose-inboxes says to lose them
+//	                                        moved into a repo, is held, unless --lose-inboxes says to lose them. One
+//	                                        that takes a paid seat is refused while the Team has none free
 //	ur admin changes [list]                 what waits, what it does, who signed, and whether this computer's signature counts
 //	ur admin changes sign <change>          signs one, by the digest of what was shown
 //
@@ -95,6 +96,9 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 	plan := &sidecar.SidecarRolePlan{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodTeamRolesPlan, params, false, plan); err != nil {
 		return urTeamActError(err)
+	}
+	if plan.Seats != nil {
+		return urTeamSeatsError(plan.Seats)
 	}
 	names := newUrTeamNames(access, nil)
 	lines := []string{}
@@ -252,6 +256,11 @@ func (self *urCli) printTeamActReply(reply *sidecar.DaemonTeamRoleReply, needed 
 	return nil
 }
 
+// A change of roles that takes a paid seat where the Team has none free: nobody is asked, and nothing is signed.
+func urTeamSeatsError(seats *sidecar.TeamSeatsAnswer) error {
+	return fmt.Errorf("nothing changed: %s", sidecar.ApprovalPrintable(seats.Notice))
+}
+
 // The core's refusals that need other words here than its own.
 func urTeamActError(err error) error {
 	if err == nil {
@@ -299,6 +308,8 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 		case proposal.Signed:
 			lines = append(lines, "you signed it")
 		case !proposal.MaySign || !said:
+		case proposal.Seats != nil:
+			lines = append(lines, proposal.Seats.Notice)
 		case slices.Contains(urTeamSignedHere, proposal.Change):
 			lines = append(lines, "to sign it: ur admin changes sign "+proposal.ProposalId)
 		case proposal.Change == sidecar.TeamAccessChangeDeviceRevoke:
@@ -359,6 +370,9 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 		return errors.New("an Owner has to sign it first")
 	case !proposal.MaySign:
 		return errors.New("this computer's signature doesn't count for it: another Owner's or Admin's does, an Owner's where the change is of an Owner or of billing")
+	}
+	if proposal.Seats != nil {
+		return urTeamSeatsError(proposal.Seats)
 	}
 	// everybody whom the question names goes by the server's list: whoever loses something and whoever signed too, since
 	// one person who edits the rules could make a removal of the Owner read as that of somebody who left

@@ -348,7 +348,7 @@ func (self *InferDirectPath) send(ctx context.Context, call *InferCall, plan *in
 		return nil, false, errInferDirectWindowMissed
 	}
 	if response.StatusCode == http.StatusOK {
-		emit(&InferEvent{Kind: InferEventStart})
+		emit(&InferEvent{Kind: InferEventStart, requestId: plan.requestId})
 	}
 	answer := &InferProviderAnswer{StatusCode: response.StatusCode, Header: response.Header, Body: response.Body}
 	end, err := plan.half.ReadStream(callCtx, answer, emit)

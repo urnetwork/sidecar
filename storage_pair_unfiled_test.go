@@ -177,6 +177,178 @@ func TestStoragePairEndsAnEarlierRunsWordBeforeItConfirms(t *testing.T) {
 	}
 }
 
+// Where the word of a pairing that a device never recorded stands at the peer as that device's person pairs again.
+const (
+	// it reaches the peer once that took the new offer
+	islandPairTestWordOnItsWay = "on its way"
+	// the peer has begun to read it, and goes on once both confirmed anew
+	islandPairTestWordRead = "read"
+	// the peer writes its record as the new offer comes
+	islandPairTestWordWritten = "written"
+)
+
+// Has a's word that it never recorded the pairing with b stop at the point named, once: held closes there, release lets
+// it go on, and ended closes once the peer is done with it. As on a stream, a post ends for a once a ended it, whatever
+// the peer still does.
+func islandPairTestHoldWord(a *islandPairTestIsland, b *islandPairTestIsland, at string) (held chan struct{}, release chan struct{}, ended chan struct{}) {
+	held, release, ended = make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var words, stops atomic.Int32
+	stop := func(point string) {
+		if point == at && words.Load() == 1 && stops.Add(1) == 1 {
+			close(held)
+			<-release
+		}
+	}
+	b.onDeps = func(deps *islandPairingDeps) {
+		admission, keep := deps.admission, deps.keepUnpair
+		deps.admission = func(peerId Id) islandPairingAdmission {
+			stop(islandPairTestWordRead)
+			return admission(peerId)
+		}
+		deps.keepUnpair = func(prefix string, peerId Id, record []byte) error {
+			if prefix == sidecarPendingUnfiledPrefix {
+				stop(islandPairTestWordWritten)
+			}
+			return keep(prefix, peerId, record)
+		}
+	}
+	a.onDeps = func(deps *islandPairingDeps) {
+		post := deps.post
+		deps.post = func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
+			if request.Form != IslandPairingFormUnfiled || words.Add(1) != 1 {
+				return post(ctx, candidate, request)
+			}
+			var posted *islandPairingPosted
+			var err error
+			go func() {
+				defer close(ended)
+				stop(islandPairTestWordOnItsWay)
+				posted, err = post(ctx, candidate, request)
+			}()
+			select {
+			case <-ended:
+				return posted, err
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	a.start()
+	b.start()
+	return held, release, ended
+}
+
+// A person pairs again while the word that the pairing before was never recorded is under way: it ends nothing of the new
+// one, wherever it stands at the peer, and both read paired once this person confirmed.
+func TestStoragePairKeepsANewRunFromTheWordOfTheOneBefore(t *testing.T) {
+	for _, at := range []string{islandPairTestWordOnItsWay, islandPairTestWordRead, islandPairTestWordWritten} {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		ctx := context.Background()
+		held, release, ended := islandPairTestHoldWord(a, b, at)
+		islandPairTestWaiting(t, a, b)
+		islandPairTestDrop(t, a, b)
+		<-held
+		a.stateLock.Lock()
+		a.fileErr = nil
+		a.stateLock.Unlock()
+		if again, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil || again.State != IslandPairingConfirming || !again.PeerConfirmed {
+			t.Fatalf("%s: paired again: %+v %v", at, again, err)
+		}
+		if at != islandPairTestWordRead {
+			close(release)
+			<-ended
+		}
+		if paired, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil || paired.State != IslandPairingPaired {
+			t.Errorf("%s: the new pairing's confirm: %+v %v", at, paired, err)
+		}
+		if at == islandPairTestWordRead {
+			close(release)
+			<-ended
+		}
+		for _, side := range [][2]*islandPairTestIsland{{a, b}, {b, a}} {
+			if listed := side[0].pairingOf(side[1]); listed.State != IslandPairingPaired || listed.NotFiled || side[0].engine.peerRefused(side[1].sidecarId) {
+				t.Errorf("%s: a device whose persons paired again lists %+v", at, listed)
+			}
+		}
+	}
+}
+
+// A new run that comes to nothing leaves the peer to hear of the one before, or of itself: once this person cancelled it,
+// once the peer's window closed on a device that stopped meanwhile, and at once where the peer recorded its confirm, whose
+// answer was lost.
+func TestStoragePairTellsThePeerOnceTheNewRunCameToNothing(t *testing.T) {
+	for _, end := range []string{"cancelled", "stopped", "confirmed"} {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		ctx := context.Background()
+		held, release, ended := islandPairTestHoldWord(a, b, islandPairTestWordOnItsWay)
+		var losesConfirm atomic.Bool
+		holds := a.onDeps
+		a.onDeps = func(deps *islandPairingDeps) {
+			holds(deps)
+			post := deps.post
+			deps.post = func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
+				posted, err := post(ctx, candidate, request)
+				if request.Form == IslandPairingFormConfirm && losesConfirm.Load() {
+					return nil, errors.New("the stream ended before its answer")
+				}
+				return posted, err
+			}
+		}
+		a.start()
+		islandPairTestWaiting(t, a, b)
+		islandPairTestDrop(t, a, b)
+		<-held
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		<-ended
+		if b.engine.peerRefused(a.sidecarId) || a.toldOf(b) {
+			t.Fatalf("%s: the peer took the word of the run before while the new one went on", end)
+		}
+		// the retry of that word
+		world.clock.awaitTimers(t, 1, 30*time.Second)
+		switch end {
+		case "cancelled":
+			if _, err := a.engine.confirm(ctx, b.sidecarId, false, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingMismatch) {
+				t.Fatalf("a cancelled run: %v", err)
+			}
+			world.clock.advance(30 * time.Second)
+		case "stopped":
+			a.start()
+			if err := a.engine.syncListen(); err != nil {
+				t.Fatal(err)
+			}
+			world.clock.awaitTimers(t, 2, 30*time.Second)
+			if b.engine.peerRefused(a.sidecarId) {
+				t.Fatal("the peer took the word while the new run may go on")
+			}
+			world.clock.advance(5 * time.Minute)
+			awaitTestState(t, "the peer to hear once its window closed", func() bool {
+				if 0 < world.clock.timersWithin(30*time.Second) {
+					world.clock.advance(30 * time.Second)
+				}
+				return b.engine.peerRefused(a.sidecarId)
+			})
+		case "confirmed":
+			losesConfirm.Store(true)
+			if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingOffline) {
+				t.Fatalf("a confirm whose answer was lost: %v", err)
+			}
+			a.start()
+			if err := a.engine.syncListen(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.await("the peer to hear", func() bool { return b.engine.peerRefused(a.sidecarId) })
+		if listed := b.pairingOf(a); listed.State != IslandPairingEnded || !listed.NotFiledByPeer {
+			t.Errorf("%s: the peer lists %+v", end, listed)
+		}
+	}
+}
+
 // An admission that could not even be kept to be posted again leaves the peer as alone as one the log refused.
 func TestStoragePairTellsThePeerOfAnAdmissionNeverKept(t *testing.T) {
 	world := newIslandPairTestWorld(t)

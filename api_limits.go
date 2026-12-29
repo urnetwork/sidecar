@@ -75,19 +75,20 @@ type sidecarLimitsAnswer struct {
 	// written. Where the network keeps its own log, a device sends the removals that it signed since then again
 	// (identity_remove_again.go). 0 for never
 	RestoredSinceMs int64 `json:"restored_since_ms"`
+	// only where team_seats asks for them (teamSeats)
+	TeamSeats *sidecarTeamSeats `json:"team_seats"`
+}
+
+// A Team's paid seats as its Owners' and Admins' devices read them: those that renew, and the members that hold one.
+type sidecarTeamSeats struct {
+	Limit int64 `json:"limit"`
+	Used  int64 `json:"used"`
 }
 
 // Limits, with what stands beside them. A reason for a grace this build does not know, or one beside another kind, reads
 // as none, so no app claims a failed payment on a word it cannot read.
 func (self *SidecarApi) limitsAnswer(ctx context.Context) (*sidecarLimitsAnswer, error) {
-	answer := &sidecarLimitsAnswer{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
-		route:     sidecarLimitsRoute,
-		operation: "limits",
-		method:    "GET",
-		url:       self.settings.ApiUrl + "/sidecar/limits",
-		bearer:    true,
-	}, nil, answer)
+	answer, err := self.limitsBody(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +121,35 @@ func (self *SidecarApi) limitsAnswer(ctx context.Context) (*sidecarLimitsAnswer,
 		answer.GraceReason = ""
 	}
 	return answer, nil
+}
+
+// GET /sidecar/limits with team_seats, which api counts for a role change's check alone: the Team's paid seats now
+// (§20.9). Nil where the Team is held to no number, for a device whose person changes no roles, and from an api that
+// does not count them.
+func (self *SidecarApi) teamSeats(ctx context.Context) (*sidecarTeamSeats, error) {
+	body, err := self.limitsBody(ctx, "?team_seats=true")
+	if err != nil {
+		return nil, err
+	}
+	if body.TeamSeats != nil && (body.TeamSeats.Limit < 0 || body.TeamSeats.Used < 0) {
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+	}
+	return body.TeamSeats, nil
+}
+
+// The route's body as it came, asked with query.
+func (self *SidecarApi) limitsBody(ctx context.Context, query string) (*sidecarLimitsAnswer, error) {
+	body := &sidecarLimitsAnswer{}
+	if err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     sidecarLimitsRoute,
+		operation: "limits",
+		method:    "GET",
+		url:       self.settings.ApiUrl + "/sidecar/limits" + query,
+		bearer:    true,
+	}, nil, body); err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 // The QuotaRefusal a refusal's body holds, or nil: a body whose limit_key is no well formed key, or whose

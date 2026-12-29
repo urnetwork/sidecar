@@ -209,7 +209,7 @@ func TestListenersMessagesRoundTrip(t *testing.T) {
 		&ListenersRequest{DeviceScope: sidecarId, IncludeOwnView: true},
 		&ListenersResult{File: []byte(`{"v":1}`), OwnViewEntries: []*ListenersEntry{own}},
 		&ListenersResult{File: []byte(`{"v":1}`), AskerView: &ListenersAskerView{
-			OverlayAddress: "100.65.12.34", DerivationI: 2, PrivateName: "laptop.ravenwood.ur.network",
+			OverlayAddress: "100.65.12.34", DerivationI: 2, PrivateName: "laptop.ravenwood.ur.example",
 			Badges: []*ListenersAskerBadge{
 				{Kind: ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_REACHABLE, Admits: ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_RULE, GrantId: sidecarId},
 				{Kind: ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_BLOCKED, Fix: ListenersAskerFix_LISTENERS_ASKER_FIX_NARROWED},

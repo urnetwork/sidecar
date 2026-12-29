@@ -128,6 +128,10 @@ func TestMergeTextAgainstStockGit(t *testing.T) {
 	gitPath := gitTestStockGit(t)
 	gitTestNeedsGit(t, gitPath, 2, 44, "merge-file --diff-algorithm")
 	dir := t.TempDir()
+	// the bundled git's algorithm, which an older git's merge-file cannot be asked for (2.34's and 2.43's cannot)
+	if usage, _ := exec.Command(gitPath, "merge-file", "-h").CombinedOutput(); !strings.Contains(string(usage), "diff-algorithm") {
+		t.Skip("this host's git merge-file takes no --diff-algorithm")
+	}
 	random := rand.New(rand.NewPCG(13, 6))
 	for trial := range 300 {
 		base := gitTestDrawText(random, random.IntN(12))

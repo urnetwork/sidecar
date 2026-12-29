@@ -159,6 +159,15 @@ type fakeQuotaNetwork struct {
 	spentRefusal      *sidecar.QuotaRefusal
 	// a downgrade's grace (§20.7): Limits carries its kind and end, OverLimit lists it whatever the switch says
 	grace *sidecar.QuotaGrace
+	// a Team's paid seats, nil for a network held to no number of them
+	teamSeats *FakeTeamSeats
+}
+
+// A Team's paid seats as GET /sidecar/limits answers them where team_seats asks: those that renew, and the members that
+// hold one.
+type FakeTeamSeats struct {
+	Limit int64 `json:"limit"`
+	Used  int64 `json:"used"`
 }
 
 // See the file header.
@@ -241,6 +250,21 @@ func (self *FakeQuota) SetLimits(networkId connect.Id, limits *sidecar.QuotaLimi
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.networkWithLock(networkId).limits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule, StorageIncluded: limits.StorageIncluded, Move: limits.Move, BilledOutsideEeaUk: limits.BilledOutsideEeaUk, StorageMoveOpen: limits.StorageMoveOpen, PlanEnd: limits.PlanEnd}
+}
+
+// The Team's paid seats from now on; nil for a network held to no number of them, as every one is until this. Nothing here
+// counts members.
+func (self *FakeQuota) SetTeamSeats(networkId connect.Id, seats *FakeTeamSeats) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkWithLock(networkId).teamSeats = seats
+}
+
+// SetTeamSeats' last for the network, nil for none.
+func (self *FakeQuota) TeamSeats(networkId connect.Id) *FakeTeamSeats {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.networkWithLock(networkId).teamSeats
 }
 
 // Turns enforce_sidecar_limits on or off for every network, as pro.yml's switch does: on until set. See the

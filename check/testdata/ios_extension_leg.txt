@@ -150,6 +150,7 @@ config_member_cosign.go
 config_member_remove.go
 config_member_remove_none.go
 config_member_role.go
+config_member_seats.go
 config_moved_again.go
 config_names.go
 config_names_none.go

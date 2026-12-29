@@ -12,6 +12,7 @@
 //	flow    a hosted Sidecar whose host gives a ref for confirmed saves alone, as ur daemon's does, runs no general
 //	        writer; its own revocation of the device that signed the block, and its own removal of the member whose
 //	        device signed it, each save a head that signs the block again before the call returns
+//	bound   that save counts nothing against the bound of the request that signed the removal
 //
 // Every wait is on a client's log or a call's return; api's clock never moves, so no fold loop publishes on its own.
 
@@ -268,6 +269,81 @@ func TestARevocationInUrDaemonsShapeReSignsTheBlockAtOnce(t *testing.T) {
 	}
 	testCarryHolds(t, "the base after the revocation", state, head.File(sidecar.ConfigHeadBridgeBlockPath))
 	testCarryConfirmedOnly(t, client)
+}
+
+// The hosted device's ref, over which once a request is set the first prepare of a head takes longer on the request's
+// clock than its bound allows, as gkm and evs do on a machine with too much to do.
+type testCarrySlowRef struct {
+	sidecar.ConfigHeadRef
+	clock   *sidecartest.FakeClock
+	takes   time.Duration
+	request context.Context
+	slowed  int
+}
+
+func (self *testCarrySlowRef) PrepareConfigHead(ctx context.Context, head *sidecar.ConfigHead, version uint64) (*sidecar.ConfigHeadPush, error) {
+	if self.request != nil && self.slowed == 0 {
+		self.slowed += 1
+		self.clock.Advance(self.takes)
+		if self.request.Err() != nil {
+			// the request ended under this call, which hears of it on a goroutine of its own
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	}
+	return self.ConfigHeadRef.PrepareConfigHead(ctx, head, version)
+}
+
+// A device's removal that landed is answered as such however long this device's own save after it takes: the save has
+// ends of its own and counts nothing against the request's bound (DESIGN.md 5.6's effects row, 5.8). Here preparing the
+// block's head alone takes four times the bound; the call answers the entry within a request that did not end, the base
+// after it carries the block signed again, and the bound runs on for whatever the request does next. On the code before,
+// the bound ended the request there: ur said "the call timed out" of a device that was gone, and no head was saved.
+func TestARevocationsOwnSaveCountsNothingAgainstTheRequestsBound(t *testing.T) {
+	const requestTimeout = 30 * time.Second
+	world := newConfigFollowWorld(t, 1, nil)
+	clock := sidecartest.NewFakeClock(time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC))
+	slow := &testCarrySlowRef{clock: clock, takes: 4 * requestTimeout}
+	world.wrapHeads = func(running *sidecar.Sidecar, heads sidecar.ConfigHeadReader) sidecar.ConfigHeadReader {
+		slow.ConfigHeadRef = &testBlockFollowHeads{ConfigHeadReader: heads, world: world, running: running}
+		return &testCarryConfirmedHeads{ConfigHeadReader: heads, ref: slow}
+	}
+	network := world.networks[0]
+	running := world.host(network, nil)
+	client := world.standing(running, network)
+	testCarryConfirmedOnly(t, client)
+
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	plan, err := running.PreviewDeviceRevoke(ctx, network.Owner().SidecarId, sidecar.DeviceRevokeLost, time.Time{}, 0)
+	if err != nil || plan.Signatures != 1 {
+		t.Fatalf("the revocation's plan %+v: %v", plan, err)
+	}
+	request, end := sidecar.WithRequestTimeout(ctx, clock, requestTimeout)
+	defer end()
+	slow.request = request
+	entry, proposalId, err := running.RevokeDevice(request, plan.PlanId, nil, nil)
+	if err != nil || entry == nil || proposalId != nil {
+		t.Fatalf("the revocation: %v %x %v", entry, proposalId, err)
+	}
+	if slow.slowed != 1 {
+		t.Fatalf("%d heads were prepared slowly, want the block's", slow.slowed)
+	}
+	if err := request.Err(); err != nil {
+		t.Fatalf("the save after the removal at %d ended its request: %v", entry.GetVersion(), err)
+	}
+	state := client.State()
+	if base := state.Base(); base == nil || base.GetVersion() <= entry.GetVersion() {
+		t.Fatalf("no base after the revocation at %d: %v", entry.GetVersion(), base)
+	}
+	if signer := testBlockSigner(t, testCarryBaseHead(t, world, network, state)); signer != running.Identity().SidecarId {
+		t.Fatalf("the block after the revocation is signed by %s, want the hosted device", signer)
+	}
+	// nothing holds the bound any more
+	clock.Advance(requestTimeout)
+	if err := request.Err(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the request's bound stands still after the save: %v", err)
+	}
 }
 
 // In ur daemon's shape, an Admin's laptop has set the network's block; the owner's hosted device removes that Admin

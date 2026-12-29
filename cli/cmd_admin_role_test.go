@@ -138,6 +138,44 @@ func TestAdminMembersRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
 	}
 }
 
+// A role or a signature that needs a paid seat where the Team has none free: the terminal says so in the refused join's
+// words, the list of changes too, and nobody is asked for a yes, whichever command signs.
+func TestAdminMembersRoleNeedsAFreeSeat(t *testing.T) {
+	world, roles := newTestUrRoleWorld(t)
+	reads := world.directory(t, map[string]sidecar.Id{"kim@team.example": world.kim})
+	refusal := &sidecar.QuotaRefusal{LimitKey: sidecar.QuotaLimitKeyTeamSeats, Limit: 3, Used: 3, Upgrade: true}
+	raised := []*sidecar.TeamAccessRoleChange{{MemberId: world.kim, Before: "auditor", After: "admin"}}
+	roles.plan = &sidecar.SidecarRolePlan{MemberId: world.kim, Needed: 1, Digest: "d8", Roles: raised, Seats: sidecar.TeamSeatsAnswerOf(refusal)}
+	proposal := &sidecar.TeamAccessProposal{ProposalId: strings.Repeat("cd", 32), Change: sidecar.TeamAccessChangeRoles, Shown: true, MaySign: true, Completes: true,
+		Counted: 1, Needed: 2, NotAfterMs: 1798156800000, Digest: "d9", Roles: raised, Signers: []*sidecar.TeamAccessSigner{{MemberId: &world.ana}},
+		Seats: sidecar.TeamSeatsAnswerOf(refusal)}
+	world.stand.access.Proposals = []*sidecar.TeamAccessProposal{proposal}
+	for _, words := range [][]string{
+		{"admin", "members", "role", "kim@team.example", "admin"}, {"admin", "changes", "sign", proposal.ProposalId}, {"approve", proposal.ProposalId},
+	} {
+		before := *reads
+		if code := world.ur([]string{"yes", "yes"}, words...); code != urExitFailed || !strings.Contains(world.errs.String(), "nothing changed: "+sidecar.LimitSentence(refusal)) {
+			t.Errorf("%v: exit %d, %s%s", words, code, world.out, world.errs)
+		}
+		if world.asked != "" || len(roles.changed) != 0 || len(roles.signed) != 0 || words[0] == "approve" && *reads != before {
+			t.Errorf("%v: asked %q, %d changes, %d signatures, %d reads of the member list", words, world.asked, len(roles.changed), len(roles.signed), *reads-before)
+		}
+	}
+	if code := world.ur(nil, "admin", "changes"); code != urExitOk || !strings.Contains(world.out.String(), sidecar.ApprovalPrintable(sidecar.LimitSentence(refusal))) ||
+		strings.Contains(world.out.String(), "to sign it") {
+		t.Errorf("the list: exit %d, %s%s", code, world.out, world.errs)
+	}
+
+	// a seat is bought
+	roles.plan.Seats, proposal.Seats = nil, nil
+	if code := world.ur([]string{"yes"}, "admin", "members", "role", "kim@team.example", "admin"); code != urExitOk || len(roles.changed) != 1 {
+		t.Errorf("a role with a seat free: exit %d, %d changes, %s", code, len(roles.changed), world.errs)
+	}
+	if code := world.ur([]string{"yes"}, "admin", "changes", "sign", proposal.ProposalId); code != urExitOk || len(roles.signed) != 1 {
+		t.Errorf("a signature with a seat free: exit %d, %d signatures, %s", code, len(roles.signed), world.errs)
+	}
+}
+
 // A role that a person has already, or that is none, is refused before anything is asked or signed, and a signature whose
 // answer was lost is said to go again by itself.
 func TestUrAdminMembersRoleSaysWhatBecameOfIt(t *testing.T) {

@@ -13,7 +13,8 @@
 // The plan is control mode's alone, for the person at the app. The others are Confirm methods, which an agent's shell
 // has no confirmation for. The digest is what the person read: a change that would do something else by the time of the
 // signature signs nothing (ErrSidecarApprovalChanged). A role that would lose the admin inbox's or the Team record's keys,
-// or what was moved into a repo, signs nothing without lose_inboxes (InboxKeysError); the plan names each.
+// or what was moved into a repo, signs nothing without lose_inboxes (InboxKeysError); the plan names each. One that takes
+// a paid seat where the Team has none free signs nothing at all (TeamSeatsError); the plan says that too.
 
 package sidecar
 

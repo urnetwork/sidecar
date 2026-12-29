@@ -525,7 +525,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 24 | 255 |
+| `sidecare2e` | 26 | 270 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -553,14 +553,18 @@ sidecare2e/container/worker.py nightly <log-dir> --leg stack --test START-2 --va
 sidecare2e/container/worker.py nightly <log-dir> --plan-only
 ```
 
-`container/make-inputs.py` makes what some tests need besides, such as ur.io's built pages and the older releases
-([its README](../server/sidecare2e/container/README.md)). `smoke` runs 12 cases on one variant each, `nightly` every
-row with one seed, and `full` the same with chaos and three seeds. Inside each container the ordinary runner works:
-`server/sidecar-e2e.sh` and `sidecare2e/run.py`, which a dedicated Linux worker with a private fixture can also run by
-itself ([README](../server/sidecare2e/README.md)). Their walls are 1 hour for smoke, 90 minutes for nightly and 4 hours
-for full, a shard. They write `plan.json`, `results.jsonl` (seed, tips, leg, variant, and a qualification receipt for
-each user test) and `runner.log`. `--leg live` reports every live leg `not run`. Systemd user timers for nightly at
-02:00 UTC and full at 05:00 UTC on Sundays are written (`systemd/`) and still have to be given a worker.
+`container/make-inputs.py` makes what some tests need besides, such as ur.io's built pages and the older releases ([its
+README](../server/sidecare2e/container/README.md)). It also hands over programs that the worker's image lacks or has in
+another version, each from a file that its command line names, for it downloads nothing: promtool 3.5.0
+([OVR-7](#ovr-7)), ripgrep 15.2.0 ([FIND-3](#find-3), [FIND-4](#find-4), [FILE-8](#file-8)), PowerShell
+([INST-19](#inst-19)), tmux ([SCRUB-12](#scrub-12)) and an older git ([STORE-1](#store-1)). `smoke` runs 12 cases on one
+variant each, `nightly` every row with one seed, and `full` the same with chaos and three seeds. Inside each container
+the ordinary runner works: `server/sidecar-e2e.sh` and `sidecare2e/run.py`, which a dedicated Linux worker with a
+private fixture can also run by itself ([README](../server/sidecare2e/README.md)). Their walls are 1 hour for smoke, 90
+minutes for nightly and 4 hours for full, a shard. They write `plan.json`, `results.jsonl` (seed, tips, leg, variant,
+and a qualification receipt for each user test) and `runner.log`. `--leg live` reports every live leg `not run`. Systemd
+user timers for nightly at 02:00 UTC and full at 05:00 UTC on Sundays are written (`systemd/`) and still have to be
+given a worker.
 
 **What has passed** is not in this document yet. The counts come from the qualifying campaign, which is run from
 `tests/RUN-ALL.md` (10.7), and are filled in here at its end. Until then a row in the schedule says that a test runs,
@@ -3628,8 +3632,6 @@ missing stands at the end.
 - **The live runner and its accounts** (item 8): every live leg, and [ENC-5](#enc-5)'s, [ENC-6](#enc-6)'s and
   [BW-2](#bw-2)'s live tests.
 - **A Mac and a Windows computer** with a signed test release of each: [UPD-6](#upd-6)'s devices.
-- **PowerShell in the worker's image**, with stand-ins for what `uninstall.ps1` calls: [INST-19](#inst-19).
-- **promtool in the worker's image**: [OVR-7](#ovr-7)'s step 3.
 - **A block device and root for dm-crypt**, with the `ur_enclave` build: [ENC-6](#enc-6)'s store on its own disk.
 - **A bench release's measurement** and **Harness2's pinned release**: [TMPL-16](#tmpl-16) and [HIMP-13](#himp-13).
 
@@ -3706,7 +3708,7 @@ December.
 | 34, 40 | May a phone alone approve an act that reaches out? | Taken: no, but for mail's private calls (3). So Get of an import, and a listen on or a send to another network's name, need a second device. **Owner**: allow more or keep it | QD-2025; [IMP-1](#imp-1), [WEB-3](#web-3) |
 | 35 | Does a phone keep the rows of its newest configuration bases? | Taken: yes, within the 1 MiB its entries are held to, on every kind of network | DESIGN §7.9's retain row; [DAY-3](#day-3) |
 | 37 | Where does a mail draft live? | Taken: in the app's memory alone, until AN-74 names a store | DESIGN §18.5, DESIGN-UI's AN-74; [NOTICE-12](#notice-12) |
-| 38 | Does ur.io show its two rows for personal readers? | Hidden. **Owner**: approve their words | [FL-10](#fl-10) |
+| 38 | Does ur.io show its two rows for personal readers? | Yes, with the words as they stand (owner, 2026-12-26), since tests show that TEE only and a Team's floor close both routes. Putting the page online stays the owner's own act | [FL-4](#fl-4), [FL-10](#fl-10); mmm's `5ef310226` |
 | 39 | May a provider's first return packets be readable to the relay? | As on main today: a provider in opportunistic mode sends a few before it seals. **Owner**: decide whether providers hold them back, since it changes how every provider sends | connect's `OpportunisticEstablishHold` |
 | 41 | How does a redaction's flag reach a Team's admins? | Taken: as an `ApprovalDelivery`, the statement a member's device seals to another member's (DESIGN-COMPUTE §37.21) | QD-2051; [SCRUB-14](#scrub-14) |
 | 42 | Who pays from the terminal on Community, and on Pro with its store at home? | Taken: the owner's own browser sign-in, with one consent for each act. Other devices read the balance and the plans | DESIGN-COMPUTE §14.3 |
@@ -3719,7 +3721,7 @@ December.
 | 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | DESIGN §11.13.1; [HOME-4](#home-4) |
 | 51 | Who finishes a store's move when the device that drives it is lost? | Another Owner's device, after a waiting time, 72 h as the design proposes it, and that Owner's own confirmation (owner, 194). **Not built**: until it is, nobody can finish the move, the old store takes no more changes, and a repo that had already arrived can be read only on the lost device and from other devices' copies (198) | DESIGN §11.13.1, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
 | 53 | What of the tests that no plan named? | Taken: each was planned, folded into a planned test or kept as a live leg. None was removed because it fails | section 11 |
-| 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. **Owner**: confirm | DESIGN §11.11, D-EVS-41 |
+| 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. Confirmed by the owner, 2026-12-26 | DESIGN §11.11, D-EVS-41 |
 | 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | DESIGN §11.13.1; [HOME-4](#home-4) |
 | 56 | Who administers a Team's record? | An Owner's or Admin's device, by its role. The first answer, only its creator and those named one by one, was replaced when that was built | DESIGN §8.8, RECORD.md |
 | 57 | How soon does a device try a holder again after a long sleep? | Taken: after 1 s and then at steps up to 30 s while a person waits, else on the long schedule | DESIGN §9.9, §5.4 |
@@ -3742,7 +3744,7 @@ December.
 | 75 | Can a relay drop a sealed message and write its receipt itself? (replaces 71) | Not between two devices of this branch, whose receipts of sealed messages go sealed. With any older device, yes, as on main. Today's apps get the repair in a release of its own first (owner, 195). **Owner**: read it before connect is pushed (192) | DESIGN §6.3; connect's `transfer_sealed_receipts.go`, on its `sidecar` branch alone |
 | 76 | How soon do devices talk again after an outage? | Taken: the daemon dials when the system says that the network changed, and a device with a just verified session with the holder dials it at once | DESIGN §5.4, §9.9 |
 | 77 | Does a removed device go on keeping an enclave? | Taken: no. Every device reads its card so at once, and the next write of the settings clears the name | DESIGN-COMPUTE §11.7, QD-1990 |
-| 78 | May a Team have two directories, and who files the next one once it is deleted? | Taken: one at a time, and only a person files the next, with `ur admin directory new`. Who made it has no right of its own by that. **Owner**: confirm, since it narrows owner decision 171 | DESIGN §7.5, D-TEAM-28 |
+| 78 | May a Team have two directories, and who files the next one once it is deleted? | Taken: one at a time, and only a person files the next, with `ur admin directory new`. Who made it has no right of its own by that. Confirmed by the owner, 2026-12-26, which narrows owner decision 171 | DESIGN §7.5, D-TEAM-28 |
 | 79 | What ends with a person whose identity provider ends their access? | Taken: every invitation made before that they could still accept, an Owner's too; one made after stands. A SCIM group replaced with null members is emptied | DESIGN §7.6 |
 | 80 | What does a payment do whose plan has ended by the time its word comes? | Taken: it credits its money and records no plan. A Team's month from a store, given back after its refund, is whole where its grant was already deleted | DESIGN-COMPUTE §48.6, DESIGN §20.9 |
 | 81 | When does an enclave's create whose answer was lost count as lost? | Taken: 10 minutes after it failed, once the provider's list shows no such machine | DESIGN-COMPUTE §11.6 |
@@ -3824,7 +3826,7 @@ December.
 | 160 | May a file change in the state folder while a dry run of the uninstall is watched? | Taken: only one that a running daemon is writing, in `tmp/`. Where the daemon is stopped a new one still fails the case | the server's `20ce7feb1`; [UPD-12](#upd-12), [INST-17](#inst-17) |
 | 161 | What of a write by a person, an approval or an agent's tool that the vault's other writers overtook at every plan? | Taken: it starts over up to 8 times (`EvsSettings.PushOvertakenCount`), held to the versions its first plan found, so it never replaces another writer's version. A read whose failure would end its caller is made again too, at most 4 times | `31f357083`, `2ce766677`, `8b246702a`; [PROG-3](#prog-3) |
 | 162 | What does an import do that is typed again right after Ctrl-C stopped it? | Taken: it waits until the stopped one has ended and goes on with it. Beside one that still runs it is refused, as before | `b32e567fe`; [STORE-3](#store-3) |
-| 163 | What does an overtaken read or renewal change in a session's claim? | Taken: nothing for another device that waits, whose 90 s go on through a read that others overtook. A run whose store's holder came back, but whose renewals others overtook, gets one new term from the first such renewal and ends with it. **Owner**: confirm, since it adds a case to 2 | `6597a6cf5`, `455cb6a04`; QD-2094 |
+| 163 | What does an overtaken read or renewal change in a session's claim? | Taken: nothing for another device that waits, whose 90 s go on through a read that others overtook. A run whose store's holder came back, but whose renewals others overtook, gets one new term from the first such renewal and ends with it. Confirmed by the owner, 2026-12-26; it adds a case to 2 | `6597a6cf5`, `455cb6a04`; QD-2094 |
 | 164 | How soon does a device form the group of its enclave's new agent repo again? | Taken: after 200 ms, then twice as long each time up to 3 s (`AgentRepoFormMaxWait`), over the same 12 s as before. A 404 that gkm still holds from the first look no longer ends a try | `5ccd34b37`; DESIGN-COMPUTE §16.6, [HIMP-7](#himp-7) |
 | 165 | Which three allowances did the tests' own harness get? | Taken: the schedule driver counts a wait for an answer over HTTP, from Postgres or from Redis as work, not as a block. STORE-2's folder case expects the one log line of a handshake that its own restart cut, once at most. A template case's Harness has as many work slots as its batch has agents | `6b0906898`, the server's `21c258d29` and `b1aed5c1b`; [STORE-2](#store-2), [HIMP-7](#himp-7), [TMPL-15](#tmpl-15) |
 | 166 | What of a queued change that evs refused only because others had moved an index file or a directory above it? | Taken: it waits and is planned again, however often, and no such round counts against it. A conflict on its own path still ends it and is told, and a path it was to create is held absent meanwhile. The agents merge makes such a copy again and never counts it as kept | `d4777faf3`, `cbc2a2b4a`, `7d12f5351`; DESIGN §11.11 |
@@ -3863,6 +3865,13 @@ December.
 | 199 | What does the rule of 187 leave open? | Two rare orders, in which two hosts of evs answer differently and two devices run one session until the holder's next renewal is answered. In one the holder's renewals went unanswered for most of its term, and then one host refuses while another still takes writes. In the other a host cannot read the list of unpaid networks for more than 30 s and goes by its old one, so a second device can take the session from 2 min after the payment. Taken: the second stays open for this release candidate too, since the only repair found would end the running agents of an unpaid network about 2 min into an outage of api, against the rule that a run goes on in a read-only store | `3db82b8e5`; QD-2094, DESIGN §11.9 |
 | 200 | Can a person see a message twice because the receiving app restarted? | Taken: yes, in one rare order, for this release candidate. The receiver had said "not delivered" of a message, its app restarts, and the new process delivers the message after all. The sender still hears "not delivered", and may send it again. To close it the two ends would have to name the receiving process as they connect, which changes what they tell each other and touches older apps, so it is a design decision of its own. **Not built** | connect's `transfer_sealed_receipts.go`; 75 |
 | 201 | How long does an app wait for the approval of an enclave's launch, start, stop or removal? | Taken: as long as the approval stands, 24 h (`ApprovalRequestTimeout`), or until the app is closed, as `ur` does. It gave up after 15 min and said that nothing had changed, though an approval given later still made the enclave, and a second plan could make a second one. This came after the build on which the full pass runs, so that pass does not judge it | the sdk's `0086592e3`; [ENC-1](#enc-1), [TIER-1](#tier-1) |
+| 202 | Do the storage repairs around a replaced version's leftover stay? | Taken: yes. They were held back, because two reviews had each found a lost write in an earlier state of them, until random histories of writes, drive failures and restarts had decided: 63,000 on the last state lost no acknowledged write and brought no deleted object back, while the state before the group lost 107 in 4,500 (106 of them a key below another key, which DESIGN §11.8 rules out for ours) and gave 31 mixed reads and 34 unreadable acknowledged versions. Leftover data of a deleted object can still stay unread on one drive, in 48 of the 63,000 | the minio fork's `01184b070` to `7ea1deae5`; `cmd/settle-history_test.go`; DESIGN §19.6, §2.8 evs-10 |
+| 208 | How long does the app or `ur` wait for the summary of a long conversation? | To its end (owner, 2026-12-26). It shows that the work goes on, and the person can stop it. It gave up after 30 s while the summary went on and was paid for | `harness.compact`; DESIGN-COMPUTE §34 |
+| 210 | When do the repos' main branches come into the sidecar branches? | After this work, as one piece of work by itself, and the four long passes of `tests/RUN-ALL.md` then run on the merged state (owner, 2026-12-26) | `tests/RUN-ALL.md` |
+| 213 | What do our payment logs keep of a refused card? | The kind of refusal and an identifier, never the payer's details (owner, 2026-12-26) | server's Stripe paths in `controller` |
+| 214 | May an Auditor get a role that takes a seat while no paid seat is free? | No, the change is refused (owner, 2026-12-26) | server's `model/team_seat_model.go`; DESIGN §20.4 |
+| 215 | Do a mail's words keep its sender off Block Wizard's cards? | Only where that mail passed the sender checks (owner, 2026-12-26) | `36f6e017d`; DESIGN §15.9.2, [BW-13](#bw-13) |
+| 216 | Who answers the points that were still open on 26 December 2026? | The recommended answer of each holds, nothing new is built for them now, and the owner may change any of them later (owner, 2026-12-26). The final report lists them | the owner's word, in no commit |
 
 ### 10.10 The tests
 
@@ -11283,7 +11292,8 @@ session text, and `ur harness --json` output printed to the main screen before t
 *Uses* sdk: `NewHarness` (AddListener), `Redactions` (Redact); CLI: `ur harness`; services: evs, api, push; outside: a
 pseudo-terminal, ScriptedModel.
 
-*In* `user_scrub_share_test.go`, `TestE2eUserScrub12`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10),
+*In* `user_scrub_share_test.go`, `TestE2eUserScrub12`, and `user_scrub_tmux_test.go`, `TestE2eUserScrub12Tmux`, inside
+a real tmux. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10),
 §37.11, §7.11; DESIGN-UI.md CN1, T39.
 
 <a id="scrub-13"></a>
@@ -12433,7 +12443,7 @@ registry and the Authenticode check.
 *Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur uninstall-daemon`; services: api; outside: Linux
 containers.
 
-*In* `user_inst_windows_test.go`, `TestE2eUserInst19`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-11,
+*In* `user_inst_powershell_test.go`, `TestE2eUserInst19`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-11,
 Q-INST-11), §38.14, §18's Getting started row.
 
 <a id="inst-20"></a>
@@ -18760,7 +18770,9 @@ domain; a store's receipts; a sign-in code sender; a colleague she replied to, w
 opens; a categories' list.
 
 1. Block Wizard's batches over 60 days never show any of them, however much they send and however little she opens.
-2. A spammer imitating the bank from another domain does show, keyed by its own address.
+2. A spammer imitating the bank from another domain does show, keyed by its own address, also where the mail speaks of
+   an invoice or a security alert, since it fails the sender checks. Forged mail under the bank's own address makes no
+   card.
 
 **Holds**
 
@@ -18971,7 +18983,8 @@ Under TEE only, Claude Code on Dana's own Claude plan gets `model_refused` from 
 EVS); recorded harnesses; a fake of Anthropic's API that records each request; FakeInferenceProvider's TEE half.
 
 1. Dana turns on TEE only. In a Claude Code session started as `claude`, on her own plan, the session calls
-   `evs_read`, `mail_read` and `search`: each answers `model_refused`, naming TEE only and "Start it with ur claude".
+   `evs_read`, `mail_read` and `search`: each answers `model_refused`, naming TEE only and "Start it with ur claude". So
+   do the file and the message where the session attaches them as resources.
 2. `ur status` names the session, with the same fix.
 3. She starts Claude Code with `ur claude`. The same calls return the file, the message and the hits, and each of the
    session's model calls goes through the gateway to a TEE model.
@@ -19158,7 +19171,7 @@ outside: recorded harnesses, fakes of the labs' pages.
 
 *P2 · second pass, on M13a · stack (Node, headless) · from CO-112, UI-1, CO-52, CO-54*
 
-The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only stops it;
+The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only blocks it;
 the security page's ends with Create a team.
 
 **Who:** a headless browser on ur.io's Bot page and security page, built from the release's strings.
@@ -19166,7 +19179,7 @@ the security page's ends with Create a team.
 1. The Bot page's Where your words go lists On your device, In a TEE, Direct, Your own plans, Your own harnesses, Web
    search and URnetwork, in that order.
 2. Your own plans names OpenAI, xAI and Google, and Your own harnesses Anthropic, OpenAI, SpaceXSI, Google and GitHub;
-   each says TEE only stops it.
+   each says TEE only blocks it.
 3. The security page shows the same table, then Create a team.
 
 **Holds**
@@ -19177,7 +19190,8 @@ the security page's ends with Create a team.
 
 *Uses* services: api; outside: a headless browser.
 
-*In* `user_fl_test.go`, `TestE2eUserFl10`. *Builds on* DESIGN-COMPUTE §47.9 (D-FL-5, Q-FL-3), §47.10; DESIGN-UI.md the
+*In* `user_fl_test.go`, `TestE2eUserFl10`, and `user_fl_plan_test.go`, `TestE2eUserFl10Plans`, where TEE only blocks
+ChatGPT and Grok. *Builds on* DESIGN-COMPUTE §47.9 (D-FL-5, Q-FL-3), §47.10; DESIGN-UI.md the
 Bot page.
 
 #### TEE. Where TEE work runs: who holds the machine, and which seller and instance (second pass)
@@ -24267,7 +24281,7 @@ model that caches by itself.
 
 ## 11. The schedule, area by area
 
-*Generated 2026-12-25 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
+*Generated 2026-12-27 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
@@ -24277,9 +24291,22 @@ has it case by case. That pass qualifies nothing: the qualifying counts come fro
 (10.7) and are added at its end.
 
 <!-- pass: summary -->
-The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:45), so no
-count of passes stands here.
+**The pass on build 1029** (server `e507ad502`, sidecar `3282334b8`, sdk `6bb30d1ea`, 2026-12-27 05:18 to 10:23, by the start of its first and last row) ran the user rows of the schedule in Linux containers on the Mac that builds them, once each and without planned faults. Of 1,341 rows, 1,328 passed, 10 failed, 0 were skipped and 3 did not run. Of the 623 planned tests, 589 passed on every row they have, 9 have a failed row, 0 passed on some rows and lack a result on others, 2 have no row that ran, and 23 cannot pass here: their own test has no row, for the reason in the tables below, whatever their further tests did. 25 tests of those that passed also have a part that is not scheduled, named there. The live legs did not run.
+
+The 3 rows without a result there need a test program of Sidecar's own, which is made for the newest build alone; they
+passed the same day on builds 1040 and 1043 (`TestE2eUserSite2Download`, `TestE2eUserCache2`, `TestE2eUserScope13`).
+The 10 rows that failed have all passed since, on builds 1031 to 1042, which hold their repairs: 3 were faults of the
+product (TOOL-3, FIND-4 and NET-1) and 7 of the tests. Build 1039 (server `a58b1014d`, sidecar `ebcbe2f1d`, sdk
+`e6ccee662`) ran 126 rows again, those the repairs touch among them: 125 passed, and NET-2's row, a fault of its test,
+passed on build 1041. So each of the 600 planned tests that have a row of their own has passed on every row it has, but
+not all on one build: that is for the campaign of `tests/RUN-ALL.md`. TIER-12's own test has none, since its bounds are
+an optimized build's; it passed by itself on such a build of the same day (server `dcc39cd7b`), and
+`TestE2eTier12`, which runs the same workload, on build 1029.
+That makes 601 planned tests that have passed here and 22 that cannot.
 <!-- /pass -->
+
+That pass was before the two lines of work were joined on 2026-12-27: its plan still held the ten GPLAN cases, none of
+which could pass here, that owner decision 1599 took out (10.1).
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the cases, variants and tests by area.
@@ -24296,8 +24323,8 @@ count of passes stands here.
   it leaves out), or for a further test by its name. Where the reason says that another test holds the rest, that test
   is among the further ones. Every live leg stands here too, since no live runner exists (10.8, item 8).
 - **Running one**: `sidecare2e/container/worker.py nightly <log-dir> --leg stack --test TEAM-1 --variant hosted --seed
-  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 37 of the scheduled
-  tests, 40 with their variants, read an input that `container/make-inputs.py` builds first and `--inputs` hands over.
+  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 40 of the scheduled
+  tests, 43 with their variants, need an input that `container/make-inputs.py` makes first and `--inputs` hands over.
 
 ### 11.2 The counts
 
@@ -24308,7 +24335,7 @@ count of passes stands here.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | START | 7 | 4 | 3 | 0 | 13 | 13 | 27 | 0 | 1 |
 | STORE | 5 | 1 | 3 | 1 | 10 | 9 | 11 | 1 | 0 |
-| HOME | 11 | 3 | 7 | 1 | 16 | 16 | 51 | 0 | 0 |
+| HOME | 12 | 3 | 8 | 1 | 17 | 17 | 52 | 0 | 0 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 14 | 1 | 3 |
@@ -24331,9 +24358,9 @@ count of passes stands here.
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
-| SCRUB | 18 | 7 | 11 | 0 | 18 | 18 | 11 | 0 | 0 |
+| SCRUB | 18 | 7 | 11 | 0 | 18 | 18 | 12 | 0 | 0 |
 | HUMAN | 10 | 4 | 6 | 0 | 10 | 10 | 16 | 0 | 0 |
-| INST | 27 | 10 | 16 | 1 | 30 | 29 | 3 | 2 | 0 |
+| INST | 27 | 10 | 16 | 1 | 30 | 30 | 3 | 1 | 0 |
 | FILE | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 0 | 0 |
 | OPEN | 11 | 6 | 5 | 0 | 11 | 11 | 10 | 0 | 0 |
 | MAILDNS | 23 | 11 | 12 | 0 | 34 | 34 | 5 | 1 | 3 |
@@ -24341,10 +24368,10 @@ count of passes stands here.
 | TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 31 | 1 | 0 |
 | HSTR | 19 | 10 | 9 | 0 | 20 | 20 | 8 | 0 | 0 |
 | IMP | 23 | 12 | 11 | 0 | 23 | 23 | 13 | 0 | 0 |
-| OVR | 10 | 7 | 3 | 0 | 10 | 9 | 7 | 1 | 0 |
+| OVR | 10 | 7 | 3 | 0 | 10 | 10 | 7 | 0 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
-| FL | 10 | 5 | 4 | 1 | 13 | 13 | 0 | 0 | 0 |
+| FL | 10 | 5 | 4 | 1 | 13 | 13 | 1 | 0 | 0 |
 | TEE | 14 | 10 | 4 | 0 | 14 | 14 | 12 | 12 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
 | TIER | 30 | 19 | 10 | 1 | 30 | 29 | 15 | 1 | 3 |
@@ -24355,14 +24382,66 @@ count of passes stands here.
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **613** | **289** | **303** | **21** | **703** | **694** | **612** | **37** | **51** |
+| **All** | **614** | **289** | **304** | **21** | **704** | **697** | **615** | **35** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
 all its rows have, those of its further tests among them. One that cannot pass here has no row for its own test.
 
 <!-- pass: areas -->
-No row of build 869 had run when this was written.
+| Area | Planned tests | Passed | Failed | Not all run | None run | Cannot pass here | Rows passed | Rows failed | Rows skipped | Rows not run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| START | 7 | 7 | 0 | 0 | 0 | 0 | 46 | 0 | 0 | 0 |
+| STORE | 5 | 5 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
+| HOME | 11 | 10 | 1 | 0 | 0 | 0 | 68 | 1 | 0 | 0 |
+| TEAM | 9 | 9 | 0 | 0 | 0 | 0 | 34 | 0 | 0 | 0 |
+| WEB | 6 | 6 | 0 | 0 | 0 | 0 | 33 | 0 | 0 | 0 |
+| MAIL | 8 | 8 | 0 | 0 | 0 | 0 | 31 | 0 | 0 | 0 |
+| NET | 7 | 6 | 1 | 0 | 0 | 0 | 24 | 1 | 0 | 0 |
+| REC | 7 | 6 | 1 | 0 | 0 | 0 | 25 | 1 | 0 | 0 |
+| FIND | 4 | 3 | 1 | 0 | 0 | 0 | 20 | 1 | 0 | 0 |
+| MODEL | 10 | 10 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 |
+| GATE | 4 | 4 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 |
+| PAY | 7 | 7 | 0 | 0 | 0 | 0 | 47 | 0 | 0 | 0 |
+| BOT | 14 | 13 | 1 | 0 | 0 | 0 | 51 | 1 | 0 | 0 |
+| ENC | 7 | 6 | 0 | 0 | 0 | 1 | 37 | 0 | 0 | 0 |
+| TOOL | 4 | 3 | 1 | 0 | 0 | 0 | 22 | 1 | 0 | 0 |
+| SAFE | 4 | 3 | 1 | 0 | 0 | 0 | 11 | 1 | 0 | 0 |
+| PROG | 3 | 2 | 1 | 0 | 0 | 0 | 6 | 1 | 0 | 0 |
+| HELP | 1 | 1 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 |
+| SITE | 7 | 6 | 0 | 0 | 0 | 1 | 10 | 0 | 0 | 1 |
+| LIFE | 7 | 7 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 |
+| DAY | 4 | 4 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
+| TEEP | 11 | 11 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 |
+| PAR | 17 | 17 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 |
+| DUE | 30 | 30 | 0 | 0 | 0 | 0 | 59 | 0 | 0 | 0 |
+| THR | 17 | 17 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 |
+| SCRUB | 18 | 17 | 0 | 0 | 0 | 1 | 29 | 0 | 0 | 0 |
+| HUMAN | 10 | 6 | 0 | 0 | 0 | 4 | 26 | 0 | 0 | 0 |
+| INST | 27 | 26 | 1 | 0 | 0 | 0 | 31 | 2 | 0 | 0 |
+| FILE | 11 | 11 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 |
+| OPEN | 11 | 11 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
+| MAILDNS | 23 | 23 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 |
+| PICK | 18 | 18 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
+| TMPL | 19 | 18 | 0 | 0 | 0 | 1 | 49 | 0 | 0 | 0 |
+| HSTR | 19 | 19 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 |
+| IMP | 23 | 22 | 0 | 0 | 0 | 1 | 36 | 0 | 0 | 0 |
+| OVR | 10 | 10 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 |
+| UPD | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 |
+| GPLAN | 10 | 0 | 0 | 0 | 0 | 10 | 5 | 0 | 0 | 0 |
+| BW | 16 | 16 | 0 | 0 | 0 | 0 | 45 | 0 | 0 | 0 |
+| FL | 10 | 10 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 |
+| TEE | 14 | 14 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 |
+| HIMP | 14 | 13 | 0 | 0 | 0 | 1 | 17 | 0 | 0 | 0 |
+| TIER | 30 | 28 | 0 | 0 | 0 | 2 | 44 | 0 | 0 | 0 |
+| IREV | 12 | 12 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 |
+| CACHE | 25 | 24 | 0 | 0 | 1 | 0 | 30 | 0 | 0 | 1 |
+| DEC | 16 | 16 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 |
+| MERGE | 17 | 17 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 |
+| SCOPE | 15 | 13 | 0 | 0 | 1 | 1 | 23 | 0 | 0 | 1 |
+| ATTACH | 17 | 17 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
+| NOTICE | 14 | 14 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 |
+| **All** | **623** | **589** | **9** | **0** | **2** | **23** | **1,328** | **10** | **0** | **3** |
 <!-- /pass -->
 
 ### 11.3 The tables by area
@@ -24752,7 +24831,7 @@ No row of build 869 had run when this was written.
 | [SCRUB-9](#scrub-9) | P0 | default | — | — |
 | [SCRUB-10](#scrub-10) | P1 | default | `Phone` (default) | — |
 | [SCRUB-11](#scrub-11) | P1 | default | — | — |
-| [SCRUB-12](#scrub-12) | P1 | default | `Laptop` (default) | — |
+| [SCRUB-12](#scrub-12) | P1 | default | `Laptop`, `Tmux` (default) | — |
 | [SCRUB-13](#scrub-13) | P1 | default | — | — |
 | [SCRUB-14](#scrub-14) | P1 | default | `Lists` (default) | — |
 | [SCRUB-15](#scrub-15) | P1 | default | `Program`, `Reasoning` (default) | — |
@@ -24801,7 +24880,7 @@ No row of build 869 had run when this was written.
 | [INST-16](#inst-16) | P1 | default | — | — |
 | [INST-17](#inst-17) | P0 | store, island | — | — |
 | [INST-18](#inst-18) | P1 | default | — | — |
-| [INST-19](#inst-19) | P1 | none | — | every variant: uninstall.ps1 is Windows' own (D-INST-10): the worker has no PowerShell, and a Windows machine is where it runs |
+| [INST-19](#inst-19) | P1 | default | — | — |
 | [INST-20](#inst-20) | P2 | node, headless | — | — |
 | [INST-21](#inst-21) | P1 | default | — | — |
 | [INST-22](#inst-22) | P0 | default | `Team` (default) | — |
@@ -25014,7 +25093,7 @@ No row of build 869 had run when this was written.
 | [OVR-4](#ovr-4) | P0 | default | `Community` (default) | — |
 | [OVR-5](#ovr-5) | P0 | default | `Window` (default) | — |
 | [OVR-6](#ovr-6) | P1 | default | — | — |
-| [OVR-7](#ovr-7) | P0 | none | `Counters` (default) | every variant: its step 3 needs promtool 3.5.0, which the test image has not. The test below holds the rest |
+| [OVR-7](#ovr-7) | P0 | default | `Counters` (default) | — |
 | [OVR-8](#ovr-8) | P0 | default | — | — |
 | [OVR-9](#ovr-9) | P1 | default | — | — |
 | [OVR-10](#ovr-10) | P1 | default | — | — |
@@ -25081,7 +25160,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [FL-7](#fl-7) | P0 | default | — | — |
 | [FL-8](#fl-8) | P1 | default | — | — |
 | [FL-9](#fl-9) | P0 | hosted | — | — |
-| [FL-10](#fl-10) | P2 | node, headless | — | — |
+| [FL-10](#fl-10) | P2 | node, headless | `Plans` (default) | — |
 <!-- /schedule -->
 
 #### 11.4.3 Entry 21, TEE: Where TEE work runs: verified sellers compete, and the device shows who holds the machine

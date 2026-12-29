@@ -960,6 +960,8 @@ type harnessStream struct {
 	actualUsage  *InferUsage
 	started      bool
 	silent       bool
+	// the id a remote path sent the call under, zero for any other's
+	requestId Id
 }
 
 // The assistant message the blocks make so far, with stopReason.
@@ -1343,6 +1345,12 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			if event.Kind == InferEventAttestation && receipt != nil {
 				receipt.attestation = event.Attest
 			}
+			if event.requestId != (Id{}) {
+				stream.requestId = event.requestId
+				if receipt != nil {
+					receipt.requestId = event.requestId
+				}
+			}
 			stream.take(event)
 			if event.Kind == InferEventToolCallEnd && failure == nil {
 				readCtx := context.WithValue(ctx, harnessTeacherPackKey{}, toolAdmission.taught)
@@ -1440,7 +1448,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		// names as written (§6.8)
 		self.journalAside(partial, receipt)
 		if stream.started {
-			self.emitCallEnd(partial, resolution.Entry.Kind, receipt)
+			self.emitCallEnd(partial, resolution.Entry.Kind, receipt, stream.requestId)
 		} else if receipt != nil && stream.actualUsage != nil {
 			receipt.journal.recorder.abandonTurnReceipt(receipt)
 		}
@@ -1481,7 +1489,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		receipt.output = nil
 		receipt.context.OutputNodeIds = nil
 	}
-	self.emitCallEnd(message, resolution.Entry.Kind, receipt)
+	self.emitCallEnd(message, resolution.Entry.Kind, receipt, stream.requestId)
 	if asksPerson {
 		message.object.set(harnessQuestionTurnIdMember, entry.Id())
 	}
@@ -1490,10 +1498,10 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	return message, nil, nil
 }
 
-// Gives the recorder the local route the completed call was admitted to.
-func (self *harnessAgent) emitCallEnd(message *HarnessPiMessage, kind InferCatalogKind, receipt *harnessTurnReceipt) {
+// Gives the recorder the local route the completed call was admitted to, and the id a remote one was sent under.
+func (self *harnessAgent) emitCallEnd(message *HarnessPiMessage, kind InferCatalogKind, receipt *harnessTurnReceipt, requestId Id) {
 	event := NewHarnessMessageEndEvent(message)
-	event.turnReceipt = receipt
+	event.turnReceipt, event.callRequestId = receipt, requestId
 	if _, err := self.harness.publishEvent(self.id, event, nil, kind == InferCatalogKindLocal); err != nil {
 		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
 	}

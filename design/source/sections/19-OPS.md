@@ -297,10 +297,16 @@ settle    a PUT or DELETE must take effect before every later request on its key
           as committed and moves the stamp; (3) releases the key's lock once N/2 + 1 drives have committed the
           write (success; a later commit of it only adds a copy), or, once no more of its commits can begin
           (every drive answered, or its deadline passed), reverting every committed drive to its previous
-          xl.meta, or a DELETE's stash in .minio.sys/settle/<id>-<hash of the key>/, ciphertext and xl.meta, which
-          nothing wipes and the settle sweep keeps at least 2 min and while any lock server or local write holds
-          the key, its interval checked to stay inside
-          §11.12's 10 min stragglers' pass (§2.8 evs-10), each version's xl.meta naming its write by
+          xl.meta, or from its stash in .minio.sys/settle/<id>-<hash of the key>, ciphertext and xl.meta: of what a
+          DELETE took, or, with .previous at its end, of the version an overwrite replaced, which the coordinator
+          removes on every drive that committed once the write has taken effect; nothing wipes a stash, and the settle
+          sweep takes what is left of one, which it keeps at least 2 min and while any lock server or local write holds
+          the key or a revert on the drive may need it, its interval checked to stay inside
+          §11.12's 10 min stragglers' pass (§2.8 evs-10; before it takes an overwrite's, it settles an overwrite
+          nobody answers for any more, whose coordinator died or whose drive was away past the 5 min of reverts: under
+          the key's lock, let go after 5 s, the overwrite stays where a read quorum of the drives holds it, and the
+          version it replaced is put back where fewer than one can, the stash staying while a drive that does not
+          answer could decide it, a pass of the sweep ending after 2 min), each version's xl.meta naming its write by
           x-minio-internal-settle-id, the key lock's random id, by (2)'s check, as the deployed build undoes a
           write short of quorum on every drive that took it (cmd/erasure-object.go:1059-1079), once the drives
           that may still hold it, committed and not yet reverted or still committing, number under N/2, so that

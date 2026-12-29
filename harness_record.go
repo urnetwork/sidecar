@@ -216,6 +216,29 @@ func (self *harnessSessionJournal) branchPath(runId Id, key string) ([]*HarnessJ
 	return nodes, nil
 }
 
+// The answer journaled beside the run's path to the request that asked instruction from leaf, "" for none
+// (harness_compact.go's advisoryFrom, which journals only a whole answer).
+func (self *harnessSessionJournal) answerAside(runId Id, leaf string, instruction string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, ok := self.runs[runId]
+	if !ok {
+		return ""
+	}
+	for _, node := range run.keyNodes {
+		answer := node.node.Entry
+		requestKey, _ := answer.ParentId()
+		asked, held := run.keyNodes[requestKey]
+		if !held || !harnessIsCustomMessageOf(answer, harnessCompactionCustomType) || !harnessIsCustomMessageOf(asked.node.Entry, harnessCompactionCustomType) {
+			continue
+		}
+		if parentKey, _ := asked.node.Entry.ParentId(); parentKey == leaf && asked.node.Entry.object.str("content") == instruction {
+			return answer.object.str("content")
+		}
+	}
+	return ""
+}
+
 // Whether the run holds a node keyed key, on any of its branches.
 func (self *harnessSessionJournal) holdsKey(runId Id, key string) bool {
 	self.stateLock.Lock()
@@ -629,6 +652,8 @@ type harnessTurnReceipt struct {
 	outputEntry *HarnessPiEntry
 	outputKey   string
 	consumed    bool
+	// a remote call's own request id once its provider answered, which names a call cut before its usage (§6.8)
+	requestId Id
 }
 
 // Reports whether the native writer returned a sealed reference.
@@ -1279,13 +1304,13 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 		if message == nil || message.Role() != HarnessPiRoleAssistant {
 			return
 		}
-		localModelCall := event.localModelCall
+		localModelCall, requestId := event.localModelCall, event.callRequestId
 		var call *protocol.CallContext
 		if self.journal != nil {
 			call = self.journal.callContext(runId)
 		}
 		self.enqueue(runId, agentId, func(run *harnessRecordRun) {
-			self.writeModelCall(ctx, runId, run, message, call, localModelCall, now)
+			self.writeModelCall(ctx, runId, run, message, call, localModelCall, requestId, now)
 		})
 	case HarnessEventAgentStart:
 		self.enqueue(runId, agentId, func(run *harnessRecordRun) { run.running = true })
@@ -1312,9 +1337,10 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 }
 
 // A finished call's model_call: InferModelCall's body of the call as its message names it, with its context, the
-// response's node its output. A call the record cannot hold is the run's gap.
+// response's node its output, and the id that the call was sent under (§6.8). A call the record cannot hold is the run's
+// gap.
 func (self *harnessRecorder) writeModelCall(ctx context.Context, runId Id, run *harnessRecordRun, message *HarnessPiMessage,
-	call *protocol.CallContext, localModelCall bool, now time.Time) {
+	call *protocol.CallContext, localModelCall bool, requestId Id, now time.Time) {
 	model := message.Model()
 	var entry *InferCatalogEntry
 	if self.args.Catalog != nil {
@@ -1335,7 +1361,7 @@ func (self *harnessRecorder) writeModelCall(ctx context.Context, runId Id, run *
 		usage = response.Call
 	}
 	args := &InferModelCallArgs{Call: &InferCall{Entry: entry, Name: model}, Usage: usage, Attestation: run.attestation,
-		StartedAt: run.callStarted}
+		ownRequestId: requestId, StartedAt: run.callStarted}
 	if !run.callStarted.IsZero() {
 		args.Duration = now.Sub(run.callStarted)
 	}
@@ -1427,7 +1453,7 @@ func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run
 	}
 	usage := receipt.usage
 	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name, anySeller: selected.anySeller}, Usage: usage,
-		Attestation: receipt.attestation, StartedAt: receipt.startedAt}
+		Attestation: receipt.attestation, ownRequestId: receipt.requestId, StartedAt: receipt.startedAt}
 	if !receipt.startedAt.IsZero() {
 		args.Duration = now.Sub(receipt.startedAt)
 	}

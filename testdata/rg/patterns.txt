@@ -1,0 +1,409 @@
+$ 2 ["-e", "*foo", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:*foo)
+       ^
+error: repetition operator missing expression
+$ 2 ["-e", "+a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:+a)
+       ^
+error: repetition operator missing expression
+$ 2 ["-e", "a|*b", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a|*b)
+         ^
+error: repetition operator missing expression
+$ 2 ["-e", "(*a)", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(*a))
+        ^
+error: repetition operator missing expression
+$ 2 ["-e", "?", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:?)
+       ^
+error: repetition operator missing expression
+$ 2 ["-e", "{2}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:{2})
+       ^
+error: repetition operator missing expression
+$ 2 ["-e", "foo{2,1}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:foo{2,1})
+          ^^^^^
+error: invalid repetition count range, the start must be <= the end
+$ 2 ["-e", "a{", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{)
+         ^
+error: repetition quantifier expects a valid decimal
+$ 2 ["-e", "a{x", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{x)
+         ^
+error: repetition quantifier expects a valid decimal
+$ 2 ["-e", "a{2", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{2)
+        ^^
+error: unclosed counted repetition
+$ 2 ["-e", "a{2,", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{2,)
+           ^
+error: repetition quantifier expects a valid decimal
+$ 2 ["-e", "a{,3}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{,3})
+         ^
+error: repetition quantifier expects a valid decimal
+$ 2 ["-e", "a{,}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{,})
+         ^
+error: repetition quantifier expects a valid decimal
+$ 2 ["-e", "a{2x}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{2x})
+        ^^
+error: unclosed counted repetition
+$ 2 ["-e", "a{99999999999}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{99999999999})
+         ^^^^^^^^^^^
+error: decimal literal invalid
+$ 2 ["-e", "(?", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?)
+        ^
+error: repetition operator missing expression
+$ 2 ["-e", "(?i", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?i)
+    ^
+error: unclosed group
+$ 2 ["-e", "(?ii)a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?ii)a)
+         ^^
+error: duplicate flag
+$ 2 ["-e", "(?i-i)a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?i-i)a)
+         ^ ^
+error: duplicate flag
+$ 2 ["-e", "(?--i)a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?--i)a)
+         ^^
+error: flag negation operator repeated
+$ 2 ["-e", "(?q)a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?q)a)
+         ^
+error: unrecognized flag
+$ 2 ["-e", "(?-)a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?-)a)
+         ^
+error: dangling flag negation operator
+$ 2 ["-e", "(?)a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?)a)
+        ^
+error: repetition operator missing expression
+$ 2 ["-e", "(?i-", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?i-)
+          ^
+error: dangling flag negation operator
+$ 2 ["-e", "[a&&", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[a&&)
+       ^
+error: unclosed character class
+$ 1 ["-e", "[a&&]", "ur://fixture/repo"]
+$ 0 ["-e", "[a--]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 2 ["-e", "[]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[])
+       ^^
+error: unclosed character class
+$ 2 ["-e", "[^]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[^])
+       ^^^
+error: unclosed character class
+$ 2 ["-e", "[z-a]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[z-a])
+        ^^^
+error: invalid character class range, the start must be <= the end
+$ 2 ["-e", "[\\d-z]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[\d-z])
+        ^^
+error: invalid range boundary, must be a literal
+$ 2 ["-e", "[a-\\d]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[a-\d])
+          ^^
+error: invalid range boundary, must be a literal
+$ 2 ["-e", "[[:alpha]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[[:alpha])
+       ^
+error: unclosed character class
+$ 0 ["-e", "[[:foo:]]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+$ 2 ["-e", "[[:alpha:", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[[:alpha:)
+        ^
+error: unclosed character class
+$ 2 ["-e", "[\\b]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[\b])
+        ^^
+error: invalid escape sequence found in character class
+$ 2 ["-e", "[a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[a)
+       ^
+error: unclosed character class
+$ 2 ["-e", "[[a]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[[a])
+       ^
+error: unclosed character class
+$ 2 ["-e", "\\", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\)
+    ^
+error: unclosed group
+$ 2 ["-e", "a\\", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a\)
+    ^
+error: unclosed group
+$ 2 ["-e", "\\x", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\x)
+         ^
+error: invalid hexadecimal digit
+$ 2 ["-e", "\\x{", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\x{)
+          ^
+error: invalid hexadecimal digit
+$ 2 ["-e", "\\x{}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\x{})
+         ^^
+error: hexadecimal literal empty
+$ 2 ["-e", "\\x{110000}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\x{110000})
+          ^^^^^^
+error: hexadecimal literal is not a Unicode scalar value
+$ 2 ["-e", "\\xZ", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\xZ)
+         ^
+error: invalid hexadecimal digit
+$ 2 ["-e", "\\x4", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\x4)
+          ^
+error: invalid hexadecimal digit
+$ 2 ["-e", "\\u12", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\u12)
+           ^
+error: invalid hexadecimal digit
+$ 2 ["-e", "\\U0011FFFF", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\U0011FFFF)
+         ^^^^^^^^
+error: hexadecimal literal is not a Unicode scalar value
+$ 2 ["-e", "\\u{D800}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\u{D800})
+          ^^^^
+error: hexadecimal literal is not a Unicode scalar value
+$ 2 ["-e", "\\p", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\p)
+    ^
+error: unclosed group
+$ 2 ["-e", "\\p{", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\p{)
+           ^
+error: incomplete escape sequence, reached end of pattern prematurely
+$ 2 ["-e", "\\p{L", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\p{L)
+            ^
+error: incomplete escape sequence, reached end of pattern prematurely
+$ 2 ["-e", "\\pX", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\pX)
+       ^^^
+error: Unicode property not found
+$ 2 ["-e", "\\p{Greek=foo}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\p{Greek=foo})
+       ^^^^^^^^^^^^^
+error: Unicode property not found
+$ 2 ["-e", "\\q", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\q)
+       ^^
+error: unrecognized escape sequence
+$ 2 ["-e", "(?P<", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?P<)
+           ^
+error: invalid capture group character
+$ 2 ["-e", "(?P<a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?P<a)
+            ^
+error: invalid capture group character
+$ 2 ["-e", "(?P<>a)", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?P<>a))
+           ^
+error: empty capture group name
+$ 2 ["-e", "(?P<1>a)", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?P<1>a))
+           ^
+error: invalid capture group character
+$ 2 ["-e", "(?<a>x)(?<a>y)", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?<a>x)(?<a>y))
+          ^      ^
+error: duplicate capture group name
+$ 2 ["-e", "(?P=a)", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?P=a))
+         ^
+error: unrecognized flag
+$ 2 ["-e", "\\b{start", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\b{start)
+         ^^^^^^
+error: special word boundary assertion is either unclosed or contains an invalid character
+$ 2 ["-e", "\\b{foo}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\b{foo})
+          ^^^
+error: unrecognized special word boundary assertion, valid choices are: start, end, start-half or end-half
+$ 2 ["-e", "\\b{", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\b{)
+          ^
+error: repetition quantifier expects a valid decimal
+$ 2 ["-e", "(a", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(a)
+    ^
+error: unclosed group
+$ 2 ["-e", "a)", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a))
+         ^
+error: unopened group
+$ 1 ["-e", "a{2}{3}", "ur://fixture/repo"]
+$ 2 ["-e", "(?i)*", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?i)*)
+           ^
+error: repetition operator missing expression
+$ 2 ["-e", "(?x) *", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?x) *)
+            ^
+error: repetition operator missing expression
+$ 2 ["-e", "[a-z&&*", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[a-z&&*)
+       ^
+error: unclosed character class
+$ 2 ["-e", "\\B{start}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\B{start})
+          ^
+error: repetition quantifier expects a valid decimal
+$ 0 ["-e", "(?R)a", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 2 ["-e", "(?u-u:\\xff)", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?u-u:\xff))
+         ^ ^
+error: duplicate flag
+$ 2 ["-e", "\\pN{", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:\pN{)
+           ^
+error: repetition quantifier expects a valid decimal
+$ 2 ["-e", "a{1,2,3}", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:a{1,2,3})
+        ^^^^
+error: unclosed counted repetition
+$ 0 ["-e", "[[:alpha:]-z]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 0 ["-e", "[[:alpha:]--z]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 0 ["-e", "[a[:digit:]-z]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 0 ["-e", "[[a]-z]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 2 ["-e", "[a-[:alpha:]]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[a-[:alpha:]])
+        ^^^
+error: invalid character class range, the start must be <= the end
+$ 2 ["-e", "[a-[b]]", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:[a-[b]])
+        ^^^
+error: invalid character class range, the start must be <= the end
+$ 0 ["-e", "[--a]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 0 ["-e", "[^-]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 0 ["-e", "[]-]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+$ 0 ["-e", "(?x)(  ?:a)", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 0 ["-e", "[]a]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 0 ["-e", "[[:^foo:]b]", "ur://fixture/repo"]
+ur://fixture/repo/t.txt:foo a2 z - ] [ \ k K a.b
+ur://fixture/repo/t.txt:aab
+$ 2 ["-e", "(?:", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?:)
+    ^
+error: unclosed group
+$ 2 ["-e", "(?:foo", "ur://fixture/repo"]
+rg: regex parse error:
+    (?:(?:foo)
+    ^
+error: unclosed group

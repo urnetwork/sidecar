@@ -120,9 +120,19 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 		}),
 		{Name: sidecar.HarnessDaemonMethodEvents, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.record(sidecar.HarnessDaemonMethodEvents, call)
+			params := &sidecar.HarnessEventsParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			var quiet <-chan time.Time
+			if 0 < params.WaitMs {
+				quiet = time.After(time.Duration(params.WaitMs) * time.Millisecond)
+			}
 			select {
 			case reply := <-self.replies:
 				return reply, nil
+			case <-quiet:
+				return &sidecar.HarnessEventsReply{Events: []json.RawMessage{}, Next: params.After}, nil
 			case <-call.SessionDone:
 				return &sidecar.HarnessEventsReply{Events: []json.RawMessage{}}, nil
 			case <-ctx.Done():

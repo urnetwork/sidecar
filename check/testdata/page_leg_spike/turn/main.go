@@ -145,6 +145,7 @@ type turnRuns struct {
 	runs      map[sidecar.Id]*sidecar.RunFile
 	marks     map[sidecar.Id][]string
 	taints    map[sidecar.Id][]sidecar.RunTaintReason
+	flags     map[sidecar.Id]bool
 }
 
 func (self *turnRuns) Create(ctx context.Context, run *sidecar.RunFile) error {
@@ -194,6 +195,19 @@ func (self *turnRuns) Marks(runId sidecar.Id) ([]string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return append([]string{}, self.marks[runId]...), nil
+}
+
+func (self *turnRuns) FlagAuto(ctx context.Context, runId sidecar.Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.flags[runId] = true
+	return nil
+}
+
+func (self *turnRuns) AutoFlagged(runId sidecar.Id) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.flags[runId], nil
 }
 
 // The tool: a note of turnNoteByteCount bytes.
@@ -255,6 +269,7 @@ func run() error {
 			runs:   map[sidecar.Id]*sidecar.RunFile{},
 			marks:  map[sidecar.Id][]string{},
 			taints: map[sidecar.Id][]sidecar.RunTaintReason{},
+			flags:  map[sidecar.Id]bool{},
 		},
 		Tools: map[string]*sidecar.HarnessToolSpec{turnToolName: {
 			Name:     turnToolName,

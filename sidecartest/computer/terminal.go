@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 )
@@ -25,12 +27,20 @@ type Terminal struct {
 	screen    strings.Builder
 	// What Expect has already found ends here.
 	seen int
+	// Where the screen has been read for a program's requests to the terminal.
+	asked int
 	// Closed and made again at each piece of output, and closed for good at its end.
 	changed chan struct{}
 	closed  bool
 }
 
-// Starts a program at a terminal of its own, of 80 columns and 24 lines.
+// How large a terminal is.
+const (
+	terminalLines   = 24
+	terminalColumns = 80
+)
+
+// Starts a program at a terminal of its own.
 func (self *Computer) OpenTerminal(command *Command) (*Terminal, error) {
 	if command == nil || command.Terminal != nil || command.Stdin != nil {
 		return nil, fmt.Errorf("%w: a terminal is a program's whole input", ErrArgs)
@@ -40,7 +50,7 @@ func (self *Computer) OpenTerminal(command *Command) (*Terminal, error) {
 		return nil, err
 	}
 	defer program.Close()
-	if err := pty.Setsize(person, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
+	if err := pty.Setsize(person, &pty.Winsize{Rows: terminalLines, Cols: terminalColumns}); err != nil {
 		person.Close()
 		return nil, err
 	}
@@ -56,6 +66,35 @@ func (self *Computer) OpenTerminal(command *Command) (*Terminal, error) {
 	return terminal, nil
 }
 
+// A program's request for the cursor's place, for which it waits as a terminal answers it.
+const cursorRequest = "\x1b[6n"
+
+var terminalCode = regexp.MustCompile("\x1b(?:\\[[0-9;?]*[A-Za-z]|[^\\[])")
+
+// The terminal's answer to a program that has shown shown and asks where the cursor is. A code that moves it is not
+// followed.
+func cursorPlace(shown string) string {
+	line := shown[strings.LastIndex(shown, "\n")+1:]
+	line = terminalCode.ReplaceAllString(line[strings.LastIndex(line, "\r")+1:], "")
+	return fmt.Sprintf("\x1b[%d;%dR", min(terminalLines, 1+strings.Count(shown, "\n")), 1+utf8.RuneCountInString(line)%terminalColumns)
+}
+
+// The answers to what the program asked the terminal since the last time.
+func (self *Terminal) answers() string {
+	shown, answers := self.screen.String(), ""
+	for {
+		at := strings.Index(shown[self.asked:], cursorRequest)
+		if at < 0 {
+			break
+		}
+		self.asked += at + len(cursorRequest)
+		answers += cursorPlace(shown[:self.asked])
+	}
+	// the start of a request may be all that has come of it
+	self.asked = max(self.asked, len(shown)-len(cursorRequest)+1)
+	return answers
+}
+
 // Keeps what the program shows until every program at the terminal has closed it.
 func (self *Terminal) read() {
 	piece := make([]byte, 4096)
@@ -63,6 +102,7 @@ func (self *Terminal) read() {
 		count, err := self.person.Read(piece)
 		self.stateLock.Lock()
 		self.screen.Write(piece[:count])
+		answers := self.answers()
 		close(self.changed)
 		if err != nil {
 			self.closed = true
@@ -71,6 +111,10 @@ func (self *Terminal) read() {
 		}
 		self.changed = make(chan struct{})
 		self.stateLock.Unlock()
+		if answers != "" {
+			// a program that ended since reads none
+			self.person.WriteString(answers)
+		}
 	}
 }
 

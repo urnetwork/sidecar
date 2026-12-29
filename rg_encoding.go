@@ -12,7 +12,8 @@ import (
 	"golang.org/x/text/encoding/unicode"
 )
 
-// The encoding a label names; nil for auto and none, and for UTF-8, whose bytes are searched as they are.
+// The encoding a label names; nil for auto and none. Named UTF-8 is decoded as any other, so bytes that are none become
+// U+FFFD.
 func rgEncodingOf(label string) (encoding.Encoding, error) {
 	switch label {
 	case "", "auto", "none":
@@ -23,8 +24,6 @@ func rgEncodingOf(label string) (encoding.Encoding, error) {
 		return nil, errors.New("grep config error: unknown encoding: " + label)
 	}
 	switch name, _ := htmlindex.Name(named); name {
-	case "utf-8":
-		return nil, nil
 	case "utf-16le":
 		return unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM), nil
 	case "utf-16be":

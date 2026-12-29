@@ -282,11 +282,23 @@ func TestHarnessStrongReceiptRecordsACutConsult(t *testing.T) {
 	testHarnessStrongParts(t, "cut consult")
 }
 
+// A turn whose stream breaks after its first words, before its usage, is signed over what came and names the request id
+// it was sent under, by which its charge leads to the run (§6.8).
+func TestHarnessStrongReceiptNamesTheRequestOfACutTurn(t *testing.T) {
+	testHarnessStrongParts(t, "cut turn")
+}
+
 // A prompt and an answer that hold a secret are sealed with its marker, and every call of the run is still signed: inexact,
 // its request_sha256 the recorded form's, which a reader recomputes, and its answer named. Before, the run's record named
 // no call after the first value it kept back (§24.6, D-SCRUB-7).
 func TestHarnessStrongReceiptRecordsCallsWithAMarker(t *testing.T) {
 	testHarnessStrongParts(t, "a kept back value")
+}
+
+// A summary whose model answered whole and that did not reach the conversation, as where a stop came beside the answer or
+// the write of its branch failed, is in the record: the person's next press takes it and pays for no other.
+func TestHarnessCompactTakesTheSummaryTheRecordHolds(t *testing.T) {
+	testHarnessStrongParts(t, "a summary not put in")
 }
 
 // The recorder's log, whose warnings say why a call isn't recorded.
@@ -397,6 +409,12 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if scenario == "cut consult" {
 		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", ""}
 	}
+	if scenario == "cut turn" {
+		prompts, answers = []string{"List the deliveries."}, []string{""}
+	}
+	if scenario == "a summary not put in" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "The run listed two deliveries."}
+	}
 	secret := testScrubToken("ghp_", testScrubAlnum, 36, 131)
 	if scenario == "a kept back value" {
 		prompts, answers = []string{"Deploy with " + secret + ".", "Did it work?"}, []string{"It deploys with " + secret + ".", "It did."}
@@ -405,10 +423,19 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if scenario == "redacted context" {
 		prompts, answers = []string{"The depot's key is " + key + ".", "Which key is it?"}, []string{"Noted.", "The depot's."}
 	}
+	// each call's own request id, which the path names once the provider answers
+	requestIds := make([]Id, len(answers))
+	for i := range requestIds {
+		requestIds[i] = NewId()
+	}
 	var turn atomic.Int32
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
-		answer := answers[turn.Add(1)-1]
-		emit(&InferEvent{Kind: InferEventStart})
+		index := turn.Add(1) - 1
+		answer := answers[index]
+		emit(&InferEvent{Kind: InferEventStart, requestId: requestIds[index]})
+		if scenario == "cut turn" {
+			emit(&InferEvent{Kind: InferEventText, Text: "Two deliv"})
+		}
 		if answer == "" {
 			return errors.New("the provider's stream broke")
 		}
@@ -433,6 +460,23 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 			t.Fatalf("a cut consult answered %q: %v", answer, err)
 		}
 	}
+	if scenario == "a summary not put in" {
+		model := testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel)
+		if answer, err := agent.summarize(ctx, harnessCompactionInstructionFor(0, false, ""), model); err != nil || answer != answers[1] {
+			t.Fatalf("the summary answered %q: %v", answer, err)
+		}
+		// an answer more than the two calls would be a call paid twice, which the count below refuses
+		answers = append(answers, "Another summary.")
+		requestIds = append(requestIds, NewId())
+		if err := agent.Compact(ctx, ""); err != nil {
+			t.Fatal(err)
+		}
+		if made := len(infer.direct.called()); made != 2 || !harnessNothingSinceSummary(agent.contextNodes) ||
+			!strings.Contains(testHarnessContextText(agent), answers[1]) {
+			t.Fatalf("%d model calls for a prompt and one summary, and the context %q", made, testHarnessContextText(agent))
+		}
+		return
+	}
 	calls := infer.direct.called()
 	if len(calls) != len(answers) || len(receipts) != len(prompts) {
 		t.Fatalf("%d calls dispatched and %d receipts for %d answers", len(calls), len(receipts), len(answers))
@@ -451,6 +495,18 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 	}
 	missed := testHarnessReceiptMissedEvents(t, runs, runId)
+	for i, body := range modelCalls {
+		// a call that ended before its usage names its request too: its charge names the same id (§6.8, §9.4)
+		if body.GetRequestId() != requestIds[i].String() {
+			t.Fatalf("model call %d names the request %q, not its own %s", i, body.GetRequestId(), requestIds[i])
+		}
+	}
+	if scenario == "cut turn" {
+		if len(modelCalls) != 1 || missed != 0 || len(modelCalls[0].GetContext().GetOutputNodeIds()) != 1 || modelCalls[0].GetOutputTokens() != 0 {
+			t.Fatalf("a cut turn signed %d model calls with %d missed events: %v", len(modelCalls), missed, modelCalls)
+		}
+		return
+	}
 	if scenario == "omitted output part" {
 		// the render was taken, so the gap is the output's omitted part
 		if len(modelCalls) != 0 || missed != 1 || receipts[0].context == nil || receipts[0].output != nil {
@@ -624,6 +680,16 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		bytes.Equal(modelCalls[0].GetContext().GetInputNodeId(), modelCalls[1].GetContext().GetInputNodeId()) {
 		t.Fatal("the second call did not continue from its own prompt")
 	}
+}
+
+// What the nodes of agent's context hold, for an idle agent.
+func testHarnessContextText(agent *harnessAgent) string {
+	text := strings.Builder{}
+	for _, node := range agent.contextNodes {
+		line, _ := node.entry.Json()
+		text.Write(line)
+	}
+	return text.String()
 }
 
 // Asks for a consult, a grade and a summary of the settled run, each on the turn's own model.
