@@ -92,11 +92,11 @@ func newTestMemberView(t *testing.T) *testMemberView {
 	return self
 }
 
-// Marks the log incomplete, as a sync does when it begins.
+// Marks the log incomplete and being read, as a sync that follows a failed one has it.
 func (self *testMemberView) beginSync() {
 	self.reader.stateLock.Lock()
 	defer self.reader.stateLock.Unlock()
-	self.log.complete = false
+	self.log.complete, self.log.syncing = false, true
 }
 
 // Changes the log, as a sync that reads something new does.
@@ -414,15 +414,19 @@ func TestMemberSearchRequesterRowsOutlastASyncThatReadsNothing(t *testing.T) {
 	}
 }
 
-// A sync that holds the log: it takes the log's sync lock and marks the log incomplete, and end leaves the log read whole
-// with one change, as a sync that read a push does.
+// A sync that holds the log: it takes the log's sync lock and says that it reads, while what the last one found stands,
+// and end leaves the log read whole with one change, as a sync that read a push does.
 func (self *testMemberView) holdSync() (end func()) {
 	self.log.syncLock.Lock()
-	self.beginSync()
+	func() {
+		self.reader.stateLock.Lock()
+		defer self.reader.stateLock.Unlock()
+		self.log.syncing = true
+	}()
 	return func() {
 		self.reader.stateLock.Lock()
 		self.log.searchChangedWithLock()
-		self.log.complete = true
+		self.log.syncing = false
 		self.reader.stateLock.Unlock()
 		self.log.syncLock.Unlock()
 	}

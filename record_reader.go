@@ -591,6 +591,9 @@ type recordReadLog struct {
 	streamPushes map[Id][]*RecordReadPush
 	// the last sync read every stream to its head
 	complete bool
+	// a sync reads the log now, so it may hold more than complete's sync found: a search that no longer waits for it says
+	// that it left the log out (search_sync_wait.go)
+	syncing bool
 	// each stream's body-apart entries by their e/<n> counter, which a body file at s/<n> completes
 	streamCounterEntries map[Id]map[uint64]*RecordReadEntry
 	// each writer's seqs whose bodies its coverage says its spool dropped (DESIGN-COMPUTE §24.10)
@@ -849,6 +852,16 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	// What the last sync found stands while this one runs, since every stream still holds all that sync read, and falls
 	// where this one fails. A private generation is whole only once it is published. What a view reads changes only
 	// where this sync changes it (the file header's search row).
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		log.syncing = true
+	}()
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		log.syncing = false
+	}()
 	published := false
 	notWhole := func() {
 		self.stateLock.Lock()
@@ -943,6 +956,7 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 			ordinary = self.ordinarySync
 		}
 		log.complete = complete && (!log.payloadReserved || len(self.syncHooks) == 0)
+		log.syncing = false
 		published = true
 		hooks = slices.Clone(self.syncHooks)
 	}); err != nil {
