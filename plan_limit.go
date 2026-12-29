@@ -367,7 +367,8 @@ func (self *harnessAgent) askPaidModel(ctx context.Context, request *HarnessUiRe
 	return "", nil
 }
 
-// The price list of askPaidModel, by the line that shows each model.
+// The price list of askPaidModel, by the line that shows each model with its privacy tier: a terminal has that line alone, and
+// a model of another tier than the run's may be among them.
 func planLimitPaidChoices(catalog *InferCatalog, offered func(string, *InferCatalogEntry) bool) []HarnessUiPrice {
 	prices := []HarnessUiPrice{}
 	for _, entry := range catalog.Entries() {
@@ -379,11 +380,12 @@ func planLimitPaidChoices(catalog *InferCatalog, offered func(string, *InferCata
 		if offered != nil && !offered(name, entry) {
 			continue
 		}
-		label := fmt.Sprintf("%s · %s input, %s cached, %s output per million tokens", name,
+		tier := entry.modelTier()
+		label := fmt.Sprintf("%s · %s · %s input, %s cached, %s output per million tokens", name, tier.Words(),
 			harnessMeterMoney(uint64(price.InputNanoUsdPerMillion)),
 			harnessMeterMoney(uint64(price.CachedInputNanoUsdPerMillion)),
 			harnessMeterMoney(uint64(price.OutputNanoUsdPerMillion)))
-		prices = append(prices, HarnessUiPrice{Option: label, Model: name, Tier: entry.modelTier(), InputNanoUsdPerMillion: price.InputNanoUsdPerMillion,
+		prices = append(prices, HarnessUiPrice{Option: label, Model: name, Tier: tier, InputNanoUsdPerMillion: price.InputNanoUsdPerMillion,
 			CachedInputNanoUsdPerMillion: price.CachedInputNanoUsdPerMillion, OutputNanoUsdPerMillion: price.OutputNanoUsdPerMillion})
 	}
 	slices.SortFunc(prices, func(a HarnessUiPrice, b HarnessUiPrice) int {
