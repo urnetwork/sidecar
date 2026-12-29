@@ -11,7 +11,7 @@
 //
 //	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
 //	Pair       the release keys, connect's releasesig.ReleaseKeys in every build of ours (owner decision 1149), where
-//	           cmd_update.go, attest_policy_verify.go and attest_policy_build.go read them
+//	           cmd_update.go, attest_policy_verify.go and attest_policy_build.go read them, with Spare the second of each kind
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
 //	Models     infer_manifest.json, the engines and local models the release offers
 //	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, where it asks who
@@ -60,7 +60,7 @@ var (
 
 const (
 	// What the region starts with, found in the binary to write it.
-	fakeReleaseRegionMagic = "ur computetest release region 01"
+	fakeReleaseRegionMagic = "ur computetest release region 02"
 	// The region: the magic, eight bytes of length and the JSON, zeros after it. Room for a featured list of every
 	// reserved name.
 	fakeReleaseRegionByteCount = 1024 * 1024
@@ -69,8 +69,8 @@ const (
 // The region's JSON, which the overlay's own type repeats.
 type fakeReleaseRegion struct {
 	Version    string            `json:"version"`
-	Ed25519    []byte            `json:"ed25519,omitempty"`
-	Mldsa      []byte            `json:"mldsa,omitempty"`
+	Ed25519    [][]byte          `json:"ed25519,omitempty"`
+	Mldsa      [][]byte          `json:"mldsa,omitempty"`
 	Featured   json.RawMessage   `json:"featured,omitempty"`
 	Identities map[string]string `json:"identities,omitempty"`
 	Models     json.RawMessage   `json:"models,omitempty"`
@@ -102,8 +102,8 @@ var computetestReleaseRegionData []byte
 
 type ComputetestReleaseRegion struct {
 	Version     string
-	Ed25519     []byte
-	Mldsa       []byte
+	Ed25519     [][]byte
+	Mldsa       [][]byte
 	Featured    json.RawMessage
 	Identities  map[string]string
 	Goos        string
@@ -122,11 +122,18 @@ func ComputetestReleaseKeys(shipped releasesig.Keys) releasesig.Keys {
 	if region.Ed25519 == nil {
 		return shipped
 	}
-	key, err := mldsa.NewPublicKey(mldsa.MLDSA87(), region.Mldsa)
-	if err != nil {
-		panic(err)
+	keys := releasesig.Keys{}
+	for _, public := range region.Ed25519 {
+		keys.Ed25519 = append(keys.Ed25519, ed25519.PublicKey(public))
 	}
-	return releasesig.Keys{Ed25519: []ed25519.PublicKey{region.Ed25519}, MlDsa87: []*mldsa.PublicKey{key}}
+	for _, public := range region.Mldsa {
+		key, err := mldsa.NewPublicKey(mldsa.MLDSA87(), public)
+		if err != nil {
+			panic(err)
+		}
+		keys.MlDsa87 = append(keys.MlDsa87, key)
+	}
+	return keys
 }
 
 func ComputetestNativeHostIds() []byte {
@@ -387,6 +394,8 @@ type FakeReleaseUrArgs struct {
 	Version string
 	// The pair whose Ed25519 and ML-DSA-87 keys it takes a release by; nil keeps our own, which sign no test release.
 	Pair *FakeReleasePair
+	// The spare it is built with beside Pair, either of whose keys signs in the place of Pair's of its kind; nil is none.
+	Spare *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
 	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
@@ -410,8 +419,14 @@ type FakeReleaseUrArgs struct {
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
 	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui,
 		ChromeIds: args.ChromeIds, Lacks: args.Lacks}
-	if args.Pair != nil {
-		region.Ed25519, region.Mldsa = args.Pair.Ed25519Key.Public().(ed25519.PublicKey), args.Pair.MldsaKey.PublicKey().Bytes()
+	if args.Pair == nil && args.Spare != nil {
+		return nil, fmt.Errorf("%w: a spare pair beside no pair", ErrFakeReleaseArgs)
+	}
+	for _, pair := range []*FakeReleasePair{args.Pair, args.Spare} {
+		if pair != nil {
+			region.Ed25519 = append(region.Ed25519, pair.Ed25519Key.Public().(ed25519.PublicKey))
+			region.Mldsa = append(region.Mldsa, pair.MldsaKey.PublicKey().Bytes())
+		}
 	}
 	if args.Featured != nil {
 		region.Featured, region.Identities = args.Featured.Json, map[string]string{}

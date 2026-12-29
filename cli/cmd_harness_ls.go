@@ -1,7 +1,8 @@
 // ur harness ls shows only the current member's targets (§7.10). Opening
 // this view uses local observations unless the person asks for --live. The
-// whole list comes from harness.device_read, which ur daemon answers over its
-// own config follower. One enclave and --live need a member replica.
+// whole list comes from harness.device_read, one enclave's and a --live one
+// from harness.list. ur daemon answers both over its own config follower, and
+// a --live one opens the enclaves alone.
 package cli
 
 import (
@@ -63,7 +64,7 @@ func (self *urDaemonNetwork) harnessList(ctx context.Context, call *sidecar.Daem
 	if !ok {
 		return nil, sidecar.ErrRemoteHarnessUnavailable
 	}
-	return running.RemoteHarnessSnapshot(ctx, request.Enclave, request.Live)
+	return running.DaemonRemoteHarnessSnapshot(ctx, request.Enclave, request.Live)
 }
 
 // Only control callers can request the terminal view.

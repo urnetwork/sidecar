@@ -95,6 +95,28 @@ func TestHooksSeeWhatTheEdgeHolds(t *testing.T) {
 	}
 }
 
+// A device measures itself in any world that has mail, so what a measure hands the hook has to be what the privacy harness
+// can look for: 16 bytes or more of each kind.
+func TestHooksSeeTheKeysOfAMeasure(t *testing.T) {
+	const minByteCount = 16
+	for version, suite := range map[uint16]uint16{tlsVersion13: tls.TLS_AES_128_GCM_SHA256, tlsVersion12: tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256} {
+		log := testInstallHookLog(t)
+		if _, _, err := newMeasureSession(version, suite, nil); err != nil {
+			t.Fatal(err)
+		}
+		for kind, secret := range log.kindSecrets {
+			if len(secret) < minByteCount {
+				t.Errorf("version %x: %s reached the hook with %d bytes", version, kind, len(secret))
+			}
+		}
+		for _, kind := range []string{"measure_client_key", "measure_server_key"} {
+			if len(log.kindSecrets[kind]) == 0 {
+				t.Errorf("version %x: %s was never hooked", version, kind)
+			}
+		}
+	}
+}
+
 func TestHooksSeeEveryTls12Secret(t *testing.T) {
 	log := testInstallHookLog(t)
 	pair := testHandshake(t, &tls.Config{

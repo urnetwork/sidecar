@@ -671,7 +671,8 @@ func (self *HarnessRemoteSubagent) heard(result *harnessChildCompletion, offer *
 	}
 	self.stateLock.Lock()
 	self.stop = asked.Stop
-	self.spentNanoUsd = max(self.spentNanoUsd, min(asked.SpentNanoUsd, offer.Budget.RunNanoUsd))
+	// its last word alone: while a call is open it counts the most that call may cost, and afterwards what it did cost
+	self.spentNanoUsd = min(asked.SpentNanoUsd, offer.Budget.RunNanoUsd)
 	self.callNanoUsd = min(asked.CallNanoUsd, offer.Budget.RunNanoUsd)
 	sent := self.sending
 	self.sending = nil

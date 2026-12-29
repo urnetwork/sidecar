@@ -570,7 +570,7 @@ func TestMemberTeamScopeCaptureNamesAConfigThatMovedOn(t *testing.T) {
 	if result.scope != nil || !errors.Is(result.err, ErrMemberTeamScopeBusy) || !errors.Is(result.err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("a capture whose config moved on answered %v", result.err)
 	}
-	scope, err := core.captureSettledMemberTeamScope(budget, net.ownerMemberId)
+	scope, err := core.settleMemberTeamScope(budget, core.CaptureMemberTeamScope, net.ownerMemberId)
 	if err != nil || !scope.Current() {
 		t.Fatalf("the member was not captured under the head that stands: %v", err)
 	}

@@ -5,9 +5,11 @@
 // refuses there; the daemon's team.read and member.review.* methods take the scope over the daemon's own config follower,
 // by the name captureDaemonMemberTeamScope, and so does a person's control session that lists the member's other devices
 // (harness_remote_daemon.go), searches the member's sessions (session_search_member_daemon.go), or exports or shares a
-// program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go). Nothing else does: opening an
-// agent on another device, a device's management, an enclave's tools, an agent's own listing and a program's export by
-// any other call stay refused without a replica. A capture pins this device's
+// program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go). What reaches the member's own
+// agents' enclaves takes it too, by the name captureEnclaveMemberTeamScope: ur harness, ur ssh and ur bash go to an
+// enclave through the daemon, and so do the tools of the agents it hosts (DESIGN-COMPUTE §7.9, §7.10, §20.7, §37.16).
+// Nothing else does: opening an agent on another device, a device's management, an agent's own listing of the other
+// devices and a program's export by any other call stay refused without a replica. A capture pins this device's
 // committed enrollment (its network row, the opened keychain and the hash of its signed identity record, whose inner
 // binding it verifies again), the standing config client with its log and state, and the installed ConfigAuthority, and
 // refuses unless the expected member is the signed, consented member this device's admission names, an admission with no
@@ -123,6 +125,12 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 // daemon's own follower's.
 func (self *Sidecar) captureDaemonMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, self.memberTeamFollower)
+}
+
+// CaptureMemberTeamScope for what reaches the member's own agents' enclaves. An enclave is named by its signed admission
+// and its settings in the member's vault, which are read under this scope, so an app and ur daemon take it alike.
+func (self *Sidecar) captureEnclaveMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	return self.captureDaemonMemberTeamScope(ctx, expectedMemberId)
 }
 
 // The expected member's scope over the follower that followerOf names for the active owner, refused where it names none.
@@ -256,9 +264,9 @@ func memberTeamAdmitted(state *ConfigState, sidecarId Id, memberId Id) bool {
 	return err == nil && acl.ConsentedFor(sidecarId, memberId)
 }
 
-// CaptureMemberTeamScope, once every lock it reads that other work holds has been let go. See SettledCurrent.
-func (self *Sidecar) captureSettledMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
-	return self.settleMemberTeamScope(ctx, self.CaptureMemberTeamScope, expectedMemberId)
+// captureEnclaveMemberTeamScope, once every lock it reads that other work holds has been let go. See SettledCurrent.
+func (self *Sidecar) captureSettledEnclaveMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	return self.settleMemberTeamScope(ctx, self.captureEnclaveMemberTeamScope, expectedMemberId)
 }
 
 // The mark of a ctx whose caller is a daemon method that checked the person's control session.
@@ -268,6 +276,15 @@ type daemonMemberTeamScopeKey struct{}
 // below it (memberTeamScopeCaptureOf).
 func withDaemonMemberTeamScope(ctx context.Context) context.Context {
 	return context.WithValue(ctx, daemonMemberTeamScopeKey{}, true)
+}
+
+// ctx with the form of the member's scope that asked's caller may take, for work which asked's call has done under a
+// context of its own, as an agent's turns are.
+func withMemberTeamScopeOf(ctx context.Context, asked context.Context) context.Context {
+	if checked, _ := asked.Value(daemonMemberTeamScopeKey{}).(bool); checked {
+		return withDaemonMemberTeamScope(ctx)
+	}
+	return ctx
 }
 
 // The form of the member's scope that ctx's caller may take: the daemon's own under withDaemonMemberTeamScope, else the

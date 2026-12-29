@@ -182,8 +182,11 @@ func (self *ProgramExport) Propose(ctx context.Context, args *ProgramEditorArgs,
 		return nil, errProgramEditor
 	}
 	held.shown.AcknowledgmentRequired = false
+	asked := ctx
 	tools := &programEditorTools{source: held.parent.definition, settings: &held.parent.settings, allowHistory: held.shown.AllowHistory,
 		current: func(ctx context.Context) bool {
+			// the editor's calls and tools ask under its run's own context, which knows nothing of who asked for the run
+			ctx = withMemberTeamScopeOf(ctx, asked)
 			if !self.editorCurrent(ctx, held, true) || !self.editorWords(ctx, held.parent, held.parent.definition, false) {
 				return false
 			}
