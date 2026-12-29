@@ -5535,6 +5535,30 @@
   }
  },
  {
+  "script": "{ echo half; sleep 0.6; } | timeout 0.2 tee part > /dev/null; echo $?; cat part",
+  "real": {
+   "stdout": "124\nhalf\n",
+   "status": 0,
+   "changes": [
+    "file 741cda0b2efdfdda /evs/plum/part"
+   ]
+  }
+ },
+ {
+  "script": "(sleep 0.6; echo late) | timeout 0.2 cat; echo $?",
+  "real": {
+   "stdout": "124\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(sleep 0.6; echo late) | { timeout 0.2 cat; echo $?; cat; }",
+  "real": {
+   "stdout": "124\nlate\n",
+   "status": 0
+  }
+ },
+ {
   "script": "yes | head -n 3",
   "real": {
    "stdout": "y\ny\ny\n",

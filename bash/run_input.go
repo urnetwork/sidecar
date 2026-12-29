@@ -7,6 +7,8 @@ import (
 	"os"
 )
 
+const copiesOwnInput = true
+
 // A script's own standard input as a file, which the interpreter then takes as it is. Of any other reader it would make a
 // pipe that nobody else can tell from a command's.
 func openOwnInput(stdin io.Reader) (io.Reader, error) {

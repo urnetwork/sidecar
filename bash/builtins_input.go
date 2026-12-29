@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -105,19 +104,7 @@ func (self *builtinCall) readLine(ctx context.Context, input io.Reader, raw bool
 	if count == 0 {
 		return nil, true, nil
 	}
-	if file, ok := input.(*os.File); ok {
-		stopped := make(chan struct{})
-		stop := context.AfterFunc(ctx, func() {
-			_ = file.SetReadDeadline(time.Now())
-			close(stopped)
-		})
-		defer func() {
-			if !stop() {
-				<-stopped
-				_ = file.SetReadDeadline(time.Time{})
-			}
-		}()
-	}
+	defer endReads(ctx, input)()
 	one, escaped := [1]byte{}, false
 	// what is there of a character, which may be several bytes
 	characters, begun, bytes := 0, []byte{}, self.isBytes(self.handler.Env)

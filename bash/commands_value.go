@@ -788,9 +788,12 @@ func timeout(ctx context.Context, call *Call) int {
 	if wait == 0 {
 		return call.run(ctx, parsed.operands[1:], nil)
 	}
-	limited, cancel := context.WithTimeout(ctx, wait)
+	limited, cancel := context.WithTimeoutCause(ctx, wait, ErrCommandEnded)
 	defer cancel()
-	status = call.run(limited, parsed.operands[1:], nil)
+	// it may be waiting for its input
+	goOn := endReads(limited, call.Stdin)
+	status = call.run(limited, parsed.operands[1:], func(inner *Call) { inner.Stderr = &watchedErrors{writer: call.Stderr, ctx: limited} })
+	goOn()
 	if limited.Err() == nil || ctx.Err() != nil {
 		return status
 	}

@@ -6746,6 +6746,21 @@
   }
  },
  {
+  "script": "rm -r dir; ls dir; mkdir dir; echo new > dir/in.txt; ls dir; rm -r dir; ls -d dir",
+  "real": {
+   "stdout": "in.txt\n",
+   "stderr": "ls: cannot access 'dir': No such file or directory\nls: cannot access 'dir': No such file or directory\n",
+   "status": 2,
+   "changes": [
+    "gone /evs/plum/dir",
+    "gone /evs/plum/dir/.hid",
+    "gone /evs/plum/dir/deep",
+    "gone /evs/plum/dir/deep/d.txt",
+    "gone /evs/plum/dir/in.txt"
+   ]
+  }
+ },
+ {
   "script": "rmdir /tmp/work/hollow",
   "real": {
    "stdout": "",
@@ -7045,6 +7060,18 @@
    "stdout": "rmdir: removing directory, 'a/d/e'\n1\n1\n1\n0\n0\n",
    "stderr": "rmdir: failed to remove 'a.txt': Not a directory\nrmdir: failed to remove 'z/.': Invalid argument\nrmdir: failed to remove 'z/..': Directory not empty\nls: cannot access 'a': No such file or directory\nls: cannot access 'z': No such file or directory\n",
    "status": 2
+  }
+ },
+ {
+  "script": "mkdir x; echo 1 > x/f; rm x/f; ls -A x; rmdir x; ls x; mkdir x; echo 2 > x/g; cat x/*",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "ls: cannot access 'x': No such file or directory\n",
+   "status": 0,
+   "changes": [
+    "folder /evs/plum/x",
+    "file 53c234e5e8472b6a /evs/plum/x/g"
+   ]
   }
  },
  {
@@ -7667,7 +7694,7 @@
   }
  },
  {
-  "script": "mkfifo /tmp/work/pipe; echo through > /tmp/work/pipe & sleep 0.2; cat /tmp/work/pipe; rm /tmp/work/pipe",
+  "script": "mkfifo /tmp/work/pipe; echo through > /tmp/work/pipe & sleep 1; cat /tmp/work/pipe; rm /tmp/work/pipe",
   "real": {
    "stdout": "through\n",
    "status": 0

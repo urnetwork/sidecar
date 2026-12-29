@@ -54,15 +54,24 @@ type DiskFiles interface {
 }
 
 // What Sys answers of a file that is kept as a disk keeps it: how many names it has, and which file it is. Two names are
-// one file's where both Device and Number are the same.
+// one file's where both Device and Number are the same. Number is 0 where the files give none.
 type FileNames struct {
 	Count  int
 	Device any
 	Number uint64
 }
 
+// An info that has to look for its names, and does once somebody asks.
+type NamedInfo interface {
+	fs.FileInfo
+	FileNames() (names FileNames, ok bool)
+}
+
 // A file's names, ok where they are known.
 func fileNames(info fs.FileInfo) (names FileNames, ok bool) {
+	if named, ok := info.(NamedInfo); ok {
+		return named.FileNames()
+	}
 	if names, ok := info.Sys().(FileNames); ok {
 		return names, true
 	}
@@ -73,7 +82,8 @@ func fileNames(info fs.FileInfo) (names FileNames, ok bool) {
 // change and not one for each file.
 type CommandFiles interface {
 	Files
-	// The files as one command sees them. save keeps its changes, or answers why it couldn't, with each file's name in an
+	// The files as one command sees them, and save, which is called once it has ended: with a ctx that is over it lets go of
+	// the command's changes. Else it keeps them, or answers why it couldn't, with each file's name in an
 	// fs.PathError.
 	ForCommand() (files Files, save func(ctx context.Context) error)
 }

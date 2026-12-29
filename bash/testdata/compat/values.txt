@@ -810,6 +810,9 @@ corner: timeout 5 cat a.txt > a.txt; wc -c a.txt
 corner: timeout 5 bash -c 'echo $$ > /dev/null; exit 124'
 corner: seq 3 | timeout 5 head -n 1
 corner: timeout -p -s INT 0.1 sleep 5; echo $?; timeout --foreground 0.1 sleep 5; echo $?
+corner: { echo half; sleep 0.6; } | timeout 0.2 tee part > /dev/null; echo $?; cat part
+corner: (sleep 0.6; echo late) | timeout 0.2 cat; echo $?
+corner: (sleep 0.6; echo late) | { timeout 0.2 cat; echo $?; cat; }
 
 ## yes
 normal: yes | head -n 3

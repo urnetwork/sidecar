@@ -695,6 +695,7 @@ corner: rm -r link /tmp/work/link; ls /tmp/work
 corner: rm -rf /evs/lamps/* /tmp/work/*; ls /evs/lamps /tmp/work
 corner: cd dir/deep; rm d.txt; ls -A; cd ..; rmdir deep; ls -A
 corner: rm -r .; echo $?; rm -rf src/..; echo $?; rm -r /; echo $?; rm ''; echo $?; rm -rf ''; echo $?; rm words.txt/; echo $?; yes | rm -ri src > /dev/null 2>&1; ls src; rm -d docs; echo $?
+corner: rm -r dir; ls dir; mkdir dir; echo new > dir/in.txt; ls dir; rm -r dir; ls -d dir
 
 ## rmdir
 normal: rmdir /tmp/work/hollow
@@ -733,6 +734,7 @@ corner: mkdir new; cd new; rmdir ../new; echo $?
 corner: mkdir -p x/y; rmdir -p ./x/y
 corner: mkdir -p x/y; rmdir x/y/../y; ls x
 corner: mkdir -p a/d/e; rmdir -v a/d/e; rmdir a.txt; echo $?; mkdir x y; rmdir x/ y/; mkdir z; rmdir z/.; echo $?; rmdir z/..; echo $?; rmdir --ignore-fail-on-non-empty dir; echo $?; rmdir -p a/d; echo $?; rmdir z; ls -d a z
+corner: mkdir x; echo 1 > x/f; rm x/f; ls -A x; rmdir x; ls x; mkdir x; echo 2 > x/g; cat x/*
 
 ## mkdir
 normal: mkdir new
@@ -803,7 +805,7 @@ normal: mkfifo /tmp/work/pipe; test -p /tmp/work/pipe && echo pipe
 differs: there are no named pipes here, since a script's commands all run inside one program
 normal: mkfifo -m 600 /tmp/work/pipe; stat -c '%a %F' /tmp/work/pipe
 differs: there are no named pipes here, since a script's commands all run inside one program
-normal: mkfifo /tmp/work/pipe; echo through > /tmp/work/pipe & sleep 0.2; cat /tmp/work/pipe; rm /tmp/work/pipe
+normal: mkfifo /tmp/work/pipe; echo through > /tmp/work/pipe & sleep 1; cat /tmp/work/pipe; rm /tmp/work/pipe
 differs: there are no named pipes here, since a script's commands all run inside one program
 normal: mkfifo one two; ls -F one two; rm one two
 differs: there are no named pipes here, since a script's commands all run inside one program

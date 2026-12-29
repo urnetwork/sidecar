@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -339,11 +340,17 @@ func awk(ctx context.Context, call *Call) int {
 	files.marks = source.marks
 	_, setsEnds := source.given["RS"]
 	files.keepsReturns = !setsEnds && config.InputMode == interp.DefaultMode && !slices.ContainsFunc(source.tokens, func(token awkToken) bool { return token.kind == awkName && token.text == "RS" })
+	if _, isFile := call.Stdin.(*os.File); !isFile && sharedOf(call.Stdin) == nil {
+		// the commands that it runs read it too
+		call.Stdin = &sharedInput{reader: call.Stdin}
+	}
 	config.Stdin = files.wrap(call.Stdin, true)
 	config.FileSystem = files
 	config.Exec = func(ctx context.Context, line string, stdin io.Reader, stdout io.Writer, stderr io.Writer) (int, error) {
 		inner := *call
-		inner.Stdin, inner.Stdout, inner.Stderr = stdin, stdout, stderr
+		if inner.Stdout, inner.Stderr = stdout, stderr; stdin != config.Stdin {
+			inner.Stdin = stdin
+		}
 		return inner.runText(ctx, "sh", line, nil), nil
 	}
 	config.Funcs = state.functions()

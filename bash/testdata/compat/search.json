@@ -10089,6 +10089,34 @@
   }
  },
  {
+  "script": "for i in $(seq 10); do seq 3 | awk 'BEGIN{\"echo x\"|getline y} {n++} END{print n}'; done | sort | uniq -c",
+  "real": {
+   "stdout": "     10 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 50000 | awk '{n++; if (n == 5) system(\"true\")} END{print n}'",
+  "real": {
+   "stdout": "50000\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 3 | awk 'BEGIN{\"head -n 1\"|getline y; print y} {print \"r\" $0}'",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo in | awk 'BEGIN{while ((\"cat\" | getline x) > 0) print \"one\", x; while ((\"cat; echo two\" | getline x) > 0) print x} {print \"rest\"}'",
+  "real": {
+   "stdout": "one in\ntwo\n",
+   "status": 0
+  }
+ },
+ {
   "script": "gawk 'BEGIN{print gensub(/(a)(b)/, \"\\\\2\\\\1\", \"g\", \"abab\")}'",
   "real": {
    "stdout": "baba\n",

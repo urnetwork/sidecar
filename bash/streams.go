@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"mvdan.cc/sh/v3/interp"
 )
@@ -465,6 +466,37 @@ func (self *sharedInput) Read(data []byte) (int, error) {
 	count, err := self.reader.Read(data)
 	self.place += int64(max(0, count))
 	return count, err
+}
+
+// An input whose reads can be told to end.
+type endingInput interface {
+	SetReadDeadline(at time.Time) error
+}
+
+func (self *sharedInput) SetReadDeadline(at time.Time) error {
+	if input, ok := self.reader.(endingInput); ok {
+		return input.SetReadDeadline(at)
+	}
+	return os.ErrNoDeadline
+}
+
+// Ends the reads of an input once the context is over, until goOn is called: whoever reads it next goes on.
+func endReads(ctx context.Context, input io.Reader) (goOn func()) {
+	ending, ok := input.(endingInput)
+	if !ok {
+		return func() {}
+	}
+	ended := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = ending.SetReadDeadline(time.Unix(1, 0))
+		close(ended)
+	})
+	return func() {
+		if !stop() {
+			<-ended
+			_ = ending.SetReadDeadline(time.Time{})
+		}
+	}
 }
 
 // The place in the file of what a command reads next, where it has some bytes ahead.

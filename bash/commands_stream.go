@@ -735,17 +735,22 @@ func (self *endsOfFiles) copyAdded(ctx context.Context, file *followedFile) bool
 		}
 		return self.retries || !self.byName
 	}
+	byteCount, changed := info.Size(), info.ModTime()
+	if ctx.Err() != nil {
+		// ended while it asked, when a size says nothing
+		return true
+	}
 	if file.missing {
 		file.missing, file.byteCount = false, 0
 		call.Fail("%s has appeared;  following new file", call.quoteFile(file.name))
 	}
-	if info.Size() < file.byteCount {
+	if byteCount < file.byteCount {
 		file.byteCount = 0
 		call.Fail("%s: file truncated", call.quoteName(file.name))
-	} else if info.Size() == file.byteCount && info.ModTime().Equal(file.changed) {
+	} else if byteCount == file.byteCount && changed.Equal(file.changed) {
 		return true
 	}
-	file.changed = info.ModTime()
+	file.changed = changed
 	reader, err := call.Files.Open(ctx, file.full, readOnly)
 	if err != nil {
 		return true

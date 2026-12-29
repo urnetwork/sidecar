@@ -3480,6 +3480,20 @@
   }
  },
  {
+  "script": "seq 50000 | { sh -c true; wc -l; }; seq 50000 > n; { sh -c true; bash -c \"head -n 1\"; wc -l; } < n; rm n",
+  "real": {
+   "stdout": "50000\n1\n49999\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 4 | { read a; bash -c 'read b; echo $b'; cat; }",
+  "real": {
+   "stdout": "2\n3\n4\n",
+   "status": 0
+  }
+ },
+ {
   "script": "x=5; echo '$x' \"$x\" \\$x \"\\$x\" '\"' \"'\" \\' \\\"",
   "real": {
    "stdout": "$x 5 $x $x \" ' ' \"\n",
@@ -4454,6 +4468,56 @@
   "real": {
    "stdout": "row 3 21\none\ntwo\n",
    "status": 0
+  }
+ },
+ {
+  "script": "{ head -n 1 <&0; cat; } < b.txt",
+  "real": {
+   "stdout": "one\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3< nums.txt; head -n 2 <&3; read x <&3; echo $x; exec 4<&3; read -u 4 y; echo $y",
+  "real": {
+   "stdout": "1\n2\n3\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3 4 5 6; do (echo $i >> log) & done; wait; sort log; rm log",
+  "real": {
+   "stdout": "1\n2\n3\n4\n5\n6\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3 4; do (echo $i > n; echo $i$i > n) & done; wait; wc -l < n; echo last > n",
+  "real": {
+   "stdout": "1\n",
+   "status": 0,
+   "changes": [
+    "file 761d1fb145ca8c71 /evs/plum/n"
+   ]
+  }
+ },
+ {
+  "script": "echo one > r; rm r; echo two > r; cat r; rm r; ls r",
+  "real": {
+   "stdout": "two\n",
+   "stderr": "ls: cannot access 'r': No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "{ echo first; cat r; echo second; } > r; cat r; wc -l < r",
+  "real": {
+   "stdout": "first\nsecond\n2\n",
+   "stderr": "cat: r: input file is output file\n",
+   "status": 0,
+   "changes": [
+    "file dbea9325179efe46 /evs/plum/r"
+   ]
   }
  },
  {
@@ -6739,6 +6803,20 @@
   "script": "while IFS= read -r line || [ -n \"$line\" ]; do echo \"[$line]\"; done < noend.txt",
   "real": {
    "stdout": "[first]\n[last]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read x; do echo \"got $x\"; sh -c \"echo in\"; done < nums.txt",
+  "real": {
+   "stdout": "got 1\nin\ngot 2\nin\ngot 3\nin\ngot 4\nin\ngot 5\nin\ngot 6\nin\ngot 7\nin\ngot 8\nin\ngot 9\nin\ngot 10\nin\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read x; do echo \"got $x\"; sh -c 'read y; echo \"in $y\"'; done < nums.txt",
+  "real": {
+   "stdout": "got 1\nin 2\ngot 3\nin 4\ngot 5\nin 6\ngot 7\nin 8\ngot 9\nin 10\n",
    "status": 0
   }
  }

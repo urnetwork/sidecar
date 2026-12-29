@@ -1427,6 +1427,10 @@ corner: awk 'BEGIN{printf "a\n" > "/tmp/o"; printf("%s\n", "b") >> "/tmp/o"; clo
 normal: awk 'BEGIN{printf "%ld %5.2lf %hd %-l5d|%zd\n", 1, 2.5, 3, 4, 5}'
 corner: awk 'BEGIN{printf "%2$s %1$s\n", "a", "b"}'; echo $?
 differs: not yet: a format can't name its values by their number, as %2$s does; GoAWK has no such formats, and ours doesn't put the values in order for it
+corner: for i in $(seq 10); do seq 3 | awk 'BEGIN{"echo x"|getline y} {n++} END{print n}'; done | sort | uniq -c
+corner: seq 50000 | awk '{n++; if (n == 5) system("true")} END{print n}'
+corner: seq 3 | awk 'BEGIN{"head -n 1"|getline y; print y} {print "r" $0}'
+corner: echo in | awk 'BEGIN{while (("cat" | getline x) > 0) print "one", x; while (("cat; echo two" | getline x) > 0) print x} {print "rest"}'
 
 ## gawk
 normal: gawk 'BEGIN{print gensub(/(a)(b)/, "\\2\\1", "g", "abab")}'

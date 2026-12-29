@@ -1846,9 +1846,9 @@ corner: echo hi | tee x y; cat x y; echo hi | tee -a x x; cat x; echo hi | tee -
 corner: set -o pipefail; seq 100000 | tee -p x | head -n 1; echo $?; wc -l x
 corner: set -o pipefail; seq 100000 | tee --output-error=warn x | head -n 1; echo $?; wc -l x; seq 100000 | tee --output-error=exit x | head -n 1; echo $?; rm x
 corner: tee >(cat > one.txt) > /dev/null <<< hi; sleep 0.3; cat one.txt
+corner: for i in 1 2 3 4 5 6; do (echo $i | tee -a log > /dev/null) & done; wait; sort log; rm log
 
 ## strings
-# The real one is in Debian's binutils, so the image needs that to record these again.
 normal: strings bin.dat
 normal: strings a.txt
 normal: strings -n 3 bin.dat

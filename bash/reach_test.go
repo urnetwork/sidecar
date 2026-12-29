@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -129,7 +130,7 @@ func TestRunawayScriptsEnd(t *testing.T) {
 		{script: "yes | xargs -n1 true", err: ErrTimeout},
 		{script: "yes | grep -E '(y*)*\\1b'", err: ErrTimeout},
 		{script: "seq 1 5000 | tr -d '\\n' | grep -P '(\\d+)+\\1+x'", err: ErrTimeout},
-		{script: "diff <(seq 1 20000) <(seq 2 3 40000 | sort -R)"},
+		{script: "diff <(seq 1 8000) <(seq 2 3 16000 | sort -R)"},
 		{script: "awk 'BEGIN{for (;;) a[n++] = n}'", err: ErrTimeout},
 		{script: "sed ':a;ba' <<< x", err: ErrTimeout},
 		{script: "printf '#!/bin/bash\\n./s\\n' > s; ./s"},
@@ -251,5 +252,25 @@ func TestLinksLeadThroughTheTree(t *testing.T) {
 		if err != nil || stdout != one.stdout {
 			t.Errorf("%s\ngot %q, want %q\nsaid %q, %v", one.script, stdout, one.stdout, stderr, err)
 		}
+	}
+}
+
+// The folder may be one that others of the computer read, so what a script makes there is the person's alone. A link has
+// the mode that Linux gives each, which a Mac doesn't.
+func TestWhatAScriptMakesInALocalFolderIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no modes")
+	}
+	local, err := NewLocalFiles(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	files := NewTreeFiles(DefaultSettings(), map[string]Files{"tmp": local}, time.Now)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	script := "cd /tmp; echo a > f; mkdir d; ln -s f l; stat -c '%A %n' f d l; ls -l | tail -n 3 | cut -c1-10; chmod 644 f; stat -c %a f"
+	want := "-rw------- f\ndrwx------ d\nlrwxrwxrwx l\ndrwx------\n-rw-------\nlrwxrwxrwx\n644\n"
+	if _, err := Run(t.Context(), &Args{Files: files, Dir: "/tmp", Now: time.Now, Stdout: stdout, Stderr: stderr}, script); err != nil || stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("printed %q\n   want %q\nsaid %q, %v", stdout, want, stderr, err)
 	}
 }

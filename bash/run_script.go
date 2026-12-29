@@ -41,8 +41,10 @@ type script struct {
 	stderr io.Writer
 	// Its own standard input as the interpreter has it, to tell a pipe's from it.
 	ownInput io.Reader
-	runner   *interp.Runner
-	streams  streamTable
+	// What that reads, where it only stands for it.
+	ownReader io.Reader
+	runner    *interp.Runner
+	streams   streamTable
 
 	// How its text is read: what it uses, and what shopt changed for the lines that follow.
 	uses                        scriptUsage
@@ -142,17 +144,33 @@ var ownBuiltins = []string{"alias", "bg", "bind", "break", "builtin", "caller", 
 	"false", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill", "logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray", "return", "set", "shift", "shopt",
 	"suspend", "test", "[", "times", "trap", "true", "type", "ulimit", "umask", "unalias", "unset", "wait"}
 
+// Makes a reader the script's own input. One that the script around this one reads too isn't copied: each reads on where the
+// other ended, and takes no more than it asks for.
+func (self *script) takeInput(stdin io.Reader) (err error) {
+	shared := sharedOf(stdin)
+	if _, isFile := stdin.(*os.File); isFile || !copiesOwnInput || shared == nil && self.depth == 0 {
+		self.ownInput, err = openOwnInput(stdin)
+		self.ownReader = self.ownInput
+		return err
+	}
+	if shared == nil {
+		shared = &sharedInput{reader: stdin}
+	}
+	_ = shared.shared.use()
+	self.ownReader = shared
+	self.ownInput, err = self.standFor(shared)
+	return err
+}
+
 func (self *script) start(ctx context.Context, args *scriptArgs) error {
 	self.stderr = args.stderr
 	stdin := args.stdin
 	if stdin == nil {
 		stdin = &deviceFile{Reader: nameDevices["null"]()}
 	}
-	stdin, err := openOwnInput(stdin)
-	if err != nil {
+	if err := self.takeInput(stdin); err != nil {
 		return err
 	}
-	self.ownInput = stdin
 	given := args.environ
 	if self.depth == 0 {
 		given = maps.Clone(given)
@@ -167,7 +185,7 @@ func (self *script) start(ctx context.Context, args *scriptArgs) error {
 		names = append(names, "HOME")
 	}
 	runner, err := interp.New(
-		interp.StdIO(stdin, args.stdout, &complaints{script: self, writer: args.stderr}),
+		interp.StdIO(self.ownInput, args.stdout, &complaints{script: self, writer: args.stderr}),
 		interp.Env(environment{nameValues: given, own: self.ownVariables(args)}),
 		interp.Params(append([]string{"--"}, args.words...)...),
 		interp.CallHandler(self.call),
@@ -686,7 +704,7 @@ func (self *script) inputLine(ctx context.Context) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		count, err := self.ownInput.Read(one[:])
+		count, err := self.ownReader.Read(one[:])
 		if count == 1 {
 			if line = append(line, one[0]); one[0] == '\n' {
 				return string(line), nil
@@ -830,30 +848,27 @@ func (self *script) runCommand(ctx context.Context, call *Call, command Command)
 		// it looks at its output first
 		return statusError(call.Fail("standard output: %s", errBadStream))
 	}
-	callCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	input, _ := call.Stdin.(*os.File)
-	output := &watchedOutput{writer: call.Stdout, stop: func() {
-		stop()
-		if input != nil {
-			// a command that reads on without looking at what it writes
-			_ = input.SetReadDeadline(time.Unix(1, 0))
-		}
-	}}
+	callCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	// a command that waits for its input, without looking at what it writes or how long it may run
+	goOn := endReads(callCtx, call.Stdin)
+	output := &watchedOutput{writer: call.Stdout, stop: func() { stop(ErrCommandEnded) }}
 	if _, ok := output.writer.(*closedStream); ok {
 		output.writer = &closedStream{}
 	}
-	call.Stdout, call.Stderr = output, &watchedErrors{writer: call.Stderr, output: output}
+	call.Stdout, call.Stderr = output, &watchedErrors{writer: call.Stderr, ctx: callCtx}
 	status := command(callCtx, call)
+	goOn()
 	if err := ctx.Err(); err != nil {
-		// stopped, and what it didn't finish isn't saved
+		// stopped, and what it didn't finish isn't saved but let go of
+		if context.Cause(ctx) == ErrCommandEnded {
+			ctx = context.WithoutCancel(ctx)
+		}
+		_ = save(ctx)
 		return err
 	}
 	if output.isBroken() {
 		status = StatusPipe
-		if input != nil {
-			_ = input.SetReadDeadline(time.Time{})
-		}
 	} else if call.sayClosed() {
 		status = max(status, 1)
 	}
@@ -904,14 +919,14 @@ func (self *watchedOutput) isReaderGone() bool { return self.isBroken() || isRea
 
 func (self *watchedOutput) isBroken() bool { return self.broken.Load() }
 
-// Standard error of one command, which says nothing more once nobody reads its output.
+// Standard error of one command, which says nothing more once it was ended.
 type watchedErrors struct {
 	writer io.Writer
-	output *watchedOutput
+	ctx    context.Context
 }
 
 func (self *watchedErrors) Write(data []byte) (int, error) {
-	if self.output.isBroken() {
+	if self.ctx.Err() != nil {
 		return len(data), nil
 	}
 	return self.writer.Write(data)
