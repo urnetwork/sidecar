@@ -38,6 +38,13 @@ func (self *ComputePolicyStoreArgs) SetReleaseCopyForTest(document []byte, signa
 	self.releaseGiven = true
 }
 
+// Where a build that is no test's program fetches its policies from by default. A test that serves that place itself, in a
+// world where its name leads nowhere else, gives it to a Sidecar of its own through AttestSettings.FetchBaseUrls, which has
+// none in a test's program.
+func ComputePolicyServingUrlForTest() string {
+	return computePolicyBuildServingUrl
+}
+
 // A release a test stands in for this build's: the keys its signatures are verified under, and its copy.
 type computeAttestTestRelease struct {
 	releaseKeys releasesig.Keys

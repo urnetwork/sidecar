@@ -118,6 +118,24 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 	}
 	show(resolved)
 
+	// a request that a disclosure opens takes a no alone until the disclosure's line is here: the takeover asks for the
+	// request again, and then shows it as this device does, which the run's event can't
+	item.Text, item.AwaitsDisclosure, item.Decisions = "Make a cloud computer. No disclosure yet.", true, []string{sidecar.SidecarDecisionDeny}
+	pending()
+	press(open)
+	if text := show(nil); !strings.Contains(text, "No disclosure yet.") || strings.Contains(text, "  Approve\n") || !screen.approvalWaits() {
+		t.Fatalf("a request without its disclosure shows\n%s", text)
+	}
+	item.Text, item.AwaitsDisclosure = "Make a cloud computer. What it lets others see.", false
+	item.Decisions = []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}
+	// as the live view does each approvalRetry while approvalWaits
+	screen.open(t.Context(), screen.input.activePill)
+	if text := show(nil); !strings.Contains(text, "What it lets others see.") || !strings.Contains(text, "  Approve") || screen.approvalWaits() {
+		t.Fatalf("a request with its disclosure shows\n%s", text)
+	}
+	item.Text, item.Decisions = "", nil
+	show(resolved)
+
 	// a daemon that can't read its requests says why, and the takeover asks it again
 	refused = errors.New("the vault is locked")
 	pending()

@@ -80,8 +80,12 @@ func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*Harn
 	}
 	texts := []string{}
 	for _, waiting := range self.harness.inbox.next(self) {
+		text := waiting.text
 		if waiting.untrusted {
-			if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+			text = self.run.Untrusted(waiting.sender, waiting.text)
+			// an input that the safety check scores, as the model reads it: a read that it never saw ends the run's
+			// automatic approvals
+			if err := self.run.taintReading(ctx, text); err != nil {
 				self.harness.log.Warningf("[harness]the run's taint did not persist, so a message stays in the inbox: %v", err)
 				continue
 			}
@@ -92,10 +96,6 @@ func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*Harn
 		}
 		waiting.delivered()
 		self.emitDeliveredMessage(message, newMessages)
-		text := waiting.text
-		if waiting.untrusted {
-			text = self.run.Untrusted(waiting.sender, waiting.text)
-		}
 		texts = append(texts, text)
 	}
 	return texts, nil
