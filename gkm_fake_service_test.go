@@ -663,7 +663,7 @@ func (self *gkmFakeApi) UploadMovedRecoveryWraps(ctx context.Context, repoId sid
 
 func (self *gkmFakeApi) ReaderKey(ctx context.Context, sidecarId sidecar.Id) (*bridge.Signed, error) {
 	var readerKey *bridge.Signed
-	repoId, _ := sidecar.TestGkmReaderRepo(ctx)
+	repoId, _ := sidecar.GkmReaderRepoNamed(ctx)
 	err := self.call("ReaderKey", func() error {
 		self.store.readerKeyRepoIds = append(self.store.readerKeyRepoIds, repoId)
 		held, ok := self.store.readerKeys[sidecarId]
@@ -678,7 +678,7 @@ func (self *gkmFakeApi) ReaderKey(ctx context.Context, sidecarId sidecar.Id) (*b
 
 func (self *gkmFakeApi) ReaderKeys(ctx context.Context, sidecarIds []sidecar.Id) ([]*bridge.Signed, error) {
 	readerKeys := []*bridge.Signed{}
-	repoId, _ := sidecar.TestGkmReaderRepo(ctx)
+	repoId, _ := sidecar.GkmReaderRepoNamed(ctx)
 	err := self.call("ReaderKeys", func() error {
 		self.store.readerKeyRepoIds = append(self.store.readerKeyRepoIds, repoId)
 		for _, sidecarId := range sidecarIds {
