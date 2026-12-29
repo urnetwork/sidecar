@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -15,37 +16,47 @@ import (
 // A helper stands in the session of the agent that leads, also a helper's own helper, once the leading one closed, and
 // after a restart. A connected harness's subagent stands in that harness's session, which is none of these.
 func TestHarnessHelpersStandInTheirSession(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(time.Minute))
+	defer cancel()
 	openRuns := newHarnessTestOpenRuns()
 	router := newHarnessScriptedRouter(t)
 	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns})
-	launch := func(parent HarnessAgent, name string) HarnessAgent {
+	// an answer wakes the agent that launched its writer, whose own call may come before the next child's: each is answered
+	answerAll := func(scripted Id) {
+		router.stateLock.Lock()
+		defer router.stateLock.Unlock()
+		router.scriptedId = scripted
+	}
+	answerAll(NewId())
+	launch := func(name string, above ...HarnessAgent) HarnessAgent {
 		t.Helper()
-		router.script(harnessTextCall("done"))
-		child, err := world.harness.Launch(ctx, parent.Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel, Instructions: "help"})
+		child, err := world.harness.Launch(ctx, above[0].Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel, Instructions: "help"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		harnessLaunchRequest(t, router)
-		if err := child.WaitForIdle(ctx); err != nil {
-			t.Fatal(err)
+		// from the child up, as each one's end wakes the next
+		for _, agent := range append([]HarnessAgent{child}, above...) {
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return child
 	}
 	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"})
-	helper := launch(lead, "helper")
-	below := launch(helper, "below")
+	helper := launch("helper", lead)
+	below := launch("below", helper, lead)
 	other := world.agent(t, &HarnessAgentSpec{Name: "other"})
 	askerRunId := NewId()
-	router.script(harnessTextCall("the summary"))
+	// nobody else has a call to make now. A subagent closes with its answer, so it is still at it below
+	answerAll(Id{})
+	router.script(&harnessScriptedCall{events: harnessTextCall("the summary").events, release: make(chan struct{})})
 	subagent, err := world.harness.StartSubagent(ctx, &HarnessSubagentStart{Asker: &RunAsker{Harness: "claude", RunId: &askerRunId, Depth: 1},
 		Model: harnessTestModel, Task: "summarize"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	harnessLaunchRequest(t, router)
-	if err := subagent.agent.WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
+	for request := harnessLaunchRequest(t, router); request.AgentId == nil || *request.AgentId != subagent.agent.Id(); {
+		request = harnessLaunchRequest(t, router)
 	}
 
 	check := func(when string, harness *Harness, agentCount int) {
