@@ -443,7 +443,8 @@ func (self *storageHomeMover) GoOn(ctx context.Context, migrationId Id) error {
 	case migration.Home.Elsewhere:
 		return self.goOnElsewhere(ctx, engine, migration)
 	}
-	if !migration.Home.Committed {
+	// a removal's own run names this device, as its first step (nameRemoval), and nobody else signs that
+	if !migration.Home.Committed && !migration.removesStore() {
 		if err := self.named(ctx, migration); err != nil {
 			return err
 		}
