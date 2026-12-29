@@ -1,0 +1,17 @@
+ur record log status: whether the record is sealed, and what it found
+
+Shows whether checkpoints are on, which device writes them and how often, both
+halves of its key, for those who check packets, and what each witness last
+signed. Below that it names entries that failed a check, and those this device
+refused.
+
+Examples:
+  ur record log status
+      the Team's record
+  ur record log status --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur record log on
+  ur record log refused
+  ur record verify

@@ -1,0 +1,27 @@
+ur record cost: the tokens and dollars of your agents' runs
+
+Adds up what each run used, by the last count that the agent reported. The
+dollars are the ones that the agent itself named: a model on your own computer
+has tokens and no amount. In a Team's record, a group that fewer than five
+people wrote is shown as other.
+
+Options:
+  --log=<log>     vault, your own; team, the Team's; or a log's id. vault if left
+      out
+  --since=<time>  from then on: 2026-12-01 or 2026-12-01T08:00:00Z
+  --until=<time>  up to then, in the same form
+  --by=<by>       a line for each project, client, model or month; one sum if
+      left out. client needs --map
+  --map=<file>    a file with a line "project,client" for each project, which
+      puts projects under their client
+  --format=<format>  text, csv or jsonl; text if left out
+
+Examples:
+  ur record cost --by=project --since=2026-12-01
+      this month, a line for each project
+  ur record cost --by=client --map=clients.csv --format=csv
+      by client, for a spreadsheet
+
+See also:
+  ur compute spend
+  ur provider-key usage

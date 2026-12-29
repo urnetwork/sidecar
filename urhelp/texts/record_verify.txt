@@ -1,0 +1,31 @@
+ur record verify: check a packet that somebody gave you
+
+Reads only the file and the keys you give it, with no account and no network. It
+says for each entry whether it is in the record and unchanged. The keys have to
+come from the Team by another way than the packet; ur record log status shows
+them there. It proves that these entries were in the record, not that the record
+holds everything. Status 0 is that every check passed, 1 that one failed and 2
+that the file can't be read.
+
+Options:
+  <packet>  the file of ur record disclose
+  --log-key=<vkey>
+      a key of the Team's record. Always give both halves, Ed25519 and ML-DSA-44,
+      one after the other, and a further pair for each older key
+  --witness=<vkey>
+      the key of a witness that signed the record's checkpoints too; may be given
+      more than once
+  --quorum=<n>       how many of these witnesses must have signed; all if left out
+  --ssh-key=<allowed_signers>
+      not in this release: ur refuses it, since it checks no SSH signature yet
+  --format=<format>  text or json; text if left out
+
+Examples:
+  ur record verify a.packet --log-key="$(cat ed.key)" --log-key="$(cat ml.key)"
+      checks it with both halves of the Team's key, each in a file
+  ur record verify a.packet --log-key="$ed" --log-key="$ml" --format=json
+      the same for a program, with the halves in $ed and $ml
+
+See also:
+  ur record disclose
+  ur record log status

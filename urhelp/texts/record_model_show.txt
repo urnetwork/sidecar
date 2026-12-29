@@ -1,0 +1,16 @@
+ur record model show: the models you stated for ports here
+
+For each port: the model, the program that serves it and how each part is known,
+said by you, asked of the server or measured from the file.
+
+Options:
+  --port=<port>  only this port; all if left out
+
+Examples:
+  ur record model show
+      every port
+  ur record model show --port=11434
+      one of them
+
+See also:
+  ur record model set

@@ -1,0 +1,23 @@
+ur record model set: state what serves a model on a port here
+
+ur asks the server for the names of its models, adds what you say, and measures
+the model's files if you name them. The record shows for each part whether it
+was said, asked or measured. The paths stay on this computer. ur asks for your
+yes, and an agent can't do this.
+
+Options:
+  --engine=<engine>                  the program, such as ollama or llama.cpp
+  --engine-version=<version>         its version
+  --quantization=<quantization>      how the model was made smaller, such as
+      q4_k_m
+  --weights=<path>
+      a file of the model, to measure; may be given more than once
+
+Examples:
+  ur record model set --port=11434 --engine=ollama
+      the program alone
+  ur record model set --port=8080 --engine=llama.cpp --weights=/models/plum.gguf
+      also measures the model's file
+
+See also:
+  ur record model show

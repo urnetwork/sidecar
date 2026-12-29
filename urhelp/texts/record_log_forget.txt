@@ -1,0 +1,17 @@
+ur record log forget: delete the refused entries of a device
+
+Deletes what this device refused from another one, before the 30 days are over.
+No other device has it. ur asks for your yes.
+
+Options:
+  <device>  the id of the device that they came from, as ur record log refused
+      shows it
+
+Examples:
+  ur record log forget 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      deletes what came from that device
+  ur record log forget 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum
+      the same, where this computer is in several networks
+
+See also:
+  ur record log refused

@@ -1,0 +1,24 @@
+ur record: what your agents did, for you to read, prove and erase
+
+ur keeps an entry for what agents do: their runs, the tools and models they
+called, what you approved and what it cost. Each is signed by the device that
+wrote it. Yours are in your vault, which only you read; a Team also has a record
+of its own. These commands sum it up, hand parts of it to others and erase it.
+
+Options:
+  --log=<log>  which record: vault, your own; team, the Team's; or a log's id
+  --network=<network>  one of your networks, by its name or id. Needed only where
+      this computer is in more than one
+
+Examples:
+  ur record cost --by=month
+      what your agents cost, month by month
+  ur record query vault
+      the newest entries of your own record
+  ur record erase --run=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --dry-run
+      what erasing one run would take away
+
+See also:
+  ur history
+  ur approvals
+  ur takeout

@@ -1,0 +1,31 @@
+ur record erase: erase entries, or a whole run, for good
+
+Destroys the keys of the entries, so that nobody can read them again, in any
+copy of this record. That they were there, when and of what kind, stays. ur
+lists what goes and asks for your yes. In your own vault you may do this, and in
+the Team's record its admins; an entry that is in both has to be erased in each.
+An agent can't do it.
+
+Options:
+  --log=<log>        vault, team or a log's id. With --run it is vault if left out
+  --entry=<id>       this entry; may be given more than once
+  --run=<id>         everything of this run of an agent
+  --session          also the runs that it went on from
+  --helpers          also the runs of the agents that worked for it
+  --context          only what the run said and saw, and not what it did
+  --blobs-only       only its large pieces, such as pictures and long outputs
+  --reason=<reason>  person, that you want it so, or moderation; person if left
+      out
+  --dry-run          only list what would go
+
+Examples:
+  ur record erase --run=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --dry-run
+      what erasing this run would take away
+  ur record erase --run=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --session --helpers
+      the whole session, after your yes
+  ur record erase --log=team --entry=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      one entry of the Team's record
+
+See also:
+  ur record retention
+  ur redact

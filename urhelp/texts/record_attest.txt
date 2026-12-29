@@ -1,0 +1,22 @@
+ur record attest: state that you reviewed, tested or approved commits
+
+Shows the statement, asks for your yes, and files it in your record, and in a
+Team in the Team's too. This device signs it. It shows that you said so; it
+approves no request and merges nothing. An agent can't make one.
+
+Options:
+  --statement=<statement>  reviewed, tested or approved
+  --commit=<oid>    the commit's whole id; may be given more than once
+  --repo=<repo_id>  the id of the repository in URnetwork that they are in, as ur
+      repo ls shows it; left out for one elsewhere
+  --note=<note>     a sentence of your own
+
+Examples:
+  ur record attest --statement=reviewed --commit="$(git rev-parse HEAD)"
+      you reviewed the commit you are on
+  ur record attest --statement=tested --commit="$(git rev-parse v2)"
+      you tested the one with the tag v2
+
+See also:
+  ur keys add-ssh
+  ur record disclose

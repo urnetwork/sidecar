@@ -1,0 +1,15 @@
+ur record log checkpoint: write the next checkpoint now
+
+Seals what came since the last one, without waiting for the hour, as before you
+give a packet away. It says which witnesses signed along, or that nothing waits.
+It works on the device that writes the checkpoints.
+
+Examples:
+  ur record log checkpoint
+      seals the Team's record as it stands
+  ur record log checkpoint --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur record log status
+  ur record disclose
