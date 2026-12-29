@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/urnetwork/sidecar"
 )
 
 const testOriginal = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
@@ -331,6 +333,37 @@ func TestLibraryHasThePublicCertificates(t *testing.T) {
 		if !hashes[end[1]] {
 			t.Errorf("no certificate is %s", end[1])
 		}
+	}
+}
+
+// What a toolchain's list says of the ur package's source is what cmd/gotoolchainpack holds it to, and a release's own
+// import path, which the library doesn't have, changes nothing of it.
+func TestBridgeSumIsTheOneThatThePackIsHeldTo(t *testing.T) {
+	bridge, wire := filepath.Join("..", "..", "ur"), filepath.Join("..", "..", "protocol", "wire")
+	files, err := bridgeFiles(bridge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := hashTree(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := sidecar.GoToolchainBridgeSum(os.DirFS(bridge), os.DirFS(wire)); err != nil || held != sum {
+		t.Errorf("the list says %s, and the pack is held to %s: %v", sum, held, err)
+	}
+	released, count := fstest.MapFS{}, 0
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if strings.HasPrefix(name, "wire/") {
+			continue
+		}
+		content := bytes.ReplaceAll(files[name], []byte(`"`+bridgeImportPath+`/wire"`), []byte(`"github.com/urnetwork/`+`sidecar/v2026/protocol/wire"`))
+		if !bytes.Equal(content, files[name]) {
+			count += 1
+		}
+		released[name] = &fstest.MapFile{Data: content}
+	}
+	if held, err := sidecar.GoToolchainBridgeSum(released, os.DirFS(wire)); err != nil || held != sum || count == 0 {
+		t.Errorf("a release's ur package, with %d files that name the other, gives %s, not %s: %v", count, held, sum, err)
 	}
 }
 

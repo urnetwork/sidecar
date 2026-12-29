@@ -205,9 +205,9 @@ func testBuildRefusalVectors(t testing.TB, profile *testPresenceProfile) []*test
 
 	var otherKeyCheck testPresenceCheck
 	if profile.alg == SignedKeyAlgEcdsaP256 {
-		otherKeyCheck = testEcdsaPresenceCheck(t, otherKey)
+		otherKeyCheck = testEcdsaPresenceCheck(otherKey)
 	} else {
-		otherKeyCheck = testWebAuthnPresenceCheck(t, otherKey, nil)
+		otherKeyCheck = testWebAuthnPresenceCheck(otherKey, nil)
 	}
 
 	refusals := []*testCountersignRefusal{
@@ -256,7 +256,7 @@ func testBuildRefusalVectors(t testing.TB, profile *testPresenceProfile) []*test
 	if profile.alg == SignedKeyAlgWebAuthnEs256 {
 		key, _ := testP256Key(t)
 		spoiledCheck := func(mutate func(assertion *testWebAuthnAssertion)) *Signed {
-			return testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, mutate))[2]
+			return testCountersignedAct(t, statements, testWebAuthnPresenceCheck(key, mutate))[2]
 		}
 		refusals = append(
 			refusals,
@@ -358,7 +358,7 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 		decisionType := SignedType_SIGNED_APPROVAL_DECISION
 		webAuthnDecision := testGoodWebAuthnAssertion(t, "approval", decisionType, testBody).
 			sign(t, key, "approval", decisionType, testBody)
-		countersigned := testCountersignedAct(t, testActStatements(3), testEcdsaPresenceCheck(t, key))[0]
+		countersigned := testCountersignedAct(t, testActStatements(3), testEcdsaPresenceCheck(key))[0]
 		withAssertion := proto.CloneOf(identitySigned)
 		withAssertion.Webauthn = proto.CloneOf(webAuthnSigned.Webauthn)
 		rewritten := proto.CloneOf(identitySigned)

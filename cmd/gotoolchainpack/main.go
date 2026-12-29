@@ -4,7 +4,8 @@
 //	go run ./cmd/gotoolchainpack -toolchain <go-apps> -bridge ur -out <file> -pin .
 //	go run ./cmd/gotoolchainpack -toolchain <go-apps> -bridge ur -out <file> -config <config>/all/models/<version>
 //
-// The toolchain is what `cmd/gotoolchain build` wrote. The pack is a zip whose entries are the files that a phone's app
+// The toolchain is what `cmd/gotoolchain build -bridge ur` wrote, from the ur package that is here: one of another source is
+// refused, since an app would get that one. The pack is a zip whose entries are the files that a phone's app
 // carries in Google Play's version, compressed one by one as sdk's goapp/pack.mjs does and named the same, so that the app
 // reads either the same way. It has no compiler for a desktop and no driver, which is part of the app. The same toolchain
 // gives the same pack on every machine.
@@ -67,9 +68,13 @@ func run(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	bridge, err := sidecar.GoToolchainBridgeSum(os.DirFS(*bridgePath))
+	bridge, err := sidecar.GoToolchainBridgeSum(os.DirFS(*bridgePath), os.DirFS(filepath.Join(*bridgePath, "..", "protocol", "wire")))
 	if err != nil {
 		return err
+	}
+	if manifest.BridgeSum != bridge {
+		// a pin of it would say that apps get this source, and they would get what the toolchain has
+		return fmt.Errorf("the toolchain's ur package wasn't made from the source in %s: make the toolchain anew, then its pack", *bridgePath)
 	}
 	index, err := sidecar.InferModelIndexBuild(bytes.NewReader(content), chunkByteCount, sidecar.DefaultInferSettings())
 	if err != nil {
@@ -184,7 +189,7 @@ func pack(toolchain fs.FS) ([]byte, *goapp.ToolchainManifest, error) {
 	}
 	// the list says what is here: neither a desktop's compiler nor the driver
 	listed := *manifest
-	listed.NativeTools, listed.BuildTool = nil, nil
+	listed.NativeTools, listed.BuildTool, listed.BridgeSum = nil, nil, ""
 	listedContent, err := json.Marshal(&listed)
 	if err != nil {
 		return nil, nil, err
