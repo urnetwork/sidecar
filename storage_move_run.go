@@ -341,6 +341,8 @@ type StorageMoves struct {
 	elsewhereAsked bool
 	// this device heard since that the network's storage is on the move (elsewhereOutdated)
 	elsewhereOld bool
+	// the last question got no answer
+	elsewhereMissed bool
 	// when our servers' limits were last read again because they took no move
 	closedAskedAt time.Time
 }
@@ -1036,7 +1038,11 @@ func (self *StorageMoves) Elsewhere() *StorageServedMoves {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	interval := storageMoveElsewhereQuietInterval
-	if self.elsewhereOld || self.elsewhere != nil && 0 < len(self.elsewhere.Moves) {
+	switch {
+	case self.elsewhereOld:
+		// a page that is open looks once as it is told, and not again by itself
+		interval = 0
+	case self.elsewhereMissed, self.elsewhere != nil && 0 < len(self.elsewhere.Moves):
 		interval = storageMoveElsewhereInterval
 	}
 	stale := self.elsewhereAt.IsZero() || interval <= now.Sub(self.elsewhereAt)
@@ -1051,8 +1057,8 @@ func (self *StorageMoves) Elsewhere() *StorageServedMoves {
 }
 
 // Hears that the network's log came to our servers, or that the holder of its store fell silent, which a device that moves
-// the storage does as it goes off on the way. An answer that named no move is from before: whoever opens the page next, or has
-// it open, gets one that is at most storageMoveElsewhereInterval old.
+// the storage does as it goes off on the way. An answer that named no move is from before: the next look asks again, that of a
+// page that is open at once.
 func (self *StorageMoves) elsewhereOutdated() {
 	heard := func() bool {
 		self.stateLock.Lock()
@@ -1073,7 +1079,8 @@ func init() {
 	sidecarHostedLogCame = func(sidecar *Sidecar) { sidecar.StorageMoves().elsewhereOutdated() }
 }
 
-// Asks our servers for Elsewhere. Without an answer the last one stays.
+// Asks our servers for Elsewhere. Without an answer the last one stays, and a look storageMoveElsewhereInterval later asks
+// again.
 func (self *StorageMoves) askElsewhere() {
 	servedCtx, cancel := context.WithTimeout(self.sidecar.ctx, storageMoveServedTimeout)
 	defer cancel()
@@ -1088,7 +1095,7 @@ func (self *StorageMoves) askElsewhere() {
 	}
 	changed := false
 	self.stateLock.Lock()
-	self.elsewhereAsked = false
+	self.elsewhereAsked, self.elsewhereMissed = false, err != nil
 	if err == nil {
 		elsewhere := *served
 		elsewhere.Moves = []*StorageServedMove{}
