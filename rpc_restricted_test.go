@@ -137,6 +137,9 @@ func TestRestrictedAdmitsOnlyItsList(t *testing.T) {
 		protocol.MessageType_PING:        true,
 		protocol.MessageType_LISTENERS:   true,
 		protocol.MessageType_STREAM_OPEN: true,
+		// their handlers say whom they answer: TestTheGuestAnswersItsMakerAlone, TestARestrictedPeerReadsNoDevicesStore
+		protocol.MessageType_ENCLAVE_STORE_LOOK: true,
+		protocol.MessageType_ENCLAVE_STORE_OPEN: true,
 	}
 	for number := range protocol.MessageType_name {
 		messageType := uint32(number)
