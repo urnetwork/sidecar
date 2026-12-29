@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -725,10 +724,7 @@ func (self *Call) zone() *time.Location {
 	if name == "" {
 		return self.shell.zone
 	}
-	if zone, err := time.LoadLocation(name); err == nil {
-		return zone
-	}
-	return time.UTC
+	return namedZone(name)
 }
 
 func (self *Call) now() time.Time { return self.shell.now() }
@@ -752,126 +748,4 @@ func parseStamp(text string, now time.Time, zone *time.Location) (time.Time, err
 		digits = century + digits
 	}
 	return time.ParseInLocation("20060102150405", digits+seconds, zone)
-}
-
-// A date as date -d takes the common ones: @seconds, ISO and mail dates, now, today, yesterday, tomorrow, and steps
-// such as "2 days ago" and "+1 week", alone or after a date.
-func parseDate(text string, now time.Time, zone *time.Location) (time.Time, error) {
-	text = strings.TrimSpace(text)
-	if seconds, ok := strings.CutPrefix(text, "@"); ok {
-		whole, fraction, _ := strings.Cut(seconds, ".")
-		value, err := strconv.ParseInt(whole, 10, 64)
-		if err != nil {
-			return time.Time{}, errDate
-		}
-		nanos, _ := strconv.ParseInt((fraction + "000000000")[:9], 10, 64)
-		return time.Unix(value, nanos).In(zone), nil
-	}
-	now = now.In(zone)
-	layouts := []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05 MST", "2006-01-02 15:04:05",
-		"2006-01-02 15:04", "2006-01-02", "2006/01/02 15:04:05", "2006/01/02 15:04", "2006/01/02", "01/02/2006 15:04", "01/02/2006", "20060102",
-		time.RFC1123Z, time.RFC1123, "Mon Jan 2 15:04:05 MST 2006", "Mon Jan 2 15:04:05 2006", "2 Jan 2006 15:04:05 -0700", "2 Jan 2006 15:04:05", "2 Jan 2006 15:04",
-		"2 Jan 2006", "2 January 2006", "Jan 2 2006", "January 2 2006", "Jan 2, 2006", "January 2, 2006", "Jan 2 2006 15:04"}
-	clocks := []string{"15:04:05", "15:04", "3:04pm", "3:04 pm", "3pm", "3 pm"}
-	date, words := now, strings.Fields(text)
-	// the longest beginning that is a date, and steps after it
-	for end := len(words); 0 < end; end-- {
-		part := strings.Join(words[:end], " ")
-		for _, layout := range layouts {
-			if at, err := time.ParseInLocation(layout, part, zone); err == nil {
-				return stepDate(at.In(zone), words[end:])
-			}
-		}
-		for _, layout := range clocks {
-			if at, err := time.ParseInLocation(layout, strings.ToLower(part), zone); err == nil {
-				date = time.Date(now.Year(), now.Month(), now.Day(), at.Hour(), at.Minute(), at.Second(), 0, zone)
-				return stepDate(date, words[end:])
-			}
-		}
-	}
-	return stepDate(date, words)
-}
-
-func stepDate(date time.Time, words []string) (time.Time, error) {
-	units := map[string]func(date time.Time, count int) time.Time{
-		"sec":       func(date time.Time, count int) time.Time { return date.Add(time.Duration(count) * time.Second) },
-		"min":       func(date time.Time, count int) time.Time { return date.Add(time.Duration(count) * time.Minute) },
-		"hour":      func(date time.Time, count int) time.Time { return date.Add(time.Duration(count) * time.Hour) },
-		"day":       func(date time.Time, count int) time.Time { return date.AddDate(0, 0, count) },
-		"week":      func(date time.Time, count int) time.Time { return date.AddDate(0, 0, 7*count) },
-		"fortnight": func(date time.Time, count int) time.Time { return date.AddDate(0, 0, 14*count) },
-		"month":     func(date time.Time, count int) time.Time { return date.AddDate(0, count, 0) },
-		"year":      func(date time.Time, count int) time.Time { return date.AddDate(count, 0, 0) },
-	}
-	aliases := map[string]string{"second": "sec", "minute": "min"}
-	weekdays := []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
-	midnight := func(date time.Time) time.Time {
-		return time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, date.Location())
-	}
-	for at := 0; at < len(words); at++ {
-		word := strings.ToLower(strings.TrimSuffix(words[at], ","))
-		switch word {
-		case "now", "today", "and":
-			continue
-		case "yesterday":
-			date = date.AddDate(0, 0, -1)
-			continue
-		case "tomorrow":
-			date = date.AddDate(0, 0, 1)
-			continue
-		case "midnight":
-			date = midnight(date)
-			continue
-		case "utc", "gmt", "z":
-			date = time.Date(date.Year(), date.Month(), date.Day(), date.Hour(), date.Minute(), date.Second(), date.Nanosecond(), time.UTC)
-			continue
-		}
-		count, known := 1, false
-		switch word {
-		case "next":
-			known = true
-		case "last":
-			count, known = -1, true
-		default:
-			end := strings.IndexFunc(strings.TrimLeft(word, "+-"), func(c rune) bool { return c < '0' || '9' < c })
-			digits := word
-			if 0 <= end {
-				digits = word[:end+len(word)-len(strings.TrimLeft(word, "+-"))]
-			}
-			if value, err := strconv.Atoi(digits); err == nil {
-				count, known = value, true
-				word = strings.TrimPrefix(word, digits)
-			}
-		}
-		if known && (word == "" || word == "next" || word == "last") {
-			if at += 1; at == len(words) {
-				return time.Time{}, errDate
-			}
-			word = strings.ToLower(words[at])
-		}
-		if day := slices.Index(weekdays, word[:min(3, len(word))]); 0 <= day && !strings.HasPrefix(word, "mont") && !strings.HasPrefix(word, "second") {
-			ahead := (day - int(date.Weekday()) + 7) % 7
-			if known && ahead == 0 {
-				ahead = 7
-			}
-			if known && count < 0 {
-				ahead -= 7
-			}
-			date = midnight(date).AddDate(0, 0, ahead)
-			continue
-		}
-		name := strings.TrimSuffix(word, "s")
-		if alias := aliases[name]; alias != "" {
-			name = alias
-		}
-		step := units[name]
-		if step == nil {
-			return time.Time{}, errDate
-		}
-		if at+1 < len(words) && strings.EqualFold(words[at+1], "ago") {
-			count, at = -count, at+1
-		}
-		date = step(date, count)
-	}
-	return date, nil
 }

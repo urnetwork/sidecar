@@ -36,7 +36,7 @@ const notePosition = 1 << 28
 // Whether a text uses something for which the tree has to say more, by what stands for it in the text.
 type usage struct {
 	pipes, traps, names, level, seconds, strict, stops, patterns, fields, aliases, functions, extended bool
-	debug, returns, traces                                                                   bool
+	debug, returns, traces                                                                             bool
 }
 
 func (self *usage) read(text string) {

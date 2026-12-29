@@ -27,6 +27,8 @@ type optionSpec struct {
 	number string
 	// The status of a mistake, 1 for none given.
 	usage int
+	// A command that knows letters alone, and takes -- for one too.
+	isShort bool
 }
 
 func (self optionSpec) usageStatus() int {
@@ -80,9 +82,14 @@ func parseOptions(args []string, spec optionSpec) (*options, error) {
 		case word == "--":
 			parsed.operands = append(parsed.operands, args[i+1:]...)
 			return parsed, nil
+		case strings.HasPrefix(word, "--") && spec.isShort:
+			return nil, errors.New("invalid option -- '-'")
 		case strings.HasPrefix(word, "--"):
 			name, value, joined := strings.Cut(word[2:], "=")
 			given, takes, may, err := spec.longOption(name)
+			if err == errNoOption {
+				return nil, fmt.Errorf("unrecognized option '%s'", word)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -135,6 +142,8 @@ func parseOptions(args []string, spec optionSpec) (*options, error) {
 	return parsed, nil
 }
 
+var errNoOption = errors.New("no such option")
+
 // A long option by its name or the start of it.
 func (self optionSpec) longOption(name string) (given string, takes bool, may bool, err error) {
 	matches := []string{}
@@ -154,9 +163,14 @@ func (self optionSpec) longOption(name string) (given string, takes bool, may bo
 	}
 	switch {
 	case len(matches) == 0:
-		return "", false, false, fmt.Errorf("unrecognized option '--%s'", name)
+		return "", false, false, errNoOption
 	case 1 < len(means):
-		return "", false, false, fmt.Errorf("option '--%s' is ambiguous", name)
+		slices.Sort(matches)
+		text := strings.Builder{}
+		for _, long := range matches {
+			text.WriteString(" '--" + strings.TrimRight(long, "=?") + "'")
+		}
+		return "", false, false, fmt.Errorf("option '--%s' is ambiguous; possibilities:%s", name, text.String())
 	}
 	long := matches[0]
 	given = self.long[long]

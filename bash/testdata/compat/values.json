@@ -686,6 +686,11 @@
    "stdout": "",
    "stderr": "sh: 1: nothing: parameter not set\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: line 1: nothing: unbound variable\n",
+   "status": 127
   }
  },
  {
@@ -708,6 +713,11 @@
    "stdout": "",
    "stderr": "dash: 0: cannot open /tmp/none: No such file\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "dash: /tmp/none: No such file or directory\n",
+   "status": 127
   }
  },
  {
@@ -758,6 +768,11 @@
    "stdout": "",
    "stderr": "sh: 0: cannot open missing.sh: No such file\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: missing.sh: No such file or directory\n",
+   "status": 127
   }
  },
  {
@@ -766,6 +781,11 @@
    "stdout": "",
    "stderr": "dash: 0: cannot open ./missing.sh: No such file\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "dash: ./missing.sh: No such file or directory\n",
+   "status": 127
   }
  },
  {
@@ -773,6 +793,11 @@
   "real": {
    "stdout": "",
    "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "dir: dir: Is a directory\n",
+   "status": 126
   }
  },
  {
@@ -780,6 +805,11 @@
   "real": {
    "stdout": "",
    "stderr": "sh: 0: -c requires an argument\n",
+   "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: -c: option requires an argument\n",
    "status": 2
   }
  },
@@ -789,6 +819,11 @@
    "stdout": "",
    "stderr": "sh: 0: Illegal option -z\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: -z: invalid option\nUsage:\tsh [GNU long option] [option] ...\n\tsh [GNU long option] [option] script-file ...\nGNU long options:\n\t--debug\n\t--debugger\n\t--dump-po-strings\n\t--dump-strings\n\t--help\n\t--init-file\n\t--login\n\t--noediting\n\t--noprofile\n\t--norc\n\t--posix\n\t--pretty-print\n\t--rcfile\n\t--restricted\n\t--verbose\n\t--version\nShell options:\n\t-ilrsD or -c command or -O shopt_option\t\t(invocation only)\n\t-abefhkmnptuvxBCEHPT or -o option\n",
+   "status": 2
   }
  },
  {
@@ -796,6 +831,11 @@
   "real": {
    "stdout": "",
    "stderr": "sh: 0: Illegal option --\n",
+   "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: --no-such-option: invalid option\nUsage:\tsh [GNU long option] [option] ...\n\tsh [GNU long option] [option] script-file ...\nGNU long options:\n\t--debug\n\t--debugger\n\t--dump-po-strings\n\t--dump-strings\n\t--help\n\t--init-file\n\t--login\n\t--noediting\n\t--noprofile\n\t--norc\n\t--posix\n\t--pretty-print\n\t--rcfile\n\t--restricted\n\t--verbose\n\t--version\nShell options:\n\t-ilrsD or -c command or -O shopt_option\t\t(invocation only)\n\t-abefhkmnptuvxBCEHPT or -o option\n",
    "status": 2
   }
  },
@@ -805,6 +845,11 @@
    "stdout": "",
    "stderr": "sh: 0: Illegal option -o nosuch\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: line 0: sh: nosuch: invalid option name\n",
+   "status": 2
   }
  },
  {
@@ -812,6 +857,11 @@
   "real": {
    "stdout": "127\n",
    "stderr": "sh: 1: missing-command: not found\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "127\n",
+   "stderr": "sh: line 1: missing-command: command not found\n",
    "status": 0
   }
  },
@@ -821,6 +871,11 @@
    "stdout": "1\n126\n",
    "stderr": "cat: missing.txt: No such file or directory\nsh: 1: ./a.txt: Permission denied\nsh: 1: ./dir: Permission denied\n",
    "status": 126
+  },
+  "ours": {
+   "stdout": "1\n126\n",
+   "stderr": "cat: missing.txt: No such file or directory\nsh: line 1: ./a.txt: Permission denied\nsh: line 1: ./dir: Is a directory\n",
+   "status": 126
   }
  },
  {
@@ -828,6 +883,11 @@
   "real": {
    "stdout": "",
    "stderr": "sh: 1: Syntax error: end of file unexpected (expecting \"then\")\n",
+   "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: -c: line 2: syntax error: unexpected end of file\n",
    "status": 2
   }
  },
@@ -837,6 +897,11 @@
    "stdout": "",
    "stderr": "sh: 1: Syntax error: Unterminated quoted string\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: -c: line 1: unexpected EOF while looking for matching `\"'\n",
+   "status": 2
   }
  },
  {
@@ -844,6 +909,11 @@
   "real": {
    "stdout": "",
    "stderr": "sh: 1: Syntax error: \")\" unexpected\n",
+   "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: -c: line 1: syntax error near unexpected token `)'\nsh: -c: line 1: `echo )'\n",
    "status": 2
   }
  },
@@ -853,6 +923,11 @@
    "stdout": "",
    "stderr": "dash: 1: Syntax error: \"fi\" unexpected\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "dash: -c: line 1: syntax error near unexpected token `fi'\ndash: -c: line 1: `fi'\n",
+   "status": 2
   }
  },
  {
@@ -860,6 +935,11 @@
   "real": {
    "stdout": "2\n2\n2\n",
    "stderr": "sh: 1: cd: can't cd to nowhere\nsh: 1: cannot create dir: Is a directory\nsh: 1: cannot open missing.txt: No such file\nsh: 1: exit: Illegal number: abc\n",
+   "status": 2
+  },
+  "ours": {
+   "stdout": "1\n1\n1\n",
+   "stderr": "sh: line 1: cd: nowhere: No such file or directory\nsh: line 1: dir: Is a directory\nsh: line 1: missing.txt: No such file or directory\nsh: line 1: exit: abc: numeric argument required\n",
    "status": 2
   }
  },
@@ -869,6 +949,11 @@
    "stdout": "",
    "stderr": "sh: 1: x: no x\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: line 1: x: no x\n",
+   "status": 127
   }
  },
  {
@@ -877,6 +962,11 @@
    "stdout": "",
    "stderr": "sh: 1: r: is read only\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "sh: line 1: r: readonly variable\n",
+   "status": 1
   }
  },
  {
@@ -885,6 +975,10 @@
    "stdout": "",
    "stderr": "sh: 1: shift: can't shift that many\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "never\n",
+   "status": 0
   }
  },
  {
@@ -893,6 +987,10 @@
    "stdout": "",
    "stderr": "sh: 1: [[: not found\n",
    "status": 127
+  },
+  "ours": {
+   "stdout": "yes\n",
+   "status": 0
   }
  },
  {
@@ -901,6 +999,10 @@
    "stdout": "",
    "stderr": "sh: 1: Syntax error: \"(\" unexpected\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "status": 0
   }
  },
  {
@@ -916,6 +1018,11 @@
    "stdout": "",
    "stderr": "sh: 1: source: not found\n",
    "status": 127
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "b.txt: line 1: one: command not found\nb.txt: line 2: two: command not found\n",
+   "status": 127
   }
  },
  {
@@ -924,6 +1031,10 @@
    "stdout": "",
    "stderr": "sh: 1: Bad substitution\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "b\n",
+   "status": 0
   }
  },
  {
@@ -932,6 +1043,10 @@
    "stdout": "",
    "stderr": "sh: 1: Bad substitution\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "acc\n",
+   "status": 0
   }
  },
  {
@@ -940,6 +1055,10 @@
    "stdout": "\n",
    "stderr": "sh: 1: x: not found\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "1\n",
+   "status": 0
   }
  },
  {
@@ -947,13 +1066,21 @@
   "real": {
    "stdout": "0000000   a  \\t   b  \\n   -   e       x  \\t   y  \\n   n   o       e   n\n0000020   d  \\n   b   a   c   k   \\   s   l   a   s   h       n   u   l\n0000040  \\0   n   u   l  \\n\n0000045\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "0000000   a   \\   t   b  \\n   x  \\t   y  \\n   n   o       e   n   d  \\n\n0000020   b   a   c   k   \\   s   l   a   s   h       n   u   l   \\   0\n0000040   n   u   l  \\n\n0000044\n",
+   "status": 0
   }
  },
  {
-  "script": "sh -c 'echo {1..3} {a,b}; echo $RANDOM$SECONDS; echo $UID; let x=1; echo $?'",
+  "script": "sh -c 'echo {1..3} {a,b}; [ -z \"$RANDOM$SECONDS\" ]; echo $?; echo $UID; let x=1; echo $?'",
   "real": {
-   "stdout": "{1..3} {a,b}\n\n\n127\n",
+   "stdout": "{1..3} {a,b}\n0\n\n127\n",
    "stderr": "sh: 1: let: not found\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "1 2 3 a b\n1\n1000\n0\n",
    "status": 0
   }
  },
@@ -963,6 +1090,10 @@
    "stdout": "",
    "stderr": "sh: 1: Syntax error: \"}\" unexpected\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "x\n",
+   "status": 0
   }
  },
  {
@@ -971,6 +1102,10 @@
    "stdout": "",
    "stderr": "sh: 1: Syntax error: redirection unexpected\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "x\n",
+   "status": 0
   }
  },
  {
@@ -981,6 +1116,13 @@
    "changes": [
     "file e3b0c44298fc1c14 /tmp/amp"
    ]
+  },
+  "ours": {
+   "stdout": "",
+   "status": 0,
+   "changes": [
+    "file 73cb3858a687a849 /tmp/amp"
+   ]
   }
  },
  {
@@ -989,6 +1131,10 @@
    "stdout": "",
    "stderr": "sh: 1: Syntax error: \"(\" unexpected\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "1c1\n< a\n---\n> b\n",
+   "status": 1
   }
  },
  {
@@ -997,6 +1143,10 @@
    "stdout": "",
    "stderr": "sh: 1: arithmetic expression: expecting primary: \"2 ** 3\"\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "8\n",
+   "status": 0
   }
  },
  {
@@ -1005,6 +1155,10 @@
    "stdout": "a\nb\n003.1|ff|h\n",
    "stderr": "sh: 1: printf: %q: invalid directive\n",
    "status": 2
+  },
+  "ours": {
+   "stdout": "a\nb\n003.1|ff|h\na\\ b\n",
+   "status": 0
   }
  },
  {
@@ -1012,6 +1166,10 @@
   "real": {
    "stdout": "same\n2\n",
    "stderr": "sh: 1: [: a: unexpected operator\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "same\n0\n",
    "status": 0
   }
  },
@@ -1035,6 +1193,11 @@
    "stdout": "1 a b\n",
    "stderr": "+ x=1\n+ echo 1 a b\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "1 a b\n",
+   "stderr": "+ x=1\n+ echo 1 'a b'\n",
+   "status": 0
   }
  },
  {
@@ -1046,12 +1209,24 @@
    "changes": [
     "file 42e367c4e3a27a56 /tmp/s.sh"
    ]
+  },
+  "ours": {
+   "stdout": "one\n",
+   "stderr": "/tmp/s.sh: line 4: syntax error: unexpected end of file\n",
+   "status": 2,
+   "changes": [
+    "file 42e367c4e3a27a56 /tmp/s.sh"
+   ]
   }
  },
  {
   "script": "printf 'echo $LINENO\\nfalse\\necho $?\\n' | dash",
   "real": {
    "stdout": "\n1\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "1\n1\n",
    "status": 0
   }
  },
@@ -3274,6 +3449,37 @@
   }
  },
  {
+  "script": "env -S 'echo \\c x'; env -S 'echo \"\\c\"'",
+  "real": {
+   "stdout": "\n",
+   "stderr": "env: '\\c' must not appear in double-quoted -S string\n",
+   "status": 125
+  }
+ },
+ {
+  "script": "env -a foo bash -c 'echo $0'; env --argv0=foo bash -c 'echo $0'",
+  "real": {
+   "stdout": "foo\nfoo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "env --default-signal=NOPE true",
+  "real": {
+   "stdout": "",
+   "stderr": "env: 'NOPE': invalid signal\nTry 'env --help' for more information.\n",
+   "status": 125
+  }
+ },
+ {
+  "script": "env -v -C dir A=1 pwd",
+  "real": {
+   "stdout": "/evs/plum/dir\n",
+   "stderr": "setenv:   A=1\nchdir:    'dir'\nexecuting: pwd\n   arg[0]= 'pwd'\n",
+   "status": 0
+  }
+ },
+ {
   "script": "printenv HOME",
   "real": {
    "stdout": "/tmp\n",
@@ -3786,6 +3992,28 @@
   }
  },
  {
+  "script": "id -un root",
+  "real": {
+   "stdout": "root\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "id -un nosuch",
+  "real": {
+   "stdout": "",
+   "stderr": "id: 'nosuch': no such user\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "id -z -u | od -c",
+  "real": {
+   "stdout": "0000000   1   0   0   0  \\0\n0000005\n",
+   "status": 0
+  }
+ },
+ {
   "script": "whoami",
   "real": {
    "stdout": "user\n",
@@ -4191,6 +4419,13 @@
   }
  },
  {
+  "script": "hostname -y",
+  "real": {
+   "stdout": "hostname: Local domain name not set\n",
+   "status": 1
+  }
+ },
+ {
   "script": "uname",
   "real": {
    "stdout": "Linux\n",
@@ -4367,6 +4602,14 @@
   "real": {
    "stdout": "GNU/Linux\n",
    "status": 0
+  }
+ },
+ {
+  "script": "uname --all extra",
+  "real": {
+   "stdout": "",
+   "stderr": "uname: extra operand 'extra'\nTry 'uname --help' for more information.\n",
+   "status": 1
   }
  },
  {
@@ -4572,6 +4815,13 @@
   "script": "nproc --ignore=0 | wc -l",
   "real": {
    "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "OMP_THREAD_LIMIT=2 OMP_NUM_THREADS=8 nproc; nproc --ignore=100",
+  "real": {
+   "stdout": "2\n1\n",
    "status": 0
   }
  },
@@ -4881,6 +5131,21 @@
   "real": {
    "stdout": "",
    "status": 0
+  }
+ },
+ {
+  "script": "sleep 0s 0m; sleep .01; sleep 1e-3; sleep 0x.1p-8; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sleep 0.0.1",
+  "real": {
+   "stdout": "",
+   "stderr": "sleep: invalid time interval '0.0.1'\nTry 'sleep --help' for more information.\n",
+   "status": 1
   }
  },
  {
@@ -5249,6 +5514,13 @@
   }
  },
  {
+  "script": "timeout -p -s INT 0.1 sleep 5; echo $?; timeout --foreground 0.1 sleep 5; echo $?",
+  "real": {
+   "stdout": "130\n124\n",
+   "status": 0
+  }
+ },
+ {
   "script": "yes | head -n 3",
   "real": {
    "stdout": "y\ny\ny\n",
@@ -5397,6 +5669,13 @@
   "script": "yes | cat -n | tail -n +5 | head -n 1",
   "real": {
    "stdout": "     5\ty\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "yes | sed -n p | head -n 1; yes | grep y | head -n 1",
+  "real": {
+   "stdout": "y\ny\n",
    "status": 0
   }
  },
@@ -5603,6 +5882,20 @@
   "real": {
    "stdout": "",
    "status": 1
+  }
+ },
+ {
+  "script": "which -as ls; echo $?; which ls none cat; echo $?",
+  "real": {
+   "stdout": "0\n/usr/bin/ls\n/usr/bin/cat\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "which ''; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
   }
  },
  {
@@ -6491,6 +6784,126 @@
   }
  },
  {
+  "script": "for d in '2026-12-20 10:00 +3 days' '20 Dec 2026' 'Dec 20, 2026' '20-Dec-2026' '2026-12-20 10:30 PM' '2026/12/20' '20261220' 'Sun, 20 Dec 2026 10:00:00 +0200'; do date -u -d \"$d\" '+%F %T'; done",
+  "real": {
+   "stdout": "2026-12-21 07:00:00\n2026-12-20 00:00:00\n2026-12-20 00:00:00\n2026-12-20 00:00:00\n2026-12-20 22:30:00\n2026-12-20 00:00:00\n2026-12-20 00:00:00\n2026-12-20 08:00:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -d 2026-02-30",
+  "real": {
+   "stdout": "",
+   "stderr": "date: invalid date '2026-02-30'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -d '2026-12-20 25:00'",
+  "real": {
+   "stdout": "",
+   "stderr": "date: invalid date '2026-12-20 25:00'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -d '2026-12-20 10:00 +90 minutes'",
+  "real": {
+   "stdout": "",
+   "stderr": "date: invalid date '2026-12-20 10:00 +90 minutes'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date +%F +%T",
+  "real": {
+   "stdout": "",
+   "stderr": "date: extra operand '+%T'\nTry 'date --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -d 2026-12-20 extra",
+  "real": {
+   "stdout": "",
+   "stderr": "date: the argument 'extra' lacks a leading '+';\nwhen using an option to specify date(s), any non-option\nargument must be a format string beginning with '+'\nTry 'date --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -I -R",
+  "real": {
+   "stdout": "",
+   "stderr": "date: multiple output formats specified\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date ''",
+  "real": {
+   "stdout": "",
+   "stderr": "date: invalid date ''\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -u -d '2026-01-31 1 month' +%F; date -u -d '2024-02-29 1 year' +%F; date -u -d '2026-03-31 -1 month' +%F",
+  "real": {
+   "stdout": "2026-03-03\n2025-03-01\n2026-03-03\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -u -d '2026-12-20 + 1 day - 2 hours 3 minutes ago' '+%F %T'",
+  "real": {
+   "stdout": "2026-12-20 21:57:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -u -d '2026-12-20 10:00 a' +%T; date -u -d '2026-12-20 10:00 T' +%T; date -u -d '2026-12-20 10:00 EST DST' +%T",
+  "real": {
+   "stdout": "09:00:00\n17:00:00\n14:00:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -u -d '2026-01-02 03:04:05.12' '+%N|%-N|%_N|%4N|%12N|%_4N'",
+  "real": {
+   "stdout": "120000000|120000000|12       |1200|120000000000|12  \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -u -d '2026-01-02 03:04:05' '+%z|%-z|%_z|%:z|%::z|%:::z|%::::z|%7z|%5a|%05a|%^5a|%5p|%10D|%+5Y|%5C|%q'",
+  "real": {
+   "stdout": "+0000|+0|   +0|+00:00|+00:00:00|+00|%::::z|+000000|  Fri|00Fri|  FRI|   AM|  01/02/26|+2026|00020|1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=XYZ-5:30 date -d @0 '+%T %Z %z'; TZ='<+04>-4' date -d @0 '+%T %Z'; TZ=EST5EDT,M3.2.0,M11.1.0 date -d '2026-07-01' '+%Z %z'",
+  "real": {
+   "stdout": "05:30:00 XYZ +0530\n04:00:00 +04\nEDT -0400\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=America/New_York date -d '2026-03-08 02:30'",
+  "real": {
+   "stdout": "",
+   "stderr": "date: invalid date '2026-03-08 02:30'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "TZ=America/New_York date -d '2026-03-08 01:30 1 hour'",
+  "real": {
+   "stdout": "Sun Mar  8 03:30:00 EDT 2026\n",
+   "status": 0
+  }
+ },
+ {
   "script": "cal 10 2026",
   "real": {
    "stdout": "    October 2026      \nSu Mo Tu We Th Fr Sa  \n             1  2  3  \n 4  5  6  7  8  9 10  \n11 12 13 14 15 16 17  \n18 19 20 21 22 23 24  \n25 26 27 28 29 30 31  \n                      \n",
@@ -6743,6 +7156,50 @@
   }
  },
  {
+  "script": "cal -3 1 2026",
+  "real": {
+   "stdout": "   December 2025          January 2026         February 2026      \nSu Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  \n    1  2  3  4  5  6               1  2  3   1  2  3  4  5  6  7  \n 7  8  9 10 11 12 13   4  5  6  7  8  9 10   8  9 10 11 12 13 14  \n14 15 16 17 18 19 20  11 12 13 14 15 16 17  15 16 17 18 19 20 21  \n21 22 23 24 25 26 27  18 19 20 21 22 23 24  22 23 24 25 26 27 28  \n28 29 30 31           25 26 27 28 29 30 31                        \n                                                                  \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cal -j 2026 | head -n 20",
+  "real": {
+   "stdout": "                         2026\n          January                     February            \n Su  Mo  Tu  We  Th  Fr  Sa   Su  Mo  Tu  We  Th  Fr  Sa  \n                  1   2   3   32  33  34  35  36  37  38  \n  4   5   6   7   8   9  10   39  40  41  42  43  44  45  \n 11  12  13  14  15  16  17   46  47  48  49  50  51  52  \n 18  19  20  21  22  23  24   53  54  55  56  57  58  59  \n 25  26  27  28  29  30  31                               \n                                                          \n\n           March                        April             \n Su  Mo  Tu  We  Th  Fr  Sa   Su  Mo  Tu  We  Th  Fr  Sa  \n 60  61  62  63  64  65  66               91  92  93  94  \n 67  68  69  70  71  72  73   95  96  97  98  99 100 101  \n 74  75  76  77  78  79  80  102 103 104 105 106 107 108  \n 81  82  83  84  85  86  87  109 110 111 112 113 114 115  \n 88  89  90                  116 117 118 119 120          \n                                                          \n\n            May                         June              \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cal 2 1900; cal 2 1700",
+  "real": {
+   "stdout": "   February 1900      \nSu Mo Tu We Th Fr Sa  \n             1  2  3  \n 4  5  6  7  8  9 10  \n11 12 13 14 15 16 17  \n18 19 20 21 22 23 24  \n25 26 27 28           \n                      \n   February 1700      \nSu Mo Tu We Th Fr Sa  \n             1  2  3  \n 4  5  6  7  8  9 10  \n11 12 13 14 15 16 17  \n18 19 20 21 22 23 24  \n25 26 27 28 29        \n                      \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cal -A 5 2 2026",
+  "real": {
+   "stdout": "   February 2026           March 2026            April 2026       \nSu Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  \n 1  2  3  4  5  6  7   1  2  3  4  5  6  7            1  2  3  4  \n 8  9 10 11 12 13 14   8  9 10 11 12 13 14   5  6  7  8  9 10 11  \n15 16 17 18 19 20 21  15 16 17 18 19 20 21  12 13 14 15 16 17 18  \n22 23 24 25 26 27 28  22 23 24 25 26 27 28  19 20 21 22 23 24 25  \n                      29 30 31              26 27 28 29 30        \n                                                                  \n\n      May 2026             June 2026             July 2026        \nSu Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  \n                1  2      1  2  3  4  5  6            1  2  3  4  \n 3  4  5  6  7  8  9   7  8  9 10 11 12 13   5  6  7  8  9 10 11  \n10 11 12 13 14 15 16  14 15 16 17 18 19 20  12 13 14 15 16 17 18  \n17 18 19 20 21 22 23  21 22 23 24 25 26 27  19 20 21 22 23 24 25  \n24 25 26 27 28 29 30  28 29 30              26 27 28 29 30 31     \n31                                                                \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cal 1 jan",
+  "real": {
+   "stdout": "",
+   "stderr": "cal: not a valid year jan\n",
+   "status": 64
+  }
+ },
+ {
+  "script": "cal -3 2026",
+  "real": {
+   "stdout": "",
+   "stderr": "cal: -3 together with a given year but no given month is not supported.\n",
+   "status": 64
+  }
+ },
+ {
   "script": "ncal 10 2026",
   "real": {
    "stdout": "    October 2026      \nSu     4 11 18 25   \nMo     5 12 19 26   \nTu     6 13 20 27   \nWe     7 14 21 28   \nTh  1  8 15 22 29   \nFr  2  9 16 23 30   \nSa  3 10 17 24 31   \n",
@@ -6934,6 +7391,42 @@
   "script": "ncal 5 2026 | cat -A",
   "real": {
    "stdout": "    May 2026          $\nSu     3 10 17 24 31$\nMo     4 11 18 25   $\nTu     5 12 19 26   $\nWe     6 13 20 27   $\nTh     7 14 21 28   $\nFr  1  8 15 22 29   $\nSa  2  9 16 23 30   $\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ncal -wb 1 2026",
+  "real": {
+   "stdout": "      January 2026         \n w| Su Mo Tu We Th Fr Sa   \n53|              1  2  3   \n 1|  4  5  6  7  8  9 10   \n 2| 11 12 13 14 15 16 17   \n 3| 18 19 20 21 22 23 24   \n 4| 25 26 27 28 29 30 31   \n                           \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ncal -s DE 2 1700",
+  "real": {
+   "stdout": "    February 1700     \nSu     4 11 18      \nMo     5 12         \nTu     6 13         \nWe     7 14         \nTh  1  8 15         \nFr  2  9 16         \nSa  3 10 17         \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ncal -s XX 10 2026",
+  "real": {
+   "stdout": "",
+   "stderr": "ncal: XX: invalid country code\n",
+   "status": 64
+  }
+ },
+ {
+  "script": "ncal -w -W 1 1 2026",
+  "real": {
+   "stdout": "    January 2026      \nSu     4 11 18 25   \nMo     5 12 19 26   \nTu     6 13 20 27   \nWe     7 14 21 28   \nTh  1  8 15 22 29   \nFr  2  9 16 23 30   \nSa  3 10 17 24 31   \n    1  2  3  4  5   \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ncal -J 2 1900",
+  "real": {
+   "stdout": "    February 1900     \nSu     6 13 20 27   \nMo     7 14 21 28   \nTu  1  8 15 22 29   \nWe  2  9 16 23      \nTh  3 10 17 24      \nFr  4 11 18 25      \nSa  5 12 19 26      \n",
    "status": 0
   }
  },
@@ -7564,6 +8057,50 @@
   }
  },
  {
+  "script": "seq -w -5 5 5; seq -w 1 010; seq -w 1 .5 3",
+  "real": {
+   "stdout": "-5\n00\n05\n001\n002\n003\n004\n005\n006\n007\n008\n009\n010\n1.0\n1.5\n2.0\n2.5\n3.0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 99999999999999999998 100000000000000000001",
+  "real": {
+   "stdout": "99999999999999999998\n99999999999999999999\n100000000000000000000\n100000000000000000001\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq -f '%05g' -s, 3; seq -f 'a%gb%%' 2; seq -f '%.3f' 0 .1 .3",
+  "real": {
+   "stdout": "00001,00002,00003\na1b%\na2b%\n0.000\n0.100\n0.200\n0.300\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq -f '%zg' 2",
+  "real": {
+   "stdout": "",
+   "stderr": "seq: format '%zg' has unknown %z directive\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "seq 1 0 3",
+  "real": {
+   "stdout": "",
+   "stderr": "seq: invalid Zero increment value: '0'\nTry 'seq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "seq 1e1 | tail -n 1; seq 1e-1 1; seq 0x3",
+  "real": {
+   "stdout": "10\n0.1\n1\n2\n3\n",
+   "status": 0
+  }
+ },
+ {
   "script": "factor 12",
   "real": {
    "stdout": "12: 2 2 3\n",
@@ -7827,6 +8364,21 @@
   "real": {
    "stdout": " 97\n",
    "status": 0
+  }
+ },
+ {
+  "script": "factor 18446744073709551557; factor 1000000016000000063; factor 99999999999999999999999",
+  "real": {
+   "stdout": "18446744073709551557: 18446744073709551557\n1000000016000000063: 1000000007 1000000009\n99999999999999999999999: 3 3 11111111111111111111111\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo '12 13 0x10' | factor",
+  "real": {
+   "stdout": "12: 2 2 3\n13: 13\n",
+   "stderr": "factor: '0x10' is not a valid positive integer\n",
+   "status": 1
   }
  },
  {
@@ -8540,6 +9092,65 @@
   }
  },
  {
+  "script": "for n in 999 999.4 999.5 1000 1001 9999 10001 99950 999500 0.5 -1500; do echo \"$(numfmt --to=si -- $n) $(numfmt --to=iec -- $n) $(numfmt --to=iec-i -- $n)\"; done",
+  "real": {
+   "stdout": "999 999 999\n1.0k 1000 1000\n1.0k 1000 1000\n1.0k 1000 1000\n1.1k 1001 1001\n10k 9.8K 9.8Ki\n11k 9.8K 9.8Ki\n100k 98K 98Ki\n1.0M 977K 977Ki\n0 0 0\n-1.5k -1.5K -1.5Ki\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for r in up down from-zero towards-zero nearest; do numfmt --to=si --round=$r -- 1449 1450 -1450 2.5; done",
+  "real": {
+   "stdout": "1.5k\n1.5k\n-1.4k\n2\n1.4k\n1.4k\n-1.5k\n2\n1.5k\n1.5k\n-1.5k\n2\n1.4k\n1.4k\n-1.4k\n2\n1.4k\n1.5k\n-1.5k\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "numfmt --format='%10.3f' --to=iec 1500000; numfmt --format='%%%f' 5; numfmt --format=%05.1f 2.25",
+  "real": {
+   "stdout": "    1.431M\n%5\n002.3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "numfmt --format=%+f 2",
+  "real": {
+   "stdout": "",
+   "stderr": "numfmt: invalid format '%+f', directive must be %[0]['][-][N][.][N]f\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "numfmt --field=0 5",
+  "real": {
+   "stdout": "",
+   "stderr": "numfmt: fields are numbered from 1\nTry 'numfmt --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "numfmt --padding=0 5",
+  "real": {
+   "stdout": "",
+   "stderr": "numfmt: invalid padding value '0'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf '1000\\ta\\n' | numfmt --to=si | cat -A; echo '     1000 a' | numfmt --to=si",
+  "real": {
+   "stdout": "1.0k a$\n     1.0k a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "numfmt --to-unit=Ki 4096; numfmt --to-unit=1K 4096",
+  "real": {
+   "stdout": "4\n5\n",
+   "status": 0
+  }
+ },
+ {
   "script": "md5sum a.txt",
   "real": {
    "stdout": "d8f187aee8fe5439dafc50732ae3591c  a.txt\n",
@@ -9079,6 +9690,37 @@
    "changes": [
     "file e3b0c44298fc1c14 /evs/plum/sums"
    ]
+  }
+ },
+ {
+  "script": "h=$(md5sum < a.txt | cut -c1-32); printf \"$h  a.txt\\n$h a.txt\\n\" | md5sum -c",
+  "real": {
+   "stdout": "a.txt: OK\n",
+   "stderr": "md5sum: WARNING: 1 line is improperly formatted\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "h=$(md5sum < a.txt | cut -c1-32); echo \"MD5(a.txt)= $h\" | md5sum -c; echo \"${h^^}  a.txt\" | md5sum -c; echo \"  $h *a.txt\" | md5sum -c",
+  "real": {
+   "stdout": "a.txt: OK\na.txt: OK\na.txt: OK\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "md5sum -zc a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "md5sum: the --zero option is not supported when verifying checksums\nTry 'md5sum --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "md5sum -c dir",
+  "real": {
+   "stdout": "",
+   "stderr": "md5sum: dir: read error\n",
+   "status": 1
   }
  },
  {
@@ -10051,6 +10693,21 @@
   }
  },
  {
+  "script": "echo 'BLAKE2b-7 (a.txt) = 00' | b2sum -c",
+  "real": {
+   "stdout": "",
+   "stderr": "b2sum: 'standard input': no properly formatted checksum lines found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "b2sum -l 128 --tag a.txt | b2sum -c",
+  "real": {
+   "stdout": "a.txt: OK\n",
+   "status": 0
+  }
+ },
+ {
   "script": "cksum a.txt",
   "real": {
    "stdout": "1451367107 36 a.txt\n",
@@ -10385,6 +11042,43 @@
   "real": {
    "stdout": "",
    "stderr": "cksum: invalid argument 'sha2' for '--algorithm'\nValid arguments are:\n  - 'bsd'\n  - 'sysv'\n  - 'crc'\n  - 'crc32b'\n  - 'md5'\n  - 'sha1'\n  - 'sha224'\n  - 'sha256'\n  - 'sha384'\n  - 'sha512'\n  - 'blake2b'\n  - 'sm3'\nTry 'cksum --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "{ cksum -a md5 a.txt; cksum -a sha1 b.txt; cksum -a sm3 a.txt; cksum -a blake2b -l 64 b.txt; } | cksum -c",
+  "real": {
+   "stdout": "a.txt: OK\nb.txt: OK\na.txt: OK\nb.txt: OK\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cksum -a sha256 --base64 a.txt | cksum -c",
+  "real": {
+   "stdout": "a.txt: OK\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cksum --raw a.txt | od -An -tx1; cksum -a bsd --raw a.txt | od -An -tx1",
+  "real": {
+   "stdout": " 56 82 1a c3\n 98 5a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cksum -a md5 --base64 --raw a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "cksum: --base64 and --raw are mutually exclusive\nTry 'cksum --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "md5sum a.txt | cksum -c",
+  "real": {
+   "stdout": "",
+   "stderr": "cksum: 'standard input': no properly formatted checksum lines found\n",
    "status": 1
   }
  },
@@ -11053,6 +11747,20 @@
   }
  },
  {
+  "script": "for t in aGk aG aGk== aGk=x 'aGk=aGk=' a YQ= YR== YWJjZA; do echo \"$(printf %s \"$t\" | base64 -d 2>&1)\"; done",
+  "real": {
+   "stdout": "hi\nhbase64: invalid input\nhibase64: invalid input\nhibase64: invalid input\nhihi\nbase64: invalid input\nabase64: invalid input\nabase64: invalid input\nabcd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "base64 -w 99999999999999999999 a.txt",
+  "real": {
+   "stdout": "YWxwaGEgYmV0YQpnYW1tYQpkZWx0YSBlcHNpbG9uIHpldGEK",
+   "status": 0
+  }
+ },
+ {
   "script": "echo hello | base32",
   "real": {
    "stdout": "NBSWY3DPBI======\n",
@@ -11231,6 +11939,13 @@
   "script": "seq 40 | base32 | tail -n 1",
   "real": {
    "stdout": "BIZTMCRTG4FDGOAKGM4QUNBQBI======\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for t in NBUQ NBU NBUQ=== nbuq==== 'NBUQ====NBUQ====' NBUWK3DMN4; do echo \"$(printf %s \"$t\" | base32 -d 2>&1)\"; done",
+  "real": {
+   "stdout": "hi\nhbase32: invalid input\nbase32: invalid input\nbase32: invalid input\nhihi\nhiello\n",
    "status": 0
   }
  },
@@ -11526,6 +12241,29 @@
   "real": {
    "stdout": "hell",
    "status": 0
+  }
+ },
+ {
+  "script": "echo -n 48656c6c6F | basenc -d --base16; echo; echo -n 0001011010010110 | basenc -d --base2lsbf; echo; echo -n 'xK#0@' | basenc -d --z85",
+  "real": {
+   "stdout": "Hello\nhi\nhell",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 12345 | basenc --z85",
+  "real": {
+   "stdout": "",
+   "stderr": "basenc: invalid input (length must be multiple of 4 characters)\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo -n '#####' | basenc -d --z85",
+  "real": {
+   "stdout": "",
+   "stderr": "basenc: invalid input\n",
+   "status": 1
   }
  },
  {
@@ -12250,6 +12988,49 @@
   }
  },
  {
+  "script": "od -tx1z -tc a.txt; od -tx1 -td2 bin.dat",
+  "real": {
+   "stdout": "0000000  61  6c  70  68  61  20  62  65  74  61  0a  67  61  6d  6d  61  >alpha beta.gamma<\n          a   l   p   h   a       b   e   t   a  \\n   g   a   m   m   a\n0000020  0a  64  65  6c  74  61  20  65  70  73  69  6c  6f  6e  20  7a  >.delta epsilon z<\n         \\n   d   e   l   t   a       e   p   s   i   l   o   n       z\n0000040  65  74  61  0a                                                  >eta.<\n          e   t   a  \\n\n0000044\n0000000  61 00  62 01  ff 0a  80 74  61 69  6c\n            97    354   2815  29824  26977    108\n0000013\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "od --traditional a.txt 5 100",
+  "real": {
+   "stdout": "0000005 (0000100) 061040 072145 005141 060547 066555 005141 062544 072154\n0000025 (0000120) 020141 070145 064563 067554 020156 062572 060564 000012\n0000044 (0000137)\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "od -tf4 bin.dat; od -tf8 bin.dat; od -tfH bin.dat",
+  "real": {
+   "stdout": "0000000   4.1509916e-38    8.115686e+31    9.956036e-39\n0000013\n0000000  1.4702483390842863e+253           3.5102697e-317\n0000013\n0000000   5.7816505e-06   2.1100044e-05   0.00021350384           18432            2754   6.4373016e-06\n0000013\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '\\377\\377\\377\\377\\377\\377\\377\\377' | od -td1 -td2 -td4 -td8 -tu8",
+  "real": {
+   "stdout": "0000000   -1   -1   -1   -1   -1   -1   -1   -1\n               -1        -1        -1        -1\n                         -1                  -1\n                                             -1\n                           18446744073709551615\n0000010\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "od -w16x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "od: invalid suffix in -w argument '16x'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "od -j 30 -c a.txt b.txt",
+  "real": {
+   "stdout": "0000036       z   e   t   a  \\n   o   n   e  \\n   t   w   o  \\n\n0000054\n",
+   "status": 0
+  }
+ },
+ {
   "script": "hexdump b.txt",
   "real": {
    "stdout": "0000000 6e6f 0a65 7774 0a6f                    \n0000008\n",
@@ -12670,6 +13451,57 @@
    "stdout": "",
    "stderr": "hexdump: -: No such file or directory\nhexdump: all input file arguments failed\n",
    "status": 1
+  }
+ },
+ {
+  "script": "hexdump -e '\"%08.8_ax  \" 8/1 \"%02x \" \"  \"' -e '8/1 \"%_p\" \"\\n\"' bin.dat",
+  "real": {
+   "stdout": "00000000  61 00 62 01 ff 0a 80 74  a.b....t\n00000008  61 69 6c                 ail\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "hexdump -e '1/4 \"%f\\n\"' bin.dat; hexdump -e '1/8 \"%g\\n\"' bin.dat; hexdump -e '1/1 \"%i,\"' bin.dat",
+  "real": {
+   "stdout": "0.000000\n81156863424064403144803388227584.000000\n0.000000\n1.47025e+253\n3.51027e-317\n97,0,98,1,-1,10,-128,116,97,105,108,",
+   "status": 0
+  }
+ },
+ {
+  "script": "hexdump -e '\"%.3s|\"' a.txt; hexdump -e '1/1 \"%5_u\" \"|\"' bin.dat",
+  "real": {
+   "stdout": "alp|ha |bet|a\ng|amm|a\nd|elt|a e|psi|lon| ze|ta\n|    a|  nul|    b|  soh|   ff|   lf|   80|    t|    a|    i|    l|",
+   "status": 0
+  }
+ },
+ {
+  "script": "hexdump -e '1/3 \"%x\"' a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "hexdump: bad byte count for conversion character x\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "hexdump -e '\"%s\\n\"' b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "hexdump: %s requires a precision or a byte count\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "head -c 48 /dev/zero | hexdump -e '16/1 \"%02x \" \"\\n\"'",
+  "real": {
+   "stdout": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n*\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "hexdump -s 40 a.txt b.txt; hexdump -s 40 < a.txt",
+  "real": {
+   "stdout": "0000028 7774 0a6f                              \n000002c\n0000028\n",
+   "status": 0
   }
  },
  {
@@ -13387,6 +14219,79 @@
    "stdout": "",
    "stderr": "bash: line 1: missing.txt: No such file or directory\n",
    "status": 1
+  }
+ },
+ {
+  "script": "{ head -c 48 /dev/zero; echo x; head -c 48 /dev/zero; } | xxd -a",
+  "real": {
+   "stdout": "00000000: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n*\n00000030: 780a 0000 0000 0000 0000 0000 0000 0000  x...............\n00000040: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n00000050: 0000 0000 0000 0000 0000 0000 0000 0000  ................\n00000060: 0000                                     ..\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "xxd -e -g 3 bin.dat",
+  "real": {
+   "stdout": "",
+   "stderr": "xxd: number of octets per group must be a power of 2 with -e.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo '6f xyz 6e' | xxd -r -p | od -c; echo '0: 6f6e6 566' | xxd -r | od -c",
+  "real": {
+   "stdout": "0000000   o\n0000001\n0000000   o   n   V\n0000003\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo '0: 5a' > /tmp/q; cp b.txt /tmp/t; xxd -r /tmp/q /tmp/t; cat /tmp/t",
+  "real": {
+   "stdout": "Zne\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 69de1d9b3eab3bf3 /tmp/q",
+    "file 42db521dc953efc7 /tmp/t"
+   ]
+  }
+ },
+ {
+  "script": "xxd -b -c 3 a.txt | xxd -r -b -c 3 | cmp - a.txt && echo same",
+  "real": {
+   "stdout": "same\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "xxd -e -p b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "xxd: only one of -b, -e, -u, -p, -i can be used\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "printf '4: 4142\\n0: 4344\\n' | xxd -r | od -c",
+  "real": {
+   "stdout": "0000000  \\0  \\0  \\0  \\0   A   B\n0000006\n",
+   "stderr": "xxd: Sorry, cannot seek backwards.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "xxd -s -3 < b.txt; cat b.txt | xxd -s 3",
+  "real": {
+   "stdout": "00000005: 776f 0a                                  wo.\n00000003: 0a74 776f 0a                             .two.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "xxd -b -i b.txt; cp b.txt 9b; xxd -i 9b",
+  "real": {
+   "stdout": "unsigned char b_txt[] = {\n  0b01101111, 0b01101110, 0b01100101, 0b00001010, 0b01110100, 0b01110111,\n  0b01101111, 0b00001010\n};\nunsigned int b_txt_len = 8;\nunsigned char __9b[] = {\n  0x6f, 0x6e, 0x65, 0x0a, 0x74, 0x77, 0x6f, 0x0a\n};\nunsigned int __9b_len = 8;\n",
+   "status": 0,
+   "changes": [
+    "file c3f9c8c283a2b1f2 /evs/plum/9b"
+   ]
   }
  }
 ]

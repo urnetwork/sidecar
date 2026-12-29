@@ -124,7 +124,18 @@ func TestRunawayScriptsEnd(t *testing.T) {
 		{script: "sed ':a;ba' <<< x", err: ErrTimeout},
 		{script: "printf '#!/bin/bash\\n./s\\n' > s; ./s"},
 		{script: "tail -f /dev/zero"},
-		{script: "seq inf"},
+		{script: "seq inf", err: ErrOutputLimit},
+		{script: "od -v /dev/zero", err: ErrOutputLimit},
+		{script: "xxd /dev/zero", err: ErrOutputLimit},
+		{script: "hexdump /dev/zero", err: ErrTimeout},
+		{script: "xxd -r -p < /dev/zero", err: ErrTimeout},
+		{script: "base64 -d < /dev/zero"},
+		{script: "base64 /dev/zero > big"},
+		{script: "md5sum /dev/zero", err: ErrTimeout},
+		{script: "numfmt < /dev/zero"},
+		{script: "printf '%0999999999d' 1; seq -f '%999999999f' 1; hexdump -e '1/1 \"%999999999d\"' <<< x"},
+		{script: "cal -A 99999999 2026", err: ErrOutputLimit},
+		{script: "factor 1522605027922533360535618378132637429718068114961380688657908494580122963258952897654000350692006139", err: ErrTimeout},
 	} {
 		files := NewMemoryFiles(settings, time.Now)
 		if err := files.Mkdir(t.Context(), "/tmp"); err != nil {

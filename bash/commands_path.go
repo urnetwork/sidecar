@@ -132,17 +132,51 @@ func pathchk(ctx context.Context, call *Call) int {
 // Where a script is told that commands are.
 const commandFolder = "/usr/bin"
 
+// Debian's which: a script, whose options are read by the shell.
 func which(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "as"})
-	if parsed == nil {
-		return status
+	words, all, silent := call.Args, false, false
+	for 0 < len(words) && 1 < len(words[0]) && words[0][0] == '-' {
+		word := words[0]
+		words = words[1:]
+		if word == "--" {
+			break
+		}
+		for _, letter := range word[1:] {
+			switch letter {
+			case 'a':
+				all = true
+			case 's':
+				silent = true
+			default:
+				fmt.Fprintf(call.Stderr, "Illegal option -%c\n", letter)
+				call.print("Usage: %s/which [-as] args\n", commandFolder)
+				return StatusUsage
+			}
+		}
 	}
-	for _, name := range parsed.operands {
-		if call.shell.commands[commandName(name)] == nil {
+	status := 0
+	if len(words) == 0 {
+		return 1
+	}
+	for _, name := range words {
+		places := []string{}
+		if !strings.Contains(name, "/") {
+			places = call.shell.placesOnPath(ctx, call, name)
+		} else if isCommandFolder(path.Dir(name)) && call.shell.commands[commandName(name)] != nil {
+			places = []string{name}
+		}
+		if len(places) == 0 {
 			status = 1
 			continue
 		}
-		call.print("%s/%s\n", commandFolder, path.Base(name))
+		if !all {
+			places = places[:1]
+		}
+		for _, place := range places {
+			if !silent {
+				call.print("%s\n", place)
+			}
+		}
 	}
 	return status
 }
@@ -956,151 +990,286 @@ func diskUsage(ctx context.Context, call *Call) int {
 	return status
 }
 
-// A date by strftime's letters, as date + and ls --time-style=+ write it.
+// Writes a date as GNU's strftime does. Between % and the letter there may be _ - + 0 ^ or #, a width, and E or O.
 func formatDate(layout string, at time.Time) string {
 	text := strings.Builder{}
 	for i := 0; i < len(layout); i++ {
-		if layout[i] != '%' || i+1 == len(layout) {
+		if layout[i] != '%' {
 			text.WriteByte(layout[i])
 			continue
 		}
-		i += 1
-		pad := byte(0)
-		for i+1 < len(layout) && strings.IndexByte("-_0^#", layout[i]) >= 0 {
-			pad = layout[i]
-			i += 1
-		}
-		colons := 0
-		for layout[i] == ':' && i+1 < len(layout) {
-			colons += 1
-			i += 1
-		}
-		digits := i
-		for i+1 < len(layout) && '0' <= layout[i] && layout[i] <= '9' {
-			i += 1
-		}
-		width, _ := strconv.Atoi(layout[digits:i])
-		number := func(value int, count int, fill byte) string {
-			switch pad {
-			case '-':
-				return strconv.Itoa(value)
-			case '_':
-				fill = ' '
-			case '0':
-				fill = '0'
+		start, end := i, i+1
+		one := dateField{at: at, width: -1}
+		for ; end < len(layout) && strings.IndexByte("_-+0^#", layout[end]) >= 0; end++ {
+			switch layout[end] {
+			case '^':
+				one.upper = true
+			case '#':
+				one.swap = true
+			default:
+				one.pad = layout[end]
 			}
-			digits := strconv.Itoa(value)
-			return strings.Repeat(string(fill), max(0, max(count, width)-len(digits))) + digits
 		}
-		zoneText := func(colon int) string {
-			_, offset := at.Zone()
-			sign := "+"
-			if offset < 0 {
-				sign, offset = "-", -offset
-			}
-			hours, minutes, seconds := offset/3600, offset/60%60, offset%60
-			switch colon {
-			case 0:
-				return fmt.Sprintf("%s%02d%02d", sign, hours, minutes)
-			case 1:
-				return fmt.Sprintf("%s%02d:%02d", sign, hours, minutes)
-			}
-			return fmt.Sprintf("%s%02d:%02d:%02d", sign, hours, minutes, seconds)
+		for ; end < len(layout) && '0' <= layout[end] && layout[end] <= '9'; end++ {
+			one.width = min(10*max(one.width, 0)+int(layout[end]-'0'), maxDateWidth)
 		}
-		isoYear, isoWeek := at.ISOWeek()
-		yearDay, weekday := at.YearDay()-1, int(at.Weekday())
-		var part string
-		switch layout[i] {
-		case '%':
-			part = "%"
-		case 'n':
-			part = "\n"
-		case 't':
-			part = "\t"
-		case 'a':
-			part = at.Format("Mon")
-		case 'A':
-			part = at.Format("Monday")
-		case 'b', 'h':
-			part = at.Format("Jan")
-		case 'B':
-			part = at.Format("January")
-		case 'c':
-			part = at.Format("Mon Jan _2 15:04:05 2006")
-		case 'C':
-			part = number(at.Year()/100, 2, '0')
-		case 'd':
-			part = number(at.Day(), 2, '0')
-		case 'D', 'x':
-			part = at.Format("01/02/06")
-		case 'e':
-			part = number(at.Day(), 2, ' ')
-		case 'F':
-			part = at.Format("2006-01-02")
-		case 'g':
-			part = number(isoYear%100, 2, '0')
-		case 'G':
-			part = number(isoYear, 4, '0')
-		case 'H':
-			part = number(at.Hour(), 2, '0')
-		case 'I':
-			part = number((at.Hour()+11)%12+1, 2, '0')
-		case 'j':
-			part = number(yearDay+1, 3, '0')
-		case 'k':
-			part = number(at.Hour(), 2, ' ')
-		case 'l':
-			part = number((at.Hour()+11)%12+1, 2, ' ')
-		case 'm':
-			part = number(int(at.Month()), 2, '0')
-		case 'M':
-			part = number(at.Minute(), 2, '0')
-		case 'N':
-			part = fmt.Sprintf("%09d", at.Nanosecond())
-			if 0 < width && width < 9 {
-				part = part[:width]
-			}
-		case 'p':
-			part = at.Format("PM")
-		case 'P':
-			part = at.Format("pm")
-		case 'q':
-			part = strconv.Itoa((int(at.Month()) + 2) / 3)
-		case 'r':
-			part = at.Format("03:04:05 PM")
-		case 'R':
-			part = at.Format("15:04")
-		case 's':
-			part = strconv.FormatInt(at.Unix(), 10)
-		case 'S':
-			part = number(at.Second(), 2, '0')
-		case 'T', 'X':
-			part = at.Format("15:04:05")
-		case 'u':
-			part = strconv.Itoa((weekday+6)%7 + 1)
-		case 'U':
-			part = number((yearDay+7-weekday)/7, 2, '0')
-		case 'V':
-			part = number(isoWeek, 2, '0')
-		case 'w':
-			part = strconv.Itoa(weekday)
-		case 'W':
-			part = number((yearDay+7-(weekday+6)%7)/7, 2, '0')
-		case 'y':
-			part = number(at.Year()%100, 2, '0')
-		case 'Y':
-			part = number(at.Year(), 1, '0')
-		case 'z':
-			part = zoneText(colons)
-		case 'Z':
-			part = at.Format("MST")
-		default:
-			part = "%" + layout[i:i+1]
+		modifier := byte(0)
+		if end < len(layout) && (layout[end] == 'E' || layout[end] == 'O') {
+			modifier = layout[end]
+			end += 1
 		}
-		if pad == '^' {
-			part = strings.ToUpper(part)
+		for ; end < len(layout) && layout[end] == ':'; end++ {
+			one.colons += 1
 		}
-		text.WriteString(part)
+		ok := false
+		if end < len(layout) {
+			one.modifier = modifier
+			ok = one.write(&text, layout[end])
+		} else {
+			end -= 1
+		}
+		if !ok {
+			one.upper, one.swap = false, false
+			one.word(&text, layout[start:end+1])
+		}
+		i = end
 	}
 	return text.String()
+}
+
+// No date is wider, however wide it is asked for.
+const maxDateWidth = 1 << 12
+
+// One field of a date's layout.
+type dateField struct {
+	at time.Time
+	// _ - + or 0 after the %, or 0 for none
+	pad byte
+	// -1 for none
+	width       int
+	upper, swap bool
+	modifier    byte
+	colons      int
+}
+
+func (self *dateField) word(text *strings.Builder, word string) {
+	if self.upper {
+		word = strings.ToUpper(word)
+	}
+	if self.pad != '-' && len(word) < self.width {
+		fill := " "
+		if self.pad == '0' || self.pad == '+' {
+			fill = "0"
+		}
+		text.WriteString(strings.Repeat(fill, self.width-len(word)))
+	}
+	text.WriteString(word)
+}
+
+// Writes a number of at least so many digits, padded with fill where nothing else is asked for. The sign counts as one.
+func (self *dateField) number(text *strings.Builder, value int64, digits int, fill byte, signed bool) {
+	sign := ""
+	if value < 0 {
+		sign, value = "-", -value
+	} else if signed {
+		sign = "+"
+	}
+	if self.pad != 0 {
+		fill = self.pad
+	}
+	if fill == '+' {
+		fill = '0'
+	}
+	shown, width := strconv.FormatInt(value, 10), max(self.width, digits)
+	missing := max(0, width-len(sign)-len(shown))
+	if fill == '-' {
+		missing = 0
+	}
+	if fill == '_' || fill == ' ' {
+		text.WriteString(strings.Repeat(" ", missing) + sign + shown)
+		return
+	}
+	text.WriteString(sign + strings.Repeat("0", missing) + shown)
+}
+
+// Writes the field that the letter names, and answers false where there is none.
+func (self *dateField) write(text *strings.Builder, letter byte) bool {
+	at := self.at
+	if self.colons != 0 && letter != 'z' || self.modifier == 'E' && strings.IndexByte("cCxXyYzsNZp", letter) < 0 || self.modifier == 'O' && strings.IndexByte("bBCdeHIkljmMSuUVwWyzsqpZN", letter) < 0 {
+		return false
+	}
+	named := func(name string) bool {
+		self.upper = self.upper || self.swap
+		self.word(text, name)
+		return true
+	}
+	number := func(value int, digits int) bool {
+		self.number(text, int64(value), digits, '0', false)
+		return true
+	}
+	inner := func(layout string) bool {
+		self.word(text, formatDate(layout, at))
+		return true
+	}
+	year := func(value int, digits int) bool {
+		// a year longer than usual says so with a sign
+		most := map[int]int{2: 99, 4: 9999}[digits]
+		self.number(text, int64(value), digits, '0', self.pad == '+' && (most < value || digits < self.width))
+		return true
+	}
+	isoYear, isoWeek := at.ISOWeek()
+	yearDay, weekday, hour := at.YearDay()-1, int(at.Weekday()), (at.Hour()+11)%12+1
+	switch letter {
+	case '%', 'n', 't':
+		if letter == '%' && (self.width != -1 || self.pad != 0 || self.upper || self.swap) {
+			return false
+		}
+		self.word(text, map[byte]string{'%': "%", 'n': "\n", 't': "\t"}[letter])
+		return true
+	case 'a':
+		return named(at.Format("Mon"))
+	case 'A':
+		return named(at.Format("Monday"))
+	case 'b', 'h':
+		return named(at.Format("Jan"))
+	case 'B':
+		return named(at.Format("January"))
+	case 'c':
+		return inner("%a %b %e %H:%M:%S %-Y")
+	case 'C':
+		return year(at.Year()/100, 2)
+	case 'd':
+		return number(at.Day(), 2)
+	case 'D', 'x':
+		return inner("%m/%d/%y")
+	case 'e':
+		self.number(text, int64(at.Day()), 2, ' ', false)
+		return true
+	case 'F':
+		first := *self
+		if first.pad == 0 && first.width < 0 {
+			first.pad, first.width = '+', 4
+		} else {
+			first.width = max(0, first.width-6)
+		}
+		first.number(text, int64(at.Year()), first.width, '0', first.pad == '+' && (9999 < at.Year() || 4 < first.width))
+		text.WriteString(formatDate("-%m-%d", at))
+		return true
+	case 'g':
+		return number(isoYear%100, 2)
+	case 'G':
+		return year(isoYear, 4)
+	case 'H':
+		return number(at.Hour(), 2)
+	case 'I':
+		return number(hour, 2)
+	case 'j':
+		return number(yearDay+1, 3)
+	case 'k':
+		self.number(text, int64(at.Hour()), 2, ' ', false)
+		return true
+	case 'l':
+		self.number(text, int64(hour), 2, ' ', false)
+		return true
+	case 'm':
+		return number(int(at.Month()), 2)
+	case 'M':
+		return number(at.Minute(), 2)
+	case 'N':
+		width := self.width
+		if width <= 0 {
+			width = 9
+		}
+		digits := fmt.Sprintf("%09d", at.Nanosecond())
+		digits = digits[:min(width, 9)]
+		short := digits[:1] + strings.TrimRight(digits[1:], "0")
+		switch self.pad {
+		case '_':
+			text.WriteString(short + strings.Repeat(" ", width-len(short)))
+		default:
+			text.WriteString(short + strings.Repeat("0", width-len(short)))
+		}
+		return true
+	case 'p', 'P':
+		name := at.Format("PM")
+		if letter == 'P' || self.swap {
+			name, self.upper = strings.ToLower(name), false
+		}
+		self.word(text, name)
+		return true
+	case 'q':
+		return number((int(at.Month())+2)/3, 1)
+	case 'r':
+		return inner("%I:%M:%S %p")
+	case 'R':
+		return inner("%H:%M")
+	case 's':
+		self.number(text, at.Unix(), 1, '0', false)
+		return true
+	case 'S':
+		return number(at.Second(), 2)
+	case 'T', 'X':
+		return inner("%H:%M:%S")
+	case 'u':
+		return number((weekday+6)%7+1, 1)
+	case 'U':
+		return number((yearDay+7-weekday)/7, 2)
+	case 'V':
+		return number(isoWeek, 2)
+	case 'w':
+		return number(weekday, 1)
+	case 'W':
+		return number((yearDay+7-(weekday+6)%7)/7, 2)
+	case 'y':
+		return number(at.Year()%100, 2)
+	case 'Y':
+		return year(at.Year(), 4)
+	case 'z':
+		return self.zone(text)
+	case 'Z':
+		name, _ := at.Zone()
+		if self.swap {
+			name, self.upper = strings.ToLower(name), false
+		}
+		self.word(text, name)
+		return true
+	}
+	return false
+}
+
+// Writes the zone as numbers, with as many colons as %z has before its letter.
+func (self *dateField) zone(text *strings.Builder) bool {
+	_, offset := self.at.Zone()
+	sign := "+"
+	if offset < 0 {
+		sign, offset = "-", -offset
+	}
+	shown := fmt.Sprintf("%02d%02d", offset/3600, offset/60%60)
+	switch long := fmt.Sprintf("%02d:%02d:%02d", offset/3600, offset/60%60, offset%60); {
+	case 3 < self.colons:
+		return false
+	case self.colons == 1:
+		shown = long[:5]
+	case self.colons == 2 || self.colons == 3 && offset%60 != 0:
+		shown = long
+	case self.colons == 3 && offset/60%60 != 0:
+		shown = long[:5]
+	case self.colons == 3:
+		shown = long[:2]
+	}
+	// the zeros before it are the padding
+	short, width := shown, len(shown)
+	for 1 < len(short) && short[0] == '0' && short[1] != ':' {
+		short = short[1:]
+	}
+	width = max(width, self.width-1)
+	switch missing := strings.Repeat(" ", width-len(short)); self.pad {
+	case '-':
+		text.WriteString(sign + short)
+	case '_':
+		text.WriteString(missing + sign + short)
+	default:
+		text.WriteString(sign + strings.ReplaceAll(missing, " ", "0") + short)
+	}
+	return true
 }

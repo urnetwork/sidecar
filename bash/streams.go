@@ -429,6 +429,8 @@ type sharedInput struct {
 	shared    *sharedFile
 	// What a command read and gave back.
 	left []byte
+	// How far the commands have read.
+	place int64
 }
 
 func (self *sharedInput) Read(data []byte) (int, error) {
@@ -437,15 +439,26 @@ func (self *sharedInput) Read(data []byte) (int, error) {
 	if 0 < len(self.left) {
 		count := copy(data, self.left)
 		self.left = self.left[count:]
+		self.place += int64(count)
 		return count, nil
 	}
-	return self.reader.Read(data)
+	count, err := self.reader.Read(data)
+	self.place += int64(max(0, count))
+	return count, err
+}
+
+// The place in the file of what a command reads next, where it has some bytes ahead.
+func (self *sharedInput) offset(ahead int) int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.place - int64(ahead)
 }
 
 func (self *sharedInput) giveBack(data []byte) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.left = append(bytes.Clone(data), self.left...)
+	self.place -= int64(len(data))
 }
 
 // Standard input under a file's name, which stays open.

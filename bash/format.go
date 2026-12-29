@@ -41,6 +41,11 @@ func (self *conversion) flag(c byte) bool {
 	return true
 }
 
+// Whether it asks for more room than there is.
+func (self *conversion) isWiderThan(byteCount int64) bool {
+	return byteCount < int64(max(self.width, self.precision))
+}
+
 func (self *conversion) pad(text string) string {
 	missing := self.width - utf8.RuneCountInString(text)
 	if self.bytes {
@@ -420,6 +425,9 @@ func formatWords(ctx context.Context, call *Call) int {
 					say("`%s': invalid format character", rest[:1])
 				}
 				return 1
+			}
+			if one.isWiderThan(call.Settings.HoldByteCount) {
+				return call.Fail("%s", errHoldLimit)
 			}
 			text = rest
 			one.bytes = bytes

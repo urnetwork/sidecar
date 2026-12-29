@@ -103,16 +103,26 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 	}
 	command, err := self.shell.command(ctx, &call, args[0])
 	if err != nil {
-		name := quoteName(args[0])
-		if self.Name == "env" {
-			name = quoteOperand(args[0])
-		}
+		name, text, status := quoteName(args[0]), errorText(err), StatusCannotRun
 		if err == errNoCommand {
-			fmt.Fprintf(self.Stderr, "%s: %s: No such file or directory\n", self.Name, name)
-			return StatusNotFound
+			text, status = "No such file or directory", StatusNotFound
 		}
-		fmt.Fprintf(self.Stderr, "%s: %s: %s\n", self.Name, name, errorText(err))
-		return StatusCannotRun
+		switch self.Name {
+		case "env", "timeout":
+			name = quoteOperand(args[0])
+			if err == ErrIsDirectory {
+				// a folder can't be run, which the system says so
+				text = errorText(fs.ErrPermission)
+			}
+		}
+		if self.Name == "timeout" {
+			name = "failed to run command " + name
+		}
+		fmt.Fprintf(self.Stderr, "%s: %s: %s\n", self.Name, name, text)
+		if self.Name == "env" && status == StatusNotFound && strings.ContainsAny(args[0], " \t") {
+			fmt.Fprintf(self.Stderr, "env: use -[v]S to pass options in shebang lines\n")
+		}
+		return status
 	}
 	status := command(ctx, &call)
 	if call.sayClosed() {
@@ -131,6 +141,9 @@ func (self *Call) openInput(ctx context.Context, name string) (io.ReadCloser, er
 
 // Opens a file, or one of the call's own streams by its device's name.
 func (self *Call) openStream(ctx context.Context, name string, flag int) (File, error) {
+	if name == "" {
+		return nil, pathError("open", name, fs.ErrNotExist)
+	}
 	switch full := self.Path(name); full {
 	case "/dev/stdin", "/dev/fd/0":
 		return streamFile{Reader: self.Stdin, Writer: io.Discard}, nil
@@ -145,7 +158,11 @@ func (self *Call) openStream(ctx context.Context, name string, flag int) (File, 
 				return nil, pathError("open", name, ErrNotDirectory)
 			}
 		}
-		return self.Files.Open(ctx, full, flag)
+		file, err := self.Files.Open(ctx, full, flag)
+		if err != nil {
+			return nil, self.shell.madeError(ctx, full, flag, err)
+		}
+		return file, nil
 	}
 }
 

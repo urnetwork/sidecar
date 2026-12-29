@@ -54,6 +54,19 @@ func (zeroReader) Read(buffer []byte) (int, error) {
 	return len(buffer), nil
 }
 
+// A device has no end, so that it is the run's end which ends a command that reads one.
+type deviceReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (self *deviceReader) Read(buffer []byte) (int, error) {
+	if err := self.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return self.reader.Read(buffer)
+}
+
 // An open device.
 type deviceFile struct {
 	io.Reader
@@ -68,7 +81,7 @@ func (self *deviceFiles) Open(ctx context.Context, name string, flag int) (File,
 		return self.Files.Open(ctx, name, flag)
 	}
 	if read := nameDevices[device]; read != nil {
-		return deviceFile{Reader: read()}, nil
+		return deviceFile{Reader: &deviceReader{ctx: ctx, reader: read()}}, nil
 	}
 	if pipe := self.pipe(name); pipe != nil {
 		return pipe.consumer(), nil
