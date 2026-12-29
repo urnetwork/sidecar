@@ -312,3 +312,56 @@ func TestScanEvsPathMapStoredTailChecksEveryItemInBothFormats(t *testing.T) {
 		}
 	}
 }
+
+// A tail reads the same however its push's parts cut it, a move over several parts included, and one that a part is missing
+// of, or that isn't the one that the push signed, is refused.
+func TestEvsPathTailPartsJoinsWhatThePartsCut(t *testing.T) {
+	items := [][]byte{}
+	for i := range 3 {
+		path := EvsTokenPath{EvsToken{byte(i + 1)}}
+		item, err := proto.Marshal(&protocol.EvsPathMove{
+			NewTokenPath: path.Components(), SealedName: bytes.Repeat([]byte{5}, 3+i),
+			Sources: []*protocol.EvsSourcePath{{Epoch: 1, TokenPath: path.Components()}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, item)
+	}
+	tail := evsJoinItems(items)
+	digest := sha256.Sum256(tail)
+	push := &protocol.EvsPush{PathEpoch: 2, PathTailSha256: digest[:]}
+	read := func(slices ...[]byte) (EvsTokenPath, error) {
+		found := EvsTokenPath{}
+		parts := NewEvsPathTailParts(push)
+		for _, slice := range slices {
+			sections := &EvsPayload{}
+			sections.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_TAIL_MOVES, slice)
+			if err := parts.Add(&EvsCheckedPart{sections: sections}, func(move *EvsScannedPathMove) error {
+				found = append(found, move.Path...)
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+		return found, parts.Finish()
+	}
+	want := EvsTokenPath{EvsToken{1}, EvsToken{2}, EvsToken{3}}
+	for first := range len(tail) + 1 {
+		for second := first; second <= len(tail); second += 1 {
+			if found, err := read(tail[:first], tail[first:second], tail[second:]); err != nil || !found.Equal(want) {
+				t.Fatalf("cut at %d and %d: %v, %v", first, second, found, err)
+			}
+		}
+	}
+	other := bytes.Clone(tail)
+	other[len(other)-1] ^= 1
+	for _, slices := range [][][]byte{{tail[:9]}, {tail[:len(tail)-1]}, {evsJoinItems(items[:2])}, {tail, tail}, {}} {
+		if _, err := read(slices...); !errors.Is(err, ErrEvsPushInvalid) {
+			t.Fatalf("%d slices that aren't the tail: %v", len(slices), err)
+		}
+	}
+	if _, err := read(other); err == nil {
+		t.Fatal("another tail than the signed one was taken")
+	}
+}

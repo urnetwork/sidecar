@@ -340,6 +340,12 @@ func TestReadByNumberFindsAPathInATailInParts(t *testing.T) {
 	}
 	fixture.requireNumberInEpoch("a tail in parts", 2, 3, 3, 1, "late")
 
+	// the tail's parts count as the map's do, each before it is read
+	fixture.engine.settings.ReadPathMapMaxByteCount = 1024 * 1024
+	requests := fixture.host.Blobs.WatchRequests("meta-1")
+	if recorder := fixture.call(token, http.MethodPost, "/read", fixture.epochRead(2, 3, "late")); recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a tail past the bound: status %d after %v", recorder.Code, requests())
+	}
 }
 
 // Changes too many to stand in their statement: the entry's oldest version tells its token path from the change list that

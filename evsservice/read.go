@@ -216,7 +216,7 @@ type readAttempt struct {
 	// format 2: the repo's drops as this read found them, and the DROP statements and bodies it has carried
 	// (read_drop.go)
 	drops *readDrops
-	// The bytes of path map parts read so far (read_older_epochs.go).
+	// The bytes of path map parts, and of the parts of a tail in parts, read so far (read_older_epochs.go).
 	pathMapByteCount int64
 }
 

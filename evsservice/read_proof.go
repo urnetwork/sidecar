@@ -218,6 +218,16 @@ func (self *readPushes) checkedPart(push *readPush, part int) (*sidecar.EvsCheck
 	if checked, ok := push.checkedParts[part]; ok {
 		return checked, nil
 	}
+	checked, err := self.readPart(push, part)
+	if err != nil {
+		return nil, err
+	}
+	push.checkedParts[part] = checked
+	return checked, nil
+}
+
+// checkedPart's read, which keeps nothing.
+func (self *readPushes) readPart(push *readPush, part int) (*sidecar.EvsCheckedPart, error) {
 	sealPart := push.sealParts[part]
 	record, err := self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, sealPart.Place)
 	if err != nil {
@@ -241,7 +251,6 @@ func (self *readPushes) checkedPart(push *readPush, part int) (*sidecar.EvsCheck
 	if checked.Root != sealPart.ChangesRoot {
 		return nil, fmt.Errorf("%w: a part whose changes_root the seal does not name", ErrEvsStatementMismatch)
 	}
-	push.checkedParts[part] = checked
 	return checked, nil
 }
 

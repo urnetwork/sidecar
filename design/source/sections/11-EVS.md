@@ -1764,8 +1764,9 @@ epochs    a request names a path only in epochs at or above its floor (11.6's re
           only in a statement under its own epoch's tokens; evs then finds the path's token path there itself: the
           oldest version its entry holds was recorded with its place in its statement (11.7's holds row), and right
           above the last statement of an older epoch stands the PATH_EPOCH that ended it, whose committed map or tail
-          (11.6) moves the path from each epoch before. It searches the map's parts by their order, reading at most
-          EvsSettings.ReadPathMapMaxByteCount (128 MiB) of them a request, past which, as where a part is missing, it
+          (11.6) moves the path from each epoch before. It searches the map's parts by their order and a tail in
+          parts one part after the other, holding one at a time and reading at most
+          EvsSettings.ReadPathMapMaxByteCount (128 MiB) of both a request, past which, as where a part is missing, it
           answers 503, unfinished. No request names more than before and evs keeps nothing more; a reader still
           derives the token path of the served statement's epoch and refuses a change of another, and evs judges a
           version found so, or one that the entry holds, for drops and collected content as one of an epoch the

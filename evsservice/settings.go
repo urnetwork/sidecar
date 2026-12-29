@@ -275,10 +275,10 @@ type EvsSettings struct {
 	// none. 16,384, 256 log pages: a reading (question evs-read-earlier-lives-scan-bound). Non-negative: 0 reads
 	// no log page.
 	ReadVersionScanCount int
-	// The most bytes of path map parts one read request reads to follow a path by number across cut-overs whose older
-	// epochs it doesn't name (§11.9's epochs row), past which it answers 503, the read unfinished. 128 MiB: a search
-	// through the most parts a map has, 1,024, reads at most eleven of 8 MiB, and most maps have one. Non-negative: 0
-	// reads no map.
+	// The most bytes of path map parts, and of the parts of a tail in parts, one read request reads to follow a path by
+	// number across cut-overs whose older epochs it doesn't name (§11.9's epochs row), past which it answers 503, the
+	// read unfinished. 128 MiB: a search through the most parts a map has, 1,024, reads at most eleven of 8 MiB, and
+	// most maps have one. Non-negative: 0 reads no map.
 	ReadPathMapMaxByteCount int64
 	// The most versions between a reader's pin and the window whose statements a read looks through for the proofs
 	// that they left a path alone (§11.9's reply row). A reader further behind re-pins at the head past its catch-up
