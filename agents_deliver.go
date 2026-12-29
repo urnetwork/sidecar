@@ -414,7 +414,7 @@ func (self *AgentInboxWatch) run() {
 		defer self.stopTeamChanges()
 	}
 	pause := &agentsWatchPause{settings: self.settings}
-	// ends the wait for the read after a pass that went on without a card its store would not give
+	// ends the wait for the read after a pass that went on without a card its store would not give, or a lease
 	stopAgain := func() bool { return false }
 	defer func() { stopAgain() }()
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
@@ -438,7 +438,10 @@ func (self *AgentInboxWatch) run() {
 			return
 		}
 		wait := pause.after(err)
-		if err != nil {
+		if pause.withoutLease(err, wait) {
+			stopAgain = self.clock.AfterFunc(wait, self.signal)
+			wait = self.settings.WatchPassMinInterval
+		} else if err != nil {
 			// the next pass tries again
 			self.signal()
 		} else if 0 < len(self.client.goneWithout(started)) {
@@ -486,6 +489,29 @@ func (self *agentsWatchPause) after(err error) time.Duration {
 	}
 	self.failed = min(max(2*self.failed, first), self.settings.WatchRetryWait)
 	return self.failed
+}
+
+// Whether a pass that answered err read all it should and only lacks a lease of a repo, for longer than the least time
+// between two passes. The watch hears of every change in the other repos, so its pause doesn't hold those up: evs may refuse
+// the lease for as long as the watch runs, past its limit of leases above all.
+func (self *agentsWatchPause) withoutLease(err error, wait time.Duration) bool {
+	var unleased *agentsUnleasedError
+	return errors.As(err, &unleased) && self.settings.WatchPassMinInterval < wait
+}
+
+// Why a watch has no lease of a repo, as the answer of a pass that failed at nothing else.
+type agentsUnleasedError struct {
+	err error
+}
+
+// See error.
+func (self *agentsUnleasedError) Error() string {
+	return "no change of a repo is heard yet: " + self.err.Error()
+}
+
+// What evs answered.
+func (self *agentsUnleasedError) Unwrap() error {
+	return self.err
 }
 
 // Leases repoId's inbox/ once (§11.10), each change signalling the watch. An error where it could not: the watch hears
@@ -662,13 +688,14 @@ func (self *AgentInboxWatch) pass() error {
 			}
 		}
 	}()
+	var leaseErr error
 	for _, repoId := range repoIds {
 		repo := self.client.args.Repo(repoId)
 		if repo == nil {
 			continue
 		}
-		if err := self.lease(repoId, repo); err != nil && firstErr == nil {
-			firstErr = err
+		if err := self.lease(repoId, repo); err != nil && leaseErr == nil {
+			leaseErr = &agentsUnleasedError{err: err}
 		}
 		threads, err := self.client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
@@ -691,6 +718,9 @@ func (self *AgentInboxWatch) pass() error {
 				firstErr = err
 			}
 		}
+	}
+	if firstErr == nil {
+		return leaseErr
 	}
 	return firstErr
 }
