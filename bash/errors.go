@@ -23,6 +23,9 @@ var (
 	errHoldLimit = errors.New("too large to hold in memory")
 	errLineLimit = errors.New("a line is too long")
 	errNoCommand = errors.New("No such file or directory")
+	// Bytes that are no characters of the script's locale.
+	errMultibyte = errors.New("Invalid or incomplete multibyte or wide character")
+	errOwnOutput = errors.New("input file is output file")
 )
 
 // An error in the words GNU's commands use for it, without the path io/fs puts before it.

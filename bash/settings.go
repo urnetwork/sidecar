@@ -23,7 +23,7 @@ type Settings struct {
 	LinkCount int
 	// How many scripts may run inside each other.
 	ScriptDepth int
-	// The number process substitutions count on from, above those a script's redirections take.
+	// The number that process substitutions count down from, above those a script's redirections take.
 	SubstitutionNumber int
 	// How many names mktemp draws before it gives up.
 	NameAttemptCount int
@@ -39,6 +39,8 @@ type Settings struct {
 	WalkDepth int
 	// The copy buffer of commands that pass bytes through.
 	CopyByteCount int
+	// How often tail -f looks whether a file has grown, but where its -s says.
+	FollowInterval time.Duration
 	// The longest sleep. A longer one ends there, as its script would.
 	SleepTimeout time.Duration
 }
@@ -63,6 +65,7 @@ func DefaultSettings() *Settings {
 		SubstitutionNumber:  63,
 		WalkDepth:           256,
 		CopyByteCount:       64 * 1024,
+		FollowInterval:      time.Second,
 		SleepTimeout:        60 * time.Second,
 	}
 }

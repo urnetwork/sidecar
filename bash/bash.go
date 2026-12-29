@@ -31,6 +31,8 @@ const (
 	StatusCannotRun = 126
 	StatusNotFound  = 127
 	StatusLimit     = 124
+	// A command whose output has no reader any more, as one that SIGPIPE ends.
+	StatusPipe = 141
 )
 
 var (
@@ -117,6 +119,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if shell.zone == nil {
 		shell.zone = time.Local
 	}
+	defer shell.dropInputs()
 	script := &script{shell: shell, name: name}
 	runner, err := script.runner(&scriptArgs{
 		environ: environment{nameValues: args.Env}, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
