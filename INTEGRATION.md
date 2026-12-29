@@ -24361,7 +24361,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | MODEL | 10 | 4 | 5 | 1 | 11 | 11 | 20 | 0 | 5 |
 | GATE | 4 | 1 | 3 | 0 | 4 | 4 | 3 | 0 | 2 |
 | PAY | 7 | 2 | 5 | 0 | 7 | 7 | 40 | 0 | 4 |
-| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 32 | 0 | 5 |
+| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 33 | 0 | 5 |
 | ENC | 7 | 2 | 5 | 0 | 7 | 7 | 30 | 4 | 4 |
 | TOOL | 4 | 2 | 2 | 0 | 4 | 4 | 19 | 0 | 4 |
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
@@ -24399,7 +24399,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
 | WASM | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **629** | **30** | **51** |
+| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **630** | **30** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24641,7 +24641,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [BOT-1](#bot-1) | P0 | hosted, store, island | `HostedFiles` (hosted) | — |
 | [BOT-2](#bot-2) | P1 | default | `ChildLoop`, `HostedFanout`, `HostedHiring` (default) | — |
 | [BOT-3](#bot-3) | P0 | hosted, store | `Asked`, `Conversation`, `Team` (hosted) | — |
-| [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `NotChecked`, `OtherWriter`, `Shared`, `Storage`, `Terminal` (hosted) | — |
+| [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `NotChecked`, `OtherWriter`, `Shared`, `ShownAgain`, `Storage`, `Terminal` (hosted) | — |
 | [BOT-5](#bot-5) | P1 | node | `DeskSession`, `OtherMember`, `Page`, `Terminal` (node) | — |
 | [BOT-6](#bot-6) | P0 | recorded-harnesses | `EveryHarness`, `HostedRecorded` (recorded-harnesses) | live leg: each vendor's release |
 | [BOT-7](#bot-7) | P1 | scripted-model, lean-test-policy | `Backstops`, `HostedRecordAndTaint`, `OnPlan` (scripted-model) | live leg: one model the harness bench measured lean |
