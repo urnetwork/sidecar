@@ -71,7 +71,7 @@
 //
 // Safe for concurrent use: one Sync a log at a time, one answering for each asked for before it began, and Entries any
 // time. Barriers, keyed by the log:
-// record.sync.before once a sync has marked the log incomplete and before it reads, record.read.before and .after
+// record.sync.before once a sync holds the log and before it reads, record.read.before and .after
 // around a stream's read, and record.view.wait where a search view finds the log being read and waits.
 
 package sidecar
