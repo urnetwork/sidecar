@@ -1720,14 +1720,15 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           path holds no version at answering its newest version below it, so History walks a removed path's
           versions and, across a removal, the life it ended, and stops with an alarm on a walk that does not
           descend (owner decision 380); a standing directory keeps no versions and answers any number as it stands,
-          where History ends with no alarm once a head read shows it there; below a re-created path's entry and the
-          window evs reads the ref's statements, newest first through their log pages, in the epochs the request
-          names the path in, at most
+          where History ends with no alarm once a head read shows it there; below what the path's entry and the
+          window hold evs reads the ref's statements, newest first through their log pages, in the epochs the request
+          names the path in and in older ones by what evs keeps of each cut-over (epochs, below), at most
           EvsSettings.ReadVersionScanCount versions (16,384, about 256 log pages), past which it answers 503,
           unfinished, never "nothing", History then ending with BelowUnknown, Lookup answering unknown and a mailcfg
-          reader keeping the record unknown to Resolve, as one past its replay bound; the scan ends at the newest
-          cut-over below the creation, a request naming the path only in epochs at or above its floor, so a fresh
-          reader judges a re-creation across a cut-over on its new life alone, and from the review phase
+          reader keeping the record unknown to Resolve, as one past its replay bound; where the request doesn't name
+          the older epoch, the scan ends at a cut-over that no version or removal of the path stands between and a
+          creation above it, so a fresh reader judges a re-creation across a cut-over on its new life alone, and from
+          the review phase
           mailcfg's readers replay as §15.16's row says, so no evs answer below a creation decides a mail
           record (owner decision 568); a replaced versionless version
           answering `collected` for its content, a listed one `drop_pending` {drop_id, not_before_ms} or
@@ -1758,6 +1759,19 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           past the first each in a frame of its own (continues), so any directory within its 448 KiB lists in any
           fold state while a frame stays within 1 MiB + 64 KiB, and a frame evs cannot encode is logged and ends
           the stream with an error frame, never silently (owner decision 378); then the records and slots it names
+epochs    a request names a path only in epochs at or above its floor (11.6's read row), so once the copy dropped a
+          source, a reader with no evidence of that epoch names the current one alone, while an older version stands
+          only in a statement under its own epoch's tokens; evs then finds the path's token path there itself: the
+          oldest version its entry holds was recorded with its place in its statement (11.7's holds row), and right
+          above the last statement of an older epoch stands the PATH_EPOCH that ended it, whose committed map or tail
+          (11.6) moves the path from each epoch before. It searches the map's parts by their order, reading at most
+          EvsSettings.ReadPathMapMaxByteCount (128 MiB) of them a request, past which, as where a part is missing, it
+          answers 503, unfinished. No request names more than before and evs keeps nothing more; a reader still
+          derives the token path of the served statement's epoch and refuses a change of another, and evs judges a
+          version found so for drops and collected content as one of an epoch the request names. A path removed
+          before a cut-over and not made again is in no map, so a reader with no evidence of the older epoch reads
+          it absent, as it does any removed path while a source stands (11.6), while a device whose record of the
+          path is of that epoch still names it there
 client    the reading client takes a reply's objects, its records, slots, ranges, statements and proofs, into Blobs
           that share one budget for the read (11.15), never a buffer of its own for each object, so a read of 64
           paths and 32 MiB of ranges holds at most that budget in memory beside the frame it decodes (owner decision
@@ -1781,8 +1795,9 @@ rounds    the head first, from the cache; then the entries and, for a path a ver
           change-list ranges its proofs need and one range GET per uncached statement after the pin in the next:
           2-3 GETs, plus those statements, in two store round trips, 20-50 ms (owner decision 2); one more round
           when the head is not cached, its cluster GET preceding the entries; plus at most two cached log-page GETs
-          when an entry's push is older than the window, and a read by number below a re-created path its scan's
-          log pages, at most about 256 (reply, above; owner decision 568); segments up to 256 KiB are read whole and
+          when an entry's push is older than the window, and a read by number below the path's entry its scan's
+          log pages, at most about 256 (reply, above; owner decision 568), and the map parts it searches (epochs,
+          above); segments up to 256 KiB are read whole and
           larger ones in 64 KiB-aligned ranges
 reader    checks each returned statement's signature against its config's writer set and the ref rules, and the
           chain from its pin to C_v; for each entry version, that it hashes to its statement's entry_sha256

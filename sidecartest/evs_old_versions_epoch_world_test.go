@@ -90,3 +90,127 @@ func TestEvsHistoryGoesOnBelowARemovalOnACachedHeadEndToEnd(t *testing.T) {
 	}
 	world.requireWholeHistory("copied", "docs/a", contents)
 }
+
+func TestEvsOldVersionsReadPastAPathEpochEndToEnd(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// the file's contents in order in each path epoch, empty for its removal and "docs" for its directory's
+		steps [][]string
+	}{
+		{name: "more versions than an entry holds", steps: [][]string{{"1", "2", "3", "4", "5", "6"}, {"7"}, {"8"}}},
+		{name: "an entry's worth after the epoch", steps: [][]string{{"1", "2"}, {"3", "4", "5", "6", "7"}, {"8", "9", "10", "11", "12"}}},
+		{name: "removed and made again before it", steps: [][]string{{"1", "2", "", "3"}, {"4", "5", "6", "7"}, {"8"}}},
+		{name: "removed after it", steps: [][]string{{"1", "2", "3", "4", "5"}, {"6", ""}}},
+		{name: "removed and made again after it", steps: [][]string{{"1", "2"}, {"3", "", "4"}, {"5", "6", "7", "8"}}},
+		{name: "its directory removed after it", steps: [][]string{{"1", "2"}, {"3", "docs"}}},
+		{name: "its directory removed and made again after it", steps: [][]string{{"1", "2"}, {"docs", "3"}, {"4"}}},
+	} {
+		for _, copiedFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, copied first %t", c.name, copiedFirst), func(t *testing.T) {
+				world := newEpochWorld(t)
+				w := world.device("w", nil)
+				contents := map[uint64][]byte{}
+				step := func(step string) {
+					t.Helper()
+					if removed := map[string]string{"": "docs/a", "docs": "docs"}[step]; removed != "" {
+						if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: removed, Remove: true}); err != nil {
+							t.Fatal(err)
+						}
+						return
+					}
+					content := versionlessContent("version "+step, 40*1024)
+					written, err := w.writeSetting("docs/a", content, sidecar.EvsVersioningOn)
+					if err != nil {
+						t.Fatal(err)
+					}
+					contents[written.PathVersion] = content
+				}
+				copied := func(epoch uint64) {
+					t.Helper()
+					if result := world.copyInto(world.mainRefId(w), epoch); !result.SourcesDropped {
+						t.Fatalf("the copy into epoch %d: %+v", epoch, result)
+					}
+					world.requireWholeHistory(fmt.Sprintf("epoch %d copied", epoch), "docs/a", contents)
+				}
+				for i, steps := range c.steps {
+					epoch := uint64(i + 1)
+					if 1 < epoch {
+						world.cutOver(w, epoch)
+						world.requireWholeHistory(fmt.Sprintf("epoch %d begun", epoch), "docs/a", contents)
+						if copiedFirst {
+							copied(epoch)
+						}
+					}
+					for _, name := range steps {
+						step(name)
+					}
+					// a removed file's name goes to evs only once the head lists no source (§11.6's read row)
+					if last := steps[len(steps)-1]; copiedFirst || epoch == 1 || last != "" && last != "docs" {
+						world.requireWholeHistory(fmt.Sprintf("written in epoch %d", epoch), "docs/a", contents)
+					}
+					if 1 < epoch && !copiedFirst {
+						copied(epoch)
+					}
+				}
+			})
+		}
+	}
+}
+
+// An erasure by a device that never read the file reaches its versions of an older epoch too: their keys go, and none of
+// them opens by its number afterwards, though evs finds each of them (§11.13's erasure row, QD-1109).
+func TestEvsFileErasePastAPathEpochDestroysEveryKeyEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	world.allowDrops()
+	w := world.device("w", nil)
+	if _, err := w.write("team/keep.bin", versionlessContent("kept", 2*1024)); err != nil {
+		t.Fatal(err)
+	}
+	before, path := world.slotKeys(), "team/secret.bin"
+	contents := map[uint64][]byte{}
+	write := func(label string) {
+		t.Helper()
+		content := versionlessContent(label, 2*1024)
+		written, err := w.write(path, content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents[written.PathVersions[0]] = content
+	}
+	for i := range 6 {
+		if i == 2 {
+			// the first two are of an earlier life
+			if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Remove: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(fmt.Sprintf("secret %d", i))
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	world.cutOver(w, 2)
+	if copied := world.copyInto(world.mainRefId(w), 2); !copied.SourcesDropped {
+		t.Fatalf("the copy: %+v", copied)
+	}
+	kept := world.slotKeys()
+	for i := range 5 {
+		write(fmt.Sprintf("later secret %d", i))
+	}
+	slots = append(slots, epochNewSlots(kept, world.slotKeys())...)
+	world.requireWholeHistory("before the erasure", path, contents)
+	if _, err := world.device("w", nil).eraseFile(path); err != nil {
+		t.Fatalf("the erasure: %v", err)
+	}
+	for _, slotId := range slots {
+		if count := world.slotKeyCount(slotId); 0 < count {
+			t.Errorf("slot %s of the erased versions holds %d keys", slotId, count)
+		}
+	}
+	fresh := world.device("r", nil)
+	for number := range contents {
+		out := &bytes.Buffer{}
+		if _, err := fresh.repo.ReadVersion(world.ctx, &sidecar.EvsReadArgs{Path: path, Version: number}, out); err == nil {
+			t.Errorf("version %d opened after the erasure, %d bytes", number, out.Len())
+		}
+	}
+	world.requireReads("after the erasure", "team/keep.bin", versionlessContent("kept", 2*1024))
+}
