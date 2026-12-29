@@ -385,6 +385,35 @@ func TestStoreRouteReadsADelegationsKeyAtBothStores(t *testing.T) {
 	stores.requireAsked(t, 1, 1)
 }
 
+// The setup's one upload of that key, and the upkeep's, go to both stores, and the hosted one's answer counts: the NAS may be
+// off for the whole move, or have handed on the log that the Delegation is in.
+func TestStoreRouteUploadsADelegationsKeyWhileHomeIsSilent(t *testing.T) {
+	configRepoId, moved := NewId(), NewId()
+	stores := newTestTwoStores(t, []Id{configRepoId}, []Id{moved})
+	stores.gkm.SetRepoScopes([]GkmRepoScope{{RepoId: configRepoId, Role: GkmScopeRoleRead}})
+	upload := func() error {
+		return stores.gkm.UploadDelegationKey(t.Context(), bytes.Repeat([]byte{1}, gkmDelegationIdByteCount), bytes.Repeat([]byte{2}, gkmXWingPublicKeyByteCount))
+	}
+	if err := upload(); err != nil {
+		t.Fatal(err)
+	}
+	stores.requireAsked(t, 1, 0)
+	stores.home.set(func() { stores.home.silent = true })
+	if err := upload(); err == nil {
+		t.Fatal("no store took the key, and the upload succeeded")
+	}
+	stores.home.taken()
+	stores.repos.add(moved)
+	if err := upload(); err != nil || len(stores.hosted.taken()) != 1 {
+		t.Fatalf("the hosted store has no key while home is silent: %v", err)
+	}
+	stores.home.set(func() { stores.home.silent = false })
+	stores.hosted.set(func() { stores.hosted.statuses = []int{http.StatusConflict} })
+	if err := upload(); !IsGkmStatus(err, http.StatusConflict) {
+		t.Fatalf("the hosted store's refusal: %v", err)
+	}
+}
+
 // The hosted store's log client while home is in use: only api's word that it has no log sends the device back.
 func TestStoreRouteOfTheLog(t *testing.T) {
 	stores := newTestTwoStores(t, nil, nil)
@@ -530,12 +559,64 @@ func TestGkmUpkeepRenewsTheHostedKeyWhileHomeIsSilent(t *testing.T) {
 	}
 }
 
+// The reader key of this device's forwarding Delegation is put at gkm once by its setup, and a store that the network moved
+// to has none of it, so the upkeep puts it there again as the store is read: at a move, once a day, and while the hosted
+// store holds a part of the repos.
+func TestGkmUpkeepKeepsTheForwardingKeyAtGkm(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t)
+	settings := DefaultGkmSettings()
+	api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}}
+	delegationId, readerKey := []byte("the phone's Delegation"), []byte("its component's key")
+	fixture.upkeep.args.Api = api
+	fixture.upkeep.args.forwardingKey = func() ([]byte, []byte, error) { return delegationId, readerKey, nil }
+	requireSent := func(when string, want int) {
+		t.Helper()
+		if len(api.delegationKeys) != want || !bytes.Equal(api.delegationKeys[want-1], append(bytes.Clone(delegationId), readerKey...)) {
+			t.Fatalf("%s: the key was sent %d times, not %d: %q", when, len(api.delegationKeys), want, api.delegationKeys)
+		}
+	}
+	for range 2 {
+		fixture.upkeep.pass(t.Context())
+	}
+	requireSent("at the start", 1)
+	fixture.clock.Advance(settings.ReaderKeySelfCheckInterval)
+	fixture.upkeep.pass(t.Context())
+	requireSent("a day later", 2)
+	fixture.clock.Advance(settings.UpkeepInterval)
+	fixture.upkeep.CheckReaderKey()
+	fixture.upkeep.pass(t.Context())
+	requireSent("a store that lost its keys", 3)
+	fixture.clock.Advance(settings.UpkeepInterval)
+	api.beside.Store(true)
+	fixture.upkeep.pass(t.Context())
+	requireSent("the first repo at the hosted store", 4)
+	// a store that does not take it is asked again with the next pass
+	fixture.clock.Advance(settings.ReaderKeySelfCheckInterval)
+	api.delegationKeyErr = &GkmError{Status: http.StatusConflict}
+	fixture.upkeep.pass(t.Context())
+	requireSent("refused", 5)
+	api.delegationKeyErr = nil
+	for range 2 {
+		fixture.upkeep.pass(t.Context())
+	}
+	requireSent("taken", 6)
+	delegationId = nil
+	fixture.clock.Advance(settings.ReaderKeySelfCheckInterval)
+	fixture.upkeep.pass(t.Context())
+	if len(api.delegationKeys) != 6 {
+		t.Fatalf("a device that forwards for no app sent %q", api.delegationKeys[6:])
+	}
+}
+
 type gkmTestTwoStoresApi struct {
 	*gkmTestUpkeepApi
 	hosted *gkmTestUpkeepApi
 	beside atomic.Bool
 	// the store at home answers nothing
 	homeSilent atomic.Bool
+	// each Delegation's id and key as sent, refused ones too, and what the next answer
+	delegationKeys   [][]byte
+	delegationKeyErr error
 }
 
 func (self *gkmTestTwoStoresApi) hostedBeside() bool { return self.beside.Load() }
@@ -566,4 +647,9 @@ func (self *gkmTestTwoStoresApi) ReaderKey(ctx context.Context, sidecarId Id) (*
 		return nil, err
 	}
 	return self.at(ctx).ReaderKey(ctx, sidecarId)
+}
+
+func (self *gkmTestTwoStoresApi) UploadDelegationKey(ctx context.Context, delegationId []byte, readerKey []byte) error {
+	self.delegationKeys = append(self.delegationKeys, append(bytes.Clone(delegationId), readerKey...))
+	return self.delegationKeyErr
 }

@@ -1067,7 +1067,9 @@ func gkmDelegationKeyRoutePath(delegationId []byte) (string, error) {
 // the sidecar that signed the Delegation (DESIGN-DETAILS 4.2.6's S3), under a token holding r, rw or admin on some
 // repo. gkm creates the object once, holding the key to the Delegation's row in its newest state: a 409 while that
 // state does not hold the row yet, which the same call answers once it does, and the same bytes again answer
-// success, so a retry after a lost answer is safe.
+// success, so a retry after a lost answer is safe. While the network's storage moves it goes to both stores, and the hosted
+// one's answer counts: each device that seals to the key asks that store too (DelegationKeys), and the one at home may be
+// off, or have handed on the log that the row is in. The upkeep sends the key again (gkm_upkeep.go).
 func (self *GkmApi) UploadDelegationKey(ctx context.Context, delegationId []byte, readerKey []byte) error {
 	path, err := gkmDelegationKeyRoutePath(delegationId)
 	if err != nil {
@@ -1081,10 +1083,10 @@ func (self *GkmApi) UploadDelegationKey(ctx context.Context, delegationId []byte
 		return err
 	}
 	call := &gkmCall{route: "PUT /gkm/delegation-keys/{delegation_id}", method: http.MethodPut, path: path, scopes: scopes, body: bytes.Clone(readerKey)}
-	if _, _, err = self.do(ctx, call); err != nil || !self.hostedBeside() {
-		return err
+	_, _, err = self.do(ctx, call)
+	if self.hostedBeside() {
+		_, _, err = self.do(context.WithValue(ctx, gkmHostedKey{}, true), call)
 	}
-	_, _, err = self.do(context.WithValue(ctx, gkmHostedKey{}, true), call)
 	return err
 }
 

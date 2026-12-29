@@ -4031,9 +4031,12 @@ copy      per repo, the source's committed history in version order through the 
           the quota gate kept: its group's GroupForm, ladder and RecoveryWraps first, through gkm's re-seed routes,
           a whole move carrying the store's gkm objects byte for byte by POST /gkm/repos/<id>/migrate, one object
           a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
-          by each device's upkeep (QD-1547). While both stores are in use a device that seals something of a repo to
-          another device reads that one's key where the repo is, and then at the other store: a device let in
-          during the move has published its key at one of them alone;
+          by each device's upkeep (QD-1547), and with them the reader key of the device's forwarding Delegation, so
+          that its app's VPN component stays a reader of the config. Neither waits for the store at home to answer:
+          one that is off for longer than a key lasts keeps no device from the repos that have moved. While both
+          stores are in use a device that seals something of a repo to another device reads that one's key where the
+          repo is, and then at the other store: a device let in during the move has published its key at one of them
+          alone;
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
           last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
           DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the

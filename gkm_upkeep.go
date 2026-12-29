@@ -24,6 +24,10 @@
 //     network's store builds an upkeep there, which hears of no move and finds a key that the keychain says went up:
 //     its first check is tried again as an upload is too, until the store it began at answers it. Until gkm answers
 //     any of these, CurrentReaderKeySha256 names none, so no late ask is spent on a key that no holder can read.
+//   - The forwarding Delegation's reader key (bridge_setup_forward.go), where this device's app forwards by one: put at
+//     gkm again after each self-check that gkm answered. The setup puts it there once, a store's move carries it as
+//     little as the ReaderKey, and a gkm without it leaves the app's VPN component out of the config's next key. gkm
+//     answers the same bytes again as it did the first, so nothing is read back.
 //
 // One pass does each of these that is due, at start, every UpkeepInterval and at every resync of the hint intake. A
 // step that fails waits for the next pass, and no step blocks another, but for the ReaderKey's upload, which is tried
@@ -71,6 +75,17 @@ const gkmUpkeepReaderKeyPrefix = "readerkey/"
 type gkmUpkeepHosted interface {
 	hostedBeside() bool
 }
+
+// An api that keeps a forwarding Delegation's reader key (GkmApi).
+type gkmUpkeepDelegationKeys interface {
+	UploadDelegationKey(ctx context.Context, delegationId []byte, readerKey []byte) error
+}
+
+var _ gkmUpkeepDelegationKeys = (*GkmApi)(nil)
+
+// This device's forwarding Delegation in networkId and the public reader key of the app's VPN component under it, nil for
+// none. Nil in a build without forwarding's setup (bridge_setup_forward.go).
+var sidecarForwardingReaderKey func(sidecar *Sidecar, networkId Id) (delegationId []byte, readerKey []byte, err error)
 
 // A ReaderKey record's format: version | signed_at_ms | not_after_ms | uploaded | seed | signed, integers big
 // endian, the signed bytes after their u32 length, which GkmSettings.ReaderKeySignedMaxByteCount bounds.
@@ -135,6 +150,8 @@ type GkmUpkeepArgs struct {
 	Log   Logger
 	// Whether Clock shows api's time by now, false until an answer of api's has set it. nil is a clock that is right.
 	clockRead func() bool
+	// This device's forwarding Delegation and its reader key, nil for none (sidecarForwardingReaderKey). nil has none.
+	forwardingKey func() (delegationId []byte, readerKey []byte, err error)
 	// How often repos came to the hosted store while the network's storage moves there, and a channel that closes at the
 	// next time. nil hears of none.
 	reposCame func() (count int, changed <-chan struct{})
@@ -228,6 +245,8 @@ type GkmUpkeep struct {
 	// that it was found to hold or took then
 	hostedCheckedAt time.Time
 	hostedKeySha256 []byte
+	// when the forwarding Delegation's reader key was put at gkm again
+	forwardingKeyAt time.Time
 	// the api's storeMoves when the self-check last read gkm's copy, or when the upkeep began
 	checkedStoreMoves int
 	// whether the store the upkeep began at has said what it holds of this device, or took its key (readerKeyUnread)
@@ -606,6 +625,40 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	}
 	self.noteReaderKeyUpload(ctx, err)
 	self.releaseAsks()
+	if err := self.forwardingKeyStep(ctx, now); err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[gkm] the forwarding key's upkeep: %v", err)
+	}
+}
+
+// The forwarding Delegation's reader key, put at gkm again once a self-check was answered since it last was, at the store in
+// use or at the hosted one (the file header). A failure waits for the next pass.
+func (self *GkmUpkeep) forwardingKeyStep(ctx context.Context, now time.Time) error {
+	api, ok := self.args.Api.(gkmUpkeepDelegationKeys)
+	if !ok || self.args.forwardingKey == nil {
+		return nil
+	}
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.forwardingKeyAt.Before(self.selfCheckedAt) || self.forwardingKeyAt.Before(self.hostedCheckedAt) ||
+			gkmKeptAhead(self.forwardingKeyAt, now)
+	}()
+	if !due {
+		return nil
+	}
+	delegationId, readerKey, err := self.args.forwardingKey()
+	if err != nil {
+		return err
+	}
+	if delegationId != nil {
+		if err := api.UploadDelegationKey(ctx, delegationId, readerKey); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.forwardingKeyAt = now
+	return nil
 }
 
 // hostedReaderKeyStep, its failure logged. It waits for no answer of the store in use: that one, a device at home, may be
@@ -1005,17 +1058,23 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
 	}
 	return &GkmUpkeepArgs{
-		SidecarId:  identity.SidecarId,
-		Api:        api,
-		Sign:       self.Sign,
-		Secrets:    self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
-		Hints:      hints,
-		Held:       self.gkmReaderKeyHeld,
-		Emit:       self.emitEvent,
-		Settings:   self.settings.Gkm,
-		Clock:      self.statementClock(),
-		Log:        self.log,
-		clockRead:  self.statementClockRead,
+		SidecarId: identity.SidecarId,
+		Api:       api,
+		Sign:      self.Sign,
+		Secrets:   self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
+		Hints:     hints,
+		Held:      self.gkmReaderKeyHeld,
+		Emit:      self.emitEvent,
+		Settings:  self.settings.Gkm,
+		Clock:     self.statementClock(),
+		Log:       self.log,
+		clockRead: self.statementClockRead,
+		forwardingKey: func() ([]byte, []byte, error) {
+			if sidecarForwardingReaderKey == nil {
+				return nil, nil, nil
+			}
+			return sidecarForwardingReaderKey(self, *networkId)
+		},
 		reposCame:  self.hostedReposCame.get,
 		beforeWork: self.awaitWorkItem,
 	}, nil
