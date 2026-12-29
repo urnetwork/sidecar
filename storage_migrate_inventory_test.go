@@ -200,7 +200,7 @@ func TestStorageMigrateGoesOnAfterAnError(t *testing.T) {
 func TestAMoveNamesTheRepoWithTheDamagedFile(t *testing.T) {
 	test := newStorageClashTest(t)
 	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 10)
-	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
 	groups := map[Id]error{photos.RepoId: fmt.Errorf("%w: a synthetic one", ErrStorageDamaged)}
 	test.groups = func(repoId Id) error { return groups[repoId] }
 	engine := test.engine()
@@ -218,8 +218,9 @@ func TestAMoveNamesTheRepoWithTheDamagedFile(t *testing.T) {
 		t.Fatalf("a damaged file left the move as %+v, %v", migration, err)
 	}
 	requireSays(migration, StorageRepoDamagedWords)
-	groups[photos.RepoId], groups[films.RepoId] = nil, errors.New("the disk takes no more")
-	if migration, err = engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, groups[films.RepoId]) {
+	// the file reads again, and the repo stops at something else
+	groups[photos.RepoId] = errors.New("the disk takes no more")
+	if migration, err = engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, groups[photos.RepoId]) {
 		t.Fatalf("the resumed move is %+v: %v", migration, err)
 	}
 	requireSays(migration, "")
