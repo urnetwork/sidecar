@@ -120,14 +120,6 @@ type EvsPushProvenanceCheck struct {
 	Settings *SidecarAgentSubkeySettings
 }
 
-// Whether a reader that takes this push's version into its run takes DESIGN-COMPUTE §25.10's limited_use mark with it,
-// as it takes taint from the tainted bit: where the push carries the bit. A version whose provenance is unknown, nil,
-// reads untrusted by §16's tools and takes no mark: a push from before the field carries no connected service's data,
-// and one whose record evs no longer serves is the residual the mark shares with the tainted bit's reading.
-func (self *EvsPushProvenance) MarksLimitedUse() bool {
-	return self != nil && self.LimitedUse
-}
-
 // A reader's check of a push's agent provenance: see the file header. An error wrapping ErrAgentProvenanceInvalid
 // is a signature that does not hold, which the caller alarms on; its answer still says the tainted bit and the import,
 // with no agent.
