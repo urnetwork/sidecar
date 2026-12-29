@@ -65,6 +65,21 @@ func (self *HarnessRecordForTest) Sent(ctx context.Context, run *SessionRun) err
 	return self.journal.runSent(ctx, run.RunId)
 }
 
+type harnessRecordForTestReader struct {
+	HarnessRunReader
+	record *SidecarRecord
+}
+
+func (self *harnessRecordForTestReader) runUnsent(runId Id) (bool, error) {
+	return self.record.runUnsent(runId)
+}
+
+// What a device does before it reads a run of its own back from the vault: an error where the run is to be read later.
+func (self *HarnessRecordForTest) SendBeforeRead(ctx context.Context, record *SidecarRecord, run *SessionRun) error {
+	harness := &Harness{runReader: &harnessRecordForTestReader{record: record}, journal: self.journal, clock: RealClock{}, settings: DefaultHarnessSettings()}
+	return harness.sendRun(ctx, run.RunId)
+}
+
 // Frees the run as its agent's close does.
 func (self *HarnessRecordForTest) Forget(run *SessionRun) {
 	self.journal.forget(run.RunId)

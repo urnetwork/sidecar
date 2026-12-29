@@ -1696,6 +1696,15 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 	return nodes, err
 }
 
+// See harnessUnsentRunReader.
+func (self *harnessSidecarRunReader) runUnsent(runId Id) (bool, error) {
+	record, err := self.sidecar.Record()
+	if err != nil {
+		return false, err
+	}
+	return record.runUnsent(runId)
+}
+
 // Nodes, with what the same read holds of the recorder's state.
 func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) ([]*HarnessJournalNode, *harnessRecordedRun, error) {
 	record, err := self.sidecar.Record()
