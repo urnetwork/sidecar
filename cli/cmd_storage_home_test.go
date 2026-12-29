@@ -194,7 +194,10 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 			unsaid: "restarts",
 		},
 	} {
-		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {test.move}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: test.move}}}
+		// the move into the enclave waits for the person there, and the other goes on to its end
+		done := scene.moveHome(sidecar.SidecarMigrationDone, false, sidecar.StorageHomeStageClear, scene.readmitId, "sam-laptop")
+		done.Direction = test.move.Direction
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {test.move}, {done}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: test.move}}}
 		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", test.device}, "y")
 		if !strings.HasPrefix(asked, test.asked) || strings.Contains(out, test.unsaid) {
 			t.Errorf("%s: asked %q, said:\n%s%s", name, asked, out, refusal)

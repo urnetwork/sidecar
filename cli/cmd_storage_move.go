@@ -52,14 +52,15 @@ func urStorageMoveElsewhere(migration *sidecar.DaemonStorageMigration) bool {
 	return migration.Holder != nil && migration.Reason == string(sidecar.SidecarMigrationUpgrade) && len(migration.Repos) == 0
 }
 
-// Whether the move goes no further for now: the person pays, adds credit or frees up space, another admin approves, or
-// their first device is done.
+// Whether the move goes no further for now: the person pays, adds credit, frees up space or unlocks the enclave that
+// restarted, which is a command of its own (ur storage unlock), another admin approves, or their first device is done.
 func urStorageMoveRests(migration *sidecar.DaemonStorageMigration) bool {
 	if migration.State != string(sidecar.SidecarMigrationRunning) {
 		return false
 	}
 	switch sidecar.StorageMoveWait(migration.WaitsFor) {
-	case sidecar.StorageMoveWaitCredit, sidecar.StorageMoveWaitRoom, sidecar.StorageMoveWaitPayment, sidecar.StorageMoveWaitApproval:
+	case sidecar.StorageMoveWaitCredit, sidecar.StorageMoveWaitRoom, sidecar.StorageMoveWaitPayment, sidecar.StorageMoveWaitApproval,
+		sidecar.StorageMoveWaitEnclaveRestart:
 		return true
 	case sidecar.StorageMoveWaitNone:
 		return migration.LogStep == sidecar.StorageMoveUnpaid || migration.Stage == string(sidecar.StorageMoveStageWait)
