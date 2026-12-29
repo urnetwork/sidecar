@@ -118,6 +118,18 @@ type inferEngineContentPart struct {
 	Response *string `json:"response,omitempty"`
 }
 
+// A text part says its text where that is empty too: LiteRT-LM ends its whole process at a text part without one.
+func (self *inferEngineContentPart) MarshalJSON() ([]byte, error) {
+	type part inferEngineContentPart
+	if self.Type != "text" {
+		return json.Marshal((*part)(self))
+	}
+	return json.Marshal(&struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{Type: self.Type, Text: self.Text})
+}
+
 // One OpenAI-style function call in an assistant message.
 type inferEngineFunctionCall struct {
 	Id       string                      `json:"id,omitempty"`
