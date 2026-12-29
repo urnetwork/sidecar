@@ -94,7 +94,7 @@ func (self *ComputePersonClient) Checkout(ctx context.Context, args *ComputeChec
 		if err := tiers.refusalOf(purchase); err != nil {
 			return nil, false, err
 		}
-		if current := tiers.ReviewOf(purchase); current == nil || *current != *reviewed || !current.covers(purchase) {
+		if current := tiers.ReviewOf(purchase); !current.Same(reviewed) || !current.covers(purchase) {
 			return nil, false, ErrComputeReviewMoved
 		}
 	}
