@@ -6,8 +6,8 @@ sends the request. Run the same line again to see the answer: status 1 says that
 you don't have it yet, and once they agree it lists the agents.
 
 Options:
-  --device=<device>  the device's id, which its owner can tell you; a name
-      doesn't work here
+  --device=<device>  the device's id, which ur harness register-key shows its
+      owner on that device; a name doesn't work here
   --for=<duration>  how long, such as 30m; 1h if left out
   --status  only say where a request stands, and send none
 
