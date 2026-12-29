@@ -3184,8 +3184,9 @@ setup (BRIDGE-M8-06 in S, SDK-M8-16 in C, SDK-M8-07 between them), each step ide
   C8  when a state at or past delegation_at shows forward_delegation_id live for S: promote next to current,
       re-sign every live window client, delete the old set
 when  S runs it at each new client generation of S (enrollment, re-enrollment, pairing), at any run of the
-      app 90 days or more after the last, and when no forwarding Delegation of S is live; after a
-      DelegationRevoke by a signer other than S, only once the person confirms in the app (never MCP)
+      app 90 days or more after the last, when no forwarding Delegation of S is live, and when C holds
+      nothing of the network, as in an app installed anew beside its daemon; after a DelegationRevoke by
+      a signer other than S, only once the person confirms in the app (never MCP)
 kill  around S2: a repeat posts the recorded bytes again, and a copy already in the log is found there by
       its id, since the replay row refuses the second, so one Delegation is filed. After S2: the record's
       step resumes. Between C7 and C8: C keeps signing with
