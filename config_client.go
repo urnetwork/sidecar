@@ -384,6 +384,29 @@ type ConfigClientArgs struct {
 	leftStores []SidecarStore
 }
 
+// What a client notes of the access rules that its starts took as they found them (config_rules_taken.go).
+type configRulesNotes interface {
+	// One start, before it takes any rules: log is the one it replaces, nil for none.
+	beforeStart(log *ConfigLog) configRulesStart
+	// The notes as authlog/ keeps them, nil for none. The caller holds stateLock.
+	documentWithLock() []byte
+	// Takes the notes that authlog/ kept.
+	restore(document []byte) error
+}
+
+// One start's rules, in the order the client calls. The caller holds followLock throughout.
+type configRulesStart interface {
+	// Notes that started took other rules, before the caller publishes it, which keeps the note.
+	note(started *ConfigLog)
+	// Compares the rules once started is in force, where this device holds the ones before.
+	compareHeld(state *ConfigState)
+	// Compares them where the ones before must be read again, which may take long.
+	compareRead(state *ConfigState)
+}
+
+// Makes a client's notes. Nil on the ios_extension legs, which make no client.
+var newConfigRulesNotes func(client *ConfigClient) configRulesNotes
+
 // One network's follower of the log.
 type ConfigClient struct {
 	args        *ConfigClientArgs
@@ -487,8 +510,8 @@ type ConfigClient struct {
 	leftOut []*ConfigLeftOutRecord
 	// what this client's starts took from a base's rows (config_records_evidence.go), oldest first
 	decided []*ConfigBaseDecided
-	// the rules this client's starts took as they found them and nobody has looked at (config_rules_taken.go), oldest first
-	rulesTaken []*ConfigRulesTaken
+	// what it notes of the rules its starts took as they found them (config_rules_taken.go), nil on the ios_extension legs
+	rulesNotes configRulesNotes
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
@@ -642,6 +665,9 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		}
 		copied.BridgeBodyJudge = judge
 		self.logSettings = &copied
+	}
+	if newConfigRulesNotes != nil {
+		self.rulesNotes = newConfigRulesNotes(self)
 	}
 	if err := self.restoreVetoes(); err != nil {
 		// nothing to refuse an activation by but what is held from here on, which the next write keeps
@@ -2047,7 +2073,10 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 	}
 
 	if log == nil || (0 < first && log.Pin().GetVersion()+1 < first) {
-		before := self.rulesBefore(log)
+		var rules configRulesStart
+		if self.rulesNotes != nil {
+			rules = self.rulesNotes.beforeStart(log)
+		}
 		started, last, err := self.start(ctx, log, projection, false)
 		if err != nil {
 			return false, nil, err
@@ -2062,20 +2091,19 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 				return false, nil, err
 			}
 		}
-		var taken *ConfigRulesTaken
-		if 1 < first {
-			taken = self.noteRulesTaken(before, started)
+		if rules != nil && 1 < first {
+			rules.note(started)
 		}
 		err = self.publish(started, nil, nil, last.sourceSelection)
-		if taken != nil && before.head != nil {
-			self.compareRulesTaken(before, taken, started.State())
+		if rules != nil {
+			rules.compareHeld(started.State())
 		}
 		if log != nil {
 			self.tellLanded(started, log.State())
 		}
-		if taken != nil && before.head == nil {
+		if rules != nil {
 			// the read may take long, and the rules in force wait for no comparison
-			self.compareRulesTaken(before, taken, started.State())
+			rules.compareRead(started.State())
 		}
 		self.position.Set(started.Pin().GetVersion())
 		if fork := started.stopped(); fork != nil {

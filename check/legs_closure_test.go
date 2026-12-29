@@ -211,6 +211,14 @@ var iosExtensionLegSeams = []*closureSeam{
 		name:   "storage_upgrade_without.go",
 		reason: "init sets identity_revoke_device.go's endRemovedStorageTurn: the legs remove no device and move no storage, so there no removed device's turn in a move is ended",
 	},
+	{
+		name:   "config_rules_taken.go",
+		reason: "init sets config_client.go's newConfigRulesNotes (DESIGN-UI D-UI-101): the legs make no config client, so there no start's access rules are noted for a person",
+	},
+	{
+		name:   "record_hidden_answer.go",
+		reason: "init sets record_hidden.go's recordApplyShownAgain and recordReadShownAgain (DESIGN-UI D-UI-102): on the legs no view of the log says whose word is a person's, so no answer counts there and a hidden text stays hidden",
+	},
 }
 
 // The list's header, which a rewrite writes above its sorted names.

@@ -480,8 +480,8 @@ func (self *RecordReader) settleApart(ctx context.Context, auth RecordAuthView, 
 		if entry.Kind() == RecordKindErasure && entry.Body != nil {
 			self.applyErasureEntry(log, entry)
 		}
-		if entry.Kind() == RecordKindShownAgain {
-			self.applyShownAgainEntry(log, entry)
+		if entry.Kind() == RecordKindShownAgain && recordApplyShownAgain != nil {
+			recordApplyShownAgain(self, log, entry)
 		}
 	}
 	if maps.EqualFunc(judgedChains, log.judgedChains, (*recordJudgedChain).equal) {

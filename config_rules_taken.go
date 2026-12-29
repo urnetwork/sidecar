@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The access rules that a start at a saved state took in place of the ones this device had (DESIGN-UI D-UI-101, TM7). A
 // device away past the holder's retention point starts again at the newest base. It judges every later change of the
 // rules by who may make it, and the changes between by nothing: it takes the rules as it finds them. So it keeps what
@@ -9,7 +11,7 @@
 //	kept       in authlog/ with the log, the newest configRulesTakenMaxCount. Nothing here lets a device in, or keeps a
 //	           rule from counting: every gate goes by the rules in force
 //
-// Every leg.
+// Every leg but the ios_extension ones, whose forwarding role follows no log with a client.
 
 package sidecar
 
@@ -20,11 +22,6 @@ import (
 	"encoding/json"
 	"slices"
 )
-
-// How many starts whose rules nobody has looked at a device keeps, the newest, and how much of what one start's rules
-// allow more, as JSON. GainCount counts what doesn't fit.
-const configRulesTakenMaxCount = 8
-const configRulesTakenMaxByteCount = 64 * 1024
 
 // The rules one start took as it found them. Its JSON is what the Team access read answers.
 type ConfigRulesTaken struct {
@@ -43,6 +40,75 @@ type ConfigRulesTaken struct {
 	Compared  bool               `json:"compared,omitempty"`
 	GainCount int                `json:"gain_count,omitempty"`
 	Gains     []*AclPolicyEffect `json:"gains,omitempty"`
+}
+
+// A client's notes (configRulesNotes), oldest first, under the client's stateLock.
+type configRulesTakenNotes struct {
+	client *ConfigClient
+	taken  []*ConfigRulesTaken
+}
+
+// One start of a client (configRulesStart).
+type configRulesTakenStart struct {
+	client *ConfigClient
+	// nil for a device that never verified any rules
+	before *configRulesBefore
+	// nil where the start took none but before's
+	taken *ConfigRulesTaken
+}
+
+// Installs the notes on every leg this file is on.
+func init() {
+	newConfigRulesNotes = func(client *ConfigClient) configRulesNotes { return &configRulesTakenNotes{client: client} }
+}
+
+// See configRulesNotes.
+func (self *configRulesTakenNotes) beforeStart(log *ConfigLog) configRulesStart {
+	return &configRulesTakenStart{client: self.client, before: self.client.rulesBefore(log)}
+}
+
+// See configRulesNotes.
+func (self *configRulesTakenNotes) documentWithLock() []byte {
+	return configRulesTakenBytes(self.taken)
+}
+
+// See configRulesNotes.
+func (self *configRulesTakenNotes) restore(document []byte) error {
+	taken, err := parseConfigRulesTaken(document)
+	if err != nil {
+		return err
+	}
+	self.client.stateLock.Lock()
+	defer self.client.stateLock.Unlock()
+	self.taken = taken
+	return nil
+}
+
+// See configRulesStart.
+func (self *configRulesTakenStart) note(started *ConfigLog) {
+	self.taken = self.client.noteRulesTaken(self.before, started)
+}
+
+// See configRulesStart.
+func (self *configRulesTakenStart) compareHeld(state *ConfigState) {
+	if self.taken != nil && self.before.head != nil {
+		self.client.compareRulesTaken(self.before, self.taken, state)
+		self.taken = nil
+	}
+}
+
+// See configRulesStart.
+func (self *configRulesTakenStart) compareRead(state *ConfigState) {
+	if self.taken != nil {
+		self.client.compareRulesTaken(self.before, self.taken, state)
+		self.taken = nil
+	}
+}
+
+// The client's notes, nil for one that was not made by NewConfigClient.
+func (self *ConfigClient) rulesTakenNotes() *configRulesTakenNotes {
+	notes, _ := self.rulesNotes.(*configRulesTakenNotes)
+	return notes
 }
 
 // The rules a device stood on before a start.
@@ -111,8 +177,9 @@ func (self *ConfigClient) noteRulesTaken(before *configRulesBefore, started *Con
 	if verified != nil && len(before.policySha256) != 0 && bytes.Equal(before.policySha256, verified.policySha256) {
 		return nil
 	}
-	kept := append(slices.Clone(self.rulesTaken), taken)
-	self.rulesTaken = kept[max(len(kept)-configRulesTakenMaxCount, 0):]
+	notes := self.rulesTakenNotes()
+	kept := append(slices.Clone(notes.taken), taken)
+	notes.taken = kept[max(len(kept)-configRulesTakenMaxCount, 0):]
 	return taken
 }
 
@@ -160,9 +227,10 @@ func (self *ConfigClient) compareRulesTaken(before *configRulesBefore, taken *Co
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.rulesTaken = slices.Clone(self.rulesTaken)
-		if i := slices.Index(self.rulesTaken, taken); 0 <= i {
-			self.rulesTaken[i] = compared
+		notes := self.rulesTakenNotes()
+		notes.taken = slices.Clone(notes.taken)
+		if i := slices.Index(notes.taken, taken); 0 <= i {
+			notes.taken[i] = compared
 		}
 	}()
 	self.saveDue = self.save(nil, 0) != nil
@@ -195,9 +263,13 @@ func parseConfigRulesTaken(document []byte) ([]*ConfigRulesTaken, error) {
 
 // The rules that starts took and nobody has looked at yet, oldest first. The caller must not change them.
 func (self *ConfigClient) RulesTaken() []*ConfigRulesTaken {
+	notes := self.rulesTakenNotes()
+	if notes == nil {
+		return nil
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.rulesTaken
+	return notes.taken
 }
 
 // Forgets the notes of the rules up to that config version, which a person has looked at.
@@ -206,12 +278,16 @@ func (self *ConfigClient) SeeRulesTaken(ctx context.Context, version uint64) err
 		return err
 	}
 	defer self.followLock.Unlock()
+	notes := self.rulesTakenNotes()
+	if notes == nil {
+		return nil
+	}
 	seen := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		left := slices.DeleteFunc(slices.Clone(self.rulesTaken), func(taken *ConfigRulesTaken) bool { return taken.Version <= version })
-		seen := len(left) != len(self.rulesTaken)
-		self.rulesTaken = left
+		left := slices.DeleteFunc(slices.Clone(notes.taken), func(taken *ConfigRulesTaken) bool { return taken.Version <= version })
+		seen := len(left) != len(notes.taken)
+		notes.taken = left
 		return seen
 	}()
 	if !seen {

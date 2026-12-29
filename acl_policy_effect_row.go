@@ -1,5 +1,7 @@
+//go:build !ios_extension
+
 // One line of what a change of the access rules gives or takes (acl_policy_effect.go), which a device's log keeps too
-// (config_rules_taken.go). Every leg.
+// (config_rules_taken.go). Every leg but the ios_extension ones, which compare no rules.
 
 package sidecar
 

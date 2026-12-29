@@ -137,6 +137,9 @@ const humanInputPurpose = "human-input"
 // holds the network's storage (enclave_store_reopen.go).
 const enclaveStoreReopenPurpose = "enclave-store-reopen"
 
+// The purpose of an IndexerSet that is told to our servers alone (storage_holder_api.go), no purpose of the log's.
+const storageHolderPurpose = "storage-holder"
+
 // §6.9's Signed over body, as signedType under purpose, by this sidecar's identity key, signer_id its sidecar_id and
 // key_id empty: the double signature, Ed25519 and ML-DSA-65, 3,373 bytes, its ML-DSA half hedged, so two signings of
 // one body differ and each verifies (owner decision 821). Refuses, before reading any key, a pair the identity key

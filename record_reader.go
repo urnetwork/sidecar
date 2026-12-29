@@ -899,8 +899,10 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	if err := self.settleApart(ctx, auth, log, complete); err != nil {
 		return err
 	}
-	if err := self.readShownAgain(ctx, streams, log); err != nil {
-		return err
+	if recordReadShownAgain != nil {
+		if err := recordReadShownAgain(self, ctx, streams, log); err != nil {
+			return err
+		}
 	}
 	if err := self.checkChains(ctx, streams, auth, log); err != nil {
 		return err
@@ -1845,8 +1847,8 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 	if entry.Kind() == RecordKindErasure && entry.Body != nil && entry.Right == RecordEntryRightJudged && self.erasureStands(log.logId, entry) {
 		self.applyErasureEntry(log, entry)
 	}
-	if entry.Kind() == RecordKindShownAgain {
-		self.applyShownAgainEntry(log, entry)
+	if entry.Kind() == RecordKindShownAgain && recordApplyShownAgain != nil {
+		recordApplyShownAgain(self, log, entry)
 	}
 	if entry.Kind() == RecordKindCoverage && entry.Body != nil {
 		self.applyCoverageEntry(log, writerId, entry)

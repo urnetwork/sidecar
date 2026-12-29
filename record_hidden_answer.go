@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A person's "Show them again" as a log's readers take it (record_hidden.go; RECORD.md section 8; DESIGN-UI.md
 // D-UI-102): the second answer to an erasure nobody here can vouch for, beside the ordinary erasure that keeps the texts
 // erased. The entry is shown_again, and record_show_again.go writes it.
@@ -13,7 +15,8 @@
 //	         again in the same sync, since hiding it dropped the body; until then it stays hidden
 //
 // A log read into reserved storage (record_payload_generation.go) shows the texts from the next generation on.
-// Every leg.
+// Every leg but the ios_extension ones: no view of theirs says whose word is a person's (record_hidden.go's
+// recordPersonAnswerAuth), so that no answer would count there, and what is hidden stays hidden.
 
 package sidecar
 
@@ -27,35 +30,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One eraser's hiding of one entry, as a person answered it.
-type recordShownText struct {
-	eraserId Id
-	entryId  Id
-}
-
-// What a RecordAuthView may also answer: whether the sidecar is a device whose person's word counts in the log: one that
-// approves, in a vault its owner's, elsewhere a log admin's. Whether it was revoked since is not asked. A view that
-// doesn't tell has none.
-type recordPersonAnswerAuth interface {
-	PersonAnswers(repoId Id, sidecarId Id) bool
-}
-
-// Whether auth says that the sidecar answers for a person in the log.
-func recordPersonAnswers(auth RecordAuthView, logId Id, sidecarId Id) bool {
-	view, ok := auth.(recordPersonAnswerAuth)
-	return ok && view.PersonAnswers(logId, sidecarId)
-}
-
-// Whether the sidecar may show a log's hidden texts again now: a device whose person's word counts there, which files
-// into its own stream of the log, since no reader takes the word of a deposit.
-func recordShowsAgain(auth RecordAuthView, logId Id, sidecarId Id) bool {
-	if !recordPersonAnswers(auth, logId, sidecarId) {
-		return false
-	}
-	if recordIsTeamLog(auth, logId) {
-		return recordKeepsStream(auth, sidecarId, logId)
-	}
-	return auth.Consented(logId, sidecarId) && auth.Writes(logId, sidecarId)
+// Installs what the reader does with a person's answers.
+func init() {
+	recordApplyShownAgain = (*RecordReader).applyShownAgainEntry
+	recordReadShownAgain = (*RecordReader).readShownAgain
 }
 
 // Whether answer is a person's in this log (the file header's who row).

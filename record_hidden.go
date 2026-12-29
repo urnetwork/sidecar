@@ -19,9 +19,48 @@
 package sidecar
 
 import (
+	"context"
 	"maps"
 	"slices"
 )
+
+// What a sync does with a person's answers (record_hidden_answer.go): applies one, and then reads again the bodies that
+// the answers show. Nil on the ios_extension legs, where none counts.
+var (
+	recordApplyShownAgain func(reader *RecordReader, log *recordReadLog, answer *RecordReadEntry)
+	recordReadShownAgain  func(reader *RecordReader, ctx context.Context, streams RecordStreams, log *recordReadLog) error
+)
+
+// One eraser's hiding of one entry, as a person answered it.
+type recordShownText struct {
+	eraserId Id
+	entryId  Id
+}
+
+// What a RecordAuthView may also answer: whether the sidecar is a device whose person's word counts in the log: one that
+// approves, in a vault its owner's, elsewhere a log admin's. Whether it was revoked since is not asked. A view that
+// doesn't tell has none.
+type recordPersonAnswerAuth interface {
+	PersonAnswers(repoId Id, sidecarId Id) bool
+}
+
+// Whether auth says that the sidecar answers for a person in the log.
+func recordPersonAnswers(auth RecordAuthView, logId Id, sidecarId Id) bool {
+	view, ok := auth.(recordPersonAnswerAuth)
+	return ok && view.PersonAnswers(logId, sidecarId)
+}
+
+// Whether the sidecar may show a log's hidden texts again now: a device whose person's word counts there, which files
+// into its own stream of the log, since no reader takes the word of a deposit.
+func recordShowsAgain(auth RecordAuthView, logId Id, sidecarId Id) bool {
+	if !recordPersonAnswers(auth, logId, sidecarId) {
+		return false
+	}
+	if recordIsTeamLog(auth, logId) {
+		return recordKeepsStream(auth, sidecarId, logId)
+	}
+	return auth.Consented(logId, sidecarId) && auth.Writes(logId, sidecarId)
+}
 
 // Whether an ERASE that nobody can vouch for hides an entry of the kind: one that holds text. A kind this build does
 // not know is shown generically, so it is text here.
