@@ -53,6 +53,8 @@ type Args struct {
 	// What its messages begin with, "" for bash, and its $1 and on.
 	Name  string
 	Words []string
+	// The script is a file's or an input's text, and not the words of a command as after bash -c.
+	IsFile bool
 	// Commands beside this package's. One of the same name takes the core one's place.
 	Commands map[string]Command
 	// Called with the name of a command there is none of. The answer is said after "command not found", "" for nothing.
@@ -109,8 +111,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	shell.started = shell.now()
 	shell.pid = int(shellPids().Add(100)) - 100
 	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
-	// a script without a name is the words of a command, as after bash -c
-	script := newScript(shell, name, 0, args.Name == "")
+	script := newScript(shell, name, 0, !args.IsFile)
 	status, err := script.run(yielding(stopCtx), &scriptArgs{
 		environ: args.Env, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
 	}, &text)

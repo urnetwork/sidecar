@@ -178,6 +178,12 @@ func Text(data []byte) string {
 	return "base64:" + base64.StdEncoding.EncodeToString(data)
 }
 
+// What a file is in a snapshot.
+func FileText(content []byte) string {
+	digest := sha256.Sum256(content)
+	return "file " + hex.EncodeToString(digest[:8])
+}
+
 // Every name below roots, with what it is.
 func Snapshot(ctx context.Context, files bash.Files, roots ...string) (map[string]string, error) {
 	pathKinds := map[string]string{}
@@ -217,8 +223,7 @@ func Snapshot(ctx context.Context, files bash.Files, roots ...string) (map[strin
 				if err := cmp.Or(err, file.Close()); err != nil {
 					return err
 				}
-				digest := sha256.Sum256(data)
-				pathKinds[name] = "file " + hex.EncodeToString(digest[:8])
+				pathKinds[name] = FileText(data)
 			}
 		}
 		return nil

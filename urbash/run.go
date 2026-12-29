@@ -23,6 +23,8 @@ type Args struct {
 	// What its messages begin with, "" for bash, and its $1 and on.
 	Name  string
 	Words []string
+	// The script is a file's or an input's text, and not the words of a command.
+	IsFile bool
 	// The bundled commands by name, each callable with or without `ur` in front, and rg.
 	Commands map[string]bash.Command
 	// Says more of a command there is none of.
@@ -93,7 +95,7 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	}
 	status, err := bash.Run(ctx, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
-		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
 	if dropped := evsFiles.Drop(); 0 < dropped {
