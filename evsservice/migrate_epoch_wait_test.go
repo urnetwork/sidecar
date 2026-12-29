@@ -100,3 +100,36 @@ func TestPushOfAReuseWhoseCopyRunsIsNoWait(t *testing.T) {
 		t.Fatalf("an ordinary push waits: %v", refusalOf(t, reply))
 	}
 }
+
+// The source's copy moves its paths one after another. A version written meanwhile names those that it had moved in the new
+// epoch alone, beside others that it names in both. It waits like one that names no older path: judged at once, a path that
+// it writes would read as absent here, and one that it removes would leave its old row in the directory.
+func TestMigrateHoldsAVersionThatNamesSomeOlderPaths(t *testing.T) {
+	for _, isRemoval := range []bool{false, true} {
+		fixture, commitment := newMigrateEpochFixture(t)
+		plan := fixture.planAtTwo(commitment)
+		plan.PathEpoch, plan.SourcesStand = 2, true
+		fixture.write(plan, 3, "epoch 2", "late")
+		plan.Changes[0].SourcePaths = [][]byte{epochSourcePath(t, 1, "late")}
+		if isRemoval {
+			plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{TokenPath: epochPath(2, "a"), BaseEntryVersion: 2})
+		} else {
+			fixture.write(plan, 2, "epoch 2", "a")
+		}
+		body := fixture.reseedBody(plan)
+		requireRefusal(t, fixture.migrate(body), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT)
+		if result, err := fixture.runCopy(nil); err != nil || !result.SourcesDropped {
+			t.Fatalf("the copy: %+v, %v", result, err)
+		}
+		fixture.requireCommitted(fixture.migrate(body), 5)
+	}
+
+	// a path that the version creates has no older one
+	fixture, commitment := newMigrateEpochFixture(t)
+	plan := fixture.planAtTwo(commitment)
+	plan.PathEpoch, plan.SourcesStand = 2, true
+	fixture.write(plan, 3, "epoch 2", "late")
+	plan.Changes[0].SourcePaths = [][]byte{epochSourcePath(t, 1, "late")}
+	plan.Changes = append(plan.Changes, fixture.check.change(plan, epochPath(2, "new"), 0, 5))
+	fixture.requireCommitted(fixture.migrate(fixture.reseedBody(plan)), 5)
+}
