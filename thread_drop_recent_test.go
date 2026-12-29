@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -57,7 +58,7 @@ func TestThreadDropSeesAWriteThroughAMemoryMap(t *testing.T) {
 }
 
 // Only what changed last is read, and the same files however long the person takes to confirm. A file from under a wrong
-// clock hides no other.
+// clock hides no other, and one too large for a look goes by its times and keeps no smaller one from being read.
 func TestThreadDropReadsWhatChangedLast(t *testing.T) {
 	world := newThreadDropSettleWorld(t, "trees")
 	view, err := openThreadGitFileSystem(world.tree, world.store.Settings().Scan)
@@ -72,14 +73,18 @@ func TestThreadDropReadsWhatChangedLast(t *testing.T) {
 		name  string
 		age   time.Duration
 		reads bool
+		// a size other than the file's own
+		size int64
 	}{
+		{name: "huge.cache", age: time.Hour, size: threadDropRecentByteCount},
 		{name: "built.cache", age: time.Hour + time.Minute},
 		{name: "late.cache", age: time.Hour + time.Minute - time.Second, reads: true},
 		{name: "last.cache", age: time.Hour, reads: true},
 		{name: "ahead.cache", age: -time.Hour, reads: true},
 	} {
 		threadTestWrite(t, world.tree, file.name, file.name)
-		inventory = append(inventory, threadDropStat{Path: file.name, Size: int64(len(file.name)), FileId: 1, FileChange: now.Add(-file.age).UnixNano()})
+		size := cmp.Or(file.size, int64(len(file.name)))
+		inventory = append(inventory, threadDropStat{Path: file.name, Size: size, FileId: 1, FileChange: now.Add(-file.age).UnixNano()})
 		wants[file.name] = file.reads
 	}
 	// a file that isn't ignored, or that its disk doesn't tell, was read on the way
@@ -100,7 +105,7 @@ func TestThreadDropReadsWhatChangedLast(t *testing.T) {
 		}
 	}
 	short := &threadDropSnapshot{Inventory: append([]threadDropStat{}, inventory...)}
-	short.Inventory[2].Size--
+	short.Inventory[3].Size--
 	if err := short.digestRecent(t.Context(), view, now); !errors.Is(err, ErrThreadReviewChanged) {
 		t.Errorf("a file that grew since its times were asked for: %v", err)
 	}
