@@ -643,6 +643,13 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// open is said only once this device's own clients use the storage here
+	tracker := sidecar.storeTracker()
+	func() {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.inUse.HolderId = &take.keeper.sidecarId
+	}()
 	takeOverId := take.record().Take.Ask.TakeOverId
 	for _, c := range []struct {
 		who     string
