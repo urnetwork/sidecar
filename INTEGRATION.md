@@ -19114,15 +19114,16 @@ outside: recorded harnesses, fakes of the labs' pages.
 
 *P2 · second pass, on M13a · stack (Node, headless) · from CO-112, UI-1, CO-52, CO-54*
 
-The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only blocks it;
+The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only stops it;
 the security page's ends with Create a team.
 
 **Who:** a headless browser on ur.io's Bot page and security page, built from the release's strings.
 
 1. The Bot page's Where your words go lists On your device, In a TEE, Direct, Your own plans, Your own harnesses, Web
    search and URnetwork, in that order.
-2. Your own plans names OpenAI, xAI and Google, and Your own harnesses Anthropic, OpenAI, SpaceXSI, Google and GitHub;
-   each says TEE only blocks it.
+2. Your own plans names OpenAI and xAI, and not Google, whose plan nobody connects ([owner decision
+   1599](DESIGN.md#od-1599)); Your own harnesses names Anthropic, OpenAI, SpaceXSI, Google and GitHub. Each says TEE only
+   stops it.
 3. The security page shows the same table, then Create a team.
 
 **Holds**
