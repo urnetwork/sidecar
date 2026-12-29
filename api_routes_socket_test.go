@@ -2,7 +2,7 @@
 
 // The /socket/* routes present a sockets service token from the exchange (QD-1029), never the client token: the
 // exchange's request, the token kept for the client under ServiceTokenCacheTimeout and its expires_in and renewed on
-// that schedule, a new client's exchange, and a 401 that drops the token at once.
+// that schedule, a new client's exchange, and a 401 that drops the token and sends the call once more on a new one.
 
 package sidecar
 
@@ -97,11 +97,11 @@ func TestSocketRoutesPresentASocketsServiceToken(t *testing.T) {
 }
 
 // A token whose expires_in is shorter than ServiceTokenCacheTimeout is kept no longer than that; a new client's calls
-// never present a token another client's exchange got; and a 401 drops the token at once, so the next call exchanges
-// again.
+// never present a token another client's exchange got; and a 401 drops the token at once and sends the call once more on
+// a new exchange's, whose answer stands: a second 401 is the call's, and the next call exchanges again.
 func TestSocketRoutesRenewTheSocketsToken(t *testing.T) {
 	service := &testSocketsListService{status: func(n int) int {
-		if n == 3 {
+		if n == 3 || n == 5 || n == 6 {
 			return 401
 		}
 		return 200
@@ -120,16 +120,29 @@ func TestSocketRoutesRenewTheSocketsToken(t *testing.T) {
 		t.Fatalf("%d exchanges past a 60 s expires_in", len(forms))
 	}
 
+	// the token was refused, as one from before a suspension that is over: the call itself goes through on a new one
+	if _, err := api.SocketList(ctx, ""); err != nil {
+		t.Fatalf("a call whose kept token was refused: %v", err)
+	}
+	if forms, presented := exchange.exchangeForms(), service.presented(); len(forms) != 3 || len(presented) != 4 ||
+		presented[2] != "Bearer "+testSocketsToken(2) || presented[3] != "Bearer "+testSocketsToken(3) {
+		t.Fatalf("%d exchanges after a 401, presented %q", len(forms), presented)
+	}
+
+	// the new one is refused too: the call ends there, and neither is kept
 	_, err := api.SocketList(ctx, "")
 	var apiErr *SidecarApiError
 	if !errors.As(err, &apiErr) || apiErr.Status != 401 {
-		t.Fatalf("a refused token: %v", err)
+		t.Fatalf("a call refused twice: %v", err)
+	}
+	if forms, presented := exchange.exchangeForms(), service.presented(); len(forms) != 4 || len(presented) != 6 {
+		t.Fatalf("%d exchanges and %d requests for a call refused twice", len(forms), len(presented))
 	}
 	if _, err := api.SocketList(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if forms := exchange.exchangeForms(); len(forms) != 3 {
-		t.Fatalf("%d exchanges after a 401", len(forms))
+	if forms := exchange.exchangeForms(); len(forms) != 5 {
+		t.Fatalf("%d exchanges after a second 401", len(forms))
 	}
 
 	// another client's token in the api: its own exchange, never the kept token
@@ -139,7 +152,7 @@ func TestSocketRoutesRenewTheSocketsToken(t *testing.T) {
 	}
 	forms := exchange.exchangeForms()
 	presented := service.presented()
-	if len(forms) != 4 || presented[len(presented)-1] != "Bearer "+testSocketsToken(4) {
+	if len(forms) != 6 || presented[len(presented)-1] != "Bearer "+testSocketsToken(6) {
 		t.Fatalf("a new client's call: %d exchanges, presented %q", len(forms), presented[len(presented)-1])
 	}
 }
