@@ -852,13 +852,16 @@ func TestASignOutReadsTheStoreThatAMoveBroughtHere(t *testing.T) {
 	}
 	component.fs = disk
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
-	here := storageStateStoreRef(across.store(taker))
-	open := func(change func(record *StorageStateRecord)) *StorageService {
+	from, here := storageStateStoreRef(across.store(across.holder)), storageStateStoreRef(across.store(taker))
+	update := func(change func(record *StorageStateRecord)) {
 		t.Helper()
-		component.Locked()
 		if err := sidecar.updateStorageStateRecord(change); err != nil {
 			t.Fatal(err)
 		}
+	}
+	open := func() *StorageService {
+		t.Helper()
+		component.Locked()
 		component.Opened(&SidecarStoreEnv{NetworkId: net.networkId, Log: sidecar.log})
 		service := component.Service()
 		if service == nil || service.Directory() != StorageStoreDirectoryName(net.networkId, here.GenesisSha256) {
@@ -874,9 +877,15 @@ func TestASignOutReadsTheStoreThatAMoveBroughtHere(t *testing.T) {
 		}
 		return held
 	}
-	service := open(func(record *StorageStateRecord) {
+	// as storageWholeAcross opens the store: the move first, whose end alone ends the arrival
+	update(func(record *StorageStateRecord) { record.StoreInUse = &from })
+	if err := sidecar.BeginStoreMoveDurably(); err != nil {
+		t.Fatal(err)
+	}
+	update(func(record *StorageStateRecord) {
 		record.StoreArriving, record.StoreHere, record.StoresBeside = &here, true, [][]byte{bytes.Clone(here.GenesisSha256)}
 	})
+	service := open()
 	reads("before its log is there", SidecarLogoutStorageUnknown, true)
 	written := map[string][]byte{ConfigEntryKey(net.networkId, 0): net.signedGenesis}
 	for digest, rows := range net.source.rows {
@@ -890,7 +899,10 @@ func TestASignOutReadsTheStoreThatAMoveBroughtHere(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	open(func(record *StorageStateRecord) { record.StoreArriving, record.StoreInUse = nil, &here })
+	if _, err := sidecar.CompleteStoreMoveTo(across.store(taker)); err != nil {
+		t.Fatal(err)
+	}
+	open()
 	held := reads("once it is there", SidecarLogoutStorageShared, false)
 	if !slices.ContainsFunc(held.Others, func(other SidecarLogoutOther) bool { return other.SidecarId == across.holder.sidecarId }) {
 		t.Errorf("a sign-out names %+v, not the device that had the storage before", held.Others)
