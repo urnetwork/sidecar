@@ -344,6 +344,42 @@ func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 	}
 }
 
+// A merge reads files and pushes by its stores' own clients. What those keep in memory, and the watch of the instance's
+// lock that keeps it, end as the merge closes them: HOME-4 (ReposOfOneName) held one for each merge until the app ended.
+func TestAMergesClientsKeepNoReadOnceTheyClose(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.pushTainted(t, &evsTestChange{path: "docs/plan.md", content: []byte("the plan")})
+	reader := world.reader(t, evsTestId("reader"))
+	reader.countReads(world)
+	configCtx, configCancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	released := false
+	clients := &StorageMigrationStoreClients{
+		Evs: reader.client, Config: &ConfigClient{ctx: configCtx, cancel: configCancel}, cancel: cancel, release: func() { released = true },
+	}
+	args := &EvsReadArgs{Path: "docs/plan.md", Provenance: true}
+	if _, _, err := evsTestSharedRead(ctx, clients.Evs.Repo(world.repoId), args); err != nil {
+		t.Fatal(err)
+	}
+	shares := reader.shares()
+	// whether a watch of the instance's lock runs
+	watched := func() bool {
+		shares.stateLock.Lock()
+		defer shares.stateLock.Unlock()
+		return shares.watchCancel != nil
+	}
+	if !watched() || shares.kept.heldByteCount() == 0 {
+		t.Fatal("the fixture needs a read that the client keeps")
+	}
+	clients.Close()
+	if watched() || shares.kept.heldByteCount() != 0 {
+		t.Errorf("the closed clients of a merge still keep %d bytes, the instance's lock watched: %t", shares.kept.heldByteCount(), watched())
+	}
+	if ctx.Err() == nil || configCtx.Err() == nil || !released {
+		t.Errorf("the closed clients go on: %v, %v, released %t", ctx.Err(), configCtx.Err(), released)
+	}
+}
+
 // Every client a move reads or fills a store with reads format 2 as its settings have it, whatever the device's own client
 // is doing.
 func TestStorageMigrationClientReadsFormat2(t *testing.T) {
@@ -366,6 +402,9 @@ func TestStorageMigrationClientReadsFormat2(t *testing.T) {
 		}
 		if reads := moving.format2Reader() != nil; reads != (maxFormat == EvsRepoFormat2) {
 			t.Errorf("a move's client of settings for format %d reads format 2: %t", maxFormat, reads)
+		}
+		if moving.sharing != nil || current.sharing == nil {
+			t.Errorf("a move's client, which nobody closes, keeps its reads in memory, or the device's own client keeps none")
 		}
 	}
 }
