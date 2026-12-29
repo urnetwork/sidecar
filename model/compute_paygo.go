@@ -250,40 +250,50 @@ func ComputePaygoRestoredRef(reference string) string {
 	return reference + "_paid"
 }
 
-// Whether any block has an invoice yet, before which no charge can have paid for one.
-func ComputePaygoInvoicedInTx(ctx context.Context, tx operator.DbTx) (bool, error) {
-	rows, err := tx.Query(ctx, `SELECT EXISTS (SELECT 1 FROM compute_paygo_usage WHERE invoice_id IS NOT NULL)`)
+// Whether any network was billed for its usage, without which no charge can have paid for a block. One whose invoice isn't
+// known here yet counts: its payment can go back before the invoice's own event comes.
+func ComputePaygoUsedInTx(ctx context.Context, tx operator.DbTx) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT EXISTS (SELECT 1 FROM compute_paygo_usage)`)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
-	invoiced := false
+	used := false
 	if rows.Next() {
-		if err := rows.Scan(&invoiced); err != nil {
+		if err := rows.Scan(&used); err != nil {
 			return false, err
 		}
 	}
-	return invoiced, rows.Err()
+	return used, rows.Err()
 }
 
-// The references of the blocks that invoiceId billed networkId, oldest first.
-func ComputePaygoInvoiceBlocksInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, invoiceId string) ([]string, error) {
+// A block that an invoice billed.
+type ComputePaygoInvoiceBlock struct {
+	Reference string
+	// The invoice's payment is known here.
+	Paid bool
+	// The block was written off, so a payment since credits it again, under ComputePaygoRestoredRef.
+	WrittenOff bool
+}
+
+// The blocks that invoiceId billed networkId, oldest first.
+func ComputePaygoInvoiceBlocksInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, invoiceId string) ([]*ComputePaygoInvoiceBlock, error) {
 	rows, err := tx.Query(ctx, `
-        SELECT reference FROM compute_paygo_usage WHERE network_id=$1 AND invoice_id=$2 ORDER BY create_time, reference
+        SELECT reference, paid, final_failure FROM compute_paygo_usage WHERE network_id=$1 AND invoice_id=$2 ORDER BY create_time, reference
     `, networkId, invoiceId)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	references := []string{}
+	blocks := []*ComputePaygoInvoiceBlock{}
 	for rows.Next() {
-		var reference string
-		if err := rows.Scan(&reference); err != nil {
+		block := &ComputePaygoInvoiceBlock{}
+		if err := rows.Scan(&block.Reference, &block.Paid, &block.WrittenOff); err != nil {
 			return nil, err
 		}
-		references = append(references, reference)
+		blocks = append(blocks, block)
 	}
-	return references, rows.Err()
+	return blocks, rows.Err()
 }
 
 // networkId's block behind a lot's market reference, nil where no usage was recorded for it.
