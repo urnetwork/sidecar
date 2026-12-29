@@ -1964,7 +1964,7 @@ deposit, ingest, CONSUME pushes     850         25,500      85,000      340,000
 
 ### 16.1 Raised to the owner
 
-Each was filed under `.stack/questions/` with its context and options, and whatever hung on one stayed off, failing closed, until it was answered (owner decision 193 returns such findings as Q- items). All eight are answered: the owner decided seven on 2026-11-06, among them the build's items accepted in bulk that day, and the design settles Q-RECORD-5.
+Each was filed with its context and options, and whatever hung on one stayed off, failing closed, until it was answered (owner decision 193 returns such findings as Q- items). All eight are answered: the owner decided seven on 2026-11-06, among them the build's items accepted in bulk that day, and the design settles Q-RECORD-5.
 
 **Q-RECORD-1.** How does a log with several streams get the total order §16.8 promises? Cross-cutting (§16.8, §11.8). **Decided by owner 2026-11-06 (QD-203, accepted in bulk as recommended):** (a), section 10.1's batches. §16.8's `order` row orders within one stream by (evs push version, position in the push), each push's entries sorted by (writer, seq), and across a log's streams appends in batches, batch by batch and streams by ref_id bytes within one, each checkpoint entry listing its frontier and leaves: no log-wide sequence and no format change, fixed with the envelope at M3's entry review, since D-MCP-6 freezes log order with it. The verifiable log and packets run on logs with many streams, most T logs among them. *Residual:* none.
 
