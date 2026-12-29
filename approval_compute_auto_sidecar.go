@@ -42,7 +42,9 @@ func (self *SidecarConfigFollower) approvalPolicyCurrent(state *ConfigState, loc
 }
 
 // The gate's approval states over one read of its standing client's verified state. While a new head installs,
-// the current rows can still take a person's decision. No local policy then admits an automatic decision.
+// the current rows can still take a person's decision, their unlock of this computer among them where the document that
+// the head names is compiled: what comes to the log beside it changes nothing there. No local policy then admits an
+// automatic decision.
 func (self *SidecarConfigFollower) ApprovalStates(client *ConfigClient) (ApprovalStates, error) {
 	if self == nil || client == nil || self.Client() != client || client.Fork() != nil {
 		return nil, ErrApprovalNoState
@@ -58,6 +60,9 @@ func (self *SidecarConfigFollower) ApprovalStates(client *ConfigClient) (Approva
 	states, err := NewConfigApprovalStates(state, false, local)
 	if err != nil {
 		return nil, err
+	}
+	if acl := self.AclFollower(); local == nil && acl != nil {
+		states.unlocks, _ = acl.localForState(state)
 	}
 	if self.Client() != client || client.Fork() != nil {
 		return nil, ErrApprovalNoState
