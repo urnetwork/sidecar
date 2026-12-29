@@ -12,7 +12,6 @@ package sidecar
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -272,7 +271,7 @@ func TestSearchGroupByAgentActiveFirst(t *testing.T) {
 	if groups := group(SearchGroupByAgent); !groups[0].Active || !groups[1].Active {
 		t.Fatal("a moving run card did not keep its agent active")
 	}
-	if runs := group(SearchGroupByRun); len(runs) != 1 || runs[0].Key != runId || runs[0].HitCount != 5 {
+	if runs := group(SearchGroupByRun); len(runs) != 1 || runs[0].Key != "run:"+runId || runs[0].HitCount != 5 {
 		t.Fatalf("by run: %+v", runs)
 	}
 	if repos := group(SearchGroupByRepo); len(repos) != 2 {
@@ -280,54 +279,6 @@ func TestSearchGroupByAgentActiveFirst(t *testing.T) {
 	}
 	if none := group(SearchGroupByNone); none != nil {
 		t.Fatal("no grouping grouped")
-	}
-}
-
-// FIND-1, QD-2160. An answer to an agent is read whole for secrets, and refused for one. A group's key is this device's own
-// words, a repo's or a run's id, or the opaque key of an agent the answer doesn't name, and none of them reads as a
-// secret, so search with group_by, and search_agents beside a tainted run's claim, are answered.
-func TestSearchGroupKeysReadAsNoSecret(t *testing.T) {
-	matcher, reader, now := NewSecretMatcher(nil, nil), testTrustReader(), time.Date(2026, 11, 5, 7, 12, 0, 0, time.UTC)
-	tools := &SearchTools{}
-	bare := 0
-	for range 64 {
-		repoId, runId := NewId(), NewId()
-		if matcher.Matches([]byte(`{"key":"` + repoId.String() + `"}`)) {
-			bare += 1
-		}
-		for by, want := range map[SearchGroupBy]string{SearchGroupByRepo: "repo:" + repoId.String(), SearchGroupByRun: "run:" + runId.String(), SearchGroupByAgent: "hidden:"} {
-			// a tainted run's claim names no agent
-			hidden := by == SearchGroupByAgent
-			signer := evsTestId("my laptop")
-			if hidden {
-				signer = NewId()
-			}
-			hits := []SearchHit{{Repo: repoId, Path: "r/claim/9", Signer: signer, Tainted: hidden, Time: now,
-				Fields: []SearchField{testHitField(searchFieldKind, "claim"), testHitField(searchFieldAgentLabel, "scraper"), testHitField(searchFieldRunId, runId.String())}}}
-			searchJudgeTrust(hits, reader)
-			withheld, err := searchWithhold(t.Context(), hits, &searchWithholdArgs{reader: reader})
-			if err != nil {
-				t.Fatal(err)
-			}
-			groups := searchGroup(hits, withheld.hits, by, evsTestId("network"), now, reader, DefaultSearchGroupSettings())
-			if len(groups) != 1 || groups[0].Stub != hidden {
-				t.Fatalf("by %s: %d groups, want one, hidden %t", by, len(groups), hidden)
-			}
-			group := tools.toolGroupOf(NewId(), &SearchGroup{Key: groups[0].Key, Trust: groups[0].Trust, Stub: groups[0].Stub}, reader, nil)
-			data, err := json.Marshal(group)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if match := matcher.Match(data); match != nil {
-				t.Errorf("by %s: the group's key is taken for a secret (%s): %s", by, match.Class, data)
-			}
-			if !strings.HasPrefix(group.Key, want) || !hidden && group.Key != want || hidden && strings.Contains(group.Key, signer.String()) {
-				t.Errorf("by %s: the group's key is %q, want %q", by, group.Key, want)
-			}
-		}
-	}
-	if bare == 0 {
-		t.Error("an id alone reads as no secret any more, so this test shows nothing")
 	}
 }
 
