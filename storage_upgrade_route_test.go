@@ -123,8 +123,8 @@ func TestStorageHostedReposAreAskedFor(t *testing.T) {
 }
 
 // Our servers refuse a device that asks before they took the network's log, at the start of a move, and the log names no
-// other source after that: the question that got no answer goes again a minute later, at the next call about any repo. So
-// does one that a silent store at home called for within that minute. One that was answered goes again for neither.
+// other source after that: the question that got no answer goes again, at the next call about any repo. So does one that a
+// silent store at home called for within a minute, once that minute is over. One that was answered goes again for neither.
 func TestStorageHostedReposAreAskedForAgain(t *testing.T) {
 	configId, source := NewId(), NewId()
 	clock := newEvsTestClock()
@@ -161,6 +161,45 @@ func TestStorageHostedReposAreAskedForAgain(t *testing.T) {
 	requireAsked("a minute later", 4)
 	if !repos.hasLog() {
 		t.Fatal("the log that went to the hosted store isn't known of")
+	}
+}
+
+// Our servers take the log seconds after they refused a device that asked for it, and its person waits meanwhile: the next
+// question goes after 2 seconds, then after twice as long each time, and never more than a minute after the last.
+func TestStorageHostedReposAreAskedSoonAfterARefusal(t *testing.T) {
+	configId := NewId()
+	clock := newEvsTestClock()
+	stand := &testHostedStand{
+		view: &storageHostedView{configRepoId: configId, repoIds: []Id{configId}, sources: []Id{NewId()}},
+		err:  errors.New("refused"),
+	}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), clock, stand)
+	repos.wakeForTest()
+	waits := []time.Duration{}
+	since := time.Duration(0)
+	for asked := len(stand.asked); since < 5*time.Minute && len(waits) < 7; {
+		clock.advance(time.Second)
+		since += time.Second
+		repos.wakeForTest()
+		if asked != len(stand.asked) {
+			asked, waits, since = len(stand.asked), append(waits, since), 0
+		}
+	}
+	if wants := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, time.Minute, time.Minute}; !slices.Equal(waits, wants) {
+		t.Fatalf("after each refusal the hosted store was asked again in %v, not in %v", waits, wants)
+	}
+	// an answer ends that, and the next refusal begins anew
+	stand.err, stand.there = nil, map[Id]bool{}
+	clock.advance(storageHostedReposAskInterval)
+	repos.wakeForTest()
+	asked := len(stand.asked)
+	stand.err, stand.view = errors.New("refused"), &storageHostedView{configRepoId: configId, repoIds: stand.view.repoIds, sources: []Id{NewId()}}
+	clock.advance(storageHostedReposAskInterval)
+	repos.wakeForTest()
+	clock.advance(2 * time.Second)
+	repos.wakeForTest()
+	if len(stand.asked) != asked+2 {
+		t.Fatalf("after an answer and one more refusal the hosted store was asked %d times, not twice", len(stand.asked)-asked)
 	}
 }
 
