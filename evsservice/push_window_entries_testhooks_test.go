@@ -68,6 +68,11 @@ func TestPushThatKeepsItsEntriesMeetsWhatCommittedMeanwhile(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newPushFixture(t, nil)
+			// both stand on a head: a push planned on none is refused once there is one
+			first := fixture.plan()
+			fixture.create(first, "first")
+			fixture.requireCommitted(fixture.push(first), 1)
+			fixture.awaitStepEights()
 			plan := fixture.plan()
 			for _, label := range []string{"a", "b", "c", "d", "e", "f"} {
 				fixture.create(plan, label)
@@ -76,14 +81,14 @@ func TestPushThatKeepsItsEntriesMeetsWhatCommittedMeanwhile(t *testing.T) {
 			otherPlan := fixture.plan()
 			fixture.create(otherPlan, test.other)
 			readCount := slowEntryReads(t, fixture, func() {
-				fixture.requireCommitted(fixture.push(otherPlan), 1)
+				fixture.requireCommitted(fixture.push(otherPlan), 2)
 				fixture.awaitStepEights()
 			})
 			recorder := fixture.post(fixture.token(fixture.check.signerId), body)
 			if test.conflicts {
 				requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
 			} else {
-				fixture.requireCommitted(recorder, 2)
+				fixture.requireCommitted(recorder, 3)
 			}
 			if got := readCount.Load(); got != 6 {
 				t.Fatalf("%d entry reads for 6 changed paths", got)
