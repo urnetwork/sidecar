@@ -464,7 +464,7 @@ func aclPolicyFailedChecks(source []byte, edited *AclPolicyEdited, save *AclSave
 // Compares what the plan gives everybody with the rules in force.
 func (self *Sidecar) aclPolicyEditEffects(state *ConfigState, save *AclSavePlan, plan *AclPolicyEditPlan) error {
 	rows := ConfigCompileRowsOf(state)
-	numbers := map[Id]int{}
+	numbers := map[string]int{}
 	before, err := newAclPolicyEffectSideOf(state, save.ref.published, rows, nil, nil, numbers)
 	if err != nil {
 		return err
@@ -486,7 +486,7 @@ func (self *Sidecar) aclPolicyEditEffects(state *ConfigState, save *AclSavePlan,
 }
 
 // A head's side of the comparison: the rows in force where rows is nil, else rows with their local policy.
-func newAclPolicyEffectSideOf(state *ConfigState, head *ConfigHead, compile *ConfigCompileRows, rows *protocol.AclRows, local *AclLocalPolicy, numbers map[Id]int) (*aclPolicyEffectSide, error) {
+func newAclPolicyEffectSideOf(state *ConfigState, head *ConfigHead, compile *ConfigCompileRows, rows *protocol.AclRows, local *AclLocalPolicy, numbers map[string]int) (*aclPolicyEffectSide, error) {
 	input, err := NewAclCompileInput(head, compile)
 	if err != nil {
 		return nil, err
