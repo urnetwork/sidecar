@@ -209,7 +209,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v129; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v130; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -775,6 +775,10 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # keeps with the identities of a network whose own device keeps its storage which device that is, and which ones had it before,
 # in turn: at each move, and as one goes on in a lost one's place. So no second copy goes on beside the first. Nothing says what
 # any of them stores. Written, and in no release.
+# v130, updated 2026-12-28 for the library of public skills and the count of commands that ur bash is missing
+# (DESIGN-COMPUTE §60.4, §61.4), adds api-19. compute-12: the model routes serve the library's files too, and api answers with
+# their signed statement, the same for everyone, so we learn that an address asked and nothing that anybody searches for. api-19
+# is the count, by day and by names that are public already, of a report that a person turns on. Written, and in no release.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -815,10 +819,10 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # gkm rows give §10.6's visible values, as owner decision 115 confirmed them.
 connect-1:
   service: connect (relays, residents) and api's contract service
-  store: transfer_contract, contract_origin_linger, contract_close, contract_close_report (existing); the Redis contract-hole projection (existing) and the Redis contract_create_request record for retries
-  sees: source and destination client ids; contract ids; a relayed sidecar contract's payer_network_id, which its one INSERT sets (§20.6); ProvideMode (Network, Service, FriendsAndFamily); roles, principal, source subject, whether that subject is a sidecar client (source_subject_sidecar_held), source network, the contract class (control or data; §6.4) and the subject's WindowDelegation (subject, window client and key, target, expiry, share, its signer, the subject's identity key or its forwarding Delegation's key, and a share's ShareCert with its config generation, ShareSigner key and expiry, §17.9), all sealed in every mode (C13); per-party close reports (client, contract, bytes and the time each was received, a checkpoint at each idle receive-sequence exit among them), which pair the two clients; the contract-hole projection's client pairs, and for a repeated CreateContract the client and request ids, request fingerprint, claim token or created contract facts and seals including the sidecar mark, only the presence of a window delegation
+  store: transfer_contract, contract_origin_linger, contract_close, contract_close_report (existing); the Redis contract-hole projection (existing), the Redis contract_create_request record for retries and the Redis relay-carried record of a client pair
+  sees: source and destination client ids; contract ids; a relayed sidecar contract's payer_network_id, which its one INSERT sets (§20.6); ProvideMode (Network, Service, FriendsAndFamily); roles, principal, source subject, whether that subject is a sidecar client (source_subject_sidecar_held), source network, the contract class (control or data; §6.4) and the subject's WindowDelegation (subject, window client and key, target, expiry, share, its signer, the subject's identity key or its forwarding Delegation's key, and a share's ShareCert with its config generation, ShareSigner key and expiry, §17.9), all sealed in every mode (C13); per-party close reports (client, contract, bytes and the time each was received, a checkpoint at each idle receive-sequence exit among them), which pair the two clients; the contract-hole projection's client pairs, and for a repeated CreateContract the client and request ids, request fingerprint, claim token or created contract facts and seals including the sidecar mark, only the presence of a window delegation; while a relayed contract bound to a stream is open for a pair, that pair's relay-carried record (source and destination client ids, the bytes our relay carried from the one to the other, how many of them contracts have counted, and by each open contract's id the bytes carried when it was bound), which says nothing of what went direct
   why: route, authorize, settle and meter transfers; issue Service only for Find-recorded pairs (§6.10.1), and control contracts only between two admitted sidecars of one network, neither revoked, parked nor suspended, for witnesses (§6.4, §8.10); a Community network's clients get Network contracts with no check but that both are its clients (§8.10; owner decision 816); debit relayed bytes (owner decision 10)
-  ttl: each contract_origin_linger row is removed at its contract’s deadline; contracts expire within 60 min; resolved ones go at the contract horizon, 35 to 91 d by its runtime control (server/model/contract_horizon_reaper.go, server.ContractRetention), from the partition cutover with their week; while the reaper is off, paid ones (shares) 7 d after payout and unpaid ones (Network, Service) at 300 d (server/model/subscription_model.go:47-52); a contract the reaper's keep rules hold stays until they clear; close-report evidence at the same horizon (server/db_contract_close_evidence_horizon.go); projection keys with their contract, and in ops-3's bundles, request claims 20 seconds and created request records one minute by default; a hold's copy excepted (api-14), the horizon reaper, the close-evidence horizon and the weekly partition drops waiting only while a hold placed before their range's end has an unfinished copy (owner decision 529)
+  ttl: each contract_origin_linger row is removed at its contract’s deadline; contracts expire within 60 min; resolved ones go at the contract horizon, 35 to 91 d by its runtime control (server/model/contract_horizon_reaper.go, server.ContractRetention), from the partition cutover with their week; while the reaper is off, paid ones (shares) 7 d after payout and unpaid ones (Network, Service) at 300 d (server/model/subscription_model.go:47-52); a contract the reaper's keep rules hold stays until they clear; close-report evidence at the same horizon (server/db_contract_close_evidence_horizon.go); projection keys with their contract, and in ops-3's bundles, request claims 20 seconds and created request records one minute by default, a pair's relay-carried record with its last open contract and at the latest 2 h after its last write (server/model/relayed_contract_carried.go); a hold's copy excepted (api-14), the horizon reaper, the close-evidence horizon and the weekly partition drops waiting only while a hold placed before their range's end has an unfinished copy (owner decision 529)
   owner: §6.10
 connect-2:
   service: connect relays (residents)
@@ -962,6 +966,13 @@ api-18:
   why: decide who may have a name, tell both sides, and never give a later holder another network's mail
   ttl: a binding while the name has it; changes of hands and ended claims 395 d; a case, with its entries, reports and restrictions, 395 d after it closes; a reserved name while the decision stands; which network first received mail at an address, for good
   owner: DESIGN-NAMES.md
+api-19:
+  service: api (POST /bash/missing-commands)
+  store: missing_command_tally; the route's per-address limit on api-3's {address_<hash>} histories, under the route's own key prefix
+  sees: "how often scripts of ur bash asked for a command that it doesn't have, in total a day, by the names of Debian's and Homebrew's packages, and in how many reports; any other name only as one more of other, which is neither stored nor logged. Of a report's sender nothing: no member, network, device or token. A device sends one a day at most, and only once its person has turned that on"
+  why: which commands to add (DESIGN-COMPUTE §61.4, CO-235)
+  ttl: 400 d
+  owner: DESIGN-COMPUTE §61.4
 sock-1:
   service: sockets
   store: Redis {sg_<network_id>_<h16(name)>} (listener fields m, r, i and e, and x, a removal's tombstone; version v) and its lease-ordered ZSET (suffix ix)
@@ -1604,11 +1615,11 @@ compute-11:
   ttl: the hourly counts 400 days; no report kept
   owner: DESIGN-COMPUTE §14.6 (§21.8)
 compute-12:
-  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n})
-  store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
-  sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history"
-  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278)
-  ttl: while a supported release's manifest names the file
+  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n}, and GET api/skills/pack)
+  store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix; for the skill library, each api process's own copy of the last two packs from apt.ur.io, in an unlinked temporary file
+  sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history; that an address asked for the skill library's statement or its files, never which library it has, a skill or a search"
+  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278); the library of public skills, which a device searches by itself (§60.4)
+  ttl: while a supported release's manifest names the file; a skill pack until two newer ones are out
   owner: DESIGN-COMPUTE §14.6 (§6.5)
 support-1:
   service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row
