@@ -363,7 +363,7 @@ This table preserves the original options. Apply the [owner decisions](#owner-de
 
 ## As built (2026-12-27)
 
-In the server, the core, the apps and ur.io, and in no release. Where a line says more than a section above, the line holds.
+Where a line says more than a section above, the line holds.
 
 - **The claim with X** (section 2). The request is held on the server for 10 minutes and bound to the network, the person, the request and a secret that never leaves the device; the X token is used once and dropped. An X account is read again daily, when somebody else claims the same name, and on the day the name moves. If X doesn't answer, the name stays; after 3 days without an answer the claim ends.
 - **Moved addresses** (S6, S9). The alias row carries `no-mail` as its second value, and every name under it answers a null MX. `GET /names/addresses-moved` is public and lists every address that came to another network and since when. A vault takes the whole list, so it never tells the server which logins it holds.
