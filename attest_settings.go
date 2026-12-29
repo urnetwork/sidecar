@@ -103,7 +103,8 @@ type AttestSettings struct {
 	// NewSidecar refuses a non-positive one, with which a source leaves a fetch to its caller's context alone.
 	FetchTimeout time.Duration
 	// The least time between two fetches a lapse asks for: a minute, a reading, so a burst of refused calls costs one
-	// fetch (connect/CODESTYLE.md's retry budget). NewSidecar refuses a non-positive one, with which a
+	// fetch (connect/CODESTYLE.md's retry budget). It is also the schedule's first pause while a request to approve lacks
+	// a disclosure, doubled up to FetchUndisclosedMaxPause. NewSidecar refuses a non-positive one, with which a
 	// ComputePolicyGate lets each lapse ask one.
 	FetchMinInterval time.Duration
 	// How often the fetcher's own schedule runs once remote work or support has been asked for: 6 hours, a reading, four a
@@ -111,6 +112,15 @@ type AttestSettings struct {
 	// hours §5.4 bounds. Zero runs no schedule, leaving fetches to the gate's refreshes. NewSidecar refuses a negative
 	// interval, which reads as zero wherever no Sidecar's settings hold it.
 	FetchInterval time.Duration `settings:"zero"`
+	// The longest the schedule pauses between two passes while a request to approve lacks a disclosure, which a newer
+	// policy may have: 15 minutes, so a line published while a card waits is on it soon, and one that no policy has costs a
+	// device about 100 passes in FetchUndisclosedWindow. NewSidecar refuses a non-positive one, with which the schedule
+	// keeps to FetchInterval.
+	FetchUndisclosedMaxPause time.Duration
+	// How long after such a request was last shown the schedule goes on so: a day, a reading, so a card left open is served
+	// and one that was given up isn't. NewSidecar refuses a non-positive one, with which the schedule keeps to
+	// FetchInterval.
+	FetchUndisclosedWindow time.Duration
 	// The most policy versions one fetch takes, one after another: 16, a reading, about four months of weekly
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
 	// one forever. NewSidecar refuses a non-positive one, with which a ComputePolicyFetcher fetches no policy.
@@ -318,6 +328,8 @@ func DefaultAttestSettings() *AttestSettings {
 		FetchTimeout:             30 * time.Second,
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
+		FetchUndisclosedMaxPause: 15 * time.Minute,
+		FetchUndisclosedWindow:   24 * time.Hour,
 		FetchMaxPolicySteps:      16,
 
 		BuilderTicketBatchMaxLifetime: 72 * time.Hour,

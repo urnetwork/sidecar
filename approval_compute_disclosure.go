@@ -8,8 +8,9 @@
 //
 // Such a device asks for the policy here (ComputePolicyGate.Want), as one that does remote work does: a phone that uses
 // no compute of its own holds its release's copy, and is asked to approve a laptop's cloud computer all the same. The
-// ask starts the fetcher's own schedule, once for the device, so no render fetches. Once a newer policy is taken,
-// SidecarEventComputePolicyChanged has every list of requests read again, and the card opens.
+// ask starts the fetcher's own schedule, once for the device, and each render notes when the line was last missed
+// (NoteUndisclosed), which has the schedule's next passes come after short pauses; no render fetches. Once a newer policy
+// is taken, SidecarEventComputePolicyChanged has every list of requests read again, and the card opens.
 //
 // The line is the registry's English one: the core knows no person's locale, which the apps' Disclosures() set
 // (SetDisclosureLocale); a card in the app's locale is the UI phase's. On the legs that hold a policy, ur.io's page
@@ -32,6 +33,7 @@ func (self *sidecarApprovalDisclosureLines) ApprovalDisclosureLine(id string) (s
 	if err != nil || line == "" {
 		// a Sidecar with no gate fetches no policy, and the card goes on without the line
 		if gate, err := self.sidecar.ComputePolicyGate(); err == nil {
+			gate.NoteUndisclosed(id)
 			gate.Want()
 		}
 	}

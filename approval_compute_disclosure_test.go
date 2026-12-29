@@ -36,17 +36,23 @@ func (self *testDisclosureWantSource) Policy(ctx context.Context, version uint64
 	return self.testAttestMemorySource.Policy(ctx, version)
 }
 
+// One wait of the fetcher's schedule.
+type testDisclosureWantWait struct {
+	timeout time.Duration
+	due     chan time.Time
+}
+
 // The clock of the fetcher's schedule, whose waits the test ends.
 type testDisclosureWantClock struct {
-	Clock
-	waits chan chan time.Time
+	*identityTestClock
+	waits chan *testDisclosureWantWait
 }
 
 // See Clock.
 func (self *testDisclosureWantClock) After(timeout time.Duration) <-chan time.Time {
-	wait := make(chan time.Time, 1)
+	wait := &testDisclosureWantWait{timeout: timeout, due: make(chan time.Time, 1)}
 	self.waits <- wait
-	return wait
+	return wait.due
 }
 
 // An approving device that uses no compute of its own, with the product's own policy parts over a source in memory.
@@ -68,12 +74,11 @@ func newTestDisclosureWantWorld(t *testing.T, heldIds ...string) *testDisclosure
 		testApproverWorld: approving,
 		policies:          policies,
 		source:            &testDisclosureWantSource{testAttestMemorySource: &testAttestMemorySource{policies: map[uint64][2][]byte{}}},
-		schedule:          &testDisclosureWantClock{Clock: approving.sidecar.clock, waits: make(chan chan time.Time, 4)},
+		schedule:          &testDisclosureWantClock{identityTestClock: approving.sidecar.clock.(*identityTestClock), waits: make(chan *testDisclosureWantWait, 4)},
 		events:            &alarmTestEvents{},
 	}
 	core := world.sidecar
-	clock := core.clock.(*identityTestClock)
-	clock.advance(testAttestSitting.Sub(clock.Now()))
+	world.schedule.advance(testAttestSitting.Sub(world.schedule.Now()))
 	t.Cleanup(core.InstallConfigKeys(&testConfigKeys{key: testConfigSealKey(testActionDetailGeneration)}))
 	t.Cleanup(core.AddEventCallback(world.events.add))
 	storeArgs := &ComputePolicyStoreArgs{Verifier: policies.verifier, releaseGiven: true}
@@ -195,16 +200,25 @@ func (self *testDisclosureWantWorld) opens(when string, request *StoredApprovalR
 	}
 }
 
-// Waits for the fetcher's next pass to end, and answers the wait before the one after.
-func (self *testDisclosureWantWorld) awaitPass(which string) chan<- time.Time {
+// Waits for the fetcher's next pass to end, and answers the wait before the one after, which must take timeout.
+func (self *testDisclosureWantWorld) awaitPass(which string, timeout time.Duration) *testDisclosureWantWait {
 	self.t.Helper()
 	select {
 	case wait := <-self.schedule.waits:
+		if wait.timeout != timeout {
+			self.t.Fatalf("%s: the schedule then waits %s, want %s", which, wait.timeout, timeout)
+		}
 		return wait
 	case <-time.After(testScaled(30 * time.Second)):
 		self.t.Fatalf("%s: it never came", which)
 		return nil
 	}
+}
+
+// Lets the time of wait pass, and ends it.
+func (self *testDisclosureWantWorld) end(wait *testDisclosureWantWait) {
+	self.schedule.advance(wait.timeout)
+	wait.due <- self.schedule.Now()
 }
 
 // Whether anything asked for the policy.
@@ -240,7 +254,7 @@ func TestApproverFetchesThePolicyThatOpensACard(t *testing.T) {
 			if item := world.item(request.ApprovalId()); !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || !item.Render.AwaitsDisclosure() {
 				t.Fatalf("the first card offers %v, withheld %v", item.Decisions, approvalNoteTexts(item.Render.reasons()))
 			}
-			world.awaitPass("the fetch that the request asks for")
+			world.awaitPass("the fetch that the request asks for", DefaultAttestSettings().FetchInterval)
 			if world.changeCount() != 1 {
 				t.Fatalf("the readers were told %d times of the newer policy", world.changeCount())
 			}
@@ -250,14 +264,15 @@ func TestApproverFetchesThePolicyThatOpensACard(t *testing.T) {
 }
 
 // Two requests, read again and again, ask for the policy once. A fetch that fails leaves both with a no alone, and the
-// next is the schedule's own, after its own pause: no reading of a card fetches.
+// next comes by itself after a minute: no reading of a card fetches.
 func TestApproversAskForThePolicyOnce(t *testing.T) {
+	settings := DefaultAttestSettings()
 	world := newTestDisclosureWantWorld(t, "inference:local")
 	world.publish(2, testDisclosureWantIds...)
 	world.source.failure = errors.New("unreachable")
 	computer, imported := world.ask(testComputeDetails()[SidecarActionEnclaveCreate]), world.ask(testComputeImportDetail())
 	world.offersNoAlone("before the fetch", computer)
-	due := world.awaitPass("the first fetch")
+	wait := world.awaitPass("the first fetch", settings.FetchMinInterval)
 	askedCount := world.source.askedCount.Load()
 	for range 5 {
 		world.offersNoAlone("after a fetch that failed", computer)
@@ -267,13 +282,102 @@ func TestApproversAskForThePolicyOnce(t *testing.T) {
 		t.Fatalf("reading the cards asked for %d policies more, and the readers were told %d times", asked-askedCount, world.changeCount())
 	}
 	world.source.failure = nil
-	due <- world.sidecar.clock.Now()
-	world.awaitPass("the schedule's next fetch")
+	world.end(wait)
+	world.awaitPass("the schedule's next fetch", settings.FetchInterval)
 	if world.changeCount() != 1 {
 		t.Fatalf("the readers were told %d times of the newer policy", world.changeCount())
 	}
 	world.opens("after the next fetch", computer, "enclave:hippius")
 	world.opens("after the next fetch", imported, testDisclosureWantIds...)
+}
+
+// A device that has fetched the policy for hours, for something else, and waits for its next turn gets a card's line at
+// once, and one whose last pass was a moment ago a minute after that pass.
+func TestApproverThatFetchesAlreadyGetsACardsLineSoon(t *testing.T) {
+	settings := DefaultAttestSettings()
+	for name, test := range map[string]struct{ after, rest time.Duration }{
+		"hours after its last pass": {after: 2 * time.Hour},
+		"20 s after its last pass":  {after: 20 * time.Second, rest: 40 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := newTestDisclosureWantWorld(t, "inference:local")
+			world.gate.Want()
+			world.awaitPass("the fetch for something else", settings.FetchInterval)
+			world.publish(2, testDisclosureWantIds...)
+			world.schedule.advance(test.after)
+			request := world.ask(testComputeDetails()[SidecarActionEnclaveCreate])
+			if item := world.item(request.ApprovalId()); !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) || !item.Render.AwaitsDisclosure() {
+				t.Fatalf("the first card offers %v, withheld %v", item.Decisions, approvalNoteTexts(item.Render.reasons()))
+			}
+			if test.rest != 0 {
+				world.end(world.awaitPass("the card", test.rest))
+			}
+			world.awaitPass("the fetch that the card brings on", settings.FetchInterval)
+			if world.changeCount() != 1 {
+				t.Fatalf("the readers were told %d times of the newer policy", world.changeCount())
+			}
+			world.opens("soon after the card", request, "enclave:hippius")
+		})
+	}
+}
+
+// However often a card is read, passes that bring no line come after a minute, then after twice as long each time, up to
+// 15 minutes. A newer policy without the line begins the pauses anew.
+func TestApproverPausesLongerBetweenPassesWithoutALine(t *testing.T) {
+	world := newTestDisclosureWantWorld(t, "inference:local")
+	request := world.ask(testComputeDetails()[SidecarActionEnclaveCreate])
+	world.offersNoAlone("before the fetch", request)
+	for pass, minutes := range []int{1, 2, 4, 8, 15, 15, 1, 2} {
+		wait := world.awaitPass("a pass without the line", time.Duration(minutes)*time.Minute)
+		askedCount := world.source.askedCount.Load()
+		for range 20 {
+			world.item(request.ApprovalId())
+		}
+		world.offersNoAlone("between two passes", request)
+		if asked := world.source.askedCount.Load(); asked != askedCount || len(world.schedule.waits) != 0 {
+			t.Fatalf("pass %d: reading the card asked for %d policies more", pass, asked-askedCount)
+		}
+		if pass == 5 {
+			world.publish(2, "inference:local")
+		}
+		world.end(wait)
+	}
+	if world.changeCount() != 1 {
+		t.Fatalf("the readers were told %d times of the newer policy", world.changeCount())
+	}
+}
+
+// A card that is shown once and stays gets its passes for a day without another reading, and one whose line no policy has
+// costs no more than 100. After the day the schedule's own interval holds again, until the card is read again.
+func TestApproverLooksADayForACardShownOnce(t *testing.T) {
+	settings := DefaultAttestSettings()
+	world := newTestDisclosureWantWorld(t, "inference:local")
+	request := world.ask(testComputeDetails()[SidecarActionEnclaveCreate])
+	shownAt := world.schedule.Now()
+	world.item(request.ApprovalId())
+	passCount := 0
+	for {
+		wait := (*testDisclosureWantWait)(nil)
+		select {
+		case wait = <-world.schedule.waits:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("the pass after %d others: it never came", passCount)
+		}
+		passCount += 1
+		if settings.FetchUndisclosedMaxPause < wait.timeout {
+			if shown := world.schedule.Now().Sub(shownAt); wait.timeout != settings.FetchInterval || shown != settings.FetchUndisclosedWindow || 100 < passCount {
+				t.Fatalf("%s after the card was shown, and after %d passes, the schedule waits %s", shown, passCount, wait.timeout)
+			}
+			break
+		}
+		if 100 < passCount {
+			t.Fatalf("%d passes for one card", passCount)
+		}
+		world.end(wait)
+	}
+	again := world.ask(testComputeDetails()[SidecarActionEnclaveCreate])
+	world.item(again.ApprovalId())
+	world.awaitPass("the card read again", settings.FetchMinInterval)
 }
 
 // ur.io's page waits for its cards with no call in between: the newer policy alone has them drawn again.
@@ -302,7 +406,7 @@ func TestPageCardOpensOnceThePolicyIsHere(t *testing.T) {
 	if decisions := offers(view, err); slices.Contains(decisions, SidecarDecisionApprove) {
 		t.Fatalf("the page's card without the line offers %v", decisions)
 	}
-	due := world.awaitPass("the first fetch")
+	wait := world.awaitPass("the first fetch", DefaultAttestSettings().FetchMinInterval)
 	type answer struct {
 		view *PageApprovalView
 		err  error
@@ -314,7 +418,7 @@ func TestPageCardOpensOnceThePolicyIsHere(t *testing.T) {
 	}()
 	awaitTestParked(t, "the page waits for its cards to change", "select", "sidecar.(*PageApprovalChannel).Pending", answered)
 	world.source.failure = nil
-	due <- world.sidecar.clock.Now()
+	world.end(wait)
 	select {
 	case next := <-answered:
 		if decisions := offers(next.view, next.err); !slices.Contains(decisions, SidecarDecisionApprove) {

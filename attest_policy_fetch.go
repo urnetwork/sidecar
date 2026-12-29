@@ -286,6 +286,12 @@ func (self *ComputePolicyFetcher) fetchPolicies(ctx context.Context) error {
 // FetchInterval, until ctx ends. A device that uses neither remote compute, nor a plan, nor support, and was asked to
 // approve nothing whose disclosure it lacks, fetches nothing. Non-positive FetchInterval runs no schedule, leaving fetches
 // to the gate's refreshes.
+//
+// While a request to approve lacks its disclosure (ComputePolicyGate.NoteUndisclosed), the next pass comes sooner: after
+// FetchMinInterval, then twice as long each time, up to FetchUndisclosedMaxPause, and after FetchMinInterval again once a
+// newer policy was taken. A request shown while the schedule waits for FetchInterval ends that wait, but no pass comes
+// sooner after the one before than the pause. So showing a request fetches nothing, however often it is shown, and one that
+// is shown once gets its later passes too.
 func (self *ComputePolicyFetcher) run(ctx context.Context, clock Clock) {
 	if self.settings.FetchInterval <= 0 {
 		return
@@ -295,14 +301,58 @@ func (self *ComputePolicyFetcher) run(ctx context.Context, clock Clock) {
 	case <-ctx.Done():
 		return
 	}
+	firstPause := min(self.settings.FetchMinInterval, self.settings.FetchUndisclosedMaxPause)
+	pause := firstPause
 	for {
+		held := self.heldVersion()
 		if err := self.Fetch(ctx); err != nil && ctx.Err() == nil {
 			self.log.Warningf("[attest]fetching the compute policy: %s", err)
 		}
-		select {
-		case <-clock.After(self.settings.FetchInterval):
-		case <-ctx.Done():
+		passedAt := clock.Now()
+		if held < self.heldVersion() || !self.gate.undisclosed() {
+			pause = firstPause
+		}
+		paused := self.awaitPass(ctx, clock, passedAt, pause)
+		if ctx.Err() != nil {
 			return
+		}
+		if paused {
+			pause = min(2*pause, self.settings.FetchUndisclosedMaxPause)
+		}
+	}
+}
+
+// The newest policy's version, 0 for none.
+func (self *ComputePolicyFetcher) heldVersion() uint64 {
+	if newest := self.store.Newest(); newest != nil {
+		return newest.Version
+	}
+	return 0
+}
+
+// Waits until the schedule's next pass is due after the one that ended at passedAt, or ctx ends: FetchInterval, or pause
+// while a request to approve lacks its disclosure. Whether it waited for the end of pause.
+func (self *ComputePolicyFetcher) awaitPass(ctx context.Context, clock Clock, passedAt time.Time, pause time.Duration) bool {
+	for {
+		// a clock that was set back waits no longer than from now
+		passed := max(clock.Now().Sub(passedAt), 0)
+		rest, paused, noted := self.settings.FetchInterval-passed, false, self.gate.undisclosedNoted
+		if 0 < pause && self.gate.undisclosed() {
+			// what is shown from here on changes nothing
+			noted = nil
+			if pause-passed < rest {
+				rest, paused = pause-passed, true
+			}
+		}
+		if rest <= 0 {
+			return false
+		}
+		select {
+		case <-clock.After(rest):
+			return paused
+		case <-noted:
+		case <-ctx.Done():
+			return false
 		}
 	}
 }
