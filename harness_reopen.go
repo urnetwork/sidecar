@@ -585,10 +585,11 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 }
 
 // Whether a run that wasn't reopened for err is tried again by itself: another device has its session, the store gave no
-// answer to the claim or to the read of what the run recorded, or the run's parent is itself tried again.
+// answer to the claim or to the read of what the run recorded, the vault's other writers overtook that read, or the run's
+// parent is itself tried again.
 func harnessReopensLater(err error) bool {
 	return errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable) || StoreUnanswered(err) ||
-		errors.Is(err, errHarnessParentNotOpen)
+		evsReadOvertaken(err) || errors.Is(err, errHarnessParentNotOpen)
 }
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.

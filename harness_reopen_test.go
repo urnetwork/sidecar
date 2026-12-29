@@ -321,6 +321,7 @@ func TestHarnessRunReopenedOnceItsRecordAnswers(t *testing.T) {
 	}{
 		{name: "the holder is away", err: &EvsHolderOfflineError{}, isLater: true},
 		{name: "no network", err: fmt.Errorf("evs read: %w", storeTransportFailure{error: errTestNoRoute}), isLater: true},
+		{name: "overtaken by the vault's other writers", err: ErrEvsReadStale, isLater: true},
 		{name: "refused", err: &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}},
 	} {
 		openRuns := newHarnessTestOpenRuns()
