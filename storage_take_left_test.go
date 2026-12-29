@@ -50,7 +50,7 @@ func newStorageTakeTestLeft(t *testing.T, readsPastStop bool) *storageTakeTestLe
 	component := sidecar.storageComponent()
 	held, err := component.keeper().OpenHeld(t.Context(), &StorageHeldArgs{
 		NetworkId: networkId, GenesisSha256: storageJoinTestGenesis(take.world.net), Settings: sidecar.storageSettings(), Network: true,
-		Host: storageTakeTestHost{storageHeldHost{sidecar: sidecar}},
+		Host: storageTakeTestHost{storageHeldHost: storageHeldHost{sidecar: sidecar}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -313,7 +313,7 @@ func TestTheGateIsOnAcrossAKillBetweenTwoFolders(t *testing.T) {
 	}
 	held, err := component.keeper().OpenHeld(t.Context(), &StorageHeldArgs{
 		NetworkId: log.networkId, GenesisSha256: storageJoinTestGenesis(log), Settings: sidecar.storageSettings(), Network: true,
-		TakeOverId: takeOverId, Host: storageTakeTestHost{storageHeldHost{sidecar: sidecar}},
+		TakeOverId: takeOverId, Host: storageTakeTestHost{storageHeldHost: storageHeldHost{sidecar: sidecar}},
 	})
 	if err != nil {
 		t.Fatal(err)
