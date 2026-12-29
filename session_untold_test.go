@@ -26,7 +26,7 @@ var errTestUntoldNoRoute = &net.OpError{Op: "dial", Net: "tcp", Err: errors.New(
 // A store that a test can cut off, which says what reaches it.
 type testUntoldStreams struct {
 	sidecar.RecordStreams
-	// what a listing and an append end with, nil to serve them
+	// what a listing and a stream's read end with, and what an append does, nil to serve them
 	listErr, appendErr error
 	// the next append is taken and its answer is lost
 	losesNext bool
@@ -46,6 +46,14 @@ func (self *testUntoldStreams) Streams(ctx context.Context, repoId sidecar.Id) (
 	}
 	self.listCount += 1
 	return self.RecordStreams.Streams(ctx, repoId)
+}
+
+// A writer's start reads its own stream and lists none.
+func (self *testUntoldStreams) ReadStream(ctx context.Context, repoId sidecar.Id, writerSidecarId sidecar.Id, afterVersion uint64) ([]*sidecar.RecordStreamVersion, error) {
+	if self.listErr != nil {
+		return nil, self.listErr
+	}
+	return self.RecordStreams.ReadStream(ctx, repoId, writerSidecarId, afterVersion)
 }
 
 func (self *testUntoldStreams) Append(ctx context.Context, repoId sidecar.Id, push *sidecar.RecordStreamPush) (*sidecar.RecordStreamCommit, error) {
