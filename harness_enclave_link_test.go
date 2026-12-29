@@ -29,7 +29,7 @@ type testEnclaveLinkWorld struct {
 	started *testDaemon
 	person  *testLinkPerson
 	record  *testLinkRecord
-	// the links that the enclave was given
+	// how often the enclave checked whose a connection is, several times for each: none was made where it is 0
 	dials atomic.Int32
 }
 
@@ -450,9 +450,19 @@ func TestDaemonEnclaveLinksEndWithTheSignIn(t *testing.T) {
 }
 
 // A permission for the person's own enclaves opens no device, and one for a device no enclave, whatever name is asked for.
+// Neither is even asked whether it answers.
 func TestLinkPermitsOpenTheirOwnKindAlone(t *testing.T) {
 	enclaves := newTestEnclaveLinkWorld(t)
 	devices := newTestDaemonLinkWorld(t)
+	remote, err := sidecarComputeComponent[remoteHarnessComponent](devices.core, remoteHarnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, observe := 0, remote.current().Observe
+	remote.current().Observe = func(ctx context.Context, target RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+		asked++
+		return observe(ctx, target)
+	}
 	permit := func(core *Sidecar, ownEnclaves bool) *harnessLinkPermit {
 		return &harnessLinkPermit{life: t.Context(), capture: core.captureEnclaveCommandScope, current: func() bool { return true },
 			opened: func(*HarnessRemoteSession) error { return nil }, ownEnclaves: ownEnclaves}
@@ -466,8 +476,9 @@ func TestLinkPermitsOpenTheirOwnKindAlone(t *testing.T) {
 	if _, err := enclaves.core.importTalkTarget(t.Context(), permit(enclaves.core, false), ProgramImportTalk{}); !errors.Is(err, ErrHarnessRpcRefused) {
 		t.Errorf("an import's agent by a permission for a device: %v", err)
 	}
-	if devices.dials.Load() != 0 || enclaves.dials.Load() != 0 {
-		t.Errorf("%d and %d links", devices.dials.Load(), enclaves.dials.Load())
+	if asked != 0 || devices.dials.Load() != 0 || enclaves.dials.Load() != 0 {
+		t.Errorf("the device was asked %d times and dialed %d times, and the enclave checked %d connections",
+			asked, devices.dials.Load(), enclaves.dials.Load())
 	}
 }
 
