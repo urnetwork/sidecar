@@ -119,7 +119,7 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 		t.Fatalf("valid sizes were rejected: %v", err)
 	}
 	for name, input := range map[string][]byte{
-		"header":      question(strings.Repeat("界", 13), "text", "preview"),
+		"no header":   question(" \n ", "text", "preview"),
 		"question":    question("a header", strings.Repeat("é", 301), "preview"),
 		"preview":     question("a header", "text", strings.Repeat("é", 1025)),
 		"empty":       []byte(`{"questions":[]}`),
@@ -145,6 +145,46 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"id":%q,"answers":[{"choices":[1]}]}`, NewId().String())), &response); !errors.Is(err, ErrHarnessQuestionAnswer) {
 		t.Fatalf("implicit question index: %v", err)
 	}
+}
+
+// A card has room for 12 characters of a title. The tool fits a longer one, so the model loses no turn to it, and the
+// question and its choices, by which the person decides, are never cut.
+func TestHarnessAskPersonFitsALongTitle(t *testing.T) {
+	schema := testHarnessToolSchema(t, []byte(harnessAskPersonSchema))
+	for given, shown := range map[string]string{
+		"Delivery":              "Delivery",
+		"Exactly 12 c":          "Exactly 12 c",
+		"Warranty Information":  "Warranty",
+		"  Where\n to \t look ": "Where to",
+		"Internationalization":  "Internation…",
+		"界界界界界界界界界界界界界":         "界界界界界界界界界界界…",
+	} {
+		args := testHarnessAskWithHeader(t, given)
+		questions, err := decodeHarnessQuestions(args)
+		if err != nil || questions[0].Header != shown || questions[0].Question != "How should the report be delivered?" {
+			t.Errorf("%q: %+v, %v", given, questions, err)
+		}
+		if refusal := schema.checkArguments(args, 1024); refusal != "" {
+			t.Errorf("%q never reaches the tool: %s", given, refusal)
+		}
+	}
+	if _, err := decodeHarnessQuestions(testHarnessAskWithHeader(t, "a\aheader")); !errors.Is(err, ErrHarnessQuestionInvalid) {
+		t.Errorf("a control character reached a card: %v", err)
+	}
+	long := strings.Replace(testHarnessAskArguments, "How should the report be delivered?", strings.Repeat("why ", 80), 1)
+	if _, err := decodeHarnessQuestions([]byte(long)); !errors.Is(err, ErrHarnessQuestionInvalid) {
+		t.Errorf("a question was cut: %v", err)
+	}
+}
+
+// The arguments of one question with this title.
+func testHarnessAskWithHeader(t *testing.T, header string) []byte {
+	t.Helper()
+	title, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(strings.Replace(testHarnessAskArguments, `"header":"Delivery"`, `"header":`+string(title), 1))
 }
 
 func TestHarnessAskPersonCapsAndFollowUp(t *testing.T) {

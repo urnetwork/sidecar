@@ -8,39 +8,17 @@
 package sidecar
 
 import (
-	"bufio"
-	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 
 	"golang.org/x/sys/cpu"
 )
 
 // This device's capabilities, as its OS reports them.
 func inferEngineDeviceCapabilities() (*InferDeviceCapabilities, error) {
-	meminfo, err := os.Open("/proc/meminfo")
+	memory, err := inferEngineMeminfo("MemTotal")
 	if err != nil {
 		return nil, err
-	}
-	defer meminfo.Close()
-	memory := int64(0)
-	scanner := bufio.NewScanner(meminfo)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) == 3 && fields[0] == "MemTotal:" && fields[2] == "kB" {
-			kibibytes, err := strconv.ParseInt(fields[1], 10, 64)
-			if err != nil {
-				return nil, err
-			}
-			memory = kibibytes * 1024
-			break
-		}
-	}
-	if memory <= 0 {
-		return nil, errors.New("/proc/meminfo gives no MemTotal")
 	}
 	capabilities := &InferDeviceCapabilities{
 		Platform:        runtime.GOOS + "/" + runtime.GOARCH,

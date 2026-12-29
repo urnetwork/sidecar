@@ -27,9 +27,11 @@ const (
 	HarnessQuestionOtherByteCount = 2 * 1024
 	// What a card shows whole beside one option.
 	harnessQuestionPreviewByteCount = 2 * 1024
-	harnessQuestionNoAnswer         = "no one to ask: decide, say why in your result, and go on"
-	harnessQuestionStartsPrompt     = "sidecarQuestionStartsPrompt"
-	harnessQuestionDecisionsMember  = "decided_for_you"
+	// The room a card has for a question's title.
+	harnessQuestionHeaderCharCount = 12
+	harnessQuestionNoAnswer        = "no one to ask: decide, say why in your result, and go on"
+	harnessQuestionStartsPrompt    = "sidecarQuestionStartsPrompt"
+	harnessQuestionDecisionsMember = "decided_for_you"
 )
 
 var (
@@ -269,8 +271,8 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		return fmt.Errorf("%w: give one to four questions", ErrHarnessQuestionInvalid)
 	}
 	for i, question := range questions {
-		if !validHarnessQuestionText(question.Question, 300, false) || !validHarnessQuestionText(question.Header, 12, false) {
-			return fmt.Errorf("%w: question %d needs a question of up to 300 characters and a header of up to 12", ErrHarnessQuestionInvalid, i+1)
+		if !validHarnessQuestionText(question.Question, 300, false) || !validHarnessQuestionText(question.Header, harnessQuestionHeaderCharCount, false) {
+			return fmt.Errorf("%w: question %d needs a question of up to 300 characters and a header of up to %d", ErrHarnessQuestionInvalid, i+1, harnessQuestionHeaderCharCount)
 		}
 		if len(question.Options) < 2 || len(question.Options) > 4 ||
 			question.Recommended != nil && (*question.Recommended < 0 || *question.Recommended >= len(question.Options)) {
@@ -290,6 +292,31 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		}
 	}
 	return nil
+}
+
+// A title as a card has room for it: its first whole words that fit, or the start of a first word that is longer. The
+// question beside it says everything, so a long title is no reason to refuse the call.
+func harnessQuestionHeader(header string) string {
+	title := ""
+	for _, word := range strings.Fields(header) {
+		longer := strings.TrimSpace(title + " " + word)
+		if harnessQuestionHeaderCharCount < utf8.RuneCountInString(longer) {
+			if title == "" {
+				return harnessCut(word, harnessQuestionHeaderCharCount)
+			}
+			break
+		}
+		title = longer
+	}
+	return title
+}
+
+// text cut to count characters, a cut shown by its last one.
+func harnessCut(text string, count int) string {
+	if utf8.RuneCountInString(text) <= count {
+		return text
+	}
+	return string([]rune(text)[:max(count-1, 0)]) + "…"
 }
 
 // Normalizes decorative formatting before comparing choice labels.

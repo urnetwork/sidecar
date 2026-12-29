@@ -247,6 +247,8 @@ func TestHarnessFileToolsNameNearestPath(t *testing.T) {
 			want: `Could not edit file: docs/note.md. file does not exist: not found (the nearest existing path is "docs/notes.md").`},
 		{tool: "ls", args: `{"path":"internal/parsr"}`, want: `Path not found: internal/parsr (the nearest existing path is "internal/parser")`},
 		{tool: "ls", args: `{"path":"../outside"}`, want: "Path not found: ../outside"},
+		{tool: "ls", args: `{"path":"/evs/lantern"}`, want: errHarnessNetworkPath.Error()},
+		{tool: "read", args: `{"path":"/evs/lantern/timer.go"}`, want: errHarnessNetworkPath.Error()},
 		{tool: "grep", args: `{"pattern":"text","path":"READM.md"}`, want: `Path not found: READM.md (the nearest existing path is "README.md")`},
 	} {
 		if _, err := harnessRunFileTool(t, tools[test.tool], workspace, test.args); err == nil || err.Error() != test.want {

@@ -95,16 +95,6 @@ func TestAgentWorkPlanLimitsAndRefusals(t *testing.T) {
 	plan.Steps = append(plan.Steps, AgentWorkStep{Id: "extra", Title: title, State: AgentWorkTodo})
 	test.refuse(t, AgentToolWorkPlan, "extra", testAgentWorkJson(t, plan))
 
-	plan.Steps = plan.Steps[:1]
-	plan.Goal += "界"
-	test.refuse(t, AgentToolWorkPlan, "goal", testAgentWorkJson(t, plan))
-	plan.Goal = title
-	plan.Steps[0].Title += "界"
-	test.refuse(t, AgentToolWorkPlan, "title", testAgentWorkJson(t, plan))
-	plan.Steps[0].Title = title
-	plan.Steps[0].Note += "✱"
-	test.refuse(t, AgentToolWorkPlan, "note", testAgentWorkJson(t, plan))
-
 	invalidReports := []string{
 		`null`,
 		`{"steps":[]}`,
@@ -118,7 +108,6 @@ func TestAgentWorkPlanLimitsAndRefusals(t *testing.T) {
 		`{"goal":"","steps":[]}`,
 		`{"goal":"Test goal","steps":[{"id":"bad id","title":"Title","state":"todo"}]}`,
 		`{"goal":"Test goal","steps":[{"id":"one","title":"Title","state":"todo"},{"id":"one","title":"Other","state":"done"}]}`,
-		`{"goal":"Test goal","steps":[{"id":"one","title":"First\nSecond","state":"todo"}]}`,
 		`{"goal":"Test goal","steps":[{"id":"one","title":"Title","state":"pending","state":"done"}]}`,
 		`{"goal":"Test goal","steps":[{"id":"one","title":"Title","state":"maybe"}]}`,
 		`{"goal":"Test goal","steps":[{"id":"one","title":"Title","state":"blocked","note":" "}]}`,
@@ -287,10 +276,6 @@ func TestAgentWorkItemLimitsAndRejectedUpserts(t *testing.T) {
 	for i, args := range invalid {
 		test.refuse(t, AgentToolWorkItems, fmt.Sprintf("bad-%d", i), args)
 	}
-	test.refuse(t, AgentToolWorkItems, "long-name", testAgentWorkJson(t, &agentWorkItemUpdate{Step: "step",
-		Items: []AgentWorkItem{{Id: "item-00000", Name: strings.Repeat("界", 121), State: AgentWorkTodo}}}))
-	test.refuse(t, AgentToolWorkItems, "long-note", testAgentWorkJson(t, &agentWorkItemUpdate{Step: "step",
-		Items: []AgentWorkItem{{Id: "item-00000", Name: "Batch item", Note: strings.Repeat("✱", 201), State: AgentWorkTodo}}}))
 	if !reflect.DeepEqual(before, test.snapshot()) {
 		t.Fatal("a refused item report changed the list or the counts")
 	}

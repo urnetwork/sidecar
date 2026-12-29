@@ -25,7 +25,7 @@ const harnessAskPersonSchema = `{
       "type": "object", "additionalProperties": false, "required": ["question", "header", "options"],
       "properties": {
         "question": {"type": "string", "minLength": 1, "maxLength": 300},
-        "header": {"type": "string", "minLength": 1, "maxLength": 12},
+        "header": {"type": "string", "minLength": 1, "description": "A title of a word or two."},
         "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {
           "type": "object", "additionalProperties": false, "required": ["label", "description"],
           "properties": {
@@ -42,8 +42,9 @@ const harnessAskPersonSchema = `{
   }
 }`
 
-const harnessAskPersonDescription = "Read first. Ask only when blocked on a choice that belongs to the person, " +
-	"changes what happens next, and cannot be answered by the repository, the record, or the person's instructions. " +
+const harnessAskPersonDescription = "The person's time is worth far more than any command, so search their files and read first. " +
+	"Ask only when blocked on a choice that belongs to the person, " +
+	"changes what happens next, and cannot be answered by their files, the repository, the record, or the person's instructions. " +
 	"Ask about their desired outcome before taking any action the answer would change. Never ask if a plan is ready. " +
 	"Put the recommended choice first. The Harness adds a free-text Other choice. Question and choice indices start at zero. " +
 	"Otherwise, take a sensible default and name it. When a recommendation is taken for an unattended or timed-out question, " +
@@ -142,6 +143,9 @@ func decodeHarnessQuestions(args []byte) ([]HarnessQuestion, error) {
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, ErrHarnessQuestionInvalid
+	}
+	for i := range request.Questions {
+		request.Questions[i].Header = harnessQuestionHeader(request.Questions[i].Header)
 	}
 	if err := validateHarnessQuestions(request.Questions); err != nil {
 		return nil, err

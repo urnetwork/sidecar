@@ -14616,7 +14616,8 @@
             "type": "integer"
           },
           "audience": {
-            "type": "string"
+            "type": "string",
+            "description": "who may open it: members (when absent), members-device, link, public, accounts or invited"
           },
           "expires": {
             "type": "string"

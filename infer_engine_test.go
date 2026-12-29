@@ -24,7 +24,10 @@ import (
 type testInferEngineBackend struct {
 	stateLock sync.Mutex
 	events    []string
-	answer    func(conversation *testInferEngineConversation, message *inferEngineMessage, chunk func(chunk *inferEngineChunk)) (*InferUsage, error)
+	// run as an opening is read, nil for nothing; and whether no conversation starts from an opening
+	reading func(opening *testInferEngineOpening) error
+	unfit   bool
+	answer  func(conversation *testInferEngineConversation, message *inferEngineMessage, chunk func(chunk *inferEngineChunk)) (*InferUsage, error)
 }
 
 // Records event.
@@ -70,6 +73,79 @@ func (self *testInferEngineModel) open(config *inferEngineConversationConfig) (i
 }
 
 // See inferEngineModel.
+func (self *testInferEngineModel) opening(config *inferEngineConversationConfig) (inferEngineOpening, error) {
+	return &testInferEngineOpening{model: self, config: config, canceled: make(chan struct{})}, nil
+}
+
+// One stand-in opening. Its copies record themselves by its system text.
+type testInferEngineOpening struct {
+	model    *testInferEngineModel
+	config   *inferEngineConversationConfig
+	canceled chan struct{}
+	isRead   bool
+}
+
+// See inferEngineOpening: the earlier turns' texts and the message's, a line each, as one message.
+func (self *testInferEngineOpening) first(config *inferEngineConversationConfig, message json.RawMessage) (json.RawMessage, error) {
+	if self.model.backend.unfit {
+		return nil, errInferEngineOpeningUnfit
+	}
+	if config.History == nil {
+		return message, nil
+	}
+	turns, last := []*inferEngineMessage{}, &inferEngineMessage{}
+	if err := errors.Join(json.Unmarshal(config.History, &turns), json.Unmarshal(message, last)); err != nil {
+		return nil, err
+	}
+	texts := []string{}
+	for _, turn := range append(turns, last) {
+		texts = append(texts, turn.Content[0].Text)
+	}
+	return json.Marshal(&inferEngineMessage{Role: last.Role, Content: []*inferEngineContentPart{{Type: "text", Text: strings.Join(texts, "\n")}}})
+}
+
+// See inferEngineOpening.
+func (self *testInferEngineOpening) read() error {
+	self.model.backend.record(fmt.Sprintf("read %d %s", self.model.index, testInferEngineOpeningName(self.config)))
+	if self.model.backend.reading != nil {
+		if err := self.model.backend.reading(self); err != nil {
+			return err
+		}
+	}
+	self.isRead = true
+	return nil
+}
+
+// See inferEngineOpening.
+func (self *testInferEngineOpening) cancel() {
+	self.model.backend.record("cancel the read")
+	close(self.canceled)
+}
+
+// See inferEngineOpening.
+func (self *testInferEngineOpening) copy(config *inferEngineConversationConfig) (inferEngineConversation, error) {
+	if !self.isRead {
+		return nil, errors.New("a copy of an opening that was not read")
+	}
+	self.model.backend.record(fmt.Sprintf("copy %d %s", self.model.index, testInferEngineOpeningName(self.config)))
+	// the opening's own text, so that a wrong copy shows in what the conversation answers
+	copied := *self.config
+	copied.Schema = config.Schema
+	return &testInferEngineConversation{backend: self.model.backend, config: &copied, canceled: make(chan struct{})}, nil
+}
+
+// See inferEngineOpening.
+func (self *testInferEngineOpening) close() {
+	self.model.backend.record("drop " + testInferEngineOpeningName(self.config))
+}
+
+// The first word of an opening's system text.
+func testInferEngineOpeningName(config *inferEngineConversationConfig) string {
+	name, _, _ := strings.Cut(config.System, " ")
+	return name
+}
+
+// See inferEngineModel.
 func (self *testInferEngineModel) close() {
 	self.backend.record(fmt.Sprintf("unload %d", self.index))
 }
@@ -80,6 +156,8 @@ type testInferEngineConversation struct {
 	config     *inferEngineConversationConfig
 	canceled   chan struct{}
 	cancelOnce sync.Once
+	// the text of each message it was sent
+	texts []string
 }
 
 // See inferEngineConversation.
@@ -89,6 +167,9 @@ func (self *testInferEngineConversation) send(message json.RawMessage, args *inf
 		return nil, err
 	}
 	self.backend.record("send " + string(self.config.Mode))
+	for _, part := range decoded.Content {
+		self.texts = append(self.texts, part.Text)
+	}
 	return self.backend.answer(self, decoded, chunk)
 }
 

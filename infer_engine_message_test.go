@@ -294,3 +294,19 @@ func (self *testInferBlockingBackend) load(params *inferEngineLoadParams) ([]inf
 	<-self.release
 	return []inferEngineModel{}, nil
 }
+
+// A message whose text is empty says so, since the library ends its process at a text part without a text. Every other part
+// is as it was.
+func TestEngineEmptyTextIsSent(t *testing.T) {
+	response := "done"
+	for want, part := range map[string]*inferEngineContentPart{
+		`{"type":"text","text":""}`:         {Type: "text"},
+		`{"type":"text","text":"hello"}`:    {Type: "text", Text: "hello"},
+		`{"type":"image","blob":"AA=="}`:    {Type: "image", Blob: "AA=="},
+		`{"name":"read","response":"done"}`: {Name: "read", Response: &response},
+	} {
+		if encoded, err := json.Marshal(&inferEngineMessage{Role: "user", Content: []*inferEngineContentPart{part}}); err != nil || string(encoded) != `{"role":"user","content":[`+want+`]}` {
+			t.Errorf("the part %+v is sent as %s, %v", part, encoded, err)
+		}
+	}
+}
