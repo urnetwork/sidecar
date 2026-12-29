@@ -534,18 +534,29 @@ func (self *EvsEngine) mergeArrives(request *EvsRequest, cluster sidecar.BlobClu
 	return true, self.awaitRemovedCopy(request, cluster, held, returned)
 }
 
-// Holds a merge arrival's placement to mergeArrivalDesignated; false once it has answered the refusal.
+// Holds a merge arrival's placement to mergeArrivalAdmitted; false once it has answered the refusal.
 func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigrationPlacement) bool {
 	return self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) bool {
-		return mergeArrivalDesignated(view, request.SidecarId, migration.sourceGenesis, migration.id)
+		return self.mergeArrivalAdmitted(view, request.SidecarId, migration.sourceGenesis, migration.id)
 	})
 }
 
-// Whether the request comes from the device whose store the hidden copy is of: the one that placed it, while its hosted
-// designation stands. known is false once it has answered that the placement can't be read.
+// Whether sidecarId may bring a repo of another log here. The hosted store asks for its hosted designation. In a store that
+// a device holds for its own network nobody is ever designated: an island that joins, or an export that comes back, brings
+// its repos as an admin of each by the RepoCreate that it filed in this network's log (section 7.9's merge row), which the
+// route asks of every arrival.
+func (self *EvsEngine) mergeArrivalAdmitted(view sidecar.GkmAuthView, sidecarId sidecar.Id, sourceGenesis []byte, migrationId sidecar.Id) bool {
+	if self.settings.LocalStoreRoutes {
+		return len(sourceGenesis) == sha256.Size && migrationId != (sidecar.Id{})
+	}
+	return mergeArrivalDesignated(view, sidecarId, sourceGenesis, migrationId)
+}
+
+// Whether the request comes from the device whose store the hidden copy is of: the one that placed it, while it may bring
+// one here (mergeArrivalAdmitted). known is false once it has answered that the placement can't be read.
 func (self *EvsEngine) mergeArrivalOwn(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject) (own bool, known bool) {
 	migrationId, valid := arrivalMigrationId(arrival)
-	if !valid || !mergeArrivalDesignated(view, request.SidecarId, arrival.GetMigrationSourceGenesis(), migrationId) {
+	if !valid || !self.mergeArrivalAdmitted(view, request.SidecarId, arrival.GetMigrationSourceGenesis(), migrationId) {
 		return false, true
 	}
 	place, err := self.places.ResolveCurrent(request.Ctx, request.RepoId)
