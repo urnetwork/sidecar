@@ -24,8 +24,8 @@
 // Without --services it keeps the services a standing
 // network designation of this device runs, else holds the store alone. Pro and Team, a tier not known yet, an app or a
 // browser are refused before anything is signed. Where another device is the store indexer this names the host that takes
-// its store over, an Owner's own device alone: the same act ends the old designation's store, and the store moves once
-// the person starts the move this host then lists (`ur storage migrate`); rm refuses the store indexer's network
+// its store over, an Owner's own device alone: the same act ends the old designation's store, and this host then
+// takes the store by itself, which `ur storage migrate` follows; rm refuses the store indexer's network
 // designation, whose store goes only by a move. rm --store records that move on the computer that will keep the store,
 // whichever holds it now: `ur storage migrate` there says what moves, what each other device keeps and loses and what
 // stays readable, and starts it (sidecar's storage_migrate_keep.go). The daemon also serves
@@ -405,7 +405,7 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	if store {
 		cli.printf("this device is the network's store indexer. On a device that has storage of its own, ur storage join brings its files in\n" +
-			"a store another device holds stays there until you start its move here: ur storage migrate\n")
+			"a store another device holds moves here by itself: ur storage migrate follows it\n")
 		return nil
 	}
 	cli.printf("this device is the %s indexer\n", urIndexerScopeName(scope))
