@@ -13,7 +13,8 @@
 //	          network of one member and 2/n for one of n; a set share within MemberShareMin and MemberShareMax
 //	at a cap  the record holds the vault's session bodies back (SidecarRecord.SetBodyHold): every header leaves in
 //	          order, so readers see a body withheld, never a gap; the journal keeps a part that would need a blob by
-//	          hash and size, the run's gap oversize; a body waits in the device's spool budget,
+//	          hash and size, the run's gap oversize, but whole, to wait as a body does, while no check has read the
+//	          store in use (partCapped); a body waits in the device's spool budget,
 //	          SidecarIngestSettings.SpoolByteCount shared with §16.7's spool, and past it the oldest held bodies are
 //	          dropped, each named in bodies_dropped of a coverage entry the writer files for its run at the drop, gap
 //	          spool_drop; once a check finds room the hold lifts and each held body leaves, in a push of its own where
@@ -291,14 +292,45 @@ func NewSessionCaps(args *SessionCapsArgs) (*SessionCaps, error) {
 
 // Whether the next history body must wait.
 func (self *SessionCaps) Capped() bool {
-	return self.partCapped(0)
+	room, _ := self.historyAllowance(nil)
+	return room == 0
 }
 
+// Whether a part goes by hash and size alone, its bytes lost to every reader: past a cap, or past what may wait here.
+// While no check has read the store in use, as in the second after a start or with a holder away that this device never
+// asked, nobody knows of a cap, so the part waits with the nodes' bodies.
 // The cuts of one node are decided together, before the first blob enters the journal.
 // Reserve all its admitted parts so a later part cannot spend the same room twice.
 func (self *SessionCaps) partCapped(proposed uint64) bool {
+	// asked first: a check that ends in between answers with the store's own room
+	read := self.read()
 	room, _ := self.historyAllowance(nil)
+	if room == 0 && !read {
+		room = self.waitingAllowance()
+	}
 	return room >= 0 && uint64(room) <= proposed
+}
+
+// What the budget of the bodies that wait has left beside those held and the entries not yet delivered, their bodies
+// included; 0 where either count did not read.
+func (self *SessionCaps) waitingAllowance() int64 {
+	vaultId, err := self.record.SessionReader().VaultId()
+	if err != nil {
+		return 0
+	}
+	held, err := self.record.writer.heldBodies(vaultId)
+	if err != nil {
+		return 0
+	}
+	queued, err := self.queuedByteCount()
+	if err != nil {
+		return 0
+	}
+	room := self.heldBudget() - queued
+	for _, body := range held {
+		room -= body.byteCount()
+	}
+	return max(room, 0)
 }
 
 // The writer calls after it journals the candidates, before releasing a body in a push. A body is held for one of two
