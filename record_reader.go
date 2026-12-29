@@ -705,6 +705,22 @@ func (self *RecordReader) authNow() RecordAuthView {
 	return RecordAuthUnavailable{}
 }
 
+// The state that judges what a sync of logId has in hand now: auth while the config log stands where it stood, else the
+// state it came to while the sync waited for evs. A device judges by what it knows when it reads (RECORD.md section 5.5's
+// old pin row), so what comes to one that heard of a removal meanwhile is never judged by the state from before, as if it
+// were read before the removal. ErrRecordNotReader where the log is no longer this device's to read.
+func (self *RecordReader) authInHand(auth RecordAuthView, logId Id) (RecordAuthView, error) {
+	now := self.authNow()
+	pin, nowPin := auth.Pin(), now.Pin()
+	if pin.GetVersion() == nowPin.GetVersion() && bytes.Equal(pin.GetChain(), nowPin.GetChain()) {
+		return auth, nil
+	}
+	if !now.Reads(logId, self.sidecarId) {
+		return nil, recordNotReader(now, logId)
+	}
+	return now, nil
+}
+
 // One alarm through the record's sink.
 func (self *RecordReader) raise(reason SidecarRecordAlarm, logId Id, sidecarId *Id) {
 	if self.alarm != nil {
@@ -899,6 +915,9 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	} else if err != nil {
 		return err
 	}
+	if auth, err = self.authInHand(auth, logId); err != nil {
+		return err
+	}
 	if err := self.settleApart(ctx, auth, log, complete); err != nil {
 		return err
 	}
@@ -1064,10 +1083,17 @@ func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams
 						err = errors.Join(err, closeErr)
 					}
 				}()
+				if auth, err = self.authInHand(auth, logId); err != nil {
+					return false, err
+				}
 				return staged.walk(ctx, visit)
 			}
 			take := func(versions []*RecordStreamVersion) (bool, error) {
 				defer CloseRecordStreamVersions(versions)
+				var err error
+				if auth, err = self.authInHand(auth, logId); err != nil {
+					return false, err
+				}
 				log.signatures = newRecordSignatures(auth, self.settings.SignatureCheckCount, versions, readVersion)
 				defer func() {
 					log.signatures.close()
@@ -1880,6 +1906,9 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStreams, streams RecordStreams, auth RecordAuthView, log *recordReadLog) (bool, error) {
 	heads, err := merge.MergedStreams(ctx, log.logId)
 	if err != nil {
+		return false, err
+	}
+	if auth, err = self.authInHand(auth, log.logId); err != nil {
 		return false, err
 	}
 	if taken, err := self.takeLosses(ctx, streams, log, nil); err != nil {

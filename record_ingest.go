@@ -190,7 +190,8 @@ func (self *RecordIngester) Ingest(ctx context.Context, logId Id) error {
 		var right *recordDepositRight
 		opens := func(deposit *RecordStreamDepositVersion) bool {
 			var err error
-			right, err = recordDepositRightOf(auth, logId, ref.SidecarId, deposit, self.settings)
+			// by the state now, not the one from before this pass waited for evs: a revocation heard meanwhile counts
+			right, err = recordDepositRightOf(self.writer.auth(), logId, ref.SidecarId, deposit, self.settings)
 			if err == nil {
 				return true
 			}
