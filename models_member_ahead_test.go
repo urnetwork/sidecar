@@ -21,6 +21,13 @@ func newTestReadAheadSidecar(t *testing.T, world *testHeldWorld) (*Sidecar, chan
 	}
 	instance, enrollment := newTestEnrolledInstanceOn(t, backend)
 	core := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	// support looks up the person's switches in the same file as a Sidecar starts, and what it reads is kept too. Its client ends before
+	// world's vault stands, so every read that these tests see is one ahead of the settings.
+	support, err := core.Support()
+	if err != nil {
+		t.Fatal(err)
+	}
+	support.Close()
 	store, ended := world.process(t, world.phone), make(chan error, 8)
 	store.args.held.readAheadEnded = func(err error) { ended <- err }
 	components, ok := core.compute.Load().(*sidecarComputeComponents)
