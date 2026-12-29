@@ -10,7 +10,9 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"maps"
 	"slices"
@@ -70,6 +72,12 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	}
 	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", true); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("the devices' agents, live: %v", err)
+	}
+	// a person's own ur harness ls lists the device, and opens no link to it however live it reads
+	for _, live := range []bool{false, true} {
+		if list, err := core.DaemonRemoteHarnessSnapshot(t.Context(), "", live); err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Id != name || list.Harnesses[0].Live {
+			t.Errorf("the person's own list, live %t: %v, %v", live, list, err)
+		}
 	}
 	if count.Load() != 0 {
 		t.Errorf("%d dials", count.Load())
@@ -153,10 +161,6 @@ func TestRemoteHarnessScopeWithoutAReplica(t *testing.T) {
 	if err != nil || len(list.Harnesses) != 0 || len(targets) != 0 || !slices.Contains(list.NotBuilt, "devices") {
 		t.Errorf("an agent's list without one: %v, %v", list, err)
 	}
-	// and so is the person's own at a terminal, which names what it leaves out
-	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", false); err != nil || len(list.Harnesses) != 0 || !slices.Contains(list.NotBuilt, "devices") {
-		t.Errorf("ur harness ls without one: %v, %v", list, err)
-	}
 	if session, err := core.openRemoteHarness(t.Context(), name, Id{}); session != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("another device opened: %v", err)
 	}
@@ -203,6 +207,37 @@ func TestMemberTeamScopeRefusesProgramExportWithoutAReplica(t *testing.T) {
 	}
 }
 
+// Over ur daemon, which has no member replica, a share's review and the share itself both read the program: the approved
+// share writes its history anew, so a call without the daemon's form of the scope would refuse what its person approved.
+func TestDaemonProgramShareReadsTheProgramInBothCalls(t *testing.T) {
+	fixture := newTestProgramExport(t, true, nil)
+	core, state := fixture.host, fixture.scope.state
+	memberId, _ := configRowMember(state.SidecarRow(fixture.scope.owner.identity.SidecarId))
+	requireTestDaemonMemberScope(t, core, memberId)
+	read := errors.New("the scope of the call was read")
+	methods := map[string]*DaemonMethod{}
+	for _, method := range NewDaemonProgramShareMethods(&DaemonProgramShareArgs{
+		Shares: func(ctx context.Context, call *DaemonCall, network string) (*ProgramShares, error) {
+			scope, err := core.settleMemberTeamScope(ctx, core.memberTeamScopeCaptureOf(ctx), memberId)
+			if err != nil || !scope.Current() {
+				return nil, fmt.Errorf("the member's scope: %w", err)
+			}
+			return nil, read
+		},
+	}) {
+		methods[method.Name] = method
+	}
+	for name, params := range map[string]string{
+		DaemonMethodProgramShareReview: `{"program":"` + NewId().String() + `","history":true}`,
+		DaemonMethodProgramShare:       `{"review":"r"}`,
+	} {
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: json.RawMessage(params), Confirmed: true}
+		if _, err := methods[name].Handler(t.Context(), call); !errors.Is(err, read) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // The reviews an app opens in process are refused without a member replica, though the daemon's member.review.* methods
 // open the same ones there.
 func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
@@ -246,6 +281,7 @@ func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 		"withDaemonMemberTeamScope":            {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
 		"captureEnclaveMemberTeamScope":        {"harness_remote_controller.go", "harness_remote_roster.go", "member_team_scope.go"},
 		"captureSettledEnclaveMemberTeamScope": {"enclave_tools.go", "harness_remote_roster.go", "member_team_scope.go"},
+		"withMemberTeamScopeOf":                {"member_team_scope.go", "program_editor_review.go"},
 		"memberTeamScopeCaptureOf":             {"member_team_scope.go", "program_export_sheet.go"},
 		"memberTeamFollower":                   {"member_team_scope.go"},
 		"safetyApprovalSourceHere":             {"member_review_daemon.go", "safety_modes_native.go"},

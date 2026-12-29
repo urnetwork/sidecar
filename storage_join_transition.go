@@ -429,14 +429,6 @@ func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, 
 	return nil, ErrStorageStoreUnreachable
 }
 
-// The requests of a retired client that may still write (RetireStorageClientEndpoints).
-type RetiredStorageWrites struct {
-	// closed once each of them is answered or given up
-	ended <-chan struct{}
-	// their routes when the client was retired, sorted, without what a call puts into one
-	routes []string
-}
-
 // Prevents retained clients from contacting the store after the host retires it. What evs was sent before may still
 // write: the answer names it, and is nil where none is under way (AwaitRetiredStorageWrites).
 func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) *RetiredStorageWrites {

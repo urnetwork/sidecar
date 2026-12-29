@@ -606,7 +606,7 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 			// it opens a link to each harness it names, which is no listing
 			scope = self.core.remoteHarnessScope(selected)
 		}
-		list, err := self.core.remoteHarnessSnapshot(ctx, scope, selected, filter.Live)
+		list, err := self.core.remoteHarnessSnapshot(ctx, scope, selected, filter.Live, false)
 		if err != nil {
 			return nil, err
 		}
