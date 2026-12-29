@@ -546,8 +546,36 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	if wantCall {
 		validateHarnessStrongCall(t, calls[0].Request, laterRequest, system, input, output, call, runId, agentId, budgetId, scenario == "redacted output")
 	}
-	if missed := testHarnessReceiptMissedEvents(t, runs, runId); wantReceipt && missed != 0 {
+	if missed := testHarnessReceiptMissedEvents(t, runs, runId); (wantReceipt || scenario == "spooled output") && missed != 0 {
 		t.Fatalf("a signed call left its run %d missed events", missed)
+	}
+	if scenario == "spooled output" {
+		// the call waits behind its answer, and both are signed once the keys are back
+		if err := recorder.wait(ctx, runId); err != nil {
+			t.Fatal(err)
+		}
+		signingLocked = false
+		if err := record.DrainSpool(ctx); err != nil {
+			t.Fatal(err)
+		}
+		callCount, answerNodeId := 0, []byte(nil)
+		for _, row := range testHarnessStrongRows(t, recordStore, world, world.auth.logId) {
+			switch body := row.body.(type) {
+			case *protocol.SessionEntryBody:
+				if bytes.Contains(body.GetItem(), []byte("an ordinary Strong response")) {
+					answerNodeId = body.GetNodeId()
+				}
+			case *protocol.ModelCallBody:
+				callCount += 1
+				if names := body.GetContext().GetOutputNodeIds(); len(names) != 1 || answerNodeId == nil || !bytes.Equal(names[0], answerNodeId) ||
+					!bytes.Equal(body.GetContext().GetInputNodeId(), input.body.(*protocol.SessionEntryBody).GetNodeId()) {
+					t.Fatal("the call is not of the prompt and of the answer signed before it")
+				}
+			}
+		}
+		if callCount != 1 || spool.ByteCount() != 0 {
+			t.Fatalf("%d calls are signed after the wait, and %d bytes still wait", callCount, spool.ByteCount())
+		}
 	}
 	if scenario == "partial" || scenario == "canceled" {
 		pi := &HarnessPiEntry{}

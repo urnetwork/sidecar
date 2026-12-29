@@ -116,6 +116,8 @@ type SessionJournaled struct {
 	SameAs *Id
 	// Its session_entry, nil while it waits unsealed in the spool.
 	Entry *RecordEntryRef
+	// this journal wrote it, and it went to the spool
+	isSpooled bool
 	// What §24.9's exceptions came to: markers in the item, and the form its tool result is kept in.
 	Redactions int
 	Stubs      int
@@ -787,8 +789,10 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	}
 	written.companion = companionRefs
 	written.state, nodeState.appended = nodeState, appended
-	if len(refs) == 1 && !refs[0].Spooled {
-		written.Entry = refs[0]
+	if len(refs) == 1 {
+		if written.isSpooled = refs[0].Spooled; !written.isSpooled {
+			written.Entry = refs[0]
+		}
 	}
 	state.keyNodes[node.Key] = nodeState
 	delete(state.preparedKeys, node.Key)

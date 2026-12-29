@@ -1494,8 +1494,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		}
 		return nil, nil, err
 	}
-	if receipt != nil && receipt.output != nil && (entry != receipt.outputEntry || entry.Id() != receipt.outputKey) {
-		receipt.output = nil
+	if receipt != nil && (receipt.output != nil || receipt.outputWaits) && (entry != receipt.outputEntry || entry.Id() != receipt.outputKey) {
+		receipt.output, receipt.outputWaits = nil, false
 		receipt.context.OutputNodeIds = nil
 	}
 	self.emitCallEnd(message, resolution.Entry.Kind, receipt, stream.requestId)
