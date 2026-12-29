@@ -55,7 +55,7 @@ func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	})
 	if err == nil {
-		return unlockUrLostNetworks(ctx, cli)
+		return unlockUrLostNetworks(ctx, cli, false)
 	}
 	if strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
 		return err
@@ -74,7 +74,7 @@ func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := askUrUnlockPass(ctx, cli); err != nil {
 		return err
 	}
-	return unlockUrLostNetworks(ctx, cli)
+	return unlockUrLostNetworks(ctx, cli, true)
 }
 
 var errUrPassOpensNone = errors.New("that pass is right for another lost key, and opened none of these networks")
@@ -91,16 +91,26 @@ func askUrUnlockPass(ctx context.Context, cli *urCli) error {
 // With the keychain open, a network that a lost key left can still wait for the pass set back then (§5.9), which may not
 // be today's, so it is asked for by itself, and again where another lost key had another pass. They are named by id, as in
 // ur status: a network's name is sealed with its keys. An older daemon names none. A pass that opens none of them, as that
-// of another lost key which only a kept device still needs, ends it, though the daemon takes it.
-func unlockUrLostNetworks(ctx context.Context, cli *urCli) error {
+// of another lost key which only a kept device still needs, ends it, though the daemon takes it. Its end says that ur is
+// open, and to a person who was asked for no pass why.
+func unlockUrLostNetworks(ctx context.Context, cli *urCli, passTyped bool) error {
+	opened := func(status *urStatusReply) {
+		if !passTyped && status.KeyStore != "" && status.KeyStore != string(osKeyStorePass) && status.KeyStoreWait == "" {
+			fmt.Fprintln(cli.stderr, "ur is open. Its key is kept on this computer, so it asks for no pass.")
+			return
+		}
+		fmt.Fprintln(cli.stderr, "ur is open.")
+	}
 	var asked []sidecar.Id
 	for {
 		status := &urStatusReply{}
 		if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+			opened(&urStatusReply{})
 			return nil
 		}
 		networkIds := status.lostPassNetworks()
 		if len(networkIds) == 0 {
+			opened(status)
 			return nil
 		}
 		if slices.Equal(networkIds, asked) {
@@ -114,6 +124,7 @@ func unlockUrLostNetworks(ctx context.Context, cli *urCli) error {
 		if err := askUrUnlockPass(ctx, cli); err != nil {
 			return err
 		}
+		passTyped = true
 	}
 }
 
