@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const (
@@ -228,5 +230,95 @@ func TestCloudConsoleMatchChecksBeforeLookup(t *testing.T) {
 	got, err = f.device.cloudBootIdentity(ctx, []byte(cloudTestLine), int64(len(cloudTestLine)))
 	if got != nil || !errors.Is(err, context.Canceled) || f.transport.requestCount() != 0 {
 		t.Fatal("unexpected lookup or identity on cancellation")
+	}
+}
+
+// What the network's state says may change while api answers for the VM's identity. The approval that lands meanwhile
+// ends the step; a VM revoked by then, and a device whose own say ended, stay refused.
+func TestCloudAdmitReadsTheStateAgainAfterTheLookup(t *testing.T) {
+	target, memberId := testBindingFields(), Id{10}
+	admission := func(sidecarId Id, revokedAt uint64) *AclSidecar {
+		row := &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 41, RevokedAt: revokedAt}
+		return &AclSidecar{Row: row, MemberId: memberId}
+	}
+	for _, c := range []struct {
+		name      string
+		meanwhile func(authority *testActAuthority, selfId Id)
+		want      error
+	}{
+		{name: "the approval lands", meanwhile: func(authority *testActAuthority, selfId Id) {
+			authority.sidecars[target.SidecarId] = admission(target.SidecarId, 0)
+		}},
+		{name: "the VM is revoked", want: ErrSidecarApprovalAuthority, meanwhile: func(authority *testActAuthority, selfId Id) {
+			authority.sidecars[target.SidecarId] = admission(target.SidecarId, 42)
+		}},
+		{name: "this device's say ends", want: ErrSidecarApprovalAuthority, meanwhile: func(authority *testActAuthority, selfId Id) {
+			delete(authority.consents, [2]Id{selfId, memberId})
+		}},
+	} {
+		f := newCloudIdentityFixture(t)
+		selfId, authority := f.device.identity.SidecarId, newTestActAuthority()
+		authority.sidecars[selfId] = admission(selfId, 0)
+		authority.consents[[2]Id{selfId, memberId}] = true
+		f.device.setAuthority(authority)
+		f.duringGet = func() {
+			authority.stateLock.Lock()
+			defer authority.stateLock.Unlock()
+			c.meanwhile(authority, selfId)
+		}
+		run := &cloudCreateRun{wizard: &CloudWizard{network: f.device}}
+		record := &CloudStackRecord{SidecarId: &target.SidecarId, SafetyNumber: cloudTestDigits}
+		pending, err := run.admit(t.Context(), record)
+		if pending != "" || !errors.Is(err, c.want) || record.ApprovalId != nil || f.transport.requestCount() != 1 {
+			t.Errorf("%s: pending %q, %v after %d lookups", c.name, pending, err, f.transport.requestCount())
+		}
+	}
+}
+
+// A create that waits for its approval waits on where one look at api goes unanswered, as when a phone changes networks.
+// Before the approval is open, on api's own refusal and once the person gave the create up, the step fails as before.
+func TestCloudAdmitWaitsOnWhereApiGivesNoAnswer(t *testing.T) {
+	target, memberId, approvalId := testBindingFields(), Id{10}, Id{11}
+	for _, c := range []struct {
+		name    string
+		opened  bool
+		status  int
+		givesUp bool
+		pending string
+	}{
+		{name: "no reply", opened: true, pending: "admission"},
+		{name: "a server that fails", opened: true, status: http.StatusServiceUnavailable, pending: "admission"},
+		{name: "no reply before the approval is open"},
+		{name: "a refusal", opened: true, status: http.StatusForbidden},
+		{name: "the person gives it up", opened: true, givesUp: true},
+	} {
+		f := newCloudIdentityFixture(t)
+		selfId, authority := f.device.identity.SidecarId, newTestActAuthority()
+		row := &bridge.SidecarRow{SidecarId: selfId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 41}
+		authority.sidecars[selfId] = &AclSidecar{Row: row, MemberId: memberId}
+		authority.consents[[2]Id{selfId, memberId}] = true
+		f.device.setAuthority(authority)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.transport.answer = func(request *http.Request, _ []byte) (*http.Response, error) {
+			if c.givesUp {
+				cancel()
+			}
+			if c.status == 0 {
+				return nil, errors.New("the network is unreachable")
+			}
+			return syntheticResponse(request, c.status, `{"code":"synthetic","error":"synthetic"}`, nil), nil
+		}
+		record := &CloudStackRecord{SidecarId: &target.SidecarId, SafetyNumber: cloudTestDigits}
+		if c.opened {
+			record.ApprovalId = &approvalId
+		}
+		pending, err := (&cloudCreateRun{wizard: &CloudWizard{network: f.device}}).admit(ctx, record)
+		cancel()
+		if pending != c.pending || (err == nil) != (c.pending != "") {
+			t.Errorf("%s: pending %q, %v", c.name, pending, err)
+		}
+		if c.opened != (record.ApprovalId != nil) || c.opened && *record.ApprovalId != approvalId {
+			t.Errorf("%s: the approval is %v", c.name, record.ApprovalId)
+		}
 	}
 }

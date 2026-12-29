@@ -41,6 +41,8 @@ type testCloudNetwork struct {
 	admitted   map[Id]bool
 	approvals  map[Id]Id
 	designated []Id
+	// the person's approval lands while the next look for one runs, which then finds nothing left to ask
+	approvedMeanwhile bool
 	// the enclaves that the network names as its mail computer, and those whose designation a delete ended
 	indexers map[Id]bool
 	ended    []Id
@@ -102,6 +104,11 @@ func (self *testCloudNetwork) OpenCloudIndexerAdmission(ctx context.Context, ser
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.approvedMeanwhile {
+		self.approvedMeanwhile = false
+		self.admitted[serialId] = true
+		return Id{}, ErrSidecarApprovalAuthority
+	}
 	approvalId, ok := self.approvals[serialId]
 	if !ok {
 		approvalId = NewId()
@@ -865,6 +872,37 @@ func TestCloudCreateResumesAtEveryStep(t *testing.T) {
 		if record.SidecarId == nil || *record.SidecarId != world.adapter.vmSidecarId || record.Resources == nil ||
 			len(record.Devices) != 1 || record.Devices[0].SidecarId != world.store.phone || record.CreatorSidecarId != world.store.phone {
 			t.Errorf("%s: record %+v", c.step, record)
+		}
+	}
+}
+
+// The person's approval lands while the waiting create looks at it once more: the create goes on to its end in that same
+// run, the VM designated once. Where the network admits no VM, the refusal stays and nothing is designated.
+func TestCloudCreateGoesOnWhereTheApprovalLandsMeanwhile(t *testing.T) {
+	for _, lands := range []bool{true, false} {
+		world := newTestCloudWizardWorld(t)
+		result, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+		if err != nil || result.Pending != "admission" {
+			t.Fatalf("the create does not wait for its approval: %+v, %v", result, err)
+		}
+		stackId := world.onlyStackId(t)
+		if lands {
+			world.network.approvedMeanwhile = true
+		} else {
+			world.network.failOnce["admission"] = ErrSidecarApprovalAuthority
+		}
+		result, err = world.wizard.Create(t.Context(), &CloudCreateParams{StackId: &stackId})
+		if lands {
+			if err != nil || result.Pending != "" || result.Record.Step != CloudStepDesignate {
+				t.Fatalf("the approved create ended at %+v, %v", result, err)
+			}
+			if len(world.network.designated) != 1 || world.network.designated[0] != world.adapter.vmSidecarId {
+				t.Fatalf("designated %v", world.network.designated)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrSidecarApprovalAuthority) || len(world.network.designated) != 0 || world.record(t, stackId).Step != CloudStepEvidence {
+			t.Fatalf("a VM that nobody admitted: %v, designated %v", err, world.network.designated)
 		}
 	}
 }
