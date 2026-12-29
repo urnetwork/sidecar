@@ -75,6 +75,9 @@ func TestDaemonReachesATeammatesSessionAfterTheUnlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.position, client.stopped = NewMonitorValue(net.n), NewMonitorValue[*ConfigForkError](nil)
+	// the device's clock has passed the log's newest entry; before it no device stands
+	clock := client.clock.(*testConfigClock)
+	clock.Advance(time.UnixMilli(net.timeMs).Sub(clock.Now()))
 	device.configFollower.Store(&SidecarConfigFollower{
 		sidecar: device, log: device.log, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, ctx: followCtx, cancel: endFollow,
 	})
