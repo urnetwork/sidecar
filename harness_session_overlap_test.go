@@ -265,6 +265,8 @@ func TestSessionClaimIsAskedForAtOnceAfterASleep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	lease := agent.lease
+	// as a session at work: one that was idle this long gives its claim up as soon as it is proved again
+	defer lease.hold()()
 	clock, settings := lease.claims.clock.(*harnessTestClock), lease.claims.settings
 	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 	lease.stateLock.Lock()
