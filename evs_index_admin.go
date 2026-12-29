@@ -562,6 +562,8 @@ type EvsIndexRebuildArgs struct {
 	// writers', and answers ErrEvsIndexNoText (IndexRebuilds).
 	contents   []indexContentRef
 	groupInbox bool
+	// Builds nothing and answers nil where a whole build of contents stands (indexBuilderArgs.once).
+	once bool
 }
 
 // What a rebuild did.
@@ -976,6 +978,7 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 		builder:    sidecarId,
 		refKey:     refKey,
 		contents:   contents,
+		once:       args.once,
 		padKey: func(ctx context.Context) (*indexPadKey, error) {
 			return indexNewPadKey(repoKey)
 		},
@@ -993,6 +996,8 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 		result.Skipped = EvsIndexStateOff
 	case indexBuildSkipLocked:
 		return result, ErrEvsIndexLocked
+	case indexBuildSkipBuilt:
+		return nil, nil
 	}
 	if outcome.committed != nil {
 		result.Version = outcome.committed.version

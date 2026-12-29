@@ -70,6 +70,34 @@ func TestSearchMailArchiveRows(t *testing.T) {
 	}
 }
 
+// An archive goes into a mailbox whose index a device built whole, and that index still needs no build.
+func TestSearchMailArchiveOverAWholeBuild(t *testing.T) {
+	world := newMailIndexTestWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
+	ctx := t.Context()
+	repo := world.writer.repo
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat1
+	world.deposit(testMailIngestMessage("New ledger", "turnips counted in the spring"))
+	if pass := world.ingest(); pass.Ingested != 1 {
+		t.Fatalf("pass %+v", pass)
+	}
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat2
+	if built, err := MailIndexBuildOnce(ctx, &MailIndexBuildArgs{Repo: repo}); err != nil || built == nil || built.EntryCount != 1 {
+		t.Fatalf("built %+v, %v", built, err)
+	}
+	at := world.writer.test.clock.Now().Add(-90 * 24 * time.Hour)
+	if err := WriteSearchTestEvsMailArchive(ctx, repo, SearchTestBucketStartDay(at), []*SearchTestMailBatch{
+		{First: at, Interval: time.Minute, Count: 1, Message: testMailIngestMessage("Old ledger", "carrots counted in the winter")},
+	}); err != nil {
+		t.Fatalf("the archive over a whole build: %v", err)
+	}
+	if shards := world.view().writeRoot().allShards; len(shards) != 1 {
+		t.Fatalf("the index holds %d shards of older mail", len(shards))
+	}
+	if built, err := MailIndexBuildOnce(ctx, &MailIndexBuildArgs{Repo: repo}); err != nil || built != nil {
+		t.Fatalf("built again over the archive: %+v, %v", built, err)
+	}
+}
+
 // Check the typed archive route before accepting a fixture's rows.
 func TestSearchMailArchiveScope(t *testing.T) {
 	for _, tc := range []struct {
