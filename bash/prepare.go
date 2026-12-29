@@ -35,8 +35,8 @@ const notePosition = 1 << 28
 
 // Whether a text uses something for which the tree has to say more, by what stands for it in the text.
 type usage struct {
-	pipes, traps, names, level, seconds, strict, stops, patterns, fields, aliases, functions bool
-	debug, returns, traces                                                                           bool
+	pipes, traps, names, level, seconds, strict, stops, patterns, fields, aliases, functions, extended bool
+	debug, returns, traces                                                                   bool
 }
 
 func (self *usage) read(text string) {
@@ -54,6 +54,7 @@ func (self *usage) read(text string) {
 	self.strict = self.strict || setsOption(text, 'u') || has("nounset")
 	self.stops = self.stops || setsOption(text, 'e') || has("errexit")
 	self.patterns = self.patterns || has("nocasematch")
+	self.extended = self.extended || has("extglob")
 	self.fields = self.fields || has("failglob", "GLOBIGNORE", "extglob") || splitsOtherwise(text)
 	self.aliases = self.aliases || has("alias")
 }
@@ -150,6 +151,43 @@ func quotedWord(text string) *syntax.Word {
 func (self *preparer) device(letter byte, made *note, parts ...syntax.WordPart) *syntax.CmdSubst {
 	word := &syntax.Word{Parts: append([]syntax.WordPart{quotedPart(hiddenMark + string(letter) + strconv.Itoa(self.addNote(made)) + ":")}, parts...)}
 	return &syntax.CmdSubst{Left: made.node.Pos(), Right: made.node.Pos(), Stmts: []*syntax.Stmt{{Position: made.node.Pos(), Redirs: []*syntax.Redirect{{OpPos: made.node.Pos(), Op: syntax.RdrIn, Word: word}}}}}
+}
+
+// A device whose value may end in lines, which $(...) takes off its end. A second part puts them back.
+func (self *preparer) valued(letter byte, made *note, parts ...syntax.WordPart) []syntax.WordPart {
+	first, count := byte('K'), self.device('k', made)
+	if letter != 's' && !slices.ContainsFunc(parts, changesShell) {
+		first, count = letter, self.device('k', made, append([]syntax.WordPart{quotedPart(string(letter))}, parts...)...)
+	} else {
+		parts = append([]syntax.WordPart{quotedPart(string(letter))}, parts...)
+	}
+	lines := &syntax.ParamExp{Dollar: made.node.Pos(), Param: &syntax.Lit{Value: shellLinesName}, Index: &syntax.Word{Parts: []syntax.WordPart{count}}}
+	return []syntax.WordPart{self.device(first, made, parts...), lines}
+}
+
+// Whether a part does more than answer a value, so that it can't be expanded twice.
+func changesShell(part syntax.WordPart) bool {
+	changes := false
+	syntax.Walk(part, func(node syntax.Node) bool {
+		switch node := node.(type) {
+		case *syntax.CmdSubst:
+			text := ""
+			if len(node.Stmts) == 1 && len(node.Stmts[0].Redirs) == 1 && node.Stmts[0].Cmd == nil {
+				word := node.Stmts[0].Redirs[0].Word
+				if quoted, ok := word.Parts[0].(*syntax.SglQuoted); ok {
+					text = quoted.Value
+				}
+			}
+			// the devices that only change a text
+			changes = changes || !strings.HasPrefix(text, hiddenMark) || strings.IndexByte("ncULuo#/%lq", text[len(hiddenMark)]) < 0
+		case *syntax.ArithmExp, *syntax.ProcSubst:
+			changes = true
+		case *syntax.ParamExp:
+			changes = changes || node.Exp != nil && (node.Exp.Op == syntax.AssignUnset || node.Exp.Op == syntax.AssignUnsetOrNull) || node.Param != nil && strings.HasSuffix(node.Param.Value, "RANDOM")
+		}
+		return !changes
+	})
+	return changes
 }
 
 func (self *preparer) mark(made *note) *syntax.CmdSubst { return self.device('n', made) }
@@ -477,7 +515,7 @@ func (self *preparer) choice(command *syntax.CaseClause) {
 	self.word(command.Word)
 	folds := self.uses.patterns || self.bytes
 	if folds {
-		command.Word = &syntax.Word{Parts: []syntax.WordPart{self.device('c', made, asQuoted(command.Word.Parts)...)}}
+		command.Word = &syntax.Word{Parts: self.valued('c', made, asQuoted(command.Word.Parts)...)}
 	} else if wide {
 		command.Word.Parts = append([]syntax.WordPart{self.mark(made)}, command.Word.Parts...)
 	}
@@ -547,13 +585,13 @@ func (self *preparer) foldedPattern(pattern *syntax.Word) *syntax.Word {
 				made.Parts = append(made.Parts, part)
 				continue
 			}
-			made.Parts = append(made.Parts, self.device('c', place, quotedPart(part.Value)))
+			made.Parts = append(made.Parts, self.valued('c', place, quotedPart(part.Value))...)
 		case *syntax.SglQuoted, *syntax.DblQuoted:
-			made.Parts = append(made.Parts, &syntax.DblQuoted{Parts: []syntax.WordPart{self.device('c', place, part)}})
+			made.Parts = append(made.Parts, &syntax.DblQuoted{Parts: self.valued('c', place, part)})
 		case *syntax.ExtGlob:
 			made.Parts = append(made.Parts, part)
 		default:
-			made.Parts = append(made.Parts, self.device('c', place, &syntax.DblQuoted{Parts: []syntax.WordPart{part}}))
+			made.Parts = append(made.Parts, self.valued('c', place, &syntax.DblQuoted{Parts: []syntax.WordPart{part}})...)
 		}
 	}
 	return made
@@ -708,9 +746,9 @@ func (self *preparer) assign(assign *syntax.Assign) {
 		}
 		assign.Value = &syntax.Word{Parts: []syntax.WordPart{self.device('a', made, parts...)}}
 	case self.uppers[name] && assign.Value != nil:
-		assign.Value = &syntax.Word{Parts: []syntax.WordPart{self.device('U', self.note(assign.Value), asQuoted(assign.Value.Parts)...)}}
+		assign.Value = &syntax.Word{Parts: self.valued('U', self.note(assign.Value), asQuoted(assign.Value.Parts)...)}
 	case self.lowers[name] && assign.Value != nil:
-		assign.Value = &syntax.Word{Parts: []syntax.WordPart{self.device('L', self.note(assign.Value), asQuoted(assign.Value.Parts)...)}}
+		assign.Value = &syntax.Word{Parts: self.valued('L', self.note(assign.Value), asQuoted(assign.Value.Parts)...)}
 	}
 }
 
@@ -942,7 +980,7 @@ func (self *preparer) parameter(part *syntax.ParamExp, quoted bool) []syntax.Wor
 			} else {
 				parts = append(parts, quotedPart("-"))
 			}
-			return []syntax.WordPart{self.device('s', made, append(parts, quotedPart("\x02"), value())...)}
+			return self.valued('s', made, append(parts, quotedPart("\x02"), value())...)
 		}
 		self.expression(part.Slice.Offset)
 		self.expression(part.Slice.Length)
@@ -950,7 +988,7 @@ func (self *preparer) parameter(part *syntax.ParamExp, quoted bool) []syntax.Wor
 		own := part.Repl.With != nil && slices.ContainsFunc(part.Repl.With.Parts, func(part syntax.WordPart) bool {
 			literal, ok := part.(*syntax.Lit)
 			return ok && strings.Contains(literal.Value, "&")
-		}) || self.isExtended(part.Repl.Orig)
+		}) || self.isExtended(part.Repl.Orig) || self.uses.patterns || self.uses.extended && hasExpansion(part.Repl.Orig)
 		if single && own {
 			letter := byte('/')
 			if part.Repl.All {
@@ -958,7 +996,7 @@ func (self *preparer) parameter(part *syntax.ParamExp, quoted bool) []syntax.Wor
 			}
 			parts := append(self.tagged(part.Repl.Orig), quotedPart("\x02"))
 			parts = append(append(parts, self.tagged(part.Repl.With)...), quotedPart("\x02"), value())
-			return []syntax.WordPart{self.device(letter, made, parts...)}
+			return self.valued(letter, made, parts...)
 		}
 		self.word(part.Repl.Orig)
 		self.word(part.Repl.With)
@@ -971,6 +1009,29 @@ func (self *preparer) parameter(part *syntax.ParamExp, quoted bool) []syntax.Wor
 func isList(index syntax.ArithmExpr) bool {
 	word, ok := index.(*syntax.Word)
 	return ok && (word.Lit() == "@" || word.Lit() == "*")
+}
+
+// Whether all that a pattern matches is equally long: it has no * that isn't quoted.
+func isOneLength(pattern *syntax.Word) bool {
+	return pattern != nil && !slices.ContainsFunc(pattern.Parts, func(part syntax.WordPart) bool {
+		switch part := part.(type) {
+		case *syntax.Lit:
+			return strings.ContainsAny(part.Value, "*(")
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return false
+		}
+		return true
+	})
+}
+
+func hasExpansion(word *syntax.Word) bool {
+	return word != nil && slices.ContainsFunc(word.Parts, func(part syntax.WordPart) bool {
+		switch part.(type) {
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			return true
+		}
+		return false
+	})
 }
 
 // Whether a pattern has one of bash's extended operators, as +(a).
@@ -1044,15 +1105,20 @@ func (self *preparer) expansion(part *syntax.ParamExp, made *note, quoted bool, 
 		}
 		return []syntax.WordPart{part}
 	case syntax.RemSmallPrefix, syntax.RemLargePrefix, syntax.RemSmallSuffix, syntax.RemLargeSuffix:
-		if single && self.isExtended(word) {
+		// the interpreter's shortest end is wrong where the value has several lines, and its longest is the same for a
+		// pattern of one length
+		if part.Exp.Op == syntax.RemSmallSuffix && isOneLength(word) {
+			part.Exp.Op = syntax.RemLargeSuffix
+		}
+		if single && (self.isExtended(word) || part.Exp.Op == syntax.RemSmallSuffix || self.uses.extended && hasExpansion(word)) {
 			letter := map[syntax.ParExpOperator]string{syntax.RemSmallPrefix: "#", syntax.RemLargePrefix: "##", syntax.RemSmallSuffix: "%", syntax.RemLargeSuffix: "%%"}[part.Exp.Op]
 			parts := append([]syntax.WordPart{quotedPart(letter + "\x02")}, self.tagged(word)...)
-			return []syntax.WordPart{self.device('#', made, append(parts, quotedPart("\x02"), value())...)}
+			return self.valued('#', made, append(parts, quotedPart("\x02"), value())...)
 		}
 	case syntax.UpperFirst, syntax.UpperAll, syntax.LowerFirst, syntax.LowerAll:
 		if single && self.bytes && word == nil {
 			letter := map[syntax.ParExpOperator]byte{syntax.UpperFirst: 'u', syntax.UpperAll: 'U', syntax.LowerFirst: 'o', syntax.LowerAll: 'L'}[part.Exp.Op]
-			return []syntax.WordPart{self.device(letter, made, value())}
+			return self.valued(letter, made, value())
 		}
 	case syntax.AlternateUnset, syntax.AlternateUnsetOrNull, syntax.DefaultUnset, syntax.DefaultUnsetOrNull, syntax.ErrorUnset, syntax.ErrorUnsetOrNull, syntax.AssignUnset, syntax.AssignUnsetOrNull:
 		switch {

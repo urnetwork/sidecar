@@ -231,7 +231,7 @@ func (self *script) arithmeticWords(line string, made *note) string {
 }
 
 var ownDevices = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile("\\$\\(\\s*<\\s*'\x01n[^']*'\\s*\\) ?|\\$\\(\\s*<\\s*'\x01[^']*'\"?|\"\\)")
+	return regexp.MustCompile("\\$\\{" + shellLinesName + "\\[.*?\\)\\]\\}|\\$\\(\\s*<\\s*'\x01n[^']*'\\s*\\) ?|\\$\\(\\s*<\\s*'\x01[^']*'\"?|\"\\)")
 })
 
 // A line of set -x in bash's quotes, without what this package put into the script.

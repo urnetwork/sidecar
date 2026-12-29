@@ -86,7 +86,7 @@ func (self *preparer) testPart(statement *syntax.Stmt, expression syntax.TestExp
 			self.word(left)
 			self.word(right)
 			if folds {
-				left = &syntax.Word{Parts: []syntax.WordPart{self.device('c', made, asQuoted(left.Parts)...)}}
+				left = &syntax.Word{Parts: self.valued('c', made, asQuoted(left.Parts)...)}
 				right = self.foldedPattern(right)
 			}
 			if wide {

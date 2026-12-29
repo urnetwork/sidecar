@@ -701,7 +701,10 @@ func (self *shell) isTerminal(call *Call, number int64) bool {
 	case 2:
 		stream = call.Stderr
 	}
-	if watched, ok := stream.(*watchedOutput); ok {
+	switch watched := stream.(type) {
+	case *watchedOutput:
+		stream = watched.writer
+	case *watchedErrors:
 		stream = watched.writer
 	}
 	file, ok := stream.(*os.File)

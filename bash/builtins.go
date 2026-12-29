@@ -745,10 +745,8 @@ func (self *builtinCall) enterFolder(target string, physical bool) (string, erro
 	if physical {
 		whole = realName(self.ctx, self.files, whole)
 	}
-	if self.handler.Env.Get("OLDPWD").IsSet() || true {
-		// $PWD may have been changed, and the shell knows better
-		self.assign(self.ctx, "PWD", cleanDir(self.handler.Dir))
-	}
+	// $PWD may have been changed, and the shell knows better
+	self.assign(self.ctx, "PWD", cleanDir(self.handler.Dir))
 	return whole, self.native(self.ctx, "cd", whole)
 }
 

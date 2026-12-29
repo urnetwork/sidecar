@@ -8,10 +8,12 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
@@ -34,7 +36,9 @@ const (
 	// Words that fieldsWord made, by their note.
 	shellFieldsName = "BASH_UR_FIELDS_"
 	// How many functions are around the command.
-	shellDepthName   = "BASH_UR_DEPTH"
+	shellDepthName = "BASH_UR_DEPTH"
+	// As many ends of lines as the index says.
+	shellLinesName   = "BASH_UR_LINES"
 	shellPrivateName = "BASH_UR_"
 )
 
@@ -124,6 +128,52 @@ func (self *script) deviceError(text string, exits bool) error {
 // Stands in the text of an error that was said already. See complaints.Write.
 const saidMark = "\x01said"
 
+// How many ends of lines a value may have at its end, which the interpreter would take off.
+const maxLineEnds = 255
+
+var lineEndTexts = sync.OnceValue(func() []string {
+	made := []string{}
+	for count := range maxLineEnds + 1 {
+		made = append(made, strings.Repeat("\n", count))
+	}
+	return made
+})
+
+// Answers how many ends of lines are at the end of a device's value. A device that can be asked only once is asked by
+// keeps, which answers the value itself, and for an empty text then what it kept.
+func (self *script) lineEnds(ctx context.Context, handler interp.HandlerContext, made *note, keeps bool, number string, text string) (io.ReadWriteCloser, error) {
+	if text == "" {
+		self.noteLock.Lock()
+		defer self.noteLock.Unlock()
+		count := self.noteLineEnds[made]
+		delete(self.noteLineEnds, made)
+		return &deviceValue{text: strconv.Itoa(count)}, nil
+	}
+	answer, err := self.device(ctx, hiddenMark+text[:1]+number+":"+text[1:])
+	value, ok := answer.(*deviceValue)
+	if err != nil || !ok {
+		return answer, err
+	}
+	count := len(value.text) - len(strings.TrimRight(value.text, "\n"))
+	if maxLineEnds < count {
+		said := fmt.Sprintf("a value that ends in more than %d empty lines isn't supported here", maxLineEnds)
+		self.complain(handler.Stderr, made.before()+said)
+		return nil, self.deviceError(said, false)
+	}
+	if !keeps {
+		return &deviceValue{text: strconv.Itoa(count)}, nil
+	}
+	if count != 0 {
+		self.noteLock.Lock()
+		defer self.noteLock.Unlock()
+		if self.noteLineEnds == nil {
+			self.noteLineEnds = map[*note]int{}
+		}
+		self.noteLineEnds[made] = count
+	}
+	return value, nil
+}
+
 // The value of a device by its word: "\x01", a letter, a note's number, ":" and its text.
 func (self *script) device(ctx context.Context, word string) (io.ReadWriteCloser, error) {
 	letter := word[1]
@@ -141,6 +191,8 @@ func (self *script) device(ctx context.Context, word string) (io.ReadWriteCloser
 	}
 	value := func(text string) (io.ReadWriteCloser, error) { return &deviceValue{text: text}, nil }
 	switch letter {
+	case 'k', 'K':
+		return self.lineEnds(ctx, handler, made, letter == 'K', number, text)
 	case 'a':
 		result, err := self.arithmetic(handler.Env, nil).evaluate(text)
 		if err != nil {
@@ -181,10 +233,10 @@ func (self *script) device(ctx context.Context, word string) (io.ReadWriteCloser
 		return value(self.recased(letter, text))
 	case '#':
 		parts := strings.SplitN(text, "\x02", 3)
-		return value(removeMatch(parts[2], self.untagged(parts[1]), parts[0]))
+		return value(removeMatch(ctx, parts[2], self.untagged(parts[1]), parts[0], self.extended))
 	case '/', '%':
 		parts := strings.SplitN(text, "\x02", 3)
-		return value(replaceMatch(parts[2], self.untagged(parts[0]), parts[1], letter == '%'))
+		return value(self.replaceMatch(ctx, parts[2], self.untagged(parts[0]), parts[1], letter == '%', self.uses.patterns && self.hasOption(handler.Env, "nocasematch")))
 	case 'j':
 		return value(strings.Join(splitFields([]taggedPart{{text: text, open: true}}, fieldSeparators(handler.Env)), " "))
 	case '?':
@@ -411,30 +463,71 @@ func (self *script) untagged(text string) string {
 	return out.String()
 }
 
-func compiledPattern(text string, shortest bool) *regexp.Regexp {
-	mode := pattern.ExtendedOperators
-	if shortest {
+// ${value#pattern} and its like: what is left once the shortest or the longest match is gone from an end.
+func removeMatch(ctx context.Context, value string, text string, operator string, extended bool) string {
+	mode := patternMode(extended)
+	if operator == "#" {
+		// each * takes as little as it can, which is the shortest match but for one of several texts
 		mode |= pattern.Shortest
 	}
 	expression, err := pattern.Regexp(text, mode)
-	if err != nil {
-		return nil
+	if negated := (*pattern.NegExtGlobError)(nil); errors.As(err, &negated) {
+		return removeNegated(ctx, value, text, operator)
 	}
-	compiled, err := regexp.Compile("^(?s:" + strings.TrimPrefix(expression, "(?s)") + ")")
 	if err != nil {
-		return nil
-	}
-	return compiled
-}
-
-// ${value#pattern} and its like, by trying each length as bash does.
-func removeMatch(value string, text string, operator string) string {
-	compiled := compiledPattern(text+"", false)
-	whole, err := pattern.Regexp(text, pattern.ExtendedOperators|pattern.EntireString)
-	if compiled == nil || err != nil {
 		return value
 	}
-	entire, err := regexp.Compile(whole)
+	expression = "(?:" + expression + ")"
+	switch operator {
+	case "#", "##":
+		expression = "^" + expression
+	case "%":
+		// as much as can be is kept before it
+		expression = "^(?s:.*)()" + expression + "$"
+	default:
+		expression += "$"
+	}
+	compiled, err := regexp.Compile(expression)
+	if err != nil {
+		return value
+	}
+	if operator == "##" {
+		compiled.Longest()
+	}
+	found := compiled.FindStringSubmatchIndex(value)
+	switch {
+	case found == nil:
+		return value
+	case operator == "##" || operator == "#" && !strings.ContainsAny(text, "|"):
+		return value[found[1]:]
+	case operator == "%":
+		return value[:found[2]]
+	case operator == "%%":
+		return value[:found[0]]
+	}
+	entire, err := regexp.Compile(expression + "$")
+	for at := range value[:found[1]] {
+		if err != nil || ctx.Err() != nil {
+			break
+		}
+		if entire.MatchString(value[:at]) {
+			return value[at:]
+		}
+	}
+	return value[found[1]:]
+}
+
+// The operators as +(a) are there once shopt has turned them on.
+func patternMode(extended bool) pattern.Mode {
+	if extended {
+		return pattern.ExtendedOperators
+	}
+	return 0
+}
+
+// removeMatch for a pattern with !(...), which is tried at each place.
+func removeNegated(ctx context.Context, value string, text string, operator string) string {
+	matches, err := nameMatcher(text)
 	if err != nil {
 		return value
 	}
@@ -444,15 +537,16 @@ func removeMatch(value string, text string, operator string) string {
 	}
 	places = append(places, len(value))
 	if operator == "##" || operator == "%" {
-		for i, j := 0, len(places)-1; i < j; i, j = i+1, j-1 {
-			places[i], places[j] = places[j], places[i]
-		}
+		slices.Reverse(places)
 	}
 	for _, at := range places {
-		if operator[0] == '#' && entire.MatchString(value[:at]) {
+		if ctx.Err() != nil {
+			break
+		}
+		if operator[0] == '#' && matches(value[:at]) {
 			return value[at:]
 		}
-		if operator[0] == '%' && entire.MatchString(value[at:]) {
+		if operator[0] == '%' && matches(value[at:]) {
 			return value[:at]
 		}
 	}
@@ -460,7 +554,7 @@ func removeMatch(value string, text string, operator string) string {
 }
 
 // ${value/pattern/with}, in which an unquoted & of with is what the pattern matched.
-func replaceMatch(value string, text string, with string, all bool) string {
+func (self *script) replaceMatch(ctx context.Context, value string, text string, with string, all bool, folds bool) string {
 	anchor := byte(0)
 	if !all && text != "" && (text[0] == '#' || text[0] == '%') {
 		anchor, text = text[0], text[1:]
@@ -468,9 +562,15 @@ func replaceMatch(value string, text string, with string, all bool) string {
 	if text == "" && anchor == 0 {
 		return value
 	}
-	expression, err := pattern.Regexp(text, pattern.ExtendedOperators)
+	expression, err := pattern.Regexp(text, patternMode(self.extended))
+	if negated := (*pattern.NegExtGlobError)(nil); errors.As(err, &negated) {
+		return replaceNegated(ctx, value, text, anchor, all, func(matched string) string { return replacement(with, matched) })
+	}
 	if err != nil {
 		return value
+	}
+	if folds {
+		expression = "(?i:" + expression + ")"
 	}
 	switch anchor {
 	case '#':
@@ -482,27 +582,8 @@ func replaceMatch(value string, text string, with string, all bool) string {
 	if err != nil {
 		return value
 	}
-	replace := func(matched string) string {
-		out := strings.Builder{}
-		for _, part := range taggedParts(with) {
-			if !part.open {
-				out.WriteString(part.text)
-				continue
-			}
-			for i := 0; i < len(part.text); i++ {
-				switch c := part.text[i]; {
-				case c == '\\' && i+1 < len(part.text) && (part.typed || part.text[i+1] == '&' || part.text[i+1] == '\\'):
-					i += 1
-					out.WriteByte(part.text[i])
-				case c == '&':
-					out.WriteString(matched)
-				default:
-					out.WriteByte(c)
-				}
-			}
-		}
-		return out.String()
-	}
+	compiled.Longest()
+	replace := func(matched string) string { return replacement(with, matched) }
 	if all {
 		return compiled.ReplaceAllStringFunc(value, replace)
 	}
@@ -510,6 +591,60 @@ func replaceMatch(value string, text string, with string, all bool) string {
 		return value[:found[0]] + replace(value[found[0]:found[1]]) + value[found[1]:]
 	}
 	return value
+}
+
+// What stands in the place of a match, by the tagged text after the second slash.
+func replacement(with string, matched string) string {
+	out := strings.Builder{}
+	for _, part := range taggedParts(with) {
+		if !part.open {
+			out.WriteString(part.text)
+			continue
+		}
+		for i := 0; i < len(part.text); i++ {
+			switch c := part.text[i]; {
+			case c == '\\' && i+1 < len(part.text) && (part.typed || part.text[i+1] == '&' || part.text[i+1] == '\\'):
+				i += 1
+				out.WriteByte(part.text[i])
+			case c == '&':
+				out.WriteString(matched)
+			default:
+				out.WriteByte(c)
+			}
+		}
+	}
+	return out.String()
+}
+
+// replaceMatch for a pattern with !(...), which is tried at each place, the longest text first.
+func replaceNegated(ctx context.Context, value string, text string, anchor byte, all bool, replace func(matched string) string) string {
+	matches, err := nameMatcher(text)
+	if err != nil {
+		return value
+	}
+	out, at := strings.Builder{}, 0
+	for ctx.Err() == nil {
+		end := len(value)
+		for at < end && !matches(value[at:end]) {
+			if end -= 1; anchor == '%' || ctx.Err() != nil {
+				end = at
+			}
+		}
+		isMatch := at < end || value == "" && matches("")
+		if isMatch {
+			out.WriteString(replace(value[at:end]))
+			at = end
+		}
+		if at == len(value) || isMatch && !all || anchor == '#' {
+			break
+		}
+		if !isMatch {
+			_, size := utf8.DecodeRuneInString(value[at:])
+			out.WriteString(value[at : at+size])
+			at += size
+		}
+	}
+	return out.String() + value[at:]
 }
 
 // A value as ${x@Q} and set write it.

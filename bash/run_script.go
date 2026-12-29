@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"path"
 	"reflect"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
@@ -56,7 +58,9 @@ type script struct {
 	noteLock sync.Mutex
 	notes    []*note
 	// What the interpreter's inputs really are, by the files that stand for them. See streams.go.
-	realInputs    map[any]io.Reader
+	realInputs map[any]io.Reader
+	// What the last value of a place had at its end. See lineEnds.
+	noteLineEnds  map[*note]int
 	nameFunctions map[string]*note
 	texts         map[string]string
 	pipeStatuses  map[string]map[int]int
@@ -211,6 +215,7 @@ func (self *script) ownVariables(args *scriptArgs) map[string]expand.Variable {
 		"BASH_VERSINFO": {Set: true, ReadOnly: true, Kind: expand.Indexed, List: []string{"5", "2", "37", "1", "release", "x86_64-pc-linux-gnu"}},
 		"BASH_ARGV0":    text(self.name), "BASH_SUBSHELL": text("0"), "SECONDS": text("0"),
 		shellPidName: text(self.pid()), shellParentName: text("1"), shellFlagsName: text(flags), shellOptionsName: text(" "), shellDepthName: text("0"),
+		shellLinesName: {Set: true, ReadOnly: true, Kind: expand.Indexed, List: lineEndTexts()},
 	}
 	if !self.fromWords {
 		names["BASH_SOURCE"] = expand.Variable{Set: true, Kind: expand.Indexed, List: []string{self.name}}
@@ -769,6 +774,10 @@ func (self *script) program(ctx context.Context, made *note, args []string) erro
 	name := args[0]
 	call := self.newCall(ctx, args)
 	call.last = made.last
+	if name := commandName(name); name == "env" || name == "printenv" {
+		// bash tells a program where it was found
+		call.environ = &changedEnviron{Environ: call.environ, nameValues: map[string]string{"_": path.Join(commandFolder, name)}}
+	}
 	command, err := self.command(ctx, call, name)
 	if err != nil {
 		text := errorText(err)
@@ -813,12 +822,18 @@ func (self *script) runCommand(ctx context.Context, call *Call, command Command)
 	}
 	callCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	output := &watchedOutput{writer: call.Stdout, stop: stop}
-	call.Stdout = output
-	if closed, ok := output.writer.(*closedStream); ok {
+	input, _ := call.Stdin.(*os.File)
+	output := &watchedOutput{writer: call.Stdout, stop: func() {
+		stop()
+		if input != nil {
+			// a command that reads on without looking at what it writes
+			_ = input.SetReadDeadline(time.Unix(1, 0))
+		}
+	}}
+	if _, ok := output.writer.(*closedStream); ok {
 		output.writer = &closedStream{}
-		_ = closed
 	}
+	call.Stdout, call.Stderr = output, &watchedErrors{writer: call.Stderr, output: output}
 	status := command(callCtx, call)
 	if err := ctx.Err(); err != nil {
 		// stopped, and what it didn't finish isn't saved
@@ -826,6 +841,9 @@ func (self *script) runCommand(ctx context.Context, call *Call, command Command)
 	}
 	if output.isBroken() {
 		status = statusPipe
+		if input != nil {
+			_ = input.SetReadDeadline(time.Time{})
+		}
 	} else if call.sayClosed() {
 		status = max(status, 1)
 	}
@@ -873,6 +891,19 @@ func (self *watchedOutput) Write(data []byte) (int, error) {
 }
 
 func (self *watchedOutput) isBroken() bool { return self.broken.Load() }
+
+// Standard error of one command, which says nothing more once nobody reads its output.
+type watchedErrors struct {
+	writer io.Writer
+	output *watchedOutput
+}
+
+func (self *watchedErrors) Write(data []byte) (int, error) {
+	if self.output.isBroken() {
+		return len(data), nil
+	}
+	return self.writer.Write(data)
+}
 
 // Says that a command wrote to a standard output that is closed, once.
 func (self *Call) sayClosed() bool {

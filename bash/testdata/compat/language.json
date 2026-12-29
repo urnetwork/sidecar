@@ -1230,6 +1230,10 @@
   "real": {
    "stdout": "/evs/plum/dir/deep\n/evs/plum\n//evs\n/\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "/evs/plum/dir/deep\n/evs/plum\n/evs\n/\n",
+   "status": 0
   }
  },
  {
@@ -1846,6 +1850,55 @@
   "script": "echo \"$(for i in 1 2; do echo $i; done)\" $(case x in x) echo in;; esac) \"$( (echo sub) )\" $( ((1)) && echo yes)",
   "real": {
    "stdout": "1\n2 in sub yes\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=$(printf 'a\\n\\n'; echo x); x=${x%x}; printf '%s|' \"$x\" \"${x%$'\\n'}\" \"${x#a}\" \"${x/a/b}\" \"${x//a/&&}\" \"${x^^}\" \"${x:0}\" \"${x: -2}\"",
+  "real": {
+   "stdout": "a\n\n|a\n|\n\n|b\n\n|aa\n\n|A\n\n|a\n\n|\n\n|",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=$'a\\nb.c\\nd.e'; echo \"${x%.*}\"; echo \"${x%%.*}\"; echo \"${x#*.}\"; echo \"${x##*.}\"; y=.; echo \"${x%$y*}\"; a=(\"$x\"); echo \"${a[@]%.e}\"",
+  "real": {
+   "stdout": "a\nb.c\nd\na\nb\nc\nd.e\ne\na\nb.c\nd\na\nb.c\nd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s extglob\nx=aabbaabb; for p in '+(a)' '@(aa|a)' '*(a|b)' '!(a)' '@(b|abb|bb)' '+(a|b)a'; do echo \"$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-}\"; done",
+  "real": {
+   "stdout": "+(a): abbaabb bbaabb aabbaabb aabbaabb -bbaabb -bb-bb\n@(aa|a): abbaabb bbaabb aabbaabb aabbaabb -bbaabb -bb-bb\n*(a|b): aabbaabb  aabbaabb  - -\n!(a): aabbaabb  aabbaabb  - -\n@(b|abb|bb): aabbaabb aabbaabb aabbaab aabba a-aabb a-a-\n+(a|b)a: bbaabb bb aabbaabb aabbaabb -bb -bb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=aabb; p='+(a)'; echo ${x#+(a)} ${x#$p}",
+  "real": {
+   "stdout": "aabb aabb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=aabbaabb; for p in 'a*b' 'a*a' '??b' '[ab]*' '*b*' '[!b]*' ''; do echo \"$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-} ${x/#$p/-} ${x/%$p/-}\"; done",
+  "real": {
+   "stdout": "a*b: baabb  aabba  - - - -\na*a: bbaabb bb aabbaabb aabbaabb -bb -bb -bb aabbaabb\n??b: baabb baabb aabba aabba -baabb -b-b -baabb aabba-\n[ab]*: abbaabb  aabbaab  - - - -\n*b*: baabb  aabbaab  - - - -\n[!b]*: abbaabb  aabba  - - - -\n: aabbaabb aabbaabb aabbaabb aabbaabb aabbaabb aabbaabb -aabbaabb aabbaabb-\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nocasematch; x=aBab; echo ${x/b/-} ${x//B/-} ${x%b} ${x#A}",
+  "real": {
+   "stdout": "a-ab a-a- aBa aBab\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "str=\"  trim me  \"; str=\"${str#\"${str%%[![:space:]]*}\"}\"; str=\"${str%\"${str##*[![:space:]]}\"}\"; echo \"[$str]\"",
+  "real": {
+   "stdout": "[trim me]\n",
    "status": 0
   }
  },
@@ -2528,6 +2581,34 @@
   "real": {
    "stdout": "127\nb.txt\nalias ll='ls -1'\n-dash.txt\na*b.txt\na.txt\nb.txt\nbad.json\nbin.dat\nblank.txt\ncolon.txt\ncolon2.txt\ncrlf.txt\ndir\ndocs\nempty.txt\nlines.json\nlogs\nlong.txt\nmixed.txt\nmonths.txt\nnewline.txt\nnoend.txt\nnums.txt\nrows.txt\nshop.json\nsizes.txt\nsorted.txt\nsorted2.txt\nspaces.txt\nsrc\nstock.csv\ntable.txt\ntabs.txt\nutf8.txt\nversions.txt\nwith space.txt\nwords.txt\n0\n",
    "status": 0
+  },
+  "ours": {
+   "stdout": "127\nb.txt\nalias ll='ls -1'\n127\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "log() { printf '[%s] %s\\n' \"${FUNCNAME[1]}\" \"$*\"; }; main() { log one; log two; }; main",
+  "real": {
+   "stdout": "[main] one\n[main] two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo \"$# $1\"; shift; [ $# -gt 0 ] && f \"$@\"; }; f a b c; echo $?",
+  "real": {
+   "stdout": "3 a\n2 b\n1 c\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'V=3\\ngreet() { echo \"hello $1 from ${BASH_SOURCE[0]##*/}\"; }\\nreturn 0\\necho never\\n' > /tmp/lib.sh; . /tmp/lib.sh; greet bob; echo $V $?",
+  "real": {
+   "stdout": "hello bob from lib.sh\n3 0\n",
+   "status": 0,
+   "changes": [
+    "file 650ba96c81051451 /tmp/lib.sh"
+   ]
   }
  },
  {
@@ -3352,6 +3433,27 @@
   }
  },
  {
+  "script": "yes | tail -n +5 | head -n 1; yes | cat -n | tail -n +5 | head -n 1; yes | tr y n | head -n 1",
+  "real": {
+   "stdout": "y\n     5\ty\nn\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false | true | (exit 5); r=(\"${PIPESTATUS[@]}\"); echo ${#r[@]} ${r[*]}",
+  "real": {
+   "stdout": "3 1 0 5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3>&1; out=$( { echo out; echo err >&2; } 2>&1 1>&3 ); exec 3>&-; echo \"[$out]\"",
+  "real": {
+   "stdout": "out\n[err]\n",
+   "status": 0
+  }
+ },
+ {
   "script": "x=5; echo '$x' \"$x\" \\$x \"\\$x\" '\"' \"'\" \\' \\\"",
   "real": {
    "stdout": "$x 5 $x $x \" ' ' \"\n",
@@ -3861,6 +3963,13 @@
   }
  },
  {
+  "script": "read -n 2 z <<< hello; echo $z; read -d : w <<< \"k:v\"; echo $w; read -r a b c <<< \"one two three four\"; echo \"$c|$b|$a\"; read -t 1 u < /dev/null; echo $?",
+  "real": {
+   "stdout": "he\nk\nthree four|two|one\n1\n",
+   "status": 0
+  }
+ },
+ {
   "script": "echo one > /tmp/r; echo two >> /tmp/r; cat < /tmp/r; wc -l < /tmp/r",
   "real": {
    "stdout": "one\ntwo\n2\n",
@@ -4298,6 +4407,23 @@
   }
  },
  {
+  "script": "exec > /tmp/log 2>&1; echo a; echo b >&2; exec > /dev/null; echo c; cat /tmp/log >&2",
+  "real": {
+   "stdout": "",
+   "status": 1,
+   "changes": [
+    "file c61c1c565dcd1202 /tmp/log"
+   ]
+  }
+ },
+ {
+  "script": "{ read -r a; read -r b; cat; } < rows.txt | head -n 1; { head -n 1; cat; } < b.txt",
+  "real": {
+   "stdout": "row 3 21\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
   "script": "set -e; echo one; false; echo never",
   "real": {
    "stdout": "one\n",
@@ -4648,6 +4774,27 @@
   }
  },
  {
+  "script": "set -e; f() { false; echo in f; }; f || echo caught; if f; then echo yes; fi; f; echo never",
+  "real": {
+   "stdout": "in f\nin f\nyes\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; local_test() { local v=$(false); echo \"local hides it\"; }; local_test; ! true; echo neg; ((0)) || echo zero; ((0)); echo never",
+  "real": {
+   "stdout": "local hides it\nneg\nzero\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "( set -e; false; echo no ); echo $?; set -e; ( false ) || echo caught; x=$(false) || echo caught2; false; echo never",
+  "real": {
+   "stdout": "1\ncaught\ncaught2\n",
+   "status": 1
+  }
+ },
+ {
   "script": "true; echo $?; false; echo $?; (exit 4); echo $?; [ a = b ]; echo $?; echo $?",
   "real": {
    "stdout": "0\n1\n4\n1\n0\n",
@@ -4939,6 +5086,13 @@
    "changes": [
     "file c3334843f0491c75 /evs/plum/run.sh"
    ]
+  },
+  "ours": {
+   "stdout": "script a\nscript b\nscript\n0\n",
+   "status": 0,
+   "changes": [
+    "file c3334843f0491c75 /evs/plum/run.sh"
+   ]
   }
  },
  {
@@ -4999,6 +5153,13 @@
   "real": {
    "stdout": "bash: line 1: missing-command: command not found\n",
    "status": 7
+  }
+ },
+ {
+  "script": "cmd() { echo out; echo err >&2; return 7; }; o=$(cmd 2>/dev/null); echo \"$o $?\"; e=$(cmd 2>&1 >/dev/null); echo \"$e $?\"; cmd >/dev/null 2>&1 || echo \"st $?\"",
+  "real": {
+   "stdout": "out 7\nerr 7\nst 7\n",
+   "status": 0
   }
  },
  {
@@ -6269,6 +6430,27 @@
   }
  },
  {
+  "script": "trap 'echo err; exit 3' ERR; false; echo no",
+  "real": {
+   "stdout": "err\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "( trap 'echo sub $?' EXIT; exit 4 ); echo $?; x=$(trap 'echo s' EXIT; echo y); echo $x",
+  "real": {
+   "stdout": "sub 4\n4\ny s\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo \"line $LINENO: $BASH_COMMAND\"; exit 1' ERR\nset -E\nwork() {\n  false\n}\nwork\necho never",
+  "real": {
+   "stdout": "line 4: false\n",
+   "status": 1
+  }
+ },
+ {
   "script": "i=0; while [ $i -lt 3 ]; do echo $i; i=$((i + 1)); done; echo end $i",
   "real": {
    "stdout": "0\n1\n2\nend 3\n",
@@ -6492,6 +6674,27 @@
   "real": {
    "stdout": "ALPHA BETA\n0\n",
    "stderr": "ls: cannot access '*.log': No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "retry() { local n=0; until \"$@\"; do n=$((n+1)); [ $n -ge 3 ] && return 1; echo \"try $n\"; done; }; retry false; echo $?; retry true; echo $?",
+  "real": {
+   "stdout": "try 1\ntry 2\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 5< nums.txt; while read -r -u 5 x; do [ $x = 3 ] && break; done; read -u 5 y; echo $y; exec 5<&-",
+  "real": {
+   "stdout": "4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while IFS= read -r line || [ -n \"$line\" ]; do echo \"[$line]\"; done < noend.txt",
+  "real": {
+   "stdout": "[first]\n[last]\n",
    "status": 0
   }
  }

@@ -281,6 +281,14 @@ corner: echo $(echo 'a   b') "$(echo 'a   b')"; echo "$(echo "nested \"quotes\""
 corner: echo ${#nothing} ${#@} ${#*} "${#}"; x=$'l1\nl2'; echo $x; echo "$x"; echo ${#x}
 corner: cat $(ls [ab].txt) | wc -l; echo $(ls | grep json); ls $(echo missing.txt) 2>&1
 corner: echo "$(for i in 1 2; do echo $i; done)" $(case x in x) echo in;; esac) "$( (echo sub) )" $( ((1)) && echo yes)
+corner: x=$(printf 'a\n\n'; echo x); x=${x%x}; printf '%s|' "$x" "${x%$'\n'}" "${x#a}" "${x/a/b}" "${x//a/&&}" "${x^^}" "${x:0}" "${x: -2}"
+corner: x=$'a\nb.c\nd.e'; echo "${x%.*}"; echo "${x%%.*}"; echo "${x#*.}"; echo "${x##*.}"; y=.; echo "${x%$y*}"; a=("$x"); echo "${a[@]%.e}"
+corner: shopt -s extglob
+	x=aabbaabb; for p in '+(a)' '@(aa|a)' '*(a|b)' '!(a)' '@(b|abb|bb)' '+(a|b)a'; do echo "$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-}"; done
+corner: x=aabb; p='+(a)'; echo ${x#+(a)} ${x#$p}
+corner: x=aabbaabb; for p in 'a*b' 'a*a' '??b' '[ab]*' '*b*' '[!b]*' ''; do echo "$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-} ${x/#$p/-} ${x/%$p/-}"; done
+corner: shopt -s nocasematch; x=aBab; echo ${x/b/-} ${x//B/-} ${x%b} ${x#A}
+normal: str="  trim me  "; str="${str#"${str%%[![:space:]]*}"}"; str="${str%"${str##*[![:space:]]}"}"; echo "[$str]"
 
 ## for
 normal: for x in a b 'c d'; do echo "<$x>"; done
@@ -386,6 +394,9 @@ corner: printf 'echo "$0 $1 $#"; return 4; echo never\n' > /tmp/s.sh; . /tmp/s.s
 corner: alias hi='echo aliased'; hi 2>/dev/null; echo $?; shopt -s expand_aliases; alias ll='ls -1'
 	ll b.txt; alias ll; unalias ll; ll 2>/dev/null; echo $?
 differs: not yet: the interpreter looks an alias up as a command runs, and bash as it reads the line, so that one line with unalias in it still has the alias
+normal: log() { printf '[%s] %s\n' "${FUNCNAME[1]}" "$*"; }; main() { log one; log two; }; main
+corner: f() { echo "$# $1"; shift; [ $# -gt 0 ] && f "$@"; }; f a b c; echo $?
+corner: printf 'V=3\ngreet() { echo "hello $1 from ${BASH_SOURCE[0]##*/}"; }\nreturn 0\necho never\n' > /tmp/lib.sh; . /tmp/lib.sh; greet bob; echo $V $?
 
 ## here-documents
 normal: x=5; cat <<EOF
@@ -626,6 +637,9 @@ corner: printf 'a\nb\n' | cat -n | cat -A; echo | cat | cat | cat | wc -l; echo 
 corner: exec 3< b.txt; read a <&3; exec 3<&-; echo $a; { ls missing.txt b.txt 3>&1 1>&2 2>&3 3>&-; } 2> /dev/null | wc -l; { echo to-3 >&3; } 3>&1
 corner: coproc cat; echo hi >&"${COPROC[1]}"; read -r x <&"${COPROC[0]}"; echo $x
 corner: sleep 0.1 & echo first; wait; jobs; echo $?; (sleep 0; echo sub) & wait $!; echo $?; [ -n "$!" ] && echo has a number
+corner: yes | tail -n +5 | head -n 1; yes | cat -n | tail -n +5 | head -n 1; yes | tr y n | head -n 1
+corner: false | true | (exit 5); r=("${PIPESTATUS[@]}"); echo ${#r[@]} ${r[*]}
+normal: exec 3>&1; out=$( { echo out; echo err >&2; } 2>&1 1>&3 ); exec 3>&-; echo "[$out]"
 
 ## quoting
 normal: x=5; echo '$x' "$x" \$x "\$x" '"' "'" \' \"
@@ -712,6 +726,7 @@ corner: read -r _ second _ < a.txt; echo "$second"; read -r x x <<< '1 2'; echo 
 corner: read -n 0 x <<< abc; echo "$? [$x]"; read -n 9 x <<< ab; echo "$? [$x]"; read -N 9 x <<< ab; echo "$? [$x]"; read -d '' x <<< $'a\nb'; echo "$? [$x]"; read -t 0 < b.txt; echo $?
 corner: f() { local x; read x; echo "in $x"; }; echo given | f; echo "[$x]"; read x; echo "$? [$x]"; read -ra a -d ';' <<< 'x y;z'; echo ${#a[@]}
 corner: printf 'caf\303\251 b\n' | { read a b; echo "$b $a"; }; printf '\377\n' | { read x; printf %s "$x" | od -An -tx1; }; read x <<< "$(printf '%05000d' 7)"; echo ${#x}
+corner: read -n 2 z <<< hello; echo $z; read -d : w <<< "k:v"; echo $w; read -r a b c <<< "one two three four"; echo "$c|$b|$a"; read -t 1 u < /dev/null; echo $?
 
 ## redirections
 normal: echo one > /tmp/r; echo two >> /tmp/r; cat < /tmp/r; wc -l < /tmp/r
@@ -758,6 +773,8 @@ corner: echo x > b.txt | cat b.txt > /dev/null; cat b.txt; cat b.txt b.txt > /tm
 corner: echo out > /tmp/a 2>&1; cat /tmp/a; ls missing.txt >> /tmp/a 2>> /tmp/a; cat /tmp/a; command echo q > /tmp/q; cat /tmp/q; { time true; } 2>&1 | grep -c real
 corner: set -C; echo x > /dev/null; echo $?; set +C; echo x > a.txt; cat a.txt; set -o noclobber; { echo y > a.txt; } 2> /dev/null; echo $?; echo y >> a.txt; cat a.txt
 corner: cat > /tmp/a < /dev/null; cat >> /tmp/a <<< x; cat /tmp/a; tee < b.txt /tmp/a > /dev/null; cat /tmp/a; echo >/tmp/a; od -c /tmp/a
+normal: exec > /tmp/log 2>&1; echo a; echo b >&2; exec > /dev/null; echo c; cat /tmp/log >&2
+corner: { read -r a; read -r b; cat; } < rows.txt | head -n 1; { head -n 1; cat; } < b.txt
 
 ## set
 normal: set -e; echo one; false; echo never
@@ -809,6 +826,9 @@ corner: set -e; trap 'echo at the end $?' EXIT; false; echo never
 corner: set -o errexit; set -o | head -n 3; shopt -o errexit; false; echo never
 corner: set -e; echo "$(false)"; eval false; echo never
 corner: set -e; eval 'true; false' || echo or; bash -c 'false; echo child goes on'; bash -ec 'false; echo never'; echo never
+corner: set -e; f() { false; echo in f; }; f || echo caught; if f; then echo yes; fi; f; echo never
+corner: set -e; local_test() { local v=$(false); echo "local hides it"; }; local_test; ! true; echo neg; ((0)) || echo zero; ((0)); echo never
+corner: ( set -e; false; echo no ); echo $?; set -e; ( false ) || echo caught; x=$(false) || echo caught2; false; echo never
 
 ## status
 normal: true; echo $?; false; echo $?; (exit 4); echo $?; [ a = b ]; echo $?; echo $?
@@ -865,6 +885,7 @@ corner: umask; umask 077; umask; umask -S; umask 8; echo $?; ulimit -n > /dev/nu
 corner: help true > /dev/null; echo $?; history > /dev/null; echo $?; hash -r; echo $?; hash ls; echo $?; hash nosuch; echo $?; bind 2> /dev/null; suspend 2> /dev/null; echo $?
 corner: export -p | grep HOME; declare -x Q=1; export -p | grep Q=; declare -p Q HOME; declare -p nosuch; echo $?; readonly R=2; readonly -p | grep R=; declare -r | grep R=; declare -u up=abc; echo $up; declare -l low=ABC; echo $low
 corner: exec 2>&1; missing-command; exit 7
+corner: cmd() { echo out; echo err >&2; return 7; }; o=$(cmd 2>/dev/null); echo "$o $?"; e=$(cmd 2>&1 >/dev/null); echo "$e $?"; cmd >/dev/null 2>&1 || echo "st $?"
 
 ## test
 normal: [ a = a ]
@@ -1048,6 +1069,15 @@ corner: set -E; trap 'echo err in $FUNCNAME' ERR; f() { false; echo on; }; f; g(
 corner: trap 'echo one
 	echo two' EXIT; false
 corner: trap 'echo bye' EXIT; echo x | { trap 'echo pipe' EXIT; cat; }; { exit 4; } | cat; echo $?; exit 2 & wait $!; echo $?
+corner: trap 'echo err; exit 3' ERR; false; echo no
+corner: ( trap 'echo sub $?' EXIT; exit 4 ); echo $?; x=$(trap 'echo s' EXIT; echo y); echo $x
+corner: trap 'echo "line $LINENO: $BASH_COMMAND"; exit 1' ERR
+	set -E
+	work() {
+	  false
+	}
+	work
+	echo never
 
 ## while
 normal: i=0; while [ $i -lt 3 ]; do echo $i; i=$((i + 1)); done; echo end $i
@@ -1087,3 +1117,6 @@ corner: while read x
 	while ! [ -e /tmp/flag ]; do touch /tmp/flag; echo once; done
 corner: i=0; while [ $i -lt 3 ]; do i=$((i + 1)); echo $i >> grown.txt; done; while read x; do [ $x -lt 6 ] && echo $((x + 3)) >> grown.txt; done < grown.txt; cat grown.txt
 corner: while read -r x; do echo "$x" | tr a-z A-Z; done < a.txt | sort | head -n 1; ls *.log | while read f; do echo "$f"; done; echo $?
+normal: retry() { local n=0; until "$@"; do n=$((n+1)); [ $n -ge 3 ] && return 1; echo "try $n"; done; }; retry false; echo $?; retry true; echo $?
+corner: exec 5< nums.txt; while read -r -u 5 x; do [ $x = 3 ] && break; done; read -u 5 y; echo $y; exec 5<&-
+corner: while IFS= read -r line || [ -n "$line" ]; do echo "[$line]"; done < noend.txt
