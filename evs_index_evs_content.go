@@ -11,6 +11,9 @@
 //	         anybody can name
 //	state    the path at the ref's head: evs gives no older one. A builder that pins the ref lower sees by the version's
 //	         push that the path changed again, and leaves it to that push
+//	ahead    a builder says which paths it goes through next, and their small files are read ReadMaxPathCount at a time
+//	         (evs_read_together.go): thousands of files saved while the computer was off were a read each (FILE-1). What
+//	         such a read leaves, a large file or a removal, is read by itself as it is asked for
 //	drops    each DROP that evs's table names on the ref, its statement read from the log and its signer judged as a
 //	         reader judges it. Its lineages name token paths, so its names come from the files the index holds (indexed):
 //	         a path none of them names has no posting to take. An ended drop leaves the table after 30 days
@@ -25,6 +28,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -44,6 +48,19 @@ type indexNamedContent interface {
 	Units(ctx context.Context, refKey []byte, versions map[uint64]bool) ([]*indexJournalUnit, error)
 }
 
+// A content ref that reads several of a builder's paths at a time.
+type indexAheadContent interface {
+	// Says which paths State is asked for next, in their order; one may be passed over.
+	Ahead(paths []string)
+}
+
+// Tells content which of paths its builder asks for next, where it reads several at a time.
+func indexReadAhead(content indexContentRef, paths []string) {
+	if ahead, ok := content.(indexAheadContent); ok {
+		ahead.Ahead(paths)
+	}
+}
+
 // One ref of a repo. See the file header.
 type indexEvsContent struct {
 	repo   *EvsRepo
@@ -56,11 +73,16 @@ type indexEvsContent struct {
 	indexed func(ctx context.Context) ([]string, error)
 	// What State gave last, which the next State or close ends.
 	open *Blob
+	// The paths still ahead, what the last read of several brought and nobody asked for yet, and its reader.
+	ahead    []string
+	prepared map[string]*indexContentState
+	together *evsTogether
 }
 
 var _ indexContentRef = (*indexEvsContent)(nil)
 var _ indexNamedContent = (*indexEvsContent)(nil)
 var _ indexDropContent = (*indexEvsContent)(nil)
+var _ indexAheadContent = (*indexEvsContent)(nil)
 
 // A ref of repo, whose index holds the names known answers.
 func newIndexEvsContent(repo *EvsRepo, refId Id, known func(ctx context.Context) ([]string, error)) *indexEvsContent {
@@ -82,11 +104,105 @@ func (self *indexEvsContent) Head(ctx context.Context) (*indexContentHead, error
 	return &indexContentHead{version: at.version, signedTimeMs: at.signedTimeMs}, nil
 }
 
-// Ends the text State gave last.
+// Ends the text State gave last, and what was read ahead.
 func (self *indexEvsContent) close() {
+	self.closeOpen()
+	self.Ahead(nil)
+	if self.together != nil {
+		self.together.close()
+		self.together = nil
+	}
+}
+
+// Ends the text State gave last.
+func (self *indexEvsContent) closeOpen() {
 	if self.open != nil {
 		self.open.Close()
 		self.open = nil
+	}
+}
+
+// See indexAheadContent. What was read ahead before is let go of: it may be older than the pin these are read for.
+func (self *indexEvsContent) Ahead(paths []string) {
+	self.ahead = nil
+	seen := map[string]bool{}
+	for _, path := range paths {
+		if !seen[path] {
+			seen[path] = true
+			self.ahead = append(self.ahead, path)
+		}
+	}
+	self.dropPrepared()
+}
+
+// Lets go of the texts read ahead that nobody asked for.
+func (self *indexEvsContent) dropPrepared() {
+	for _, state := range self.prepared {
+		if content, ok := state.content.(*Blob); ok {
+			content.Close()
+		}
+	}
+	self.prepared = nil
+}
+
+// The state of a path ahead, read with those that follow it; nil for one to read by itself. No error of theirs is this
+// path's: the read by itself gives its own.
+func (self *indexEvsContent) aheadState(ctx context.Context, path string) *indexContentState {
+	if state := self.prepared[path]; state != nil {
+		delete(self.prepared, path)
+		return state
+	}
+	index := slices.Index(self.ahead, path)
+	if index < 0 {
+		return nil
+	}
+	paths := self.ahead[index:min(len(self.ahead), index+max(1, DefaultEvsFormatSettings().ReadMaxPathCount))]
+	self.ahead = self.ahead[index+len(paths):]
+	// a protected path is judged by its own read
+	paths = slices.DeleteFunc(slices.Clone(paths), ThreadArchiveProtectedPath)
+	if len(paths) < 2 {
+		return nil
+	}
+	self.dropPrepared()
+	if self.together == nil {
+		self.together = self.repo.togetherOf(self.refId)
+	}
+	client, prepared := self.repo.client, map[string]*indexContentState{}
+	budget := client.newBlobBudget()
+	if err := self.together.read(ctx, paths, 0, func(index int, release func(out io.Writer) (*EvsFileInfo, error)) {
+		sniff := &indexSniffWriter{settings: self.format, reads: true}
+		var info *EvsFileInfo
+		content, err := writeBlob(client.args.Store, budget, func(writer *BlobWriter) error {
+			sniff.out = writer
+			var err error
+			info, err = release(sniff)
+			return err
+		})
+		if err != nil {
+			return
+		}
+		client.notePushTime(self.repo.repoId, info.Time)
+		state := indexEvsContentState(info, content)
+		if sniff.binary {
+			content.Close()
+			state.content, state.byteCount = bytes.NewReader(sniff.head), uint64(len(sniff.head))
+		}
+		prepared[paths[index]] = state
+	}); err != nil {
+		return nil
+	}
+	self.prepared = prepared
+	state := prepared[path]
+	delete(prepared, path)
+	return state
+}
+
+// The state of a file version whose text was read, of a version no ERASE or drop took.
+func indexEvsContentState(info *EvsFileInfo, content *Blob) *indexContentState {
+	return &indexContentState{
+		version: info.Version, commitVersion: info.CommitVersion, content: content, byteCount: uint64(content.Size()),
+		// a push whose record says nothing of its run reads as a tainted one's
+		tainted: info.Provenance == nil || info.Provenance.Tainted, outside: info.Provenance != nil && info.Provenance.Imported,
 	}
 }
 
@@ -231,7 +347,11 @@ func (self *indexEvsContent) nameChanges(ctx context.Context, pushes []*indexCon
 
 // See indexContentRef, and the file header's state row.
 func (self *indexEvsContent) State(ctx context.Context, path string, refVersion uint64) (*indexContentState, error) {
-	self.close()
+	self.closeOpen()
+	if state := self.aheadState(ctx, path); state != nil {
+		self.open, _ = state.content.(*Blob)
+		return state, nil
+	}
 	sniff := &indexSniffWriter{settings: self.format}
 	var info *EvsFileInfo
 	content, err := writeBlob(self.repo.client.args.Store, self.repo.client.newBlobBudget(), func(writer *BlobWriter) error {
@@ -243,10 +363,7 @@ func (self *indexEvsContent) State(ctx context.Context, path string, refVersion 
 	switch {
 	case err == nil:
 		self.open = content
-		state := &indexContentState{version: info.Version, commitVersion: info.CommitVersion, content: content, byteCount: uint64(content.Size())}
-		// a push whose record says nothing of its run reads as a tainted one's
-		state.tainted, state.outside = info.Provenance == nil || info.Provenance.Tainted, info.Provenance != nil && info.Provenance.Imported
-		return state, nil
+		return indexEvsContentState(info, content), nil
 	case errors.Is(err, ErrEvsPathAbsent), errors.Is(err, errIndexSniffedBinary), errors.Is(err, ErrEvsObjectMissing), errors.Is(err, ErrEvsErased),
 		errors.Is(err, ErrEvsEntryRefused), errors.Is(err, ErrEvsSealInvalid), errors.Is(err, ErrEvsTokenInvalid):
 		// the last also for a directory, which a push names for its own row
@@ -498,18 +615,27 @@ type indexSniffWriter struct {
 	settings *IndexFormatSettings
 	out      *BlobWriter
 	head     []byte
-	text     bool
+	// takes the rest of a binary, a small file's, and passes none of it on, where else the write fails
+	reads  bool
+	binary bool
+	text   bool
 }
 
 // See io.Writer.
 func (self *indexSniffWriter) Write(data []byte) (int, error) {
-	if !self.text {
+	if !self.text && !self.binary {
 		self.head = append(self.head, data[:min(len(data), self.settings.SniffByteCount-len(self.head))]...)
 		if len(self.head) == self.settings.SniffByteCount {
 			if _, self.text = indexSniff(self.head, self.settings); !self.text {
-				return 0, errIndexSniffedBinary
+				if !self.reads {
+					return 0, errIndexSniffedBinary
+				}
+				self.binary = true
 			}
 		}
+	}
+	if self.binary {
+		return len(data), nil
 	}
 	return self.out.Write(data)
 }

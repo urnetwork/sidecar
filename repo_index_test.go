@@ -5,12 +5,14 @@ package sidecar_test
 // A repo's index kept up with its pushes and git moves (repo_index.go).
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -227,8 +229,13 @@ func TestRepoIndexUpkeepOfPlainFoldersPastAFindsBounds(t *testing.T) {
 	if _, found := repoIndexNames(t, reader, world.RepoId(), false); !strings.HasPrefix(found.Coverage, "indexing") {
 		t.Fatalf("coverage before the upkeep: %q", found.Coverage)
 	}
-	if err := index.Upkeep(t.Context()); err != nil {
-		t.Fatal(err)
+	reads := repoIndexReads(world, func() {
+		if err := index.Upkeep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if files := pushCount * fileCount; files/4 < reads {
+		t.Errorf("the upkeep took %d files in with %d reads, and small files are read together", files, reads)
 	}
 	names, found := repoIndexNames(t, reader, world.RepoId(), false)
 	if found.Coverage != "" || names["late.md"] == nil {
@@ -346,6 +353,76 @@ func repoIndexPastBounds(t *testing.T, push func(files map[string]*string)) (int
 		push(files)
 	}
 	return pushCount, fileCount
+}
+
+// How many reads of evs run makes, by every device.
+func repoIndexReads(world *evsgit.World, run func()) int {
+	count := atomic.Int64{}
+	world.SetIntercept(func(request *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(request.URL.Path, "/read") {
+			count.Add(1)
+		}
+		return nil, nil
+	}, nil)
+	defer world.SetIntercept(nil, nil)
+	run()
+	return int(count.Load())
+}
+
+// FILE-1: a builder that says which files it takes in next has several of them read at once, and each is what a read of
+// it alone gives: small files of several pushes, an empty one, a small binary and a large one, one too large to be read
+// with others, one that a later push wrote over, one that is gone, and one that never was.
+func TestRepoIndexReadsAheadWhatAReadAloneGives(t *testing.T) {
+	world := evsgit.NewWorld(t, gitTestWorldSettings(t))
+	writer := world.Device("writer", nil)
+	index := sidecar.NewRepoIndexForTest(t, writer.Client, writer.SidecarId, world.RepoId(), true)
+	const pushCount, fileCount = 3, 40
+	paths := []string{}
+	random := make([]byte, 60*1024)
+	for at := range random {
+		random[at] = byte(at*at>>3 ^ at*31)
+	}
+	push := func(writes ...*sidecar.EvsPathWrite) {
+		if _, err := index.Repo().WritePaths(t.Context(), &sidecar.EvsWritePathsArgs{Writes: writes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for day := range pushCount {
+		writes := []*sidecar.EvsPathWrite{}
+		for page := range fileCount {
+			path := fmt.Sprintf("day-%d/page-%02d.md", day, page)
+			paths = append(paths, path)
+			writes = append(writes, &sidecar.EvsPathWrite{Path: path, Content: strings.NewReader(fmt.Sprintf("Page %d of day %d.\n", page, day))})
+		}
+		push(writes...)
+	}
+	odd := map[string]string{
+		"empty.md": "", "icon.png": "\x89PNG\x00\x01" + strings.Repeat("\x00\x02", 200), "blank.bin": strings.Repeat("\x00", 200*1024),
+		"photo.jpg": string(random), "long.md": strings.Repeat("The same line, and one more word.\n", 4096) + string(bytes.ToValidUTF8(random, []byte("?"))),
+	}
+	writes := []*sidecar.EvsPathWrite{}
+	for _, path := range slices.Sorted(maps.Keys(odd)) {
+		writes = append(writes, &sidecar.EvsPathWrite{Path: path, Content: strings.NewReader(odd[path])})
+		paths = append(paths, path)
+	}
+	push(writes...)
+	push(&sidecar.EvsPathWrite{Path: "day-0/page-01.md", Content: strings.NewReader("Page 1, again.\n")}, &sidecar.EvsPathWrite{Path: "day-1/page-02.md", Remove: true})
+	paths = append(paths, "never.md")
+	slices.Sort(paths)
+
+	alone, ahead := []string{}, []string{}
+	aloneReads := repoIndexReads(world, func() { alone = index.States(t, sidecar.EvsMainRefName, false, paths...) })
+	aheadReads := repoIndexReads(world, func() { ahead = index.States(t, sidecar.EvsMainRefName, true, paths...) })
+	if !slices.Equal(alone, ahead) {
+		for at := range alone {
+			if alone[at] != ahead[at] {
+				t.Errorf("ahead %q, alone %q", ahead[at], alone[at])
+			}
+		}
+	}
+	if aloneReads < len(paths) || len(paths)/2 < aheadReads {
+		t.Errorf("%d files took %d reads alone and %d ahead", len(paths), aloneReads, aheadReads)
+	}
 }
 
 // Every file repoIndexPastBounds made has a name.

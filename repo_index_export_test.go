@@ -6,7 +6,10 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"math"
 	"testing"
 	"time"
@@ -134,6 +137,43 @@ func (self *RepoIndexForTest) Indexed(t *testing.T, refName []byte, git bool, pa
 		horizon = view.namesThrough()
 	}
 	return horizon, live
+}
+
+// What a builder reads at each of paths, in their order, said ahead or not: its version, its push's, its marks and its
+// bytes.
+func (self *RepoIndexForTest) States(t *testing.T, refName []byte, ahead bool, paths ...string) []string {
+	t.Helper()
+	refId, err := self.Repo().RefIdOf(t.Context(), refName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := newIndexEvsContent(self.Repo(), refId, nil)
+	defer content.close()
+	head, err := content.Head(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ahead {
+		indexReadAhead(content, paths)
+	}
+	states := []string{}
+	for _, path := range paths {
+		state, err := content.State(t.Context(), path, head.version)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		text := "none"
+		if state.content != nil {
+			held, err := io.ReadAll(io.NewSectionReader(state.content, 0, int64(state.byteCount)))
+			if err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			text = fmt.Sprintf("%d bytes, %x", len(held), sha256.Sum256(held))
+		}
+		states = append(states, fmt.Sprintf("%s: version %d of push %d, removed %t, unopenable %t, tainted %t, outside %t: %s", path,
+			state.version, state.commitVersion, state.removed, state.unopenable, state.tainted, state.outside, text))
+	}
+	return states
 }
 
 // Installs the index writer of file-mode pushes on client, as BindSearchWrites does.

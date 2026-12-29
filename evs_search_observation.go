@@ -15,45 +15,62 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A search observation can only augment a read record at the very same verified head and effective version.
-// A concurrent read, removal, eviction or reseed therefore cannot revive an older name.
-func (self *EvsPinStore) observeSearchFile(repo Id, args *EvsReadArgs, info *EvsFileInfo, auth *bridge.AuthPin) error {
-	if !self.bound.Load() || args.Version != 0 || info.Version == 0 || info.HeadVersion == 0 || len(auth.GetChain()) != sha256.Size {
+// A file that a head read showed.
+type evsSearchRead struct {
+	args *EvsReadArgs
+	info *EvsFileInfo
+}
+
+// Keeps the names of reads, all in one change of the store. A search observation can only augment a read record at the
+// very same verified head and effective version. A concurrent read, removal, eviction or reseed therefore cannot
+// revive an older name.
+func (self *EvsPinStore) observeSearchFiles(repo Id, reads []*evsSearchRead, auth *bridge.AuthPin) error {
+	if !self.bound.Load() || len(auth.GetChain()) != sha256.Size {
 		return nil
 	}
 	return self.change(func(change *evsPinChange) error {
-		pin := change.pin(repo, info.RefId)
-		record := change.read(repo, evsReadKey{refId: info.RefId, path: args.Path})
-		if pin == nil || pin.Version != info.HeadVersion || record == nil || record.PinVersion != pin.Version || record.PinChain == nil || *record.PinChain != pin.Chain {
-			return nil
+		for _, read := range reads {
+			change.observeSearchFile(repo, read.args, read.info, auth)
 		}
-		if effective := record.Accepted; effective != nil {
-			if effective.Absent || effective.Version != info.Version || effective.PushId != info.PushId {
-				return nil
-			}
-		} else if record.EntryVersion != info.Version || record.CommitVersion != info.CommitVersion {
-			return nil
-		}
-		refName := ""
-		if args.RefId == nil {
-			name := args.RefName
-			if name == nil {
-				name = EvsMainRefName
-			}
-			refName = string(name)
-		} else if old := record.search; old != nil {
-			refName = old.RefName
-		}
-		search := &evsSearchObservation{RefName: refName, Version: info.Version, Commit: info.CommitVersion, Push: info.PushId, Signer: info.SignerSidecarId, TimeMs: info.Time.UnixMilli(),
-			Head: pin.Version, Chain: pin.Chain, AuthChain: bytes.Clone(auth.Chain), Tainted: info.Provenance == nil || info.Provenance.Tainted, Outside: info.Provenance != nil && info.Provenance.Imported}
-		if record.search != nil && record.search.says(search) {
-			return nil
-		}
-		observed := *record
-		observed.search = search
-		change.setRead(repo, &observed)
 		return nil
 	})
+}
+
+// One read's part of observeSearchFiles.
+func (self *evsPinChange) observeSearchFile(repo Id, args *EvsReadArgs, info *EvsFileInfo, auth *bridge.AuthPin) {
+	if args.Version != 0 || info.Version == 0 || info.HeadVersion == 0 {
+		return
+	}
+	pin := self.pin(repo, info.RefId)
+	record := self.read(repo, evsReadKey{refId: info.RefId, path: args.Path})
+	if pin == nil || pin.Version != info.HeadVersion || record == nil || record.PinVersion != pin.Version || record.PinChain == nil || *record.PinChain != pin.Chain {
+		return
+	}
+	if effective := record.Accepted; effective != nil {
+		if effective.Absent || effective.Version != info.Version || effective.PushId != info.PushId {
+			return
+		}
+	} else if record.EntryVersion != info.Version || record.CommitVersion != info.CommitVersion {
+		return
+	}
+	refName := ""
+	if args.RefId == nil {
+		name := args.RefName
+		if name == nil {
+			name = EvsMainRefName
+		}
+		refName = string(name)
+	} else if old := record.search; old != nil {
+		refName = old.RefName
+	}
+	search := &evsSearchObservation{RefName: refName, Version: info.Version, Commit: info.CommitVersion, Push: info.PushId, Signer: info.SignerSidecarId, TimeMs: info.Time.UnixMilli(),
+		Head: pin.Version, Chain: pin.Chain, AuthChain: bytes.Clone(auth.Chain), Tainted: info.Provenance == nil || info.Provenance.Tainted, Outside: info.Provenance != nil && info.Provenance.Imported}
+	if record.search != nil && record.search.says(search) {
+		return
+	}
+	observed := *record
+	observed.search = search
+	self.setRead(repo, &observed)
 }
 
 // Whether two observations are of the same version under the same head and policy, with the same marks.
@@ -66,7 +83,19 @@ func (self *evsSearchObservation) says(other *evsSearchObservation) bool {
 
 // A current effective read may retain a name from a general repo only while the same verified policy still stands.
 func (self *EvsRepo) searchReadObserver(args *EvsReadArgs) func(*EvsFileInfo) {
-	if !self.client.searchNames.Load() || args.Version != 0 {
+	if args.Version != 0 {
+		return nil
+	}
+	observe := self.searchReadsObserver()
+	if observe == nil {
+		return nil
+	}
+	return func(info *EvsFileInfo) { observe([]*evsSearchRead{{args: args, info: info}}) }
+}
+
+// searchReadObserver of several head reads at once.
+func (self *EvsRepo) searchReadsObserver() func(reads []*evsSearchRead) {
+	if !self.client.searchNames.Load() {
 		return nil
 	}
 	state, err := self.client.verifier.config()
@@ -81,12 +110,12 @@ func (self *EvsRepo) searchReadObserver(args *EvsReadArgs) func(*EvsFileInfo) {
 	if auth == nil {
 		return nil
 	}
-	return func(info *EvsFileInfo) {
+	return func(reads []*evsSearchRead) {
 		current, err := self.client.verifier.config()
 		if err != nil || current == nil || !bytes.Equal(auth.GetChain(), current.Pin().GetChain()) {
 			return
 		}
-		if err := self.client.pins.observeSearchFile(self.repoId, args, info, auth); err != nil {
+		if err := self.client.pins.observeSearchFiles(self.repoId, reads, auth); err != nil {
 			self.client.log.Warningf("[evs] could not retain a verified name for search")
 		}
 	}
