@@ -58,6 +58,8 @@ type FileCard struct {
 	Version        uint64 `json:"version,omitempty"`
 	// The media type of a file that is no text, such as an image, whose card shows its kind and size alone.
 	Kind string `json:"kind,omitempty"`
+	// Only an app's editor shows the file: what a terminal says of it, empty for every other file (withoutDocument).
+	NoText string `json:"no_text,omitempty"`
 	// Share and Export stand on the card itself: the editor can't take the file, and HandOver opens it for them.
 	HandOver bool `json:"hand_over,omitempty"`
 	// The person's own editor that has the file open, by its name alone, and the device it runs on.
@@ -106,6 +108,9 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 		card.HandOver = text.foreign && card.ReadOnly != ""
 		if card.Preview == "" {
 			card.Kind = text.kind
+			if text.foreign && card.ReadOnly == "" {
+				card.NoText = text.reason
+			}
 		}
 	}
 	if identity, ok := fileLinkIdentity(revision.link); ok {

@@ -13159,18 +13159,19 @@ pseudo-terminal, a scripted editor, FakeEnclaveProvider.
 *P1 · second pass, on M11; apps on M12a · stack (ScriptedModel) · from UI-48*
 
 UTF-8 with its byte-order mark and each line's ending kept; editable up to 4 MiB, read-only up to 16 MiB, past that
-the card alone; UTF-16 and other text read-only, decoded; a NUL or invalid UTF-8 read-only; on a phone, smart
-punctuation and autocorrection off.
+the card alone; UTF-16 and other text read-only, decoded; a NUL or invalid UTF-8 is no text; a picture in its own form
+in the apps, and a card alone in a shell; on a phone, smart punctuation and autocorrection off.
 
 **Who:** dana (laptop app, phone), and fixtures: a UTF-8 file with a BOM and mixed CRLF and LF endings, a 3 MiB and a
 10 MiB text file, a UTF-16 file, a file with an invalid byte, a PNG and a 20 MiB log.
 
 1. Dana edits one line of the BOM file and saves: every other byte is as it was, the BOM and each line's ending kept,
    a new line taking the file's own ending.
-2. The 3 MiB file is editable; the 10 MiB file opens read-only with find, saying why; the 20 MiB log and the PNG show
-   the card alone, "Can't be edited here".
-3. The UTF-16 file opens read-only, decoded; the file with an invalid byte opens read-only, "Not UTF-8: can't be
-   edited here".
+2. The 3 MiB file is editable; the 10 MiB file opens read-only with find, saying why; the 20 MiB log shows the card
+   alone. The PNG opens in its own form, with Share and Export in the menu, and `ur open` in her shell shows its card
+   alone, "Can't be edited here", and exports it.
+3. The UTF-16 file opens read-only, decoded, "Not UTF-8: can't be edited here", and its card has Share and Export; the
+   file with an invalid byte opens with its facts, as any file that only another app changes.
 4. On the phone Dana types `"x" -- teh`: the file gets exactly those characters.
 
 **Holds**
@@ -13181,8 +13182,8 @@ punctuation and autocorrection off.
 
 *Uses* sdk: `Files` (Open, Save, Card); services: evs, api; outside: ScriptedModel.
 
-*In* `user_open_test.go`, `TestE2eUserOpen5`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-4, Q-OPEN-4), §39.15;
-DESIGN-UI.md T44.
+*In* `user_open_test.go`, `TestE2eUserOpen5`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-4, Q-OPEN-4), §39.14, §39.15;
+DESIGN-UI.md T44; owner decision 1593.
 
 <a id="open-6"></a>
 
