@@ -125,7 +125,31 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 			placeIds = known
 		}
 	}
-	held := none
+	held, brought := none, self.broughtStoreName(networkId, placeIds)
+	if brought != "" {
+		one, err := self.readHeldStore(ctx, networkId)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			self.sidecar.log.Warningf("[storage]a sign-out can't read who uses the store that a move brought: %s", err)
+			return unknown, nil
+		}
+		if one.State == SidecarLogoutStorageUnknown {
+			return one, nil
+		}
+		record, err := self.sidecar.storageStateRecord()
+		if err != nil {
+			return unknown, nil
+		}
+		if one.State == SidecarLogoutStorageNone && record.arrivingAt(self.sidecar.currentIdentity()) != nil {
+			// its log isn't here yet
+			unknown.Moving = true
+			return unknown, nil
+		}
+		held = one
+		names = slices.DeleteFunc(names, func(name string) bool { return name == brought })
+	}
 	for i, placeId := range placeIds {
 		named := slices.Index(names, storePlaceName(networkId, placeId))
 		if named < 0 {
@@ -133,7 +157,7 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		}
 		names = slices.Delete(names, named, named+1)
 		read := self.readHeldStore
-		if 0 < i {
+		if 0 < i || brought != "" {
 			read = func(ctx context.Context, networkId Id) (*SidecarLogoutStorage, error) {
 				return self.readStoreAt(ctx, networkId, placeId)
 			}
@@ -160,6 +184,16 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		return unknown, nil
 	}
 	return held, nil
+}
+
+// The directory of the store that this device holds where it is at none of placeIds: a move, or the taking over of a full
+// copy, brought the network's storage there for good. "" for a store at a place, and for none.
+func (self *storageComponent) broughtStoreName(networkId Id, placeIds []Id) string {
+	service := self.held()
+	if service == nil || slices.ContainsFunc(placeIds, func(placeId Id) bool { return service.Directory() == storePlaceName(networkId, placeId) }) {
+		return ""
+	}
+	return service.Directory()
 }
 
 // Reads the store at placeId's place, which is no device's in place here (KeptStorageContents).
