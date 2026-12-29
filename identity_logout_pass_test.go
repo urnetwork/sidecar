@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -123,6 +124,42 @@ func (testShutPlatform) OpenClient(context.Context, *SidecarPlatformClientArgs) 
 	return nil, errors.New("synthetic: no client opens")
 }
 
+// A platform that opens no client, and refuses the first only once release is closed. It closes opening as it is asked.
+type testLateShutPlatform struct {
+	*testSidecarPlatform
+	asked   sync.Once
+	opening chan struct{}
+	release chan struct{}
+}
+
+func (self *testLateShutPlatform) OpenClient(context.Context, *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	self.asked.Do(func() { close(self.opening) })
+	<-self.release
+	return nil, errors.New("synthetic: no client opens")
+}
+
+// Waits until the run loop is between two passes and running, whose client does not start, holds no token. The loop makes
+// another pass after it settled, as for its look at the host's stores, and each has the token in while it tries a client.
+func awaitTestNoClientToken(t *testing.T, running *Sidecar) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(20*time.Second))
+	defer cancel()
+	for {
+		reconciled, changed := running.reconciledInstanceState.Get()
+		if running.currentIdentity() == nil || running.runningGeneration() != nil {
+			t.Fatal("the fixture's client started, or its identity is gone")
+		}
+		if reconciled == SidecarInstanceOpen && running.sidecarApi.currentByJwt() == "" {
+			return
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Fatal("a device whose client does not start keeps a token")
+		}
+	}
+}
+
 // A device whose client does not start, as over a damaged subprotocol store, holds its identity and no token. Its logout
 // posts the sign-out with the token of its keychain, where each one was told to try again once api answers.
 func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
@@ -137,9 +174,7 @@ func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
 	if err := world.sidecar.WaitSettled(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if world.sidecar.currentIdentity() == nil || world.sidecar.runningGeneration() != nil || world.sidecar.sidecarApi.currentByJwt() != "" {
-		t.Fatal("the fixture's client started")
-	}
+	awaitTestNoClientToken(t, world.sidecar)
 	installTestRevocationAuthority(t, world.sidecar, identity.SidecarId, testAdmissionRow(identity.SidecarId, 0))
 	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
 		t.Fatal(err)
@@ -178,6 +213,40 @@ func TestNoPassTakesTheTokenOfALogoutAway(t *testing.T) {
 	running.reconcileOpen()
 	if running.sidecarApi.currentByJwt() == "" {
 		t.Error("a pass took the logout's token away")
+	}
+}
+
+// A logout that begins while a pass still tries to start a client finds that pass's token in place. The start that fails
+// after it takes no token away: the logout's next request had none, and the device stayed signed in.
+func TestAStartThatFailsLeavesALogoutItsToken(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.currentIdentity()
+	platform := &testLateShutPlatform{testSidecarPlatform: newTestSidecarPlatform(), opening: make(chan struct{}), release: make(chan struct{})}
+	refuse := sync.OnceFunc(func() { close(platform.release) })
+	defer refuse()
+	world.startAgain(t, testSidecarSettings(platform), nil)
+	running := world.sidecar
+	<-platform.opening
+	running.enrollLock.Lock()
+	defer running.enrollLock.Unlock()
+	release := running.holdForSignOut(identity.NetworkId, world.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace), identity)
+	defer release()
+	if running.sidecarApi.currentByJwt() == "" {
+		t.Fatal("the logout holds no token")
+	}
+	refuse()
+	if err := running.WaitSettled(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if running.runningGeneration() != nil {
+		t.Fatal("the fixture's client started")
+	}
+	if running.sidecarApi.currentByJwt() == "" {
+		t.Error("a start that failed took the logout's token away")
 	}
 }
 
