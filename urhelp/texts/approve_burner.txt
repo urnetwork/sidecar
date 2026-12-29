@@ -10,7 +10,7 @@ Options:
 
 Examples:
   ur approve burner $BROWSER $MAILBOX --for=30m
-      half an hour, with the two ids that the browser shows
+      half an hour, with the browser's id and the mailbox's
   ur approve burner $BROWSER $MAILBOX --for=2h
       the same for two hours
 
