@@ -480,6 +480,33 @@ func TestAnActThatIsRecordedFirstGoesOnJustAfterAStart(t *testing.T) {
 	}
 }
 
+// The same where nothing waits in the spool: a device that started without a network has read no stream of its own when evs
+// answers again, and a person's act then goes on at its first try.
+func TestAnActThatIsRecordedFirstGoesOnOnceEvsAnswers(t *testing.T) {
+	world := newTestDiscloseWorld(t)
+	testLogCheckpoint(t, world.testLogWorld, world.adminRecord)
+	before := len(world.entriesOf(sidecar.RecordKindDisclosure))
+	answering := world.admin.tap.RecordStreams
+	world.admin.tap.RecordStreams = &testRecordLaggedListing{RecordStreams: answering, readErr: io.ErrUnexpectedEOF}
+	record := world.admin.cold()
+	if err := record.PrepareDirectWrites(t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("a start without a network read its streams: %v", err)
+	}
+	if err := record.DrainSpool(t.Context()); err != nil {
+		t.Fatalf("a start without a network has nothing to seal: %v", err)
+	}
+	world.admin.tap.RecordStreams = answering
+	if _, err := record.Export().Export(t.Context(), &sidecar.RecordExportArgs{LogId: world.teamRecordId, Format: sidecar.RecordExportFormatJsonl}); err != nil {
+		t.Fatalf("an export once evs answers again: %v", err)
+	}
+	if acts := len(world.entriesOf(sidecar.RecordKindDisclosure)) - before; acts != 1 {
+		t.Errorf("the export left %d entries of its own", acts)
+	}
+	if waiting := world.admin.spool.waitingCount(); waiting != 0 {
+		t.Errorf("the export left %d captures in the spool", waiting)
+	}
+}
+
 // RECORD.md section 20: a receipt-only reader's export files only receipts, purpose 3, and a receipt that cannot land
 // stops the export.
 func TestRecordExportReceiptOnlyReaderFilesOnlyReceipts(t *testing.T) {
