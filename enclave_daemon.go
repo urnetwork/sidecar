@@ -814,14 +814,17 @@ func (self *enclaveDaemonSponsorAuthority) Member(sidecarId Id) (Id, bool) {
 }
 
 // The two read-only vault sources bound to an agents' incarnation, which the role reads before each of its steps: a read
-// that the vault's other writers overtook is made again (readSponsorVaultAgain).
+// that the vault's other writers overtook is made again (readSponsorVaultAgain). The steps of one check share one read
+// (withModelEnclaveConfigCheck).
 func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
 	read, err := self.enclaveDaemonSponsorReadOnce(enclaveId, sidecarId)
 	if err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
-		return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*EnclaveDaemonSponsorSettings, error) { return read(ctx) })
+		return self.enclaveSponsorSettingsOnce(ctx, enclaveId, sidecarId, func() (*EnclaveDaemonSponsorSettings, error) {
+			return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*EnclaveDaemonSponsorSettings, error) { return read(ctx) })
+		})
 	}, nil
 }
 

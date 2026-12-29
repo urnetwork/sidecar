@@ -16999,9 +16999,12 @@ copy      per repo, the source's committed history in version order through the 
           the quota gate kept: its group's GroupForm, ladder and RecoveryWraps first, through gkm's re-seed routes,
           a whole move carrying the store's gkm objects byte for byte by POST /gkm/repos/<id>/migrate, one object
           a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
-          by each device's upkeep (QD-1547). While both stores are in use a device that seals something of a repo to
-          another device reads that one's key where the repo is, and then at the other store: a device let in
-          during the move has published its key at one of them alone;
+          by each device's upkeep (QD-1547), and with them the reader key of the device's forwarding Delegation, so
+          that its app's VPN component stays a reader of the config. Neither waits for the store at home to answer:
+          one that is off for longer than a key lasts keeps no device from the repos that have moved. While both
+          stores are in use a device that seals something of a repo to another device reads that one's key where the
+          repo is, and then at the other store: a device let in during the move has published its key at one of them
+          alone;
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
           last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
           DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the
@@ -17433,7 +17436,8 @@ log       the held log stops first, durably, at its tip, and every later append 
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
           A device whose statement the stopped log answers so learns where the log went, and sends the same bytes there
-          at once, so nobody is told that what they did waits
+          at once, so nobody is told that what they did waits. Until the whole of the log is there api answers
+          local_store, which refuses no statement: it waits with its signer
 back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
           migration waits as it did before its start. Once api holds the run, the move only goes on. A tip handed over
           alone leaves no trace in what api holds, and api refuses it a second time once the plan has fallen again or
@@ -17855,7 +17859,11 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           person compares the safety number over that Genesis unless the island admits its owner device paired, a
           device of the hosted log admits it, and the island's repos are then recorded as the merge and the hosted
           store is in use. A merge that waits, no repo of it part done, follows its destination where that store
-          moves whole
+          moves whole. Our servers take another log's repo under its device's merge entry alone (§20's second
+          device), so the merge of a device whose Owner agreed to it becomes a later device's there, joined or not
+          yet moved alike: it asks for the yes on that device, which names it in the log, waits for the devices
+          named before it, and the island stays open beside the hosted store until then. Where the storage goes
+          home before anything was entered, the merge waits for the store at home again
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.

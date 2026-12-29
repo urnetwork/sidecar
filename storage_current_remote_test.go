@@ -602,15 +602,24 @@ func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) 
 
 // A person's act while the network's log has just gone up to our servers and this device hasn't heard of it: the store at
 // home refuses the statement as moved, and the same bytes land at our servers at once, so nobody is told that what they
-// did waits. Where the device knows of no other store, or our servers don't have the log yet, the statement stays pending.
+// did waits. Where the device knows of no other store, or our servers don't have the log yet, the statement stays pending,
+// also where the device heard of the move before and asks our servers first.
 func TestStorageCurrentRemoteAStatementGoesWhereItsLogWent(t *testing.T) {
 	const route = "/network/config/delta"
+	landed, err := json.Marshal(&sidecarConfigPinReply{N: 101, Chain: bytes.Repeat([]byte{1}, sha256.Size)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct {
 		name string
 		// the device follows its network's log, by which it takes the store's word for the log alone
 		follows bool
+		// the device heard before that the log went up
+		up bool
 		// what our servers' log answers, nil for the statement's entry
 		hosted *storageCurrentTestAnswer
+		// what the store at home answers, nil for its log having moved
+		home *storageCurrentTestAnswer
 		// the statements our servers are sent, and whether the act lands
 		posts int
 		lands bool
@@ -619,11 +628,18 @@ func TestStorageCurrentRemoteAStatementGoesWhereItsLogWent(t *testing.T) {
 		{name: "our servers don't have it yet", follows: true, posts: 1,
 			hosted: &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store"}`)}},
 		{name: "no other store is known"},
+		{name: "our servers, asked first, don't have the whole of it yet", follows: true, up: true, posts: 1,
+			hosted: &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store"}`)}},
+		{name: "the log is at home again", follows: true, up: true, posts: 1, lands: true,
+			hosted: &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store"}`)},
+			home:   &storageCurrentTestAnswer{status: http.StatusOK, body: landed}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			holder := newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{
-				status: http.StatusConflict, body: []byte(`{"code":"local_store_moved"}`),
-			})
+			home := test.home
+			if home == nil {
+				home = &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store_moved"}`)}
+			}
+			holder := newStorageCurrentRemoteTestHolder(t, home)
 			device, instance, _ := newIdentityTestSidecar(t)
 			device.instance, device.clock = instance, newIdentityTestClock()
 			api := &testDeltaApi{}
@@ -645,6 +661,7 @@ func TestStorageCurrentRemoteAStatementGoesWhereItsLogWent(t *testing.T) {
 			if test.follows {
 				device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding)})
 			}
+			device.hostedRepos().setLog(test.up)
 			refusedPosts := atomic.Int64{}
 			if test.hosted != nil {
 				device.sidecarApi = newTestSidecarApi(t, &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -678,10 +695,10 @@ func TestStorageCurrentRemoteAStatementGoesWhereItsLogWent(t *testing.T) {
 				if err != nil || len(pins) != 1 || len(pendings) != 0 {
 					t.Fatalf("the act didn't land: %d entries, %d pending, %v", len(pins), len(pendings), err)
 				}
-				if !bytes.Equal(posts[0], act.Signed()[0]) {
+				if test.hosted == nil && !bytes.Equal(posts[0], act.Signed()[0]) {
 					t.Fatal("our servers were sent other bytes than the device signed")
 				}
-			} else if _, moved := StorageMoveClaimOf(err); !moved || !errors.Is(err, ErrSidecarActPending) || len(pendings) != 1 {
+			} else if _, moved := StorageMoveClaimOf(err); moved == test.up || !errors.Is(err, ErrSidecarActPending) || len(pendings) != 1 {
 				t.Fatalf("a statement that no log took: %d pending, %v", len(pendings), err)
 			}
 			if _, inUse := device.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeNetwork, &holder.holderId) {
