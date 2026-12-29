@@ -1015,6 +1015,29 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	}
 }
 
+// A check reads the month's statement with nobody's name looked up, and a person's view of it has them.
+func TestComputeClientStatementOfACheckLooksUpNoName(t *testing.T) {
+	sidecarId, enclaveId, asked := NewId(), NewId(), 0
+	host := newTestComputeHost(t, testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		"GET /compute/statement": func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, fmt.Sprintf(`{"month":"2026-11","rows":[{"day":"2026-11-03","kind":2,"sidecar_id":%q,"provider":4,`+
+				`"enclave_id":%q,"units":{"seconds":3600},"amount_nano_usd":120000000,"count":6}],"lots":[]}`, sidecarId, enclaveId)
+		},
+	}))
+	client := newTestComputeClient(t, host, &ComputeLabelSources{Enclaves: func(context.Context) (map[Id]string, error) {
+		asked++
+		return map[Id]string{enclaveId: "build"}, nil
+	}})
+	statement, err := client.statement(t.Context(), "2026-11")
+	if err != nil || len(statement.Rows) != 1 || statement.Rows[0].AmountNanoUsd != 120000000 || asked != 0 {
+		t.Fatalf("the check's statement: %+v, %v, with the enclaves' names read %d times", statement, err, asked)
+	}
+	view, err := client.Statement(t.Context(), "2026-11")
+	if err != nil || len(view.Rows) != 1 || view.Rows[0].Row.AmountNanoUsd != 120000000 || asked == 0 {
+		t.Fatalf("the person's statement: %+v, %v, with the enclaves' names read %d times", view, err, asked)
+	}
+}
+
 // What a route cannot take is refused before anything is sent: a pack §9.5 does not sell, threshold without a pack, the
 // monthly mode, which is the compute tiers now, a tier §48.5 does not name or one not alone, a code out of form, a
 // month or a cursor out of form, and a raise of no subject.

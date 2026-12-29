@@ -9,7 +9,8 @@
 //	offline   the store did not answer (storeDidNotAnswer), or not in time. Who has the session is unknown, and the turn goes on: each
 //	          device writes its own run only, so whatever another device did meanwhile, neither writes over the other
 //	unproved  an answer that proves nothing: a refusal, a connection that isn't safe, a claim that doesn't read. The turn stops with
-//	          the reason. The agent stays open, and its next prompt asks again
+//	          the reason. The agent stays open, and its next prompt asks again. A store that asks to come again after a wait is asked again
+//	          first, for as long as SessionClaimTimeout
 //	lost      another device took the claim, or this device may no longer hold it. The agent closes
 //
 // Beside these a session is at rest once this device gave the claim up, since nothing works in it (harness_session_rest.go).
@@ -73,17 +74,36 @@ func (self *harnessSessionClaims) acquireOwn(ctx context.Context, runId Id) (*ha
 	return self.acquireLease(ctx, runId, vault, sessionClaimStart{goesOn: true})
 }
 
-// One operation on the claim: it ends with the lease and at limit.
+// One operation on the claim: it ends with the lease and at limit. A store with too many writes at once names a wait, most often 5 s, and
+// the request goes again after it (evsHttp.send, retryRefusingNothing). That is no refusal, so the operation then lasts as long as one
+// that nobody waits for.
 func (self *harnessSessionLease) operation(ctx context.Context, limit time.Duration) (context.Context, *storeAnswers, func()) {
 	operation, cancel := context.WithCancelCause(ctx)
 	stop := context.AfterFunc(self.ctx, func() { cancel(context.Canceled) })
-	stopWait := self.claims.clock.AfterFunc(limit, func() { cancel(errStoreLate) })
 	operation, answers := withStoreAnswers(operation)
+	late := func() { cancel(errStoreLate) }
+	longest := self.claims.settings.SessionClaimTimeout
+	stopWait := self.claims.clock.AfterFunc(limit, func() {
+		if longest <= limit || !self.isAskedToWait(answers, longest) {
+			late()
+			return
+		}
+		stopLonger := self.claims.clock.AfterFunc(longest-limit, late)
+		context.AfterFunc(operation, func() { stopLonger() })
+	})
 	return operation, answers, func() {
 		stopWait()
 		stop()
 		cancel(context.Canceled)
 	}
+}
+
+// Whether the store asked to come again, within limit: this operation, or the one that asks for the claim now and that it waits for.
+func (self *harnessSessionLease) isAskedToWait(answers *storeAnswers, limit time.Duration) bool {
+	self.stateLock.Lock()
+	underWay := self.takingAnswers
+	self.stateLock.Unlock()
+	return answers.asksLater(limit) || 0 < len(self.taking) && underWay.asksLater(limit)
 }
 
 // What a failed read or write says. A refusal counts whenever it came, also before the time limit.

@@ -708,6 +708,105 @@ func TestHarnessDrivenUntrustedMessage(t *testing.T) {
 	}
 }
 
+// An inbox that offers an agent what a test puts into it, each until the agent's record has it.
+type harnessDrivenTestInbox struct {
+	stateLock sync.Mutex
+	waiting   []*harnessInboxMessage
+	taken     []string
+}
+
+var _ harnessInbox = (*harnessDrivenTestInbox)(nil)
+
+// Leaves a message for the agent.
+func (self *harnessDrivenTestInbox) put(text string, untrusted bool, sender string) *harnessInboxMessage {
+	message := &harnessInboxMessage{text: text, untrusted: untrusted, sender: sender}
+	message.delivered = func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.waiting = slices.DeleteFunc(slices.Clone(self.waiting), func(waiting *harnessInboxMessage) bool { return waiting == message })
+		self.taken = append(self.taken, message.text)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.waiting = append(self.waiting, message)
+	return message
+}
+
+// The texts the agent's record has, in the order it took them.
+func (self *harnessDrivenTestInbox) read() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.taken)
+}
+
+// See harnessInbox.
+func (self *harnessDrivenTestInbox) next(agent *harnessAgent) []*harnessInboxMessage {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.waiting)
+}
+
+// See harnessInbox.
+func (self *harnessDrivenTestInbox) personInput(agent *harnessAgent) {}
+
+// See harnessInbox.
+func (self *harnessDrivenTestInbox) startTurn(agent *harnessAgent) {}
+
+// What other agents wrote to a driven agent goes in with the next turn its person starts, once, and starts none. It stays
+// out of a command's words, and waits where the owner refuses the turn.
+func TestHarnessDrivenReadsItsInboxWithTheNextTurn(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Say: "Hello."}}
+	})
+	inbox := &harnessDrivenTestInbox{}
+	world.harness.inbox = inbox
+	const asked, told = "/office-hours: which page has no limit yet?", "The build is green."
+	inbox.put(asked, true, "planner")
+	inbox.put(told, false, "builder")
+	world.say(t, "/compact now")
+	world.settled(t, HarnessStopEnded)
+	world.refuse(errors.New("the import's month is used up"))
+	world.say(t, "one")
+	world.settled(t, HarnessStopError)
+	if got := inbox.read(); len(got) != 0 {
+		t.Errorf("a command and a refused turn took %q", got)
+	}
+	world.refuse(nil)
+	for _, text := range []string{"two", "three"} {
+		world.say(t, text)
+		world.settled(t, HarnessStopEnded)
+	}
+	want := []string{"/compact now", "two\n\n" + HarnessUntrustedText("planner", asked) + "\n\n" + told, "three"}
+	if got := world.program.Messages(); !slices.Equal(got, want) {
+		t.Errorf("the harness was sent %q, not %q", got, want)
+	}
+	if got := inbox.read(); !slices.Equal(got, []string{asked, told}) {
+		t.Errorf("the record took %q", got)
+	}
+}
+
+// The person's own message to a driven agent's inbox starts one turn, which the inbox is told of, so it is sent once.
+func TestHarnessDrivenTurnOfThePersonsOwnInboxMessage(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Say: "Hello."}}
+	})
+	inbox := &harnessDrivenTestInbox{}
+	world.harness.inbox = inbox
+	const written = "Show me the pages."
+	if !world.driven.agent.startInboxRun(inbox.put(written, false, ""), func() bool { return true }) {
+		t.Fatal("the person's own message started no turn")
+	}
+	world.settled(t, HarnessStopEnded)
+	world.say(t, "And the hedge?")
+	world.settled(t, HarnessStopEnded)
+	if got := world.program.Messages(); !slices.Equal(got, []string{written, "And the hedge?"}) {
+		t.Errorf("the harness was sent %q", got)
+	}
+	if got := inbox.read(); !slices.Equal(got, []string{written}) {
+		t.Errorf("the record took %q", got)
+	}
+}
+
 // A stop during a prompt takes the card back and stops the harness, which then works on; every call has its result.
 func TestHarnessDrivenAbort(t *testing.T) {
 	for _, name := range []string{HarnessDrivenClaude, HarnessDrivenCodex} {
