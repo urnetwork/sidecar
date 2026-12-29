@@ -6,7 +6,7 @@
    "status": 0
   },
   "ours": {
-   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        network plum-home\n        block 100.72.0.0/16\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa\n        route 100.72.0.0/16\n        default via lantern\n        bridge enforcing_doc\n\n",
+   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        tunnel up  since 2026-12-29T15:00:00Z\n        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what\n        network plum-home  0193f1a2-0000-0000-0000-000000000001\n        block 100.72.0.0/16\n        ipv6 none: the network's addresses are IPv4, and IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 2\n        route 100.72.0.0/16\n        egress exits  default egress on  route local on\n        default via lantern\n        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay\n\n",
    "status": 0
   }
  },
@@ -29,7 +29,7 @@
    "status": 1
   },
   "ours": {
-   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        network plum-home\n        block 100.72.0.0/16\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa\n        route 100.72.0.0/16\n        default via lantern\n        bridge enforcing_doc\n\n",
+   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        tunnel up  since 2026-12-29T15:00:00Z\n        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what\n        network plum-home  0193f1a2-0000-0000-0000-000000000001\n        block 100.72.0.0/16\n        ipv6 none: the network's addresses are IPv4, and IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 2\n        route 100.72.0.0/16\n        egress exits  default egress on  route local on\n        default via lantern\n        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay\n\n",
    "status": 0
   }
  },
@@ -52,7 +52,7 @@
    "status": 0
   },
   "ours": {
-   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        network plum-home\n        block 100.72.0.0/16\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa\n        route 100.72.0.0/16\n        default via lantern\n        bridge enforcing_doc\n\n",
+   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        tunnel up  since 2026-12-29T15:00:00Z\n        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what\n        network plum-home  0193f1a2-0000-0000-0000-000000000001\n        block 100.72.0.0/16\n        ipv6 none: the network's addresses are IPv4, and IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 2\n        route 100.72.0.0/16\n        egress exits  default egress on  route local on\n        default via lantern\n        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay\n\n",
    "status": 0
   }
  },

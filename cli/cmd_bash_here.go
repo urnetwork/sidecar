@@ -237,7 +237,7 @@ func (self *urScript) interfaces(ctx context.Context) ([]*bash.Interface, error)
 	if err != nil {
 		return nil, err
 	}
-	return scriptevs.Interfaces(view), nil
+	return scriptevs.Interfaces(view, nil), nil
 }
 
 // Commands that take a ur:// url where they take a file or a repo.

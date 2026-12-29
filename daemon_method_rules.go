@@ -1176,7 +1176,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tun.down":                                methodConfirm,
 	"tun.ip":                                  methodPlain,
 	"tun.ip.assign":                           methodAsksAncestry | methodConfirm,
-	"tun.status":                              methodAsksAncestry, // an agent's answer leaves out the routes, the names and where default traffic goes
+	"tun.status":                              methodAsksAncestry, // an agent's answer is what TunnelView.ForAgent leaves (tunnel_view_agent.go): the tunnel whole, and nothing of the computer beside it, of what bridge_list hides, or of a member's words
 	"tun.up":                                  methodConfirm,
 	"tune.back":                               methodPersonOnly | methodConfirm,
 	"tune.estimate":                           methodAsksAncestry, // an agent's answer leaves out what the person entered for their own key

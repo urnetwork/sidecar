@@ -302,6 +302,8 @@ func mcpBridgePort(port int) bool {
 func addBridgeTools(catalog *McpCatalog, bridges func() McpBridges) {
 	now := func() time.Time { return catalog.clock.Now() }
 
+	// what it tells is the measure of what ifconfig in ur bash tells an agent of devices, routes and exits, beside the tunnel
+	// itself (sidecar.TunnelView.ForAgent; DESIGN-COMPUTE §61.4): what is hidden here is hidden there
 	AddTool(catalog, &McpToolSpec[mcpBridgeListIn]{
 		Name:        "bridge_list",
 		Tier:        McpTierRead,

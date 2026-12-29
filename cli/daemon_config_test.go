@@ -450,8 +450,8 @@ func (self *testUrFollowWorld) daemon(sidecars ...*sidecar.Sidecar) *testUrDaemo
 				self.t.Fatal(err)
 			}
 		}
-		networkName := func(sidecar.Id) string { return "plum-home" }
-		for _, method := range append(urTunDaemonMethods(self.bridges), urTunStatusMethod(self.bridges, networkName)) {
+		shown := &urTunShown{bridges: self.bridges, networkName: func(sidecar.Id) string { return "plum-home" }}
+		for _, method := range append(urTunDaemonMethods(self.bridges), shown.method()) {
 			if err := daemon.RegisterMethod(method); err != nil {
 				self.t.Fatal(err)
 			}

@@ -1839,6 +1839,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			startUrGoApps(running, stateDirectory, log)
 			// the skills an agent finds here (daemon_skills.go)
 			skills.start(ctx, running, stateDirectory, log)
+			// what ifconfig shows the network's own agents of the tunnel (tun_status.go)
+			network.shownTunnel().serve(running)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {

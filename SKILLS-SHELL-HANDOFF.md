@@ -36,7 +36,7 @@
   - `ur bash 'ls /evs; cd /evs/<name>; git log | head'` on a repository that is Git and on one that isn't
   - `ur bash 'buffer; echo a > /evs/<name>/a; echo b > /evs/<name>/b; sync'`: one new version, not two
   - a script of an agent that sends mail: it stops at that command, and a yes sends one message
-  - `ur bash ifconfig` with `ur tun` up and after `ur tun down`, on Linux, macOS and Windows: the name, the routes and the counts are the tunnel's, and nothing of the computer's own network is there
+  - `ur bash ifconfig` with `ur tun` up and after `ur tun down`, on Linux, macOS and Windows: up or down with its time, the name, the MTU, the routes, the devices with their links and the counts are the tunnel's, and nothing of the computer's own network is there. The same from an agent's shell and from an agent of ours with `ur_bash`: the same tunnel, with addresses in place of names. On a phone, `ur_bash` with the app's VPN on and off
   - `ur ls /evs` with a repository of passwords: its name is there and nothing in it opens
   - the library on a phone without Wi-Fi: it waits, and the page says so
   - with "Report missing commands" on, `ur bash ffmpeg` a day before: `bringyourctl bash missing-commands` has it once

@@ -2606,6 +2606,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
 | CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
+| CO-256 | `ifconfig` shows all that is known of the tunnel, to agents too | [SHL-17](#shl-17) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23917,11 +23918,13 @@ model that caches by itself.
 
 ##### SHL-17. `ifconfig` shows ur's tunnel
 
-*P1 · third pass, on M13a · package tests · from CO-254; §61.4*
+*P1 · third pass, on M13a · package tests · from CO-254, CO-256; §61.4*
 
-**It holds when** — Over a daemon and the bridge of a real network, `ur bash ifconfig` shows the tunnel down, up and down again, in the layout of the real one, with the device's own address, the block, the routes, the resolver, where default traffic goes and the bridge's state, and leaves out what isn't known. No other interface, address or MAC address of the computer is in it. It changes nothing, and names the command that does. An agent's shell gets no routes, resolver, exits or counts, and an agent of ours what `bridge_list` answers. In no network it says so
+**It holds when** — Over a daemon and the bridge of a real network, `ur bash ifconfig` shows the tunnel down, up and down again, in the layout of the real one, and after it all that is known, in one order: up or down and since when, the bridge's state with its meaning, what it waits for, the MTU, the addresses and what becomes of IPv6, the blocks, the resolver, each route, the exits and where default traffic goes, each device with its link, the forwards, what is exposed, and the packets dropped by why. A long list shows its first ones and how many more, and `-v` all. No other interface, address or MAC address of the computer is in it. It changes nothing, and names the command that does. In no network it says so
 
-*In* cli/tun_status_test.go: `TestUrBashShowsTheTunnel`, `TestTunStatusTellsAnAgentLess`, `TestTunExitsHaveNames`, `TestUrBashIfconfigWithoutANetwork`. *In* bash/commands_interface_test.go: `TestIfconfigPrintsATunnel`, `TestIfconfigRefusesWhatItCannotDo`, `TestIfconfigIsNamedForItsLikes`. *In* scriptevs/tunnel_test.go: `TestIfconfigSaysWhatIsKnownOfTheTunnel`, `TestIfconfigSaysWhereDefaultTrafficGoes`. *In* tunnel_view_test.go: `TestAgentTunnelViewIsBridgeLists`, `TestAgentTunnelViewReadsTheLog`, `TestShellShowsTheTunnel`. What the two ifconfigs have in common is in bash/testdata/compat/network.txt (SHL-9, SHL-16).
+An agent's shell and an agent of ours are told the same, within three limits, each with its test: nothing of the computer beside the tunnel, nothing that `bridge_list` hides, not even a count, and no name that a member chose. A new part of the view fails a test until it is judged for agents
+
+*In* cli/tun_status_test.go: `TestUrBashShowsTheTunnel`, `TestTunStatusTellsAllThatTheDaemonKnows`, `TestTunStatusTellsOfSharedBlocks`, `TestUrBashIfconfigWithoutANetwork`. *In* tunnel_view_test.go, the limits: `TestAnAgentIsToldNothingOfTheComputer`, `TestAnAgentIsToldOfNothingThatBridgeListHides`, `TestAnAgentIsToldNoNames`, `TestEachPartOfATunnelIsJudgedForAnAgent`; and `TestTunnelViewReadsAState`, `TestAnAgentIsToldOfTheHostsTunnel`, `TestAnAppsTunnelIsItsVpn`, `TestAgentTunnelViewReadsTheBridge`, `TestAgentTunnelViewReadsTheLog`, `TestShellShowsTheTunnel`. *In* scriptevs/tunnel_test.go: `TestIfconfigSaysAllThatIsKnownOfTheTunnel`, `TestIfconfigCutsALongList`, `TestIfconfigSaysWhetherTheTunnelIsUp`, `TestIfconfigSaysWhereDefaultTrafficGoes`, `TestIfconfigKnowsEachStateAndWait`. *In* bash/commands_interface_test.go: `TestIfconfigPrintsATunnel`, `TestIfconfigRefusesWhatItCannotDo`, `TestIfconfigIsNamedForItsLikes`. *In* device/bridge_link_status_test.go: `TestBridgeLinkStatusesSayHowEachStands`. What the two ifconfigs have in common is in bash/testdata/compat/network.txt (SHL-9, SHL-16)
 
 #### TUNE. Tuning in the app
 

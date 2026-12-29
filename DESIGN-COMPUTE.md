@@ -268,6 +268,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
 | CO-254 | "I think the `ur bash` tool `ifconfig` should show the ur tunnel configuration" (2026-12-29) | §61.4; SHL-17 |
+| CO-256 | Asked whether our own agents may see if the tunnel is up: "sounds good. i want to include as much information about the tunnel as we can - ip address (v4/v6), state, mtu, etc" (2026-12-29) | §61.4; SHL-17 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -26690,28 +26691,49 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
 
 **`go` is the bundled Go** (CO-241, §58): `go build` and `go run` are `ur go build` and `ur go run`. They take the forms a model types from habit: `go run .`, `go run main.go`, `go build -o app.wasm ./cmd/app`, with `/evs` and `/tmp` paths. What ours doesn't do yet, such as `go test`, says so and names `--enclave`.
 
-**`ifconfig` shows ur's tunnel** (CO-254), in the layout of Debian's net-tools for a tunnel, so that what reads the real one reads this one. With made-up addresses:
+**`ifconfig` shows ur's tunnel** (CO-254) and all that this device knows of it (CO-256). First comes the layout of Debian's net-tools for a tunnel, so that what reads the real one reads this one. Then comes a line for each thing of ours. With made-up addresses, for a person:
 
 ```text
 ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280
         inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7
+        inet6 fd12:3456:789a::2e  prefixlen 128  scopeid 0x0<global>
         RX packets 5120  bytes 4193280 (3.9 MiB)
         RX errors 0  dropped 0  overruns 0  frame 0
         TX packets 3001  bytes 412009 (402.3 KiB)
-        TX errors 0  dropped 2 overruns 0  carrier 0  collisions 0
-        network plum-home
-        block 100.72.0.0/16  replaces 100.65.0.0/16
-        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa
+        TX errors 0  dropped 3 overruns 0  carrier 0  collisions 0
+        tunnel up  since 2026-12-29T15:00:00Z
+        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what
+        waits for 1 link to be made
+        network plum-home  0193f1a2-0000-0000-0000-000000000001
+        block 100.72.0.0/16  replaces 100.65.0.0/16 until 2026-12-29T15:50:00Z
+        ipv6 fd12:3456:789a:1::/96 for the services that discovery finds  other IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4
+        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 4
+        queries answered 120  passed on 4  dropped 0
         route 100.72.0.0/16
+        route 100.90.4.0/24  via harbor
+        route 100.90.5.0/24  not in the tunnel: another route of this computer has it
+        egress exits  default egress on, which the network requires  route local on
         default via lantern
-        bridge enforcing_doc  waits for link
+        device harbor  100.72.1.8  link being made  last used 2026-12-29T15:12:00Z  direct or by relay
+        device kiln  100.72.1.10  no link until something is sent to it  by relay
+        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay
+        forward tcp 127.0.0.1:15432  to harbor port 5432  1 connection  until 2026-12-29T15:30:00Z
+        exposed tcp:8080  to 127.0.0.1:3000
+        services 5 of other devices: ur bridge devices lists them
+        dropped 3 while a link was being made or was full
 ```
 
-- **What isn't known has no line.** With the tunnel down it shows this device's address and the network's block without `UP`, and that `ur tun` brings it up. In no network it says that. Default traffic goes `via` an exit, `by this computer's own way`, or is `refused`.
-- **Only ur's own.** No other interface, address or MAC address of the computer is ever in it, not even `lo`: a script reaches nothing of the computer, and doesn't learn it here either. `--help` says so.
+- **Always there:** whether the tunnel is up, and since when, or how a person brings it up; the bridge's state, by the word that the other tools have (CO-253), and what it means; what it waits for; the MTU, which is the one it would have while it is down; and the addresses. The network's own are IPv4. While `ur tun` is up the tunnel has an IPv6 address of its own, for the services that discovery finds (DESIGN §17.5's translator, whose MTU is the tunnel's), and where there is none a line says so: `ipv6 none: the network's addresses are IPv4, and IPv6 traffic goes outside the tunnel`. That line always says what becomes of other IPv6 traffic.
+- **The rest where it is known,** always in this order, and what isn't known has no line: the network, its blocks and those that another network of this device has too; the resolver and what it was asked; each route, those that another route has, and how many are left out; the egress mode, the person's choices and where default traffic goes, and why exits are held; each device by its private name and address, with its link, when it was last used, its round trip, and whether it may be reached directly or by relay alone; what isn't reached of a paired device; the forwards and what this device exposes; packets dropped, by why; what the bridge holds back; and a change that isn't applied whole yet.
+- **A long list shows its first 8,** a setting, and then how many more: `device 12 more: ifconfig -v lists them`.
+- **Only ur's own.** No other interface, address or MAC address of the computer is ever in it, not even `lo`: a script reaches nothing of the computer, and doesn't learn it here either. `--help` says so. A route or a resolver of the computer is named to a person alone, where it is why the tunnel isn't as it should be.
 - **It changes nothing.** `ifconfig ur-main down` names `ur tun down`, which a person runs. `up` names `ur tun`, and an address `ur tun ip`.
-- **An agent sees what it could ask before.** Its shell on a computer is told what `ur bridge`, `ur tun ip` and `ur bridge devices` tell it: the address, the blocks, the egress mode, the bridge's state, and whether the tunnel is up. Our own agents, on any device, have what the tool `bridge_list` answers of these, which doesn't say whether the tunnel is up. The routes, the resolver, the exits and the counts are for the person.
-- **The daemon answers it by `tun.status`,** which only reads. A reason that may name an interface of the computer stays with `ur tun`.
+- **An agent sees all of it too,** up or down among it, in our Harness as in the shell of Claude Code and others. This goes past what `bridge_list` answers, within three limits (`TunnelView.ForAgent`, and a test for each):
+  - *Nothing of the computer beside the tunnel.* Why something isn't as it should be may name an interface, an address or a resolver of the computer, so an agent reads that it is so, and that a person sees why. It isn't told which routes are the computer's own, where an exposed port or a forward leads on this side, or which subnet beside the computer is exposed. An address that the computer needs is cut out of a route, so an agent sees the route before the cut. Another network of this device isn't named.
+  - *Nothing that `bridge_list` hides.* A device without a private name there, such as another network's that is shared, is left out and not counted, and its route with it. An exit, or the device behind a subnet, is there where a rule of `bridge_list` names it. What discovery found is left out with its count.
+  - *No words of members.* Names are their members' words, which an agent may only read marked as theirs. So it gets a device's address or id for its name, the network's id for its name, and no zones, and a script that wanted an address is tainted by nothing. `bridge_list` and `dns_records` have the names, marked.
+- **On a phone** the tunnel is the app's VPN: it is up or down as the app says, and the devices and exits are the ones that this device's rules give. Links, routes and counts are the app's own, and have no line. A page has no tunnel, and says so.
+- **The daemon answers it by `tun.status`,** which only reads. Our own agents ask the same view (`Sidecar.AgentTunnelView`).
 - **`ip`, `netstat` and `route` aren't here,** and name `ifconfig`.
 
 **The person's own commands stay theirs.** `login`, `approve`, `keychain` and the like are found, and answer as they do for an agent today.
@@ -29344,6 +29366,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | being built, 2026-12-29 |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | being built, 2026-12-29 |
 | CO-254 | `ifconfig` shows ur's tunnel, and nothing of the computer's own network; e.g. Dana can't reach her other laptop, runs `ur bash ifconfig`, and reads that the tunnel is down and that `ur tun` brings it up | §61.4; SHL-17 | supported |
+| CO-256 | `ifconfig` shows all that is known of the tunnel, to an agent too, up or down among it, within three limits; e.g. Dana asks an agent why the build didn't reach her other laptop, and it reads that the tunnel is up and the link to 100.72.1.8 failed and is tried again | §61.4; SHL-17 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

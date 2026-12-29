@@ -9,7 +9,7 @@
 //	          agent's workspace, with git
 //	commands  bash's and Unix's own, and those of the ur tool by their names, each a call of its typed tool with that tool's
 //	          tier, checks, gate and record of taint
-//	ifconfig  this device's address in the network, as bridge_list has it (tunnel_view.go)
+//	ifconfig  ur's tunnel and this device's place in the network, within an agent's limits (tunnel_view_agent.go)
 //	waits     a command that the person has to allow parks as any call does (§34.6), and the script ends there: what came
 //	          before it is done, and what comes after it didn't run
 //	taint     what any command reads marks the run before the script sees it. The result is then untrusted as a whole
@@ -250,13 +250,14 @@ func (self *harnessSidecarNetwork) repoNames(ctx context.Context) (map[Id]string
 	return self.sidecar.PersonRepoNames(ctx)
 }
 
-// A network that knows this device's address in it. Numbers and our own words alone, so that reading them taints nothing.
+// A network that knows ur's tunnel on this device. TunnelView.ForAgent leaves numbers and our own words alone, so that
+// reading them taints nothing.
 type harnessTunnelNetwork interface {
 	tunnelView(ctx context.Context) (*TunnelView, error)
 }
 
 func (self *harnessSidecarNetwork) tunnelView(ctx context.Context) (*TunnelView, error) {
-	return self.sidecar.agentTunnelView(ctx)
+	return self.sidecar.AgentTunnelView(ctx)
 }
 
 // One call of a script's files, by the method that ur bash in a terminal would call.

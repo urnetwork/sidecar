@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -29,6 +30,7 @@ import (
 	"github.com/urnetwork/sidecar/bash"
 	"github.com/urnetwork/sidecar/bash/compat"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/scriptevs"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
@@ -132,9 +134,22 @@ const testCompatFolder = "../bash/testdata/compat"
 
 // compat.Interfaces as a daemon has it.
 func testCompatTunnel() *sidecar.TunnelView {
-	return &sidecar.TunnelView{Name: "ur-main", Mtu: 1280, Tunnel: sidecar.TunnelUp, Network: "plum-home", State: "enforcing_doc", Block: "100.72.0.0/16", Addresses: []string{"100.72.3.7"}, EgressMode: "exits",
-		Carried: &sidecar.TunnelCarried{Routes: []string{"100.72.0.0/16"}, Resolver: "100.72.0.53", Zones: []string{"plum-home.example", "72.100.in-addr.arpa"}, DefaultTraffic: "egress", Exits: []string{"lantern"},
+	upSince := time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
+	return &sidecar.TunnelView{Name: "ur-main", Mtu: 1280, Tunnel: sidecar.TunnelUp, UpSinceMs: upSince.UnixMilli(), State: "enforcing_doc", Network: "plum-home", NetworkId: "0193f1a2-0000-0000-0000-000000000001",
+		Block: "100.72.0.0/16", Addresses: []string{"100.72.3.7"}, NameCount: 2, EgressMode: "exits", Default: &sidecar.TunnelDefaultChoice{IsEgress: true, IsLocal: true},
+		Devices: []*sidecar.TunnelDevice{{SidecarId: sidecar.NewId().String(), Name: "lantern", Address: "100.72.1.9", IsExit: true, IsDirect: true, Link: sidecar.TunnelLinkUp, RoundTripMs: 24, SentMs: upSince.Add(12 * time.Minute).UnixMilli()}},
+		Carried: &sidecar.TunnelCarried{Routes: []*sidecar.TunnelRoute{{Prefix: "100.72.0.0/16"}}, Resolver: "100.72.0.53", Zones: []string{"plum-home.example", "72.100.in-addr.arpa"}, DefaultTraffic: "egress", IsDefaultRoute: true,
 			Received: sidecar.TunnelTraffic{PacketCount: 5120, ByteCount: 4193280}, Sent: sidecar.TunnelTraffic{PacketCount: 3001, ByteCount: 412009}}}
+}
+
+func TestCompatTunnelIsTheSameInBothRuns(t *testing.T) {
+	want, err := compat.Interfaces(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := scriptevs.Interfaces(testCompatTunnel(), nil); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v\nwant %+v", got[0], want[0])
+	}
 }
 
 // The repository of a name below /evs, and its path there.

@@ -69,7 +69,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			if err != nil {
 				return nil, err
 			}
-			return Interfaces(view), nil
+			return Interfaces(view, nil), nil
 		}
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
