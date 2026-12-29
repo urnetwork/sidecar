@@ -96,6 +96,10 @@ func buildTestGoAppFile(t *testing.T, source string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the go command knows a folder by its real path, and passes over an overlay that names another
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		t.Fatal(err)
+	}
 	directory := t.TempDir()
 	written, overlayPath, built := filepath.Join(directory, "main.go"), filepath.Join(directory, "overlay.json"), filepath.Join(directory, "app.wasm")
 	if err := os.WriteFile(written, []byte(source), 0o600); err != nil {
