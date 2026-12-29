@@ -1,0 +1,18 @@
+ur burner create: make a new address for a site
+
+Prints the address, and starts a login for the site, to which a password can be
+added. The address waits for your approval. Status 1 says that it isn't made
+yet, or that its login couldn't be saved: the same command again finishes it.
+
+Options:
+  <site>  the site's host name or address, such as shop.example
+
+Examples:
+  ur burner create shop.example
+      an address for that shop alone
+  ur burner create https://forum.example/signup --network=plum-home
+      one for the forum, in the network plum-home
+
+See also:
+  ur burner password
+  ur burner ls

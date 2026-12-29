@@ -1,0 +1,13 @@
+ur burner ls: your burners, and whether each receives
+
+One line for each: live, paused or burned, its label, the day that it was made,
+and whether you answered from it. Burned ones stay in the list. The whole
+address of each stands in ur burner logins.
+
+Examples:
+  ur burner ls
+      every burner of yours
+
+See also:
+  ur burner logins
+  ur mail ls

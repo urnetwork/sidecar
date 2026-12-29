@@ -1,0 +1,12 @@
+ur calendar link default: choose where new events go
+
+An event goes to this calendar where nobody names another. ur asks you first.
+
+Examples:
+  ur calendar link default family
+      new events go to family
+  ur calendar link default work --network=plum-home
+      the same for the network plum-home
+
+See also:
+  ur calendar link ls

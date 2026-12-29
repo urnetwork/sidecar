@@ -1,0 +1,18 @@
+ur burner rotate: give a burner a new address in place of the old one
+
+Asks you first, and the new address waits for an approval. The old one receives
+for 30 more days and is burned then, so that you have time to change it at the
+sites that use it. Mail that is here stays.
+
+Options:
+  --stop-now  burn the old address at once, which can't be undone
+
+Examples:
+  ur burner rotate meadow-4821
+      a new address, while the old one still receives
+  ur burner rotate meadow-4821 --stop-now
+      a new address, and the end of the old one
+
+See also:
+  ur burner burn
+  ur burner ls

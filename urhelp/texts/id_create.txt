@@ -1,0 +1,19 @@
+ur id create: make an address for you or for one of your agents
+
+Prints the address once it is approved. Its mail comes to your mailbox. Status
+1 says that it waits for an approval: give it, then run the command again.
+
+Options:
+  <name>  what stands before the @, such as dana
+  --agent  the address of your agent of this name, which sends and receives with
+      it
+
+Examples:
+  ur id create dana
+      dana, at your network
+  ur id create builder --agent
+      the address of the agent builder
+
+See also:
+  ur mail address add
+  ur id ls

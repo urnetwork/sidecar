@@ -1,0 +1,13 @@
+ur calendar link rm: remove a calendar's link
+
+Asks you first. The calendar itself stays as it is. An app password still works
+at the provider, and ur names the page where you can end it.
+
+Examples:
+  ur calendar link rm club
+      nothing reaches that calendar any more
+  ur calendar link rm family --network=plum-home
+      the link of the network plum-home
+
+See also:
+  ur calendar link ls

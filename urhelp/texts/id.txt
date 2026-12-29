@@ -1,0 +1,23 @@
+ur id: the addresses of your network, for people, agents and groups
+
+Each address stands at your network's name, such as dana@plum-home.example. An
+agent can have one, and a group's mail goes to all of its members. Making or
+removing one waits for your approval, which ur asks for here where this
+computer can, and else it names the device that can. For your own address ur
+mail address does the same and more.
+
+Options:
+  <group>  the group's name, which stands before the @
+  <member_id>  the member, by the id that ur admin members shows
+
+Examples:
+  ur id ls
+      every address of the network
+  ur id create dana
+      the address dana, whose mail comes to you
+  ur id create builder --agent
+      an address for your agent builder
+
+See also:
+  ur mail address
+  ur admin mail

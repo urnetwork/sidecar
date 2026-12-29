@@ -1,0 +1,14 @@
+ur burner pause: stop an address from receiving for now
+
+Its mail is refused until ur burner resume. ur doesn't ask, since you can take
+it back at any time.
+
+Examples:
+  ur burner pause meadow-4821
+      no more mail comes to it
+  ur burner pause dana@meadow-4821.plum-home.example
+      the same, by the whole address
+
+See also:
+  ur burner resume
+  ur burner burn

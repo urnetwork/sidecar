@@ -1,0 +1,12 @@
+ur id ls: every address of the network, with its kind
+
+The kinds are id for a person's, agent, group, admin and burner. A note says
+where nothing takes an address's mail any more.
+
+Examples:
+  ur id ls
+      each address, one line each
+
+See also:
+  ur mail address ls
+  ur burner ls

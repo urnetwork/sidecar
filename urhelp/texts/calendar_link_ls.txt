@@ -1,0 +1,15 @@
+ur calendar link ls: the calendars that are linked
+
+One line for each: its label, the provider's host, the calendar's name, whether
+ur can write to it, how it is reached and which one is the default. No password
+or address is shown.
+
+Examples:
+  ur calendar link ls
+      each link
+  ur calendar link ls --json
+      the same, for a program
+
+See also:
+  ur calendar link set
+  ur calendar

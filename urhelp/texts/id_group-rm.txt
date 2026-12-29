@@ -1,0 +1,12 @@
+ur id group-rm: take somebody out of a group
+
+Asks you first. They get none of the group's mail from then on.
+
+Examples:
+  ur id group-rm garden 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      that member is out of the group garden
+  ur id group-rm surprise 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the same for the group surprise
+
+See also:
+  ur id group-add
