@@ -152,7 +152,7 @@ func TestRefusesWhatNoExampleMayHold(t *testing.T) {
 		"a sign-in token":            "Bearer eyJhbGciOiJIUzI1NiJ9.e30.x",
 		"a private key":              "-----BEGIN EC PRIVATE KEY-----",
 		"an api key":                 "key ur_sk_0123456789abcdefgh",
-		"a password in an address":   "https://dana:hunter2@ur.io/",
+		"a password in an address":   "https://dana:hunter2@example.com/",
 		"a folder of the test's":     "kept in /mnt/data/run",
 		"a host of the test's own":   "sent to mx.internal",
 		"an address":                 "from 10.1.2.3",
@@ -168,7 +168,7 @@ func TestRefusesWhatNoExampleMayHold(t *testing.T) {
 			t.Errorf("%q passes for %s: %q", text, name, findings)
 		}
 	}
-	if findings := refused("Signed in to <your-network> at <time>. About 3 GB are able to go. See https://ur.io/docs.", []string{"builder-seven"}, words); 0 < len(findings) {
+	if findings := refused("Signed in to <your-network> at <time>. About 3 GB are able to go. See ur.io/docs or https://example.com/docs.", []string{"builder-seven"}, words); 0 < len(findings) {
 		t.Errorf("an example's own words are refused: %q", findings)
 	}
 }
