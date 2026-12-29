@@ -160,3 +160,37 @@ func TestRecordVaultPutAwaySinceTheKeptLogIsLeftToItsDevice(t *testing.T) {
 		t.Fatalf("once the wait is over: %v, filed %v", err, world.filed)
 	}
 }
+
+// A device put a vault away just as another finished it, and stopped before it heard so. It starts again on a log from
+// before its own RepoDelete, at a host of the store that hasn't heard of that either and has the vault as active. It
+// doesn't take that for a RepoDelete that never landed: the vault, and the chats in it, would be gone after 7 days.
+func TestRecordVaultPutAwayByThisDeviceIsRestoredAfterAStop(t *testing.T) {
+	world := newTestRecordVaultKept(t)
+	vaultId := world.makeVault()
+	world.post(world.device, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{Header: world.net.header(), RepoId: vaultId.Bytes(),
+		SidecarId: world.device.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD})
+	world.read()
+	if err := world.member.replacing.keep(vaultId); err != nil {
+		t.Fatal(err)
+	}
+	world.putAway(world.device, vaultId)
+
+	if err := world.member.tend(t.Context()); !errors.Is(err, errRecordVaultUnfinished) {
+		t.Errorf("the look that finds its own RepoDelete in the log: %v", err)
+	}
+	if kept, err := world.member.replacing.read(); err != nil || kept != vaultId {
+		t.Errorf("the device no longer knows that it put %s away: %s, %v", vaultId, kept, err)
+	}
+	if err := world.member.tend(t.Context()); err != nil {
+		t.Errorf("the look after it: %v", err)
+	}
+	if deletion := world.config.State().Repo(vaultId).GetDeletion(); deletion.GetDeletedAt() == 0 || deletion.GetRestoredAt() == 0 {
+		t.Errorf("the vault stays put away: %v", deletion)
+	}
+	if !slices.Equal(world.filed, []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}) {
+		t.Errorf("the device filed %v", world.filed)
+	}
+	if kept, err := world.member.replacing.read(); err != nil || kept != (Id{}) {
+		t.Errorf("the restored vault is still named as put away: %s, %v", kept, err)
+	}
+}
