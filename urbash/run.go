@@ -32,8 +32,10 @@ type Args struct {
 	// The person's name in the network and the device's, for whoami and hostname.
 	User string
 	Host string
-	Now  func() time.Time
-	Zone *time.Location
+	// What ifconfig shows.
+	Interfaces func(ctx context.Context) ([]*bash.Interface, error)
+	Now        func() time.Time
+	Zone       *time.Location
 	// Nil for the defaults.
 	Settings     *Settings
 	BashSettings *bash.Settings
@@ -95,7 +97,7 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	}
 	status, err := bash.Run(ctx, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
-		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Interfaces: args.Interfaces, Now: args.Now, Zone: args.Zone,
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
 	if dropped := evsFiles.Drop(); 0 < dropped {

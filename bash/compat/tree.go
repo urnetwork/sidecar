@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,6 +23,14 @@ var Environment = map[string]string{"HOME": "/tmp", "PATH": "/usr/bin:/bin", "LC
 
 // Where a case starts.
 const StartFolder = "/evs/plum"
+
+// The tunnel that ifconfig shows in the cases, made up. Its counts of errors are none, as those of the container's lo are.
+func Interfaces(context.Context) ([]*bash.Interface, error) {
+	return []*bash.Interface{{Name: "ur-main", IsUp: true, Mtu: 1280, Addresses: []netip.Prefix{netip.MustParsePrefix("100.72.3.7/16")},
+		Received: &bash.Traffic{PacketCount: 5120, ByteCount: 4193280}, Sent: &bash.Traffic{PacketCount: 3001, ByteCount: 412009},
+		Notes: []string{"network plum-home", "block 100.72.0.0/16", "resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa",
+			"route 100.72.0.0/16", "default via lantern", "bridge enforcing_doc"}}}, nil
+}
 
 // A repository as EVS keeps one, without modes, links and files of several names. The time of a file can be set here, since
 // the tree has to be the same in each run.
@@ -114,7 +123,7 @@ func Run(ctx context.Context, files bash.Files, folder string, script string) *A
 	defer cancel()
 	settings := bash.DefaultSettings()
 	settings.RunTimeout = 10 * time.Second
-	status, err := bash.Run(ctx, &bash.Args{Settings: settings, Files: files, Dir: folder, Env: Environment,
+	status, err := bash.Run(ctx, &bash.Args{Settings: settings, Files: files, Dir: folder, Env: Environment, Interfaces: Interfaces,
 		Now: func() time.Time { return RunTime }, Zone: time.UTC, Stdout: stdout, Stderr: stderr}, script)
 	if err != nil {
 		stderr.WriteString(err.Error() + "\n")

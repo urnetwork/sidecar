@@ -31,6 +31,8 @@ type shell struct {
 	now      func() time.Time
 	zone     *time.Location
 	started  time.Time
+	// What ifconfig shows, nil for nothing.
+	interfaces func(ctx context.Context) ([]*Interface, error)
 	// The number of the first script's process.
 	pid int
 	// PATH names no folder that has the commands here, as another system's doesn't, so that it says nothing about them.

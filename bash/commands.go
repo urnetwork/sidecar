@@ -12,7 +12,7 @@ import (
 // messages and status. An option of GNU's that isn't here is refused by name.
 var coreCommands = sync.OnceValue(func() map[string]Command {
 	nameCommands := map[string]Command{}
-	for _, group := range []map[string]Command{streamCommands, textCommands, fileCommands, pathCommands, valueCommands, scriptCommands, grepCommands, findCommands, editCommands, dataCommands, compareCommands, sumCommands, packCommands, layoutCommands, numberCommands} {
+	for _, group := range []map[string]Command{streamCommands, textCommands, fileCommands, pathCommands, valueCommands, scriptCommands, grepCommands, findCommands, editCommands, dataCommands, compareCommands, sumCommands, packCommands, layoutCommands, numberCommands, interfaceCommands} {
 		maps.Copy(nameCommands, group)
 	}
 	return nameCommands

@@ -1,0 +1,66 @@
+# ifconfig, which shows ur's tunnel here and the container's lo there. So the two can print the same only of what they have
+# in common: the layout, the options and what is refused.
+
+## ifconfig
+normal: ifconfig
+differs: it shows ur's tunnel, and none of the computer's interfaces, not even lo
+normal: ifconfig -s
+differs: it shows ur's tunnel, and none of the computer's interfaces, not even lo
+normal: ifconfig ur-main
+differs: the container has no tunnel of ur's
+normal: ifconfig -s ur-main
+differs: the container has no tunnel of ur's
+normal: ifconfig ur-main inet
+differs: it shows what there is, as on a BSD, where the real one prints nothing
+normal: ifconfig -s | head -n 1
+normal: ifconfig -v -s | wc -l
+normal: ifconfig > /dev/null; echo $?
+normal: ifconfig -v > /dev/null && echo shown
+normal: ifconfig | grep -c '^[^ ].*: flags=[0-9]*<UP,.*>  mtu [0-9]*$'
+normal: ifconfig | grep -o ' [RT]X errors .*'
+normal: ifconfig | awk '/inet /{print $1, $3}'
+normal: ifconfig | sed -n 's/^        \(.\)X packets [0-9]*  bytes [0-9]* ([0-9]*\.[0-9] [KMG]*i*B)$/\1/p'
+normal: ifconfig | tail -n 1 | wc -c
+empty: ifconfig ''
+empty: ifconfig nosuch 2> /dev/null | wc -c
+empty: ifconfig < /dev/null > /dev/null
+empty: ifconfig | grep nosuch
+error: ifconfig nosuch
+error: ifconfig -a nosuch
+error: ifconfig -s nosuch
+error: ifconfig -v nosuch
+error: ifconfig a-name-that-is-longer-than-an-interfaces
+error: ifconfig nosuch up
+error: ifconfig nosuch down
+error: ifconfig nosuch 100.64.1.2
+error: ifconfig -z
+error: ifconfig -as
+error: ifconfig -
+error: ifconfig --
+error: ifconfig --all
+error: ifconfig -a --no-such-option nosuch
+error: ifconfig -s -z
+error: ifconfig nosuch || echo none
+error: ifconfig > dir
+error: ifconfig lo
+differs: a script learns nothing of the computer's own interfaces, not even lo
+error: ifconfig lo up
+differs: a script learns nothing of the computer's own interfaces, not even lo
+error: ifconfig ur-main up
+differs: it names the command that brings the tunnel up
+error: ifconfig ur-main down
+differs: it names the command that takes the tunnel down
+error: ifconfig ur-main 100.64.1.2
+differs: it names the command that claims an address
+error: ifconfig ur-main mtu 1400
+differs: it names the commands that change the tunnel
+corner: ifconfig --help 2> /dev/null | head -n 1
+corner: ifconfig -h > /dev/null 2>&1; echo $?; ifconfig '-?' > /dev/null 2>&1; echo $?; ifconfig -help > /dev/null 2>&1; echo $?
+corner: ifconfig --version > /dev/null; echo $?; ifconfig -V > /dev/null; echo $?; ifconfig -version > /dev/null; echo $?
+corner: ifconfig --version
+differs: --version says that the command is ur bash's, and which release it does as
+corner: ifconfig -z --help 2>&1 | head -n 1
+corner: ifconfig -s nosuch 2> /dev/null | wc -l
+corner: ifconfig nosuch > /tmp/out 2>&1; cat /tmp/out
+corner: ifconfig NOSUCH; ifconfig nosuch:1
+corner: ifconfig < missing.txt

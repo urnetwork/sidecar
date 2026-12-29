@@ -1,6 +1,7 @@
 package bash
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -818,10 +819,12 @@ func (self *script) program(ctx context.Context, made *note, args []string) erro
 		if err != errNoCommand && err != errNoInterpreter {
 			return interp.ExitStatus(StatusCannotRun)
 		}
+		hint := insteadHint(name)
 		if self.missing != nil {
-			if hint := self.missing(name); hint != "" {
-				fmt.Fprintln(call.Stderr, hint)
-			}
+			hint = cmp.Or(self.missing(name), hint)
+		}
+		if hint != "" {
+			fmt.Fprintln(call.Stderr, hint)
 		}
 		return interp.ExitStatus(StatusNotFound)
 	}

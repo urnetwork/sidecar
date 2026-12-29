@@ -62,6 +62,8 @@ type Args struct {
 	// What id, whoami and hostname answer, "" for "user" and "ur".
 	User string
 	Host string
+	// The network interfaces that ifconfig shows, nil for none. Its error is what the script is told instead.
+	Interfaces func(ctx context.Context) ([]*Interface, error)
 	// The time date and touch take, and the zone they write it in. Nil for the system's.
 	Now  func() time.Time
 	Zone *time.Location
@@ -93,14 +95,15 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	budget := newOutputBudget(settings.OutputByteCount, func() { stop(ErrOutputLimit) })
 	defer budget.end()
 	shell := &shell{
-		settings: settings,
-		files:    newDeviceFiles(args.Files),
-		commands: commandsWith(args.Commands),
-		missing:  args.Missing,
-		user:     cmp.Or(args.User, "user"),
-		host:     cmp.Or(args.Host, "ur"),
-		now:      args.Now,
-		zone:     args.Zone,
+		settings:   settings,
+		files:      newDeviceFiles(args.Files),
+		commands:   commandsWith(args.Commands),
+		missing:    args.Missing,
+		interfaces: args.Interfaces,
+		user:       cmp.Or(args.User, "user"),
+		host:       cmp.Or(args.Host, "ur"),
+		now:        args.Now,
+		zone:       args.Zone,
 	}
 	if shell.now == nil {
 		shell.now = time.Now
