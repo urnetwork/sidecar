@@ -26,6 +26,7 @@ import (
 	"io"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -48,11 +49,12 @@ var (
 	errScriptSecret       = errors.New("this holds what reads as a secret, and others can read the repository")
 	errScriptInstructions = errors.New("instructions for agents in a shared repository are changed with evs_write, which asks the person first")
 	errScriptParams       = errors.New("the call's params are malformed")
+	errScriptName         = errors.New("a repository's names are UTF-8, and this one isn't")
 )
 
 // What a file system would answer.
 type ScriptRefusal struct {
-	// One of ScriptAbsent, ScriptDenied and ScriptChanged.
+	// One of ScriptAbsent, ScriptDenied, ScriptChanged and ScriptNotFolder.
 	Kind string `json:"kind"`
 	Path string `json:"path,omitempty"`
 	Text string `json:"text,omitempty"`
@@ -62,6 +64,8 @@ const (
 	ScriptAbsent  = "absent"
 	ScriptDenied  = "denied"
 	ScriptChanged = "changed"
+	// A file stands where a folder is asked for.
+	ScriptNotFolder = "not_folder"
 )
 
 type ScriptRepo struct {
@@ -136,6 +140,8 @@ type ScriptChange struct {
 	Path    string `json:"path"`
 	Content []byte `json:"content,omitempty"`
 	Remove  bool   `json:"remove,omitempty"`
+	// With Remove, a folder, which goes with the last of what is in it. EVS keeps an empty one until then.
+	Folder bool `json:"folder,omitempty"`
 	// The version the script read, 0 for a file that wasn't there, and its push.
 	BaseVersion uint64 `json:"base_version"`
 	BasePushId  Id     `json:"base_push_id"`
@@ -258,6 +264,8 @@ func scriptRefusalOf(err error) *ScriptRefusal {
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		return &ScriptRefusal{Kind: ScriptAbsent}
+	case errors.Is(err, errEvsListFile):
+		return &ScriptRefusal{Kind: ScriptNotFolder}
 	case errors.As(err, &guard):
 		return &ScriptRefusal{Kind: ScriptDenied, Text: guard.Error()}
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
@@ -461,15 +469,23 @@ func (self *scriptFiles) save(ctx context.Context, params *ScriptSaveParams) (*S
 			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: errScriptGit.Error()}}, nil
 		}
 		path, err := harnessEvsPath(change.Path, false)
+		if err != nil && !utf8.ValidString(change.Path) {
+			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: errScriptName.Error()}}, nil
+		}
 		if err != nil {
 			return nil, err
 		}
 		if err := self.sharedRefusal(params.RepoId, change); err != nil {
 			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: path, Text: err.Error()}}, nil
 		}
-		write := &EvsPathWrite{Path: path, Remove: change.Remove, IfBaseVersion: &change.BaseVersion}
+		// a file that wasn't there may have been before, which is as good as never
+		write := &EvsPathWrite{Path: path, Remove: change.Remove, IfVersion: &change.BaseVersion}
 		if change.BaseVersion != 0 {
-			write.IfPushId = &change.BasePushId
+			write.IfVersion, write.IfBaseVersion, write.IfPushId = nil, &change.BaseVersion, &change.BasePushId
+		}
+		if change.Folder {
+			// evs itself refuses it while something is in it
+			write.IfVersion, write.IfBaseVersion, write.IfPushId = nil, nil, nil
 		}
 		if !change.Remove {
 			write.Content = bytes.NewReader(change.Content)

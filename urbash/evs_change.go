@@ -12,6 +12,8 @@ type pending struct {
 	repoChanges map[*Repo]map[string]*Change
 	byteCount   int64
 	count       int
+	// The files these changes were written to. The rest of the script finds them as they are until this is saved.
+	openFiles []*openFile
 }
 
 func newPending() *pending { return &pending{repoChanges: map[*Repo]map[string]*Change{}} }
@@ -28,12 +30,12 @@ func (self *pending) add(repo *Repo, change *Change) {
 	added := *change
 	before := pathChanges[change.Path]
 	if before != nil {
-		added.Base = before.Base
+		added.Base, added.saveCount = before.Base, before.saveCount
 		self.byteCount -= int64(len(before.Content))
 		self.count -= 1
 		delete(pathChanges, change.Path)
 	}
-	if before != nil && added.Remove && added.Base == nil {
+	if before != nil && added.Remove && added.Base == nil && !added.Folder {
 		// made and taken away again, which nobody has to hear of
 		return
 	}
@@ -42,19 +44,23 @@ func (self *pending) add(repo *Repo, change *Change) {
 	self.count += 1
 }
 
-// What there is to save: not the removal of a file that EVS never had, which only hides one that a buffer has.
-func (self *pending) saved(repo *Repo) []*Change {
-	return slices.DeleteFunc(self.changes(repo), func(change *Change) bool { return change.Remove && change.Base == nil })
+func (self *pending) drop(repo *Repo, change *Change) {
+	delete(self.repoChanges[repo], change.Path)
+	self.byteCount -= int64(len(change.Content))
+	self.count -= 1
 }
 
-// Whether a file below a folder is taken away here.
-func (self *pending) empties(repo *Repo, folder string) bool {
-	for path, change := range self.repoChanges[repo] {
-		if change.Remove && strings.HasPrefix(path, folder+"/") {
-			return true
-		}
+// What there is to save: not the removal of a file that EVS never had, which only hides one that a buffer has.
+func (self *pending) saved(repo *Repo) []*Change {
+	return slices.DeleteFunc(self.changes(repo), func(change *Change) bool { return change.Remove && change.Base == nil && !change.Folder })
+}
+
+// Takes back that a folder goes, since the script made it again.
+func (self *pending) keepFolder(repo *Repo, path string) {
+	if change := self.of(repo, path); change != nil && change.Folder {
+		delete(self.repoChanges[repo], path)
+		self.count -= 1
 	}
-	return false
 }
 
 // The changes of a repository by path, so that a push is the same whatever order they were made in.

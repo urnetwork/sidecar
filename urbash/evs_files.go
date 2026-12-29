@@ -25,9 +25,11 @@ import (
 //	/id:<id>       the same repository by its id
 //	/<name>~<id>   one of two that have one name, by the start of its id
 //
-// A file is saved when it is closed, and what one command changes is saved together once it ends (ForCommand). Between
-// Buffer and Sync all of it is held, and the script sees its own changes. EVS keeps no empty folder: one that a script
-// makes is there for the script, and stays once a file is in it.
+// A file is saved when it is closed, and what one command changes is saved together once it ends (ForCommand). While it is
+// open, and until it is saved, the whole script finds in it what was written so far, as on a disk, and commands that write
+// to one file at the same time lose nothing of each other's. Between Buffer and Sync all of it is held, and the script
+// sees its own changes. EVS takes no new empty folder: one that a script makes is there for the script, and stays once a
+// file is in it.
 //
 // Safe for concurrent use.
 type EvsFiles struct {
@@ -51,15 +53,27 @@ type evsState struct {
 	// Changes between Buffer and Sync, nil outside of them.
 	buffer        *pending
 	placeListings map[placeKey]*listing
-	// The version each path was last read or saved at.
+	// How often listings were forgotten, after a save or at once. One that was asked for before isn't kept.
+	forgetCount int
+	// The files that are open to write.
+	openFiles map[placeKey]*openFile
+	// How often the script has changed each file.
+	placeChangeCounts map[placeKey]int
+	// The version each path was last read or saved at, and how often the script itself has saved it.
 	placeVersions map[placeKey]*Version
-	// Folders the script made, or emptied, which EVS doesn't have.
+	placeSaves    map[placeKey]*placeSave
+	// The paths that are being saved, each until its channel is closed: two saves of one path wait for each other.
+	placesSaving map[placeKey]chan struct{}
+	// Folders the script made, which EVS has once a file is in them.
 	madeFolders map[placeKey]bool
-	// Folders it removed. EVS lists one until the removal of its files is saved.
-	goneFolders map[placeKey]bool
 	// How many files that were there the script has replaced or removed, and whether the person allowed many.
 	replacedCount int
 	confirmed     bool
+}
+
+type placeSave struct {
+	count   int
+	version *Version
 }
 
 type placeKey struct {
@@ -80,7 +94,7 @@ type listing struct {
 // stop is called with the reason where the script may not go on.
 func NewEvsFiles(evs Evs, settings *Settings, now func() time.Time, stop func(err error)) *EvsFiles {
 	return &EvsFiles{evsState: &evsState{evs: evs, settings: settings, now: now, stop: stop,
-		placeListings: map[placeKey]*listing{}, placeVersions: map[placeKey]*Version{}, madeFolders: map[placeKey]bool{}, goneFolders: map[placeKey]bool{}}}
+		placeListings: map[placeKey]*listing{}, openFiles: map[placeKey]*openFile{}, placeChangeCounts: map[placeKey]int{}, placeVersions: map[placeKey]*Version{}, placeSaves: map[placeKey]*placeSave{}, placesSaving: map[placeKey]chan struct{}{}, madeFolders: map[placeKey]bool{}}}
 }
 
 var _ bash.CommandFiles = (*EvsFiles)(nil)
@@ -212,6 +226,7 @@ func (self *evsState) list(ctx context.Context, place *Place) (*listing, error) 
 	if kept != nil && self.now().Sub(kept.at) < self.settings.ListingAge {
 		return kept, kept.err
 	}
+	forgetCount := self.forgetCountNow()
 	entries, err := self.evs.List(ctx, place)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, bash.ErrNotDirectory) {
 		return nil, err
@@ -221,9 +236,17 @@ func (self *evsState) list(ctx context.Context, place *Place) (*listing, error) 
 		fresh.nameEntries[entry.Name] = entry
 	}
 	self.stateLock.Lock()
-	self.placeListings[key] = fresh
-	self.stateLock.Unlock()
+	defer self.stateLock.Unlock()
+	if self.forgetCount == forgetCount {
+		self.placeListings[key] = fresh
+	}
 	return fresh, err
+}
+
+func (self *evsState) forgetCountNow() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.forgetCount
 }
 
 type placeKind int
@@ -239,7 +262,7 @@ func (self *EvsFiles) kind(ctx context.Context, place *Place) (placeKind, error)
 	if place.Repo == nil || place.Path == "" {
 		return kindFolder, nil
 	}
-	if change := self.changed(place); change != nil && !change.Remove {
+	if change := self.changed(place); self.opened(place) != nil || change != nil && !change.Remove {
 		return kindFile, nil
 	}
 	if self.isMade(place) {
@@ -257,12 +280,11 @@ func (self *EvsFiles) kind(ctx context.Context, place *Place) (placeKind, error)
 	switch {
 	case entry == nil:
 		return kindNone, nil
-	case entry.Folder && self.isGone(place):
+	case self.changed(place) != nil:
+		// it goes, as nothing else is changed there
 		return kindNone, nil
 	case entry.Folder:
 		return kindFolder, nil
-	case self.changed(place) != nil:
-		return kindNone, nil
 	}
 	return kindFile, nil
 }
@@ -280,17 +302,6 @@ func (self *EvsFiles) isMade(place *Place) bool {
 	return slices.ContainsFunc(self.layersWithLock(), func(layer *pending) bool { return layer.fills(place.Repo, place.Path) })
 }
 
-// Whether a folder that EVS still lists is one the script removed.
-func (self *EvsFiles) isGone(place *Place) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.isGoneWithLock(place.key())
-}
-
-func (self *EvsFiles) isGoneWithLock(key placeKey) bool {
-	return self.goneFolders[key] && slices.ContainsFunc(self.layersWithLock(), func(layer *pending) bool { return layer.empties(key.repo, key.path) })
-}
-
 // Finds a name and what stands there.
 func (self *EvsFiles) find(ctx context.Context, operation string, name string) (*Place, placeKind, error) {
 	place, err := self.place(ctx, name)
@@ -302,6 +313,15 @@ func (self *EvsFiles) find(ctx context.Context, operation string, name string) (
 		return nil, kindNone, pathError(operation, name, err)
 	}
 	return place, kind, nil
+}
+
+// Finds a name that something is to be made at. Nothing is made beside the repositories.
+func (self *EvsFiles) findNew(ctx context.Context, operation string, name string) (*Place, placeKind, error) {
+	place, kind, err := self.find(ctx, operation, name)
+	if errors.Is(err, fs.ErrNotExist) && !strings.Contains(strings.Trim(name, "/"), "/") {
+		err = pathError(operation, name, fs.ErrPermission)
+	}
+	return place, kind, err
 }
 
 func (self *EvsFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
@@ -320,8 +340,11 @@ func (self *EvsFiles) Lstat(ctx context.Context, name string) (fs.FileInfo, erro
 	return self.Stat(ctx, name)
 }
 
-// Why there is nothing at a place: something on its way may be a file.
+// Why there is nothing at a place: something on its way may be a file, or a name be longer than a file's can be.
 func (self *EvsFiles) absent(ctx context.Context, place *Place) error {
+	if isTooLong(place.Path) {
+		return bash.ErrNameTooLong
+	}
 	for folder := path.Dir(place.Path); folder != "."; folder = path.Dir(folder) {
 		if kind, err := self.kind(ctx, &Place{Repo: place.Repo, Ref: place.Ref, Path: folder}); err == nil && kind == kindFile {
 			return bash.ErrNotDirectory
@@ -330,12 +353,33 @@ func (self *EvsFiles) absent(ctx context.Context, place *Place) error {
 	return fs.ErrNotExist
 }
 
+// Whether a path has a name that no disk takes.
+func isTooLong(path string) bool {
+	const nameByteCount = 255
+	return slices.ContainsFunc(strings.Split(path, "/"), func(name string) bool { return nameByteCount < len(name) })
+}
+
+// Whether the folder is there that something is to be made in.
+func (self *EvsFiles) checkParent(ctx context.Context, place *Place) error {
+	folder := &Place{Repo: place.Repo, Path: path.Dir(place.Path)}
+	if folder.Path == "." {
+		folder.Path = ""
+	}
+	kind, err := self.kind(ctx, folder)
+	if err == nil && kind != kindFolder {
+		err = self.absent(ctx, place)
+	}
+	return err
+}
+
 // A file's info. Its size and time are asked for once somebody wants them, since looking around takes neither.
 type evsInfo struct {
 	name      string
 	mode      fs.FileMode
 	generated bool
 	ask       func() *Version
+	// How many names it has.
+	count func() int
 }
 
 func (self *evsInfo) Name() string      { return self.name }
@@ -346,6 +390,9 @@ func (self *evsInfo) Sys() any {
 		return bash.Generated{}
 	}
 	return nil
+}
+func (self *evsInfo) FileNames() (names bash.FileNames, ok bool) {
+	return bash.FileNames{Count: self.count()}, true
 }
 func (self *evsInfo) Size() int64        { return self.ask().ByteCount }
 func (self *evsInfo) ModTime() time.Time { return self.ask().Time }
@@ -365,9 +412,16 @@ func (self *EvsFiles) info(ctx context.Context, place *Place, kind placeKind, na
 	if place.Repo != nil && place.Repo.Locked {
 		mode = fs.ModeDir
 	}
-	return &evsInfo{name: name, mode: mode, generated: place.Path == gitName, ask: sync.OnceValue(func() *Version {
-		if kind == kindFolder {
+	if place.Repo == nil {
+		// nothing is made beside the repositories
+		mode = fs.ModeDir | 0o555
+	}
+	return &evsInfo{name: name, mode: mode, generated: place.Path == gitName, count: func() int { return self.nameCount(ctx, place, kind) }, ask: sync.OnceValue(func() *Version {
+		if place.Repo == nil || place.Repo.Locked {
 			return &Version{Time: self.now()}
+		}
+		if opened := self.opened(place); opened != nil {
+			return &Version{ByteCount: self.sizeOf(opened), Time: self.now()}
 		}
 		if change := self.changed(place); change != nil {
 			return &Version{ByteCount: int64(len(change.Content)), Time: self.now()}
@@ -377,30 +431,53 @@ func (self *EvsFiles) info(ctx context.Context, place *Place, kind placeKind, na
 				return version
 			}
 		}
-		version, err := self.version(ctx, place, true)
+		// a folder is as old as the last name that came into it or went
+		version, err := self.version(ctx, place, kind != kindFolder)
 		if err != nil || version == nil {
-			// a listing goes on without what it couldn't learn
+			// a listing goes on without what it couldn't learn, and what the script made is new
 			return &Version{Time: self.now()}
 		}
 		return version
 	})}
 }
 
-// Asks for the versions of a folder's files together, once the first is wanted.
+// How many names a file has, or a folder, whose every folder names it once more.
+func (self *EvsFiles) nameCount(ctx context.Context, place *Place, kind placeKind) int {
+	if kind != kindFolder {
+		return 1
+	}
+	count, name := 2, "/"
+	if place.Repo != nil {
+		name = self.nameOf(ctx, place)
+	}
+	entries, err := self.ReadDir(ctx, name)
+	if err != nil {
+		return count
+	}
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && entry.IsDir() && !info.(*evsInfo).generated {
+			count += 1
+		}
+	}
+	return count
+}
+
+// Asks for the versions of all that is in a folder together, once the first is wanted.
 type versionLoader struct {
 	load func() map[string]*Version
 }
 
 func (self *versionLoader) version(path string) *Version { return self.load()[path] }
 
-func (self *EvsFiles) versionsOf(ctx context.Context, places []*Place) *versionLoader {
+// folders says which of the places are, whose size nobody asks for.
+func (self *EvsFiles) versionsOf(ctx context.Context, places []*Place, folders map[string]bool) *versionLoader {
 	return &versionLoader{load: sync.OnceValue(func() map[string]*Version {
 		pathVersions, resultLock := map[string]*Version{}, sync.Mutex{}
 		waiting, group := make(chan *Place), sync.WaitGroup{}
 		for range min(self.settings.StatCount, len(places)) {
 			group.Go(func() {
 				for place := range waiting {
-					if version, err := self.version(ctx, place, true); err == nil && version != nil {
+					if version, err := self.version(ctx, place, !folders[place.Path]); err == nil && version != nil {
 						resultLock.Lock()
 						pathVersions[place.Path] = version
 						resultLock.Unlock()
@@ -463,16 +540,16 @@ func (self *EvsFiles) ReadDir(ctx context.Context, name string) ([]fs.DirEntry, 
 		}
 	}
 	self.overlay(place, nameKinds)
-	entries, files := []fs.DirEntry{}, []*Place{}
+	entries, asked, folders := []fs.DirEntry{}, []*Place{}, map[string]bool{}
 	loader := &versionLoader{}
 	for child, kind := range nameKinds {
 		one := &Place{Repo: place.Repo, Ref: place.Ref, Path: path.Join(place.Path, child)}
-		if kind == kindFile && self.changed(one) == nil {
-			files = append(files, one)
+		if self.changed(one) == nil && self.opened(one) == nil && !isGitPath(one.Path) {
+			asked, folders[one.Path] = append(asked, one), kind == kindFolder
 		}
 		entries = append(entries, fs.FileInfoToDirEntry(self.info(ctx, one, kind, child, loader)))
 	}
-	loader.load = self.versionsOf(ctx, files).load
+	loader.load = self.versionsOf(ctx, asked, folders).load
 	return byName(entries), nil
 }
 
@@ -490,11 +567,6 @@ func (self *EvsFiles) overlay(place *Place, nameKinds map[string]placeKind) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if place.Ref == "" {
-		for name := range nameKinds {
-			if self.isGoneWithLock(placeKey{repo: place.Repo, path: below + name}) {
-				delete(nameKinds, name)
-			}
-		}
 		layers := self.layersWithLock()
 		slices.Reverse(layers)
 		for _, layer := range layers {
@@ -517,6 +589,11 @@ func (self *EvsFiles) overlay(place *Place, nameKinds map[string]placeKind) {
 			nameKinds[name] = kindFolder
 		}
 	}
+	for key := range self.openFiles {
+		if name, deeper, ok := child(key.path); ok && !deeper && key.repo == place.Repo && place.Ref == "" {
+			nameKinds[name] = kindFile
+		}
+	}
 }
 
 func byName(entries []fs.DirEntry) []fs.DirEntry {
@@ -533,21 +610,27 @@ func isGitPath(path string) bool { return path == gitName || strings.HasPrefix(p
 func (self *EvsFiles) writable(place *Place) error {
 	switch {
 	case place.Repo == nil:
-		return errors.New("a repository is made by the person, with ur repo create")
+		return &bash.Refusal{Text: "a repository is made by the person, with ur repo create"}
 	case place.Path == "" || place.Repo.Locked:
 		return fs.ErrPermission
+	case isTooLong(place.Path):
+		return bash.ErrNameTooLong
 	case place.Repo.ReadOnly != "":
-		return errors.New(place.Repo.ReadOnly)
+		return &bash.Refusal{Text: place.Repo.ReadOnly}
 	case place.Ref != "":
-		return errors.New("only a repository's default branch can be changed here")
+		return &bash.Refusal{Text: "only a repository's default branch can be changed here"}
 	case isGitPath(place.Path):
-		return errors.New("only git changes its own files")
+		return &bash.Refusal{Text: "only git changes its own files"}
 	}
 	return nil
 }
 
 func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.File, error) {
-	place, kind, err := self.find(ctx, "open", name)
+	find := self.find
+	if flag&os.O_CREATE != 0 {
+		find = self.findNew
+	}
+	place, kind, err := find(ctx, "open", name)
 	if err != nil {
 		return nil, err
 	}
@@ -555,6 +638,8 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 	switch {
 	case !writes && kind == kindNone:
 		return nil, pathError("open", name, self.absent(ctx, place))
+	case !writes && kind == kindFolder && place.Repo != nil && place.Repo.Locked:
+		return nil, pathError("open", name, fs.ErrPermission)
 	case !writes && kind == kindFolder:
 		return &readFile{err: pathError("read", name, bash.ErrIsDirectory)}, nil
 	case !writes:
@@ -577,54 +662,79 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 		return nil, pathError("open", name, fs.ErrExist)
 	case kind == kindNone:
 		// as on a disk, a file's folder has to be there first
-		folder := &Place{Repo: place.Repo, Path: path.Dir(place.Path)}
-		if folder.Path == "." {
-			folder.Path = ""
-		}
-		if kind, err := self.kind(ctx, folder); err != nil || kind != kindFolder {
-			if err == nil {
-				err = self.absent(ctx, place)
-			}
+		if err := self.checkParent(ctx, place); err != nil {
 			return nil, pathError("open", name, err)
 		}
 	}
-	file := &writtenFile{ctx: ctx, files: self, place: place, name: name}
+	file := &writtenFile{ctx: ctx, files: self, name: name, appends: flag&os.O_APPEND != 0, reads: flag&os.O_RDWR != 0}
+	if file.opened = self.joinOpened(place, flag); file.opened != nil {
+		return file, nil
+	}
+	changeCount := self.changeCountOf(place)
+	opened := &openFile{place: place, content: []byte{}, isChanged: kind == kindNone || flag&os.O_TRUNC != 0, useCount: 1}
 	if flag&os.O_TRUNC == 0 && kind == kindFile {
-		content, err := self.content(ctx, place)
-		if err != nil {
+		if opened.content, err = self.content(ctx, place); err != nil {
 			return nil, pathError("open", name, err)
 		}
-		file.content = content
 	}
-	if file.base, err = self.baseOf(ctx, place); err != nil {
+	if opened.base, opened.saveCount, err = self.baseOf(ctx, place); err != nil {
 		return nil, pathError("open", name, err)
 	}
+	if !self.noteOpened(opened, changeCount) {
+		// another command of the script opened or changed it meanwhile
+		return self.Open(ctx, name, flag)
+	}
+	file.opened = opened
 	return file, nil
 }
 
-// The version a change of a path is made on: the one the script read or saved last, or else the one that is there.
-func (self *evsState) baseOf(ctx context.Context, place *Place) (*Version, error) {
-	self.stateLock.Lock()
-	version, known := self.placeVersions[place.key()]
-	self.stateLock.Unlock()
-	if known {
-		return version, nil
+// The version a change of a path is made on: the one the script read or saved last, or else the one that is there. And how
+// often the script had saved the path by then.
+func (self *evsState) baseOf(ctx context.Context, place *Place) (base *Version, saveCount int, err error) {
+	known := func() (known bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if save := self.placeSaves[place.key()]; save != nil {
+			saveCount = save.count
+		}
+		base, known = self.placeVersions[place.key()]
+		return known
+	}()
+	if !known {
+		base, err = self.version(ctx, place, false)
 	}
-	return self.version(ctx, place, false)
+	return base, saveCount, err
 }
 
-func (self *evsState) noteVersion(place *Place, version *Version) {
+// Notes the version that was read of a path, unless the script saved the path since it had done so saveCount times.
+func (self *evsState) noteVersion(place *Place, version *Version, saveCount int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.placeVersions[place.key()] = version
+	if save := self.placeSaves[place.key()]; save == nil || save.count == saveCount {
+		self.placeVersions[place.key()] = version
+	}
+}
+
+func (self *evsState) saveCountOf(place *Place) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if save := self.placeSaves[place.key()]; save != nil {
+		return save.count
+	}
+	return 0
 }
 
 // A whole file, up to what a script's changes may hold.
 func (self *EvsFiles) content(ctx context.Context, place *Place) ([]byte, error) {
+	if opened := self.opened(place); opened != nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return bytes.Clone(opened.content), nil
+	}
 	if change := self.changed(place); change != nil {
 		return bytes.Clone(change.Content), nil
 	}
-	held := &heldContent{left: self.settings.HoldByteCount}
+	held, saveCount := &heldContent{left: self.settings.HoldByteCount}, self.saveCountOf(place)
 	version, err := self.evs.Read(ctx, place, held)
 	if held.over {
 		return nil, errTooLarge
@@ -632,7 +742,7 @@ func (self *EvsFiles) content(ctx context.Context, place *Place) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	self.noteVersion(place, version)
+	self.noteVersion(place, version, saveCount)
 	return held.Bytes(), nil
 }
 
@@ -652,18 +762,63 @@ func (self *heldContent) Write(data []byte) (int, error) {
 	return self.Buffer.Write(data)
 }
 
-// A file open to read.
+// A file open to read. Once the script has the same file open to write, it reads what is there now.
 type readFile struct {
 	io.Reader
 	err  error
 	stop func()
+
+	// Nil for a file that no script writes.
+	ctx    context.Context
+	files  *EvsFiles
+	place  *Place
+	opened *openFile
+	// How often the script had changed the file when this was opened, or went on.
+	changeCount int
+	// How far it was read.
+	offset int
 }
 
 func (self *readFile) Read(buffer []byte) (int, error) {
 	if self.err != nil {
 		return 0, self.err
 	}
-	return self.Reader.Read(buffer)
+	if self.opened == nil && self.files != nil {
+		self.opened = self.files.opened(self.place)
+	}
+	if self.opened == nil {
+		count, err := self.Reader.Read(buffer)
+		if self.offset += count; count == 0 && err == io.EOF && self.goesOn() {
+			return self.Read(buffer)
+		}
+		return count, err
+	}
+	self.files.stateLock.Lock()
+	defer self.files.stateLock.Unlock()
+	if len(self.opened.content) <= self.offset {
+		return 0, io.EOF
+	}
+	count := copy(buffer, self.opened.content[self.offset:])
+	self.offset += count
+	return count, nil
+}
+
+// Whether the script has made the file longer since, as a loop does that writes to what it reads.
+func (self *readFile) goesOn() bool {
+	if self.files == nil {
+		return false
+	}
+	changeCount := self.files.changeCountOf(self.place)
+	if changeCount == self.changeCount {
+		return false
+	}
+	self.changeCount = changeCount
+	content, err := self.files.content(self.ctx, self.place)
+	if err != nil || len(content) <= self.offset {
+		return false
+	}
+	self.Reader = bytes.NewReader(content[self.offset:])
+	return true
 }
 
 func (self *readFile) Write([]byte) (int, error) { return 0, fs.ErrPermission }
@@ -677,17 +832,22 @@ func (self *readFile) Close() error {
 
 // Opens a file to read as it comes, so that one of any size passes through.
 func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash.File, error) {
+	made := &readFile{ctx: ctx, files: self, place: place, changeCount: self.changeCountOf(place)}
+	if self.opened(place) != nil {
+		return made, nil
+	}
 	if change := self.changed(place); change != nil {
-		return &readFile{Reader: bytes.NewReader(change.Content)}, nil
+		made.Reader = bytes.NewReader(change.Content)
+		return made, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	reader, writer := io.Pipe()
 	begun := &begunWriter{writer: writer, begun: make(chan struct{})}
-	ended := make(chan error, 1)
+	ended, saveCount := make(chan error, 1), self.saveCountOf(place)
 	go func() {
 		version, err := self.evs.Read(ctx, place, begun)
 		if err == nil {
-			self.noteVersion(place, version)
+			self.noteVersion(place, version, saveCount)
 		} else {
 			err = pathError("read", name, err)
 		}
@@ -713,7 +873,8 @@ func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash
 		stop()
 		return nil, pathError("open", name, context.Cause(ctx))
 	}
-	return &readFile{Reader: reader, stop: stop}, nil
+	made.Reader, made.stop = reader, stop
+	return made, nil
 }
 
 // Tells when the first bytes come.
@@ -728,24 +889,136 @@ func (self *begunWriter) Write(data []byte) (int, error) {
 	return self.writer.Write(data)
 }
 
-// A file open to write. It is held until it is closed.
+// A file that the script has open to write, once or more. It is held here, and saved as each of those closes it. Guarded by
+// the files' lock.
+type openFile struct {
+	place   *Place
+	content []byte
+	// The version it was opened at, nil for a file that wasn't there, and how often the script had saved it by then.
+	base      *Version
+	saveCount int
+	// How many have it open, or wrote to it and aren't saved.
+	useCount int
+	// There is something to save.
+	isChanged bool
+	// It was removed since, and what is still written to it is nobody's.
+	isGone bool
+}
+
+// A file of the default branch that is open to write, or was and isn't saved, nil for none.
+func (self *evsState) opened(place *Place) *openFile {
+	if place.Repo == nil || place.Ref != "" {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.openFiles[place.key()]
+}
+
+func (self *evsState) changeCountOf(place *Place) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.placeChangeCounts[place.key()]
+}
+
+func (self *evsState) sizeOf(opened *openFile) int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return int64(len(opened.content))
+}
+
+// Opens a file once more that is open to write already, or answers nil.
+func (self *evsState) joinOpened(place *Place, flag int) *openFile {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	opened := self.openFiles[place.key()]
+	if opened != nil {
+		opened.useCount += 1
+		if flag&os.O_TRUNC != 0 {
+			opened.content, opened.isChanged = opened.content[:0], true
+		}
+	}
+	return opened
+}
+
+// Takes in a file that was just opened, unless the script has it open or changed it since changeCount.
+func (self *evsState) noteOpened(opened *openFile, changeCount int) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key := opened.place.key()
+	if self.openFiles[key] != nil || self.placeChangeCounts[key] != changeCount {
+		return false
+	}
+	self.openFiles[key] = opened
+	return true
+}
+
+// Ends uses of open files. One that nobody uses is no longer known.
+func (self *evsState) endUses(files ...*openFile) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, opened := range files {
+		if opened.useCount -= 1; opened.useCount == 0 && !opened.isGone {
+			delete(self.openFiles, opened.place.key())
+		}
+	}
+}
+
+// Takes a file off the names, as one that was removed or replaced while it was open.
+func (self *evsState) leaveOpened(place *Place) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if opened := self.openFiles[place.key()]; opened != nil {
+		opened.isGone = true
+		delete(self.openFiles, place.key())
+	}
+}
+
+// One opening of a file to write.
 type writtenFile struct {
 	ctx     context.Context
 	files   *EvsFiles
-	place   *Place
+	opened  *openFile
 	name    string
-	content []byte
-	base    *Version
-	closed  bool
+	appends bool
+	reads   bool
+	// Where it reads and writes next.
+	offset int
+	closed bool
 }
 
-func (self *writtenFile) Read([]byte) (int, error) { return 0, fs.ErrPermission }
+func (self *writtenFile) Read(buffer []byte) (int, error) {
+	if !self.reads {
+		return 0, fs.ErrPermission
+	}
+	self.files.stateLock.Lock()
+	defer self.files.stateLock.Unlock()
+	if len(self.opened.content) <= self.offset {
+		return 0, io.EOF
+	}
+	count := copy(buffer, self.opened.content[self.offset:])
+	self.offset += count
+	return count, nil
+}
 
 func (self *writtenFile) Write(data []byte) (int, error) {
-	if self.files.settings.HoldByteCount < int64(len(self.content)+len(data)) {
+	self.files.stateLock.Lock()
+	defer self.files.stateLock.Unlock()
+	opened := self.opened
+	if self.appends {
+		self.offset = len(opened.content)
+	}
+	end := self.offset + len(data)
+	if self.files.settings.HoldByteCount < int64(end) {
 		return 0, pathError("write", self.name, errTooLarge)
 	}
-	self.content = append(self.content, data...)
+	if begin := len(opened.content); begin < end {
+		opened.content = slices.Grow(opened.content, end-begin)[:end]
+		// where it was cut short meanwhile
+		clear(opened.content[begin:])
+	}
+	copy(opened.content[self.offset:], data)
+	self.offset, opened.isChanged = end, true
 	return len(data), nil
 }
 
@@ -754,15 +1027,29 @@ func (self *writtenFile) Close() error {
 		return nil
 	}
 	self.closed = true
-	if err := self.ctx.Err(); err != nil {
+	ctx, opened := self.ctx, self.opened
+	if context.Cause(ctx) == bash.ErrCommandEnded {
+		// what the command wrote until then stands
+		ctx = context.WithoutCancel(ctx)
+	}
+	if err := ctx.Err(); err != nil {
 		// a stopped script leaves no half of a file
+		self.files.endUses(opened)
 		return pathError("close", self.name, err)
 	}
-	content := self.content
-	if content == nil {
-		content = []byte{}
+	change := func() *Change {
+		self.files.stateLock.Lock()
+		defer self.files.stateLock.Unlock()
+		if opened.isGone || !opened.isChanged {
+			return nil
+		}
+		return &Change{Path: opened.place.Path, Content: bytes.Clone(opened.content), Base: opened.base, saveCount: opened.saveCount, opened: opened}
+	}()
+	if change == nil {
+		self.files.endUses(opened)
+		return nil
 	}
-	return self.files.change(self.ctx, self.place.Repo, &Change{Path: self.place.Path, Content: content, Base: self.base})
+	return self.files.change(ctx, opened.place.Repo, change)
 }
 
 // Takes changes of a repository in: into the command's, or the buffer's, or saves them at once.
@@ -776,11 +1063,24 @@ func (self *EvsFiles) change(ctx context.Context, repo *Repo, changes ...*Change
 	if alone {
 		target = newPending()
 	}
+	written := []*openFile{}
 	for _, change := range changes {
 		target.add(repo, change)
+		self.placeChangeCounts[placeKey{repo: repo, path: change.Path}] += 1
+		if change.opened != nil {
+			written = append(written, change.opened)
+		}
+	}
+	held := alone || target == self.command
+	if held {
+		target.openFiles = append(target.openFiles, written...)
 	}
 	over := self.settings.HoldByteCount < target.byteCount || self.settings.HoldCount < target.count
 	self.stateLock.Unlock()
+	if !held {
+		// the whole script sees what is in the buffer
+		self.endUses(written...)
+	}
 	switch {
 	case alone:
 		return self.save(ctx, target)
@@ -796,24 +1096,86 @@ func (self *EvsFiles) change(ctx context.Context, repo *Repo, changes ...*Change
 	return nil
 }
 
-// Puts a command's changes into the buffer, or saves them where there is none.
+// Puts a command's changes into the buffer, or saves them where there is none. Those of a command that was stopped are
+// let go of.
 func (self *EvsFiles) settle(ctx context.Context, changes *pending) error {
-	self.stateLock.Lock()
-	if self.buffer != nil {
+	isBuffered := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.buffer == nil || ctx.Err() != nil {
+			return false
+		}
 		for repo := range changes.repoChanges {
 			for _, change := range changes.changes(repo) {
-				self.buffer.add(repo, change)
+				if self.freshenWithLock(repo, change) {
+					self.buffer.add(repo, change)
+				}
 			}
 		}
-		self.stateLock.Unlock()
+		return true
+	}()
+	if isBuffered {
+		self.endUses(changes.openFiles...)
 		return nil
 	}
-	self.stateLock.Unlock()
 	return self.save(ctx, changes)
+}
+
+// Brings a change that is about to be saved to what the script has done since it was made: a file has all that was
+// written to it, and goes on from the script's own last save of it. A file that another command took away has nothing to
+// save.
+func (self *evsState) freshenWithLock(repo *Repo, change *Change) (stands bool) {
+	if opened := change.opened; opened != nil {
+		if opened.isGone {
+			return false
+		}
+		change.Content, opened.isChanged = bytes.Clone(opened.content), false
+	}
+	if save := self.placeSaves[placeKey{repo: repo, path: change.Path}]; save != nil && change.saveCount < save.count {
+		change.Base, change.saveCount = save.version, save.count
+	}
+	return true
+}
+
+// Waits until no other save has a path of these changes, which are then this one's until end is called.
+func (self *evsState) beginSave(ctx context.Context, repo *Repo, changes *pending) (end func(), err error) {
+	paths, done := changes.changes(repo), make(chan struct{})
+	begin := func() (other chan struct{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, change := range paths {
+			if other := self.placesSaving[placeKey{repo: repo, path: change.Path}]; other != nil {
+				return other
+			}
+		}
+		for _, change := range paths {
+			self.placesSaving[placeKey{repo: repo, path: change.Path}] = done
+		}
+		return nil
+	}
+	for other := begin(); other != nil; other = begin() {
+		select {
+		case <-other:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, change := range paths {
+			delete(self.placesSaving, placeKey{repo: repo, path: change.Path})
+		}
+		close(done)
+	}, nil
 }
 
 // Saves changes, one push for each repository. What of one fails leaves the others saved.
 func (self *evsState) save(ctx context.Context, changes *pending) error {
+	defer self.endUses(changes.openFiles...)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	replaced := 0
 	for repo := range changes.repoChanges {
 		if repo.Git {
@@ -839,18 +1201,44 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 	}
 	errs := []error{}
 	for _, repo := range changes.repos() {
-		saved := changes.saved(repo)
-		if len(saved) == 0 {
-			continue
+		if err := self.saveRepo(ctx, repo, repoNames[repo], changes); err != nil {
+			errs = append(errs, err)
 		}
-		versions, err := self.evs.Save(ctx, repo, saved)
-		if err != nil {
-			errs = append(errs, self.unsaved(repo, repoNames[repo], saved, err))
-			continue
-		}
-		self.noteSaved(repo, saved, versions)
 	}
 	return errors.Join(errs...)
+}
+
+func (self *evsState) saveRepo(ctx context.Context, repo *Repo, shown string, changes *pending) error {
+	end, err := self.beginSave(ctx, repo, changes)
+	if err != nil {
+		return err
+	}
+	defer end()
+	self.stateLock.Lock()
+	for _, change := range changes.changes(repo) {
+		if !self.freshenWithLock(repo, change) {
+			changes.drop(repo, change)
+		}
+	}
+	saved := changes.saved(repo)
+	self.stateLock.Unlock()
+	if len(saved) == 0 {
+		return nil
+	}
+	versions, err := self.evs.Save(ctx, repo, saved)
+	if err != nil {
+		self.stateLock.Lock()
+		for _, change := range saved {
+			if change.opened != nil {
+				// whoever has it open still has all of it to save
+				change.opened.isChanged = true
+			}
+		}
+		self.stateLock.Unlock()
+		return self.unsaved(repo, shown, saved, err)
+	}
+	self.noteSaved(repo, saved, versions)
+	return nil
 }
 
 // Asks the person once a script has replaced or removed more files than it may by itself.
@@ -889,12 +1277,18 @@ func (self *evsState) unsaved(repo *Repo, shown string, changes []*Change, err e
 func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Version) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.forgetCount += 1
 	for i, change := range changes {
 		key := placeKey{repo: repo, path: change.Path}
-		self.placeVersions[key] = nil
-		if !change.Remove && i < len(versions) {
-			self.placeVersions[key] = versions[i]
+		save := self.placeSaves[key]
+		if save == nil {
+			save = &placeSave{}
+			self.placeSaves[key] = save
 		}
+		if save.count, save.version = save.count+1, nil; !change.Remove && i < len(versions) {
+			save.version = versions[i]
+		}
+		self.placeVersions[key] = save.version
 		// the folders on its way are listed again
 		for folder := change.Path; folder != ""; {
 			if folder = path.Dir(folder); folder == "." {
@@ -920,20 +1314,15 @@ func (self *EvsFiles) Mkdir(ctx context.Context, name string) error {
 	if err := self.writable(place); err != nil {
 		return pathError("mkdir", name, err)
 	}
-	parent := &Place{Repo: place.Repo, Path: path.Dir(place.Path)}
-	if parent.Path == "." {
-		parent.Path = ""
-	}
-	if kind, err := self.kind(ctx, parent); err != nil || kind != kindFolder {
-		if err == nil {
-			err = self.absent(ctx, place)
-		}
+	if err := self.checkParent(ctx, place); err != nil {
 		return pathError("mkdir", name, err)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.madeFolders[place.key()] = true
-	delete(self.goneFolders, place.key())
+	for _, layer := range self.layersWithLock() {
+		layer.keepFolder(place.Repo, place.Path)
+	}
 	return nil
 }
 
@@ -947,7 +1336,7 @@ func (self *EvsFiles) Remove(ctx context.Context, name string) error {
 	}
 	if err := self.writable(place); err != nil {
 		if place.Repo != nil && place.Path == "" && !place.Repo.Locked {
-			err = errors.New("a repository is removed by the person, with ur evs delete")
+			err = &bash.Refusal{Text: "a repository is removed by the person, with ur evs delete"}
 		}
 		return pathError("remove", name, err)
 	}
@@ -959,18 +1348,41 @@ func (self *EvsFiles) Remove(ctx context.Context, name string) error {
 		if 0 < len(entries) {
 			return pathError("remove", name, bash.ErrNotEmpty)
 		}
+		changes, err := self.folderRemovals(ctx, place)
+		if err != nil {
+			return pathError("remove", name, err)
+		}
 		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
 		delete(self.madeFolders, place.key())
-		self.goneFolders[place.key()] = true
-		return nil
+		self.stateLock.Unlock()
+		return self.change(ctx, place.Repo, changes...)
 	}
-	base, err := self.baseOf(ctx, place)
+	base, saveCount, err := self.baseOf(ctx, place)
 	if err != nil {
 		return pathError("remove", name, err)
 	}
+	self.leaveOpened(place)
 	self.keepFolder(place)
-	return self.change(ctx, place.Repo, &Change{Path: place.Path, Remove: true, Base: base})
+	return self.change(ctx, place.Repo, &Change{Path: place.Path, Remove: true, Base: base, saveCount: saveCount})
+}
+
+// The changes that take folders away, for those of them that EVS has.
+func (self *EvsFiles) folderRemovals(ctx context.Context, places ...*Place) ([]*Change, error) {
+	changes := []*Change{}
+	for _, place := range places {
+		folder, name := path.Split(place.Path)
+		listed, err := self.list(ctx, &Place{Repo: place.Repo, Path: strings.TrimSuffix(folder, "/")})
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, bash.ErrNotDirectory) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if entry := listed.nameEntries[name]; entry != nil && entry.Folder {
+			changes = append(changes, &Change{Path: place.Path, Remove: true, Folder: true})
+		}
+	}
+	return changes, nil
 }
 
 // A folder whose last file goes is still there for the script, as on a disk.
@@ -990,7 +1402,7 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 	if err != nil {
 		return err
 	}
-	target, targetKind, err := self.find(ctx, "rename", to)
+	target, targetKind, err := self.findNew(ctx, "rename", to)
 	if err != nil {
 		return err
 	}
@@ -1005,6 +1417,11 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 			return pathError("rename", name, err)
 		}
 	}
+	if targetKind == kindNone {
+		if err := self.checkParent(ctx, target); err != nil {
+			return pathError("rename", to, err)
+		}
+	}
 	if kind == kindFile && targetKind == kindFolder {
 		return pathError("rename", to, bash.ErrIsDirectory)
 	}
@@ -1016,13 +1433,17 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 			return pathError("rename", to, bash.ErrNotEmpty)
 		}
 	}
-	paths := []string{source.Path}
+	paths, folders := []string{source.Path}, []*Place{}
 	if kind == kindFolder {
-		if paths, err = self.filesBelow(ctx, source); err != nil {
+		if paths, folders, err = self.below(ctx, source); err != nil {
 			return pathError("rename", from, err)
 		}
 	}
-	changes, byteCount := []*Change{}, int64(0)
+	changes, err := self.folderRemovals(ctx, folders...)
+	if err != nil {
+		return pathError("rename", from, err)
+	}
+	byteCount := int64(0)
 	for _, moved := range paths {
 		place := &Place{Repo: source.Repo, Path: moved}
 		content, err := self.content(ctx, place)
@@ -1032,23 +1453,27 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 		if byteCount += int64(len(content)); self.settings.HoldByteCount < byteCount {
 			return pathError("rename", from, errTooLarge)
 		}
-		base, err := self.baseOf(ctx, place)
+		base, saveCount, err := self.baseOf(ctx, place)
 		if err != nil {
 			return pathError("rename", from, err)
 		}
 		reached := &Place{Repo: source.Repo, Path: target.Path + strings.TrimPrefix(moved, source.Path)}
-		over, err := self.baseOf(ctx, reached)
+		over, overCount, err := self.baseOf(ctx, reached)
 		if err != nil {
 			return pathError("rename", to, err)
 		}
-		changes = append(changes, &Change{Path: reached.Path, Content: content, Base: over}, &Change{Path: moved, Remove: true, Base: base})
+		self.leaveOpened(place)
+		self.leaveOpened(reached)
+		changes = append(changes, &Change{Path: reached.Path, Content: content, Base: over, saveCount: overCount}, &Change{Path: moved, Remove: true, Base: base, saveCount: saveCount})
 	}
 	self.stateLock.Lock()
-	for key := range self.madeFolders {
-		// the folders it was in go with it
-		if key.repo == source.Repo && (key.path == source.Path || strings.HasPrefix(key.path, source.Path+"/")) {
-			delete(self.madeFolders, key)
-			self.madeFolders[placeKey{repo: key.repo, path: target.Path + strings.TrimPrefix(key.path, source.Path)}] = true
+	for _, folder := range folders {
+		// those without a file are there for the script
+		delete(self.madeFolders, folder.key())
+		reached := &Place{Repo: folder.Repo, Path: target.Path + strings.TrimPrefix(folder.Path, source.Path)}
+		self.madeFolders[reached.key()] = true
+		for _, layer := range self.layersWithLock() {
+			layer.keepFolder(reached.Repo, reached.Path)
 		}
 	}
 	self.stateLock.Unlock()
@@ -1056,27 +1481,26 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 	return self.change(ctx, source.Repo, changes...)
 }
 
-// Every file below a folder.
-func (self *EvsFiles) filesBelow(ctx context.Context, folder *Place) ([]string, error) {
-	name := self.nameOf(ctx, folder)
-	entries, err := self.ReadDir(ctx, name)
+// Every file below a folder, and the folder itself with every one below it.
+func (self *EvsFiles) below(ctx context.Context, folder *Place) (paths []string, folders []*Place, err error) {
+	entries, err := self.ReadDir(ctx, self.nameOf(ctx, folder))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	paths := []string{}
+	folders = []*Place{folder}
 	for _, entry := range entries {
 		child := &Place{Repo: folder.Repo, Ref: folder.Ref, Path: path.Join(folder.Path, entry.Name())}
 		if !entry.IsDir() {
 			paths = append(paths, child.Path)
 			continue
 		}
-		below, err := self.filesBelow(ctx, child)
+		innerPaths, innerFolders, err := self.below(ctx, child)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		paths = append(paths, below...)
+		paths, folders = append(paths, innerPaths...), append(folders, innerFolders...)
 	}
-	return paths, nil
+	return paths, folders, nil
 }
 
 // A place's name in the tree, by its repository's id, which is always one's own.
@@ -1089,6 +1513,9 @@ func (self *evsState) nameOf(_ context.Context, place *Place) string {
 }
 
 func (self *EvsFiles) Symlink(ctx context.Context, target string, name string) error {
+	if _, _, err := self.findNew(ctx, "symlink", name); err != nil {
+		return err
+	}
 	return pathError("symlink", name, bash.ErrUnsupported)
 }
 
@@ -1153,6 +1580,7 @@ func (self *evsState) Forget() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	clear(self.placeListings)
+	self.forgetCount += 1
 	maps.DeleteFunc(self.placeVersions, func(key placeKey, _ *Version) bool { return key.repo.Git })
 }
 

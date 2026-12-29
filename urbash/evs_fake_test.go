@@ -18,17 +18,24 @@ import (
 )
 
 // A network in memory with the rules of the real one that a script can meet: versions, one push for a save, all of it
-// or none, repositories that are locked or Git's, and no folder without a file.
+// or none, repositories that are locked or Git's, and folders that come with their first file and stay until they are
+// removed.
 type fakeEvs struct {
-	stateLock sync.Mutex
-	repos     []*Repo
-	repoFiles map[string]map[string]*fakeFile
-	pushes    []string
-	lastPush  uint64
-	asked     []int
-	refuses   error
-	statCount int
-	listCount int
+	stateLock   sync.Mutex
+	repos       []*Repo
+	repoFiles   map[string]map[string]*fakeFile
+	repoFolders map[string]map[string]bool
+	// How long a save takes, before others can see it.
+	saveTime time.Duration
+	// How long an answer is on its way, which has what was there when it was asked for. A file's content takes three times
+	// as long.
+	answerTime time.Duration
+	pushes     []string
+	lastPush   uint64
+	asked      []int
+	refuses    error
+	statCount  int
+	listCount  int
 }
 
 type fakeFile struct {
@@ -43,7 +50,7 @@ const (
 )
 
 func newFakeEvs() *fakeEvs {
-	evs := &fakeEvs{repoFiles: map[string]map[string]*fakeFile{}, repos: []*Repo{
+	evs := &fakeEvs{repoFiles: map[string]map[string]*fakeFile{}, repoFolders: map[string]map[string]bool{}, repos: []*Repo{
 		{Id: notesId, Name: "notes"}, {Id: plumId, Name: "plum", ReadOnly: "this device may read this repository and not change it"},
 		{Id: "91c0000000000000", Name: "twin"}, {Id: "91c1000000000000", Name: "twin"}, {Id: "0000000000000001", Name: "passwords", Locked: true},
 	}}
@@ -61,10 +68,17 @@ func (self *fakeEvs) put(repoId string, name string, content string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.repoFiles[repoId] == nil {
-		self.repoFiles[repoId] = map[string]*fakeFile{}
+		self.repoFiles[repoId], self.repoFolders[repoId] = map[string]*fakeFile{}, map[string]bool{}
 	}
+	self.makeFoldersWithLock(repoId, name)
 	self.lastPush += 1
 	self.repoFiles[repoId][name] = &fakeFile{content: []byte(content), version: &Version{Number: self.lastPush, PushId: strconv.FormatUint(self.lastPush, 10), ByteCount: int64(len(content)), Time: time.Unix(1700000000, 0)}}
+}
+
+func (self *fakeEvs) makeFoldersWithLock(repoId string, name string) {
+	for folder := path.Dir(name); folder != "."; folder = path.Dir(folder) {
+		self.repoFolders[repoId][folder] = true
+	}
 }
 
 func (self *fakeEvs) text(repoId string, name string) string {
@@ -79,6 +93,7 @@ func (self *fakeEvs) text(repoId string, name string) string {
 func (self *fakeEvs) Repos(context.Context) ([]*Repo, error) { return self.repos, nil }
 
 func (self *fakeEvs) List(_ context.Context, place *Place) ([]*Entry, error) {
+	defer time.Sleep(self.answerTime)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.listCount += 1
@@ -95,10 +110,16 @@ func (self *fakeEvs) List(_ context.Context, place *Place) ([]*Entry, error) {
 			names[child] = folder
 		}
 	}
+	for name := range self.repoFolders[place.Repo.Id] {
+		if rest, ok := strings.CutPrefix(name, below); ok {
+			child, _, _ := strings.Cut(rest, "/")
+			names[child] = true
+		}
+	}
 	if self.repoFiles[place.Repo.Id][place.Path] != nil {
 		return nil, bash.ErrNotDirectory
 	}
-	if len(names) == 0 && place.Path != "" {
+	if place.Path != "" && !self.repoFolders[place.Repo.Id][place.Path] {
 		return nil, fs.ErrNotExist
 	}
 	entries := []*Entry{}
@@ -108,10 +129,21 @@ func (self *fakeEvs) List(_ context.Context, place *Place) ([]*Entry, error) {
 	return entries, nil
 }
 
-func (self *fakeEvs) Stat(_ context.Context, place *Place, _ bool) (*Version, error) {
+func (self *fakeEvs) Stat(ctx context.Context, place *Place, sized bool) (*Version, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(self.answerTime):
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.statCount += 1
+	if self.repoFolders[place.Repo.Id][place.Path] || place.Path == "" {
+		if sized {
+			return nil, errors.New("a folder's size was asked for")
+		}
+		return &Version{Number: 1, Time: time.Unix(1700000000, 0)}, nil
+	}
 	if file := self.repoFiles[place.Repo.Id][place.Path]; file != nil {
 		return file.version, nil
 	}
@@ -119,6 +151,7 @@ func (self *fakeEvs) Stat(_ context.Context, place *Place, _ bool) (*Version, er
 }
 
 func (self *fakeEvs) Read(_ context.Context, place *Place, out io.Writer) (*Version, error) {
+	defer time.Sleep(3 * self.answerTime)
 	self.stateLock.Lock()
 	file := self.repoFiles[place.Repo.Id][place.Path]
 	self.stateLock.Unlock()
@@ -130,6 +163,7 @@ func (self *fakeEvs) Read(_ context.Context, place *Place, out io.Writer) (*Vers
 }
 
 func (self *fakeEvs) Save(_ context.Context, repo *Repo, changes []*Change) ([]*Version, error) {
+	time.Sleep(self.saveTime)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if repo.ReadOnly != "" || repo.Locked {
@@ -137,6 +171,12 @@ func (self *fakeEvs) Save(_ context.Context, repo *Repo, changes []*Change) ([]*
 	}
 	files := self.repoFiles[repo.Id]
 	for _, change := range changes {
+		if change.Folder {
+			if !change.Remove || !self.repoFolders[repo.Id][change.Path] {
+				return nil, &fs.PathError{Op: "save", Path: change.Path, Err: errors.New("no such folder to remove")}
+			}
+			continue
+		}
 		standing := files[change.Path]
 		if (standing == nil) != (change.Base == nil) || standing != nil && standing.version.Number != change.Base.Number {
 			return nil, &fs.PathError{Op: "save", Path: change.Path, Err: ErrChanged}
@@ -147,13 +187,26 @@ func (self *fakeEvs) Save(_ context.Context, repo *Repo, changes []*Change) ([]*
 	for _, change := range changes {
 		version := &Version{Number: self.lastPush, PushId: strconv.FormatUint(self.lastPush, 10), ByteCount: int64(len(change.Content)), Time: time.Unix(1700000000, 0)}
 		versions = append(versions, version)
+		if change.Folder {
+			delete(self.repoFolders[repo.Id], change.Path)
+			said = append(said, "-"+change.Path+"/")
+			continue
+		}
 		if change.Remove {
 			delete(files, change.Path)
 			said = append(said, "-"+change.Path)
 			continue
 		}
 		files[change.Path] = &fakeFile{content: change.Content, version: version}
+		self.makeFoldersWithLock(repo.Id, change.Path)
 		said = append(said, change.Path)
+	}
+	for _, change := range changes {
+		for name := range files {
+			if change.Folder && strings.HasPrefix(name, change.Path+"/") {
+				return nil, &fs.PathError{Op: "save", Path: change.Path, Err: errors.New("a folder was removed with a file in it")}
+			}
+		}
 	}
 	self.pushes = append(self.pushes, repo.Name+": "+strings.Join(said, " "))
 	return versions, nil
@@ -200,23 +253,28 @@ func TestScriptsOverEvs(t *testing.T) {
 		{script: "for i in 1 2 3; do echo $i > n$i; done; cat n*; rm n?; ls", stdout: "1\n2\n3\n2026\ntodo.md\n", pushes: []string{"notes: n1", "notes: n2", "notes: n3", "notes: -n1 -n2 -n3"}},
 		{script: "sed -i 's/Ltd/Oy/' 2026/*.md; cat 2026/*", stdout: "Plum Oy again\nPlum Oy\n", pushes: []string{"notes: 2026/june.md 2026/may.md"}},
 		{script: "find . -name '*.md' -exec sed -i 's/Ltd/Oy/' {} \\;; cat 2026/may.md", stdout: "Plum Oy\n", pushes: []string{"notes: 2026/june.md 2026/may.md todo.md"}},
-		{script: "rm -r 2026; ls; ls 2026; echo $?", stdout: "todo.md\n2\n", stderr: "ls: cannot access '2026': No such file or directory\n", pushes: []string{"notes: -2026/june.md -2026/may.md"}},
-		{script: "mv todo.md done.md; ls; mv 2026 old; find . -type f | sort", stdout: "2026\ndone.md\n./done.md\n./old/june.md\n./old/may.md\n", pushes: []string{"notes: done.md -todo.md", "notes: -2026/june.md -2026/may.md old/june.md old/may.md"}},
-		{script: "mkdir -p x/y; ls -d x/y; echo hi > x/y/z; find x | sort; rm x/y/z; ls x/y; rmdir x/y x; ls", stdout: "x/y\nx\nx/y\nx/y/z\n2026\ntodo.md\n", pushes: []string{"notes: x/y/z", "notes: -x/y/z"}},
+		{script: "rm -r 2026; ls; ls 2026; echo $?", stdout: "todo.md\n2\n", stderr: "ls: cannot access '2026': No such file or directory\n", pushes: []string{"notes: -2026/ -2026/june.md -2026/may.md"}},
+		{script: "mv todo.md done.md; ls; mv 2026 old; find . -type f | sort", stdout: "2026\ndone.md\n./done.md\n./old/june.md\n./old/may.md\n", pushes: []string{"notes: done.md -todo.md", "notes: -2026/ -2026/june.md -2026/may.md old/june.md old/may.md"}},
+		{script: "mkdir -p x/y; ls -d x/y; echo hi > x/y/z; find x | sort; rm x/y/z; ls x/y; rmdir x/y x; ls", stdout: "x/y\nx\nx/y\nx/y/z\n2026\ntodo.md\n", pushes: []string{"notes: x/y/z", "notes: -x/y/z", "notes: -x/ -x/y/"}},
 		{script: "cp -r 2026 /tmp/; echo changed > /tmp/2026/may.md; cp /tmp/2026/may.md 2026/; cat 2026/may.md; diff -r 2026 /tmp/2026 && echo same", stdout: "changed\nsame\n", pushes: []string{"notes: 2026/may.md"}},
 		{script: "tar cf /tmp/t.tar 2026; mkdir copy; tar xf /tmp/t.tar -C copy; find copy -type f | sort", stdout: "copy/2026/june.md\ncopy/2026/may.md\n", pushes: []string{"notes: copy/2026/june.md copy/2026/may.md"}},
-		{script: "sort todo.md > todo.md; cat todo.md", stdout: "fix the gate\noil the lamps\n", pushes: []string{"notes: todo.md"}},
+		// a file is what was written to it so far, as on a disk, and saved once it is closed
+		{script: "sort todo.md > todo.md; wc -c < todo.md; echo a b c | tee x x | cat; cat x", stdout: "0\na b c\na b c\n", pushes: []string{"notes: todo.md", "notes: x"}},
+		{script: "{ echo one; cat y; wc -c < y; rm y; echo two; } > y; ls; echo x >> todo.md; : >> todo.md; ls todo.md", stdout: "2026\ntodo.md\ntodo.md\n", pushes: []string{"notes: todo.md"},
+			stderr: "cat: y: input file is output file\n"},
+		{script: "mv todo.md t; mv t todo.md; rm todo.md; echo again > todo.md; cat todo.md todo.md/x", stdout: "again\n", status: 1, stderr: "cat: todo.md/x: Not a directory\n",
+			pushes: []string{"notes: t -todo.md", "notes: -t todo.md", "notes: -todo.md", "notes: todo.md"}},
 		{script: "touch new; wc -c new; touch todo.md; echo $?", stdout: "0 new\n0\n", pushes: []string{"notes: new"}},
 		{script: "stat -c '%s %F' todo.md 2026; du -b todo.md; ls -l todo.md | cut -c1-10", stdout: "27 regular file\n4096 directory\n27\ttodo.md\n-rw-r--r--\n"},
 		// a Git repository, a locked one, two of a name, and the root
 		{script: "cat /evs/plum/main.go; echo x > /evs/plum/main.go; echo $?; rm /evs/plum/main.go", stdout: "package main\n1\n", status: 1,
 			stderr: "bash: line 1: /evs/plum/main.go: this device may read this repository and not change it\nrm: cannot remove '/evs/plum/main.go': this device may read this repository and not change it\n"},
-		{script: "ls -ld /evs/passwords | cut -c1-10; ls /evs/passwords; cat /evs/passwords/secret; grep -r marker /evs/passwords", stdout: "d---------\n", status: 2,
-			stderr: "ls: cannot open directory '/evs/passwords': Permission denied\ncat: /evs/passwords/secret: Permission denied\ngrep: /evs/passwords: Permission denied\n"},
+		{script: "ls -ld /evs/passwords | cut -c1-10; ls /evs/passwords; cat /evs/passwords /evs/passwords/secret; grep -r marker /evs/passwords", stdout: "d---------\n", status: 2,
+			stderr: "ls: cannot open directory '/evs/passwords': Permission denied\ncat: /evs/passwords: Permission denied\ncat: /evs/passwords/secret: Permission denied\ngrep: /evs/passwords: Permission denied\n"},
 		{script: "ls /evs/twin", status: 2, stderr: "ls: cannot access '/evs/twin': there are 2 of this name: twin~91c0, twin~91c1\n"},
 		{script: "mkdir /evs/new; echo $?; rm -rf /evs/notes; echo $?; ls; touch /evs/x; mv todo.md /evs/y; ls", stdout: "1\n1\n2026\ntodo.md\n2026\ntodo.md\n",
 			stderr: "mkdir: cannot create directory '/evs/new': a repository is made by the person, with ur repo create\nrm: cannot remove '/evs/notes': a repository is removed by the person, with ur evs delete\n" +
-				"touch: cannot touch '/evs/x': Permission denied\nmv: cannot move 'todo.md' to '/evs/y': No such file or directory\n"},
+				"touch: cannot touch '/evs/x': Permission denied\nmv: cannot move 'todo.md' to '/evs/y': Permission denied\n"},
 		{script: "echo x > none/a; echo x > todo.md/a; cat todo.md/a; ln -s todo.md l; echo $?", stdout: "1\n",
 			stderr: "bash: line 1: none/a: No such file or directory\nbash: line 1: todo.md/a: Not a directory\ncat: todo.md/a: Not a directory\nln: failed to create symbolic link 'l': Operation not supported\n"},
 	} {
@@ -246,6 +304,8 @@ func TestBufferHoldsUntilSync(t *testing.T) {
 		{script: "buffer; rm -r 2026; ls; mkdir 2026; echo x > 2026/may.md; ls 2026; sync", stdout: "todo.md\nmay.md\n", pushes: []string{"notes: -2026/june.md 2026/may.md"}},
 		{script: "buffer; mv todo.md t; mv t u; cat u | head -n 1; sync; ls", stdout: "oil the lamps\n2026\nu\n", pushes: []string{"notes: -todo.md u"}},
 		{script: "buffer; echo a > /tmp/x; cat /tmp/x; sync; echo $?", stdout: "a\n0\n"},
+		// a folder stays without its files until it is removed
+		{script: "buffer; rm 2026/*; ls; mv 2026 old; mkdir 2026; rmdir 2026 old; ls; sync; ls", stdout: "2026\ntodo.md\ntodo.md\ntodo.md\n", pushes: []string{"notes: -2026/ -2026/june.md -2026/may.md"}},
 	} {
 		evs := newFakeEvs()
 		got := runOver(t, evs, one.script)
@@ -352,5 +412,60 @@ func TestAGitFolderIsPassedBy(t *testing.T) {
 	got := runOver(t, evs, "cd /evs/code; ls; ls -a | grep git; [ -d .git ] && cat .git/HEAD; grep -r core . ; find . -name '*o*' | sort; echo x > .git/HEAD; rm -r many; ls; cp -r . /tmp/c; ls -a /tmp/c | tail -n 1; du -s . > /dev/null")
 	if got.err != nil || got.stdout != "core.go\nmany\n.git\nref: refs/heads/main\n./core.go:package core\n./core.go\ncore.go\ncore.go\n" || got.stderr != "bash: line 1: .git/HEAD: only git changes its own files\n" || len(evs.asked) != 0 {
 		t.Errorf("%q\nsaid %q\nasked %v, %v", got.stdout, got.stderr, evs.asked, got.err)
+	}
+}
+
+// On a disk each of them stands, however long a save takes.
+func TestCommandsThatWriteAtTheSameTimeLoseNothing(t *testing.T) {
+	for _, one := range []struct {
+		script string
+		stdout string
+		files  map[string]string
+	}{
+		{script: "for i in 1 2 3 4 5 6; do (echo $i >> log) & done; wait; sort log", stdout: "1\n2\n3\n4\n5\n6\n"},
+		{script: "for i in 1 2 3 4 5 6; do (echo $i | tee -a log > /dev/null) & done; wait; sort log", stdout: "1\n2\n3\n4\n5\n6\n"},
+		{script: "for i in 1 2 3; do echo $i >> log & seq 7 9 | tee -a log > /dev/null & done; wait; sort -n log | uniq -c | tr -d ' ' | tr '\\n' ' '", stdout: "11 12 13 37 38 39 "},
+		// the last one stands, and none is refused
+		{script: "for i in 1 2 3 4; do (echo $i > n; echo $i$i > n) & done; wait; wc -l < n; echo last > n", stdout: "1\n", files: map[string]string{"n": "last\n"}},
+		// what is being saved is there already for the others
+		{script: "(echo new > todo.md) & sleep 0.02; cat todo.md; wc -c < todo.md; wait", stdout: "new\n4\n"},
+		{script: "(echo new | tee fresh > /dev/null) & sleep 0.02; cat fresh; mv fresh there; wait; ls", stdout: "new\n2026\nthere\ntodo.md\n", files: map[string]string{"there": "new\n", "fresh": "(none)"}},
+		// each in its own file, none waiting for another
+		{script: "for i in 1 2 3 4 5; do echo $i > f$i & done; wait; cat f?", stdout: "1\n2\n3\n4\n5\n"},
+		// what a command wrote until it was ended stands
+		{script: "{ echo half; sleep 0.5; } | timeout 0.2 tee part > /dev/null; cat part; echo whole > part", stdout: "half\n", files: map[string]string{"part": "whole\n"}},
+		{script: "seq 200000 | tee all | head -n 1; wc -l < all | grep -c .", stdout: "1\n1\n"},
+		{script: "buffer; for i in 1 2 3; do (echo $i >> log) & done; (echo 4 | tee -a log > /dev/null) & wait; sort log; sync; sort log | tail -n 1", stdout: "1\n2\n3\n4\n4\n"},
+	} {
+		evs := newFakeEvs()
+		evs.saveTime = 50 * time.Millisecond
+		got := runOver(t, evs, one.script)
+		if got.stdout != one.stdout || got.stderr != "" || got.err != nil {
+			t.Errorf("%s\n got %q\nwant %q\nsaid %q, %v", one.script, got.stdout, one.stdout, got.stderr, got.err)
+		}
+		for name, want := range one.files {
+			if text := evs.text(notesId, name); text != want {
+				t.Errorf("%s\nleft %s as %q, want %q", one.script, name, text, want)
+			}
+		}
+	}
+}
+
+// An answer from before a save says nothing of what is there after it.
+func TestALateAnswerIsNotKeptOverASave(t *testing.T) {
+	for _, one := range []struct {
+		script string
+		stdout string
+	}{
+		{script: "{ echo a > a; ls > /dev/null & sleep 0.02; } > new; wait; ls", stdout: "2026\na\nnew\ntodo.md\n"},
+		{script: "ls > /dev/null; cat todo.md > /dev/null & sleep 0.02; echo x > todo.md; wait; echo y > todo.md; cat todo.md", stdout: "y\n"},
+		// ended while it asks for the size, which is then none
+		{script: "timeout 1.2 tail -s 0.01 -n 1 -f todo.md; echo $?", stdout: "fix the gate\n124\n"},
+	} {
+		evs := newFakeEvs()
+		evs.saveTime, evs.answerTime = 20*time.Millisecond, 100*time.Millisecond
+		if got := runOver(t, evs, one.script); got.stdout != one.stdout || got.stderr != "" || got.err != nil {
+			t.Errorf("%s\n got %q\nwant %q\nsaid %q, %v", one.script, got.stdout, one.stdout, got.stderr, got.err)
+		}
 	}
 }

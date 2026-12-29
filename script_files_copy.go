@@ -24,7 +24,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 )
 
 const DaemonMethodScriptCopy = "files.script.copy"
@@ -135,6 +137,9 @@ func scriptCopyName(name string) string {
 
 func scriptCopyList(copied *os.Root, name string) (*ScriptListReply, error) {
 	entries, err := fs.ReadDir(copied.FS(), path.Clean("./"+name))
+	if errors.Is(err, syscall.ENOTDIR) {
+		return &ScriptListReply{Refusal: &ScriptRefusal{Kind: ScriptNotFolder}}, nil
+	}
 	if err != nil {
 		if refusal := scriptCopyRefusal(err); refusal != nil {
 			return &ScriptListReply{Refusal: refusal}, nil
@@ -199,6 +204,9 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 		if scriptIsGitPath(change.Path) {
 			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: errScriptGit.Error()}}, nil
 		}
+		if change.Folder {
+			continue
+		}
 		standing, err := scriptCopyStat(copied, change.Path)
 		if err != nil {
 			return nil, err
@@ -211,9 +219,14 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 			return refuse(ScriptChanged, change.Path), nil
 		}
 	}
-	reply := &ScriptSaveReply{Copied: true}
+	reply, folders := &ScriptSaveReply{Copied: true}, []string{}
 	for _, change := range changes {
 		name := scriptCopyName(change.Path)
+		if change.Folder {
+			folders = append(folders, name)
+			reply.Versions = append(reply.Versions, &ScriptVersion{})
+			continue
+		}
 		if change.Remove {
 			if err := copied.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
@@ -237,6 +250,13 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 			return nil, err
 		}
 		reply.Versions = append(reply.Versions, scriptCopyVersion(info))
+	}
+	slices.Sort(folders)
+	for _, name := range slices.Backward(folders) {
+		// the last file of most took them along
+		if err := copied.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 	return reply, nil
 }

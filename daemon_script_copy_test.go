@@ -97,9 +97,13 @@ func TestScriptChangesAGitRepoInItsWorkingCopy(t *testing.T) {
 	if saved, err := files.save(ctx, &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: ".git/HEAD", Content: []byte("x")}}}); err != nil || saved.Refusal == nil || saved.Refusal.Kind != ScriptDenied {
 		t.Errorf("a change in .git: %+v, %v", saved, err)
 	}
-	removed := &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: "docs/new.md", Remove: true, BaseVersion: saved.Versions[0].Version}}}
-	if _, err := files.save(ctx, removed); err != nil {
-		t.Fatal(err)
+	if listed, err := files.list(ctx, &ScriptPlace{RepoId: repoId, Path: "docs/new.md"}); err != nil || listed.Refusal == nil || listed.Refusal.Kind != ScriptNotFolder {
+		t.Errorf("a listing of a file: %+v, %v", listed, err)
+	}
+	// the folder goes with its last file, whether the script says so or not
+	removed := &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: "docs", Remove: true, Folder: true}, {Path: "docs/new.md", Remove: true, BaseVersion: saved.Versions[0].Version}}}
+	if saved, err := files.save(ctx, removed); err != nil || saved.Refusal != nil || len(saved.Versions) != 2 {
+		t.Fatalf("a removed folder: %+v, %v", saved, err)
 	}
 	if listed, err := files.list(ctx, &ScriptPlace{RepoId: repoId}); err != nil || len(listed.Entries) != 3 || listed.Entries[0].Name != ".git" || !listed.Entries[0].Generated || listed.Entries[1].Name != "link" {
 		t.Errorf("the copy's root: %+v, %v", listed, err)
