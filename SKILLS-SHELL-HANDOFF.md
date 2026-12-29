@@ -40,6 +40,7 @@
   - the library on a phone without Wi-Fi: it waits, and the page says so
   - with "Report missing commands" on, `ur bash ffmpeg` a day before: `bringyourctl bash missing-commands` has it once
 - **The apps ran against stand-ins alone,** with no real build of the sdk and on no device. Each needs: the switch turned on from "Not on this device", through Downloading or Waiting for Wi-Fi, to the date and size; Delete, which turns it off; a download that fails; Remove, and that the skill goes from a second device; a screen reader over the three switches; an older `ur daemon` on Windows and Linux.
+- **The 25 sentences are in English alone,** as about 1,670 others of the localizations store were on 2026-12-29. They are translated with those. The store's checks stop early on `sign_out_browser_storage_removed` and `sign_out_browser_storage_removed_servers`, which name Apple's table without the app, so run them with those two set right.
 - **Measured, and worth repeating with each new model:** whether the text in every session helps it (60.7a). Only two models of Codex were.
 
 ## What isn't there
