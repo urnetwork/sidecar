@@ -500,3 +500,23 @@ func TestLateCardSessionWaitsToReopen(t *testing.T) {
 		t.Fatalf("still listed as waiting: %+v", waiting)
 	}
 }
+
+// A session that opens again stops waiting with the same step that lists it as open, not a moment later.
+func TestReopenedSessionWaitsNoMoreOnceItIsOpen(t *testing.T) {
+	app := newTestLateCardApp(t)
+	harness := app.start(t)
+	agent := app.open(t, harness, "fix")
+	harness.stateLock.Lock()
+	delete(harness.agents, agent.id)
+	harness.stateLock.Unlock()
+	harness.runsWait([]*harnessOpenRun{{RunId: agent.run.Id(), AgentId: agent.id, Name: "fix"}})
+	if open, waiting := harness.Agents(), harness.WaitingRuns(); len(open) != 0 || len(waiting) != 1 {
+		t.Fatalf("%d sessions open and %d waiting before", len(open), len(waiting))
+	}
+	if err := harness.publishSessionAgent(agent); err != nil {
+		t.Fatal(err)
+	}
+	if open, waiting := harness.Agents(), harness.WaitingRuns(); len(open) != 1 || len(waiting) != 0 {
+		t.Fatalf("%d sessions open and %d waiting", len(open), len(waiting))
+	}
+}

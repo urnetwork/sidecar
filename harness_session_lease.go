@@ -620,6 +620,8 @@ func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
 		return ErrSessionClaimUnavailable
 	}
 	self.agents[agent.id] = agent
+	// at once, so that nobody who finds the session open is told that it still waits
+	delete(self.waitingRuns, agent.run.Id())
 	agent.lease.restWhen(agent.sessionAtRest)
 	return nil
 }
