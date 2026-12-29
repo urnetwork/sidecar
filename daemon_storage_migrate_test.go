@@ -504,8 +504,9 @@ func (self *testStoreIndexerAuthority) IndexerDesignations(sidecarId Id) []Sidec
 }
 
 // D-CORE-23 in the root: a store designation standing on Community, or on a tier not known yet, is no retire:
-// RetireIndexer refuses with ErrStorageStoreHeld and signs nothing, and HoldsStoreDesignation says so; on Team the
-// hosted store holds the network's data, so the same designation retires.
+// RetireIndexer refuses with ErrStorageStoreHeld and signs nothing, and HoldsStoreDesignation says so. An upgrade to Team
+// changes nothing of that while this device's store is still the one in use; once it has moved up the hosted store holds
+// the network's data, and the same designation retires.
 func TestDaemonStorageMigrateRetireRefusesAStoreDesignation(t *testing.T) {
 	sidecar, actAuthority, deltaApi := newActTestSidecar(t)
 	identity := sidecar.currentIdentity()
@@ -513,9 +514,15 @@ func TestDaemonStorageMigrateRetireRefusesAStoreDesignation(t *testing.T) {
 		identity.SidecarId: {{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}},
 	}}
 	t.Cleanup(sidecar.InstallAuthority(authority))
-	for _, tier := range []string{"", storageTierCommunity} {
+	for _, tier := range []string{"", storageTierCommunity, "team"} {
 		if tier != "" {
 			sidecar.setStorageLimits(&QuotaLimits{Tier: tier})
+		}
+		if tier == storageTierCommunity {
+			// the device's clients use its own store from here on
+			if _, inUse := sidecar.StorageStoreRefs(); storageRefHosted(inUse) || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+				t.Fatalf("the store in use %+v", inUse)
+			}
 		}
 		if holds, err := sidecar.HoldsStoreDesignation(); err != nil || !holds {
 			t.Fatalf("tier %q: holds %v, %v", tier, holds, err)
@@ -527,7 +534,10 @@ func TestDaemonStorageMigrateRetireRefusesAStoreDesignation(t *testing.T) {
 			t.Fatalf("tier %q: %d posts for a refused retire", tier, len(posts))
 		}
 	}
-	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
+	// the store's move up ends
+	if inUse := sidecar.CompleteStoreMove(); inUse.Mode != StorageModeHosted {
+		t.Fatalf("the store in use after the move %+v", inUse)
+	}
 	if holds, err := sidecar.HoldsStoreDesignation(); err != nil || holds {
 		t.Fatalf("team: holds %v, %v", holds, err)
 	}

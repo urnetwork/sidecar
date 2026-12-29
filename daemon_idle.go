@@ -15,6 +15,7 @@
 // the uninstall and says why, since a designation left standing lists a dead indexer. A Community store indexer's
 // store designation is no retire at all: retiring it is the store's move (§11.12), so RetireIndexer refuses while one
 // stands (ErrStorageStoreHeld) and uninstall-daemon refuses until the move completes (D-CORE-23; storage-daemon-migrate).
+// So it does after an upgrade, while the network's devices still use the store that this one holds.
 //
 // A storage job the person started through the daemon, an export or a migration's run (daemon_storage_migrate.go),
 // keeps the daemon up until it ends, as a component that serves does.
@@ -67,7 +68,8 @@ func (self *Sidecar) IndexerDesignations() ([]SidecarIndexerDesignation, error) 
 // Retires every designation naming this device, one IndexerSet{retire} each in one act, as the person confirmed it
 // (D-CORE-13). Answers how many it retired, zero when none stands. ErrSidecarActNoAuthority with no verified state,
 // so a designation it cannot see is never taken as none; ErrSidecarNoIdentity before enrollment; ErrStorageStoreHeld,
-// with nothing signed, while a store designation stands on Community or on a tier not known yet; the act's refusal or
+// with nothing signed, while a store designation stands on Community, on a tier not known yet, or on another whose store
+// has not moved up from this device; the act's refusal or
 // ErrSidecarActPending when they cannot land.
 func (self *Sidecar) RetireIndexer(ctx context.Context) (int, error) {
 	identity := self.currentIdentity()
@@ -122,7 +124,8 @@ func (self *Sidecar) HoldsStoreDesignation() (bool, error) {
 
 // Whether one of designations holds a store: a store designation where the store is local, Community's or Pro's, or on
 // a tier not known yet, which is never read as hosted. A compute plan and a Team keep the hosted store, so a store bit
-// there holds nothing (§48.11).
+// there holds nothing (§48.11), but until the store has moved up after an upgrade: this device's is still the one in use
+// (D-EVS-80), as it is taken to be while that can't be read.
 func (self *Sidecar) storeDesignationHolds(designations []SidecarIndexerDesignation) bool {
 	for _, designation := range designations {
 		if !designation.Store {
@@ -131,6 +134,8 @@ func (self *Sidecar) storeDesignationHolds(designations []SidecarIndexerDesignat
 		if limits, known := self.StorageLimits(); !known || storageLimitsStoreTier(limits) == storageTierCommunity {
 			return true
 		}
+		_, own, err := self.ownStoreInUse()
+		return own || err != nil
 	}
 	return false
 }
