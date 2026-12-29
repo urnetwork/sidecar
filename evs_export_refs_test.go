@@ -189,7 +189,8 @@ func TestEvsRefsAreNamedByTheirIdsAndByEveryKeyOfTheRepo(t *testing.T) {
 	for _, row := range []struct {
 		name  []byte
 		refId Id
-	}{{EvsMainRefName, refs.world.refId}, {EvsIndexRefName, index.refId}, {EvsLfsRefName, lfs.refId}, {[]byte("again"), again.refId}} {
+	}{{name: EvsMainRefName, refId: refs.world.refId}, {name: EvsIndexRefName, refId: index.refId}, {name: EvsLfsRefName, refId: lfs.refId},
+		{name: []byte("again"), refId: again.refId}} {
 		if name, err := repo.prefixRefName(ctx, row.refId); err != nil || !bytes.Equal(name, row.name) {
 			t.Errorf("%s is called %q, %v", row.name, name, err)
 		}

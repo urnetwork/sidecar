@@ -538,9 +538,11 @@ type Harness struct {
 	// (harness_trial.go). Set before its first run.
 	trialSettings *HarnessTunedSettings
 	// Seams a test build sets before the first prompt (harness_outcome_testhooks.go): each check of finished work as it
-	// starts and ends, and each mentor finding once it is ready to deliver.
+	// starts and ends, each mentor finding once it is ready to deliver, and each call whose limit runs, before its tool
+	// does.
 	outcomeCheck  func(ctx context.Context, name string, ended bool)
 	mentorFinding func(agentId Id, advice string)
+	callBegan     func(ctx context.Context, tool string)
 	// Shared claims are installed on every Sidecar before activation.
 	sessionClaims *harnessSessionClaims
 	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)

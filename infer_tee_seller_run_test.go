@@ -744,7 +744,7 @@ type testSellerEnds struct{}
 // The record says that the run chose the seller of a call under the switch, and that the person picked any other.
 func TestAnySellerInTheRecord(t *testing.T) {
 	world := newTestSellerWorld(t, testSellerPair())
-	for _, test := range []struct{ provider, choice string }{{"qtest", "any_verified"}, {"ptest", "picked"}} {
+	for _, test := range []struct{ provider, choice string }{{provider: "qtest", choice: "any_verified"}, {provider: "ptest", choice: "picked"}} {
 		provider, choice := test.provider, test.choice
 		if provider == "ptest" {
 			// off from here on, so this one comes last
