@@ -1143,7 +1143,7 @@ sidecar:
                              # make and makes none; warn sends the warnings and deletes nothing; on does both, set by an
                              # operator once observe's log names only networks that truly downgraded. The mails and the
                              # deletion after a plan's end hang on it too (20.7; owner decision 1504); a file without
-                             # the line observes
+                             # the line observes (owner decision 1602)
   plan_limits: {enabled: true}  # §20.5 (owner decision 1496): the plans' limits. The one switch that is on where no file names
                              # it: closed, a plan's counts refuse nobody, while abuse caps, the rates our servers take,
                              # mail's daily amounts and a spent balance go on refusing. Read again within a minute.
