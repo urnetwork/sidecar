@@ -6686,7 +6686,8 @@ auth     same n: A must match, else FORK
            signatures, is PROOF OF WITHHOLDING; with neither, the pin is UNVERIFIED, the peer its claimant:
            alarm and retry each round until I reach that pin, or its claimant withdraws it or is revoked or
            parked
-         peer behind: it fetches up to my pin and repeats the check, or asks me for a proof
+         peer behind: it fetches up to my pin and repeats the check at once, once, so that I, who compared the
+           pin it sent first, count it too, or asks me for a proof; after a later try the next round compares
 proven   a device holding PROOF OF WITHHOLDING or an auth FORK sends the withheld tip, or the pin it forks
            with, as HeadCheck.proven, keeping the proof it verified, if any (<= 1 MiB, by §7.9's retain
            row), and serving it while that state lasts; a peer reconciles proven as the auth rows say,
@@ -6717,7 +6718,9 @@ round    the first RPC or stream per peer per hour, and at each start and each H
            foreground, an app host with remote search on counts its first-choice own search indexer (§11.14)
            among those own picks, the other picks staying random (D-SDK-27)
            a start's round that finds no one to pick, since the dispatcher attaches before the state that names
-           the peers has loaded, runs again at once when that state names one, once a start
+           the peers has loaded, runs again at once when that state names one, once a start; one that has no
+           witness, though a pick answered, refused or could not be looked up, as one does that has not read this
+           device's admission yet, runs again HeadCheckTimeout later, 3 rounds a start at most
            the hours count the time a device slept, which its timers leave out: a seal, and the host's check of
            the clock after a sleep (§17.8), ask for a round where the last began an hour ago or more, and a seal
            where it is refused for want of a witness, HeadCheckTimeout apart

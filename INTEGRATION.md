@@ -1261,7 +1261,8 @@ At each step and at the end, every test also checks these:
 6. **The screen.** What each device would show (the sdk's state and views, the CLI's output) says what happened, on
    every device of the person. An error names its cause and its next step.
 7. **No surprises.** No alarm rose that the test did not cause, no service logged an unexpected error, no watchdog
-   fired.
+   fired. A contract or a handshake that failed because its peer had gone is expected in every test, and is told apart
+   by that peer's own connections and requests: the same error about a peer that stands is a finding.
 8. **Nothing left.** Every process, listener, lease, key file and certificate of the test is gone and no goroutine is
    parked. Anything left fails the test.
 9. **Bounds.** Waits are on conditions, never on sleeps. A P0 test's leg-run ends within 5 minutes on `stack`, and any
