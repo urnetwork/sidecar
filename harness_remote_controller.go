@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -83,12 +84,16 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 		}
 		capture = permit.capture
 	}
-	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, name, Id{})
+	holder, selected := name, name
+	_, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if permit != nil && !joining && permit.ownEnclaves != strings.HasPrefix(name, harnessOwnEnclaves) {
+		// refused below by its kind, so it isn't even asked whether it answers
+		selected = remoteHarnessNoProbe
+	}
+	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, selected, Id{})
 	if err != nil {
 		return nil, err
 	}
-	holder := name
-	_, joining := ctx.Value(sshJoinTarget{}).(Id)
 	if joining {
 		name, err = sshJoinHarnessName(holder, targets)
 		if err != nil {
