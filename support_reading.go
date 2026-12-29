@@ -107,7 +107,7 @@ func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, pers
 		return nil, ErrSupportUnavailable
 	}
 	notAfter := admission.Row.GetNotAfter()
-	if notAfter != 0 && notAfter <= self.settings.Clock.Now().UnixMilli() {
+	if notAfter != 0 && notAfter <= self.settings.ClockOrReal().Now().UnixMilli() {
 		return nil, ErrSupportUnavailable
 	}
 	reading.notAfterMillis = notAfter
@@ -215,7 +215,7 @@ func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *su
 // useSupportReadingIfCurrent's check once, a lock another step holds answering errSupportScopeBusy and a scope that
 // moved errSupportScopeMoved, for a capture that has not used its scope yet and so may look again either way.
 func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
-	if reading.notAfterMillis != 0 && reading.notAfterMillis <= self.settings.Clock.Now().UnixMilli() {
+	if reading.notAfterMillis != 0 && reading.notAfterMillis <= self.settings.ClockOrReal().Now().UnixMilli() {
 		return ErrSupportUnavailable
 	}
 	_, _, err := self.supportStoreScopeWith(reading.store.identity.NetworkId, &reading.store, func(supportStoreScope) error {
