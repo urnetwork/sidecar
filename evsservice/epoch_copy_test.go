@@ -23,8 +23,8 @@ import (
 )
 
 // Commits a and late, then a PATH_EPOCH to epoch 2 whose map moves a and whose tail moves late, so epoch 1 is its
-// source.
-func (self *pushFixture) committedEpochTwo() {
+// source. The commitment is generation 2's.
+func (self *pushFixture) committedEpochTwo() []byte {
 	commitment := self.crossRemove(false)
 	partBytes, mapSha256 := self.mapPart(pathEpochTestMove("a"))
 	source := self.head()
@@ -39,6 +39,7 @@ func (self *pushFixture) committedEpochTwo() {
 	if sources := self.head().Head.GetPathEpoch().GetSources(); len(sources) != 1 || sources[0].GetEpoch() != 1 {
 		self.t.Fatalf("sources %v", sources)
 	}
+	return commitment
 }
 
 // The copy's args for the fixture's ref into epoch.
