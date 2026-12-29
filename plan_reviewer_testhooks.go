@@ -40,9 +40,15 @@ func (self *planReviewFixtureExit) RoundTrip(request *http.Request) (*http.Respo
 func (self *EnrolledDirectInferTest) ReviewPlansForTest(local ReviewPlanIssuerForTest) (*PlanSignin, error) {
 	router, ok := self.Router.(*inferRouter)
 	device := self.device
-	if !ok || device == nil || local == nil || local.RootCAs() == nil ||
-		router.remotePaths == nil || router.remotePaths.paths[InferCatalogKindPlan] != nil {
+	if !ok || device == nil || local == nil || local.RootCAs() == nil || router.remotePaths == nil {
 		return nil, ErrPlanSigninRefused
+	}
+	// the enrolled test router comes with the device's own plan path, which this takes the place of, once: only that one
+	// asks the device whether it is a page
+	if standing := router.remotePaths.paths[InferCatalogKindPlan]; standing != nil {
+		if own, ok := standing.(*planPath); !ok || own.page == nil {
+			return nil, ErrPlanSigninRefused
+		}
 	}
 	checker, ok := router.checker.(*inferSourceChecker)
 	if !ok || checker == nil {
@@ -82,7 +88,7 @@ func (self *EnrolledDirectInferTest) ReviewPlansForTest(local ReviewPlanIssuerFo
 		return nil, err
 	}
 	path := &planPath{settings: settings, infer: router.settings, clock: device.clock, checker: checker,
-		store: device.PlanStore, http: httpSource, tokens: func() (PlanTokenSource, error) { return renewal, nil }}
+		store: device.PlanStore, http: httpSource, tokens: func() (PlanTokenSource, error) { return renewal, nil }, life: device.ctx}
 	signin.signedIn = path.signedIn
 	router.remotePaths.paths[InferCatalogKindPlan] = path
 	return signin, nil
