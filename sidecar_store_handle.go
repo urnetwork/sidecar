@@ -1031,9 +1031,10 @@ func (self *StorageStoreHandle) logStore() StorageStoreRef {
 }
 
 // Posts a statement's Signed bytes to the network's log. A store that handed its log on answers 409 local_store_moved
-// (§11.13.1's log row), by which this device finds out where the log is: where that is another store than the one that
-// answered, the same bytes go there at once, so nobody is told that what they did waits. A statement that no log took or
-// refused comes back with the first store's answer, which leaves it pending.
+// (§11.13.1's log row), and our servers answer 409 local_store until the whole of a log that comes to them is there. By
+// either this device finds out where the log is: where that is another store than the one that answered, the same bytes go
+// there at once, so nobody is told that what they did waits. A statement that no log took or refused comes back with the
+// first store's answer, which leaves it pending.
 func (self *Sidecar) postConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
 	handle := self.CurrentStore()
 	from := handle.logStore()
@@ -1042,7 +1043,7 @@ func (self *Sidecar) postConfigDelta(ctx context.Context, signed []byte) (*bridg
 		return nil, err
 	}
 	pin, err := client.PostConfigDelta(ctx, signed)
-	if _, moved := StorageMoveClaimOf(err); !moved || ctx.Err() != nil {
+	if _, moved := StorageMoveClaimOf(err); !moved && !sidecarLogIsElsewhere(err) || ctx.Err() != nil {
 		return pin, err
 	}
 	next := self.CurrentStore()
@@ -1054,8 +1055,7 @@ func (self *Sidecar) postConfigDelta(ctx context.Context, signed []byte) (*bridg
 		return nil, err
 	}
 	pin, nextErr = client.PostConfigDelta(ctx, signed)
-	var apiError *SidecarApiError
-	if errors.As(nextErr, &apiError) && (apiError.localStoreMoved() || apiError.localStore()) {
+	if sidecarLogIsElsewhere(nextErr) {
 		// the log is in neither place yet, as between its stop at the one and its start at the other
 		return nil, err
 	}

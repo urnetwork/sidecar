@@ -2800,8 +2800,8 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 	}
 	if err != nil {
 		apiErr := &SidecarApiError{}
-		// a log that moved refuses no statement (postPendingStatement)
-		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
+		// a log that is elsewhere refuses no statement (postPendingStatement)
+		if errors.As(err, &apiErr) && !sidecarLogIsElsewhere(err) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, err)
 		}
 		return nil, err
