@@ -81,7 +81,19 @@ func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
 	world.designated, world.owners = []sidecar.Id{fixture.adminId}, []sidecar.Id{fixture.adminId}
 	fixture.engine.deps.GateViews = world
 	// its own device placed the copy
-	fixture.engine.places.Remember(check.repoId, &sidecar.EvsRepoPlace{ClusterId: "meta-1", CreatorSidecarId: fixture.adminId})
+	place := &sidecar.EvsRepoPlace{ClusterId: "meta-1", CreatorSidecarId: fixture.adminId}
+	placeBytes, err := place.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := fixture.cluster.Head(fixture.ctx, sidecar.EvsPlaceKey(check.repoId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfMatch(fixture.ctx, sidecar.EvsPlaceKey(check.repoId), info.Etag, placeBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+	fixture.engine.places.Remember(check.repoId, place)
 	fixture.putRepoObject(&protocol.EvsRepoObject{
 		State: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, MigrationId: fixture.migrationId.Bytes(),
 		MigrationSourceGenesis: world.genesis[:],
