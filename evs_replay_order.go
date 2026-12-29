@@ -21,8 +21,9 @@
 //
 // What a ref's versions name is read once, before the first of them is sent. Held in memory are a few words for each
 // version that names another ref and for each git-mode ref, and once a ring was met, the paths that a held ref is held
-// back for, up to ReplayOrderMaxPathCount, each until the version that cites it is sent. The entry versions that stand
-// at a cited ref's paths are sealed rows in a move, whose rounds go on from them, and numbers in memory in a re-seed.
+// back for, up to ReplayOrderMaxPathCount, each until the version that cites it is sent or its ref stops. The entry
+// versions that stand at a cited ref's paths are sealed rows in a move, whose rounds go on from them, and numbers in
+// memory in a re-seed.
 //
 // Not safe for concurrent use.
 
@@ -381,7 +382,8 @@ func (self *evsReplayOrder) readAhead(pair *evsReplayOrderPair) (isRead bool, er
 	return true, nil
 }
 
-// Takes what the pair's sent versions cite out of its ahead.
+// Takes what the pair's sent versions cite out of its ahead, and gives back its memory with the last of them, since a map
+// keeps the room that it once had.
 func (self *evsReplayOrder) forgetSent(pair *evsReplayOrderPair) {
 	for 0 < len(pair.aheadCites) && pair.aheadCites[0].at < pair.next {
 		cite := pair.aheadCites[0]
@@ -391,6 +393,15 @@ func (self *evsReplayOrder) forgetSent(pair *evsReplayOrderPair) {
 		pair.aheadCites = pair.aheadCites[1:]
 		self.aheadCount -= 1
 	}
+	if len(pair.aheadCites) == 0 {
+		self.forget(pair)
+	}
+}
+
+// Gives back what a pair's ahead takes.
+func (self *evsReplayOrder) forget(pair *evsReplayOrderPair) {
+	self.aheadCount -= len(pair.aheadCites)
+	pair.ahead, pair.aheadCites = nil, nil
 }
 
 // Adds what one more version cites, or says that the named ref doesn't hold it yet.
@@ -558,6 +569,10 @@ func (self *evsReplayOrder) send(ctx context.Context, ref *evsReplayOrderRef) er
 	}
 	if isStopped {
 		ref.isStopped = true
+		for _, pair := range ref.names {
+			// its versions hold no ref back any more
+			self.forget(pair)
+		}
 		return nil
 	}
 	ref.sent = version
