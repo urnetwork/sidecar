@@ -20,6 +20,7 @@ const (
 	runSuffix = ".run.json"
 )
 
+// The keys of values, in no order.
 func mapKeys[V any](values map[string]V) iter.Seq[string] {
 	return maps.Keys(values)
 }
@@ -50,11 +51,12 @@ type Made struct {
 	Problems []error
 }
 
+// Notes what keeps an example from being right.
 func (self *Made) problem(format string, args ...any) {
 	self.Problems = append(self.Problems, fmt.Errorf(format, args...))
 }
 
-// Make reads the folder and says what should be in it. The error is one that keeps all of it from being made.
+// Reads the folder and says what should be in it. The error is one that keeps all of it from being made.
 func (self *Generator) Make() (*Made, error) {
 	made := &Made{Files: map[string]string{}}
 	areas, examples, err := self.read(made)
@@ -134,7 +136,7 @@ func (self *Generator) read(made *Made) ([]*Area, []*Example, error) {
 		if !isCase || strings.HasSuffix(entry.Name(), runSuffix) || entry.Name() == areasName {
 			continue
 		}
-		if !caseIdPattern.MatchString(caseId) {
+		if !caseIdPattern().MatchString(caseId) {
 			made.problem("%s/%s is named for no case", CasesFolder, entry.Name())
 			continue
 		}
@@ -230,7 +232,7 @@ func (self *Generator) findStale(made *Made, kept map[string]bool) error {
 			return nil
 		}
 		switch {
-		case folder == CasesFolder && strings.HasSuffix(base, runSuffix), folderPattern.MatchString(folder) && (base == readmeName || base == scriptName):
+		case folder == CasesFolder && strings.HasSuffix(base, runSuffix), folderPattern().MatchString(folder) && (base == readmeName || base == scriptName):
 			made.Stale = append(made.Stale, name)
 		case folder != CasesFolder:
 			made.problem("%s: no example makes this file", name)
@@ -239,7 +241,7 @@ func (self *Generator) findStale(made *Made, kept map[string]bool) error {
 	})
 }
 
-// Write puts the files into the folder, and takes out what is stale. It returns how many files changed.
+// Puts the files into the folder, and takes out what is stale. It returns how many files changed.
 func (self *Generator) Write(made *Made) (int, error) {
 	changed := 0
 	for _, name := range slices.Sorted(mapKeys(made.Files)) {
@@ -270,7 +272,7 @@ func (self *Generator) Write(made *Made) (int, error) {
 	return changed, nil
 }
 
-// Differences says which files are other than they should be, and changes none.
+// Says which files are other than they should be, and changes none.
 func (self *Generator) Differences(made *Made) []error {
 	differences := []error{}
 	for _, name := range slices.Sorted(mapKeys(made.Files)) {

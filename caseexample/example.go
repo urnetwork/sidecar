@@ -89,14 +89,14 @@ type Placeholder struct {
 }
 
 var (
-	caseIdPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
-	folderPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$`)
-	wordKeyForm   = regexp.MustCompile(`\[\[([^\]]*)\]\]`)
+	caseIdPattern = atFirstUse(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+	folderPattern = atFirstUse(`^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$`)
+	wordKeyForm   = atFirstUse(`\[\[([^\]]*)\]\]`)
 )
 
 // Reads the example of caseId in the examples' folder, nil where it has none.
 func ReadExample(examples string, caseId string) (*Example, error) {
-	if !caseIdPattern.MatchString(caseId) {
+	if !caseIdPattern().MatchString(caseId) {
 		return nil, nil
 	}
 	example := &Example{}
@@ -134,7 +134,7 @@ func (self *Example) check() error {
 		}
 	}
 	require(self.Test != "", "test: which test's run is shown")
-	require(folderPattern.MatchString(self.Folder), "folder: %q is no area/name in small letters, digits and hyphens", self.Folder)
+	require(folderPattern().MatchString(self.Folder), "folder: %q is no area/name in small letters, digits and hyphens", self.Folder)
 	require(0 < len(self.Steps), "steps: none")
 	for name, text := range map[string]string{"title": self.Title, "gives": self.Gives, "undo": self.Undo} {
 		require(strings.TrimSpace(text) != "", "%s: empty", name)
@@ -159,7 +159,7 @@ func (self *Example) check() error {
 	for _, placeholder := range self.Placeholders {
 		_, err := regexp.Compile(placeholder.Pattern)
 		require(err == nil && placeholder.Pattern != "", "placeholders: %q is no regular expression", placeholder.Pattern)
-		require(placeholderForm.MatchString(placeholder.Is), "placeholders: %q isn't written <like-this>", placeholder.Is)
+		require(placeholderForm().MatchString(placeholder.Is), "placeholders: %q isn't written <like-this>", placeholder.Is)
 	}
 	return errors.Join(problems...)
 }

@@ -27,11 +27,13 @@ type RunStep struct {
 	Screens  []*RunScreen  `json:"screens,omitempty"`
 }
 
+// A command as the person typed it, and what it printed, both in steady words.
 type RunCommand struct {
 	Typed   string `json:"typed"`
 	Printed string `json:"printed,omitempty"`
 }
 
+// What one screen of a device showed.
 type RunScreen struct {
 	Device string `json:"device"`
 	What   string `json:"what"`
@@ -177,6 +179,7 @@ func (self *Example) misfits(run *Run) []string {
 	return misfits
 }
 
+// The file of the run that the example of caseId shows.
 func runPath(examples string, caseId string) string {
 	return filepath.Join(examples, CasesFolder, caseId+".run.json")
 }
