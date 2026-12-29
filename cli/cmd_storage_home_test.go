@@ -147,6 +147,13 @@ func TestUrStorageMoveToADeviceThatIsNamedOrPicked(t *testing.T) {
 		}
 	}
 
+	// a move that comes to this computer waits for the device it comes from
+	comes := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")
+	comes.Source, comes.WaitsFor = sidecar.DaemonStorageStore{Mode: "network", HolderId: &scene.nasId, Name: "sam-tower"}, string(sidecar.StorageMoveWaitDevice)
+	if line := urStorageHomeProgressLine(comes); !strings.HasPrefix(line, "sam-tower isn't online. Open URnetwork there, and the move goes on") {
+		t.Errorf("a move that waits for the device it comes from: %q", line)
+	}
+
 	for device, want := range map[string]string{"old laptop": "old laptop isn't online", "tablet": "no device that can hold your storage"} {
 		migrations := &testUrMigrations{home: look}
 		if _, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", device}, "y"); !strings.Contains(refusal, want) || len(migrations.actsTaken()) != 0 {
