@@ -6531,8 +6531,9 @@ never     a query, which documents match it, or which trigrams documents share: 
        GET /evs/v1/repos/<id>/refs[?moved_after=<push sequence>], /log?ref=&since=
   POST /evs/v1/repos/<id>/slots/delete (admin, the team directory's included);  POST|DELETE /evs/v1/subscriptions
        EvsSubscriptionRequest, GET ?repo_id= EvsSubscriptionsReply (11.10's lease row)
-  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its through_version the one a
-       drop now would keep} -> 202 {preview_id}; 429 past evs_drop_previews_per_day; one at a time a repo, P2
+  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its map_parts empty, since the
+       answer gives them, its through_version the one a drop now would keep} -> 202 {preview_id}; 429 past
+       evs_drop_previews_per_day; one at a time a repo, P2
   GET  /evs/v1/repos/<id>/drops/preview/<preview_id> (admin) -> state, progress, list_match per path, versions,
        frees, shared, inline, packed, young, snapshot;  GET /evs/v1/repos/<id>/drops (r) -> each drop's state,
        progress and freed bytes, a held drop reading done and leaving the list when its done twin would (owner
