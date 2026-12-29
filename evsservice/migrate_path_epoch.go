@@ -432,6 +432,8 @@ func (self *EvsEngine) completeCommittedMigrationPathMap(attempt *pushAttempt, o
 	if err := self.promoteMigrationPathMap(request, attempt.cluster, checked); err != nil {
 		return migrationPathMapWriteFailed(request, err)
 	}
+	// step 8 queued the copy before its map stood, and only for the attempt that committed; later versions wait for it
+	self.queueEpochCopy(request.Ctx, request.RepoId, attempt.refId, checked.statement.Push.GetPathEpoch())
 	return true
 }
 
