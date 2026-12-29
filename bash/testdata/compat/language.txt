@@ -289,6 +289,7 @@ corner: x=aabb; p='+(a)'; echo ${x#+(a)} ${x#$p}
 corner: x=aabbaabb; for p in 'a*b' 'a*a' '??b' '[ab]*' '*b*' '[!b]*' ''; do echo "$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-} ${x/#$p/-} ${x/%$p/-}"; done
 corner: shopt -s nocasematch; x=aBab; echo ${x/b/-} ${x//B/-} ${x%b} ${x#A}
 normal: str="  trim me  "; str="${str#"${str%%[![:space:]]*}"}"; str="${str%"${str##*[![:space:]]}"}"; echo "[$str]"
+corner: export LC_ALL=C.UTF-8; x='héllo'; echo ${#x} ${x:1:1} ${x^^} ${x%lo}; [[ é == ? ]] && echo one; case é in ?) echo c;; esac; LC_ALL=C; echo ${#x}; [[ é == ? ]] || echo two
 
 ## for
 normal: for x in a b 'c d'; do echo "<$x>"; done
@@ -640,6 +641,8 @@ corner: sleep 0.1 & echo first; wait; jobs; echo $?; (sleep 0; echo sub) & wait 
 corner: yes | tail -n +5 | head -n 1; yes | cat -n | tail -n +5 | head -n 1; yes | tr y n | head -n 1
 corner: false | true | (exit 5); r=("${PIPESTATUS[@]}"); echo ${#r[@]} ${r[*]}
 normal: exec 3>&1; out=$( { echo out; echo err >&2; } 2>&1 1>&3 ); exec 3>&-; echo "[$out]"
+corner: { time true; } 2> /dev/null; echo x; x=$( { time true; } 2>&1 ); echo "$x" | grep -c real; TIMEFORMAT=%0R; time true; time -p true
+corner: time false; echo $?; time -- echo c > /tmp/o; cat /tmp/o
 
 ## quoting
 normal: x=5; echo '$x' "$x" \$x "\$x" '"' "'" \' \"
@@ -727,6 +730,7 @@ corner: read -n 0 x <<< abc; echo "$? [$x]"; read -n 9 x <<< ab; echo "$? [$x]";
 corner: f() { local x; read x; echo "in $x"; }; echo given | f; echo "[$x]"; read x; echo "$? [$x]"; read -ra a -d ';' <<< 'x y;z'; echo ${#a[@]}
 corner: printf 'caf\303\251 b\n' | { read a b; echo "$b $a"; }; printf '\377\n' | { read x; printf %s "$x" | od -An -tx1; }; read x <<< "$(printf '%05000d' 7)"; echo ${#x}
 corner: read -n 2 z <<< hello; echo $z; read -d : w <<< "k:v"; echo $w; read -r a b c <<< "one two three four"; echo "$c|$b|$a"; read -t 1 u < /dev/null; echo $?
+corner: export LC_ALL=C.UTF-8; read -n 1 a <<< éab; echo $a; read -n 2 a <<< éab; echo $a; read -N 3 a <<< éabc; echo $a
 
 ## redirections
 normal: echo one > /tmp/r; echo two >> /tmp/r; cat < /tmp/r; wc -l < /tmp/r
@@ -886,6 +890,7 @@ corner: help true > /dev/null; echo $?; history > /dev/null; echo $?; hash -r; e
 corner: export -p | grep HOME; declare -x Q=1; export -p | grep Q=; declare -p Q HOME; declare -p nosuch; echo $?; readonly R=2; readonly -p | grep R=; declare -r | grep R=; declare -u up=abc; echo $up; declare -l low=ABC; echo $low
 corner: exec 2>&1; missing-command; exit 7
 corner: cmd() { echo out; echo err >&2; return 7; }; o=$(cmd 2>/dev/null); echo "$o $?"; e=$(cmd 2>&1 >/dev/null); echo "$e $?"; cmd >/dev/null 2>&1 || echo "st $?"
+error: printf '#!/no/such\n' > v; chmod +x v; ./v; echo $?
 
 ## test
 normal: [ a = a ]

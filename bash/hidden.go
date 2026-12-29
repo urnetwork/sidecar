@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -26,6 +27,9 @@ const (
 	// Sets PIPESTATUS from the last command, unless a pipeline has set it.
 	pipesName = "pipes"
 	// Keeps the status of a pipeline's element, and sets PIPESTATUS from all.
+	// Begins to take the time of a command, and says how long it took.
+	clockName    = "clock"
+	timesName    = "times taken"
 	elementName  = "element"
 	pipelineName = "pipeline"
 	// Runs the trap of DEBUG.
@@ -89,6 +93,24 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		if variable := handler.Env.Get("PIPESTATUS"); !variable.IsSet() || !self.isFreshPipeline() {
 			self.quietly(ctx, "PIPESTATUS=("+strconv.Itoa(handler.LastExitStatus)+")")
 		}
+		return same
+	case clockName:
+		self.noteLock.Lock()
+		defer self.noteLock.Unlock()
+		if self.noteStarts == nil {
+			self.noteStarts = map[string][]time.Time{}
+		}
+		self.noteStarts[words[0]] = append(self.noteStarts[words[0]], time.Now())
+		return same
+	case timesName:
+		self.noteLock.Lock()
+		starts := self.noteStarts[words[0]]
+		took := time.Duration(0)
+		if last := len(starts) - 1; 0 <= last {
+			took, self.noteStarts[words[0]] = time.Since(starts[last]), starts[:last]
+		}
+		self.noteLock.Unlock()
+		self.sayTimes(handler, took, words[1] == "p")
 		return same
 	case elementName:
 		self.noteLock.Lock()
@@ -469,6 +491,59 @@ func quotedList(words []string) string {
 		quoted = append(quoted, quoteSource(word))
 	}
 	return "(" + strings.Join(quoted, " ") + ")"
+}
+
+// Says how long a command took, by TIMEFORMAT. How much of it a processor worked isn't known.
+func (self *script) sayTimes(handler interp.HandlerContext, took time.Duration, isShort bool) {
+	layout := "\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS"
+	if given := handler.Env.Get("TIMEFORMAT"); given.IsSet() {
+		layout = given.String()
+	}
+	if isShort {
+		layout = "real %2R\nuser %2U\nsys %2S"
+	}
+	if layout == "" {
+		return
+	}
+	out := strings.Builder{}
+	for i := 0; i < len(layout); i++ {
+		if layout[i] != '%' || i+1 == len(layout) {
+			out.WriteByte(layout[i])
+			continue
+		}
+		i += 1
+		digits, isLong := 3, false
+		if '0' <= layout[i] && layout[i] <= '9' && i+1 < len(layout) {
+			digits = min(3, int(layout[i]-'0'))
+			i += 1
+		}
+		if layout[i] == 'l' && i+1 < len(layout) {
+			isLong = true
+			i += 1
+		}
+		seconds := 0.0
+		switch layout[i] {
+		case '%':
+			out.WriteByte('%')
+			continue
+		case 'P':
+			out.WriteString("0.00")
+			continue
+		case 'R':
+			seconds = took.Seconds()
+		case 'U', 'S':
+		default:
+			self.complain(handler.Stderr, fmt.Sprintf("%sTIMEFORMAT: `%c': invalid format character", self.place().before(), layout[i]))
+			return
+		}
+		if isLong {
+			minutes := math.Floor(seconds / 60)
+			fmt.Fprintf(&out, "%.0fm%.*fs", minutes, digits, seconds-60*minutes)
+		} else {
+			fmt.Fprintf(&out, "%.*f", digits, seconds)
+		}
+	}
+	fmt.Fprintf(handler.Stderr, "%s\n", out.String())
 }
 
 // Runs a text with eval, prepared as a script's own is. before stands after the script's name in what bash says of the

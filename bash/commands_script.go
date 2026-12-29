@@ -84,7 +84,7 @@ func (self *shell) command(ctx context.Context, call *Call, name string) (Comman
 	}
 	words[0] = path.Base(words[0])
 	if self.commands[words[0]] == nil && !byEnv {
-		return nil, fmt.Errorf("%s: bad interpreter: No such file or directory", words[0])
+		return nil, errNoInterpreter
 	}
 	return func(ctx context.Context, call *Call) int {
 		if byEnv {

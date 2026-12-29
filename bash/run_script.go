@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
@@ -59,6 +60,8 @@ type script struct {
 	notes    []*note
 	// What the interpreter's inputs really are, by the files that stand for them. See streams.go.
 	realInputs map[any]io.Reader
+	// When the commands began whose time is taken, by their note.
+	noteStarts map[string][]time.Time
 	// What the last value of a place had at its end. See lineEnds.
 	noteLineEnds  map[*note]int
 	nameFunctions map[string]*note
@@ -213,7 +216,8 @@ func (self *script) ownVariables(args *scriptArgs) map[string]expand.Variable {
 		"UID": fixed(shellUserId), "EUID": fixed(shellUserId), "GID": text(""), "HOME": text(""), "HOSTNAME": text(self.host), "HOSTTYPE": text("x86_64"), "MACHTYPE": text("x86_64-pc-linux-gnu"),
 		"OSTYPE": text("linux-gnu"), "BASH": text("/usr/bin/bash"), "BASH_VERSION": text("5.2.37(1)-release"), "OPTERR": text("1"), "PS4": text("+ "),
 		"BASH_VERSINFO": {Set: true, ReadOnly: true, Kind: expand.Indexed, List: []string{"5", "2", "37", "1", "release", "x86_64-pc-linux-gnu"}},
-		"BASH_ARGV0":    text(self.name), "BASH_SUBSHELL": text("0"), "SECONDS": text("0"),
+		"SHELL":         text("/bin/bash"), "TERM": text("dumb"),
+		"BASH_ARGV0": text(self.name), "BASH_SUBSHELL": text("0"), "SECONDS": text("0"),
 		shellPidName: text(self.pid()), shellParentName: text("1"), shellFlagsName: text(flags), shellOptionsName: text(" "), shellDepthName: text("0"),
 		shellLinesName: {Set: true, ReadOnly: true, Kind: expand.Indexed, List: lineEndTexts()},
 	}
@@ -787,8 +791,8 @@ func (self *script) program(ctx context.Context, made *note, args []string) erro
 				text = "No such file or directory"
 			}
 		}
-		fmt.Fprintf(call.Stderr, "%s%s: %s\n", made.before(), shownCommand(name), text)
-		if err != errNoCommand {
+		fmt.Fprintf(call.Stderr, "%s%s: %s\n", made.before(), shownCommand(name, isByteEnvironment(call.environ)), text)
+		if err != errNoCommand && err != errNoInterpreter {
 			return interp.ExitStatus(StatusCannotRun)
 		}
 		if self.missing != nil {
@@ -801,11 +805,12 @@ func (self *script) program(ctx context.Context, made *note, args []string) erro
 	return self.runCommand(ctx, call, command)
 }
 
-// A command's name as bash shows it, where it has bytes that no terminal shows.
-func shownCommand(name string) string {
-	for i := range len(name) {
-		if name[i] < 0x20 || 0x7e < name[i] {
-			return quoteAnsi(name, true)
+// A command's name as bash shows it, where it has bytes that no terminal shows. bytes is for a locale without letters
+// above 0x7e.
+func shownCommand(name string, bytes bool) string {
+	for _, c := range name {
+		if c < 0x20 || c == 0x7f || c == utf8.RuneError || 0x7f < c && bytes {
+			return quoteAnsi(name, bytes || !utf8.ValidString(name))
 		}
 	}
 	return name

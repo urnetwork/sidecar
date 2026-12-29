@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
 )
@@ -118,7 +119,8 @@ func (self *builtinCall) readLine(ctx context.Context, input io.Reader, raw bool
 		}()
 	}
 	one, escaped := [1]byte{}, false
-	characters := 0
+	// what is there of a character, which may be several bytes
+	characters, begun, bytes := 0, []byte{}, self.isBytes(self.handler.Env)
 	for {
 		if ctx.Err() != nil {
 			return line, false, ctx.Err()
@@ -156,10 +158,11 @@ func (self *builtinCall) readLine(ctx context.Context, input io.Reader, raw bool
 		if self.settings.LineByteCount < len(line) {
 			return nil, false, errLineLimit
 		}
-		if self.bytes || c < 0x80 || 0xc0 <= c {
-			characters += 1
+		if begun = append(begun, c); !bytes && !utf8.FullRune(begun) {
+			continue
 		}
-		if characters == count && (self.bytes || c < 0x80) {
+		begun = begun[:0]
+		if characters += 1; characters == count {
 			return line, true, nil
 		}
 	}

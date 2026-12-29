@@ -82,7 +82,7 @@ func (self *preparer) testPart(statement *syntax.Stmt, expression syntax.TestExp
 				shown = []*syntax.Word{{Parts: []syntax.WordPart{&syntax.DblQuoted{Parts: self.textParts(self.textOf(left), left.Pos().Line())}}}, quotedWord(expression.Op.String()), quotedWord(self.textOf(right))}
 			}
 			wide := expands(left, right)
-			folds := self.uses.patterns || self.bytes
+			folds := self.uses.patterns || self.bytes || self.uses.locale
 			self.word(left)
 			self.word(right)
 			if folds {

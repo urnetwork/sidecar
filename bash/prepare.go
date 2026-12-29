@@ -35,8 +35,8 @@ const notePosition = 1 << 28
 
 // Whether a text uses something for which the tree has to say more, by what stands for it in the text.
 type usage struct {
-	pipes, traps, names, level, seconds, strict, stops, patterns, fields, aliases, functions, extended bool
-	debug, returns, traces                                                                             bool
+	pipes, traps, names, level, seconds, strict, stops, patterns, fields, aliases, functions, extended, locale bool
+	debug, returns, traces                                                                                     bool
 }
 
 func (self *usage) read(text string) {
@@ -55,6 +55,7 @@ func (self *usage) read(text string) {
 	self.stops = self.stops || setsOption(text, 'e') || has("errexit")
 	self.patterns = self.patterns || has("nocasematch")
 	self.extended = self.extended || has("extglob")
+	self.locale = self.locale || has("LC_ALL=", "LC_CTYPE=", "LANG=")
 	self.fields = self.fields || has("failglob", "GLOBIGNORE", "extglob") || splitsOtherwise(text)
 	self.aliases = self.aliases || has("alias")
 }
@@ -307,7 +308,23 @@ func (self *preparer) statement(statement *syntax.Stmt) (changed *syntax.Stmt, b
 	case *syntax.DeclClause:
 		self.declaration(statement, command)
 	case *syntax.TimeClause:
-		command.Stmt = self.one(command.Stmt)
+		// the interpreter writes the times to standard output
+		place := quotedWord(strconv.Itoa(self.addNote(self.note(statement))))
+		if command.Stmt != nil {
+			if call, ok := command.Stmt.Cmd.(*syntax.CallExpr); ok && 1 < len(call.Args) && len(call.Assigns) == 0 && call.Args[0].Lit() == "--" {
+				// which bash takes for -p too
+				call.Args, command.PosixFormat = call.Args[1:], true
+			}
+		}
+		form := ""
+		if command.PosixFormat {
+			form = "p"
+		}
+		timed := []*syntax.Stmt{hiddenStep(clockName, place)}
+		if command.Stmt != nil {
+			timed = append(timed, self.one(command.Stmt))
+		}
+		statement.Cmd = block(append(timed, hiddenStep(timesName, place, quotedWord(form)))...)
 	case *syntax.CoprocClause:
 		self.coprocess(statement, command)
 	}
@@ -513,7 +530,7 @@ func (self *preparer) choice(command *syntax.CaseClause) {
 	made := self.note(command.Word)
 	wide := expands(command.Word)
 	self.word(command.Word)
-	folds := self.uses.patterns || self.bytes
+	folds := self.uses.patterns || self.bytes || self.uses.locale
 	if folds {
 		command.Word = &syntax.Word{Parts: self.valued('c', made, asQuoted(command.Word.Parts)...)}
 	} else if wide {
@@ -968,12 +985,12 @@ func (self *preparer) parameter(part *syntax.ParamExp, quoted bool) []syntax.Wor
 		return &syntax.DblQuoted{Parts: []syntax.WordPart{&syntax.ParamExp{Dollar: part.Dollar, Param: part.Param, Index: part.Index}}}
 	}
 	switch {
-	case part.Length && self.bytes && single && name != "#" && name != "?":
+	case part.Length && (self.bytes || self.uses.locale) && single && name != "#" && name != "?":
 		return []syntax.WordPart{self.device('l', made, value())}
 	case part.Slice != nil:
 		_, simple := part.Slice.Length.(*syntax.Word)
 		simple = simple && isDigits(part.Slice.Length.(*syntax.Word).Lit()) || part.Slice.Length == nil
-		if single && (self.bytes || !simple) {
+		if single && (self.bytes || self.uses.locale || !simple) {
 			parts := []syntax.WordPart{&syntax.DblQuoted{Parts: self.expressionParts(part.Slice.Offset)}, quotedPart("\x02")}
 			if part.Slice.Length != nil {
 				parts = append(parts, &syntax.DblQuoted{Parts: self.expressionParts(part.Slice.Length)})
@@ -1116,7 +1133,7 @@ func (self *preparer) expansion(part *syntax.ParamExp, made *note, quoted bool, 
 			return self.valued('#', made, append(parts, quotedPart("\x02"), value())...)
 		}
 	case syntax.UpperFirst, syntax.UpperAll, syntax.LowerFirst, syntax.LowerAll:
-		if single && self.bytes && word == nil {
+		if single && (self.bytes || self.uses.locale) && word == nil {
 			letter := map[syntax.ParExpOperator]byte{syntax.UpperFirst: 'u', syntax.UpperAll: 'U', syntax.LowerFirst: 'o', syntax.LowerAll: 'L'}[part.Exp.Op]
 			return self.valued(letter, made, value())
 		}

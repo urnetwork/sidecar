@@ -219,6 +219,9 @@ func (self *script) device(ctx context.Context, word string) (io.ReadWriteCloser
 		}
 		return value(element)
 	case 'l':
+		if !self.isBytes(handler.Env) {
+			return value(strconv.Itoa(utf8.RuneCountInString(text)))
+		}
 		return value(strconv.Itoa(len(text)))
 	case 's':
 		return self.slice(handler, text, complain)
@@ -230,7 +233,7 @@ func (self *script) device(ctx context.Context, word string) (io.ReadWriteCloser
 	case 'A':
 		return value(assignedText(text, handler.Env.Get(text)))
 	case 'U', 'L', 'u', 'o', 't':
-		return value(self.recased(letter, text))
+		return value(recased(letter, text, self.isBytes(handler.Env)))
 	case '#':
 		parts := strings.SplitN(text, "\x02", 3)
 		return value(removeMatch(ctx, parts[2], self.untagged(parts[1]), parts[0], self.extended))
@@ -326,13 +329,21 @@ func (self *script) hasOption(environ expand.Environ, name string) bool {
 	return strings.Contains(environ.Get(shellOptionsName).String(), " "+name+" ")
 }
 
+// Whether each byte is a character for the shell now, which a script may change by LC_ALL.
+func (self *script) isBytes(environ expand.Environ) bool {
+	if !self.uses.locale {
+		return self.bytes
+	}
+	return isByteEnvironment(environ)
+}
+
 // A text or a pattern as case and [[ ]] hold them together: in small letters where nocasematch says so, and in a locale
 // of bytes with a character for each byte. A line's end is another character, since a substitution would lose the last.
 func (self *script) folded(environ expand.Environ, text string) string {
 	if self.uses.patterns && self.hasOption(environ, "nocasematch") {
 		text = strings.ToLower(text)
 	}
-	if !self.bytes {
+	if !self.isBytes(environ) {
 		return strings.ReplaceAll(text, "\n", "\ue000")
 	}
 	out := strings.Builder{}
@@ -346,11 +357,11 @@ func (self *script) folded(environ expand.Environ, text string) string {
 	return out.String()
 }
 
-func (self *script) recased(letter byte, text string) string {
+func recased(letter byte, text string, bytes bool) string {
 	change := func(text string, upper bool) string {
 		return strings.Map(func(c rune) rune {
 			switch {
-			case self.bytes && 0x7f < c:
+			case bytes && 0x7f < c:
 				return c
 			case upper:
 				return unicode.ToUpper(c)
@@ -387,8 +398,8 @@ func (self *script) recased(letter byte, text string) string {
 func (self *script) slice(handler interp.HandlerContext, text string, complain func(said string, exits bool) (io.ReadWriteCloser, error)) (io.ReadWriteCloser, error) {
 	parts := strings.SplitN(text, "\x02", 3)
 	value := parts[2]
-	characters := []rune(value)
-	if self.bytes {
+	characters, bytes := []rune(value), self.isBytes(handler.Env)
+	if bytes {
 		characters = characters[:0]
 		for i := range len(value) {
 			characters = append(characters, rune(value[i]))
@@ -420,7 +431,7 @@ func (self *script) slice(handler interp.HandlerContext, text string, complain f
 		}
 	}
 	taken := characters[from:end]
-	if !self.bytes {
+	if !bytes {
 		return &deviceValue{text: string(taken)}, nil
 	}
 	out := make([]byte, len(taken))

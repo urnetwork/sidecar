@@ -393,6 +393,7 @@ corner: printf '%Q %q\n' "a'b" $'a\tb' 2>&1
 corner: printf '%q\n' 'a"b' '$x' 'a\b' '-n' 'a=b' 'a;b' '[x]' '~a' 'a~'
 corner: env printf '%q\n' 'a b' "it's" '' $'a\nb'
 corner: printf '%.3q|\n' 'a b c'
+corner: LC_ALL=C.UTF-8; printf '%5s|%-5s|%.2s|\n' é é éa
 
 ## true false
 normal: true
@@ -496,6 +497,7 @@ corner: env -S 'echo \c x'; env -S 'echo "\c"'
 corner: env -a foo bash -c 'echo $0'; env --argv0=foo bash -c 'echo $0'
 error: env --default-signal=NOPE true
 corner: env -v -C dir A=1 pwd
+normal: env --help | head -n 1; env --version > /dev/null; echo $?
 
 ## printenv
 normal: printenv HOME
@@ -1006,6 +1008,9 @@ corner: date -u -d '2026-01-02 03:04:05' '+%z|%-z|%_z|%:z|%::z|%:::z|%::::z|%7z|
 corner: TZ=XYZ-5:30 date -d @0 '+%T %Z %z'; TZ='<+04>-4' date -d @0 '+%T %Z'; TZ=EST5EDT,M3.2.0,M11.1.0 date -d '2026-07-01' '+%Z %z'
 corner: TZ=America/New_York date -d '2026-03-08 02:30'
 corner: TZ=America/New_York date -d '2026-03-08 01:30 1 hour'
+normal: date --version > /dev/null 2>&1 && echo GNU || echo BSD
+normal: date --version | grep -q 'GNU coreutils' && echo GNU
+normal: date --help | head -n 1
 
 ## cal
 normal: cal 10 2026
@@ -1178,6 +1183,7 @@ corner: seq -f '%05g' -s, 3; seq -f 'a%gb%%' 2; seq -f '%.3f' 0 .1 .3
 error: seq -f '%zg' 2
 error: seq 1 0 3
 corner: seq 1e1 | tail -n 1; seq 1e-1 1; seq 0x3
+normal: seq --help | head -n 1; seq --version > /dev/null; echo $?
 
 ## factor
 normal: factor 12
@@ -1472,6 +1478,7 @@ corner: (cd dir; sha256sum in.txt > /tmp/i); sha256sum -c /tmp/i
 corner: (cd dir; sha256sum in.txt > /tmp/i); cd dir; sha256sum -c /tmp/i
 corner: sha256sum *.log
 corner: sha256sum a.txt > a.txt; cat a.txt
+normal: sha256sum --help | head -n 1; sha256sum --version > /dev/null; echo $?
 
 ## sha384sum
 normal: sha384sum a.txt

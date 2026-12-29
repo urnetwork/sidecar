@@ -23,6 +23,8 @@ var (
 	errHoldLimit = errors.New("too large to hold in memory")
 	errLineLimit = errors.New("a line is too long")
 	errNoCommand = errors.New("No such file or directory")
+	// A script that names a program which isn't there.
+	errNoInterpreter = errors.New("cannot execute: required file not found")
 )
 
 // An error in the words GNU's commands use for it, without the path io/fs puts before it.

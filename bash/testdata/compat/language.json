@@ -1903,6 +1903,13 @@
   }
  },
  {
+  "script": "export LC_ALL=C.UTF-8; x='héllo'; echo ${#x} ${x:1:1} ${x^^} ${x%lo}; [[ é == ? ]] && echo one; case é in ?) echo c;; esac; LC_ALL=C; echo ${#x}; [[ é == ? ]] || echo two",
+  "real": {
+   "stdout": "5 é HÉLLO hél\none\nc\n6\ntwo\n",
+   "status": 0
+  }
+ },
+ {
   "script": "for x in a b 'c d'; do echo \"<$x>\"; done",
   "real": {
    "stdout": "<a>\n<b>\n<c d>\n",
@@ -3454,6 +3461,25 @@
   }
  },
  {
+  "script": "{ time true; } 2> /dev/null; echo x; x=$( { time true; } 2>&1 ); echo \"$x\" | grep -c real; TIMEFORMAT=%0R; time true; time -p true",
+  "real": {
+   "stdout": "x\n1\n",
+   "stderr": "0\nreal 0.00\nuser 0.00\nsys 0.00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "time false; echo $?; time -- echo c > /tmp/o; cat /tmp/o",
+  "real": {
+   "stdout": "1\nc\n",
+   "stderr": "\nreal\t0m0.000s\nuser\t0m0.000s\nsys\t0m0.000s\nreal 0.00\nuser 0.00\nsys 0.00\n",
+   "status": 0,
+   "changes": [
+    "file a3a5e715f0cc574a /tmp/o"
+   ]
+  }
+ },
+ {
   "script": "x=5; echo '$x' \"$x\" \\$x \"\\$x\" '\"' \"'\" \\' \\\"",
   "real": {
    "stdout": "$x 5 $x $x \" ' ' \"\n",
@@ -3966,6 +3992,13 @@
   "script": "read -n 2 z <<< hello; echo $z; read -d : w <<< \"k:v\"; echo $w; read -r a b c <<< \"one two three four\"; echo \"$c|$b|$a\"; read -t 1 u < /dev/null; echo $?",
   "real": {
    "stdout": "he\nk\nthree four|two|one\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "export LC_ALL=C.UTF-8; read -n 1 a <<< éab; echo $a; read -n 2 a <<< éab; echo $a; read -N 3 a <<< éabc; echo $a",
+  "real": {
+   "stdout": "é\néa\néab\n",
    "status": 0
   }
  },
@@ -5160,6 +5193,17 @@
   "real": {
    "stdout": "out 7\nerr 7\nst 7\n",
    "status": 0
+  }
+ },
+ {
+  "script": "printf '#!/no/such\\n' > v; chmod +x v; ./v; echo $?",
+  "real": {
+   "stdout": "127\n",
+   "stderr": "bash: line 1: ./v: cannot execute: required file not found\n",
+   "status": 0,
+   "changes": [
+    "file a45ae4136c85125d /evs/plum/v"
+   ]
   }
  },
  {

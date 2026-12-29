@@ -78,10 +78,18 @@ func (self *Call) FailFiles(folder string, err error) int {
 
 // Reads the words' options. After a mistake it has said so, and the status is what the command ends with.
 func (self *Call) options(spec optionSpec) (*options, int) {
+	_, isCoreutils := coreutilsUsages[self.Name]
+	if isCoreutils {
+		spec = withAbout(spec)
+	}
 	parsed, err := parseOptions(self.Args, spec)
 	if err != nil {
 		self.Fail("%s", err)
 		return nil, spec.usageStatus()
+	}
+	if kind := parsed.last("help", "version"); isCoreutils && kind != "" {
+		self.aboutCoreutils(kind, spec)
+		return nil, 0
 	}
 	return parsed, 0
 }
@@ -104,7 +112,7 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 	command, err := self.shell.command(ctx, &call, args[0])
 	if err != nil {
 		name, text, status := quoteName(args[0]), errorText(err), StatusCannotRun
-		if err == errNoCommand {
+		if err == errNoCommand || err == errNoInterpreter {
 			text, status = "No such file or directory", StatusNotFound
 		}
 		switch self.Name {

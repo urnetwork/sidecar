@@ -430,7 +430,8 @@ func formatWords(ctx context.Context, call *Call) int {
 				return call.Fail("%s", errHoldLimit)
 			}
 			text = rest
-			one.bytes = bytes
+			// in every locale
+			one.bytes = true
 			switch one.letter {
 			case 's':
 				out.WriteString(one.text(next()))

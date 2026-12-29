@@ -72,7 +72,7 @@ func loginName(ctx context.Context, call *Call) int {
 }
 
 func hostName(ctx context.Context, call *Call) int {
-	parsed, _ := call.options(optionSpec{short: "aAdfF:iIsbyV", long: map[string]string{"alias": "a", "all-fqdns": "A", "domain": "d", "fqdn": "f", "long": "f", "file=": "F", "ip-address": "i",
+	parsed, _ := call.options(optionSpec{short: "aAdfF:iIsbyVh", long: map[string]string{"alias": "a", "all-fqdns": "A", "domain": "d", "fqdn": "f", "long": "f", "file=": "F", "ip-address": "i",
 		"all-ip-addresses": "I", "short": "s", "boot": "b", "yp": "y", "nis": "y"}})
 	if parsed == nil {
 		return 255
