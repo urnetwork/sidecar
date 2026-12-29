@@ -256,6 +256,14 @@ func (self *ConnectionStore) listServices(ctx context.Context, memberId Id) ([]*
 	})
 }
 
+// list for what a person does or is shown, read again as listServices is: a repo that another of their devices makes or
+// deletes at that moment is no answer about their connections.
+func (self *ConnectionStore) listSettled(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
+	return listSettledRepos(ctx, self.clock, self.settings.ListRepoWait, self.settings.ListRepoWaitCount, func() ([]*ConnectionEntry, error) {
+		return self.list(ctx, memberId)
+	})
+}
+
 // The connections of kind among memberId's secret repos, in list's order.
 func (self *ConnectionStore) listKind(ctx context.Context, memberId Id, kind ConnectionKind) ([]*ConnectionEntry, error) {
 	entries, err := self.list(ctx, memberId)
@@ -327,7 +335,7 @@ func connectionRepoHoldsNone(err error) bool {
 func connectionRepoUnsettled(err error) bool {
 	return errors.Is(err, ErrGkmNoRepo) || errors.Is(err, ErrGkmKeyMissing) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
-		(errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused)
+		(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, errGkmNoServiceToken)) && sidecarServiceTokenRefusalOf(err).scopeRefused
 }
 
 // What list reads of a person's secret repos, listed again while its error says that one of them is still settling
