@@ -795,10 +795,11 @@ func (self *goAppTestNetwork) sentCount() int {
 // What a Go app of the test's does, in place of a file's bytes: it has the file's end of the pipe, and its calls go the
 // way that an engine's do.
 type goAppTestProgram struct {
-	t    *testing.T
-	ctx  context.Context
-	run  *GoAppEngineRun
-	pipe *wire.Pipe
+	t     *testing.T
+	world *goAppTestWorld
+	ctx   context.Context
+	run   *GoAppEngineRun
+	pipe  *wire.Pipe
 	// what goes to the app, in its order
 	toApp *goAppTestQueue
 }
@@ -964,7 +965,7 @@ func (self *goAppTestEngine) RunGoApp(ctx context.Context, run *GoAppEngineRun) 
 	}()
 	ended := make(chan int, 1)
 	go func() {
-		ended <- program(&goAppTestProgram{t: self.world.t, ctx: ctx, run: run, pipe: pipe, toApp: toApp})
+		ended <- program(&goAppTestProgram{t: self.world.t, world: self.world, ctx: ctx, run: run, pipe: pipe, toApp: toApp})
 	}()
 	select {
 	case code := <-ended:
@@ -1035,6 +1036,8 @@ type goAppTestWorld struct {
 
 	stateLock    sync.Mutex
 	filePrograms map[string]func(program *goAppTestProgram) int
+	// the programs' calls to follow a folder that have no answer yet
+	watchCallCount int
 }
 
 const goAppTestSource = "// ur.device ur.evs ur.tls ur.mail\npackage main\n"
