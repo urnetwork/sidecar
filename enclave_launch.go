@@ -633,7 +633,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	}
 	if verdict == nil || verdict.Id != disclosure || !verdict.Asks || verdict.Version == 0 ||
 		verdict.Scope != ComputeDisclosureScopePerson ||
-		(quote.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
+		(quote.Provider == EnclaveProviderCathedral && verdict.Version < enclaveCathedralOfferedVersion) {
 		return nil, &DisclosureRequiredError{Id: disclosure, Scope: ComputeDisclosureScopePerson}
 	}
 	if verdict.Page != nil && !verdict.Covered {
