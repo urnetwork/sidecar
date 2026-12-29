@@ -3558,6 +3558,10 @@ version 0's.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
+- The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
+  for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
+  skills' opening check holds nothing back. The marks and the 239 say which tests version 0 had of its own, and leave out
+  no other.
 - SITE-8 gates this release. SITE-9 and SITE-10 don't: they gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
 - HOME-13 gates this release ([owner decision 1655](DESIGN.md#od-1655) and [1683](DESIGN.md#od-1683)).
