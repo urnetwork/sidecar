@@ -191,6 +191,10 @@ var recordApartReaders = map[string]string{
 
 // Functions that have an `apart` of their own, which is no record's: each by the one expression that is skipped in it.
 var recordOtherAparts = map[string]string{
+	"evs_reseed.go Reseed":                      "run.apart",
+	"evs_reseed_dropped.go askStored":           "self.apart",
+	"evs_reseed_dropped.go holdToStored":        "self.apart",
+	"evs_reseed_dropped.go readWithheld":        "self.apart",
 	"harness_attached_dispatch.go checkTask":    "session.apart",
 	"harness_attached_new_session.go admission": "self.apart",
 	"harness_busy.go Offer":                     "folder.apart",
