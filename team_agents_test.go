@@ -65,7 +65,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 	world.install()
 	authority := &testTeamAgentsAuthority{testBridgeFileAuthority: &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: net}}
 	t.Cleanup(sidecar.InstallAuthority(authority))
-	config := &ConfigClient{}
+	config := &ConfigClient{wake: make(chan struct{}, 1), position: NewMonitorValue(net.log.Pin().GetVersion())}
 	config.configLog.Store(net.log)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
