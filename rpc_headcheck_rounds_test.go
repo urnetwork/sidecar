@@ -192,35 +192,34 @@ func TestHeadCheckStartRoundRunsAgainUntilAWitness(t *testing.T) {
 		{name: "refused once", refusedCount: 1, wantRounds: 2},
 		{name: "refused each time", refusedCount: headCheckStartRoundCount, wantRounds: headCheckStartRoundCount},
 	} {
-		t.Run(check.name, func(t *testing.T) {
-			world := newTestHeadCheckWorldOf(t, 10)
-			world.hearsState = true
-			phone := world.add(testMainChain, 10, nil)
-			laptop := world.add(testMainChain, 10, nil)
-			laptop.awaitRounds(1)
-			awaitTestPage(t, "the start to wait for someone to pick", laptop.awaitCount, func(count int) bool { return count == 1 })
-			phone.source.setPeer(laptop.sidecarId, HeadCheckPeer{Admitted: true, Parked: true})
-			laptop.knows(HeadCheckCandidate{SidecarId: phone.sidecarId, Own: true, SharesRepo: true})
-			for round := 1; round <= check.wantRounds; round += 1 {
-				laptop.awaitRounds(uint64(1 + round))
-				if refused := round <= check.refusedCount; laptop.stop.WitnessedAt().IsZero() != refused {
-					t.Fatalf("round %d of the start: witnessed at %s", round, laptop.stop.WitnessedAt())
-				}
-				if round == check.refusedCount {
-					phone.source.setPeer(laptop.sidecarId, HeadCheckPeer{Admitted: true})
-				}
-				if round < check.wantRounds {
-					laptop.clock.Advance(laptop.settings.HeadCheckTimeout)
-				}
+		t.Log(check.name)
+		world := newTestHeadCheckWorldOf(t, 10)
+		world.hearsState = true
+		phone := world.add(testMainChain, 10, nil)
+		laptop := world.add(testMainChain, 10, nil)
+		laptop.awaitRounds(1)
+		awaitTestPage(t, "the start to wait for someone to pick", laptop.awaitCount, func(count int) bool { return count == 1 })
+		phone.source.setPeer(laptop.sidecarId, HeadCheckPeer{Admitted: true, Parked: true})
+		laptop.knows(HeadCheckCandidate{SidecarId: phone.sidecarId, Own: true, SharesRepo: true})
+		for round := 1; round <= check.wantRounds; round += 1 {
+			laptop.awaitRounds(uint64(1 + round))
+			if refused := round <= check.refusedCount; laptop.stop.WitnessedAt().IsZero() != refused {
+				t.Fatalf("round %d of the start: witnessed at %s", round, laptop.stop.WitnessedAt())
 			}
-			// no further round of the start runs before the interval's
-			laptop.clock.Advance(laptop.settings.HeadCheckTimeout)
-			laptop.clock.Advance(laptop.settings.HeadCheckInterval - laptop.settings.HeadCheckTimeout)
-			laptop.awaitRounds(uint64(2 + check.wantRounds))
-			if count := len(laptop.sentHeadChecks(t)); count != check.wantRounds+1 || laptop.stop.WitnessedAt() != laptop.clock.Now() {
-				t.Fatalf("%d HeadChecks for %d rounds of the start and one interval, witnessed at %s", count, check.wantRounds, laptop.stop.WitnessedAt())
+			if round == check.refusedCount {
+				phone.source.setPeer(laptop.sidecarId, HeadCheckPeer{Admitted: true})
 			}
-		})
+			if round < check.wantRounds {
+				laptop.clock.Advance(laptop.settings.HeadCheckTimeout)
+			}
+		}
+		// no further round of the start runs before the interval's
+		laptop.clock.Advance(laptop.settings.HeadCheckTimeout)
+		laptop.clock.Advance(laptop.settings.HeadCheckInterval - laptop.settings.HeadCheckTimeout)
+		laptop.awaitRounds(uint64(2 + check.wantRounds))
+		if count := len(laptop.sentHeadChecks(t)); count != check.wantRounds+1 || laptop.stop.WitnessedAt() != laptop.clock.Now() {
+			t.Fatalf("%d HeadChecks for %d rounds of the start and one interval, witnessed at %s", count, check.wantRounds, laptop.stop.WitnessedAt())
+		}
 	}
 }
 

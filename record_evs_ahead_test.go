@@ -158,29 +158,23 @@ func TestAReadersWaitEndsWhereTheLogCannotGoOn(t *testing.T) {
 		return done
 	}
 	read, other := wait(client.waitForReadersPin), wait(client.WaitForPin)
+	// each asks only of the follows that end from here on
+	const readWaits = "sidecar.(*ConfigClient).waitAppliedUnless < sidecar.(*ConfigClient).waitForReadersPin"
+	const otherWaits = "sidecar.(*ConfigClient).waitApplied < sidecar.(*ConfigClient).WaitForPin"
+	awaitTestParked(t, "a read's wait", "select", readWaits, read)
+	awaitTestParked(t, "a wait that is no read's", "select", otherWaits, other)
 	if err := client.CatchUp(ctx); err == nil {
 		t.Fatal("a follow read a head that nobody serves")
 	}
-	select {
-	case err := <-read:
-		t.Fatalf("a read gave up on a log that has only just stopped: %v", err)
-	default:
-	}
+	awaitTestParked(t, "a read's wait for a log that has only just stopped", "select", readWaits, read)
 	world.clock.Advance(2 * DefaultConfigClientSettings().FollowTimeout)
-	for ended := false; !ended; {
-		// a follow that ended before the wait looked is no answer to it
-		if err := client.CatchUp(ctx); err == nil {
-			t.Fatal("a follow read a head that nobody serves")
-		}
-		select {
-		case err := <-read:
-			if !errors.Is(err, ErrConfigHeadUnavailable) {
-				t.Fatalf("the read's wait ended with %v", err)
-			}
-			ended = true
-		case <-time.After(10 * time.Millisecond):
-		}
+	if err := client.CatchUp(ctx); err == nil {
+		t.Fatal("a follow read a head that nobody serves")
 	}
+	if err := <-read; !errors.Is(err, ErrConfigHeadUnavailable) {
+		t.Fatalf("the read's wait ended with %v", err)
+	}
+	awaitTestParked(t, "a wait that is no read's, for a log that stopped long ago", "select", otherWaits, other)
 	setAway(false)
 	if err := client.CatchUp(ctx); err != nil {
 		t.Fatal(err)

@@ -2389,44 +2389,43 @@ func TestStorageExportLeavesAStoreThatIsNotInUseAlone(t *testing.T) {
 			storageCurrentTestDesignate(device, ownId, "desk")
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			net := newStorageJoinTestNet(t, "network of a store left open", "owner")
-			net.consentedMember("member")
-			holder := newStorageCurrentRemoteTestHolder(t, newStorageExportTestHolder(t, net, len(net.entries)))
-			device := newStorageExportTestDevice(t, net, net.owner, holder)
-			(&storageJoinTestDevice{t: t, device: net.owner, networkId: net.networkId, instance: device.instance, sidecar: device}).keepsItsKeys()
-			left := &storageExportTestStoreLeft{}
-			leg := &sidecarConnectLeg{}
-			if err := leg.addComponent(&storageComponent{sidecar: device, service: left}); err != nil {
+		t.Log(c.name)
+		net := newStorageJoinTestNet(t, "network of a store left open", "owner")
+		net.consentedMember("member")
+		holder := newStorageCurrentRemoteTestHolder(t, newStorageExportTestHolder(t, net, len(net.entries)))
+		device := newStorageExportTestDevice(t, net, net.owner, holder)
+		(&storageJoinTestDevice{t: t, device: net.owner, networkId: net.networkId, instance: device.instance, sidecar: device}).keepsItsKeys()
+		left := &storageExportTestStoreLeft{}
+		leg := &sidecarConnectLeg{}
+		if err := leg.addComponent(&storageComponent{sidecar: device, service: left}); err != nil {
+			t.Fatal(err)
+		}
+		device.leg = leg
+		c.during(t, device, net.owner.sidecarId)
+		export := func() (*StorageExportResult, int, error) {
+			root := t.TempDir()
+			folder, err := NewStorageDirFolder(root)
+			if err != nil {
 				t.Fatal(err)
 			}
-			device.leg = leg
-			c.during(t, device, net.owner.sidecarId)
-			export := func() (*StorageExportResult, int, error) {
-				root := t.TempDir()
-				folder, err := NewStorageDirFolder(root)
-				if err != nil {
-					t.Fatal(err)
-				}
-				result, exportErr := device.StorageExport(t.Context(), folder, nil)
-				entries, err := os.ReadDir(root)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return result, len(entries), exportErr
+			result, exportErr := device.StorageExport(t.Context(), folder, nil)
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
 			}
-			result, _, err := export()
-			if err != nil || result.Manifest == nil || !holder.sawRoute(http.MethodGet, "/evs/v1/store/objects") {
-				t.Fatalf("the export of the store in use: %+v, %v", result, err)
-			}
-			holder.goAway()
-			if result, count, err := export(); !errors.Is(err, ErrStorageHolderOffline) || result != nil || count != 0 {
-				t.Errorf("an export while the store in use is away: %+v, %d written, %v", result, count, err)
-			}
-			if left.exports != 0 {
-				t.Errorf("the store that isn't in use was exported %d times", left.exports)
-			}
-		})
+			return result, len(entries), exportErr
+		}
+		result, _, err := export()
+		if err != nil || result.Manifest == nil || !holder.sawRoute(http.MethodGet, "/evs/v1/store/objects") {
+			t.Fatalf("the export of the store in use: %+v, %v", result, err)
+		}
+		holder.goAway()
+		if result, count, err := export(); !errors.Is(err, ErrStorageHolderOffline) || result != nil || count != 0 {
+			t.Errorf("an export while the store in use is away: %+v, %d written, %v", result, count, err)
+		}
+		if left.exports != 0 {
+			t.Errorf("the store that isn't in use was exported %d times", left.exports)
+		}
 	}
 }
 
