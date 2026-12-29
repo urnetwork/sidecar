@@ -296,8 +296,7 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 			if plan && choice.Reviewer.Model != "auto" {
 				return nil, err
 			}
-			var refusal *InferError
-			if run != nil && errors.As(err, &refusal) && refusal.Code == InferErrorInsufficientQuota && refusal.Reason == InferQuotaReasonBudget {
+			if run != nil && offer.lacksRoom(err) {
 				short = append(short, offer)
 			}
 			continue
@@ -308,12 +307,18 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 }
 
 // Even the single-call eligibility check can encounter too little room.
-// Offer a raise only if the other selection rules allow a blocked model.
-// No blocked model is ever returned to the caller.
+// Offer a raise only if the other selection rules allow a blocked model,
+// and name the budget it lacks with what is left. No blocked model is ever
+// returned to the caller.
 func harnessReviewCheckedOffers(model string, workers []*InferCatalogResolution, mentor *InferCatalogResolution, offers, short []harnessReviewOffer) (*harnessReviewPick, error) {
 	pick, err := harnessPickReviewer(model, workers, mentor, offers)
 	if errors.Is(err, ErrHarnessReviewUnavailable) && len(short) > 0 {
-		if _, wouldUse := harnessPickReviewer(model, workers, mentor, short); wouldUse == nil {
+		if blocked, wouldUse := harnessPickReviewer(model, workers, mentor, short); wouldUse == nil {
+			for _, offer := range short {
+				if offer.selection == blocked.selection && offer.exceeded != nil {
+					return nil, harnessReviewReservationError(offer.exceeded)
+				}
+			}
 			return nil, harnessReviewReservationError(ErrBudgetExceeded)
 		}
 	}
