@@ -14,8 +14,9 @@
 //     never between tokens.
 //   - inferEnginePool, the helper's: the model's engines, each running one call at a time with one live conversation,
 //     since interleaved conversations on one engine lose state (#2807). A call goes to the idle engine that holds its
-//     agent's conversation, else to an idle one holding none, else to the idle one used least recently, whose
-//     conversation it closes, to be reopened from that agent's saved messages at its next turn.
+//     agent's conversation, else to an idle one that has read its opening (infer_engine_opening.go), since reading that
+//     takes longest, and among those that are left to one holding no conversation, else to the one used least recently,
+//     whose conversation it closes, to be reopened from that agent's saved messages at its next turn.
 //
 // Both are safe for concurrent use.
 
@@ -143,6 +144,8 @@ type inferEngineInstance struct {
 	// whose conversation it is, and a hash of what it holds
 	key     string
 	history [sha256.Size]byte
+	// what it has read once for conversations to start from
+	openings *inferEngineOpenings
 	// when a call last held it, on the pool's count
 	used uint64
 }
@@ -156,6 +159,13 @@ func (self *inferEngineInstance) closeConversation() {
 	}
 }
 
+// Frees the engine and all that it holds, once no call does.
+func (self *inferEngineInstance) close() {
+	self.closeConversation()
+	self.openings.close()
+	self.model.close()
+}
+
 // A loaded model's engines.
 type inferEnginePool struct {
 	stateLock sync.Mutex
@@ -164,30 +174,34 @@ type inferEnginePool struct {
 	count uint64
 }
 
-// A pool over models, one engine each.
-func newInferEnginePool(models []inferEngineModel) *inferEnginePool {
+// A pool over models, one engine each, loaded with settings.
+func newInferEnginePool(models []inferEngineModel, settings *inferEngineLoadSettings) *inferEnginePool {
 	pool := &inferEnginePool{}
 	for _, model := range models {
-		pool.instances = append(pool.instances, &inferEngineInstance{model: model})
+		pool.instances = append(pool.instances, &inferEngineInstance{model: model, openings: newInferEngineOpenings(model, settings)})
 	}
 	return pool
 }
 
-// An idle engine for a call of key, now held by it: the one holding key's conversation, else one holding none, else
-// the one used least recently, whose conversation the caller closes before it opens its own. nil where every engine is
-// busy.
-func (self *inferEnginePool) acquire(key string) *inferEngineInstance {
+// An idle engine for a call of key whose opening is opening, now held by it: the one holding key's conversation, else one
+// that has read the opening, and of what is left one holding no conversation, else the one used least recently, whose
+// conversation the caller closes before it opens its own. nil where every engine is busy.
+func (self *inferEnginePool) acquire(key string, opening [sha256.Size]byte) *inferEngineInstance {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	var chosen *inferEngineInstance
 	rank := func(instance *inferEngineInstance) int {
-		switch {
-		case instance.conversation != nil && instance.key == key:
+		if instance.conversation != nil && instance.key == key {
 			return 0
-		case instance.conversation == nil:
-			return 1
 		}
-		return 2
+		rank := 1
+		if !instance.openings.holds(opening) {
+			rank += 2
+		}
+		if instance.conversation != nil {
+			rank += 1
+		}
+		return rank
 	}
 	for _, instance := range self.instances {
 		if instance.busy {
@@ -206,8 +220,9 @@ func (self *inferEnginePool) acquire(key string) *inferEngineInstance {
 	return chosen
 }
 
-// Gives instance back.
+// Gives instance back, without its openings where the device is short of memory.
 func (self *inferEnginePool) release(instance *inferEngineInstance) {
+	instance.openings.trim()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	instance.busy = false
