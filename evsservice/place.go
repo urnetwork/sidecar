@@ -339,30 +339,26 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		case !same:
 			return false, true, nil
 		case len(migration.sourceGenesis) != 0:
-			same, err = self.mergeArrives(request, cluster, held, migration)
+			same, err = self.mergeArrives(request, cluster, read, migration)
 			return same, true, err
 		case !migration.whole && sidecar.EvsRepoWholeArrival(held.GetState()):
 			return false, true, nil
 		}
 		// a retry of a whole one may find its own arrival already sealed
 		isArrival := evsRepoArrives(held.GetState(), migration.whole)
-		returned := false
+		mayLand := false
 		if isMigration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
 			// leaves to the migration engine (§11.12's same-id row), never this place row
-			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
-				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, migration.whole, request.Now()))
+			held, mayLand, err = self.arriveAgain(request, cluster, read, decideArriveAgain(migration.id, migration.whole, request.Now()))
 			if err != nil {
 				return false, true, err
 			}
-			// a removal's first delete comes evsShredSettleWait after the move away at the earliest
-			returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
-			held = arrived.Object
 			same = evsRepoArrives(held.GetState(), migration.whole)
 		}
 		if isMigration && same {
-			if err := self.awaitRemovedCopy(request, cluster, held, returned); err != nil {
+			if err := self.awaitRemovedCopy(request, cluster, held, mayLand); err != nil {
 				return false, true, err
 			}
 		}
@@ -418,20 +414,51 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	}
 }
 
+// Turns the tombstone that read holds arriving by decide: repo/ after it, and whether a delete of the copy that moved
+// away may still land then (evsRemovalMayLand), by the tombstone that the write replaced.
+func (self *EvsEngine) arriveAgain(request *EvsRequest, cluster sidecar.BlobCluster, read *EvsRepoRead, decide repoDecide) (*protocol.EvsRepoObject, bool, error) {
+	tombstone := read
+	arrived, err := transitionRepo(request.Ctx, cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
+		self.p0Class(cluster, sidecar.WriteP0KindLifecycle), func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			next, err := decide(read)
+			if next != nil {
+				tombstone = read
+			}
+			return next, err
+		})
+	if err != nil {
+		return nil, false, err
+	}
+	return arrived.Object, evsRemovalMayLand(tombstone, request.Now()), nil
+}
+
+// Whether a delete of a repo that moved away may still land at now, after its tombstone turned arriving. The removal's
+// first delete comes evsShredSettleWait after the move at the earliest. Its last one is sent before the tombstone says
+// done, so none is on its way once that was written evsShredSettleWait ago: the time a delete takes to land, and as
+// much again for a store's clock that is behind this one.
+func evsRemovalMayLand(tombstone *EvsRepoRead, now time.Time) bool {
+	if tombstone.Object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE && !tombstone.WrittenAt.IsZero() &&
+		evsShredSettleWait <= now.Sub(tombstone.WrittenAt) {
+		return false
+	}
+	return evsRemovalDeleteWait <= now.Sub(time.UnixMilli(tombstone.Object.GetStateMs()))
+}
+
 // Whether an arrival may take what stands of the repo as its own: nil, or BUSY with the wait. While a removal takes the
 // history apart the repo does not turn arriving at all (decideArriveAgain), so what stands here is all of it, its keys
 // gone or not, or nothing. A removal of the copy that moved away reads repo/ before each delete, so once repo/ is
 // arriving it sends none, but one it sent before may land until evsRemovalDeleteWait after its read (shred.go). So
-// until evsShredSettleWait after the arrival's start, the call that turned the tombstone arriving, which returned says,
-// answers 429, and the driver, which rides out a 429, copies nothing before that; and so does a later call that still
-// finds an object older than the arrival. A repo that is new here holds none and waits for nothing.
-func (self *EvsEngine) awaitRemovedCopy(request *EvsRequest, cluster sidecar.BlobCluster, object *protocol.EvsRepoObject, returned bool) error {
+// until evsShredSettleWait after the arrival's start, the call that turned the tombstone arriving answers 429 where
+// mayLand says that one may be on its way, and the driver, which rides out a 429, copies nothing before that; and so does
+// a call that still finds an object older than the arrival. A copy whose removal ended long ago and a repo that is new
+// here hold none and wait for nothing: a storage brings its repos one after another, and each wait would add to its move.
+func (self *EvsEngine) awaitRemovedCopy(request *EvsRequest, cluster sidecar.BlobCluster, object *protocol.EvsRepoObject, mayLand bool) error {
 	arrivedAt := time.UnixMilli(object.GetStateMs())
 	wait := arrivedAt.Add(evsShredSettleWait).Sub(request.Now())
 	if wait <= 0 {
 		return nil
 	}
-	if !returned {
+	if !mayLand {
 		// the store dates its objects by its own clock, and in whole seconds in some answers
 		older := arrivedAt.Add(-evsShredSettleWait / 4)
 		left, err := evsRepoLeft(request.Ctx, self.blobs, cluster, request.RepoId, func(info *sidecar.BlobInfo) bool {
@@ -523,16 +550,14 @@ func mergeArrivalGivenOver(view sidecar.GkmAuthView, repoId sidecar.Id, sourceGe
 
 // Whether what stands of a repo is this merge's hidden copy, or turned into it: the tombstone of the copy before it, once
 // nothing of that one is left.
-func (self *EvsEngine) mergeArrives(request *EvsRequest, cluster sidecar.BlobCluster, held *protocol.EvsRepoObject, migration evsMigrationPlacement) (bool, error) {
-	returned := false
+func (self *EvsEngine) mergeArrives(request *EvsRequest, cluster sidecar.BlobCluster, read *EvsRepoRead, migration evsMigrationPlacement) (bool, error) {
+	held, mayLand := read.Object, false
 	if held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED {
-		arrived, err := transitionRepo(request.Ctx, cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
-			self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideMergeArriveAgain(migration, request.Now()))
+		var err error
+		held, mayLand, err = self.arriveAgain(request, cluster, read, decideMergeArriveAgain(migration, request.Now()))
 		if err != nil {
 			return false, err
 		}
-		returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
-		held = arrived.Object
 	}
 	if !evsMergeArrivesUnder(held, migration) {
 		return false, nil
@@ -540,7 +565,7 @@ func (self *EvsEngine) mergeArrives(request *EvsRequest, cluster sidecar.BlobClu
 	if held.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
 		return true, nil
 	}
-	return true, self.awaitRemovedCopy(request, cluster, held, returned)
+	return true, self.awaitRemovedCopy(request, cluster, held, mayLand)
 }
 
 // Holds a merge arrival's placement to mergeArrivalAdmitted; false once it has answered the refusal.
