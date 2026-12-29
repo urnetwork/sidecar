@@ -2333,6 +2333,9 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           a device that knows it is out of the network takes nothing into its queue, for it could deliver none of it:
           a git push, a file or a deposit whose sending its own removal cut off is refused, in the words its next one
           gets, unless its statement went out and only the answer was lost;
+          a holder that is there and refuses the device, as it does one that its log has removed or suspended (§7.10),
+          is not away: a git push it refuses so is refused at once and never queued, though the device may not have
+          read of its removal yet, and git says that the device that keeps the repo doesn't let this computer in;
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
           goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
