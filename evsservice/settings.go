@@ -218,6 +218,9 @@ type EvsSettings struct {
 	// §11.13.1's epochs row: the retry_after_ms of a replayed version that waits for this store's path-epoch copy, 5 s.
 	// Positive.
 	ReseedCopyRetryAfter time.Duration
+	// How long after such an answer the copy is queued to run, unless one is queued sooner: 1 min, so a mover that waits
+	// gets it within its tries, and a copy that can't end isn't run at each of them. Not negative.
+	ReseedCopyQueueWait time.Duration
 	// §11.8's seal row in §11.13's reseed mode (QD-974): a re-seed's seal refuses 409 PARTS_MISSING, refusing and
 	// recording nothing, a part place whose batch minute began this long before the seal's arrival, 24 h, the push
 	// route's receipt figure, so the device sends those parts again. No seal can then name a part once evacuation,
@@ -500,6 +503,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReseedRestoreWindow:         7 * 24 * time.Hour,
 		ReseedStatementRetryCount:   4,
 		ReseedCopyRetryAfter:        5 * time.Second,
+		ReseedCopyQueueWait:         1 * time.Minute,
 		ReseedPartMaxAge:            24 * time.Hour,
 		GenerationCacheCount:        100 * 1000,
 		GroupFormMaxCount:           1000,
@@ -696,7 +700,7 @@ func (self *EvsSettings) Validate() error {
 		return fmt.Errorf("%w: an import's bound must be positive and within a re-seed body's", ErrEvsSettings)
 	}
 	if self.ReseedBodyMaxByteCount <= 0 || self.ReseedStatementMaxByteCount <= 0 ||
-		self.ReseedRestoreWindow <= 0 || self.ReseedStatementRetryCount <= 0 || self.ReseedPartMaxAge <= 0 || self.ReseedCopyRetryAfter <= 0 {
+		self.ReseedRestoreWindow <= 0 || self.ReseedStatementRetryCount <= 0 || self.ReseedPartMaxAge <= 0 || self.ReseedCopyRetryAfter <= 0 || self.ReseedCopyQueueWait < 0 {
 		return fmt.Errorf("%w: a re-seed's body bound, statement bound, restore window, retry count, part age and wait for a copy must be positive", ErrEvsSettings)
 	}
 	if evsEvacuateMinMinuteAge <= self.ReseedPartMaxAge {

@@ -90,7 +90,7 @@ func (self *evsPathChanges) note(version uint64, changes []*EvsCheckedChange) {
 }
 
 // Follows the paths on over a version that begins a path epoch, from what the mirror holds of it. A map that the mirror
-// lacks, or one out of shape, says nothing, and what a path named then stays needed.
+// lacks, one with a part that doesn't read, or one out of shape says nothing, and what a path named then stays needed.
 func (self *evsPathChanges) noteMoves(store *EvsMirrorStore, refId Id, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) error {
 	if self == nil || len(self.newest) == 0 {
 		return nil
@@ -99,7 +99,8 @@ func (self *evsPathChanges) noteMoves(store *EvsMirrorStore, refId Id, statement
 		self.move(statement.Version, from.KeyString(), to.KeyString())
 		return nil
 	})
-	if errors.Is(err, ErrSidecarStoreAbsent) || errors.Is(err, ErrEvsPushInvalid) || errors.Is(err, ErrEvsTokenInvalid) {
+	if errors.Is(err, ErrSidecarStoreAbsent) || errors.Is(err, errEvsMapPartUnread) || errors.Is(err, ErrEvsPushInvalid) ||
+		errors.Is(err, ErrEvsTokenInvalid) {
 		return nil
 	}
 	return err
