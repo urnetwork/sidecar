@@ -13842,7 +13842,8 @@ Community network, drawn before the second pass without the new rows; a validati
 **Holds**
 
 - A draw that fails writes no row of the set, and a draw never takes two serials.
-- With mail off no DKIM key, `_mta-sts`, `_smtp._tls` or TLSA exists, and the check reads their absence as by design.
+- While mail was never on no DKIM key, `_mta-sts`, `_smtp._tls` or TLSA exists, and the check reads their absence as by
+  design; once it was on and is off again, the devices' DKIM keys and TLSA stay (DESIGN.md 15.6).
 
 **Also:** A user TXT write at `@` that would take its set past 1,000 bytes is refused with its reason.
 
@@ -13922,7 +13923,8 @@ sending from the internet, and the MX world with an RFC 7489 receiver and an RFC
    mail From `heron-1207.<net>` is rejected at both.
 4. The day's aggregates arrive: the RFC 7489 receiver's at `root@rpt.bringyour.com`, counted for sam's network with no
    sealed copy, and the RFC 9989 receiver's at the network's token, sealed to it.
-5. Sam burns `heron-1207`: its selector goes with the label's copy when the selector retires, and the check stops
+5. Sam burns `heron-1207`: DNS refuses its mail at once, by a null MX at the label for good. Its selector goes when it
+   retires, the label's copy stays beside the null MX, so that `*` answers for all but its MX, and the check stops
    expecting them.
 
 **Holds**
