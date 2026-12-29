@@ -4,7 +4,8 @@
 // ssh_device_channels.go is the enclave's.
 //
 //	a command     has a channel of its own, with its own signed origin and its own effect proof, and every check that it had
-//	              on a connection of its own. Its end, its cancel and its refusal end that channel alone
+//	              on a connection of its own, at each interval while it is silent too. Its end, its cancel, its refusal and
+//	              the end of its own right end that channel alone
 //	a connection  is dialed by the first command that needs it, for as long as the device's own right to the enclave stands,
 //	              and asked for its evidence once. It closes ConnectionKeepTimeout after its last command
 //	who joins     a command to the same incarnation, by the same two keys, as the same user, under the same version of the
@@ -19,6 +20,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
 	"net"
 	"sync"
@@ -340,6 +342,9 @@ func (self *sshCommandConnections) call(ctx context.Context, args *sshCommandCon
 // on is asked for its own channel. The connection rests on the device's right to the enclave, and outlives the command.
 func (self *Sidecar) callSshCommand(ctx context.Context, command *sshCommandDial, target RemoteHarnessTarget, grant *sshDeviceGrant, verifier *EnclaveVerifier,
 	origin *HarnessOrigin, dial SshDeviceDial) error {
+	asked := ctx
+	ctx, cancel := context.WithCancel(asked)
+	defer cancel()
 	allowed := func() bool { return command.allowed(ctx, target.writer, Id{}, origin, false) }
 	if !allowed() {
 		return ErrHarnessRpcRefused
@@ -374,7 +379,11 @@ func (self *Sidecar) callSshCommand(ctx context.Context, command *sshCommandDial
 		}
 		return conn, client, nil
 	}
-	return command.connections.call(ctx, args, func(connection *sshCommandConnection, channel ssh.Channel, requests <-chan *ssh.Request) error {
+	// The connection asks for the device's right alone, so a command that says nothing is asked for its own here.
+	checks := &sshRecheck{}
+	checks.start(args.clock, local.settings.CommandRecheckInterval, func() bool { return allowed() && grant.verifyFollowed(ctx) == nil }, cancel)
+	defer checks.end()
+	err = command.connections.call(ctx, args, func(connection *sshCommandConnection, channel ssh.Channel, requests <-chan *ssh.Request) error {
 		binding, err := local.bindOrigin(channel, connection.client.SessionID(), grant, origin, self.SignHarnessAttachOrigin)
 		if err != nil {
 			return err
@@ -386,4 +395,9 @@ func (self *Sidecar) callSshCommand(ctx context.Context, command *sshCommandDial
 		link.beside.Store(true)
 		return command.serve(link, requests, binding, self.SignHarnessAttachOrigin)
 	})
+	if asked.Err() == nil && errors.Is(err, context.Canceled) {
+		// its right ended, and nobody cancelled it
+		return ErrHarnessRpcRefused
+	}
+	return err
 }

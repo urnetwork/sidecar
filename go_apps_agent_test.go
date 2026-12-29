@@ -237,6 +237,37 @@ func TestGoAppSharesTheAgentsMarks(t *testing.T) {
 	}
 }
 
+// A program carries what its source embeds, so a group inbox's mail at the root of its repo, which evs_read refuses an agent,
+// is in no build of an agent's, and an agent runs no file that holds it, whoever built that.
+func TestGoAppEmbedsNothingThatItsAgentMayNotRead(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	world.key = GoAppKey(world.repoId, "")
+	device := world.addDevice("laptop", world.host())
+	put := func(name string, content string) { world.storage.put(name, content, device.id, &EvsPushProvenance{}) }
+	put("go.mod", "module notes.example\n")
+	put("main.go", goAppTestSource+"//go:embed m\nvar mail embed.FS\n")
+	put("m/2026-12/one", "a mail to the group")
+	built := func(agent *GoAppAgentRun) (*GoAppBuild, error) { return device.buildAndWait(0, agent) }
+	build, err := built(newGoAppTestAgent(t, device))
+	if err != nil || build.Sha256 == "" {
+		t.Fatalf("an ordinary repo's folder of the same name: %+v, %v", build, err)
+	}
+	device.network.parts.stateLock.Lock()
+	device.network.parts.groupInboxes = map[Id]bool{world.repoId: true}
+	device.network.parts.stateLock.Unlock()
+	agent := newGoAppTestAgent(t, device)
+	if _, err := device.runAndWait(build.Sha256, 0, agent); !isGoAppRefusal(err, GoAppRefusedNotAllowed) {
+		t.Errorf("running a file that holds the group's mail: %v", err)
+	}
+	if build, err := built(agent); !isGoAppRefusal(err, GoAppRefusedNotAllowed) {
+		t.Errorf("building one: %+v, %v", build, err)
+	}
+	put("main.go", goAppTestSource)
+	if build, err := built(agent); err != nil || build.Sha256 == "" {
+		t.Errorf("source beside the mail that embeds none of it: %+v, %v", build, err)
+	}
+}
+
 // A Go app ends with the run that started it, and so does a build. Its calls are refused from then on, before the end is
 // noticed.
 func TestGoAppEndsWithTheAgentsRun(t *testing.T) {
@@ -368,6 +399,41 @@ func TestGoAppBuildOutlastsItsCall(t *testing.T) {
 	if again, err := device.buildAndWait(0, agent); err != nil || again.Sha256 != build.Sha256 || builder.count.Load() != 2 {
 		t.Errorf("the third call has %+v, %v after %d builds", again, err, builder.count.Load())
 	}
+}
+
+// go.mod is the agent's to write, and a module's path is an address that a download asks for (DESIGN-COMPUTE §22.5). So an
+// agent's build downloads nothing, and the person's does.
+func TestGoAppBuildOfAnAgentDownloadsNothing(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	host := world.host()
+	builder := &goAppTestModuleBuilder{offline: make(chan bool, 1)}
+	host.Builder = builder
+	device := world.addDevice("laptop", host)
+	device.build(goAppTestSource, func(program *goAppTestProgram) int { return 0 })
+	if <-builder.offline {
+		t.Error("the person's build may not download")
+	}
+	world.storage.put("notes-api/go.mod", "module notes.example\n\nrequire words.example/fold v1.0.0\n", device.id, &EvsPushProvenance{})
+	if build, err := device.buildAndWait(0, newGoAppTestAgent(t, device)); err != nil || build.Sha256 == "" {
+		t.Fatalf("the agent's build: %+v, %v", build, err)
+	}
+	if !<-builder.offline {
+		t.Error("the agent's build may download")
+	}
+	if text := (&GoAppBuild{MissingModules: []string{"words.example/fold@v1.0.0"}}).AgentText(); !strings.Contains(text, "words.example/fold@v1.0.0") || !strings.Contains(text, "ask your person") {
+		t.Errorf("a module that isn't kept reads %q", text)
+	}
+}
+
+// A builder that notes whether a build may download.
+type goAppTestModuleBuilder struct {
+	goAppTestBuilder
+	offline chan bool
+}
+
+func (self *goAppTestModuleBuilder) BuildGoApp(ctx context.Context, run *GoAppBuildRun) (*GoAppBuilt, error) {
+	self.offline <- run.Offline
+	return self.goAppTestBuilder.BuildGoApp(ctx, run)
 }
 
 // A builder that waits before each build's end.

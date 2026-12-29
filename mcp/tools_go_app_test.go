@@ -187,6 +187,40 @@ func TestGoAppMcpActsInTheSessionsRun(t *testing.T) {
 	}
 }
 
+// DESIGN-COMPUTE §47.6: what a program prints is the network's files, so a harness that may read none of them runs and builds
+// nothing, and gets no word of a program that ran while the rule came.
+func TestGoAppMcpStandsUnderTheReadFloor(t *testing.T) {
+	env, network := newTestGoAppEnv(t)
+	conn, harness := env.conn("2025-11-25"), env.claude.Process().Identity
+	calls := map[string]map[string]any{
+		sidecar.HarnessToolGoBuild: {"repo": env.general.String()},
+		sidecar.HarnessToolGoRun:   {"repo": env.general.String(), "sha256": testGoAppSha256},
+	}
+	for tool, args := range calls {
+		env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+		wantMcpError(t, env.callTool(conn, "2025-11-25", tool, args), McpCodeRefused, "Your team allows models")
+		env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+		wantMcpError(t, env.callTool(conn, "2025-11-25", tool, args), McpCodeRefused, "Not private is off")
+		if len(network.asks) != 0 {
+			t.Fatalf("%s reached the Go apps under the floor", tool)
+		}
+	}
+	env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.NewId(), nil)
+	for tool, args := range calls {
+		testViewData(t, env.callTool(conn, "2025-11-25", tool, args), &mcpGoAppOut{})
+	}
+	network.set(func() {
+		network.reads = func(agent *sidecar.GoAppAgentRun) {
+			env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+		}
+	})
+	response := env.callTool(conn, "2025-11-25", sidecar.HarnessToolGoRun, calls[sidecar.HarnessToolGoRun])
+	wantMcpError(t, response, McpCodeRefused, "the Go app ran")
+	if strings.Contains(string(response.Result), "hello") || strings.Contains(string(response.Error.Data), "hello") {
+		t.Fatal("what it printed left all the same")
+	}
+}
+
 // What the run has read, or its Go app reads, is in the answer: it is fenced and the run stays tainted.
 func TestGoAppMcpFencesATaintedRun(t *testing.T) {
 	env, network := newTestGoAppEnv(t)

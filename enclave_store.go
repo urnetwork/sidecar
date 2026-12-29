@@ -448,7 +448,7 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 	if version.Removed {
 		return read, nil
 	}
-	file, err := self.readVersion(ctx, place, enclaveId, version.Version)
+	file, err := self.readVersion(ctx, place, enclaveId, version)
 	if err != nil {
 		return nil, err
 	}
@@ -467,18 +467,26 @@ func (self *EnclaveSettingsFile) keptAt(authority MemberHarnessConfigAuthority) 
 	return &file
 }
 
-// One version of the enclave's file, which the caller has checked the writer of.
-func (self *EnclaveSettingsStore) readVersion(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id, version uint64) (*EnclaveSettingsFile, error) {
-	buffer := &harnessConfigBuffer{maxByteCount: self.settings.SettingsFileMaxByteCount}
-	if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: EnclaveSettingsPath(enclaveId), Version: version}, buffer); err != nil {
-		if errors.Is(err, errHarnessConfigOversize) {
-			return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version, self.settings.SettingsFileMaxByteCount)
+// One version of the enclave's file, which the caller has checked the writer of. A check that looks at the enclave many
+// times reads the version's bytes once (recordSyncOnce); each look has a file of its own.
+func (self *EnclaveSettingsStore) readVersion(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id, version *EvsHistoryVersion) (*EnclaveSettingsFile, error) {
+	path, once := EnclaveSettingsPath(enclaveId), recordSyncOnceOf(ctx)
+	key := recordOnceVersion{repoId: place.vaultId, path: path, version: version.Version, pushId: version.PushId}
+	data, ok := once.file(key)
+	if !ok {
+		buffer := &harnessConfigBuffer{maxByteCount: self.settings.SettingsFileMaxByteCount}
+		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+			if errors.Is(err, errHarnessConfigOversize) {
+				return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version.Version, self.settings.SettingsFileMaxByteCount)
+			}
+			return nil, err
 		}
-		return nil, err
+		data = buffer.data
+		once.readFile(key, data)
 	}
-	file, err := ParseEnclaveSettingsFile(buffer.data, enclaveId, self.settings)
+	file, err := ParseEnclaveSettingsFile(data, enclaveId, self.settings)
 	if err != nil {
-		return nil, fmt.Errorf("version %d: %w", version, err)
+		return nil, fmt.Errorf("version %d: %w", version.Version, err)
 	}
 	return file, nil
 }

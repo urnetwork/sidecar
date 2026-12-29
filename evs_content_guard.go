@@ -5,7 +5,8 @@
 //
 //	names     List, History and a drop's preview ask it of the path they show, and List leaves out each name it refuses
 //	content   each read that opens a version's content asks it before a byte is opened (versionFields), of the
-//	          version's path and of its push, an untrusted one of which taints the run first
+//	          version's path and of its push, an untrusted one of which taints the run first, and one that a run with the
+//	          limited_use mark made marks it so (DESIGN-COMPUTE §25.10)
 //	whole     an export, a mount, a git session and git's credential ask it of the repo before anything else: a session
 //	          serves what is on the disk already, which no read opens, so it taints where any ref the mount follows holds
 //	          a version that would (EvsGitRef.Trusted), at its start and again at its end
@@ -52,6 +53,11 @@ type evsContentGuard interface {
 	taintContent(ctx context.Context) error
 	// Whether taintContent did.
 	contentTainted() bool
+	// Gives the caller's runs the limited_use mark, durably, before something that carries it is given; again is nothing.
+	// Refused where their model calls aren't checked against it.
+	limitContent(ctx context.Context) error
+	// Whether limitContent did.
+	contentLimited() bool
 	// Whether what the caller sends now comes from a tainted run, and from one that read limited-use data. An agent whose
 	// run is not known is tainted; a person is neither.
 	runsProvenance(ctx context.Context) (tainted bool, limitedUse bool)
@@ -130,20 +136,41 @@ func (self *EvsRepo) admitVersion(ctx context.Context, result *evsReadResult, ve
 	if err := guard.admitContent(ctx, self, use, path); err != nil {
 		return err
 	}
-	if guard.contentTainted() || self.trustsVersion(ctx, result, verified) {
+	if guard.contentTainted() && guard.contentLimited() {
+		return nil
+	}
+	provenance, err := self.versionPush(ctx, result, verified)
+	if err != nil {
+		// as for evs_read: nobody can say what this version carries
+		return err
+	}
+	if provenance.MarksLimitedUse() && !guard.contentLimited() {
+		if err := guard.limitContent(ctx); err != nil {
+			return err
+		}
+	}
+	if guard.contentTainted() || self.trustsVersion(ctx, verified, provenance) {
 		return nil
 	}
 	return guard.taintContent(ctx)
 }
 
-// Whether a version's push is one an agent's run may read untainted, by the judge a fetch has (evsContentTrust); not
-// where its provenance cannot be read, or on a leg that links no judge.
-func (self *EvsRepo) trustsVersion(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) bool {
-	if evsContentTrust == nil || evsProvenanceRead == nil || verified.Statement == nil {
-		return false
+// What a version's push says of the run behind it, nil where nothing does. A read from this device's cache has it from
+// there, or fails as the holder is away.
+func (self *EvsRepo) versionPush(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*EvsPushProvenance, error) {
+	if result.provenanceRead {
+		return result.provenance, nil
 	}
-	provenance, err := evsProvenanceRead(withoutEvsContentGuard(ctx), self, result, verified)
-	if err != nil {
+	if evsProvenanceRead == nil || verified.Statement == nil {
+		return nil, nil
+	}
+	return evsProvenanceRead(withoutEvsContentGuard(ctx), self, result, verified)
+}
+
+// Whether a version's push is one an agent's run may read untainted, by the judge a fetch has (evsContentTrust); not on a
+// leg that links no judge.
+func (self *EvsRepo) trustsVersion(ctx context.Context, verified *EvsVerifiedPath, provenance *EvsPushProvenance) bool {
+	if evsContentTrust == nil || verified.Statement == nil {
 		return false
 	}
 	signerSidecarId, err := IdFromBytes(verified.Statement.Push.GetSignerSidecarId())

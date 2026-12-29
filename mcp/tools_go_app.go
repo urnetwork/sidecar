@@ -13,6 +13,9 @@
 //	time     within one call's. A build that takes longer goes on, and another call waits for it again. A run doesn't: ur go
 //	         run in a shell has no such limit
 //
+//	floor    a program prints the network's files and a fault quotes the source, so both stand under the model rules as
+//	         evs_read does (read_floor.go): a harness that may read nothing gets neither
+//
 // What a tainted run's app printed, or its build, is untrusted. Errors are constant texts.
 
 package mcp
@@ -34,6 +37,8 @@ var (
 		"a Go app runs in your own run, and this session belongs to none that ur knows: your person sets the hooks up with ur install", false)
 	errMcpGoAppNoSource = NewMcpError(McpCodeInvalidArguments, "that folder has no go.mod, or its repo keeps no Go app", false)
 	errMcpGoAppFailed   = NewMcpError(McpCodeFailed, "the Go app couldn't be built or run", true)
+	// it ran while the floor or the session's gateway handle changed
+	errMcpFloorGoAppRan = NewMcpError(McpCodeRefused, "model_refused: the Go app ran, and what it printed is not returned, because the model policy or this session changed while it ran. Do not run it again for its output: ask the person to run ur status in their own terminal.", false)
 )
 
 // go_run's text: constant (D-MCP-3).
@@ -131,6 +136,9 @@ func addGoAppTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
+		if err := result.UnderReadFloor(ctx, nil); err != nil {
+			return nil, err
+		}
 		result.SetSource("goapp")
 		build, err := apps.BuildAndWaitForAgent(ctx, key, mcpGoAppWait(catalog.settings), agent)
 		if err != nil {
@@ -153,6 +161,9 @@ func addGoAppTools(catalog *McpCatalog) {
 		}
 		apps, agent, err := mcpGoAppAgentRun(ctx, call)
 		if err != nil {
+			return nil, err
+		}
+		if err := result.UnderReadFloor(ctx, errMcpFloorGoAppRan); err != nil {
 			return nil, err
 		}
 		result.SetSource("goapp")

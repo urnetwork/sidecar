@@ -1006,7 +1006,8 @@ func (self *sidecarModels) fileVault(ctx context.Context, fileStatement EvsFileS
 	vault, err := NewRecordVault(&RecordVaultArgs{
 		SidecarId: identity.SidecarId, Client: client, FileStatement: fileStatement, Authority: self, Store: store,
 		Clock: self.sidecar.settings.ClockOrReal(), Settings: self.settings.Vault,
-		Auth: func() RecordAuthView { return NewRecordAuthView(authority.client.State()) },
+		Auth:   func() RecordAuthView { return NewRecordAuthView(authority.client.State()) },
+		Newest: authority.client.awaitStartRead,
 	})
 	if err != nil {
 		return err

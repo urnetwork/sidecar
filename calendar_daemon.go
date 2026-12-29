@@ -192,7 +192,8 @@ type DaemonCalendarListBackends struct {
 	// absence refuses every such link.
 	Disclosure func(ctx context.Context, sidecar *Sidecar, id string) error
 	// Gives, fsynced, each run of the network whose harness process is an ancestor of pid the limited_use mark, before a
-	// limited_use connection's calendar is read: Sidecar.MarkAncestorRuns.
+	// limited_use connection's calendar is read, and refuses it to a harness whose model calls aren't checked against that:
+	// Sidecar.AncestorRunsHeld, then MarkAncestorRuns.
 	MarkAncestors func(ctx context.Context, sidecar *Sidecar, pid int) error
 }
 
@@ -216,6 +217,9 @@ func DaemonCalendarListMethods(backends *DaemonCalendarListBackends) []*DaemonMe
 	markAncestors := backends.MarkAncestors
 	if markAncestors == nil {
 		markAncestors = func(ctx context.Context, sidecar *Sidecar, pid int) error {
+			if err := sidecar.AncestorRunsHeld(ctx, pid); err != nil {
+				return err
+			}
 			return sidecar.MarkAncestorRuns(ctx, pid, RunMarkLimitedUse)
 		}
 	}

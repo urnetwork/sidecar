@@ -380,6 +380,38 @@ func TestSshCommandConnectionEndsWithItsRight(t *testing.T) {
 	world.ended(0)
 }
 
+// A command that says nothing ends once its own right is over, though its device's stands, and leaves the others alone.
+func TestSshCommandEndsWithItsOwnRight(t *testing.T) {
+	world := newTestSshShared(t)
+	over := atomic.Bool{}
+	first := world.running("first", func(client *sshCommandClient) {
+		current := client.current
+		client.current = func() bool { return !over.Load() && current() }
+	})
+	second := world.running("second")
+	over.Store(true)
+	for ended := false; !ended; {
+		select {
+		case err := <-first.done:
+			if !errors.Is(err, ErrHarnessRpcRefused) {
+				t.Errorf("a command without its right: %v", err)
+			}
+			ended = true
+		case <-time.After(20 * time.Millisecond):
+			world.clock.Advance(world.core.settings.Ssh.CommandRecheckInterval)
+		case <-t.Context().Done():
+			t.Fatal("it goes on")
+		}
+	}
+	if stopped := <-world.guest.stopped; stopped != "first" {
+		t.Errorf("%q stopped, not the first", stopped)
+	}
+	world.finish(second, "second")
+	if world.dials() != 1 {
+		t.Errorf("%d connections", world.dials())
+	}
+}
+
 // On one connection a command and a Harness session refuse each other, whichever came first.
 func TestSshCommandAndSessionNeverShare(t *testing.T) {
 	world := newTestSshShared(t)

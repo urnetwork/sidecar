@@ -141,6 +141,16 @@ func (self daemonNoGuard) contentTainted() bool {
 	return false
 }
 
+// Nothing can be marked without a guard.
+func (self daemonNoGuard) limitContent(ctx context.Context) error {
+	return ErrDaemonMethodUnruled
+}
+
+// Nothing is marked without a guard.
+func (self daemonNoGuard) contentLimited() bool {
+	return false
+}
+
 // Taken as tainted and of limited use.
 func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
 	return true, true

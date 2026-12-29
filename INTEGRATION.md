@@ -1266,7 +1266,8 @@ At each step and at the end, every test also checks these:
 8. **Nothing left.** Every process, listener, lease, key file and certificate of the test is gone and no goroutine is
    parked. Anything left fails the test.
 9. **Bounds.** Waits are on conditions, never on sleeps. A P0 test's leg-run ends within 5 minutes on `stack`, and any
-   other's within 10. A stall dumps the world.
+   other's within 10. DUE-18's 500 helpers have 10 too, as each launch waits for the one before it. A stall dumps the
+   world.
 10. **Replay.** The seed, each repo's tip, the `ur` build and the fixture versions are in the run's record, and a
     failure replays from them.
 
