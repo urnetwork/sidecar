@@ -863,13 +863,14 @@ func evsRepoScope(repoId Id, role string) string {
 	return sidecarExchangeRepoScopePrefix + repoId.String() + ":" + role
 }
 
-// The context key of the repo a restore's last step writes, an Id.
+// The context key of the repo that a restore's step reads and writes, an Id.
 type evsRestoreScopeKey struct{}
 
 // ctx under which every evs call about repoId presents an admin's scope. While a restore holds a network, the exchange
 // mints its Owners' and Admins' devices that scope alone (§7.8's re-seed mode), and an admin's scope reads and writes.
-// Only the step that ends the hold goes under it, the base that resumes the network's log (Sidecar.ReseedNetwork): the
-// device reads the config head again and may push one before its base, by which time no token from before the loss lives.
+// Two steps go under it: a repo's walk (storageRecoverEvsRepos.Reseed), which first reads what the store has, and the base
+// that resumes the network's log and ends the hold (Sidecar.ReseedNetwork), before which the device reads the config head
+// again and may push one. No token from before the loss lives by then.
 func withEvsRestoreScope(ctx context.Context, repoId Id) context.Context {
 	return context.WithValue(ctx, evsRestoreScopeKey{}, repoId)
 }
