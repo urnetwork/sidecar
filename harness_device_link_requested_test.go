@@ -33,6 +33,8 @@ func TestDaemonLinkOpensADeviceItsOwnerGranted(t *testing.T) {
 	client.position, client.stopped = NewMonitorValue(net.n), NewMonitorValue[*ConfigForkError](nil)
 	followCtx, endFollow := context.WithCancel(t.Context())
 	defer endFollow()
+	// as a running daemon's has, under which alone its member's scope stands
+	device.ctx = followCtx
 	device.configFollower.Store(&SidecarConfigFollower{
 		sidecar: device, log: device.log, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, ctx: followCtx, cancel: endFollow,
 	})
