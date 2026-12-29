@@ -219,9 +219,6 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		}
 		return view.Card.IsRetired(), "its card stands"
 	})
-	if view, err := client.Card(phone.ctx, "asker"); err != nil || view.Card.IsRetired() {
-		t.Fatalf("another agent ended with it: %v", err)
-	}
 	// longer than the outbox waits for its next try
 	phone.net.Clock().Advance(sidecar.DefaultSkillSettings().OutboxRetryWait)
 	phone.await("the outbox still holds the ended agent's message", func() (bool, string) {
@@ -231,6 +228,13 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		}
 		return len(sent) == 0, "it was sent"
 	})
+	// time passes from here on: the looks above can have used up what the store takes from one device at a time, and a call that it asks to
+	// come again waits for that on this clock
+	stop := phone.passTime()
+	defer stop()
+	if view, err := client.Card(phone.ctx, "asker"); err != nil || view.Card.IsRetired() {
+		t.Fatalf("another agent ended with it: %v", err)
+	}
 	if texts, _ := phone.inbox(running, "asker"); len(texts) != 0 {
 		t.Fatalf("an ended agent's messages were sent: %q", texts)
 	}
