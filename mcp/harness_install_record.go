@@ -444,8 +444,8 @@ func (self *HarnessInstallPlan) beginRecord() (*harnessInstallRecord, error) {
 	return record, record.write()
 }
 
-// Runs write between the record's writing and its removal. A write that failed after it changed something leaves the
-// record, and says how to put that back. A design fixture's own scope keeps its own journal alone.
+// Runs write between the record's writing and its removal. A write that failed after it changed one of the harness's files
+// leaves the record, and says how to put that back. A design fixture's own scope keeps its own journal alone.
 func (self *HarnessInstallPlan) recorded(write func() error) error {
 	if self.scope != nil {
 		return write()
@@ -489,7 +489,9 @@ func (self *harnessInstallRecord) finish() error {
 	return self.close(true)
 }
 
-// After a write that failed: whether any of it stands. Where none does, the record goes, but for a grant's.
+// After a write that failed: whether any of the harness's files stands as ur made it. Where none does, ur's own, which is
+// written before the first of them, is put back here and the record goes, but for a grant's: the install that failed is
+// then one that never began, and ur doctor or a second ur install may try again.
 func (self *harnessInstallRecord) settle(ingest *sidecar.SidecarIngestSettings) (bool, error) {
 	for _, file := range self.Files {
 		if state, err := file.now(ingest); err != nil || state == harnessInstallFileWritten {
@@ -497,7 +499,7 @@ func (self *harnessInstallRecord) settle(ingest *sidecar.SidecarIngestSettings) 
 		}
 	}
 	for _, file := range self.State {
-		if state, err := file.now(ingest); err != nil || state != harnessInstallFileBefore {
+		if err := file.reset(ingest); err != nil {
 			return true, err
 		}
 	}
