@@ -24970,7 +24970,8 @@ On the model's page, under Settings › Models, in every app:
 | Not tuned | **Tune this model.** "Finds settings that solve more for less." |
 | Start | What pays, "About $16, at most $28, about 2 hours", the limit, **Start** |
 | Running | "84 of about 300 runs · $4.10 of $25 · about 90 minutes left", **Stop** |
-| Paused | "Your ChatGPT plan reached its limit. Goes on at 18:20." or "Stopped. Nothing paid is lost." Where a run was cut off that may have been paid, it says what may have been charged (words not final). **Go on** |
+| Paused | "Your ChatGPT plan reached its limit. Goes on at 18:20." or "Stopped. Nothing paid is lost." Where a run was cut off that may have been paid, it says what may have been charged. After an update of the app: "The app was updated since. The runs already done still count." **Go on** |
+| Ended without a result | "What it measured until then is kept, and you can send it.", **Send to URnetwork** |
 | Better | "Better. Solves 34 of 36 tasks as before, for 31% less and in 22% less time. Careful tasks: 17 of 18 solved, 17 of 18 before. A small difference doesn't show in 18 runs." The settings that change, **Use these settings**, **Send to URnetwork** |
 | No better | "No better than the release's settings." or "No better. Careful tasks: 14 of 18 solved, 16 of 18 before.", **Send to URnetwork** |
 | Can't tell yet | "Can't tell yet. 72 more runs could settle it, about $4.", **Go on** |
