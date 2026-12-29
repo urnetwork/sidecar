@@ -1825,7 +1825,10 @@ judged    (owner decisions 706, 707) each statement's authority is judged at its
           pin; above the reader's own config state it waits for the log to reach the pin, within
           EvsSettings.AuthPinWaitTimeout (60 s), on every walk, and is judged there, withheld past the bound,
           the read answering as before, a subscription's round holding only that ref, one waiter a subscriber
-          waiting for the lowest pin; pinned before the reader's retained window and above its ref pin, as a
+          waiting for the lowest pin; where the log cannot go on, as on a device whose config key has not come,
+          a read's wait ends with the next follow that fails; past the wait a read of the record's streams
+          answers each up to its first push it cannot judge yet and says that more stands there, so what it
+          opens is marked as not whole, while an ingest, a merge and a vouch still refuse; pinned before the reader's retained window and above its ref pin, as a
           device that started at a base or one long offline meets, it is not judged and counts against no one:
           it stands where it lies on a walk whose chain reaches the head the reader verifies and pins, needing
           no judged statement after it, its signature checked against the signer's identity key in the oldest

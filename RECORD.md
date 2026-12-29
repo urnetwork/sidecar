@@ -500,6 +500,9 @@ verify      per entry, in stream order, on every reader:
             out, and its version once nothing else in it stands, so it reads here as a gap, alarmed so and read
             past, every later entry shown: no record client sends such an ERASE, so a header destroyed is an
             admin acting outside the record (owner decision 672)
+  ahead     a push pinned above this reader's config state is judged once its log is there (§11.13). Until then the
+            stream reads up to the push below it, the session is shown as not whole, and an entry missing past that
+            point is no gap and raises no alarm. An ERASE that waits so is taken by the sync that can judge it
   old pin   a position before the ones this reader's config state keeps, which a device that starts keeps from the
             newest base alone (§7.9): no state answers step 3 there, so the state's rows do, each sidecar's admission,
             confirmations, revocation, parks and cascades standing with their positions for the network's life (owner
