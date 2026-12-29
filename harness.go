@@ -634,6 +634,8 @@ type Harness struct {
 	// the labels of the agents that stand for subagents on other devices, each held until its run is over
 	// (harness_subagent_remote.go)
 	carriedLabels map[AgentName]bool
+	// the yeses for a session that the person said no to, by id (harness_limited_use.go); nil until the first
+	limitedUseDeclinedIds map[string]bool
 	// the runs that were open as the last process ended, until each is open again or is over
 	waitingRuns map[Id]*HarnessWaitingRun
 	closed      bool

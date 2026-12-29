@@ -23774,9 +23774,9 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 *P0 · third pass, on M13a · package tests · from CO-190; §56.9*
 
-**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent.
+**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent; the mark lets a key of a company the signed policy names through once the person said yes in that session (owner decision 1702).
 
-*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`.
+*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`, `TestLimitedUseKeyNeedsThePersonsYes`, `TestLimitedUseKeyStaysRefused`, `TestLimitedUseKeyThroughTheGateway`.
 
 <a id="own-13"></a>
 

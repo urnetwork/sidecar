@@ -59,6 +59,9 @@ type DaemonComputeDisclosureListParams struct {
 	Network string `json:"network,omitempty"`
 	// The person's locale, a BCP 47 tag or a POSIX locale; empty for English.
 	Locale string `json:"locale,omitempty"`
+	// Empty for every disclosure the policy carries; else the list holds the one of this id alone, one that no list
+	// holds too (Sidecar.ComputeDisclosureNamed).
+	Id string `json:"id,omitempty"`
 }
 
 // The bound network for the policy version read.
@@ -355,7 +358,13 @@ func DaemonComputeDisclosureMethods(backends *DaemonComputeDisclosureBackends) [
 				if call.Sidecar == nil {
 					return nil, fmt.Errorf("%w: no network's sidecar", errDaemonComputeDisclosureParams)
 				}
-				list, err := listOf(ctx, call.Sidecar, params.Locale)
+				listNow := listOf
+				if params.Id != "" {
+					listNow = func(ctx context.Context, sidecar *Sidecar, locale string) (*ComputeDisclosureList, error) {
+						return sidecar.ComputeDisclosureNamed(ctx, params.Id, locale)
+					}
+				}
+				list, err := listNow(ctx, call.Sidecar, params.Locale)
 				if errors.Is(err, ErrComputeDisclosurePolicyUnavailable) {
 					// a code the surface prints with its fix, never an empty list
 					return &ComputeDisclosureList{Disclosures: []*ComputeDisclosureView{}, Unavailable: ComputeDisclosureCodePolicyUnavailable}, nil
