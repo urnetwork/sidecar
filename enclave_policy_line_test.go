@@ -244,6 +244,7 @@ func TestEnclavePolicyLineBuilder(t *testing.T) {
 		args.Settings = DefaultComputePolicyBuildSettings()
 		compatible := NewComputePolicyBuilder(args)
 		changes := testAttestFirstChanges()
+		changes.Disclosures = append(changes.Disclosures, testAttestCathedralDisclosure(2))
 		request := &ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)}
 		line := testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli())
 		changes.Enclaves = json.RawMessage(strings.Replace(line, "dedicated_host", "host", 1))

@@ -12,3 +12,7 @@ package sidecar
 
 // The signed policy disclosure a sponsor acknowledges before provisioning.
 const EnclaveCathedralDisclosureId = "enclave:" + EnclaveProviderCathedral
+
+// The first version of that disclosure that describes the rooms as offered. Version 1 described a gated TEE, so no room
+// is made on it.
+const enclaveCathedralOfferedVersion uint32 = 2

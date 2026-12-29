@@ -253,6 +253,7 @@ func TestPolicyBuilderProductionReleaseStatesEveryAudit(t *testing.T) {
 
 	changes := testAttestReleaseChanges()
 	changes.Enclaves = json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli()))
+	changes.Disclosures = append(changes.Disclosures, testAttestCathedralDisclosure(2))
 	built, err := legacy.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {
 		t.Fatal(err)
