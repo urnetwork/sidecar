@@ -20,7 +20,8 @@
 //	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, on which nobody
 //	          relies any more, and takes the run up at once (owner decision 1275). A run whose claim another device has, or
 //	          that can't be read yet, is tried again until it can be had or the session went on there
-//	          (harness_session_moved.go)
+//	          (harness_session_moved.go). So is one whose nodes the store gave no answer for: a daemon that starts
+//	          before the network is there, or while the store's holder is away, opens its runs once the store answers
 //	parked    a call that waits for its person's approval waits on, under the same request (harness_wait_reopen.go)
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
@@ -558,9 +559,9 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 	for _, run := range runs {
 		agent, err := self.reopenOnce(ctx, run)
 		if err != nil {
-			if errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable) {
-				// it opens once the claim can be had, as after a start behind a sign-in page
-				self.log.Infof("[harness]a run is reopened once its session's claim can be had")
+			if harnessReopensLater(err) {
+				// as after a start behind a sign-in page, or before the network is there
+				self.log.Infof("[harness]a run is reopened once its session's claim can be had and its record read")
 				self.followLost(run.RunId)
 			} else {
 				self.log.Warningf("[harness]a run was not reopened")
@@ -578,6 +579,12 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 		self.takeUntaken(ctx, agent.(*harnessAgent))
 	}
 	return reopened, firstErr
+}
+
+// Whether a run that wasn't reopened for err is tried again by itself: another device has its session, or the store gave no
+// answer, to the claim or to the read of what the run recorded.
+func harnessReopensLater(err error) bool {
+	return errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable) || StoreUnanswered(err)
 }
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.
