@@ -22,6 +22,8 @@ type goAppNetwork interface {
 	// whether a name can be published from here, and by name the person's devices that can
 	canListen() bool
 	listenDevices() []string
+	// why no agent has Go apps on this device, nil where one may
+	agentRefusal() error
 	// the runs here end when this app closes, as on a phone and in a browser
 	endsWithApp() bool
 	// for a name tls/<port>/<host>: the whole host, the audiences that the network's rules let this device publish it
@@ -63,6 +65,23 @@ type goAppSidecarNetwork struct {
 }
 
 var _ goAppNetwork = (*goAppSidecarNetwork)(nil)
+
+// See goAppNetwork: a person's own device has them, untagged under its member and neither ephemeral, an enclave's nor
+// admitted by a Delegation, while no admin switched Go apps off. Refused too where the network's settings don't read.
+func (self *goAppSidecarNetwork) agentRefusal() error {
+	state, err := self.sidecar.verifiedConfigState()
+	identity := self.sidecar.currentIdentity()
+	if err != nil || state == nil || identity == nil {
+		return newGoAppError(GoAppCodeRefused, "this device can't tell whether an agent may have Go apps", err)
+	}
+	if !state.GoAppsOn() {
+		return errGoAppAgentOff
+	}
+	if row := state.SidecarRow(identity.SidecarId); row == nil || !configRowMemberDevice(row) || configRowEnclave(row) || len(row.GetDelegationId()) != 0 {
+		return errGoAppAgentDevice
+	}
+	return nil
+}
 
 // See goAppNetwork.
 func (self *goAppSidecarNetwork) design() harnessDesignNetwork {

@@ -84,9 +84,6 @@ var daemonGoAppErrors = map[string]error{
 var (
 	// A call's params that do not decode. The text names nothing they held.
 	ErrDaemonGoAppsParams = errors.New("goapps: the params do not fit the method")
-	// An agent's shell whose run, or whose agent, can't be told, so nothing can be bound to it.
-	ErrDaemonGoAppsNoRun = errors.New("goapps: under a harness, a build and a run are its agent's: name the agent with --agent or " +
-		"the project's .ur, in a session that ur knows")
 )
 
 // The params of a method that names one Go app, and of goapps.list and goapps.watch, which name none.
@@ -140,6 +137,8 @@ type DaemonGoAppsRunParams struct {
 	// the review's, and the permissions that the person keeps. An agent has seen no review and keeps none
 	Digest         string   `json:"digest,omitempty"`
 	PermissionKeys []string `json:"permission_keys,omitempty"`
+	// an agent's: the hash of the exact file that it built or held in its hand
+	Sha256 string `json:"sha256,omitempty"`
 }
 
 // The person's answer to one question of a run.
@@ -328,12 +327,15 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 				return nil, err
 			}
 			if agent == nil {
+				if params.Sha256 != "" {
+					return nil, ErrDaemonGoAppsParams
+				}
 				return &DaemonGoAppsReply{}, apps.Run(ctx, params.Key, params.Digest, params.PermissionKeys)
 			}
 			if params.Digest != "" || 0 < len(params.PermissionKeys) {
 				return nil, ErrDaemonMethodPersonOnly
 			}
-			return &DaemonGoAppsReply{}, apps.RunForAgent(ctx, params.Key, agent)
+			return &DaemonGoAppsReply{}, apps.RunForAgent(ctx, params.Key, params.Sha256, agent)
 		}),
 		daemonGoAppsMethod(backends, DaemonMethodGoAppsAnswer, true, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsAnswerParams) (*DaemonGoAppsReply, error) {
 			if params.Answer == nil {
@@ -412,33 +414,18 @@ func (self *DaemonGoAppsBackends) agentRun(ctx context.Context, call *DaemonCall
 	if err != nil || runId == nil {
 		return nil, errors.Join(ErrDaemonGoAppsNoRun, err)
 	}
-	if beside, err := call.Sidecar.callerRunsBeside(ctx, int(call.Hello.PeerPid)); err != nil || 0 < len(beside) {
-		// what the app gives would reach another network's run as well, which its own run can't taint
-		return nil, errors.Join(ErrDaemonGoAppsNoRun, err)
-	}
-	return call.Sidecar.goAppAgentRun(ctx, *runId, call.Agent)
-}
-
-// A run that a harness outside this process goes on in, as a Go app's: its taint and its marks, the approvals of its
-// agent, and each act that this agent has by ur in its shell.
-func (self *Sidecar) goAppAgentRun(ctx context.Context, runId Id, agent *SidecarAgent) (*GoAppAgentRun, error) {
-	runs, err := self.Runs()
-	if err != nil {
-		return nil, err
-	}
-	approvals, err := newHarnessGateApprovals(self)
-	if err != nil {
-		approvals = nil
-	}
-	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: runId, AgentId: *agent.Id, Runs: runs, Gate: self, Approvals: approvals})
+	ingest := call.Sidecar.settings.Ingest
+	ancestors, err := toldProcessAncestors(ctx, ingest.processTable(), int(call.Hello.PeerPid), ingest.AncestorDepthCount)
 	if err != nil {
 		return nil, errors.Join(ErrDaemonGoAppsNoRun, err)
 	}
-	tools := []string{}
-	for _, tool := range goAppAgentTools {
-		tools = append(tools, tool)
+	processes := []ProcessIdentity{}
+	for _, ancestor := range ancestors {
+		processes = append(processes, ancestor.Identity)
 	}
-	return &GoAppAgentRun{Run: run, Name: agent.Label, Tools: tools}, nil
+	// each act that this agent has by ur in its shell
+	return call.Sidecar.GoAppAgentRun(ctx, &GoAppOutsideRun{RunId: *runId, AgentId: *call.Agent.Id, AgentName: call.Agent.Label, Processes: processes,
+		Tools: GoAppAgentToolNames()})
 }
 
 // Waits for a change after cursor, as goapps.watch answers it. SessionDone is closed once nobody listens.
