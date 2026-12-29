@@ -5,8 +5,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -339,6 +341,120 @@ func TestHarnessLaunchLimitsEightAtWorkFourDeep(t *testing.T) {
 		if err := worker.WaitForIdle(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// DUE-18, step 5, at its full number: an agent launches 500 helpers. As many work as its run may have at work, and each other one shows
+// that it waits for a free agent. A freed place goes to one that waits, and in the end all 500 have answered. Launches of one turn go one
+// after another, and over the whole stack each writes to the network's store, so TestE2eUserDue18Helpers shows the same there with 200.
+func TestHarnessLaunchesFiveHundredHelpers(t *testing.T) {
+	const helperCount = 500
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(3*time.Minute))
+	defer cancel()
+	router := newHarnessScriptedRouter(t)
+	settings := DefaultHarnessSettings()
+	settings.AgentDesktopConcurrentCount = 32
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Settings: settings})
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	placeCount := cap(parent.workCapacity())
+	if placeCount < 32 || helperCount/2 < placeCount {
+		t.Fatalf("the run may have %d agents at work", placeCount)
+	}
+
+	// each helper's call is held until the test lets it go, and any other call, as of the agent that hears of an answer, is answered
+	router.scriptedId = parent.Id()
+	calls := make(chan chan struct{}, 2*helperCount)
+	var stateLock sync.Mutex
+	// the agents that waited for a free agent and have not started since
+	waiting := map[string]bool{}
+	router.inferring = func(request *InferRequest) {
+		if request.AgentId == nil || *request.AgentId == parent.Id() {
+			return
+		}
+		stateLock.Lock()
+		delete(waiting, request.AgentId.String())
+		stateLock.Unlock()
+		held := make(chan struct{})
+		calls <- held
+		select {
+		case <-held:
+		case <-ctx.Done():
+		}
+	}
+	go func() {
+		for {
+			select {
+			case <-router.called:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	defer world.harness.Subscribe(func(event *HarnessEvent) {
+		wait := event.Wait()
+		if wait == nil || wait.Row != "K-33" || wait.Phase != HarnessWaitPhaseStart || wait.Cause != HarnessWaitAgent {
+			return
+		}
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		waiting[event.Agent] = true
+	})()
+	waitingCount := func() int {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		return len(waiting)
+	}
+	started := func(count int) []chan struct{} {
+		t.Helper()
+		var held []chan struct{}
+		for range count {
+			select {
+			case call := <-calls:
+				held = append(held, call)
+			case <-ctx.Done():
+				t.Fatalf("%d helpers started, want %d", len(held), count)
+			}
+		}
+		return held
+	}
+
+	helpers := make([]HarnessAgent, helperCount)
+	for i := range helpers {
+		helper, err := world.harness.Launch(ctx, parent.Id(), &HarnessLaunchSpec{Name: fmt.Sprintf("helper-%03d", i), Model: harnessTestModel,
+			Instructions: "Answer."})
+		if err != nil {
+			t.Fatalf("helper %d: %v", i, err)
+		}
+		helpers[i] = helper
+	}
+	atWork := started(placeCount)
+	evsTestAwait(t, "the other helpers' wait for a free agent", func() bool { return waitingCount() == helperCount-placeCount })
+	if len(calls) != 0 {
+		t.Fatalf("%d helpers more than the %d that may work started", len(calls), placeCount)
+	}
+	for _, call := range atWork[:4] {
+		close(call)
+	}
+	atWork = append(atWork[4:], started(4)...)
+	for _, call := range atWork {
+		close(call)
+	}
+	for range helperCount - placeCount - 4 {
+		close(started(1)[0])
+	}
+	for i, helper := range helpers {
+		if err := helper.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if reason := helper.(*harnessAgent).lastStopReason; reason != HarnessStopEnded {
+			t.Fatalf("helper %d ended as %q", i, reason)
+		}
+	}
+	if len(calls) != 0 {
+		t.Fatalf("%d calls more than one for each helper", len(calls))
+	}
+	if err := parent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
