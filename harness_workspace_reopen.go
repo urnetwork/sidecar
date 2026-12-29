@@ -177,7 +177,7 @@ func (self *harnessAgent) nameWorkspace() {
 	if self.profile != HarnessProfileLocal {
 		return
 	}
-	if err := self.workspace.leftBy(&harnessFolderSession{RunId: self.run.Id(), AgentId: self.id, Name: self.name, Tainted: true}); err != nil {
+	if err := self.workspace.leftBy(&harnessFolderSession{RunId: self.run.Id(), AgentId: self.id, Name: self.cardName(), Tainted: true}); err != nil {
 		// a path may be in the error, so it is not said (I-13)
 		self.harness.log.Warningf("[harness]a workspace's lock file was not written")
 	}

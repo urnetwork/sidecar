@@ -153,8 +153,8 @@ func (self *harnessAgent) bindEnclaveRun(ctx context.Context) error {
 	lease := self.lease
 	vault := lease.vault
 	role := self.run.crossingRole()
-	if role == nil || self.statusCardId == (Id{}) || self.run.billingAgentId == nil ||
-		*self.run.billingAgentId != self.statusCardId || !lease.verify(ctx) {
+	if role == nil || self.cardId() == (Id{}) || self.run.billedAgentId() == nil ||
+		*self.run.billedAgentId() != self.cardId() || !lease.verify(ctx) {
 		return ErrSessionClaimUnavailable
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -170,7 +170,7 @@ func (self *harnessAgent) bindEnclaveRun(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	card, err := sessionStandingCard(ctx, client, AgentName(self.name), vault.device, self.statusCardId)
+	card, err := sessionStandingCard(ctx, client, AgentName(self.cardName()), vault.device, self.cardId())
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func (self *harnessAgent) bindEnclaveRun(ctx context.Context) error {
 	held := &sessionEnclaveRun{
 		Format: 1, Network: vault.repo.Client().NetworkId(), Vault: vault.repo.RepoId(), Member: view.sponsor,
 		Enclave: Id(view.enclave.EnclaveId), Incarnation: view.enclave.Incarnation, Holder: vault.device,
-		Run: self.run.Id(), Claim: sessionEnclaveClaim(lease.claim), Agent: self.id, Card: self.statusCardId,
+		Run: self.run.Id(), Claim: sessionEnclaveClaim(lease.claim), Agent: self.id, Card: self.cardId(),
 		Name: card.Card.Name, Started: card.Card.Started, Parent: card.Card.Parent,
 		ParentAgent: harnessProgramCopy(spec.Parent), Program: harnessProgramCopy(spec.Program), Model: self.currentModel(),
 		Depth: self.depth, Tools: slices.Clone(spec.Tools), Budget: spec.Budget, MaxTurnCount: self.maxTurns,

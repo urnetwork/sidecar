@@ -395,6 +395,8 @@ const (
 	HarnessStopConnectionUnsafe   = "connection_unsafe"
 	HarnessStopSessionUnconfirmed = "session_unconfirmed"
 	HarnessStopSessionNotAsked    = "session_not_asked"
+	// The network didn't take the agent of a session that began without it, which ends the session (harness_late_card.go).
+	HarnessStopAgentRefused = "agent_refused"
 	// Another device has the session, and the event's device names it: it went on there for good, or somebody takes it there just now. The
 	// prompt wasn't taken where the session was at rest here, and nothing of it is in the record.
 	HarnessStopSessionMoved = "session_moved"

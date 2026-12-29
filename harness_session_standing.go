@@ -299,8 +299,10 @@ func harnessSessionStop(err error) string {
 		return HarnessStopSessionHeld
 	case errors.Is(err, ErrSessionConnectionUnsafe):
 		return HarnessStopConnectionUnsafe
-	case errors.Is(err, ErrSessionUnconfirmed):
+	case errors.Is(err, ErrSessionUnconfirmed), errors.Is(err, errAgentCardUnconfirmed):
 		return HarnessStopSessionUnconfirmed
+	case errors.Is(err, ErrAgentCardRefused):
+		return HarnessStopAgentRefused
 	case errors.Is(err, ErrSessionNotAsked):
 		return HarnessStopSessionNotAsked
 	}
@@ -341,6 +343,9 @@ func (self *harnessSessionLease) noted(ctx context.Context, standing sessionStan
 			self.claims.silence.begin(self.claims.clock.Now(), settings.SessionClaimAskAgainAfter+settings.SessionClaimTimeout+settings.SessionClaimOfflineAfter)
 		}
 	case sessionLost:
+		if late := self.lateCard(); late.isOpen() && self.isRevoked(self.claim.Holder) {
+			late.refuse(errAgentCardDeviceLeft)
+		}
 		self.cancel()
 	default:
 		self.claims.silence.end()
@@ -400,7 +405,10 @@ func (self *harnessSessionLease) work(ctx context.Context) error {
 	if standing == sessionOffline && self.isUnasked() {
 		return ErrSessionNotAsked
 	}
-	if standing == sessionHeld || standing == sessionOffline {
+	switch standing {
+	case sessionHeld:
+		return self.cardWorks(ctx)
+	case sessionOffline:
 		return nil
 	}
 	return sessionStopped(standing, cause)
@@ -500,22 +508,28 @@ func (self *harnessSessionLease) keep() {
 	}
 }
 
-// Whether an outward action may run now. It needs the claim: a slow answer is waited for, an absence is not. Any other lease was
-// looked at before the call that the action is of, and ends with its proof.
+// Whether an outward action may run now. It needs the claim and the agent's card: a slow answer is waited for, an absence is not. Any
+// other lease was looked at before the call that the action is of, and ends with its proof.
 func (self *harnessSessionLease) admitsAction(ctx context.Context) bool {
-	if self == nil || !self.goesOn || self.live() {
+	if self.actsNow() {
 		return true
 	}
 	self.stateLock.Lock()
 	isAway := self.standing == sessionOffline && !self.isLate
 	self.stateLock.Unlock()
-	return !isAway && self.awaitHeld(ctx, self.claims.clock.Now().Add(self.claims.settings.SessionClaimTimeout))
+	until := self.claims.clock.Now().Add(self.claims.settings.SessionClaimTimeout)
+	return !isAway && self.awaitHeld(ctx, until) && self.awaitCard(ctx, until, false) == nil
+}
+
+// Whether nothing is missing for an outward action as far as this device knows.
+func (self *harnessSessionLease) actsNow() bool {
+	return self == nil || !self.goesOn || self.live() && !self.lateCard().isOpen()
 }
 
 // Waits for the claim before an approved call that parked is made again, as a wait of its own row that the run shows. It holds no
 // other call up, and no key. False where the claim isn't proved by the approval's end.
 func (self *harnessAgent) awaitSession(ctx context.Context, entry *harnessParkedCall) bool {
-	if self.lease == nil || !self.lease.goesOn || entry.view.ApprovalId == (Id{}) || self.lease.live() {
+	if entry.view.ApprovalId == (Id{}) || self.lease.actsNow() {
 		return true
 	}
 	waiting, cancel := context.WithCancel(ctx)
@@ -524,7 +538,7 @@ func (self *harnessAgent) awaitSession(ctx context.Context, entry *harnessParked
 	isHeld := false
 	go func() {
 		defer close(held)
-		isHeld = self.lease.awaitHeld(waiting, entry.view.Expires)
+		isHeld = self.lease.awaitHeld(waiting, entry.view.Expires) && self.lease.awaitCard(waiting, entry.view.Expires, true) == nil
 	}()
 	err := self.harness.Wait(ctx, &HarnessWait{Row: "K-144", Cause: HarnessWaitStore, Holds: HarnessWaitHoldsCall,
 		On: "the network, to check that this session is still on this device", Deadline: entry.view.Expires,
@@ -540,7 +554,7 @@ func (self *harnessAgent) sessionResumes(ctx context.Context, entry *harnessPark
 		return nil
 	case self.lease.goesOn && entry.view.ApprovalId == (Id{}):
 		return self.lease.work(ctx)
-	case self.sessionHeld(ctx):
+	case self.sessionHeld(ctx) && !self.lease.lateCard().isOpen():
 		return nil
 	}
 	return ErrSessionActionWaits

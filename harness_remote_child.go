@@ -337,9 +337,13 @@ func childTools(parent, asked []string) ([]string, error) {
 // Build a sealed request from this live parent only. A recording
 // reference must describe a fresh, already recorded ordinary root.
 func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (*harnessChildOffer, error) {
+	if parent != nil && parent.lease.lateCard().isOpen() {
+		// the other device reads the parent's card
+		return nil, ErrAgentCardPending
+	}
 	if parent == nil || parent.harness != self || parent.run == nil || parent.run.schedule != nil || parent.run.scheduleRestricted || parent.spec == nil ||
 		spec == nil || spec.Intent != nil || spec.Paths != nil || spec.Workspace != "" || spec.Hedge != "" ||
-		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
+		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.cardId() == (Id{}) || parent.id != parent.run.AgentId() ||
 		!parent.childWindow(self.clock.Now(), spec.Deadline) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -375,7 +379,7 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 	if turns == 0 {
 		turns = self.settings.MaxTurnCount
 	}
-	offer := &harnessChildOffer{Parent: parent.id, Card: parent.statusCardId, ParentName: AgentName(parent.name), Leaf: leaf,
+	offer := &harnessChildOffer{Parent: parent.id, Card: parent.cardId(), ParentName: AgentName(parent.cardName()), Leaf: leaf,
 		Depth: parent.depth + 1, Marks: marks, Name: spec.Name, Model: spec.Model, Instructions: spec.Instructions,
 		Tools: tools, Budget: budget, Turns: turns, Deadline: spec.Deadline, AnswerSchema: slices.Clone(spec.AnswerSchema)}
 	if carried := harnessCarriedBy(parent); carried != nil {

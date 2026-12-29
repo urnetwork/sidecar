@@ -768,7 +768,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
 	} else {
-		name, err = self.skill.Register(ctx, registration)
+		// a remote model needs a fresh read all the same, and an agent whose calls work on another device needs its link
+		mayWait := start.carries == nil && !resolution.Entry.remote() && (spec.BillingAgentId == nil || *spec.BillingAgentId == (Id{}))
+		name, err = self.registerAgent(ctx, lease, start.parent, registration, mayWait)
 	}
 	if err != nil {
 		return nil, err
@@ -904,6 +906,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	agent.closeOnLeaseLoss()
+	agent.writeLateCard()
 	if scheduled != nil {
 		if err := agent.openProgramThreads(ctx, resolution); err != nil {
 			agent.Close()
@@ -1165,7 +1168,7 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name,
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.cardName(),
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
@@ -1237,7 +1240,7 @@ func (self *harnessAgent) Id() Id {
 
 // Its registered name.
 func (self *harnessAgent) Name() string {
-	return self.name
+	return self.cardName()
 }
 
 // Its run.
@@ -2408,6 +2411,7 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	if takerId != (Id{}) {
 		self.emit(NewHarnessSessionLeftEvent(takerId, isMoved))
 	}
+	self.tellCardRefused()
 	self.subscribers.close()
 	func() {
 		self.harness.stateLock.Lock()
@@ -2461,6 +2465,10 @@ func (self *harnessAgent) closeOutcome(hostStops bool) harnessCloseOutcome {
 			return harnessRunGone
 		}
 		return harnessRunCut
+	}
+	if self.cardEnd() != nil {
+		// no later start gets the agent either
+		return harnessRunEnds
 	}
 	if !self.lease.open() {
 		return harnessRunStays

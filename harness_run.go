@@ -209,8 +209,8 @@ func (self *HarnessRun) AgentId() Id {
 
 // The signed agent that owns the run's charges, or live, the Harness's own id for the agent, where it has none.
 func (self *HarnessRun) agentForBilling(live Id) Id {
-	if self != nil && self.billingAgentId != nil && *self.billingAgentId != (Id{}) {
-		return *self.billingAgentId
+	if self != nil && self.billedAgentId() != nil && *self.billedAgentId() != (Id{}) {
+		return *self.billedAgentId()
 	}
 	return live
 }
@@ -227,7 +227,7 @@ func (self *HarnessRun) bindInferRequest(request *InferRequest) {
 	runId, agentId := self.runId, self.agentId
 	request.RunId = &runId
 	request.AgentId = &agentId
-	request.billingAgentId = self.billingAgentId
+	request.billingAgentId, request.awaitsCard = self.billedAgentId(), self.awaitsCard()
 	request.affinity = &InferAffinity{RunId: self.affinityRunId}
 	request.planWork = &planWork{background: self.schedule != nil || self.scheduleRestricted}
 }

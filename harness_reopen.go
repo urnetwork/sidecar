@@ -335,6 +335,26 @@ func (self *harnessStoreOpenRuns) workspaceNames() (map[string]bool, error) {
 	return names, nil
 }
 
+// Keeps the card that the run's agent got after it began, and the name that goes with it.
+func (self *harnessStoreOpenRuns) cardUpdate(runId Id, card harnessAgentCard) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the open run changed", ErrHarnessRunInvalid)
+	}
+	run.Name, run.StatusCardId, run.BillingAgentId = card.name, card.cardId, card.billingAgentId
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
 // Keeps the pairing the person last chose, so a reopened run consults no mentor that was turned off.
 func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, standIn string, acknowledged bool) error {
 	store, err := self.store()
@@ -443,10 +463,10 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		return
 	}
 	mentor, standIn := agent.recordedMentor()
-	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, Folder: agent.spec.Folder, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, Folder: agent.spec.Folder, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.cardId(), RunId: agent.run.Id(), Name: agent.cardName(), Model: agent.currentModel(),
 		Mentor: mentor, MentorStandIn: standIn, CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged && mentor != "", Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
-		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
+		Depth: agent.depth, BillingAgentId: agent.run.billedAgentId(), Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil, FiledProgram: agent.filedProgram, Workspace: agent.workspace.folderName(),
 		SharedWorkspace: agent.parent != nil && agent.workspaceRef == agent.parent.workspaceRef}
 	if agent.parent != nil {
@@ -540,6 +560,7 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 	slices.SortStableFunc(runs, func(a *harnessOpenRun, b *harnessOpenRun) int { return cmp.Compare(a.Depth, b.Depth) })
 	reopened := []HarnessAgent{}
 	var firstErr error
+	self.runsWait(runs)
 	for _, run := range runs {
 		agent, err := self.reopenOnce(ctx, run)
 		if err != nil {
@@ -797,6 +818,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
 	}
+	self.reopenCard(open, lease, resolution.Name)
 	lifeCtx, lifeCancel := lease.lifetime()
 	agent := &harnessAgent{
 		lease:        lease,
@@ -956,6 +978,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	published = true
 	agent.closeOnLeaseLoss()
+	agent.writeLateCard()
 	// kept up again from here, so that nobody reads an open agent as offline, or a stopped one as idle
 	agent.noteIdle()
 	if restoredWork {
