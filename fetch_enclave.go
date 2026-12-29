@@ -135,6 +135,8 @@ type fetchEnclaveComponent struct {
 	installed WebFetchEnclaveEgress
 	// the direct route once built
 	direct ServiceEgressDialer
+	// what reads the sponsor's settings for this enclave's incarnation, nil before a first read of them
+	sponsor *modelEnclaveSponsor
 }
 
 // The parts over sidecar, reading nothing of the network: each reads at use.

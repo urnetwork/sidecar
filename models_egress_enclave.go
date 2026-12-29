@@ -325,8 +325,35 @@ func readSponsorVaultAgain[T any](ctx context.Context, settings *ModelsKeySettin
 	return evsReadAgain(ctx, settings.ConfigReadAttemptCount, read)
 }
 
+// The one enclave and incarnation whose sponsor's settings read reads, held once a listing of the vault named them. A tag
+// is one enclave's for good, so no later read lists the vault for it. Each still asks which version of both files is
+// newest and whether its writer counts, and takes a harness file that did not change from the read before.
+type modelEnclaveSponsor struct {
+	tagId  Id
+	device Id
+	read   func(context.Context) (*EnclaveDaemonSponsorSettings, error)
+}
+
+// What reads the settings of tagId's enclave for device, nil where no listing named it yet.
+func (self *fetchEnclaveComponent) sponsorOf(tagId Id, device Id) *modelEnclaveSponsor {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.sponsor == nil || self.sponsor.tagId != tagId || self.sponsor.device != device {
+		return nil
+	}
+	return self.sponsor
+}
+
+// Holds sponsor for the reads after this one.
+func (self *fetchEnclaveComponent) holdSponsor(sponsor *modelEnclaveSponsor) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sponsor = sponsor
+}
+
 // One read, under the admission and the incarnation that stand as it is made. A vault that did not answer it is no
-// refusal: ErrPlanEnclave says that this enclave no longer stands for its sponsor.
+// refusal: ErrPlanEnclave says that this enclave no longer stands for its sponsor. Every step of an agent's run reads, so
+// only the first lists the vault for this enclave's file (modelEnclaveSponsor).
 func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHarnessConfigRead, error) {
 	state, err := self.enclaveDaemonState()
 	if err != nil {
@@ -340,6 +367,20 @@ func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHar
 	admission, ok := planEnclaveAdmission(state, device, self.clock.Now())
 	if !ok {
 		return nil, ErrPlanEnclave
+	}
+	component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)
+	if err != nil {
+		return nil, err
+	}
+	if sponsor := component.sponsorOf(admission.EnclaveTagId, device); sponsor != nil {
+		settings, err := sponsor.read(ctx)
+		if err == nil && planEnclaveIncarnation(settings.Enclave, admission.EnclaveTagId, device) {
+			return settings.Harness, nil
+		}
+		if err != nil && !errors.Is(err, ErrEnclaveSettingsUnavailable) {
+			return nil, err
+		}
+		// the file is gone or names another incarnation, which the listing below judges as a first read does
 	}
 	file, err := self.planEnclaveFile(ctx, admission)
 	if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
@@ -360,5 +401,6 @@ func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHar
 	if !planEnclaveIncarnation(settings.Enclave, admission.EnclaveTagId, device) {
 		return nil, ErrPlanEnclave
 	}
+	component.holdSponsor(&modelEnclaveSponsor{tagId: admission.EnclaveTagId, device: device, read: read})
 	return settings.Harness, nil
 }
