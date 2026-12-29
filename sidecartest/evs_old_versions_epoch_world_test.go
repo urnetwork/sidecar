@@ -157,7 +157,7 @@ func TestEvsOldVersionsReadPastAPathEpochEndToEnd(t *testing.T) {
 	}
 }
 
-// An erasure by a device that never read the file reaches its versions of an older epoch too: their keys go, and none of
+// An erasure by a device that never read the file reaches its versions of the older epochs too: their keys go, and none of
 // them opens by its number afterwards, though evs finds each of them (§11.13's erasure row, QD-1109).
 func TestEvsFileErasePastAPathEpochDestroysEveryKeyEndToEnd(t *testing.T) {
 	world := newFileEraseWorld(t)
@@ -187,15 +187,18 @@ func TestEvsFileErasePastAPathEpochDestroysEveryKeyEndToEnd(t *testing.T) {
 		write(fmt.Sprintf("secret %d", i))
 	}
 	slots := epochNewSlots(before, world.slotKeys())
-	world.cutOver(w, 2)
-	if copied := world.copyInto(world.mainRefId(w), 2); !copied.SourcesDropped {
-		t.Fatalf("the copy: %+v", copied)
+	// twice: past one path epoch alone, the last version read tells a device the path's older name
+	for _, epoch := range []uint64{2, 3} {
+		world.cutOver(w, epoch)
+		if copied := world.copyInto(world.mainRefId(w), epoch); !copied.SourcesDropped {
+			t.Fatalf("the copy into epoch %d: %+v", epoch, copied)
+		}
+		kept := world.slotKeys()
+		for i := range 5 {
+			write(fmt.Sprintf("secret %d of epoch %d", i, epoch))
+		}
+		slots = append(slots, epochNewSlots(kept, world.slotKeys())...)
 	}
-	kept := world.slotKeys()
-	for i := range 5 {
-		write(fmt.Sprintf("later secret %d", i))
-	}
-	slots = append(slots, epochNewSlots(kept, world.slotKeys())...)
 	world.requireWholeHistory("before the erasure", path, contents)
 	if _, err := world.device("w", nil).eraseFile(path); err != nil {
 		t.Fatalf("the erasure: %v", err)

@@ -502,6 +502,7 @@ func (self *SearchAgentsToolResult) ProofEnded() bool {
 	return self != nil && self.delivery.ended()
 }
 
+// Whether what the answer's search read has changed since, so that nothing vouches for its document ids any more.
 func (self *searchMcpDelivery) ended() bool {
 	return self != nil && self.current != nil && !self.current()
 }

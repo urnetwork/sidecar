@@ -8,10 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -102,6 +106,63 @@ func TestRecordStreamReadsOnFromTheVersionHeld(t *testing.T) {
 	if read := testRecordWalkRead(t, world, streams, 0); len(read) != 95 || read[0] != "1:entry 1" || read[94] != "95:entry 95" {
 		t.Fatalf("the whole stream reads %d entries", len(read))
 	}
+}
+
+// A look at a repo that nobody pushed to since the last one is its listing alone: no head is read again. The next push is
+// what the very next look answers. A row that is not the head verified last, though it names that version or an earlier
+// one, is judged by a read of the head as before.
+func TestRecordStreamLookAtAQuietRepoReadsNoHead(t *testing.T) {
+	world, reader, streams := testRecordWalkStream(t, 5)
+	look := func(version uint64, reads int) {
+		t.Helper()
+		before := world.readCount()
+		if looked := testRecordWalkLook(t, world, streams); looked != version || world.readCount()-before != reads {
+			t.Errorf("a look answers %d after %d reads of a head, want %d after %d", looked, world.readCount()-before, version, reads)
+		}
+	}
+	for range 3 {
+		look(5, 0)
+	}
+	testRecordWalkPush(world, 6)
+	look(6, 1)
+	look(6, 0)
+
+	// another reader of this device saw a push that this listing is too old to show
+	refs := func(change func(head *protocol.EvsHeadSummary)) {
+		reader.client.args.Transport.(*evsTestTransport).handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if change == nil || request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/refs") {
+				world.ServeHTTP(writer, request)
+				return
+			}
+			answer := httptest.NewRecorder()
+			world.ServeHTTP(answer, request)
+			reply := &protocol.EvsRefsReply{}
+			if err := proto.Unmarshal(answer.Body.Bytes(), reply); err != nil {
+				t.Error(err)
+			}
+			for _, head := range reply.Refs {
+				change(head)
+			}
+			data, err := proto.Marshal(reply)
+			if err != nil {
+				t.Error(err)
+			}
+			writer.Write(data)
+		})
+	}
+	sixth := world.commits[5].chain
+	testRecordWalkPush(world, 7)
+	if read := testRecordWalkRead(t, world, streams, 6); len(read) != 1 {
+		t.Fatalf("read %v", read)
+	}
+	refs(func(head *protocol.EvsHeadSummary) { head.Version, head.Chain = 6, sixth[:] })
+	look(7, 1)
+	refs(func(head *protocol.EvsHeadSummary) { head.Chain = sixth[:] })
+	look(7, 1)
+	refs(func(head *protocol.EvsHeadSummary) { head.RefMode = protocol.EvsRefMode_EVS_REF_GIT })
+	look(7, 1)
+	refs(nil)
+	look(7, 0)
 }
 
 // A restarted device that holds every entry looks at a quiet stream again and again: only its first look walks the log.
