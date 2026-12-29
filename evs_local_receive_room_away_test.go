@@ -5,6 +5,7 @@ package sidecar
 // A push git was told ok for while the store's device was away, and the store that takes it no more once it is back.
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"strings"
@@ -268,6 +269,88 @@ func TestEvsLocalReceiveGoesOnAtTheNextStore(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// A git push whose store answers no more as the device goes over to the next one, in the middle of the check of its git-lfs
+// objects or of its bytes, nothing of it sent. The store now in use takes it as any other push, our servers too, which keep
+// no queue to hold it in: git hears ok, the commit is there once, and nothing of it stays in the journal.
+func TestEvsLocalReceiveGoesOnWhereTheStoreItLeftAnswersNoMore(t *testing.T) {
+	for _, one := range []struct {
+		name     string
+		fromOurs bool
+		toOurs   bool
+	}{
+		{name: "from another device to our servers", toOurs: true},
+		{name: "from our servers to another device", fromOurs: true},
+		{name: "from one device to another"},
+	} {
+		for _, checked := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, in the check %t", one.name, checked), func(t *testing.T) {
+				publisher := newEvsTestPublisher(t)
+				lfs := publisher.writer.world.otherRef(EvsLfsRefName)
+				lfs.mode = protocol.EvsRefMode_EVS_REF_FILE
+				receiver := newEvsTestReceiver(t, publisher)
+				client := publisher.writer.test.client
+				content := []byte("a large object")
+				pointer, oid := evsTestLfsPointerOf(content)
+				publisher.writer.server.know(EvsLfsPath(oid))
+				if _, err := NewEvsLfsStore(publisher.writer.repo).Put(t.Context(), oid, int64(len(content)), bytes.NewReader(content)); err != nil {
+					t.Fatal(err)
+				}
+				cuts := evsTestSendsSegment
+				if checked {
+					cuts = func(request *http.Request) bool { return strings.Contains(request.URL.String(), evsUrlId(lfs.refId)) }
+				}
+				use := func(ours bool, holder string, transport http.RoundTripper) {
+					endpoint := StorageEndpoint{
+						Url: client.args.EvsUrl, Transport: transport,
+						Token: client.args.ServiceToken, ForgetToken: client.args.ForgetServiceToken,
+					}
+					if !ours {
+						endpoint = StorageEndpoint{Url: client.args.EvsUrl, PeerAuthenticated: true, Transport: &evsQueueTestHolder{
+							next: transport, holderId: evsTestId(holder), genesis: [32]byte{1},
+						}}
+					}
+					if err := client.SetStoreEndpoint(endpoint); err != nil {
+						t.Error(err)
+					}
+				}
+				left := atomic.Bool{}
+				use(one.fromOurs, "the store's holder", evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+					if !left.Load() && !cuts(request) {
+						return client.args.Transport.RoundTrip(request)
+					}
+					if request.Body != nil {
+						request.Body.Close()
+					}
+					if left.CompareAndSwap(false, true) {
+						use(one.toOurs, "the store's next holder", client.args.Transport)
+					}
+					return nil, &EvsHolderOfflineError{HolderId: evsTestId("the store's holder"), Holder: "desk", Err: ErrStorageHolderOffline}
+				}))
+				dir := receiver.clone()
+				tip := receiver.commit(dir, map[string]string{
+					".gitattributes": "*.psd filter=lfs\n", "big.psd": pointer, "half.bin": string(evsTestRemovedContent(1 << 20)),
+				})
+				out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
+				if !left.Load() {
+					t.Fatalf("the push never came to where the store goes: %s", out)
+				}
+				if !ok {
+					t.Errorf("the push as the store goes over: %s", out)
+				}
+				if err := client.DeliverQueue(t.Context()); err != nil {
+					t.Errorf("a round at the store now in use: %v", err)
+				}
+				if version := receiver.headVersion("main"); version != 1 || !evsOidEqual(receiver.local("refs/heads/main"), &tip) {
+					t.Errorf("main is at version %d there, and at %v here", version, receiver.local("refs/heads/main"))
+				}
+				if statuses, err := receiver.mount.receiver.JournalStatus(); err != nil || len(statuses) != 0 {
+					t.Errorf("the journal after it: %+v, %v", statuses, err)
+				}
+			})
 		}
 	}
 }
