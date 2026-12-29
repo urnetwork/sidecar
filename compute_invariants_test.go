@@ -980,7 +980,7 @@ var computeInvariantMatrix = []*computeInvariant{
 		rows: []*computeInvariantRow{
 			{
 				area: "PLAN", point: "a marked run cannot send its service content to a plan", pkg: ".",
-				tests: []string{"TestPlanLimitedUseRefused", "TestPlanCallChecksInOrder"}, milestone: computeMilestoneM12a, task: "PLAN-M12-09",
+				tests: []string{"TestPlanLimitedUseRefused", "TestPlanLimitedUseRefusedAfterTheKeysYes", "TestPlanCallChecksInOrder"}, milestone: computeMilestoneM12a, task: "PLAN-M12-09",
 			},
 			{
 				area:      "MAILCAL",
