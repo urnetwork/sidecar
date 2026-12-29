@@ -1,0 +1,28 @@
+ur storage copies: devices that keep a full copy of the storage
+
+For a network whose storage is on a device of yours. A copy can take its place
+if that device is lost. By itself this lists the copies, until when each has
+copied, and which devices could keep one. An owner decides, on a device of their
+own, and ur asks first.
+
+Commands:
+  add  a device keeps a full copy from now on, which takes as much room there
+  remove  it keeps none any more, and its copy is deleted
+  use  after the device with the storage is lost, a copy takes its place
+
+Options:
+  <device>  the device, by its name or id; this one if left out, where that can
+      be meant
+
+Examples:
+  ur storage copies
+      who keeps a copy
+  ur storage copies add attic-pi
+      one on attic-pi, after your yes
+  ur storage copies use attic-pi
+      it takes the place of a lost device, after your yes
+
+See also:
+  ur storage move
+  ur storage export
+  ur devices

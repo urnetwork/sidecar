@@ -1,0 +1,17 @@
+ur import pull: open the pull request that a skill pack proposes
+
+Shows all that goes out first: the repository, the branch, the title, the text,
+the commits and the files. It is sent only after your yes.
+
+Options:
+  --branch=<branch>  which one, where it proposes more than one
+
+Examples:
+  ur import pull garden-skills
+      shows it, and sends it after your yes
+  ur import pull garden-skills --branch=fix-watering
+      one of two
+
+See also:
+  ur import show
+  ur git-host

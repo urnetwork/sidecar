@@ -1,0 +1,16 @@
+ur storage unlock: open the storage in your own cloud after a restart
+
+For a storage in an enclave in your cloud account. When the cloud restarts its
+computer, the storage there is locked. ur asks you, starts the computer if it is
+stopped, checks what runs on it and opens it, which takes some minutes. The
+computer costs money while it runs.
+
+Examples:
+  ur storage unlock
+      after your yes; says so where nothing is locked
+  ur storage unlock --network=plum-home
+      that of the network plum-home
+
+See also:
+  ur storage status
+  ur storage move

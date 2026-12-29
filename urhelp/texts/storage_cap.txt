@@ -1,0 +1,19 @@
+ur storage cap: how large the storage on this device may get
+
+Once it is that large, nothing more can be saved in the network until there is
+room again or you raise it. ur asks you first. It works on the device that has
+the storage.
+
+Options:
+  <size>  a whole number with a unit, B, KB to TB or KiB to TiB, such as 200GB;
+      none for no limit but the disk
+
+Examples:
+  ur storage cap 200GB
+      at most 200 GB, after your yes
+  ur storage cap none
+      as much as the disk takes
+
+See also:
+  ur storage status
+  ur storage cache

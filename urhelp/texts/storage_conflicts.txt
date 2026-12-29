@@ -1,0 +1,24 @@
+ur storage conflicts: changes made here that didn't get to the storage
+
+What you saved while the storage was away may meet a newer version there, or be
+refused. It stays on this device until you decide. By itself this lists each
+one with its id, why, and what you can do. Only you can decide, no agent.
+
+Commands:
+  again <id>  send a refused one once more; never over a newer version
+  delete <id>  delete a refused one
+
+Options:
+  <id>  the change's id, as ur storage conflicts shows it
+
+Examples:
+  ur storage conflicts
+      what waits for you
+  ur storage conflicts take 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 both
+      keeps both versions, after your yes
+  ur storage conflicts again 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      tries a refused one again
+
+See also:
+  ur storage status
+  ur evs history

@@ -1,0 +1,19 @@
+ur storage join: have this device use the storage your network has
+
+For a device whose network keeps its storage on another of your devices. It
+shows a number here and there, and you say whether the two match. What this
+device kept by itself so far comes along. It goes on by itself when you end the
+command, and you can run it again to see how far it is.
+
+Options:
+  <device>  the device that has the storage, where there is more than one
+
+Examples:
+  ur storage join
+      finds it, and asks you whether the numbers match
+  ur storage join attic-pi
+      the storage on attic-pi
+
+See also:
+  ur storage status
+  ur approve

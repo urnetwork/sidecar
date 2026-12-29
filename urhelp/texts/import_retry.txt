@@ -1,0 +1,12 @@
+ur import retry: set up a skill pack again after its setup failed
+
+Shows why it failed, and asks you first. Where nothing failed it says so.
+
+Examples:
+  ur import retry garden-skills
+      after your yes
+  ur import retry garden-skills --json
+      also answers how it stands, for a program
+
+See also:
+  ur import show

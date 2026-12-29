@@ -1,0 +1,18 @@
+ur storage left: what this device made that the storage doesn't have
+
+Files and messages for a storage that this device used before, and that the one
+it uses now couldn't take. With a folder it writes them out there, readable for
+any program, after your yes. They also stay on this device.
+
+Options:
+  <dir>  the folder, in which a new one is made; only lists them if left out
+
+Examples:
+  ur storage left
+      what there is
+  ur storage left ~/Desktop
+      writes them out, with index.jsonl to name each
+
+See also:
+  ur storage kept
+  ur storage conflicts

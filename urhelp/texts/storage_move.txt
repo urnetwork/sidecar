@@ -1,0 +1,20 @@
+ur storage move: move your storage from one of your devices to another
+
+ur says what moves and what is in the way, and asks you first. It goes on by
+itself when you end the command, and running it again shows how far it is.
+
+Options:
+  <device>  where to: a device's name or id, an enclave in your own cloud
+      account, or urnetwork while an enclave has it; a list to choose from if
+      left out
+
+Examples:
+  ur storage move
+      shows where it can go, and asks
+  ur storage move attic-pi
+      to attic-pi, after your yes
+
+See also:
+  ur storage home
+  ur storage cancel
+  ur storage copies

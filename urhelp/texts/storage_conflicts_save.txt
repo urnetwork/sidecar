@@ -1,0 +1,16 @@
+ur storage conflicts save: put the versions of a change into a folder
+
+Your version and the other one, as files that you can compare. Nothing else
+changes.
+
+Options:
+  <dir>  the folder to write to
+
+Examples:
+  ur storage conflicts save 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 compare
+      into the folder compare
+  ur storage conflicts save 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 /tmp/porch
+      into another
+
+See also:
+  ur storage conflicts take

@@ -1,0 +1,14 @@
+ur import show: one skill pack: its state, cost, parts and branches
+
+Also how its setup went, what it may reach, which of its parts are on, and what
+you can do with it now, each with its command.
+
+Examples:
+  ur import show garden-skills
+      all about one
+  ur import show garden-skills --json
+      the same for a program
+
+See also:
+  ur import list
+  ur import pull

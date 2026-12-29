@@ -1,0 +1,19 @@
+ur storage cache: how much of the network's files this device keeps here
+
+For a device that doesn't have the storage. What it opened stays here up to this
+size, so that it opens quickly and offline; the oldest goes first. It changes at
+once.
+
+Options:
+  <size>  a whole number with a unit, B, KB to TB or KiB to TiB, such as 20GB;
+      none for no limit, or default
+
+Examples:
+  ur storage cache 20GB
+      at most 20 GB
+  ur storage cache default
+      as ur chose it for this device
+
+See also:
+  ur storage offline
+  ur storage status
