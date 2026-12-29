@@ -72,7 +72,8 @@
 // Safe for concurrent use: one Sync a log at a time, one answering for each asked for before it began, and Entries any
 // time. Barriers, keyed by the log:
 // record.sync.before once a sync has marked the log incomplete and before it reads, record.read.before and .after
-// around a stream's read, and record.view.wait where a search view finds the log being read and waits.
+// around a stream's read, record.view.before where a view of the log as its last sync left it is about to open, no lock
+// held, and record.view.wait where it finds the log being read and waits.
 
 package sidecar
 
@@ -1113,6 +1114,7 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(c
 // The log of a view, its sync lock taken as viewSynced says, for the caller to let go; nil, and no lock taken, for a
 // log this reader has never read.
 func (self *RecordReader) lockViewed(ctx context.Context, logId Id, bound func(ctx context.Context) (context.Context, func())) (*recordReadLog, error) {
+	testHookBarrier("record.view.before", recordChainIdText(logId))
 	log := func() *recordReadLog {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

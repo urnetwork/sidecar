@@ -23,6 +23,22 @@ func ProgramHistoryRunsForTest(t *testing.T, store *ProgramStore, programId Id) 
 	return len(found), err
 }
 
+// Whether a look at store's vault that reads nothing itself finds it read whole.
+func ProgramVaultViewedWholeForTest(t *testing.T, store *ProgramStore) bool {
+	t.Helper()
+	vault, err := store.readableVaultScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	isWhole := false
+	if err := store.record.Reader().viewSynced(t.Context(), vault.vaultId, nil, func(log *recordReadLog) {
+		isWhole = log != nil && log.complete
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return isWhole
+}
+
 // Attach the real reviewed source path to the synthetic member vault and sharing gate used by
 // program_share_test.go. The writer owns the agent and the source chain must prove all its entries.
 func ProgramHistoryShareForTest(t *testing.T, store *ProgramStore, shares *ProgramShares, runId, nodeId Id, seed func(*Program)) (*ProgramShareReview, func() int) {
