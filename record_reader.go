@@ -71,7 +71,7 @@
 //
 // Safe for concurrent use: one Sync a log at a time, one answering for each asked for before it began, and Entries any
 // time. Barriers, keyed by the log:
-// record.sync.before once a sync has marked the log incomplete and before it reads, record.read.before and .after
+// record.sync.before once a sync has the log for itself and before it reads, record.read.before and .after
 // around a stream's read, record.view.before where a view of the log as its last sync left it is about to open, no lock
 // held, and record.view.wait where it finds the log being read and waits.
 
