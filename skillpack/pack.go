@@ -161,6 +161,12 @@ func (self *Pack) Search(words string, count int) []*Skill {
 	return skills
 }
 
+// Whether this kind of pack holds the file of a skill.
+func (self *Pack) Has(skill *Skill, name string) bool {
+	_, err := fs.Stat(self.archive, path.Join(skillsFolder, skill.Name, name))
+	return err == nil
+}
+
 // One file of a skill, held to its digest. fs.ErrNotExist for one the skill doesn't have, or that this kind of pack
 // leaves out.
 func (self *Pack) ReadFile(skill *Skill, name string) ([]byte, error) {
@@ -172,7 +178,7 @@ func (self *Pack) ReadFile(skill *Skill, name string) ([]byte, error) {
 	if !strings.HasPrefix(stored, path.Join(skillsFolder, skill.Name)+"/") {
 		return nil, errPack
 	}
-	if _, err := fs.Stat(self.archive, stored); errors.Is(err, fs.ErrNotExist) {
+	if !self.Has(skill, name) {
 		return nil, fs.ErrNotExist
 	}
 	content, err := self.read(stored, self.settings.FileByteCount)

@@ -3,88 +3,93 @@ package skillpack
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/connect/releasesig"
 )
 
-// An api with one pack, in parts of 512 bytes, which counts what it is asked.
-type testSourceApi struct {
-	t          *testing.T
-	keys       *testKeys
-	statement  []byte
-	signatures []byte
-	content    []byte
-	index      []byte
-	asked      []string
-	// Changes a part on its way, or ends the connection.
-	part func(number int, part []byte) ([]byte, error)
+// An api with one pack, whose files come into a folder, and which counts what it is asked.
+type testApi struct {
+	t         *testing.T
+	keys      *testKeys
+	directory string
+	document  []byte
+	content   []byte
+	asked     []string
+	// Ends a download.
+	err error
 }
 
-func (self *testSourceApi) publish(counter uint64, source fs.FS) {
+func (self *testApi) publish(counter uint64, source fs.FS) {
 	self.t.Helper()
-	settings := DefaultSettings()
 	_, content, _ := makePack(self.t, source, KindFull)
-	index := &chunkIndex{ByteCount: int64(len(content)), ChunkByteCount: 512, Sha256: hexDigest(content), Version: 1}
-	for from := 0; from < len(content); from += 512 {
-		index.Chunks = append(index.Chunks, hexDigest(content[from:min(from+512, len(content))]))
-	}
-	encoded, err := json.Marshal(index)
+	statement, err := (&Statement{Format: 1, Counter: counter, MadeMillis: 1800000000000, Files: []*StatementFile{{Kind: KindFull, ByteCount: int64(len(content)), Sha256: hexDigest(content), IndexSha256: hexDigest(nil)}}}).Encode(DefaultSettings())
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	self.content, self.index = content, encoded
-	self.statement, err = (&Statement{Format: 1, Counter: counter, MadeMillis: 1800000000000, Files: []*StatementFile{{Kind: KindFull, ByteCount: int64(len(content)), Sha256: hexDigest(content), IndexSha256: hexDigest(encoded)}}}).Encode(settings)
+	document, err := Publish(statement, self.keys.sign(self.t, self.keys, statement))
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	if self.signatures, err = Sign(self.statement, self.keys.classic, self.keys.quantum); err != nil {
-		self.t.Fatal(err)
-	}
+	self.content, self.document = content, document
 }
 
-func (self *testSourceApi) Statement(context.Context) ([]byte, []byte, error) {
+func (self *testApi) Statement(context.Context) ([]byte, error) {
 	self.asked = append(self.asked, "statement")
-	return self.statement, self.signatures, nil
+	return self.document, nil
 }
 
-func (self *testSourceApi) Index(_ context.Context, sha256 string) ([]byte, error) {
-	self.asked = append(self.asked, "index")
-	return self.index, nil
-}
-
-func (self *testSourceApi) Chunk(_ context.Context, sha256 string, number int) ([]byte, error) {
-	self.asked = append(self.asked, "chunk")
-	part := bytes.Clone(self.content[number*512 : min(number*512+512, len(self.content))])
-	if self.part != nil {
-		return self.part(number, part)
+func (self *testApi) Fetch(_ context.Context, file *StatementFile) error {
+	self.asked = append(self.asked, "file")
+	if self.err != nil {
+		return self.err
 	}
-	return part, nil
+	return errors.Join(os.MkdirAll(self.directory, 0o700), os.WriteFile(self.Path(file), self.content, 0o600))
 }
 
-func newTestLibrary(t *testing.T) (*Library, *testSourceApi, releasesig.Keys, string) {
+func (self *testApi) Path(file *StatementFile) string {
+	return filepath.Join(self.directory, file.Sha256)
+}
+
+func (self *testApi) Keep(_ context.Context, files []*StatementFile) error {
+	for _, name := range self.files() {
+		if !slices.ContainsFunc(files, func(file *StatementFile) bool { return self.Path(file) == name }) {
+			if err := os.Remove(name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (self *testApi) files() []string {
+	names, err := filepath.Glob(filepath.Join(self.directory, "*"))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return names
+}
+
+func newTestLibrary(t *testing.T) (*Library, *testApi) {
 	t.Helper()
 	keys, trusted := newTestKeys(t)
-	directory := filepath.Join(t.TempDir(), "library")
-	now := func() time.Time { return time.UnixMilli(1800000000000) }
-	return NewLibrary(&LibraryArgs{Directory: directory, Kind: KindFull, Keys: trusted, Now: now}), &testSourceApi{t: t, keys: keys}, trusted, directory
+	api := &testApi{t: t, keys: keys, directory: filepath.Join(t.TempDir(), "files")}
+	return NewLibrary(&LibraryArgs{Directory: filepath.Join(t.TempDir(), "library"), Kind: KindFull, Keys: trusted, Source: api, Now: func() time.Time { return time.UnixMilli(1800000000000) }}), api
 }
 
 // A newer pack is taken whole and used from then on, an older one never, and who had the pack before reads on in it.
 func TestLibraryTakesOnlyANewerPack(t *testing.T) {
-	library, api, trusted, directory := newTestLibrary(t)
+	library, api := newTestLibrary(t)
 	if _, _, err := library.Pack(); !errors.Is(err, ErrNoLibrary) {
 		t.Fatalf("a library before the first download: %v", err)
 	}
 	api.publish(3, testSource(testSkill{id: "wick", text: skillText("wick", "Care of lamps", strings.Repeat("Trim it. ", 200))}))
-	if taken, err := library.Update(t.Context(), api); err != nil || !taken {
+	if taken, err := library.Update(t.Context()); err != nil || !taken {
 		t.Fatalf("the first: %t, %v", taken, err)
 	}
 	first, statement, err := library.Pack()
@@ -92,16 +97,16 @@ func TestLibraryTakesOnlyANewerPack(t *testing.T) {
 		t.Fatalf("the first pack: %v", err)
 	}
 	api.asked = nil
-	if taken, err := library.Update(t.Context(), api); err != nil || taken || len(api.asked) != 1 {
+	if taken, err := library.Update(t.Context()); err != nil || taken || len(api.asked) != 1 {
 		t.Errorf("the same again: %t, asked %v, %v", taken, api.asked, err)
 	}
 	api.publish(2, testSource(testSkill{id: "older", text: skillText("older", "d", "w")}))
-	if taken, err := library.Update(t.Context(), api); err != nil || taken {
+	if taken, err := library.Update(t.Context()); err != nil || taken {
 		t.Errorf("an older one: %t, %v", taken, err)
 	}
 	// the skill was withdrawn
 	api.publish(4, testSource(testSkill{id: "gate", text: skillText("gate", "Mend a gate", "Hinges.")}))
-	if taken, err := library.Update(t.Context(), api); err != nil || !taken {
+	if taken, err := library.Update(t.Context()); err != nil || !taken {
 		t.Fatalf("a newer one: %t, %v", taken, err)
 	}
 	if next, _, err := library.Pack(); err != nil || next.Catalog.Skill("wick") != nil || len(next.Search("trim lamps", 3)) != 0 {
@@ -111,64 +116,61 @@ func TestLibraryTakesOnlyANewerPack(t *testing.T) {
 		t.Errorf("a run lost the pack it began with: %v", err)
 	}
 	// another process of the device finds it as it is
-	again := NewLibrary(&LibraryArgs{Directory: directory, Kind: KindFull, Keys: trusted, Now: time.Now})
+	again := NewLibrary(library.args)
 	if pack, statement, err := again.Pack(); err != nil || statement.Counter != 4 || pack.Catalog.Skill("gate") == nil {
 		t.Errorf("after a restart: %v", err)
 	}
-	if err := library.Delete(); err != nil {
+	if err := library.Delete(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := library.Pack(); !errors.Is(err, ErrNoLibrary) {
-		t.Errorf("after it was deleted: %v", err)
+	if _, _, err := library.Pack(); !errors.Is(err, ErrNoLibrary) || len(api.files()) != 0 {
+		t.Errorf("after it was deleted: %v, files %v", err, api.files())
 	}
 }
 
-// A download that was cut goes on where it stopped, and a part that isn't what was signed is refused, whoever changed it.
-func TestLibraryChecksEachPart(t *testing.T) {
-	library, api, _, directory := newTestLibrary(t)
-	skills := lamps(40)
-	api.publish(1, testSource(skills...))
-	partCount := (len(api.content) + 511) / 512
-	cut := errors.New("the connection ended")
-	api.part = func(number int, part []byte) ([]byte, error) {
-		if number == partCount/2 {
-			return nil, cut
+// What came must be what was signed, and what is on the disk stays so: anything else isn't opened, and the pack before is
+// in use until the new one is.
+func TestLibraryOpensOnlyWhatWasSigned(t *testing.T) {
+	library, api := newTestLibrary(t)
+	wick := testSkill{id: "wick", text: skillText("wick", "Care of lamps", "Trim it.")}
+	api.publish(1, testSource(wick))
+	if taken, err := library.Update(t.Context()); err != nil || !taken {
+		t.Fatalf("the first: %t, %v", taken, err)
+	}
+	stands := func(when string) {
+		t.Helper()
+		for _, one := range []*Library{library, NewLibrary(library.args)} {
+			if pack, statement, err := one.Pack(); err != nil || statement.Counter != 1 || pack.Catalog.Skill("wick") == nil {
+				t.Errorf("%s: the pack before isn't in use, %v", when, err)
+			}
 		}
-		return part, nil
 	}
-	if taken, err := library.Update(t.Context(), api); taken || !errors.Is(err, cut) {
-		t.Fatalf("a cut download: %t, %v", taken, err)
+	api.publish(2, testSource(wick, testSkill{id: "gate", text: skillText("gate", "Mend a gate", "Hinges.")}))
+	api.err = errors.New("the connection ended")
+	if taken, err := library.Update(t.Context()); taken || !errors.Is(err, api.err) {
+		t.Errorf("a cut download: %t, %v", taken, err)
 	}
-	api.asked = nil
-	api.part = func(number int, part []byte) ([]byte, error) {
-		part[0] ^= 1
-		return part, nil
+	stands("after a cut download")
+	api.err = nil
+	content := api.content
+	api.content = bytes.Clone(content)
+	api.content[len(content)/2] ^= 1
+	if taken, err := library.Update(t.Context()); taken || !errors.Is(err, ErrAltered) {
+		t.Errorf("another file: %t, %v", taken, err)
 	}
-	if taken, err := library.Update(t.Context(), api); taken || !errors.Is(err, errDownload) {
-		t.Fatalf("a changed part: %t, %v", taken, err)
+	stands("after another file came")
+	api.content = content
+	if taken, err := library.Update(t.Context()); !taken || err != nil {
+		t.Errorf("the right one: %t, %v", taken, err)
 	}
-	api.asked, api.part = nil, nil
-	if taken, err := library.Update(t.Context(), api); !taken || err != nil {
-		t.Fatalf("the rest: %t, %v", taken, err)
+	if _, statement, err := library.Pack(); err != nil || statement.Counter != 2 || len(api.files()) != 2 {
+		t.Errorf("then: %+v, %v, files %v", statement, err, api.files())
 	}
-	if asked := strings.Count(strings.Join(api.asked, " "), "chunk"); asked != partCount-partCount/2 {
-		t.Errorf("%d parts came again, want %d", asked, partCount-partCount/2)
-	}
-	// what is changed on the disk isn't opened, and comes again
-	files, err := filepath.Glob(filepath.Join(directory, "*"+packEnding))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("the files: %v, %v", files, err)
-	}
-	content, err := os.ReadFile(files[0])
-	if err != nil {
+	// changed on the disk, by whomever
+	if err := os.WriteFile(api.Path(&StatementFile{Sha256: hexDigest(content)}), content[:len(content)-1], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	content[len(content)/2] ^= 1
-	if err := os.WriteFile(files[0], content, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reopened := NewLibrary(library.args)
-	if _, _, err := reopened.Pack(); !errors.Is(err, ErrNoLibrary) || !errors.Is(err, ErrAltered) {
+	if _, _, err := NewLibrary(library.args).Pack(); !errors.Is(err, ErrNoLibrary) || !errors.Is(err, ErrAltered) {
 		t.Errorf("a changed file: %v", err)
 	}
 }

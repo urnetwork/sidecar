@@ -1,6 +1,7 @@
 package skillpack
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"encoding/hex"
@@ -13,12 +14,15 @@ import (
 	"github.com/urnetwork/connect/releasesig"
 )
 
-// What the release keys sign for a pack, by itself and for nothing else.
-const StatementContext = "urnetwork-skill-pack-1"
+// A statement's first line. The release keys sign other texts under the same label, and none of those begins with it: no
+// line of a release's SHA256SUMS, and no compute policy (attest_policy_signature.go).
+const statementHeader = "ur-skill-pack 1\n"
 
-const statementFormat = 1
+// The version of a statement that this build reads and makes.
+const StatementFormat = 1
 
-// One published pack. It says which files make it up, and its counter is higher than that of every pack before it.
+// One published pack: which files make it up. Its counter is higher than that of every pack before it. Published as the
+// first line and one line of JSON, which are the bytes that both keys sign, as the release tool signs any file.
 type Statement struct {
 	Format     int              `json:"format"`
 	Counter    uint64           `json:"counter"`
@@ -58,7 +62,7 @@ func isDigest(text string) bool {
 }
 
 func (self *Statement) check(settings *Settings) error {
-	if self.Format != statementFormat || self.Counter == 0 || self.MadeMillis <= 0 || len(self.Files) == 0 {
+	if self.Format != StatementFormat || self.Counter == 0 || self.MadeMillis <= 0 || len(self.Files) == 0 {
 		return ErrStatement
 	}
 	kinds := []string{}
@@ -71,22 +75,42 @@ func (self *Statement) check(settings *Settings) error {
 	return nil
 }
 
-// The statement's bytes, which are what is signed and published.
 func (self *Statement) Encode(settings *Settings) ([]byte, error) {
 	if err := self.check(settings); err != nil {
 		return nil, err
 	}
-	return json.Marshal(self)
+	encoded, err := json.Marshal(self)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat([]byte(statementHeader), encoded, []byte("\n")), nil
 }
 
-func statementMessage(statement []byte) []byte {
-	return append([]byte(StatementContext+"\x00"), statement...)
+// What is published and what the api answers with: a statement beside its signatures, in one document, so that neither is
+// ever read with another's.
+type published struct {
+	Statement  string `json:"statement"`
+	Signatures string `json:"signatures"`
 }
 
-// Reads a statement with its signatures, in the form of the release's .sigs files: one of each kind of the release keys
-// has to be good. counter is the highest the caller has taken, 0 for none, and now its clock.
-func Verify(statement []byte, signatures []byte, keys releasesig.Keys, counter uint64, now time.Time, settings *Settings) (*Statement, error) {
-	lines, err := releasesig.ParseSigs(signatures)
+// Puts a statement and its signatures together, in the form of a release's own (SHA256SUMS.sigs). It checks nothing.
+func Publish(statement []byte, signatures []byte) ([]byte, error) {
+	return json.Marshal(&published{Statement: string(statement), Signatures: string(signatures)})
+}
+
+// Reads what was published: one of each kind of keys has to have signed it, and a bad signature of a known key refuses
+// whatever else is there. counter is the highest the caller has taken, 0 for none, and now its clock.
+func Verify(document []byte, keys releasesig.Keys, counter uint64, now time.Time, settings *Settings) (*Statement, error) {
+	both := &published{}
+	if err := json.Unmarshal(document, both); err != nil {
+		return nil, ErrStatement
+	}
+	statement := []byte(both.Statement)
+	encoded, ok := bytes.CutPrefix(statement, []byte(statementHeader))
+	if !ok {
+		return nil, ErrStatement
+	}
+	lines, err := releasesig.ParseSigs([]byte(both.Signatures))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStatement, err)
 	}
@@ -95,12 +119,23 @@ func Verify(statement []byte, signatures []byte, keys releasesig.Keys, counter u
 		switch line.Name {
 		case releasesig.Ed25519Name:
 			for _, key := range keys.Ed25519 {
-				classic = classic || releasesig.KeyId(line.Name, key) == line.KeyId && len(line.Signature) == ed25519.SignatureSize && ed25519.Verify(key, statementMessage(statement), line.Signature)
+				if releasesig.KeyId(line.Name, key) != line.KeyId {
+					continue
+				}
+				if !ed25519.Verify(key, statement, line.Signature) {
+					return nil, ErrStatement
+				}
+				classic = true
 			}
 		case releasesig.MlDsa87Name:
 			for _, key := range keys.MlDsa87 {
-				quantum = quantum || releasesig.KeyId(line.Name, key.Bytes()) == line.KeyId && len(line.Signature) == mldsa.MLDSA87SignatureSize &&
-					mldsa.Verify(key, statement, line.Signature, &mldsa.Options{Context: StatementContext}) == nil
+				if releasesig.KeyId(line.Name, key.Bytes()) != line.KeyId {
+					continue
+				}
+				if mldsa.Verify(key, statement, line.Signature, &mldsa.Options{Context: releasesig.ReleaseContext}) != nil {
+					return nil, ErrStatement
+				}
+				quantum = true
 			}
 		}
 	}
@@ -108,7 +143,7 @@ func Verify(statement []byte, signatures []byte, keys releasesig.Keys, counter u
 		return nil, ErrStatement
 	}
 	read := &Statement{}
-	if err := json.Unmarshal(statement, read); err != nil {
+	if err := json.Unmarshal(encoded, read); err != nil {
 		return nil, ErrStatement
 	}
 	if err := read.check(settings); err != nil {
@@ -121,17 +156,4 @@ func Verify(statement []byte, signatures []byte, keys releasesig.Keys, counter u
 		return nil, ErrNotNewer
 	}
 	return read, nil
-}
-
-// Signs a statement with one key of each kind, for the release Mac's tool and for tests.
-func Sign(statement []byte, classic ed25519.PrivateKey, quantum *mldsa.PrivateKey) ([]byte, error) {
-	signature, err := quantum.Sign(nil, statement, &mldsa.Options{Context: StatementContext})
-	if err != nil {
-		return nil, err
-	}
-	public := classic.Public().(ed25519.PublicKey)
-	return releasesig.RenderSigs([]releasesig.SigLine{
-		{Name: releasesig.Ed25519Name, KeyId: releasesig.KeyId(releasesig.Ed25519Name, public), Signature: ed25519.Sign(classic, statementMessage(statement))},
-		{Name: releasesig.MlDsa87Name, KeyId: releasesig.KeyId(releasesig.MlDsa87Name, quantum.PublicKey().Bytes()), Signature: signature},
-	}), nil
 }

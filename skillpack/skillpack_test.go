@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -280,15 +281,16 @@ func TestOnlyASignedNewerStatementIsTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sign := func(classic *testKeys, quantum *testKeys, text []byte) []byte {
-		signatures, err := Sign(text, classic.classic, quantum.quantum)
+	sign := func(classic *testKeys, quantum *testKeys, text []byte) []byte { return classic.sign(t, quantum, text) }
+	good := sign(keys, keys, statement)
+	verify := func(statement []byte, signatures []byte, counter uint64) (*Statement, error) {
+		document, err := Publish(statement, signatures)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return signatures
+		return Verify(document, trusted, counter, now, settings)
 	}
-	good := sign(keys, keys, statement)
-	if read, err := Verify(statement, good, trusted, 4, now, settings); err != nil || read.Counter != 5 || read.File(KindFull) == nil || read.File(KindText) != nil {
+	if read, err := verify(statement, good, 4); err != nil || read.Counter != 5 || read.File(KindFull) == nil || read.File(KindText) != nil {
 		t.Fatalf("a good one: %+v, %v", read, err)
 	}
 	lines, err := releasesig.ParseSigs(good)
@@ -313,27 +315,28 @@ func TestOnlyASignedNewerStatementIsTaken(t *testing.T) {
 		"another's first key":  {statement: statement, signatures: sign(others, keys, statement), err: ErrStatement},
 		"another's second key": {statement: statement, signatures: sign(keys, others, statement), err: ErrStatement},
 		"of the future":        {statement: early, signatures: sign(keys, keys, early), err: ErrStatement},
-		"no statement":         {statement: []byte("{}"), signatures: sign(keys, keys, []byte("{}")), err: ErrStatement},
+		"no statement":         {statement: []byte(statementHeader + "{}"), signatures: sign(keys, keys, []byte(statementHeader+"{}")), err: ErrStatement},
 		"no signatures at all": {statement: statement, signatures: nil, err: ErrStatement},
-		"signed for a release": {statement: statement, signatures: signedElsewhere(t, keys, statement), err: ErrStatement},
+		"another kind of file": {statement: bytes.TrimPrefix(statement, []byte(statementHeader)), signatures: sign(keys, keys, bytes.TrimPrefix(statement, []byte(statementHeader))), err: ErrStatement},
+		"a bad one beside it":  {statement: statement, signatures: releasesig.RenderSigs(append(slices.Clone(lines), releasesig.SigLine{Name: lines[0].Name, KeyId: lines[0].KeyId, Signature: make([]byte, ed25519.SignatureSize)})), err: ErrStatement},
 	} {
-		if read, err := Verify(one.statement, one.signatures, trusted, one.counter, now, settings); !errors.Is(err, one.err) || read != nil {
+		if read, err := verify(one.statement, one.signatures, one.counter); !errors.Is(err, one.err) || read != nil {
 			t.Errorf("%s: %+v, %v", name, read, err)
 		}
 	}
 }
 
-// The same keys over the same bytes for another purpose.
-func signedElsewhere(t *testing.T, keys *testKeys, statement []byte) []byte {
+// Signs as the release tool does: both keys over a file's bytes, under the release's label.
+func (self *testKeys) sign(t *testing.T, other *testKeys, text []byte) []byte {
 	t.Helper()
-	signature, err := keys.quantum.Sign(nil, statement, &mldsa.Options{Context: "urnetwork-release"})
+	signature, err := other.quantum.Sign(nil, text, &mldsa.Options{Context: releasesig.ReleaseContext})
 	if err != nil {
 		t.Fatal(err)
 	}
-	public := keys.classic.Public().(ed25519.PublicKey)
+	public := self.classic.Public().(ed25519.PublicKey)
 	return releasesig.RenderSigs([]releasesig.SigLine{
-		{Name: releasesig.Ed25519Name, KeyId: releasesig.KeyId(releasesig.Ed25519Name, public), Signature: ed25519.Sign(keys.classic, statement)},
-		{Name: releasesig.MlDsa87Name, KeyId: releasesig.KeyId(releasesig.MlDsa87Name, keys.quantum.PublicKey().Bytes()), Signature: signature},
+		{Name: releasesig.Ed25519Name, KeyId: releasesig.KeyId(releasesig.Ed25519Name, public), Signature: ed25519.Sign(self.classic, text)},
+		{Name: releasesig.MlDsa87Name, KeyId: releasesig.KeyId(releasesig.MlDsa87Name, other.quantum.PublicKey().Bytes()), Signature: signature},
 	})
 }
 

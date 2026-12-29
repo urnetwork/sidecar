@@ -44,14 +44,14 @@ type Catalog struct {
 type Skill struct {
 	// In lower case with dashes, its own in the pack.
 	Name        string `json:"name"`
-	Description string `json:"description"`
+	Description string `json:"description,omitempty"`
 	// Where its author publishes it.
-	Repository string `json:"repository"`
-	License    string `json:"license"`
+	Repository string `json:"repository,omitempty"`
+	License    string `json:"license,omitempty"`
 	// Over its files' names and digests, and so the same for the same skill in any pack.
 	Digest string `json:"digest"`
 	// Sorted by path, SKILL.md among them.
-	Files []*File `json:"files"`
+	Files []*File `json:"files,omitempty"`
 }
 
 type File struct {
