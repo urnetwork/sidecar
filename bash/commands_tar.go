@@ -1138,6 +1138,9 @@ func (self *tarCall) setAttributes(ctx context.Context, place string, header *ta
 func (self *tarCall) makeAround(ctx context.Context, folder string, place string) error {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(place, folder), "/"), "/")
 	for at := range parts[:len(parts)-1] {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		step := path.Join(folder, path.Join(parts[:at+1]...))
 		if slices.ContainsFunc(self.links, func(link *tarLater) bool { return link.place == step }) {
 			return ErrNotDirectory

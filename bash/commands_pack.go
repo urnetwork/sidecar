@@ -60,6 +60,9 @@ func (self *Call) unpackTo(ctx context.Context, folder string, name string, link
 		if part == "." {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		place = path.Join(place, part)
 		if slices.ContainsFunc(links, func(link *unzipLink) bool { return self.Path(link.place) == place }) {
 			return ErrNotDirectory

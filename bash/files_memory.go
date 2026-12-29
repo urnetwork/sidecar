@@ -373,11 +373,17 @@ func (self *MemoryFiles) SetTime(ctx context.Context, name string, changed time.
 	return self.change(name, true, func(node *memoryNode) { node.changed = changed })
 }
 
-// The longest name of one file, as disks have it.
-const nameByteCount = 255
+// The longest name of one file, and of one with all its folders, as Linux has them.
+const (
+	nameByteCount = 255
+	pathByteCount = 4096
+)
 
 // Follows the links in a name, the last one where follow is set. The name it answers may not be there.
 func (self *MemoryFiles) resolveWithLock(name string, follow bool) (string, error) {
+	if pathByteCount <= len(name) {
+		return "", pathError("open", name, ErrNameTooLong)
+	}
 	resolved, rest := "/", strings.Split(strings.Trim(name, "/"), "/")
 	for links := 0; 0 < len(rest); {
 		part := rest[0]
@@ -392,7 +398,10 @@ func (self *MemoryFiles) resolveWithLock(name string, follow bool) (string, erro
 		if nameByteCount < len(part) {
 			return "", pathError("open", name, ErrNameTooLong)
 		}
-		next := path.Join(resolved, part)
+		next := resolved + "/" + part
+		if resolved == "/" {
+			next = "/" + part
+		}
 		node := self.nameNodes[next]
 		if folder := self.nameNodes[resolved]; folder != nil && folder.mode&maySearch == 0 {
 			return "", pathError("open", name, fs.ErrPermission)

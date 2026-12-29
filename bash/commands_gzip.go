@@ -365,6 +365,9 @@ func (self *gzipper) folder(ctx context.Context, name string) {
 		return
 	}
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
 		if info, err := entry.Info(); err == nil && isGenerated(info) {
 			continue
 		}

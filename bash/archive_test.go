@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
+	"errors"
 	"io"
 	"io/fs"
 	"math/rand/v2"
@@ -146,5 +147,26 @@ func TestArchivesHoldWhatTheyMay(t *testing.T) {
 	stdout, stderr, _ := archiveRun(t, settings, map[string][]byte{"/tmp/x.zip": bomb}, "unzip -p ../x.zip | wc -c")
 	if count, err := strconv.Atoi(strings.TrimSpace(stdout)); err != nil || 2*1000*1000 < count || stderr == "" {
 		t.Errorf("unpacked %s bytes and said %q", stdout, stderr)
+	}
+}
+
+// A command on files whose input or work has no end is ended with its script, and leaves nothing running.
+func TestFileCommandsEnd(t *testing.T) {
+	settings := DefaultSettings()
+	settings.RunTimeout = 200 * time.Millisecond
+	settings.HoldByteCount, settings.MemoryFileByteCount = 1024*1024, 1024*1024
+	for _, script := range []string{"sleep 100 | tar tzf -", "yes | gzip | tar tzf -", "gzip < /dev/zero | gunzip > /dev/null", "dd if=/dev/zero of=/dev/null", "echo x > f; shred -n 100000000 f", "yes | tree --fromfile > /dev/null",
+		"echo x > f; zip -q x.zip f; yes x | unzip x.zip > /dev/null 2>&1", "sleep 100 | zip -@ x.zip", "yes | tar cf - -T - | wc -c", "zip -q - /dev/zero | wc -c", "mkdir -p $(printf 'a/%.0s' {1..5000}); rm -rf a", "mkdir d; ln -s . d/l; cp -rL d e; tar chf - d | wc -c"} {
+		files := NewMemoryFiles(settings, time.Now)
+		if err := files.Mkdir(t.Context(), "/tmp"); err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		if _, err := Run(t.Context(), &Args{Files: files, Dir: "/tmp", Stdout: io.Discard, Stderr: io.Discard, Settings: settings}, script); err != nil && !errors.Is(err, ErrTimeout) {
+			t.Errorf("%s\n%v", script, err)
+		}
+		if took := time.Since(started); 10*time.Second < took {
+			t.Errorf("%s\ntook %s", script, took)
+		}
 	}
 }

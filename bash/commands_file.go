@@ -380,6 +380,9 @@ func (self *Call) makeAround(ctx context.Context, name string, say func(name str
 		if folder == "" || parts[at] == "" {
 			continue
 		}
+		if ctx.Err() != nil {
+			return false
+		}
 		err := self.makeFolder(ctx, folder)
 		if err == nil {
 			say(folder)

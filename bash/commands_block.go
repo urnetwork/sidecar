@@ -659,6 +659,9 @@ func shred(ctx context.Context, call *Call) int {
 	}
 	for _, name := range parsed.operands {
 		if err := call.shred(ctx, name, &shredded{parsed: parsed, passCount: passCount, size: size, how: how}); err != nil {
+			if ctx.Err() != nil {
+				return 1
+			}
 			status = call.Fail("%s: %s", call.quoteName(name), err)
 		}
 	}
@@ -682,6 +685,9 @@ func (self *Call) shred(ctx context.Context, name string, how *shredded) error {
 	}
 	if err != nil {
 		return failOpen(err)
+	}
+	if info.Mode()&(fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket) != 0 {
+		return errors.New("invalid file type")
 	}
 	if err := self.setModeOf(ctx, name, info.Mode()); errors.Is(err, ErrUnsupported) {
 		return errors.New("overwriting doesn't erase a repository's files, whose history is kept; ur evs erase does")
