@@ -26,6 +26,8 @@ type DaemonSkillsFindParams struct {
 	Name   string `json:"name,omitempty"`
 	File   string `json:"file,omitempty"`
 	Count  int    `json:"count,omitempty"`
+	// A person looks in the library, whatever the switches say. An agent's call goes by its session's switch all the same.
+	Library bool `json:"library,omitempty"`
 }
 
 type DaemonSkillsFindReply struct {
@@ -71,13 +73,22 @@ func DaemonSkillsMethods(backends *DaemonSkillsBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
+			ofPerson := params.Library && !call.UnderHarness(ctx)
 			if params.Name != "" {
+				if ofPerson {
+					opened, err := call.skills.OpenForPerson(ctx, params.Name, params.File)
+					return &DaemonSkillsFindReply{Opened: opened}, err
+				}
 				opened, err := call.skills.Open(ctx, runId, params.Name, params.File)
 				return &DaemonSkillsFindReply{Opened: opened}, err
 			}
 			count := call.skills.settings.FindCount
 			if 0 < params.Count {
 				count = min(params.Count, call.skills.settings.OwnCount)
+			}
+			if ofPerson {
+				found, err := call.skills.FindInLibrary(ctx, params.Needed, count)
+				return &DaemonSkillsFindReply{Found: found}, err
 			}
 			found, err := call.skills.Find(ctx, runId, params.Needed, count)
 			return &DaemonSkillsFindReply{Found: found}, err

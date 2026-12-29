@@ -22,12 +22,12 @@ func TestUrSkillhub(t *testing.T) {
 		reply     any
 		printed   string
 	}{
-		{args: []string{"search", "trim", "a", "lamp"}, method: sidecar.DaemonMethodSkillsFind, params: `{"needed":"trim a lamp"}`, reply: &sidecar.DaemonSkillsFindReply{Found: []*sidecar.SkillFound{&wick}},
+		{args: []string{"search", "trim", "a", "lamp"}, method: sidecar.DaemonMethodSkillsFind, params: `{"needed":"trim a lamp","library":true}`, reply: &sidecar.DaemonSkillsFindReply{Found: []*sidecar.SkillFound{&wick}},
 			printed: "wick\n  Trim a wick"},
-		{args: []string{"search", "zebra"}, method: sidecar.DaemonMethodSkillsFind, params: `{"needed":"zebra"}`, reply: &sidecar.DaemonSkillsFindReply{}, printed: "No skill fits.\n"},
-		{args: []string{"show", "wick"}, method: sidecar.DaemonMethodSkillsFind, params: `{"name":"wick"}`, reply: &sidecar.DaemonSkillsFindReply{Opened: &sidecar.SkillContent{SkillFound: wick, File: "SKILL.md", Content: []byte("Trim it.\n"), Files: []string{"run.sh"}}},
+		{args: []string{"search", "zebra"}, method: sidecar.DaemonMethodSkillsFind, params: `{"needed":"zebra","library":true}`, reply: &sidecar.DaemonSkillsFindReply{}, printed: "No skill fits.\n"},
+		{args: []string{"show", "wick"}, method: sidecar.DaemonMethodSkillsFind, params: `{"name":"wick","library":true}`, reply: &sidecar.DaemonSkillsFindReply{Opened: &sidecar.SkillContent{SkillFound: wick, File: "SKILL.md", Content: []byte("Trim it.\n"), Files: []string{"run.sh"}}},
 			printed: "Trim it.\n\nThe skill's other files, which open with name and file: run.sh\n"},
-		{args: []string{"show", "wick", "run.sh"}, method: sidecar.DaemonMethodSkillsFind, params: `{"name":"wick","file":"run.sh"}`, reply: &sidecar.DaemonSkillsFindReply{Opened: &sidecar.SkillContent{SkillFound: wick, File: "run.sh", Content: []byte("echo\x00\n")}}, printed: "echo\x00\n"},
+		{args: []string{"show", "wick", "run.sh"}, method: sidecar.DaemonMethodSkillsFind, params: `{"name":"wick","file":"run.sh","library":true}`, reply: &sidecar.DaemonSkillsFindReply{Opened: &sidecar.SkillContent{SkillFound: wick, File: "run.sh", Content: []byte("echo\x00\n")}}, printed: "echo\x00\n"},
 		{args: []string{"get", "wick"}, method: sidecar.DaemonMethodSkillsGet, params: `{"name":"wick"}`, confirmed: true, reply: &wick, printed: "wick is one of your own skills now."},
 		{args: []string{"remove", "wick"}, method: sidecar.DaemonMethodSkillsRemove, params: `{"name":"wick"}`, confirmed: true, reply: &wick, printed: "wick is no longer one of your own skills.\n"},
 		{args: []string{"off"}, method: sidecar.DaemonMethodSkillsLibrary, params: `{}`, reply: status, printed: "This session:  on\nNew sessions:  off\n"},

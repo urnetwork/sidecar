@@ -28,8 +28,15 @@ import (
 var dataCommands = map[string]Command{"jq": jq}
 
 func init() {
+	run := awk
+	if !hasAwk {
+		run = func(_ context.Context, call *Call) int {
+			call.Fail("isn't in a browser yet; use sed, cut, sort or jq")
+			return StatusNotFound
+		}
+	}
 	for _, name := range []string{"awk", "gawk", "mawk", "nawk"} {
-		dataCommands[name] = awk
+		dataCommands[name] = run
 	}
 }
 

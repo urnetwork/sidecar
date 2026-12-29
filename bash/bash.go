@@ -90,7 +90,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		return StatusUsage, nil
 	}
 
-	if text := prepare(file); text != "" {
+	if text := prepare(file, settings.FieldCount); text != "" {
 		fmt.Fprintf(stderr, "%s: %s\n", name, text)
 		return StatusUsage, nil
 	}
@@ -124,7 +124,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if err != nil {
 		return StatusUsage, err
 	}
-	err = runner.Run(stopCtx, file)
+	err = runner.Run(yielding(stopCtx), file)
 	if cause := context.Cause(stopCtx); cause != nil {
 		return StatusLimit, cause
 	}

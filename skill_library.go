@@ -118,7 +118,7 @@ type SkillLibraryStatus struct {
 
 // What the person sees of their skills on this device.
 type SkillsView struct {
-	// The session's switch, nil where none was asked for.
+	// The session's switch, nil where none was asked for and for a session that this device doesn't hold.
 	On *bool `json:"on,omitempty"`
 	// What new sessions start with.
 	DefaultOn bool `json:"default_on"`
@@ -242,6 +242,24 @@ func (self *Skills) Find(ctx context.Context, runId Id, needed string, count int
 // Opens a file of a skill by the skill's name, "" for its SKILL.md: the release's, else the person's own, else the
 // library's where the run may use it. A caller that is a run takes the taint of an untrusted one before its text.
 func (self *Skills) Open(ctx context.Context, runId Id, name string, file string) (*SkillContent, error) {
+	return self.open(ctx, name, file, func() (bool, error) { return self.LibraryOn(runId) })
+}
+
+// A person's own look into the library, whatever the switches of their sessions say: its skills alone.
+func (self *Skills) FindInLibrary(ctx context.Context, needed string, count int) ([]*SkillFound, error) {
+	host, err := self.Host()
+	if err != nil {
+		return nil, err
+	}
+	return host.Find(ctx, needed, count, nil, true)
+}
+
+// See FindInLibrary. The person's own skill and ours come before the library's of the same name, as in a session.
+func (self *Skills) OpenForPerson(ctx context.Context, name string, file string) (*SkillContent, error) {
+	return self.open(ctx, name, file, func() (bool, error) { return true, nil })
+}
+
+func (self *Skills) open(ctx context.Context, name string, file string, libraryOn func() (bool, error)) (*SkillContent, error) {
 	if file == "" {
 		file = skillFileName
 	}
@@ -275,7 +293,7 @@ func (self *Skills) Open(ctx context.Context, runId Id, name string, file string
 		}
 		return opened, nil
 	}
-	library, err := self.LibraryOn(runId)
+	library, err := libraryOn()
 	if err != nil {
 		return nil, err
 	}
@@ -629,11 +647,21 @@ func (self *Skills) View(ctx context.Context, runId Id) (*SkillsView, error) {
 		return nil, err
 	}
 	if runId != (Id{}) {
-		on, err := self.LibraryOn(runId)
+		runs, err := self.network.runs()
 		if err != nil {
 			return nil, err
 		}
-		view.On = &on
+		_, err = runs.TopRun(runId)
+		if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+			return nil, err
+		}
+		if err == nil {
+			on, err := self.LibraryOn(runId)
+			if err != nil {
+				return nil, err
+			}
+			view.On = &on
+		}
 	}
 	if host, err := self.Host(); err == nil {
 		if view.Library, err = host.Status(ctx); err != nil {

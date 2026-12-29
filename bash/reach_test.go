@@ -141,6 +141,33 @@ func TestRunawayScriptsEnd(t *testing.T) {
 	}
 }
 
+// A range too long to make is refused before anything runs, and one that a script can use is made.
+func TestHugeRangesAreRefusedAtOnce(t *testing.T) {
+	files := NewMemoryFiles(DefaultSettings(), time.Now)
+	for _, one := range []struct {
+		script  string
+		refused bool
+	}{
+		{script: "echo {1..100000} | wc -w"},
+		{script: "for i in {9..1..2} {a..e} {x,y}{1..3}; do :; done"},
+		{script: "echo '{1..99999999}' \"{1..99999999}\" x{1..2"},
+		{script: "echo first; echo {1..99999999}", refused: true},
+		{script: "for i in {-9223372036854775808..9223372036854775807}; do :; done", refused: true},
+		{script: "echo {1..2000}{1..2000}", refused: true},
+		{script: "echo {a,{1..2000}{1..2000}}", refused: true},
+		{script: "a=({1..99999999})", refused: true},
+	} {
+		started := time.Now()
+		stdout, stderr, status, err := reachRun(t, files, DefaultSettings(), one.script)
+		if err != nil || (status == StatusUsage && stdout == "" && strings.Contains(stderr, "words")) != one.refused {
+			t.Errorf("%s: %d, %q, %q, %v", one.script, status, stdout, stderr, err)
+		}
+		if took := time.Since(started); one.refused && time.Second < took {
+			t.Errorf("%s was refused after %s", one.script, took)
+		}
+	}
+}
+
 type writerFunc func(data []byte) (int, error)
 
 func (self writerFunc) Write(data []byte) (int, error) { return self(data) }

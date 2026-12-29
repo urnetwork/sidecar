@@ -2,6 +2,8 @@ package bash
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,16 +18,76 @@ var nameMissing = map[string]string{
 	"COPROC":     "coproc isn't supported here",
 }
 
-// Makes a script ready for the interpreter, and answers what it has that can't run here, "" for nothing.
-func prepare(file *syntax.File) string {
+// How many words the ranges and lists in braces of a word make, at most limit+1.
+func braceCount(word *syntax.Word, limit int) int {
+	split := &syntax.Word{Parts: slices.Clone(word.Parts)}
+	syntax.SplitBraces(split)
+	return splitBraceCount(split, limit)
+}
+
+func splitBraceCount(word *syntax.Word, limit int) int {
+	count := 1
+	for _, part := range word.Parts {
+		braces, ok := part.(*syntax.BraceExp)
+		if !ok {
+			continue
+		}
+		choices := 0
+		if braces.Sequence {
+			choices = rangeCount(braces, limit)
+		} else {
+			for _, choice := range braces.Elems {
+				choices = min(choices+splitBraceCount(choice, limit), limit+1)
+			}
+		}
+		// both are at most limit+1
+		count = int(min(int64(count)*int64(choices), int64(limit)+1))
+	}
+	return count
+}
+
+// How many a range {from..to..step} has, at most limit+1. One of letters has few.
+func rangeCount(braces *syntax.BraceExp, limit int) int {
+	from, err1 := strconv.ParseInt(braces.Elems[0].Lit(), 10, 64)
+	to, err2 := strconv.ParseInt(braces.Elems[1].Lit(), 10, 64)
+	if err1 != nil || err2 != nil {
+		return 1
+	}
+	step := 1.0
+	if 2 < len(braces.Elems) {
+		if given, err := strconv.ParseInt(braces.Elems[2].Lit(), 10, 64); err == nil && given != 0 {
+			step = math.Abs(float64(given))
+		}
+	}
+	return int(min(math.Abs(float64(to)-float64(from))/step, float64(limit))) + 1
+}
+
+// Makes a script ready for the interpreter, and answers what it has that can't run here, "" for nothing. fieldCount is the
+// most words that one word may become: the interpreter makes them all before it refuses.
+func prepare(file *syntax.File, fieldCount int) string {
 	missing := ""
 	refuse := func(position syntax.Pos, text string) {
 		if missing == "" {
 			missing = fmt.Sprintf("line %d: %s", position.Line(), text)
 		}
 	}
+	count := func(words []*syntax.Word) {
+		for _, word := range words {
+			if fieldCount < braceCount(word, fieldCount) {
+				refuse(word.Pos(), fmt.Sprintf("a range of more than %d words; count in a loop, as for ((i = 0; i < n; i++)), or use seq", fieldCount))
+			}
+		}
+	}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
+		case *syntax.CallExpr:
+			count(node.Args)
+		case *syntax.WordIter:
+			count(node.Items)
+		case *syntax.ArrayElem:
+			if node.Value != nil {
+				count([]*syntax.Word{node.Value})
+			}
 		case *syntax.Redirect:
 			if node.Op == syntax.RdrClob {
 				// nothing here is kept from being overwritten, so that it means >

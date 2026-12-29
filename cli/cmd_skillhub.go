@@ -44,7 +44,7 @@ func runUrSkillhub(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	is := func(word string) bool { return urOptionBool(options, word) }
 	switch {
 	case is("search"), is("show"):
-		params := &sidecar.DaemonSkillsFindParams{Network: network, Name: name, File: urOptionString(options, "<file>")}
+		params := &sidecar.DaemonSkillsFindParams{Network: network, Name: name, File: urOptionString(options, "<file>"), Library: true}
 		if is("search") {
 			params.Needed = strings.Join(urOptionStrings(options, "<words>"), " ")
 		}

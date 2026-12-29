@@ -265,6 +265,7 @@ func (self *script) newCall(ctx context.Context, args []string) *Call {
 	if call.Stdin == nil {
 		call.Stdin = nameDevices["null"]()
 	}
+	call.Stdin = yieldingInput(ctx, call.Stdin)
 	return call
 }
 

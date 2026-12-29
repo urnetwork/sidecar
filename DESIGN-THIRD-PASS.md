@@ -808,6 +808,7 @@ GET api/compute/models/{sha256}/chunks/{n}   a chunk
 | `ur skillhub update` | looks for a newer pack now |
 
 - **A copy doesn't change by itself.** Once a skill is in `own/`, a new pack leaves it alone, and `ur skillhub get` says when the library's version differs.
+- **`search` and `show` look in the library whatever the switches say,** when the person runs them. An agent's go by its session's switch.
 - **An agent** may search and show. `get` and `remove` change `own/`, so from an agent they wait for the person.
 
 **Finding and opening:**
@@ -1269,6 +1270,8 @@ Without it, a script runs here: `ur bash <script>`, `ur bash -c <script> [<name>
 **What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; a `/tmp` in memory that lives as long as the agent; and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is read at `/evs/<name>` and changed in the agent's workspace, where it has its files already. `/evs/mail` isn't there: the agent reads mail with its mail tools.
 
 **When a command needs the person** (found while building). It waits by itself, the script ends there, and what it had printed is kept. A yes runs that one command and not the rest of the script, which nobody was shown.
+
+**On ur.io's page** (found while building). A page has one thread, and an endless loop never gives it back, so not even the script's own time limit would come. The shell therefore stops for a millisecond every 20, and nothing else on the page waits longer than about 0.2 s. `awk` isn't there yet: its interpreter asks nobody during a loop. A range of more than 1,048,576 words, such as `{1..10000000}`, is refused before the script begins, everywhere.
 
 **The tools take names too.** `evs_read` and the rest take a repository's name or its id, in the Harness and over MCP, so what `ur bash` prints can be handed to them.
 

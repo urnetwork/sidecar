@@ -24,7 +24,9 @@ type testSkillsNetwork struct {
 	failed error
 }
 
-func (self *testSkillsNetwork) repository(context.Context) (Id, error) { return self.repoId, self.failed }
+func (self *testSkillsNetwork) repository(context.Context) (Id, error) {
+	return self.repoId, self.failed
+}
 
 func (self *testSkillsNetwork) makeRepository(context.Context) (Id, error) {
 	self.repoId, _ = self.evs.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
@@ -263,6 +265,28 @@ func TestSkillGetAndRemove(t *testing.T) {
 	}
 	if err := skills.Remove(ctx, "wick"); !errors.Is(err, ErrSkillAbsent) {
 		t.Errorf("removed twice: %v", err)
+	}
+}
+
+// A person finds and opens the library's skills whatever the switch says, and a session that this device doesn't hold has
+// no switch here.
+func TestAPersonLooksInTheLibraryItself(t *testing.T) {
+	skills, _, _ := newTestSkills(t)
+	ctx := t.Context()
+	if err := skills.SetLibrary(ctx, Id{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := skills.FindInLibrary(ctx, "trim", 3); err != nil || len(found) != 1 || found[0].Name != testSkillWick.Name {
+		t.Errorf("found %+v, %v", found, err)
+	}
+	if _, err := skills.Open(ctx, Id{}, testSkillWick.Name, ""); !errors.Is(err, ErrSkillAbsent) {
+		t.Errorf("a new session opened it with the library off: %v", err)
+	}
+	if opened, err := skills.OpenForPerson(ctx, testSkillWick.Name, ""); err != nil || opened.Digest != "d1" {
+		t.Errorf("opened %+v, %v", opened, err)
+	}
+	if view, err := skills.View(ctx, NewId()); err != nil || view.On != nil {
+		t.Errorf("a session elsewhere: %+v, %v", view, err)
 	}
 }
 

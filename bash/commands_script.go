@@ -182,7 +182,7 @@ func (self *Call) script(ctx context.Context, name string, text string, words []
 		fmt.Fprintln(self.Stderr, syntaxText(name, err))
 		return StatusUsage
 	}
-	if text := prepare(file); text != "" {
+	if text := prepare(file, self.Settings.FieldCount); text != "" {
 		fmt.Fprintf(self.Stderr, "%s: %s\n", name, text)
 		return StatusUsage
 	}

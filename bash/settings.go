@@ -8,6 +8,8 @@ type Settings struct {
 	RunTimeout time.Duration
 	// The longest script, in bytes.
 	ScriptByteCount int
+	// The most words that a range such as {1..9} may stand for.
+	FieldCount int
 	// What a script may print, standard output and error together, in bytes. A loop that prints for ever ends here.
 	OutputByteCount int64
 	// The most a command holds in memory at once, in bytes: what sort, tac or a pattern space needs whole. A command that
@@ -51,6 +53,7 @@ func DefaultSettings() *Settings {
 		ArgumentByteCount:   128 * 1024,
 		RunTimeout:          60 * time.Second,
 		ScriptByteCount:     1024 * 1024,
+		FieldCount:          1024 * 1024,
 		OutputByteCount:     16 * 1024 * 1024,
 		HoldByteCount:       64 * 1024 * 1024,
 		LineByteCount:       16 * 1024 * 1024,
