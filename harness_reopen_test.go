@@ -293,6 +293,8 @@ func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 // A record that answers a read with err while there is one.
 type harnessTestAnswerlessRunReader struct {
 	*harnessTestRunReader
+	// the one run it has no answer for, zero for every run
+	only      Id
 	err       atomic.Pointer[error]
 	readCount atomic.Int64
 }
@@ -300,7 +302,7 @@ type harnessTestAnswerlessRunReader struct {
 // The run's nodes, or err.
 func (self *harnessTestAnswerlessRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
 	self.readCount.Add(1)
-	if err := self.err.Load(); err != nil {
+	if err := self.err.Load(); err != nil && (self.only == (Id{}) || self.only == runId) {
 		return nil, *err
 	}
 	return self.harnessTestRunReader.Nodes(ctx, runId)
@@ -367,6 +369,75 @@ func TestHarnessRunReopenedOnceItsRecordAnswers(t *testing.T) {
 		if again := restarted.Agents()[0]; again.Id() != before.Id() || again.Run().Id() != before.Run().Id() {
 			t.Fatalf("%s: the reopened agent is another: %s %s", test.name, again.Id(), again.Run().Id())
 		}
+	}
+}
+
+// A launched child whose own run reads back waits for its parent's, which has no answer yet: open before it, the child stayed
+// without a parent, and what it spent counted against no budget of the parent's.
+func TestHarnessChildReopenedAfterItsParent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	openRuns := newHarnessTestOpenRuns()
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), &HarnessArgs{OpenRuns: openRuns})
+	keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+	child, err := world.harness.Launch(ctx, keeper.Id(), &HarnessLaunchSpec{Name: "keeper-child", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.Close()
+
+	away := error(&EvsHolderOfflineError{})
+	record := &harnessTestAnswerlessRunReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}, only: keeper.Run().Id()}
+	record.err.Store(&away)
+	clock := newHarnessTestClock()
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: clock, Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if opened, err := restarted.Reopen(ctx); len(opened) != 0 || !errors.Is(err, away) {
+		t.Fatalf("%d runs were reopened while the parent's has no answer: %v", len(opened), err)
+	}
+	ask := restarted.settings.SessionClaimAskAgainAfter
+	waiting := func(want int) bool {
+		clock.stateLock.Lock()
+		defer clock.stateLock.Unlock()
+		at, count := clock.now.Add(ask), 0
+		for _, timer := range clock.timers {
+			if timer.at.Equal(at) {
+				count += 1
+			}
+		}
+		return want <= count
+	}
+	// no answer yet, so both wait for the next pass
+	awaitTestState(t, "both runs wait", func() bool { return waiting(2) })
+	clock.Advance(ask)
+	awaitTestState(t, "both runs wait again", func() bool { return waiting(2) })
+	if count := len(restarted.Agents()); count != 0 {
+		t.Fatalf("%d agents are open while the parent's run has no answer", count)
+	}
+	record.err.Store(nil)
+	clock.Advance(ask)
+	awaitTestState(t, "the parent is open", func() bool {
+		_, open := restarted.agentOf(keeper.Id())
+		return open
+	})
+	childOpen := func() bool {
+		_, open := restarted.agentOf(child.Id())
+		return open
+	}
+	// asked before the parent was open, the child waits for one pass more
+	awaitTestState(t, "the child is open or waits", func() bool { return childOpen() || waiting(1) })
+	if !childOpen() {
+		clock.Advance(ask)
+	}
+	awaitTestState(t, "the child is open", childOpen)
+	parent, _ := restarted.agentOf(keeper.Id())
+	if again, _ := restarted.agentOf(child.Id()); again.parent != parent {
+		t.Fatal("the reopened child has another parent than the reopened agent that launched it")
 	}
 }
 
