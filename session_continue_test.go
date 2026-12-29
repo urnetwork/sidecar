@@ -433,6 +433,92 @@ func TestSessionContinueOnSecondDevice(t *testing.T) {
 	}
 }
 
+// A call of a run that goes on from another's entry stands on that entry and on what is above it. It verifies whatever the
+// other run holds after, where nobody checked that. The entry itself has to be judged, and one above it may be vouched
+// for and never unchecked. What is not checked reads unverifiable, and nothing alarms.
+func TestSessionRebuildStandsOnWhatItsRunWentOnFrom(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, tip := testSessionContinueSource(t, world, "Which venue fits forty people?", "The loft on Fifth Street.")
+	source.message(tip, testSessionRebuildUser("Cancel the loft."), "")
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	start := source.nodes[tip].journaled
+	desktop := newTestSessionHarnessHost(t, world.world, false)
+	forked, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{
+		RunId: source.run.RunId, Act: sidecar.SessionContinueActFork, At: start.NodeId.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, ok := desktop.harness.Agent(forked.AgentId)
+	if !ok {
+		t.Fatal("the new run has no agent")
+	}
+	desktop.prompt(agent, "Book it for Friday.")
+	if err := desktop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sessions := world.world.device(true).open().SessionReader()
+	view, err := sessions.Open(t.Context(), world.world.vaultId, forked.NewRunId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, ok := view.Call(1)
+	if !ok {
+		t.Fatalf("the new run holds %d calls", len(view.Calls))
+	}
+	judged, vouched, unchecked := sidecar.RecordEntryRightJudged, sidecar.RecordEntryRightVouched, sidecar.RecordEntryRightUnchecked
+	for _, c := range []struct {
+		name string
+		// the rights above the entry gone on from, its own, and after it
+		above, start, after sidecar.RecordEntryRight
+		check               sidecar.SessionCheck
+	}{
+		{"all judged", judged, judged, judged, sidecar.SessionCheckVerified},
+		{"an end nobody checked", judged, judged, unchecked, sidecar.SessionCheckVerified},
+		{"vouched above", vouched, judged, unchecked, sidecar.SessionCheckVerified},
+		{"unchecked above", unchecked, judged, judged, sidecar.SessionCheckUnverifiable},
+		{"from a vouched one", judged, vouched, judged, sidecar.SessionCheckUnverifiable},
+		{"from an unchecked one", judged, unchecked, unchecked, sidecar.SessionCheckUnverifiable},
+	} {
+		afterCount := 0
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call,
+			OtherRun: func(ctx context.Context, runId sidecar.Id) (*sidecar.SessionRunView, error) {
+				other, err := sessions.OpenChecked(ctx, world.world.vaultId, runId)
+				if err != nil {
+					return nil, err
+				}
+				for _, node := range other.Nodes {
+					switch {
+					case node.Seq < start.Entry.Seq:
+						node.Right = c.above
+					case node.Seq == start.Entry.Seq:
+						node.Right = c.start
+					default:
+						node.Right = c.after
+						afterCount += 1
+					}
+				}
+				return other, nil
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != c.check || rebuilt.Fault != "" || (rebuilt.Request != nil) != (c.check == sidecar.SessionCheckVerified) {
+			t.Errorf("%s: the call rebuilds %s (%s): %+v", c.name, rebuilt.Check, rebuilt.Fault, rebuilt.Path)
+		}
+		if afterCount == 0 {
+			t.Fatalf("%s: the other run holds nothing after the entry gone on from", c.name)
+		}
+		said := slices.ContainsFunc(rebuilt.Path, func(node *sidecar.SessionRebuiltNode) bool {
+			return node.RunId == source.run.RunId && node.Check == sidecar.SessionCheckUnverifiable && node.Why == sidecar.ErrSessionRunUnchecked.Error()
+		})
+		if said != (c.check == sidecar.SessionCheckUnverifiable) {
+			t.Errorf("%s: the path says that nobody checked it: %t", c.name, said)
+		}
+	}
+}
+
 // A run that ended here a moment ago is still in the record's next batch: taking it up again sends the batch first, so it
 // goes on from the run's last turn. While the vault takes no push, that run is unknown for the reason its batch did not
 // leave, and one the vault holds is planned all the same.
