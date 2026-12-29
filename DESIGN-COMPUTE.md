@@ -18160,6 +18160,9 @@ conflict  otherwise the person sees the merge and chooses, nothing lost either w
           editor writes over; Save mine as a copy, `123
           (my copy).md` beside it; or Resolve here, the merged text with diff3's markers, which Save refuses
           while one is left; a merge runs once, never again over its own output (Q-OPEN-6)
+          the terminal's heading names who changed it, "Changed while you edited by Codex on Laptop", and the
+          person's own change as a merge does: "Changed while you edited · dana-laptop's change", or "· your
+          change" (reading of 2026-12-29)
 again     a choice is for the version the person was shown: where the file changed once more before it, the choice
           writes nothing and the person sees the merge with the version there is now and chooses again, from
           their own text; one they resolved goes on from the version they resolved it with, so what they
