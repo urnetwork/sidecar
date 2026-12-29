@@ -18,10 +18,27 @@ const safetyApprovalTurnsAutoOn = true
 // The person's settings as this Sidecar reads them now: through its native replica where it runs one (an app's), else
 // through the daemon's standing follower and its attached EVS component (the daemon's, and approvals.settings'). Either
 // owner must still hold the read when it returns, or it reads nothing.
+//
+// A read is good only under the one config it began with, so an entry of the network's log that lands meanwhile, a new
+// repo's or device's, starts it over, safetyApprovalReadCount reads in all, so that no act is put to the person only
+// because another device wrote something.
 func (self *Sidecar) safetyApprovalSettingsHere(ctx context.Context) (*SafetyApprovalSettings, error) {
-	source := self.safetyApprovalSourceHere()
-	return self.safetyApprovalSettingsFrom(ctx, source.take, source.observe, source.check)
+	for read := 1; ; read += 1 {
+		source := self.safetyApprovalSourceHere()
+		before, beforeErr := source.take()
+		settings, err := self.safetyApprovalSettingsFrom(ctx, source.take, source.observe, source.check)
+		if err == nil || beforeErr != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || safetyApprovalReadCount <= read || ctx.Err() != nil {
+			return settings, err
+		}
+		if after, afterErr := source.take(); afterErr != nil || after == before {
+			// nothing moved, or nothing stands to read by
+			return nil, err
+		}
+	}
 }
+
+// How often one read of the approvals settings begins, where the network's config moves on underneath it.
+const safetyApprovalReadCount = 3
 
 // The person's approvals key and acknowledgment as auto_ok reads them at each taint-driven decision (SafetyModeSource;
 // DESIGN-COMPUTE §27.10, §27.11; SAFE-M13-10; Q-SAFE-5 (b), QD-1348; QD-1676's one switch). Each call reads the
