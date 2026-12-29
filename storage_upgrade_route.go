@@ -569,6 +569,9 @@ func (self *storageHostedLogClient) PostConfigProjection(ctx context.Context, ba
 // Hears that repos came to a Sidecar's list. Nil in a build without an evs client of the Sidecar's (evs_component.go).
 var sidecarHostedReposCame func(sidecar *Sidecar)
 
+// Hears that the network's log came to the hosted store. Nil in a build without a runner of moves (storage_move_run.go).
+var sidecarHostedLogCame func(sidecar *Sidecar)
+
 // This Sidecar's list, kept with its store tracker, which holds nothing that keeps the Sidecar.
 func (self *Sidecar) hostedRepos() *storageHostedRepos {
 	tracker := self.storeTracker()
@@ -654,6 +657,9 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 			if sidecar := device.Value(); sidecar != nil {
 				// whoever has the log has the storage by api's word (owner decision 1188), and the last answer is from before
 				sidecar.followStorageLimits(true)
+				if sidecarHostedLogCame != nil {
+					sidecarHostedLogCame(sidecar)
+				}
 			}
 		},
 		Ctx: func() context.Context {

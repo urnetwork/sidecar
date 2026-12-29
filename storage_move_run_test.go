@@ -721,6 +721,38 @@ func TestAnotherDevicesMoveIsShownWithoutWaiting(t *testing.T) {
 	})
 }
 
+// A person who looked for moves just before one began on another device sees it as soon as this device hears that the log
+// went to our servers: the answer that named none isn't kept for its minute, and an open page is told.
+func TestAnotherDevicesMoveIsShownOnceTheLogWent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		moves.Elsewhere()
+		synctest.Wait()
+		nas := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, ClientId: NewId(), DeviceName: "nas", HeardAtMs: time.Now().UnixMilli()}
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{nas}}
+		})
+		time.Sleep(storageMoveElsewhereInterval + time.Second)
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 1 {
+			t.Fatalf("CONTROL FAILED: with nothing heard our servers were asked %d times", asked)
+		}
+		version := moves.sidecar.StorageStatus().MoveVersion
+		moves.sidecar.hostedRepos().setLog(true)
+		if moves.sidecar.StorageStatus().MoveVersion == version {
+			t.Error("no page was told that the log went")
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		if known := moves.Elsewhere().Moves; served.askedCount() != 2 || len(known) != 1 || known[0].ClientId != nas.ClientId {
+			t.Fatalf("once the log went our servers were asked %d times, and the list has %d moves", served.askedCount(), len(known))
+		}
+	})
+}
+
 // Going on without a device is a confirmed act with the person's presence key, and our servers are asked again at once.
 func TestGoingOnWithoutADeviceIsThePersonsAct(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

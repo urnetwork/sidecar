@@ -1699,7 +1699,8 @@ func TestStorageCurrentRemoteHolderBackIsReachableAsItsRedialEnds(t *testing.T) 
 }
 
 // The holder of a store that moves to our servers closes it as the last of it went there. A device that reads there by now
-// whatever it uses calls nothing at home any more, so the holder's silence itself has the hosted store asked what it has.
+// whatever it uses calls nothing at home any more, so the holder's silence itself has the hosted store asked what it has. An
+// answer that no device moves the storage, from before the silence, is old then too.
 func TestStorageCurrentRemoteSilenceHasTheHostedStoreAsked(t *testing.T) {
 	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
 	device := newStorageCurrentRemoteTestDevice(t, holder, newTestArmedClock())
@@ -1720,6 +1721,20 @@ func TestStorageCurrentRemoteSilenceHasTheHostedStoreAsked(t *testing.T) {
 	if len(asked) != 0 {
 		t.Fatal("the hosted store was asked while the holder answers")
 	}
+	moves := device.StorageMoves()
+	old := func() bool {
+		moves.stateLock.Lock()
+		defer moves.stateLock.Unlock()
+		return moves.elsewhereOld
+	}
+	func() {
+		moves.stateLock.Lock()
+		defer moves.stateLock.Unlock()
+		moves.elsewhere, moves.elsewhereAt = &StorageServedMoves{}, device.clock.Now()
+	}()
+	if old() {
+		t.Fatal("CONTROL FAILED: the answer about moves is old while the holder answers")
+	}
 	holder.goAway()
 	device.storageRemoteInUse().noteFailed(ErrStorageHolderOffline)
 	select {
@@ -1729,6 +1744,9 @@ func TestStorageCurrentRemoteSilenceHasTheHostedStoreAsked(t *testing.T) {
 		}
 	case <-time.After(testSocketAwaitTimeout):
 		t.Fatal("a holder that fell silent has the hosted store asked nothing")
+	}
+	if !old() {
+		t.Error("a holder that fell silent leaves the answer that nobody moves the storage for its minute")
 	}
 }
 

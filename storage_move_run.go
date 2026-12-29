@@ -339,6 +339,8 @@ type StorageMoves struct {
 	elsewhere      *StorageServedMoves
 	elsewhereAt    time.Time
 	elsewhereAsked bool
+	// this device heard since that the network's storage is on the move (elsewhereOutdated)
+	elsewhereOld bool
 	// when our servers' limits were last read again because they took no move
 	closedAskedAt time.Time
 }
@@ -1034,18 +1036,41 @@ func (self *StorageMoves) Elsewhere() *StorageServedMoves {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	interval := storageMoveElsewhereQuietInterval
-	if self.elsewhere != nil && 0 < len(self.elsewhere.Moves) {
+	if self.elsewhereOld || self.elsewhere != nil && 0 < len(self.elsewhere.Moves) {
 		interval = storageMoveElsewhereInterval
 	}
 	stale := self.elsewhereAt.IsZero() || interval <= now.Sub(self.elsewhereAt)
 	if stale && !self.elsewhereAsked && self.sidecar.ctx != nil && self.sidecar.ctx.Err() == nil {
-		self.elsewhereAsked, self.elsewhereAt = true, now
+		self.elsewhereAsked, self.elsewhereAt, self.elsewhereOld = true, now, false
 		go self.askElsewhere()
 	}
 	if self.elsewhere == nil {
 		return &StorageServedMoves{}
 	}
 	return self.elsewhere.named(self.sidecar.storageServedName)
+}
+
+// Hears that the network's log came to our servers, or that the holder of its store fell silent, which a device that moves
+// the storage does as it goes off on the way. An answer that named no move is from before: whoever opens the page next, or has
+// it open, gets one that is at most storageMoveElsewhereInterval old.
+func (self *StorageMoves) elsewhereOutdated() {
+	heard := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.elsewhereOld || self.elsewhereAt.IsZero() {
+			return false
+		}
+		self.elsewhereOld = true
+		return true
+	}()
+	if heard {
+		self.changed()
+	}
+}
+
+// Tells the moves' runner that the log came, where a build has one.
+func init() {
+	sidecarHostedLogCame = func(sidecar *Sidecar) { sidecar.StorageMoves().elsewhereOutdated() }
 }
 
 // Asks our servers for Elsewhere. Without an answer the last one stays.
