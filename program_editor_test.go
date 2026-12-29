@@ -450,7 +450,7 @@ func TestProgramEditorEndsAtAQuestion(t *testing.T) {
 	world := newTestProgramEditor(t)
 	world.args.AllowHistory = false
 	args := world.review(t)
-	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorEngineFailed, Model: harnessTestModel, Message: "a synthetic failure"}})
+	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "a synthetic failure"}})
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	preview, err := world.controller.Propose(ctx, &args, true)

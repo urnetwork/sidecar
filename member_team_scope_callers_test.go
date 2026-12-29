@@ -73,6 +73,12 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", true); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("the devices' agents, live: %v", err)
 	}
+	// a person's own ur harness ls lists the device, and opens no link to it however live it reads
+	for _, live := range []bool{false, true} {
+		if list, err := core.DaemonRemoteHarnessSnapshot(t.Context(), "", live); err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Id != name || list.Harnesses[0].Live {
+			t.Errorf("the person's own list, live %t: %v, %v", live, list, err)
+		}
+	}
 	if count.Load() != 0 {
 		t.Errorf("%d dials", count.Load())
 	}
@@ -154,10 +160,6 @@ func TestRemoteHarnessScopeWithoutAReplica(t *testing.T) {
 	list, targets, _, err := core.remoteHarnessTargets(t.Context(), "")
 	if err != nil || len(list.Harnesses) != 0 || len(targets) != 0 || !slices.Contains(list.NotBuilt, "devices") {
 		t.Errorf("an agent's list without one: %v, %v", list, err)
-	}
-	// and so is the person's own at a terminal, which names what it leaves out
-	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", false); err != nil || len(list.Harnesses) != 0 || !slices.Contains(list.NotBuilt, "devices") {
-		t.Errorf("ur harness ls without one: %v, %v", list, err)
 	}
 	if session, err := core.openRemoteHarness(t.Context(), name, Id{}); session != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("another device opened: %v", err)
