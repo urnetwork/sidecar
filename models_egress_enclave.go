@@ -268,6 +268,9 @@ type modelEnclaveConfigCheck struct {
 	device    *Sidecar
 	stateLock sync.Mutex
 	read      *MemberHarnessConfigRead
+	// the file as an agents' enclave's Harness service read it in this check, and that service
+	served   *MemberHarnessConfigRead
+	servedBy any
 }
 
 // ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file. The
@@ -293,6 +296,34 @@ func (self *modelEnclaveConfigCheck) config(read func() (*MemberHarnessConfigRea
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.read = config
+	return config, nil
+}
+
+// The sponsor's Harness file as service reads it, by the check's own read of it in a context of withModelEnclaveConfigCheck
+// and by a read of its own outside one. A check takes nothing from another service's read, nor from a failed one.
+func modelEnclaveConfigServed(ctx context.Context, service any, read func(context.Context) (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
+	check, _ := ctx.Value(modelEnclaveConfigCheckKey{}).(*modelEnclaveConfigCheck)
+	if check == nil {
+		return read(ctx)
+	}
+	kept := func() *MemberHarnessConfigRead {
+		check.stateLock.Lock()
+		defer check.stateLock.Unlock()
+		if check.servedBy != service {
+			return nil
+		}
+		return check.served
+	}()
+	if kept != nil {
+		return kept, nil
+	}
+	config, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	check.stateLock.Lock()
+	defer check.stateLock.Unlock()
+	check.served, check.servedBy = config, service
 	return config, nil
 }
 

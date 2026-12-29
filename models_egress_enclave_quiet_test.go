@@ -30,8 +30,11 @@ func TestModelEnclaveConfigQuietReadFetchesOnlyItsOwnFile(t *testing.T) {
 	requests, contents := 0, 0
 	world.vault.beforeRead = func(read *protocol.EvsReadRequest) {
 		requests++
-		if 0 < len(read.GetRanges()) {
-			contents++
+		// a file's content is asked for by its version, and which version is the newest by none
+		for _, path := range read.GetPaths() {
+			if path.GetVersion() != 0 {
+				contents++
+			}
 		}
 	}
 
