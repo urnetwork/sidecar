@@ -483,7 +483,8 @@ func (self *testMemberVaultWorld) awaitRestored(begun sidecar.Id, devices ...*si
 		for _, running := range devices {
 			deletion := running.ConfigFollower().VerifiedState().Repo(begun).GetDeletion()
 			if deletion.GetDeletedAt() == 0 || deletion.GetRestoredAt() == 0 {
-				return false, fmt.Sprintf("%v", deletion)
+				return false, fmt.Sprintf("%s: %v; it read the log to %v, %v", running.Identity().SidecarId, deletion, running.ConfigFollower().Status().Pin,
+					running.ConfigFollower().Client().FollowError())
 			}
 		}
 		return true, ""
