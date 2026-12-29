@@ -689,8 +689,8 @@ type AgentSendToolResult struct {
 	RecipientState string `json:"recipient_state,omitempty"`
 	// The recipient was stopped, and reads the message at its next prompt.
 	RecipientStopped bool `json:"recipient_stopped,omitempty"`
-	// What the message waits for, in words, where the recipient's harness reads it only at a turn of its own: for the
-	// result's text alone.
+	// What the message waits for, in words, where the recipient's harness reads it only at a turn of its own, and of a
+	// prompt where the recipient is idle (agentPromptAnswer): for the result's text alone.
 	Waits string `json:"-"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`

@@ -206,6 +206,10 @@ func (self *AgentsTools) promptElsewhere(ctx context.Context, caller *AgentsTool
 // What a prompt to an agent elsewhere answers the caller.
 func agentPromptAnswer(sent *AgentSendResult) *AgentsToolAnswer {
 	result := agentSendToolResultOf(sent)
+	if sent.RecipientState == AgentStateIdle && !sent.RecipientStopped && !sent.Duplicate && sent.Waits == "" {
+		// nobody else's message starts a turn in this release (§20.7, owner decision 1477)
+		result.Waits = fmt.Sprintf("%s's next turn, which your person starts by writing to it", result.To)
+	}
 	text := result.text()
 	if sent.Message.ReplyTo != nil {
 		text += " Its report goes to your person in that thread."
