@@ -280,6 +280,9 @@ type EvsSettings struct {
 	// read unfinished. 128 MiB: a search through the most parts a map has, 1,024, reads at most eleven of 8 MiB, and
 	// most maps have one. Non-negative: 0 reads no map.
 	ReadPathMapMaxByteCount int64
+	// The searches through a cut-over's map and tail that one network's reads make at once in a process, a further one
+	// waiting for one of them (read_older_epochs_slots.go). 4: at most 32 MiB of spools a network. Positive.
+	ReadPathMapConcurrency int
 	// The most versions between a reader's pin and the window whose statements a read looks through for the proofs
 	// that they left a path alone (§11.9's reply row). A reader further behind re-pins at the head past its catch-up
 	// budget (sidecar.EvsSettings.CatchUpByteCount) and checks the window's statements alone, so it is sent the
@@ -529,6 +532,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadHeadRetryCount:              2,
 		ReadVersionScanCount:            16 * 1024,
 		ReadPathMapMaxByteCount:         128 * 1024 * 1024,
+		ReadPathMapConcurrency:          4,
 		ReadAbsenceScanCount:            2 * 1024,
 		ReadCollectedAfter:              60 * time.Second,
 		LogReplyStatementCount:          sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount,
@@ -728,6 +732,9 @@ func (self *EvsSettings) Validate() error {
 	}
 	if self.ReadPathMapMaxByteCount < 0 {
 		return fmt.Errorf("%w: a read by number's path maps of %d bytes", ErrEvsSettings, self.ReadPathMapMaxByteCount)
+	}
+	if self.ReadPathMapConcurrency <= 0 {
+		return fmt.Errorf("%w: a network's searches of path maps at once, %d, not positive", ErrEvsSettings, self.ReadPathMapConcurrency)
 	}
 	if self.ReadAbsenceScanCount < 0 {
 		return fmt.Errorf("%w: a look for absences through %d versions", ErrEvsSettings, self.ReadAbsenceScanCount)
