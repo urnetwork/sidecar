@@ -1,0 +1,26 @@
+ur jj git push: send changes to origin, by their bookmarks
+
+By itself it sends the bookmarks that follow origin's and are at the current
+change or before it. A change without a description or with a conflict isn't
+sent. Origin takes only added commits, so one that was pushed and then rewritten
+goes to another bookmark.
+
+Options:
+  -b <bookmark>  this bookmark, also a new one; can be given more than once
+  -c <revset>  these changes, each with a bookmark made for it, such as
+      push-qpvuntsmwlqt
+  -r <revset>  every bookmark that is at one of these changes
+  --tracked | --all  every bookmark that follows origin's, or every one here
+  --dry-run  show what would be sent, and send nothing
+
+Examples:
+  ur jj git push -c @-
+      the change before the current one
+  ur jj git push -b main
+      the bookmark main
+  ur jj git push --all --dry-run
+      what would be sent
+
+See also:
+  ur jj git fetch
+  ur jj bookmark set

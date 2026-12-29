@@ -1,0 +1,30 @@
+ur evs import: bring a git repository's history into a repository of yours
+
+Takes the history of one branch of a git repository on this computer, commit by
+commit, with git's own ids. The repository it goes to has to be mounted here
+with ur mount add. One that was cut short goes on where it stopped when you run
+it again. An older commit's git-lfs files don't come along.
+
+Options:
+  <dir>  the folder of the git repository
+  <ref>  its branch, by git's full name, such as refs/heads/main; the one that is
+      checked out if left out
+  --target=<ref>  the branch that it goes to; main if left out
+  --cut=<oid>  end a part of the import at this commit, given as 40 hex digits,
+      such as one where a branch forks; can be given more than once
+  --force  also where the branch holds commits that the new ones don't build on
+  --abandon  give up an import that was cut short, and leave the branch where it
+      is
+
+Examples:
+  ur evs import 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 ~/code/lantern
+      what is checked out there, into main
+  ur evs import 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 ~/lantern --target=old
+      the same into the branch old
+  ur evs import 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 ~/code/lantern --abandon
+      gives up one that was cut short
+
+See also:
+  ur evs export
+  ur mount add
+  ur git push

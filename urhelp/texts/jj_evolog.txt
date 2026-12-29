@@ -1,0 +1,21 @@
+ur jj evolog: every version that a change has had, newest first
+
+Each with the step that made it, whose id ur jj op restore takes. A step may be
+an edit, a new description or a rebase.
+
+Options:
+  -r <rev>  the change; the current one if left out
+  -n <count>  how many versions at most
+  -G | --no-graph  without the marks at the side
+  -p | -s | --stat | --name-only  also what each did: line by line, names with a
+      letter, a count for each file, or only names
+
+Examples:
+  ur jj evolog
+      the versions of the current change
+  ur jj evolog -r qpv -p -n 3
+      the last three of another, with what each did
+
+See also:
+  ur jj op log
+  ur jj log

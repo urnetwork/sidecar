@@ -1,0 +1,17 @@
+ur jj bookmark track: follow bookmarks of origin
+
+Makes the bookmark here where there is none. From then on ur jj git fetch moves
+it with origin's. It has to have been fetched before.
+
+Options:
+  <name>  the bookmark, with @origin after it or without
+
+Examples:
+  ur jj bookmark track draft
+      follows draft at origin
+  ur jj bookmark track draft@origin
+      the same
+
+See also:
+  ur jj git fetch
+  ur jj bookmark untrack

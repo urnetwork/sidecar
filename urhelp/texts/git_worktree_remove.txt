@@ -1,0 +1,17 @@
+ur git worktree remove: delete a folder of this repository
+
+Its branch and its commits stay. One with changes that aren't committed or with
+new files is refused without --force, and so is the folder you are in.
+
+Options:
+  <path>  the folder
+  --force  also with changes, which are then gone
+
+Examples:
+  ur git worktree remove ../porch
+      deletes it
+  ur git worktree remove --force ../porch
+      with its changes
+
+See also:
+  ur git worktree list

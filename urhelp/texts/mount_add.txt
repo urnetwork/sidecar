@@ -1,0 +1,28 @@
+ur mount add: connect a folder on this computer to a repository
+
+Prints the addresses to clone from and push to, and sets this device as the
+committer in the folder's clone. Without --repo it takes the repository that the
+folder has already, or makes a new one with the folder's name after your yes.
+One that an agent mounted is served only on this computer until you run this
+yourself.
+
+Options:
+  <dir>  the folder of your clone, there or not yet
+  --repo=<repo_id>  the repository's id, as ur repo ls shows it after id:
+  --agent=<label>  the name that commits here carry; this device's id if left
+      out
+  --private  keep a new repository out of your team's list; not with --repo
+  --jj  also make the clone, a new one at <dir> with jj beside git
+
+Examples:
+  ur mount add lantern
+      the folder's repository, or a new one after your yes
+  ur mount add lantern --repo=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      a repository you have
+  ur mount add ~/code/porch --private --jj
+      a new one of your own, cloned with jj
+
+See also:
+  ur git clone
+  ur jj setup
+  ur evs status

@@ -1,0 +1,17 @@
+ur go permissions: what each Go app may do, and taking that back
+
+Shows what you allowed the file of each app. For one app, in a terminal, you can
+also choose one of them to take back, which ends the app if it runs.
+
+Options:
+  <app>  the app's name or key; every app if left out
+
+Examples:
+  ur go permissions
+      every app and what it may do
+  ur go permissions lights
+      one app, and which permission to take back
+
+See also:
+  ur go run
+  ur go ls

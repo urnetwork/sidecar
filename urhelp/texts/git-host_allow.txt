@@ -1,0 +1,21 @@
+ur git-host allow: let your agents read a repository without asking
+
+Each push still asks you, and shows you what it changes. ur asks you before it
+adds the repository.
+
+Options:
+  <address>  the repository's address, as git takes it
+  --key=<key>  the SSH key to use there, by its name or id, where you have more
+      than one
+  --cloud | --no-cloud  also for your agents on your cloud computers, or not for
+      them; as it is now if left out
+
+Examples:
+  ur git-host allow git@git.plum.example:dana/lantern.git
+      on your own devices
+  ur git-host allow git@git.plum.example:dana/lantern.git --cloud
+      on your cloud computers too
+
+See also:
+  ur git-host disallow
+  ur git-host key add

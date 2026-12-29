@@ -1,0 +1,21 @@
+ur git add: stage files for the next commit
+
+A folder stands for every file below it. A file that you deleted is staged as
+deleted. A file that .gitignore names is refused, and so is a path that isn't
+there.
+
+Options:
+  <path>  a file or a folder
+  -A  every change, also new files and deletions
+  -u  only files that git knows already
+
+Examples:
+  ur git add porch.md garden/
+      one file and a whole folder
+  ur git add -A .
+      everything
+
+See also:
+  ur git commit
+  ur git status
+  ur git restore

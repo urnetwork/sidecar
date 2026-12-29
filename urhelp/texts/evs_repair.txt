@@ -1,0 +1,18 @@
+ur evs repair: put back now what was changed against a repository's rules
+
+A device that may change a folder puts back by itself what somebody without the
+right changed there, a while later. This does it at once. What this device may
+not put back stays, and ur status lists it.
+
+Options:
+  <path>  only this file or folder; all of the repository if left out
+
+Examples:
+  ur evs repair 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      everything that waits
+  ur evs repair 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 build
+      only what is in build
+
+See also:
+  ur evs rules
+  ur status

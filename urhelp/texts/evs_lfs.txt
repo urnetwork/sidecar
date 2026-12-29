@@ -1,0 +1,20 @@
+ur evs lfs: how long a repository keeps git-lfs files that nothing needs now
+
+A git-lfs file that no branch's newest commit and no commit of the last days
+needs is removed once it is older than that. Only what a repository's admin sets
+counts; until then it is 30 days.
+
+Commands:
+  window <days>  set how many days
+
+Options:
+  <days>  7 to 365
+
+Examples:
+  ur evs lfs 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 window 90
+      keeps them for 90 days
+  ur evs lfs 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 window 7
+      the shortest time there is
+
+See also:
+  ur evs status

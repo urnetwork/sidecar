@@ -1,0 +1,18 @@
+ur git checkout: go to another branch, or put files back
+
+A branch that only origin has is made here first. With -- the files go back to
+what you last added, and their changes since are gone.
+
+Options:
+  <branch>  the branch to go to
+  <path>  a file or a folder to put back
+
+Examples:
+  ur git checkout main
+      goes to the branch main
+  ur git checkout -- porch.md
+      gives up the changes to one file
+
+See also:
+  ur git switch
+  ur git restore

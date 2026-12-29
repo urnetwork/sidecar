@@ -1,0 +1,12 @@
+ur lock: close ur's keys on this computer until you open them again
+
+ur forgets the keys it holds in memory. Files, mail and agents can't be opened
+here until ur unlock.
+
+Examples:
+  ur lock
+      closes them now
+
+See also:
+  ur unlock
+  ur keychain

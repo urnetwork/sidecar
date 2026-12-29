@@ -1,0 +1,21 @@
+ur evs erase: destroy one file and its whole history for good
+
+It shows what would go, and which devices keep a copy until they next sync.
+Then it asks for the file's path and for the word erase. Nothing brings the file
+back. A file that was removed before can be erased too, by the path it had.
+This is a person's own step: no agent can do it, and no option answers the
+questions.
+
+Options:
+  <path>  the one file to erase
+  --dry-run  show what would go, and erase nothing
+
+Examples:
+  ur evs erase 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 notes/pin.txt --dry-run
+      what would go
+  ur evs erase 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 notes/pin.txt
+      asks, and then erases it
+
+See also:
+  ur evs erasures
+  ur history drop

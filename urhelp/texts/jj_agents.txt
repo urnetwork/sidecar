@@ -1,0 +1,17 @@
+ur jj agents: whether agents on this device work with jj or with git
+
+By itself it says which. A change is up to a person, never an agent, and holds
+once ur has started again.
+
+Options:
+  --on | --off  jj, or git
+
+Examples:
+  ur jj agents
+      which one it is
+  ur jj agents --on
+      jj from the next start on
+
+See also:
+  ur jj
+  ur git

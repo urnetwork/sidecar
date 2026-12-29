@@ -1,0 +1,17 @@
+ur evs list: what is in a folder of a repository, for an agent or a program
+
+Each entry has its name, whether it is a file or a folder, and for a file
+whether its old versions are kept. ur ls is the one for people.
+
+Options:
+  <path>  the folder's address; the repository's own address for its top
+
+Examples:
+  ur evs list ur://plum-home/lantern
+      the top of the repository
+  ur evs list ur://plum-home/lantern/docs --json
+      the folder docs, for a program
+
+See also:
+  ur ls
+  ur evs read

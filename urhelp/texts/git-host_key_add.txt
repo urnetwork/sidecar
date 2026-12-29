@@ -1,0 +1,23 @@
+ur git-host key add: make an SSH key for git, or take one you have
+
+Shows the public line, and the page of each host where you add it. ur asks you
+first. With --from it takes a private key from a file, and asks for its
+passphrase where it has one, which isn't kept.
+
+Options:
+  --name=<name>  what to call it
+  --from=<file>  the private key's file; a new key is made if left out
+  --replaces=<key>  the name or id of a key that this one takes the place of: it
+      opens the same repositories from then on
+
+Examples:
+  ur git-host key add --name=garden
+      a new key, after your yes
+  ur git-host key add --from=~/.ssh/id_ed25519
+      one you have
+  ur git-host key add --replaces=garden
+      a new one in place of garden
+
+See also:
+  ur git-host allow
+  ur git-host key rm

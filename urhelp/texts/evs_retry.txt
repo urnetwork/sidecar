@@ -1,0 +1,17 @@
+ur evs retry: send a branch's waiting pushes again
+
+A push that the network refused waits on this computer, with the ones after it.
+ur evs status shows which branch waits and why. When the cause is gone, this
+sends them again. The repository has to be mounted here.
+
+Options:
+  --ref=<ref>  the branch to try again; every one that waits if left out
+
+Examples:
+  ur evs retry 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      every branch that waits
+  ur evs retry 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --ref=draft
+      only the branch draft
+
+See also:
+  ur evs status

@@ -1,0 +1,17 @@
+ur git mv: move or rename files, and stage that
+
+Git has to know the files. With more than one, the last word is a folder.
+
+Options:
+  <source>  a file or folder; more than one are moved into a folder
+  <destination>  the new name, or the folder to move into
+
+Examples:
+  ur git mv porch.md garden/porch.md
+      moves one file
+  ur git mv a.md b.md notes/
+      moves both into the folder notes
+
+See also:
+  ur git rm
+  ur git commit

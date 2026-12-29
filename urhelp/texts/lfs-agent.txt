@@ -1,0 +1,17 @@
+ur lfs-agent: moves git-lfs files between a clone and your network
+
+git-lfs starts this in a clone that ur git clone or ur mount add made, so that
+large files need no server of their own. There is no use in running it yourself.
+
+Options:
+  --repo=<repo>  the repository, as id:<repo_id> or <network>/id:<repo_id>
+
+Examples:
+  ur lfs-agent --repo=plum-home/id:01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      as git-lfs starts it
+  ur lfs-agent --repo=id:01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum
+      the same, with the network by itself
+
+See also:
+  ur evs lfs
+  ur git clone

@@ -1,0 +1,15 @@
+ur repo: your git repositories in the network, by name
+
+A repository made here is an ordinary git remote: clone it, commit and push. The
+network keeps it encrypted, and all your devices list it by the same name.
+
+Examples:
+  ur repo create lantern
+      makes one, and shows how to clone it or fill it
+  ur repo ls
+      yours, each with its address
+
+See also:
+  ur git
+  ur mount
+  ur git-host

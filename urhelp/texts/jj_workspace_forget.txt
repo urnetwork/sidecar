@@ -1,0 +1,19 @@
+ur jj workspace forget: no longer keep a folder of this repository
+
+The folder and its files stay, and so do its changes unless they are empty.
+Delete the folder yourself. A command that you run in it makes it a workspace
+again.
+
+Options:
+  <name>  its name, as ur jj workspace list shows it; the one you are in if left
+      out
+
+Examples:
+  ur jj workspace forget porch
+      the folder named porch
+  ur jj workspace forget porch fix
+      two of them
+
+See also:
+  ur jj workspace list
+  ur git worktree remove

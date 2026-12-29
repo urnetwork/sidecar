@@ -1,0 +1,15 @@
+ur git worktree list: the folders of this repository, with their branches
+
+Each with its commit and its branch. A folder that is gone is marked prunable.
+
+Options:
+  --porcelain  the form for a program, which never changes
+
+Examples:
+  ur git worktree list
+      one line each
+  ur git worktree list --porcelain
+      for a program
+
+See also:
+  ur git worktree add

@@ -1,0 +1,17 @@
+ur git-hook: checks a push into a repository that ur mount serves
+
+Git starts this in a repository of ur mount add when somebody pushes to it, and
+the push is refused where ur doesn't answer. There is no use in running it
+yourself.
+
+Options:
+  <name>  the hook, pre-receive or proc-receive
+
+Examples:
+  ur git-hook pre-receive
+      as git starts it before a push
+  ur git-hook proc-receive
+      as git starts it for the push itself
+
+See also:
+  ur mount add

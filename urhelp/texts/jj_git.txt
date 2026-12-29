@@ -1,0 +1,13 @@
+ur jj git: get changes from your network's repository, and send yours
+
+It works with a repository of your network. For a git host outside, use ur git.
+
+Examples:
+  ur jj git fetch
+      what others pushed
+  ur jj git push -c @-
+      sends the change before the current one
+
+See also:
+  ur jj bookmark
+  ur git push

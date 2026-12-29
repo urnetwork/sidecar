@@ -1,0 +1,43 @@
+ur evs rules: who may change files in which folders of a repository
+
+A repository has no rules at first: whoever may change files changes them
+everywhere. Rules limit that by folder. Reading is never limited. Only an admin
+changes them, ur asks first, and the repository's admins always keep every
+folder unless you say --as-written.
+
+Commands:
+  show  the rules now, and which branches they hold for already
+  limit <subject> <path>...  let them change files only below these folders
+  allow <subject> <path>...  let them change files below these folders too
+  free <subject>  take their rule away
+  others on|off  whether those without a rule change files everywhere
+  roles  take the people who have each role now
+  set <file>  put the rules of a JSON file in place of all there are
+  lift  take every rule away
+  reset <branch>  set a branch back to before a push that broke the rules
+
+Options:
+  <subject>  user:dana@plum.example, member:<id>, sidecar:<id> for one device,
+      tag:<name>, group:<name>, or autogroup: with owner, admin, auditor,
+      member, sidecar, tagged or ephemeral
+  <path>  a folder such as docs/guide; / for every folder
+  <file>  JSON such as {"rules": [{"subject": "tag:ci", "path": "build"}],
+      "others": true}; others stays as it is where the file leaves it out
+  <branch>  the branch, by its name
+  --history  also each earlier set of rules, with who made it
+  --as-written  only what the file says, without adding the admins
+  on | off  on lets those without a rule change files everywhere, off nowhere
+
+Examples:
+  ur evs rules 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 show
+      the rules as they are
+  ur evs rules 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 limit tag:ci build
+      devices tagged ci change files only below build
+  ur evs rules 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 others off
+      nobody without a rule changes files
+  ur evs rules 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 set rules.json
+      the rules in rules.json, in place of all there are
+
+See also:
+  ur evs repair
+  ur acl

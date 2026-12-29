@@ -1,0 +1,18 @@
+ur git pull: get new commits, and merge them into your branch
+
+It is ur git fetch and then ur git merge. It never pushes, and never rebases.
+Where a push was refused because others pushed first, pull and push again.
+
+Options:
+  origin  the repository that it was cloned from, which is taken anyway
+  <branch>  the branch to get; the one that yours follows if left out
+
+Examples:
+  ur git pull
+      what others pushed to your branch
+  ur git pull origin main
+      the branch main, into yours
+
+See also:
+  ur git push
+  ur git fetch

@@ -1,0 +1,22 @@
+ur go build: build a Go app into one file
+
+Writes the folder's package main as <folder>.wasm beside its source. It needs no
+Go on this computer. go.mod and go.sum are written where the build adds to them.
+A mistake in the source is shown with its file and line, and the status is 1.
+
+Options:
+  <folder>  the folder of the source; the one you are in if left out
+  --output=<file>  where to write the file
+  --add-modules  also add to go.mod the modules that packages need and it lacks
+  --offline  use only modules that are on this computer already
+
+Examples:
+  ur go build
+      the app in this folder
+  ur go build lights --output=/tmp/lights.wasm
+      the app in the folder lights, into a file of your choice
+  ur go build --add-modules
+      also adds the modules it needs
+
+See also:
+  ur go run

@@ -2,7 +2,8 @@ ur git clone: copy a repository into a new folder
 
 Gets a branch with its whole history, checks its files out, and makes the
 repository's address the remote origin. ur repo ls shows the address of each of
-yours. A repository on a git host you added works too, by its own address.
+yours. Your agents can also clone from a git host that you added with ur
+git-host.
 
 Options:
   ur://<net>/id:<repo>  the repository's address

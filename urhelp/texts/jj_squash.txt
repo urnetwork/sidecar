@@ -1,0 +1,26 @@
+ur jj squash: move what a change did into another
+
+By itself the current change goes into the one before it. A change with nothing
+left is dropped, and its description is added to the other's. With paths only
+what they changed is moved.
+
+Options:
+  -r <rev>  this change, into the one before it
+  --from <revset>  move out of these; the current change if left out
+  --into <rev>  move into this one; the current change if left out
+  -m <message> | -u  the description from then on, or that of the change it goes
+      into
+  -k  keep the change even where it has nothing left
+  <path>  only what this file or folder has
+
+Examples:
+  ur jj squash
+      into the change before
+  ur jj squash --into qpv porch.md
+      one file, into an earlier change
+  ur jj squash -u
+      and keep the other's description as it is
+
+See also:
+  ur jj edit
+  ur jj undo

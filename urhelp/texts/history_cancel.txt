@@ -1,0 +1,17 @@
+ur history cancel: take back a drop before it starts
+
+Any admin of the repository can, until a minute before its 7 days are over. ur
+asks you first.
+
+Options:
+  <drop_id>  the drop's id, as ur history drops shows it
+
+Examples:
+  ur history cancel $LANTERN 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      keeps the old versions, after your yes, where LANTERN holds the
+      repository's id
+  ur history cancel $LANTERN 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --ref=draft
+      the same for a drop in the branch draft
+
+See also:
+  ur history drops

@@ -1,0 +1,14 @@
+ur go ls: your network's Go apps, and where each of them runs
+
+For each app its name and key, then a line for each device that ran it: whether
+it runs, waits for you or ended, and the names it publishes.
+
+Examples:
+  ur go ls
+      every app
+  ur go ls --json
+      the same for a program
+
+See also:
+  ur go run
+  ur go stop

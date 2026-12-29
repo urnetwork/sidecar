@@ -1,0 +1,15 @@
+ur name object: keep your network's name when somebody claims it
+
+A person at URnetwork decides then, and the name stays yours until they do. ur
+says who reads what you send, and asks you first.
+
+Examples:
+  ur name object
+      objects, after your yes
+  ur name object --text="Our shop's name" --link=https://plum.example/about
+      with your reasons
+
+See also:
+  ur name
+  ur name case
+  ur name hand-over

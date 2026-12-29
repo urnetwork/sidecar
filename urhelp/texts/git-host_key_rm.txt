@@ -1,0 +1,16 @@
+ur git-host key rm: remove an SSH key from all your devices
+
+ur asks you first. The host goes on taking the key until you remove its public
+line there too.
+
+Options:
+  <key>  the key's name or id, as ur git-host shows it
+
+Examples:
+  ur git-host key rm garden
+      by its name
+  ur git-host key rm 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      by its id, which you need where two have one name
+
+See also:
+  ur git-host key add

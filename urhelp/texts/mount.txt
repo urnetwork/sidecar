@@ -1,0 +1,18 @@
+ur mount: use a repository with your own git and tools
+
+ur keeps a copy of the repository on this computer and in step with the network,
+so that any git here can clone, fetch and push. Git over http and ssh reaches it
+too, from your other devices if you want that.
+
+Examples:
+  ur mount add lantern
+      a repository for the folder lantern, made after your yes if there is none
+  ur mount share lantern 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      lets one member read it, after your yes
+  ur mount listen 127.0.0.1
+      only programs on this computer reach git's ports
+
+See also:
+  ur repo
+  ur git
+  ur jj

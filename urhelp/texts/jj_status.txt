@@ -1,0 +1,18 @@
+ur jj status: what the current change has so far
+
+The files you changed, the current change and what it is built on, and the files
+in a conflict. Files with a secret, or too large to take, are named as well:
+they stay out of the change.
+
+Options:
+  <path>  only this file or folder
+
+Examples:
+  ur jj status
+      everything
+  ur jj status docs
+      only what is in docs
+
+See also:
+  ur jj diff
+  ur jj log

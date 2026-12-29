@@ -1,0 +1,15 @@
+ur name handle: whether others see your X account beside the name
+
+It changes at once, without asking.
+
+Options:
+  show | hide  show it to others, or only to you
+
+Examples:
+  ur name handle hide
+      only you see it
+  ur name handle show
+      others see it too
+
+See also:
+  ur name

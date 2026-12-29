@@ -1,0 +1,17 @@
+ur name claim: take the name of your X account for your network
+
+Asks before it opens X, where you sign in for this one step, and shows the name
+before you decide. A free name is yours at once. If a network has it, the name
+is yours after 7 days unless that network objects. Your network gives up the
+name it has now, whose address answers for a while. Only an owner or admin can.
+
+Examples:
+  ur name claim
+      signs in at X, and claims the name after your yes
+  ur name claim --network=plum-home
+      for the network plum-home
+
+See also:
+  ur name
+  ur name cancel
+  ur name right

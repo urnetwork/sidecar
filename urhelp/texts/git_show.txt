@@ -1,0 +1,19 @@
+ur git show: a commit with its changes, or a file as it was
+
+A merge is shown without its changes.
+
+Options:
+  <commit>  a commit, branch or tag; the last commit if left out
+  <rev>:<path>  a file or folder as it was in a commit
+
+Examples:
+  ur git show
+      the last commit
+  ur git show main:docs/plan.md
+      a file as it is in the branch main
+  ur git show HEAD~3
+      the third commit before the last
+
+See also:
+  ur git log
+  ur git diff

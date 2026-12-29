@@ -1,0 +1,18 @@
+ur name report: tell URnetwork about a name that does harm
+
+It needs no account. A person reads every report. It never gives the name to
+you. ur asks you before it sends anything. An agent can't do this.
+
+Options:
+  <name>  the name
+  --what=<what>  impersonation, phishing, hate or other
+  --email=<address>  where they can reach you
+
+Examples:
+  ur name report plurn-bank --what=phishing --text="Copies our sign-in page"
+      reports it, after your yes
+  ur name report plurn --what=impersonation --link=https://plum.example/
+      with a page that shows it
+
+See also:
+  ur name right

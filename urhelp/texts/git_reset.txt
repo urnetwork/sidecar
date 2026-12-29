@@ -1,0 +1,21 @@
+ur git reset: move your branch to another commit
+
+--hard throws away your changes in the folder that aren't committed. New files
+stay. What was pushed stays in the network.
+
+Options:
+  --soft | --mixed | --hard  only the branch; also what is staged; or also the
+      files; --mixed if left out
+  <commit>  the commit to move to; the one you are on if left out
+
+Examples:
+  ur git reset
+      takes everything back out of the next commit, and keeps your changes
+  ur git reset --soft HEAD~1
+      undoes the last commit, and keeps its changes staged
+  ur git reset --hard
+      your files as in the last commit
+
+See also:
+  ur git restore
+  ur git stash

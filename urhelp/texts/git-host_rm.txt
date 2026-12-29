@@ -1,0 +1,16 @@
+ur git-host rm: forget a git host
+
+Your agents can't use it any more. When you add it again you compare its key
+again. ur asks you first.
+
+Options:
+  <host>  the host's name, as ur git-host shows it
+
+Examples:
+  ur git-host rm git.plum.example
+      forgets it, after your yes
+  ur git-host rm git.plum.example --network=plum-home
+      in the network plum-home
+
+See also:
+  ur git-host add

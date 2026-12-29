@@ -1,0 +1,19 @@
+ur jj bookmark: names for changes, which are git's branches
+
+A bookmark stays with its change when that is rewritten, and moves on only when
+you move it. A tracked one follows the branch of the same name at origin.
+
+Options:
+  <name>  the bookmark's name
+
+Examples:
+  ur jj bookmark create porch-lights -r @-
+      names the change before the current one
+  ur jj bookmark set main -r @-
+      moves main up to it
+  ur jj bookmark list
+      the bookmarks, and where each is
+
+See also:
+  ur jj git push
+  ur git branch

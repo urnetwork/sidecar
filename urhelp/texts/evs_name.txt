@@ -1,0 +1,20 @@
+ur evs name: the names that everyone in the network sees for its repositories
+
+Without a name it lists them. An owner or admin can give a repository a name or
+take it back, and ur asks first. The name decides nothing about access.
+
+Options:
+  <repo_id>  the repository's id; every repository with a name if left out
+  <name>  the new name
+  --clear  take the name back
+
+Examples:
+  ur evs name
+      every repository that has a name
+  ur evs name 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 lantern
+      names it, after your yes
+  ur evs name 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --clear
+      takes the name back, after your yes
+
+See also:
+  ur repo ls

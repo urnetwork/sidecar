@@ -1,0 +1,16 @@
+ur git-host name: the name and email on your agents' commits
+
+Everyone who can read a repository sees them. ur asks you first.
+
+Options:
+  <name>  the name, in quotes where it has a space
+  <email>  the email address
+
+Examples:
+  ur git-host name "Dana Plum" dana@plum.example
+      from the next commit on, after your yes
+  ur git-host name Dana dana@plum.example --network=plum-home
+      in the network plum-home
+
+See also:
+  ur git-host

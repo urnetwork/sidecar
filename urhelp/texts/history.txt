@@ -1,0 +1,22 @@
+ur history: delete the old versions of files, and keep the files
+
+Dropping a file's history leaves the file as it is now and deletes every version
+before it. You need to be an admin of the repository. It shows first what goes
+and what stays, you type the path to confirm, and you have 7 days to take it
+back.
+
+Options:
+  <repo_id>  the repository's id: what follows id: in its address, as ur repo ls
+      shows it
+  --ref=<ref>  the branch, by its name; main if left out
+
+Examples:
+  ur history drop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4:photos/raw.zip
+      deletes the old versions of one file, after you confirm
+  ur history drops 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the drops of a repository, and which can still be taken back
+
+See also:
+  ur evs erase
+  ur evs versioning
+  ur evs log

@@ -1,0 +1,13 @@
+ur evs restore: bring back a repository that was deleted
+
+It works for 7 days after ur evs delete, and ur asks you first. For a member's
+vault, it says what is in it before it asks.
+
+Examples:
+  ur evs restore 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      asks, and then brings it back
+  ur evs restore 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      a repository of the network plum-home
+
+See also:
+  ur evs delete

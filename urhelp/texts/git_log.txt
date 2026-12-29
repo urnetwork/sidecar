@@ -1,0 +1,26 @@
+ur git log: the history, newest first
+
+Shows each commit with its id, its author, when it was made and its message,
+from the commit you are on back to the first.
+
+Options:
+  -n <count> | -<count>  how many commits at most
+  --oneline  one line for each: its short id and the first line of its message
+  --stat  also which files each changed, and how much
+  --format=<format>  each as you write it: %H and %h for the id, %s for the first
+      line of the message, %an for the author, %ad and %cr for the date, %n for
+      a new line, and %% for a percent sign
+  <rev>  a commit, branch or tag to begin at; where you are if left out
+  <path>  only commits that changed this file or folder
+
+Examples:
+  ur git log --oneline -5
+      the last five, one line each
+  ur git log --stat -- docs/plan.md
+      what happened to one file
+  ur git log -n 20 --format="%h %an, %cr: %s"
+      twenty, in a form of your own
+
+See also:
+  ur git show
+  ur git diff

@@ -1,0 +1,27 @@
+ur jj log: the changes, newest first
+
+By itself it shows those that aren't in main at origin yet, and what they are
+built on. With paths it shows every change before the current one that touched
+them. @ marks the current change, x one with a conflict, and a filled mark one
+that can't be rewritten.
+
+Options:
+  -r <revset>  only these; ::@ for the whole history
+  -n <count>  how many at most
+  --reversed  oldest first
+  -G | --no-graph  without the marks at the side
+  -p | -s | --stat | --name-only  also what each did: line by line, names with a
+      letter, a count for each file, or only names
+  <path>  only those that changed this file or folder
+
+Examples:
+  ur jj log
+      what you are working on
+  ur jj log -r ::@ -n 10
+      the last ten of the whole history
+  ur jj log -s docs
+      what changed in docs, with the files
+
+See also:
+  ur jj show
+  ur jj evolog

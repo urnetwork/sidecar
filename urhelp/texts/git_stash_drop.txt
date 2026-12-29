@@ -1,0 +1,10 @@
+ur git stash drop: throw away the newest changes that you put aside
+
+They can't be brought back.
+
+Examples:
+  ur git stash drop
+      the newest ones
+
+See also:
+  ur git stash list

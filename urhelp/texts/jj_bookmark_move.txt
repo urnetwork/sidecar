@@ -1,0 +1,20 @@
+ur jj bookmark move: move bookmarks that are there to another change
+
+Named, or all those that are at a certain change. One moves only forward, unless
+you say -B.
+
+Options:
+  <name>  the bookmarks to move; needed without --from
+  --from <revset>  those that are at these changes
+  --to <rev>  where to; the current change if left out
+  -B  also backwards or sideways
+
+Examples:
+  ur jj bookmark move main --to @-
+      main goes to the change before the current one
+  ur jj bookmark move --from qpv --to @-
+      whatever is at one change
+
+See also:
+  ur jj bookmark set
+  ur jj bookmark list

@@ -1,0 +1,24 @@
+ur jj rebase: put changes on top of others
+
+By itself it takes all that the current change has and the destination hasn't.
+Where that ends in a conflict, the change keeps it, and you settle it whenever
+you like.
+
+Options:
+  -r <revset> | -s <revset> | -b <revset>  only these, and what came after them
+      stays; these with all that comes after them; or their whole branch; -b @
+      if left out
+  -d <rev>  what to put them on; more than one make a merge
+  --skip-emptied  drop those that have nothing left to change
+
+Examples:
+  ur jj rebase -d main@origin
+      your work, on what was fetched
+  ur jj rebase -r qpv -d main
+      one change alone
+  ur jj rebase -s qpv -d main
+      one with all that comes after it
+
+See also:
+  ur jj git fetch
+  ur jj undo

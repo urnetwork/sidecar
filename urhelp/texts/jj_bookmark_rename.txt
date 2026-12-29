@@ -1,0 +1,17 @@
+ur jj bookmark rename: give a bookmark another name
+
+It stays at its change. The branch at origin keeps its old name.
+
+Options:
+  <old name>  the name it has
+  <new name>  the name to give it, which no other may have
+
+Examples:
+  ur jj bookmark rename porch-lights lights
+      porch-lights is called lights now
+  ur jj bookmark rename draft old-draft
+      frees the name draft
+
+See also:
+  ur jj bookmark list
+  ur jj git push

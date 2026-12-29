@@ -1,0 +1,21 @@
+ur go: build Go apps with no Go installed, and run them safely
+
+A Go app is a folder with a package main in one of your network's repositories.
+ur builds it into one .wasm file and runs that closed off from this computer,
+with only what you allow it. All your devices show it, and it can run on each.
+
+Options:
+  <app>  the app's name, or its key where two have the same name; ur go ls shows
+      both
+
+Examples:
+  ur go run lights
+      builds the app in the folder lights and runs it
+  ur go ls
+      your Go apps, and where each runs
+  ur go log lights --follow
+      what it prints, as it comes
+
+See also:
+  ur git clone
+  ur program

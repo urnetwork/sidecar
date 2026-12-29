@@ -1,0 +1,22 @@
+ur evs export: write a repository out as plain git
+
+Makes a bare git repository with the whole history and git's own ids, to keep or
+to use anywhere. It says what it leaves out, such as saved logins and the search
+index. A commit with an erased file gets a new id, and git notes --ref=ur names
+the old one.
+
+Options:
+  <dir>  the folder to write to, which is made where it isn't there and may not
+      hold a git repository
+  --ref=<ref>  a branch or tag to write, by its name; can be given more than
+      once; all of them if left out
+
+Examples:
+  ur evs export 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 lantern.git
+      everything, into the folder lantern.git
+  ur evs export 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 lantern.git --ref=main
+      only the branch main
+
+See also:
+  ur evs import
+  ur git clone

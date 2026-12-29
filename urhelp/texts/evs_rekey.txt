@@ -1,0 +1,26 @@
+ur evs rekey: write a repository's files again under its newest key
+
+Do this after somebody lost access, so that no file still opens with a key that
+they held. It goes on by itself, at most 50 files a second, and --status shows
+how far it is. Started again, it goes on where it stopped. A file that the
+repository's rules keep from this device is left for a device that may change
+it, and the count of those is shown.
+
+Options:
+  --ref=<ref>  a branch to go through, by its name; can be given more than once;
+      main if left out
+  <path>  a file, or a folder with everything below it; everything in the
+      branch if left out
+  --status  show where it stands, and start nothing
+
+Examples:
+  ur evs rekey 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      every file of main
+  ur evs rekey 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --ref=main --ref=draft docs
+      the folder docs in two branches
+  ur evs rekey 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --status
+      how many files are done
+
+See also:
+  ur evs erase
+  ur acl

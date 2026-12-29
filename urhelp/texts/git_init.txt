@@ -1,0 +1,19 @@
+ur git init: make this folder a git repository
+
+With an address it is for that repository of your network. With only a network
+it makes a new repository there, which is up to a person: an agent can't. By
+itself it has no remote, and commits stay here.
+
+Options:
+  ur://<net>/id:<repo>  a repository you have, as ur repo ls shows it
+  ur://<net>  the network to make a new repository in
+
+Examples:
+  ur git init ur://plum-home
+      a new repository in the network plum-home
+  ur git init
+      only here
+
+See also:
+  ur repo create
+  ur git clone

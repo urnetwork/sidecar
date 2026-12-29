@@ -1,0 +1,16 @@
+ur name hand-over: give your network's name to the one who claims it
+
+The name goes at once and your network gets another one. ur says until when mail
+to your old address arrives, and asks you first. This can't be taken back.
+
+Options:
+  <new_name>  the name that your network has from then on
+
+Examples:
+  ur name hand-over plum-garden
+      your network is plum-garden from then on
+  ur name hand-over plum-garden --network=plum-home
+      the same for the network plum-home
+
+See also:
+  ur name object
