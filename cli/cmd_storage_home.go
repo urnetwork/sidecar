@@ -386,6 +386,9 @@ func urStorageHomeProgressLine(migration *sidecar.DaemonStorageMigration) string
 		line = fmt.Sprintf("%s isn't online. Open URnetwork there, and the move goes on", place)
 	case waits == sidecar.StorageMoveWaitRoom && !here:
 		line = fmt.Sprintf("%s is almost full. Free up some space there, and the move goes on", place)
+	case waits == sidecar.StorageMoveWaitEnclaveRestart:
+		// it ends in a command, which nothing may follow
+		return urStorageMoveWaitsText(migration)
 	case waits != sidecar.StorageMoveWaitNone:
 		line = strings.TrimSuffix(urStorageMoveWaitsText(migration), ".")
 	}
