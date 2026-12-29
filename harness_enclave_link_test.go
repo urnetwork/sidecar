@@ -265,6 +265,21 @@ func TestDaemonOpensTheFilesOfAnAttachedEnclaveSession(t *testing.T) {
 	}
 }
 
+// The settings of a running agents' enclave theirs with an id of its own, which name this member's network and device as
+// those of the person's own enclaves do.
+func testEnclaveSettingsOfTheirs(t *testing.T, network *testEnclaveNet) *EnclaveSettingsFile {
+	t.Helper()
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	_, provision := testEnclaveBootstrap(t)
+	provision.EnclaveId, provision.NetworkId, provision.SidecarId = NewEnclaveId(), network.networkId, network.sponsorDevice.sidecarId
+	bootstrap, err := NewEnclaveBootstrap(provision, DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Name, file.EnclaveId, file.Incarnations[0].Bootstrap = "theirs", provision.EnclaveId, bootstrap
+	return file
+}
+
 // Another member's enclave and one of another network open to nobody through the daemon: by their own name, by one that
 // the person's vault gives them, and by their sidecar. Nobody is asked, and nothing is dialed.
 func TestDaemonOpensNoOtherEnclave(t *testing.T) {
@@ -281,8 +296,7 @@ func TestDaemonOpensNoOtherEnclave(t *testing.T) {
 		func() {
 			world := newTestEnclaveLinkWorld(t)
 			network := world.devices.net
-			file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
-			file.Name = "theirs"
+			file := testEnclaveSettingsOfTheirs(t, network)
 			sidecarId := admit(network, file.EnclaveId)
 			testFollowStatements(t, world.core, network)
 			client := dialTestDaemon(t, world.started, DaemonModeControl)
