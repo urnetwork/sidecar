@@ -3,9 +3,12 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A hosted store that answers for a list of repos, and what the device's log says.
@@ -180,6 +183,43 @@ func TestStorageHostedReposDontSettleWithoutTheSettings(t *testing.T) {
 	if len(stand.asked) != 1 {
 		t.Fatal("asked again with nothing new")
 	}
+}
+
+// A device that asks as the log has just gone, and the settings haven't, hears that nothing is there, and the log names no
+// other source after that. The store at home stays up and says of a repo that it went. By then the settings are there too,
+// so the question goes once more, and the device knows where the log is. With that known no repo that goes has it asked.
+func TestStorageHostedReposAreAskedForOnceARepoGoes(t *testing.T) {
+	configId, first, second, source := NewId(), NewId(), NewId(), NewId()
+	clock := newEvsTestClock()
+	stand := &testHostedStand{view: &storageHostedView{configRepoId: configId, repoIds: []Id{configId, first, second}, sources: []Id{source}}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), clock, stand)
+	requireAsked := func(when string, count int) {
+		t.Helper()
+		repos.wakeForTest()
+		if len(stand.asked) != count {
+			t.Fatalf("%s the hosted store was asked %d times, not %d", when, len(stand.asked), count)
+		}
+	}
+	goes := func(repoId Id) {
+		t.Helper()
+		if !repos.left(t.Context(), repoId, &EvsError{
+			Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
+		}) {
+			t.Fatal("the store at home wasn't heard")
+		}
+	}
+	requireAsked("as the log went", 1)
+	clock.advance(storageHostedReposAskInterval)
+	requireAsked("with nothing heard since", 1)
+	stand.there = map[Id]bool{configId: true, first: true}
+	goes(first)
+	requireAsked("after a repo went", 2)
+	if !repos.hasLog() {
+		t.Fatal("the log that went to the hosted store isn't known of")
+	}
+	clock.advance(storageHostedReposAskInterval)
+	goes(second)
+	requireAsked("with the log known there", 2)
 }
 
 // A repo that comes to the list has its hints asked for where it is now, once.

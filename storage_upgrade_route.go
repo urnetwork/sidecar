@@ -263,6 +263,18 @@ func (self *storageHostedRepos) remove(repoId Id) {
 	}
 }
 
+// Adds a repo by the word of the store at home that it went to the hosted one. The settings go there before every other
+// repo. So where this device doesn't know that the log is there, the hosted store's last answer is from before they
+// arrived, as at the very start of a move, and the question goes once more, although the log names the same sources.
+func (self *storageHostedRepos) went(repoId Id) {
+	self.add(repoId)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.logThere {
+		self.askedSources = nil
+	}
+}
+
 // Whether the log is with the hosted store, as far as this device knows.
 func (self *storageHostedRepos) hasLog() bool {
 	if self.merging() {
@@ -453,7 +465,7 @@ func (self *storageHostedRepos) left(ctx context.Context, repoId Id, err error) 
 		if claim.Mode != StorageModeHosted {
 			return false
 		}
-		self.add(repoId)
+		self.went(repoId)
 		return true
 	}
 	if ctx.Err() != nil {
@@ -464,7 +476,7 @@ func (self *storageHostedRepos) left(ctx context.Context, repoId Id, err error) 
 		self.ask(ctx)
 	case gkmRepoRefused(err) && self.moving(self.args.View()):
 		if claim, ok := StorageMoveClaimOf(self.args.AskHome(ctx, repoId)); ok && claim.Mode == StorageModeHosted {
-			self.add(repoId)
+			self.went(repoId)
 		}
 	}
 	return self.has(repoId)
