@@ -13,8 +13,8 @@
 //
 // How it is found:
 //
-//	bytes    the request's body as the path sent it (inferObserveCacheBody, from the direct path's send and the TEE
-//	         path's seal), never a parse of the router's request, so a byte a half writes differently counts too
+//	bytes    the request's body as the path sent it (inferObserveCacheBody, from the direct path's and a plan's send
+//	         and the TEE path's seal), never a parse of the router's request, so a byte a half writes differently counts too
 //	prefix   that body in the order its API puts it, as a provider's cache reads it: first the settings a provider
 //	         counts in the prefix (D-CACHE-27), each member as sent, in a fixed order; then Chat Completions' system
 //	         message, its tools and its other messages; Responses' tools, instructions and input items; Messages'
