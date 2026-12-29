@@ -72,13 +72,15 @@ func (self *MailClient) BlockPublicationForTest(ctx context.Context) (*MailBlock
 	return &MailBlockPublicationForTest{Repo: record.Repo, Receivers: record.Receivers, Version: record.Version}, nil
 }
 
-// The mailbox path of the block key, for a test of who may read it.
-func MailBlockKeyPathForTest() string { return mailShardedPath(mailVaultFamily, "block-key") }
-
-// ctx as the vault's own code reads the mailbox's vault/ family, so that such a test's read is refused by the services
-// alone and not by this device's own gate (mail_vault_gate.go).
-func MailBlockKeyContextForTest(ctx context.Context) context.Context {
-	return withMailVaultReader(ctx, mailVaultReaderVault)
+// Reads mailbox's block key on client as the vault's own code reads it, so that a test of who may read it is refused by
+// the services alone and not by this device's own gate (mail_vault_gate.go).
+func ReadMailBlockKeyForTest(ctx context.Context, client *EvsClient, mailbox Id) error {
+	vault, err := NewMailVault(&MailVaultArgs{Repo: client.Repo(mailbox)})
+	if err != nil {
+		return err
+	}
+	_, _, err = mailStoreHolderOf(vault.store).readAtHolder(ctx, mailBlockKeyPath(), vault.settings.EntryMaxByteCount)
+	return err
 }
 
 // The secret repo's one file, as a device that reads the repo has it.
