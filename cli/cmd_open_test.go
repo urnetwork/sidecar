@@ -503,6 +503,18 @@ func TestUrFileConflicted(t *testing.T) {
 		if frame := (&urConsoleConflict{}).frame(result, 100, 20); !strings.Contains(frame, one.want+" · notes/one.md") {
 			t.Errorf("%+v: the console shows %q", one, frame)
 		}
+		tty := &testUrDisplacedTty{}
+		editor := &urFileEditor{tty: tty, opened: &sidecar.FileEditorResult{SessionId: "one"}, call: func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			conflict := *result
+			conflict.State = "conflict"
+			return &sidecar.FileEditorAnswer{Editor: &conflict}, nil
+		}}
+		if err := editor.save(t.Context(), "mine", ""); err != nil {
+			t.Fatal(err)
+		}
+		if shown := tty.output.String(); !strings.HasPrefix(shown, one.want+"\ntheirs\n") || tty.prompts != 1 {
+			t.Errorf("%+v: the shell shows %q, and asks %d times", one, shown, tty.prompts)
+		}
 	}
 }
 

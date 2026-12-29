@@ -650,7 +650,11 @@ type evsTestWriter struct {
 }
 
 func newEvsTestWriter(t *testing.T) *evsTestWriter {
-	world := newEvsTestWorld(t)
+	return newEvsTestWriterOf(t, newEvsTestWorld(t))
+}
+
+// newEvsTestWriter's, in a world that the test made, as one whose repo another part of the test names.
+func newEvsTestWriterOf(t *testing.T, world *evsTestWorld) *evsTestWriter {
 	server := newEvsTestPushServer(t, world)
 	gkm := newEvsTestWriteGkm()
 	test := newEvsTestClient(t, server, newEvsTestStore(t))

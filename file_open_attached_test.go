@@ -56,6 +56,13 @@ func testFileEditorHost(t *testing.T) (*Sidecar, *harnessWorkspace, Id) {
 		!core.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: core.Identity().Generation}) {
 		t.Fatal("could not unlock the fixture enrollment")
 	}
+	workspace, agentId := newTestFileAgent(t, core)
+	return core, workspace, agentId
+}
+
+// An agent on core, and its workspace with one file.
+func newTestFileAgent(t *testing.T, core *Sidecar) (*harnessWorkspace, Id) {
+	t.Helper()
 	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{Clock: fixedClock{at: time.Unix(978307200, 0)}, CapByteCount: 1024 * 1024})
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +87,7 @@ func testFileEditorHost(t *testing.T) (*Sidecar, *harnessWorkspace, Id) {
 	if _, err := core.SecretMatcher(); err != nil {
 		t.Fatal(err)
 	}
-	return core, workspace, agentId
+	return workspace, agentId
 }
 
 // OPEN-9. An agent told of one save that has not read the file since is told of the next one from the version it last
@@ -475,6 +482,38 @@ func TestFileEditorTransferLimits(t *testing.T) {
 		if _, err := fileSessionSaveText(command, "notes.md", settings); err == nil {
 			t.Fatal("accepted an invalid save encoding")
 		}
+	}
+}
+
+// Which files deleted mail holds and which repos have their names put away is a device's word about itself: the answer of
+// another computer brings its cards and neither of these, whose lines would speak of this device (DESIGN-COMPUTE §39.5).
+func TestFileCardsOfAnotherComputerSayNothingOfThisOne(t *testing.T) {
+	core, _, _ := testFileEditorHost(t)
+	caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
+	handle := func(_ context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+		return NewHarnessRpcSuccess(command.Id, command.Type, &FileCardResult{
+			Cards:   []*FileCard{{Name: "notes.md", Path: "notes.md"}},
+			Deleted: []*FileCard{{Name: "gone.md", Path: "gone.md"}}, DeletedCount: 1,
+			Away: newFileReposAway(2, "on this phone"),
+		})
+	}
+	detach, err := core.AttachFileSession("demo", &testFileSessionLink{caller: caller, receiver: receiver, handle: handle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	found, err := core.FileCards(t.Context(), FileOpenArgs{Host: "demo", Query: "notes", NamesOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Cards) != 1 || found.Cards[0].Path != "notes.md" || found.Cards[0].Location != "demo" {
+		t.Errorf("the other computer's files are %+v", found.Cards)
+	}
+	if found.Deleted != nil || found.DeletedCount != 0 {
+		t.Errorf("the other computer's answer names %d files of deleted mail", found.DeletedCount)
+	}
+	if found.Away != nil {
+		t.Errorf("the other computer's answer says %+v", found.Away)
 	}
 }
 
