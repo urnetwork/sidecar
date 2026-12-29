@@ -298,6 +298,34 @@ func TestTermsReadAndAcceptedWithTheOwnersSignIn(t *testing.T) {
 	}
 }
 
+// Where api reads the device the terms and takes the acceptance from the owner's own sign-in alone, reading them asks for
+// no sign-in and says who accepts and how; accepting reads them again with the sign-in, which says that the person may.
+func TestTermsADeviceReadsAreAcceptedWithTheOwnersSignIn(t *testing.T) {
+	networkId, memberId := sidecar.NewId(), sidecar.NewId()
+	installTestUrComputeSignIn(t, false)
+	reads := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return testUrComputeTermsBody(nil) })
+	acts := installTestUrComputeAct(t, func(command *sidecar.AdminCommand) (string, error) { return testUrComputeTermsBody(&memberId), nil })
+	stand := newTestUrComputeTermsOwnerStand(networkId, true)
+	stand.replies[sidecar.DaemonMethodComputeTerms] = &sidecar.ComputeTerms{
+		TermsVersion: 1, WebSearchClause: &sidecar.ComputeTermsClause{Version: 3, Text: "Synthetic clause."}, OwnerSignIn: true,
+	}
+	cli, output, _ := testUrComputeTermsCli(t, stand, nil)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "terms"}); code != urExitOk || len(*reads) != 0 ||
+		!strings.Contains(output.stdout.String(), "accept      with your own sign-in, as this network's owner: ur compute terms accept\n") {
+		t.Fatalf("ur compute terms: exit %d after %d sign-ins: %s%s", code, len(*reads), output.stdout.String(), output.stderr.String())
+	}
+	cli, output, tty := testUrComputeTermsCli(t, stand, []string{"yes"})
+	if code := cli.main(t.Context(), []string{"ur", "compute", "terms", "accept"}); code != urExitOk || len(*reads) != 1 || len(*acts) != 1 {
+		t.Fatalf("ur compute terms accept: exit %d after %d reads and %d acceptances: %s", code, len(*reads), len(*acts), output.stderr.String())
+	}
+	if !strings.Contains(tty.written.String(), "Synthetic clause.") || !strings.Contains(output.stdout.String(), "accepted    web_search version 3, by member "+memberId.String()) {
+		t.Errorf("the terminal showed %q, and ur printed %q", tty.written.String(), output.stdout.String())
+	}
+	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeTermsAccept) {
+		t.Errorf("the daemon was asked too: %v", calls)
+	}
+}
+
 // Nothing is read or accepted with a sign-in under a harness process or on a network whose log api holds, where the
 // refusal stands; nothing is accepted without a yes; and a refused or lost acceptance says so.
 func TestTermsRefusedWithTheOwnersSignIn(t *testing.T) {
