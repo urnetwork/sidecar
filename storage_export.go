@@ -126,8 +126,8 @@ type StorageExportResult struct {
 	KeptByteCount    int64
 	// What this store's disk didn't give, and isn't in the export; none for an export that has everything.
 	LeftOut []*StorageLeftOut
-	// the keys of LeftOut's objects, in order
-	leftOutKeys []string
+	// The keys of LeftOut's objects, in order.
+	LeftOutKeys []string
 }
 
 // Writes args.Source to args.Folder: see the file header.
@@ -213,7 +213,7 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 	return &StorageExportResult{
 		Directory: run.directory, ExportId: exportId, Manifest: manifest,
 		WrittenByteCount: run.progress.WrittenByteCount, KeptByteCount: run.kept, LeftOut: storageLeftOutOf(run.leftOut),
-		leftOutKeys: run.leftOut,
+		LeftOutKeys: run.leftOut,
 	}, nil
 }
 
