@@ -166,6 +166,88 @@ func TestStorageMergeCopyIsMadeAnewThreeTimes(t *testing.T) {
 	}
 }
 
+// A mover's own store that keeps no list of a source's refs while err is set, so a round ends with err.
+type testRoundStore struct {
+	SidecarStore
+	err error
+}
+
+// See SidecarStore: a mover's mirrors lie in directories.
+func (self *testRoundStore) Directory(name string, class string) (SidecarStore, error) {
+	directory, err := self.SidecarStore.Directory(name, class)
+	if err != nil {
+		return nil, err
+	}
+	return &testRoundStore{SidecarStore: directory, err: self.err}, nil
+}
+
+// See sidecarFlatFileCounter.
+func (self *testRoundStore) CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error) {
+	return self.SidecarStore.(sidecarFlatFileCounter).CountFlatFiles(ctx, directory, pageCount)
+}
+
+// See SidecarStore.
+func (self *testRoundStore) Create(name string) (SidecarStoreWriter, error) {
+	if self.err != nil && strings.HasSuffix(name, evsMigrationListedRefs) {
+		return nil, self.err
+	}
+	return self.SidecarStore.Create(name)
+}
+
+// A hidden copy that is past what a git version was written on is taken back at the hosted store and begins again under the
+// next id, with the repo here in use and asked for nothing; after the last copy that may be made the move ends with why.
+func TestStorageMergeCopyThatIsPastAGitVersionIsMadeAnew(t *testing.T) {
+	run, repo, home, hosted := newTestSecondTogether(t)
+	run.migration.Second, run.migration.Stage = &SidecarMigrationSecond{}, StorageMoveStageFiles
+	repo.Step, repo.ActivationDigest = SidecarMigrationStepPlaced, nil
+	store := &testRoundStore{SidecarStore: evsTestDiskStore(t), err: errEvsReplayOrderPassed}
+	run.move.source = evsTestPipeClient(t, home, store, nil)
+	recorded := func() *SidecarMigrationRepo {
+		t.Helper()
+		migration, err := run.engine.Get(run.migration.MigrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if migration.Stage != StorageMoveStageWait {
+			t.Fatalf("the move is at %q", migration.Stage)
+		}
+		return migration.Repos[0]
+	}
+	if err := run.copyRepo(t.Context(), repo); err != nil {
+		t.Fatalf("a copy that is past a version ends the move: %v", err)
+	}
+	if noted := recorded(); !noted.GivenUp || noted.MismatchKey != "refs" || len(hosted.moves) != 0 {
+		t.Fatalf("the record says %+v before the hosted store is asked, which was asked for %v", noted, hosted.moves)
+	}
+
+	// as the next call does first
+	if err := run.takeCopyBack(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	nextId, _ := storageSecondNextArrival(run.migration.MigrationId, nil)
+	if anew := recorded(); anew.GivenUp || anew.MismatchKey != "" || anew.Step != SidecarMigrationStepNone || anew.ArrivalId == nil || *anew.ArrivalId != nextId {
+		t.Fatalf("the next copy begins as %+v", anew)
+	}
+	if !slices.Equal(hosted.moves, []protocol.EvsRepoState{protocol.EvsRepoState_EVS_REPO_MOVED}) {
+		t.Fatalf("the hosted store was asked for %v", hosted.moves)
+	}
+
+	for {
+		nextId, ok := storageSecondNextArrival(run.migration.MigrationId, repo.ArrivalId)
+		if !ok {
+			break
+		}
+		repo.ArrivalId = &nextId
+	}
+	repo.Step = SidecarMigrationStepPlaced
+	if err := run.copyRepo(t.Context(), repo); !errors.Is(err, errEvsReplayOrderPassed) || repo.GivenUp {
+		t.Fatalf("after the last copy: %v, given up %t", err, repo.GivenUp)
+	}
+	if home.state != protocol.EvsRepoState_EVS_REPO_ACTIVE || len(home.moves) != 0 {
+		t.Fatalf("the repo here is %s after %v", home.state, home.moves)
+	}
+}
+
 // The keys of a copy as a merge's provider proves them: the form that was signed, and what the closed source still has.
 type testGivenKeys struct {
 	source      GkmHolders

@@ -289,6 +289,8 @@ type evsHistoryStep struct {
 	belowCommit    uint64
 	impliedRemoval uint64
 	wholeLineage   bool
+	// the floor of the reads so far (evs_epoch_read.go), 0 for none
+	floor uint64
 	// the version listed above it, nil at the walk's first
 	newer *EvsHistoryVersion
 }
