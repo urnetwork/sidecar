@@ -48,6 +48,7 @@ func recordUntoldName(runId Id) string {
 	return recordUntoldDirectory + "/" + recordChainIdText(runId)
 }
 
+// Reads the notes once. A name that no run could have ends it, since the run it stood for would then count as told.
 func (self *recordUntoldRuns) loadWithLock() error {
 	if self.runIds != nil {
 		return nil
