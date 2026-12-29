@@ -648,6 +648,9 @@ func recordDrawId(random io.Reader) (Id, error) {
 func readRecordMergeStream(ctx context.Context, streams RecordMergeStreams, logId Id, sidecarId Id, migrationId Id) (*recordMergeStreamRead, error) {
 	read := &recordMergeStreamRead{leaves: map[[sha256.Size]byte]bool{}, taken: map[[sha256.Size]byte]bool{}}
 	heads, err := streams.MergedStreams(ctx, logId)
+	if err == nil {
+		err = recordMergesJudged(heads)
+	}
 	if err != nil {
 		return nil, err
 	}

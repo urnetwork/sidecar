@@ -208,8 +208,8 @@ func testNetworksOfALostKey(t *testing.T, limited bool) {
 	requireBack(byPass)
 	requireBack(byCode)
 	requireLost("one came back by the pass", nil, gone)
-	// nothing here opens the last one, so ur unlock is done, and asks nothing
-	if said := unlock(urExitOk); said != "" {
+	// nothing here opens the last one, so ur unlock is done, asks nothing and says so
+	if said := unlock(urExitOk); said != "ur is open. Its key is kept on this computer, so it asks for no pass.\n" {
 		t.Errorf("with nothing to open ur unlock said %q", said)
 	}
 	requireLost("at the end", nil, gone)

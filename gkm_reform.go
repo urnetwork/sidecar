@@ -704,6 +704,9 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
 			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
 			signed, err := client.placedServiceForm(ctx, self.repoId, Id{})
+			if args.Resume && IsGkmStatus(err, http.StatusNotFound) {
+				return Id{}, fmt.Errorf("%w: no re-form of the repo stands to resume: %w", ErrGkmKeyMissing, err)
+			}
 			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}

@@ -191,6 +191,9 @@ type RecordStreamHead struct {
 	SidecarId Id
 	// The newest committed version, 0 before the first push.
 	Version uint64
+	// The stream goes on past Version with a push this device's state can't judge yet: Version is the last one before it,
+	// 0 where that push is the first.
+	Ahead bool
 	// The ref's id (§11.6), which a checkpoint's frontier names (RECORD.md section 10.1). Zero from a binding that
 	// does not state it, and then no batch is cut or judged over the stream.
 	RefId Id
@@ -455,6 +458,9 @@ type RecordMergeHead struct {
 	MigrationId Id
 	// The newest committed version, 0 before the first.
 	Version uint64
+	// This device's state can't judge the merge stream yet: neither its close nor its MigrationId is known, and a caller
+	// that needs every merge stream waits.
+	Ahead bool
 	// C_v at Version, which an EvsMoved names; empty from a binding that does not state it.
 	Chain []byte
 	// The ref's id (§11.6), which an EvsMoved names; zero from a binding that does not state it.
@@ -466,6 +472,16 @@ type RecordMergeHead struct {
 	// The Signed EvsMoved of each sidecar that vouches for a closed merge stream (VouchMerged), byte for byte and in the
 	// order of their sidecars, each still to be verified; none for a merge ref.
 	Vouches [][]byte
+}
+
+// Refuses heads where one can't be judged yet, for a caller that needs every merge stream.
+func recordMergesJudged(heads []*RecordMergeHead) error {
+	for _, head := range heads {
+		if head.Ahead {
+			return fmt.Errorf("%w: a merge stream of sidecar %s", ErrRecordAuthAhead, head.SidecarId)
+		}
+	}
+	return nil
 }
 
 // The label RecordMergeStreamId digests under, a format value of this device's own.

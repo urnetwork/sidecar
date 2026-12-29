@@ -893,13 +893,49 @@ func (self *ConfigClient) WaitForPin(ctx context.Context, n uint64) (*ConfigStat
 	return self.waitApplied(ctx, n)
 }
 
+// WaitForPin for a reader that has something to give without it. Where the follows have failed for longer than one may
+// take, as while no device is online that can bring this one a newer config key, what they lack isn't on its way, so the
+// next follow that fails too ends the wait, with its error: only the first reads after such a start wait for long.
+func (self *ConfigClient) waitForReadersPin(ctx context.Context, n uint64) (*ConfigState, error) {
+	if self.appliedPosition() < n {
+		self.requestFollow()
+	}
+	return self.waitAppliedUnless(ctx, n, func() error {
+		since, err := self.followFailing()
+		if err != nil && self.settings.FollowTimeout < clockOrReal(self.clock).Now().Sub(since) {
+			return err
+		}
+		return nil
+	})
+}
+
 // Waits until the log has applied position n, or ctx ends, or the client closes, or a fork stops the client. A fork
 // leaves the position where it was, so the wait watches the fork the follows note beside it, and wakes on whichever
 // moves. It reads the fork the client holds (stop), never older than the one noted, since a follow under way, whose
 // callbacks may wait here too, can have recorded one its end has not noted yet. A re-derivation's wait stops no wait,
 // since the log applies on through it.
 func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigState, error) {
+	return self.waitAppliedUnless(ctx, n, nil)
+}
+
+// waitApplied, which lost ends too, asked after each follow that ends from now on short of n, with its error; nil asks
+// nothing.
+func (self *ConfigClient) waitAppliedUnless(ctx context.Context, n uint64, lost func() error) (*ConfigState, error) {
+	var followed <-chan struct{}
+	seen := uint64(0)
+	if lost != nil && self.followsEnded != nil {
+		seen, followed = self.followsEnded.Get()
+	}
 	for {
+		if followed != nil {
+			var ended uint64
+			if ended, followed = self.followsEnded.Get(); seen < ended {
+				seen = ended
+				if err := lost(); err != nil && self.position.Value() < n {
+					return nil, err
+				}
+			}
+		}
 		position, changed := self.position.Get()
 		if n <= position {
 			return self.State(), nil
@@ -911,6 +947,7 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 		select {
 		case <-changed:
 		case <-forked:
+		case <-followed:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-self.ctx.Done():

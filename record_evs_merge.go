@@ -662,7 +662,10 @@ func (self *RecordEvsStreams) MergedStreams(ctx context.Context, repoId Id) ([]*
 		}
 		key := recordStreamKey{repoId: repoId, writerSidecarId: ownerId, mergeRefId: refId}
 		head, look, err := self.mergeLook(ctx, key)
-		if err != nil {
+		if errors.Is(err, ErrGkmAuthAhead) {
+			merged = append(merged, &RecordMergeHead{SidecarId: ownerId, RefId: refId, Ahead: true})
+			continue
+		} else if err != nil {
 			return nil, err
 		}
 		if head.Version == 0 {
@@ -815,6 +818,10 @@ func (self *RecordEvsStreams) mergeLook(ctx context.Context, key recordStreamKey
 	head, _, err := self.streamHead(ctx, repo, key.mergeRefId, key, start, true, nil)
 	if err != nil {
 		return nil, nil, err
+	}
+	if head.page {
+		// its close may lie past what this device can judge yet
+		return nil, nil, recordStreamPartRefused(head)
 	}
 	if head.Version == 0 {
 		return head, &recordEvsMergeLook{}, nil
