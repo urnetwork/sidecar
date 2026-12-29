@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -545,6 +546,63 @@ func TestEnclaveFirstStartAgainRefusedStays(t *testing.T) {
 	}
 	if card := test.listed(); card == nil || card.EnclaveId != id {
 		t.Fatalf("listed: %+v", card)
+	}
+}
+
+// The broker's no to a later start, as at a plan's limit, takes back the entry that the attempt added: the stopped enclave
+// reads as it did, its Start is there again and has the same number. A start that the broker holds, or may hold, keeps it.
+func TestEnclaveLaterStartRefused(t *testing.T) {
+	for _, test := range []struct {
+		does string
+		// whether the entry stays, and the number that the start after it has
+		stays bool
+		next  uint64
+	}{
+		{does: testFirstForbids, next: 2},
+		{does: testFirstRefuses, stays: true, next: 3}, {does: testFirstShowsFailed, stays: true, next: 3},
+		{does: testFirstGateway, stays: true, next: 2}, {does: testFirstLost, stays: true, next: 3},
+	} {
+		later := newTestFirstStart(t)
+		later.stopsAt = testFirstStopAsked
+		if stopped, err := later.start(testFirstSpec); !stopped {
+			t.Fatal(err)
+		}
+		later.boot()
+		// the first incarnation ran, and the person stopped it
+		id, store := later.listed().EnclaveId, later.launch.store
+		read, err := store.Read(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sidecarId := testConfigId("the first room")
+		ran := read.File.Incarnations[0]
+		ran.Step, ran.SidecarId = EnclaveStepRunning, &sidecarId
+		if _, err := store.Write(t.Context(), read, read.File); err != nil {
+			t.Fatal(err)
+		}
+		later.rooms[EvsKeyId(id)].State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+		before := later.file(id)
+		again := EnclaveLaunchSpec{Name: testFirstSpec.Name, StartId: id}
+
+		later.does = test.does
+		if stopped, err := later.start(again); stopped || err == nil {
+			t.Fatal(test.does+":", "the start", stopped, err)
+		}
+		after := later.file(id)
+		if test.stays {
+			if !enclaveUnfinished(after) || len(after.Incarnations) != 2 {
+				t.Fatalf("%s: the settings lost a start that the broker may hold: %+v", test.does, after)
+			}
+		} else if !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s: the settings hold %+v, before %+v", test.does, after, before)
+		} else if target, _, err := enclaveKeeperTarget(after, store.settings); err != nil || target != (EnclaveLifecycleTarget{EnclaveId: id, SidecarId: sidecarId, Incarnation: 1}) {
+			t.Fatalf("%s: the stopped enclave reads as %+v, %v", test.does, target, err)
+		}
+		later.boot()
+		later.does = testFirstLost
+		if _, _ = later.start(again); later.asked[len(later.asked)-1] != test.next {
+			t.Fatalf("%s: the start after it was asked for as %v, want %d", test.does, later.asked, test.next)
+		}
 	}
 }
 
