@@ -643,8 +643,8 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 	}
 	// which one they don't know where the network has three devices or more, and this device does where it uses that store
 	name := served.LogDeviceName
-	if _, inUse := self.sidecar.StorageStoreRefs(); inUse.Mode == StorageModeNetwork && inUse.HolderId != nil {
-		name = cmp.Or(self.sidecar.storageServedName(*inUse.HolderId), name)
+	if mode, holderId, _ := self.sidecar.knownStorageModeAndHolder(); mode == StorageModeNetwork && holderId != nil {
+		name = cmp.Or(self.sidecar.storageServedName(*holderId), name)
 	}
 	return &StorageTeamLook{Blocked: StorageMoveBlockedDevice, BlockedName: name}, nil
 }
