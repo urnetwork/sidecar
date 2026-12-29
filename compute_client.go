@@ -522,13 +522,9 @@ func (self *ComputeClient) Charges(ctx context.Context, cursor string) (*Compute
 
 // A month's statement (YYYY-MM, UTC), each id named on the device (§9.13).
 func (self *ComputeClient) Statement(ctx context.Context, month string) (*ComputeStatementView, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
 	ctx, cancel := self.bounded(ctx)
 	defer cancel()
-	statement, err := api.ComputeStatement(ctx, month)
+	statement, err := self.statement(ctx, month)
 	if err != nil {
 		return nil, err
 	}
@@ -540,6 +536,18 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 		charged = append(charged, &reserve.EnclaveId)
 	}
 	return self.labeler(ctx, charged...).StatementView(statement), nil
+}
+
+// The month's statement as the broker gives it, for a check that shows it to nobody: naming its ids reads every agent's
+// card and every enclave's settings from the store.
+func (self *ComputeClient) statement(ctx context.Context, month string) (*ComputeStatement, error) {
+	api, err := self.api()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := self.bounded(ctx)
+	defer cancel()
+	return api.ComputeStatement(ctx, month)
 }
 
 // The credits added up to the end of month (YYYY-MM, UTC), whole months back (§9.13): one page of them.

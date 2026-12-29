@@ -75,12 +75,8 @@ func TestProgramImportOwnerStatement(t *testing.T) {
 	model := &ComputeStatementRow{Day: "2031-01-31", Kind: ComputeChargeKindInference, MemberId: &member, EnclaveId: &last, AgentId: &agent, SidecarId: device, AmountNanoUsd: 71}
 	copyRow := *model
 	copyRow.AgentId, copyRow.EnclaveId = &other, &other
-	statement := func(rows ...*ComputeStatementRow) *ComputeStatementView {
-		v := &ComputeStatementView{Month: charges.Period, Rows: []*ComputeStatementViewRow{}}
-		for _, row := range rows {
-			v.Rows = append(v.Rows, &ComputeStatementViewRow{Row: row})
-		}
-		return v
+	statement := func(rows ...*ComputeStatementRow) *ComputeStatement {
+		return &ComputeStatement{Month: charges.Period, Rows: rows}
 	}
 	for _, c := range []struct {
 		rows           []*ComputeStatementRow
