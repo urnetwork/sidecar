@@ -143,8 +143,10 @@ type CloudSettings struct {
 	enclaveReleaseKeys *releasesig.Keys `settings:"zero"`
 	// A test's client of the chip makers' and Google's certificates for the evidence of the person's own cloud
 	// (SetEnclaveCollateralForTest); nil for the one over the Sidecar's own egress. A function, as gcpMtlsTransport is: the
-	// client is no settings struct, and NewSidecar's check of the settings doesn't walk into it.
-	enclaveCollateral func() *AttestCollateralClient
+	// client is no settings struct, and NewSidecar's check of the settings doesn't walk into it. It answers an
+	// *AttestCollateralClient, which the field doesn't say: ur.io's clouds' program decodes these settings, so the linker
+	// keeps the methods of each type that a field names, and the client's brought the harness and the core with it.
+	enclaveCollateral func() any
 }
 
 // The client that reaches a cloud on transport, nil for a nil transport, which leaves the adapter its own.
