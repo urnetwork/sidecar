@@ -133,11 +133,13 @@ func (self *templateRoom) own(target ProgramTemplateCheckout) (ProgramTemplateCh
 	return target, nil
 }
 
-// Refuses a checkout that this enclave wouldn't offer now in the same words.
+// Refuses a checkout that this enclave wouldn't offer now in the same words. Its steps go by one read of the sponsor's
+// settings, and a run checks its checkout before and after everything it does, so the next check reads them again.
 func (self *templateRoom) check(ctx context.Context, target ProgramTemplateCheckout) (*templateRoomProvider, *templateRunner, error) {
 	if self.ctx.Err() != nil {
 		return nil, nil, ErrProgramTemplateUnavailable
 	}
+	ctx = self.device.withModelEnclaveConfigCheck(ctx)
 	if err := self.current(ctx); err != nil {
 		return nil, nil, err
 	}
