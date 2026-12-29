@@ -656,7 +656,8 @@ func TestALostVersionIsNamedToThePerson(t *testing.T) {
 	if ref.Stopped != nil || ref.EndError != nil || ref.Version != 2 || len(ref.Lost) != 1 || result.Whole() {
 		t.Fatalf("the walk ended at %d with %d lost, stopped by %v, its end %v", ref.Version, len(ref.Lost), ref.Stopped, ref.EndError)
 	}
-	if lost := ref.Lost[0]; lost.Path != "video.bin" || lost.Version != 2 || lost.PathVersion != 1 || lost.Words() != "no device that sent this history holds it" {
+	// the push was made on version 1 of the ref, and the first version of a new path is one past that
+	if lost := ref.Lost[0]; lost.Path != "video.bin" || lost.Version != 2 || lost.PathVersion != 2 || lost.Words() != "no device that sent this history holds it" {
 		t.Errorf("lost: %+v, %s", lost, lost.Words())
 	}
 	if !slices.Equal(alarmed, []string{"video.bin"}) {
@@ -671,6 +672,9 @@ func TestALostVersionIsNamedToThePerson(t *testing.T) {
 		history, err := repo.History(next.ctx, &sidecar.EvsReadArgs{Path: "video.bin"})
 		if err != nil || len(history.Versions) != 1 {
 			t.Fatalf("the lost file's history: %+v, %v", history, err)
+		}
+		if version := history.Versions[0]; version.Version != ref.Lost[0].PathVersion || version.CommitVersion != ref.Lost[0].Version {
+			t.Errorf("history shows version %d of push %d, and version %d of push %d is named as lost", version.Version, version.CommitVersion, ref.Lost[0].PathVersion, ref.Lost[0].Version)
 		}
 		return history.Versions[0].State
 	}
