@@ -26,47 +26,11 @@ var fileCommands = map[string]Command{
 	"unlink":   unlink,
 	"truncate": truncate,
 	"chmod":    changeMode,
-	"chown":    noModes("owners"),
-	"chgrp":    noModes("groups"),
-	"mkfifo":   noModes("named pipes"),
-	"mknod":    noModes("device files"),
-	"link":     noModes("hard links"),
-}
-
-// A command for what these files don't have.
-func noModes(what string) Command {
-	return func(ctx context.Context, call *Call) int {
-		return call.Fail("these files have no %s", what)
-	}
-}
-
-// These files have no modes, and a script runs without one, so what only lets a file be run and read has nothing to do.
-// Any other mode is refused, since a script must not think that it hid a file.
-func changeMode(ctx context.Context, call *Call) int {
-	words, plain := []string{}, true
-	for _, word := range call.Args {
-		if len(word) == 2 && word[0] == '-' && strings.IndexByte("Rfvc", word[1]) >= 0 {
-			continue
-		}
-		words = append(words, word)
-	}
-	if len(words) < 2 {
-		return call.Fail("missing operand")
-	}
-	switch strings.TrimLeft(words[0], "augo") {
-	case "+x", "+rx", "+r", "+rX", "+X", "755", "0755", "644", "0644", "775", "0775", "664", "0664", "777", "0777":
-	default:
-		plain = false
-	}
-	status := 0
-	for _, name := range words[1:] {
-		if _, err := call.Files.Stat(ctx, call.Path(name)); err != nil {
-			status = call.Fail("cannot access %s: %s", quoteOperand(name), errorText(err))
-		} else if !plain {
-			return call.Fail("changing permissions of %s: these files have no modes", quoteOperand(name))
-		}
-	}
-	return status
+	"chown":    changeOwner(false),
+	"chgrp":    changeOwner(true),
+	"mkfifo":   makePipes,
+	"mknod":    makeDevice,
+	"link":     link,
 }
 
 // Walks a file and, for a folder, all below it, a folder before what it holds. visit may skip a folder with
@@ -144,35 +108,6 @@ func joinName(folder string, name string) string {
 	return folder + "/" + name
 }
 
-// The target words of cp, mv and ln: their sources, the target, and whether it is a folder to put them in.
-func (self *Call) targets(ctx context.Context, parsed *options) (sources []string, target string, folder bool, status int) {
-	sources = parsed.operands
-	if parsed.has("t") {
-		target = parsed.value("t", "")
-		if info, err := self.Files.Stat(ctx, self.Path(target)); err != nil || !info.IsDir() {
-			return nil, "", false, self.Fail("target directory %s: Not a directory", quoteOperand(target))
-		}
-		if len(sources) == 0 {
-			return nil, "", false, self.Fail("missing file operand")
-		}
-		return sources, target, true, 0
-	}
-	if len(sources) == 0 {
-		return nil, "", false, self.Fail("missing file operand")
-	}
-	if len(sources) == 1 {
-		return nil, "", false, self.Fail("missing destination file operand after %s", quoteOperand(sources[0]))
-	}
-	target = sources[len(sources)-1]
-	sources = sources[:len(sources)-1]
-	info, err := self.Files.Stat(ctx, self.Path(target))
-	folder = err == nil && info.IsDir() && !parsed.has("T")
-	if 1 < len(sources) && !folder {
-		return nil, "", false, self.Fail("target %s: %s", quoteOperand(target), map[bool]string{true: "Not a directory", false: "No such file or directory"}[err == nil])
-	}
-	return sources, target, folder, 0
-}
-
 func (self *Call) copyContent(ctx context.Context, from string, to string) error {
 	source, err := self.Files.Open(ctx, self.Path(from), readOnly)
 	if err != nil {
@@ -185,181 +120,6 @@ func (self *Call) copyContent(ctx context.Context, from string, to string) error
 	}
 	_, err = io.CopyBuffer(struct{ io.Writer }{target}, struct{ io.Reader }{source}, make([]byte, self.Settings.CopyByteCount))
 	return errors.Join(err, target.Close())
-}
-
-// What cp and mv do alike when they copy.
-type copier struct {
-	call                             *Call
-	recursive, follow, keepTimes     bool
-	noClobber, update, verbose, link bool
-}
-
-func (self *copier) copy(ctx context.Context, from string, to string) int {
-	call := self.call
-	status := 0
-	fail := func(format string, values ...any) {
-		status = call.Fail(format, values...)
-	}
-	source, target := call.Path(from), call.Path(to)
-	if strings.HasPrefix(target+"/", source+"/") {
-		if info, err := call.Files.Stat(ctx, source); err == nil && info.IsDir() && self.recursive {
-			if source == target {
-				return call.Fail("%s and %s are the same file", quoteOperand(from), quoteOperand(to))
-			}
-			return call.Fail("cannot copy a directory, %s, into itself, %s", quoteOperand(from), quoteOperand(to))
-		}
-	}
-	times := map[string]time.Time{}
-	err := call.walk(ctx, from, self.follow, func(name string, info fs.FileInfo, depth int) error {
-		place := to + strings.TrimPrefix(name, from)
-		old, oldErr := call.Files.Lstat(ctx, call.Path(place))
-		switch {
-		case info.IsDir():
-			if !self.recursive {
-				fail("-r not specified; omitting directory %s", quoteOperand(name))
-				return fs.SkipDir
-			}
-			if oldErr == nil && !old.IsDir() {
-				fail("cannot overwrite non-directory %s with directory %s", quoteOperand(place), quoteOperand(name))
-				return fs.SkipDir
-			}
-			if oldErr != nil {
-				if err := call.Files.Mkdir(ctx, call.Path(place)); err != nil {
-					fail("cannot create directory %s: %s", quoteOperand(place), errorText(err))
-					return fs.SkipDir
-				}
-				if self.verbose {
-					call.print("%s -> %s\n", quoteOperand(name), quoteOperand(place))
-				}
-			}
-			times[place] = info.ModTime()
-			return nil
-		case oldErr == nil && old.IsDir():
-			fail("cannot overwrite directory %s with non-directory", quoteOperand(place))
-			return nil
-		case oldErr == nil && self.noClobber:
-			return nil
-		case oldErr == nil && self.update && !old.ModTime().Before(info.ModTime()):
-			return nil
-		case oldErr == nil && call.Path(name) == call.Path(place):
-			fail("%s and %s are the same file", quoteOperand(name), quoteOperand(place))
-			return nil
-		}
-		var err error
-		if info.Mode()&fs.ModeSymlink != 0 || self.link {
-			var link string
-			if self.link {
-				link = call.Path(name)
-			} else {
-				link, err = call.Files.Readlink(ctx, call.Path(name))
-			}
-			if err == nil && oldErr == nil {
-				err = call.Files.Remove(ctx, call.Path(place))
-			}
-			if err == nil {
-				err = call.Files.Symlink(ctx, link, call.Path(place))
-			}
-		} else {
-			err = call.copyContent(ctx, name, place)
-			if err == nil && self.keepTimes {
-				if err = call.Files.SetTime(ctx, call.Path(place), info.ModTime()); errors.Is(err, ErrUnsupported) {
-					err = nil
-				}
-			}
-		}
-		if err != nil {
-			fail("cannot create regular file %s: %s", quoteOperand(place), errorText(err))
-		} else if self.verbose {
-			call.print("%s -> %s\n", quoteOperand(name), quoteOperand(place))
-		}
-		return nil
-	}, func(name string, _ int) error {
-		if place := to + strings.TrimPrefix(name, from); self.keepTimes {
-			_ = call.Files.SetTime(ctx, call.Path(place), times[place])
-		}
-		return nil
-	})
-	return max(status, call.failWalk(from, err, "cannot access %s"))
-}
-
-// Where a source goes: into the folder under its own last name, or to the target itself.
-func placeOf(source string, target string, folder bool) string {
-	if !folder {
-		return target
-	}
-	return joinName(target, path.Base(path.Clean(source)))
-}
-
-func copyFiles(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "abdfHilLnPprRst:Tuvx", long: map[string]string{"archive": "a", "force": "f", "interactive": "i",
-		"dereference": "L", "no-clobber": "n", "no-dereference": "P", "recursive": "R", "preserve?": "p", "symbolic-link": "s", "target-directory=": "t",
-		"no-target-directory": "T", "update?": "u", "verbose": "v", "one-file-system": "x", "no-preserve=": "x", "reflink?": "x", "sparse=": "x", "strip-trailing-slashes": "x"}})
-	if parsed == nil {
-		return status
-	}
-	sources, target, folder, status := call.targets(ctx, parsed)
-	if sources == nil {
-		return status
-	}
-	recursive := parsed.has("a", "r", "R")
-	copies := &copier{
-		call: call, recursive: recursive, follow: parsed.has("L") || !recursive && !parsed.has("P", "d"),
-		keepTimes: parsed.has("a", "p"), noClobber: parsed.has("n"), update: parsed.has("u"), verbose: parsed.has("v"), link: parsed.has("s"),
-	}
-	for _, source := range sources {
-		status = max(status, copies.copy(ctx, source, placeOf(source, target, folder)))
-	}
-	return status
-}
-
-func moveFiles(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "bfint:Tuv", long: map[string]string{"force": "f", "interactive": "i", "no-clobber": "n",
-		"target-directory=": "t", "no-target-directory": "T", "update?": "u", "verbose": "v", "strip-trailing-slashes": "f"}})
-	if parsed == nil {
-		return status
-	}
-	sources, target, folder, status := call.targets(ctx, parsed)
-	if sources == nil {
-		return status
-	}
-	for _, source := range sources {
-		place := placeOf(source, target, folder)
-		info, err := call.Files.Lstat(ctx, call.Path(source))
-		if err != nil {
-			status = call.Fail("cannot stat %s: %s", quoteOperand(source), errorText(err))
-			continue
-		}
-		old, oldErr := call.Files.Lstat(ctx, call.Path(place))
-		if oldErr == nil && (parsed.last("f", "n") == "n" || parsed.has("u") && !old.ModTime().Before(info.ModTime())) {
-			continue
-		}
-		if call.Path(source) == call.Path(place) {
-			status = call.Fail("%s and %s are the same file", quoteOperand(source), quoteOperand(place))
-			continue
-		}
-		if info.IsDir() && strings.HasPrefix(call.Path(place)+"/", call.Path(source)+"/") {
-			status = call.Fail("cannot move %s to a subdirectory of itself, %s", quoteOperand(source), quoteOperand(place))
-			continue
-		}
-		err = call.Files.Rename(ctx, call.Path(source), call.Path(place))
-		if errors.Is(err, ErrCrossDevice) {
-			// from /tmp to /evs, or between two repositories: a copy, then the original goes
-			copies := &copier{call: call, recursive: true, keepTimes: true}
-			if copies.copy(ctx, source, place) != 0 {
-				status = 1
-				continue
-			}
-			err = call.removeAll(ctx, source, nil)
-		}
-		if err != nil {
-			status = call.Fail("cannot move %s to %s: %s", quoteOperand(source), quoteOperand(place), errorText(err))
-			continue
-		}
-		if parsed.has("v") {
-			call.print("renamed %s -> %s\n", quoteOperand(source), quoteOperand(place))
-		}
-	}
-	return status
 }
 
 // Takes a file or a whole folder away. removed is called with each name that is gone, and may be nil.
@@ -382,97 +142,268 @@ func (self *Call) removeAll(ctx context.Context, name string, removed func(name 
 }
 
 func removeFiles(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "dfiIrRv", long: map[string]string{"dir": "d", "force": "f", "interactive?": "i", "recursive": "r",
-		"verbose": "v", "preserve-root?": "root", "no-preserve-root": "root", "one-file-system": "root"}})
+	parsed, status := call.options(optionSpec{short: "dfirvIR", order: "force interactive one-file-system no-preserve-root preserve-root recursive dir verbose",
+		long: map[string]string{"dir": "d", "force": "f", "interactive?": "interactive", "recursive": "r", "verbose": "v", "preserve-root?": "root", "no-preserve-root": "no-root", "one-file-system": "one"}})
 	if parsed == nil {
+		// a file whose name begins with a dash is taken for options
+		for _, word := range call.Args {
+			if _, err := call.Files.Lstat(ctx, call.Path(word)); err == nil && 1 < len(word) && word[0] == '-' {
+				fmt.Fprintf(call.Stderr, "Try '%s ./%s' to remove the file %s.\n", call.Name, call.quoteName(word), call.quoteFile(word))
+				break
+			}
+		}
 		return status
 	}
-	force := parsed.last("f", "i") == "f"
-	if len(parsed.operands) == 0 && !force {
+	removes := &remover{call: call, recursive: parsed.has("r", "R"), folders: parsed.has("d"), verbose: parsed.has("v")}
+	asksOnce := false
+	for _, given := range parsed.given {
+		kind := given.name
+		if kind == "interactive" {
+			choice, ok := "always", true
+			if given.value != "" {
+				choice, ok = call.chosen("--interactive", given.value, "never, no, none", "once", "always, yes")
+			}
+			if !ok {
+				return 1
+			}
+			kind = map[string]string{"never": "never", "once": "I", "always": "i"}[choice]
+		}
+		switch kind {
+		case "f":
+			removes.force, removes.asks, asksOnce = true, false, false
+		case "i":
+			removes.force, removes.asks, asksOnce = false, true, false
+		case "I":
+			removes.force, removes.asks, asksOnce = false, false, true
+		case "never":
+			removes.asks, asksOnce = false, false
+		}
+	}
+	names := parsed.operands
+	if len(names) == 0 && !removes.force {
 		return call.Fail("missing operand")
 	}
-	for _, name := range parsed.operands {
-		if base := path.Base(name); base == "." || base == ".." {
-			status = call.Fail("refusing to remove '.' or '..' directory: skipping %s", quoteOperand(name))
-			continue
+	if asksOnce && (removes.recursive || 3 < len(names)) {
+		text := strconv.Itoa(len(names)) + " arguments"
+		if len(names) == 1 {
+			text = "1 argument"
 		}
-		if call.Path(name) == "/" {
-			status = call.Fail("it is dangerous to operate recursively on %s", quoteOperand(name))
-			continue
+		if removes.recursive {
+			text += " recursively"
 		}
-		info, err := call.Files.Lstat(ctx, call.Path(name))
-		if err != nil {
-			if !force || !errors.Is(err, fs.ErrNotExist) {
-				status = call.Fail("cannot remove %s: %s", quoteOperand(name), errorText(err))
-			}
-			continue
+		if !call.confirmed("remove %s? ", text) {
+			return 0
 		}
-		if info.IsDir() && !parsed.has("r", "R") {
-			if !parsed.has("d") {
-				status = call.Fail("cannot remove %s: Is a directory", quoteOperand(name))
+	}
+	for _, name := range names {
+		if removes.recursive {
+			if base := path.Base(name); name != "" && (base == "." || base == "..") {
+				status = call.Fail("refusing to remove '.' or '..' directory: skipping %s", call.quoteFile(name))
 				continue
 			}
-			err = call.Files.Remove(ctx, call.Path(name))
-		} else if err = call.Files.Remove(ctx, call.Path(name)); err == nil {
-			if parsed.has("v") {
-				call.print("removed %s%s\n", map[bool]string{true: "directory "}[info.IsDir()], quoteOperand(name))
+			if name != "" && call.Path(name) == "/" && !parsed.has("no-root") {
+				call.Fail("it is dangerous to operate recursively on %s", call.quoteFile(name))
+				status = call.Fail("use --no-preserve-root to override this failsafe")
+				continue
 			}
-		} else if errors.Is(err, ErrNotEmpty) {
-			// one that may not be taken away at all, as a repository may not, has said so before its files are touched
-			err = call.removeAll(ctx, name, func(name string, folder bool) {
-				if parsed.has("v") {
-					call.print("removed %s%s\n", map[bool]string{true: "directory "}[folder], quoteOperand(name))
-				}
-			})
 		}
-		if err != nil {
-			status = call.Fail("cannot remove %s: %s", quoteOperand(name), errorText(err))
+		if ok, _ := removes.remove(ctx, name, 0); !ok {
+			status = 1
 		}
 	}
 	return status
+}
+
+// What rm is asked for.
+type remover struct {
+	call                                     *Call
+	recursive, folders, force, asks, verbose bool
+}
+
+func (self *remover) fail(name string, err error) (ok bool, gone bool) {
+	self.call.Fail("cannot remove %s: %s", self.call.quoteFile(name), errorText(err))
+	return false, false
+}
+
+// Takes a file away, or a folder with all it holds. gone is unset where it stays, though a person may have wanted that.
+func (self *remover) remove(ctx context.Context, name string, depth int) (ok bool, gone bool) {
+	call := self.call
+	info, err := call.look(ctx, name, false)
+	if err != nil {
+		if self.force && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNotDirectory)) {
+			return true, true
+		}
+		return self.fail(name, err)
+	}
+	if !info.IsDir() {
+		if self.asks && !call.confirmed("%s %s %s? ", removalWords(info), kindText(info.Mode(), info.Size()), call.quoteFile(name)) {
+			return true, false
+		}
+		if err := call.Files.Remove(ctx, call.Path(name)); err != nil {
+			return self.fail(name, err)
+		}
+		if self.verbose {
+			call.print("removed %s\n", call.quoteFile(name))
+		}
+		return true, true
+	}
+	if !self.recursive && !self.folders {
+		return self.fail(name, ErrIsDirectory)
+	}
+	entries, err := call.Files.ReadDir(ctx, call.Path(name))
+	if err != nil {
+		return self.fail(name, err)
+	}
+	if !self.recursive && 0 < len(entries) {
+		return self.fail(name, ErrNotEmpty)
+	}
+	if 0 < len(entries) {
+		if self.asks && !call.confirmed("descend into directory %s? ", call.quoteFile(name)) {
+			return true, false
+		}
+		// one that may not be taken away at all, as a repository may not, says so before its files are touched
+		if depth == 0 {
+			if err := call.fixed(ctx, name); err != nil {
+				return self.fail(name, err)
+			}
+		}
+		if call.Settings.WalkDepth <= depth {
+			return self.fail(name, errors.New("too many folders deep"))
+		}
+		ok, gone = true, true
+		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return false, false
+			}
+			if info, err := entry.Info(); err == nil && isGenerated(info) {
+				continue
+			}
+			entryOk, entryGone := self.remove(ctx, joinName(name, entry.Name()), depth+1)
+			ok, gone = ok && entryOk, gone && entryGone
+		}
+		if !ok || !gone {
+			return ok, false
+		}
+	}
+	if self.asks && !call.confirmed("remove directory %s? ", call.quoteFile(name)) {
+		return true, false
+	}
+	if link, err := call.look(ctx, strings.TrimRight(name, "/"), false); err == nil && link.Mode()&fs.ModeSymlink != 0 {
+		// what it leads to is empty now, and the link itself is no folder
+		return self.fail(name, ErrNotDirectory)
+	}
+	if err := call.Files.Remove(ctx, call.Path(name)); err != nil {
+		return self.fail(name, err)
+	}
+	if self.verbose {
+		call.print("removed directory %s\n", call.quoteFile(name))
+	}
+	return true, true
+}
+
+func removalWords(info fs.FileInfo) string {
+	if info.Mode()&mayWrite == 0 && info.Mode()&fs.ModeSymlink == 0 {
+		return "remove write-protected"
+	}
+	return "remove"
+}
+
+// Why a folder with something in it could never be taken away, however empty: a repository, or /evs itself. nil for one
+// that could.
+func (self *Call) fixed(ctx context.Context, name string) error {
+	folder := self.entryPath(ctx, name)
+	if entries, err := self.Files.ReadDir(ctx, folder); err != nil || len(entries) == 0 {
+		return nil
+	}
+	// nothing goes: there is something in it
+	if err := self.Files.Remove(ctx, folder); !errors.Is(err, ErrNotEmpty) {
+		return err
+	}
+	return nil
 }
 
 func makeFolders(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "m:pv", long: map[string]string{"mode=": "m", "parents": "p", "verbose": "v"}})
+	parsed, status := call.options(optionSpec{short: "pm:vZ", order: "context mode parents verbose", long: map[string]string{"mode=": "m", "parents": "p", "verbose": "v", "context?": "Z"}})
 	if parsed == nil {
 		return status
 	}
 	if len(parsed.operands) == 0 {
 		return call.Fail("missing operand")
 	}
-	for _, name := range parsed.operands {
-		steps := []string{name}
-		if parsed.has("p") {
-			steps = nil
-			for at, c := range path.Clean(name) {
-				if c == '/' && 0 < at {
-					steps = append(steps, path.Clean(name)[:at])
-				}
-			}
-			steps = append(steps, path.Clean(name))
+	steps, ok := parseMode(parsed.value("m", "777"))
+	if !ok {
+		return call.Fail("invalid mode %s", call.quoteWord(parsed.value("m", "")))
+	}
+	say := func(name string) {
+		if parsed.has("v") {
+			call.print("%s: created directory %s\n", call.Name, call.quoteWord(name))
 		}
-		for _, step := range steps {
-			err := call.Files.Mkdir(ctx, call.Path(step))
-			if err != nil && parsed.has("p") {
-				// already a folder, or one that isn't this script's to make
-				if info, statErr := call.Files.Stat(ctx, call.Path(step)); statErr == nil && info.IsDir() {
+	}
+	for _, name := range parsed.operands {
+		if parsed.has("p") && !call.makeAround(ctx, name, say) {
+			status = 1
+			continue
+		}
+		var err error
+		if name == "" {
+			err = fs.ErrNotExist
+		} else if call.Path(name) == "/" {
+			err = fs.ErrExist
+		} else {
+			err = call.makeFolder(ctx, name)
+		}
+		if err != nil {
+			if parsed.has("p") {
+				if info, lookErr := call.look(ctx, name, true); lookErr == nil && info.IsDir() {
 					continue
 				}
 			}
-			if err != nil {
-				status = call.Fail("cannot create directory %s: %s", quoteOperand(step), errorText(err))
-				break
-			}
-			if parsed.has("v") {
-				call.print("%s: created directory %s\n", call.Name, quoteOperand(step))
+			status = call.Fail("cannot create directory %s: %s", call.quoteWord(name), errorText(err))
+			continue
+		}
+		say(name)
+		if parsed.has("m") {
+			mask, _ := call.mask()
+			if err := call.setMode(ctx, name, numberedMode(changedMode(0o777, steps, true, mask))); err != nil {
+				status = call.Fail("cannot set permissions of %s: %s", call.quoteWord(name), errorText(err))
 			}
 		}
 	}
 	return status
 }
 
+// Makes the folders around a name that aren't there, each as it stands in the name.
+func (self *Call) makeAround(ctx context.Context, name string, say func(name string)) bool {
+	parts := strings.Split(strings.TrimRight(name, "/"), "/")
+	for at := 1; at < len(parts); at++ {
+		folder := strings.Join(parts[:at], "/")
+		if folder == "" || parts[at] == "" {
+			continue
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		err := self.makeFolder(ctx, folder)
+		if err == nil {
+			say(folder)
+			continue
+		}
+		if info, lookErr := self.look(ctx, folder, true); lookErr == nil {
+			if err = ErrNotDirectory; info.IsDir() {
+				// one that nothing below can be seen of is where it ends
+				if _, err = self.look(ctx, joinName(folder, parts[at]), false); !errors.Is(err, fs.ErrPermission) {
+					continue
+				}
+			}
+		}
+		self.Fail("cannot create directory %s: %s", self.quoteWord(folder), errorText(err))
+		return false
+	}
+	return true
+}
+
 func removeFolders(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "pv", long: map[string]string{"parents": "p", "verbose": "v", "ignore-fail-on-non-empty": "ignore"}})
+	parsed, status := call.options(optionSpec{short: "pv", order: "ignore-fail-on-non-empty path parents verbose", long: map[string]string{"parents": "p", "path": "p", "verbose": "v", "ignore-fail-on-non-empty": "ignore"}})
 	if parsed == nil {
 		return status
 	}
@@ -480,24 +411,19 @@ func removeFolders(ctx context.Context, call *Call) int {
 		return call.Fail("missing operand")
 	}
 	for _, name := range parsed.operands {
-		for name := path.Clean(name); name != "." && name != "/"; name = path.Dir(name) {
-			info, err := call.Files.Lstat(ctx, call.Path(name))
-			if err == nil && !info.IsDir() {
-				err = ErrNotDirectory
+		what := ""
+		for ; ; name = strings.TrimRight(name[:strings.LastIndexByte(name, '/')], "/") {
+			if parsed.has("v") {
+				call.print("%s: removing directory, %s\n", call.Name, call.quoteFile(name))
 			}
-			if err == nil {
-				err = call.Files.Remove(ctx, call.Path(name))
-			}
+			err := call.removeFolder(ctx, name)
 			if err != nil {
 				if !parsed.has("ignore") || !errors.Is(err, ErrNotEmpty) {
-					status = call.Fail("failed to remove %s: %s", quoteOperand(name), errorText(err))
+					status = call.Fail("failed to remove %s%s: %s", what, call.quoteFile(name), errorText(err))
 				}
 				break
 			}
-			if parsed.has("v") {
-				call.print("%s: removing directory, %s\n", call.Name, quoteOperand(name))
-			}
-			if !parsed.has("p") {
+			if name, what = strings.TrimRight(name, "/"), "directory "; !parsed.has("p") || strings.LastIndexByte(name, '/') < 1 {
 				break
 			}
 		}
@@ -505,97 +431,159 @@ func removeFolders(ctx context.Context, call *Call) int {
 	return status
 }
 
+var errLinkNotFollowed = errors.New("Symbolic link not followed")
+
+func (self *Call) removeFolder(ctx context.Context, name string) error {
+	info, err := self.look(ctx, name, false)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return ErrNotDirectory
+	}
+	trimmed := strings.TrimRight(name, "/")
+	if link, err := self.look(ctx, trimmed, false); err == nil && link.Mode()&fs.ModeSymlink != 0 {
+		return errLinkNotFollowed
+	}
+	switch path.Base(trimmed) {
+	case ".":
+		return fs.ErrInvalid
+	case "..":
+		return ErrNotEmpty
+	}
+	return self.Files.Remove(ctx, self.Path(name))
+}
+
 func touch(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "acd:fhmr:t:", long: map[string]string{"no-create": "c", "date=": "d", "no-dereference": "h", "reference=": "r", "time=": "m"}})
+	parsed, status := call.options(optionSpec{short: "acd:fhmr:t:", order: "time no-create date reference no-dereference",
+		long: map[string]string{"no-create": "c", "date=": "d", "no-dereference": "h", "reference=": "r", "time=": "time"}})
 	if parsed == nil {
 		return status
+	}
+	// these files know when they were changed, and not when they were read
+	changes := !parsed.has("a", "time") || parsed.has("m")
+	for _, given := range parsed.given {
+		if given.name == "time" {
+			kind, ok := call.chosen("--time", given.value, "atime, access, use", "mtime, modify")
+			if !ok {
+				return 1
+			}
+			changes = changes || kind == "mtime"
+		}
+	}
+	if parsed.has("t") && parsed.has("r", "d") {
+		return call.Fail("cannot specify times from more than one source")
+	}
+	changed := call.now()
+	if name := parsed.value("r", ""); parsed.has("r") {
+		info, err := call.look(ctx, name, !parsed.has("h"))
+		if err != nil {
+			return call.Fail("failed to get attributes of %s: %s", call.quoteFile(name), errorText(err))
+		}
+		changed = info.ModTime()
+	}
+	if parsed.has("d") {
+		at, err := parseDate(parsed.value("d", ""), changed, call.zone())
+		if err != nil {
+			return call.Fail("invalid date format %s", call.quoteWord(parsed.value("d", "")))
+		}
+		changed = at
+	}
+	if parsed.has("t") {
+		at, err := parseStamp(parsed.value("t", ""), call.now(), call.zone())
+		if err != nil {
+			return call.Fail("invalid date format %s", call.quoteWord(parsed.value("t", "")))
+		}
+		changed = at
 	}
 	if len(parsed.operands) == 0 {
 		return call.Fail("missing file operand")
 	}
-	changed := call.now()
-	switch {
-	case parsed.has("r"):
-		info, err := call.Files.Stat(ctx, call.Path(parsed.value("r", "")))
-		if err != nil {
-			return call.Fail("failed to get attributes of %s: %s", quoteOperand(parsed.value("r", "")), errorText(err))
-		}
-		changed = info.ModTime()
-	case parsed.has("d"):
-		at, err := parseDate(parsed.value("d", ""), call.now(), call.zone())
-		if err != nil {
-			return call.Fail("invalid date format %s", quoteOperand(parsed.value("d", "")))
-		}
-		changed = at
-	case parsed.has("t"):
-		at, err := parseStamp(parsed.value("t", ""), call.now(), call.zone())
-		if err != nil {
-			return call.Fail("invalid date format %s", quoteOperand(parsed.value("t", "")))
-		}
-		changed = at
-	}
-	given := parsed.has("r", "d", "t")
+	isGiven := parsed.has("r", "d", "t")
 	for _, name := range parsed.operands {
-		_, err := call.Files.Stat(ctx, call.Path(name))
-		made := errors.Is(err, fs.ErrNotExist)
-		if made {
-			if parsed.has("c") {
-				continue
-			}
-			var file File
-			if file, err = call.openStream(ctx, name, writeAppend); err == nil {
-				err = file.Close()
-			}
+		if name == "-" {
+			// the file that is standard output, which was written to or is about to be
+			continue
 		}
-		if err == nil && (given || !made) {
-			if err = call.Files.SetTime(ctx, call.Path(name), changed); errors.Is(err, ErrUnsupported) && !given {
-				err = nil
-			}
-		}
-		if err != nil {
-			status = call.Fail("cannot touch %s: %s", quoteOperand(name), errorText(err))
+		if !call.touch(ctx, name, &touched{at: changed, isGiven: isGiven, changes: changes, makes: !parsed.has("c", "h"), link: parsed.has("h")}) {
+			status = 1
 		}
 	}
 	return status
 }
 
-func makeLinks(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "bfinrst:Tv", long: map[string]string{"force": "f", "interactive": "i", "no-dereference": "n", "relative": "r",
-		"symbolic": "s", "target-directory=": "t", "no-target-directory": "T", "verbose": "v"}})
-	if parsed == nil {
-		return status
-	}
-	if !parsed.has("s") {
-		return call.Fail("these files have no hard links; use ln -s")
-	}
-	if len(parsed.operands) == 1 && !parsed.has("t") {
-		parsed.operands = append(parsed.operands, ".")
-	}
-	sources, target, folder, status := call.targets(ctx, parsed)
-	if sources == nil {
-		return status
-	}
-	if info, err := call.Files.Lstat(ctx, call.Path(target)); parsed.has("n") && err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		folder = false
-	}
-	for _, source := range sources {
-		place := placeOf(source, target, folder)
-		if parsed.has("r") {
-			source = relativeName(path.Dir(call.Path(place)), call.Path(source))
-		}
-		err := call.Files.Symlink(ctx, source, call.Path(place))
-		if errors.Is(err, fs.ErrExist) && parsed.has("f") {
-			if err = call.Files.Remove(ctx, call.Path(place)); err == nil {
-				err = call.Files.Symlink(ctx, source, call.Path(place))
-			}
-		}
+// What touch does to each file.
+type touched struct {
+	at      time.Time
+	isGiven bool
+	// The time a file was changed is set, and not only the one it was read.
+	changes bool
+	makes   bool
+	// A link itself, and not what it leads to.
+	link bool
+}
+
+func (self *Call) touch(ctx context.Context, name string, how *touched) bool {
+	isMade := false
+	info, err := self.look(ctx, name, !how.link)
+	if errors.Is(err, fs.ErrNotExist) && how.makes && !strings.HasSuffix(name, "/") {
+		file, err := self.openTouched(ctx, name)
 		if err != nil {
-			status = call.Fail("failed to create symbolic link %s: %s", quoteOperand(place), errorText(err))
-		} else if parsed.has("v") {
-			call.print("%s -> %s\n", quoteOperand(place), quoteOperand(source))
+			self.Fail("cannot touch %s: %s", self.quoteFile(name), errorText(err))
+			return false
+		}
+		if !how.isGiven || !how.changes || file == nil {
+			return true
+		}
+		info, isMade = file, true
+	}
+	if isMade {
+		err = nil
+	}
+	if err != nil && how.makes && !errors.Is(err, fs.ErrNotExist) && !strings.HasSuffix(name, "/") {
+		// it couldn't even be opened
+		self.Fail("cannot touch %s: %s", self.quoteFile(name), errorText(err))
+		return false
+	}
+	if errors.Is(err, fs.ErrNotExist) && !how.makes && name != "" {
+		return !how.link
+	}
+	if err == nil && !self.isOwn(ctx, name, info) {
+		err = fs.ErrPermission
+	}
+	if err == nil && how.changes {
+		if disk, ok := self.Files.(DiskFiles); ok && how.link && info.Mode()&fs.ModeSymlink != 0 {
+			err = disk.SetLinkTime(ctx, self.Path(name), how.at)
+		} else {
+			err = self.Files.SetTime(ctx, self.Path(name), how.at)
+		}
+		if errors.Is(err, ErrUnsupported) && !how.isGiven {
+			// files that keep their own times take none
+			err = nil
 		}
 	}
-	return status
+	if err != nil {
+		self.Fail("setting times of %s: %s", self.quoteFile(name), errorText(err))
+		return false
+	}
+	return true
+}
+
+// Makes an empty file and answers what is there then.
+func (self *Call) openTouched(ctx context.Context, name string) (fs.FileInfo, error) {
+	if name == "" {
+		return nil, fs.ErrNotExist
+	}
+	file, err := self.openStream(ctx, name, writeAppend)
+	if err == nil {
+		err = file.Close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	self.maskNew(ctx, name, 0o666)
+	info, _ := self.Files.Stat(ctx, self.Path(name))
+	return info, nil
 }
 
 // The way from a folder to a name, both absolute.
@@ -627,52 +615,77 @@ func unlink(ctx context.Context, call *Call) int {
 		if len(parsed.operands) == 0 {
 			return call.Fail("missing operand")
 		}
-		return call.Fail("extra operand %s", quoteOperand(parsed.operands[1]))
+		return call.Fail("extra operand %s", call.quoteFile(parsed.operands[1]))
 	}
 	name := parsed.operands[0]
-	info, err := call.Files.Lstat(ctx, call.Path(name))
+	info, err := call.look(ctx, name, false)
+	if err == nil && strings.HasSuffix(name, "/") {
+		// a link to a folder is no folder where it is taken away
+		if link, linkErr := call.look(ctx, strings.TrimRight(name, "/"), false); linkErr == nil && link.Mode()&fs.ModeSymlink != 0 {
+			err = ErrNotDirectory
+		}
+	}
 	if err == nil && info.IsDir() {
-		err = ErrIsDirectory
+		if err = ErrIsDirectory; !call.isOwn(ctx, name, info) || call.fixed(ctx, name) != nil {
+			err = fs.ErrPermission
+		}
 	}
 	if err == nil {
 		err = call.Files.Remove(ctx, call.Path(name))
 	}
 	if err != nil {
-		return call.Fail("cannot unlink %s: %s", quoteOperand(name), errorText(err))
+		return call.Fail("cannot unlink %s: %s", call.quoteFile(name), errorText(err))
 	}
 	return 0
 }
 
 func truncate(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "cor:s:", long: map[string]string{"no-create": "c", "io-blocks": "", "reference=": "r", "size=": "s"}})
+	parsed, status := call.options(optionSpec{short: "cor:s:", order: "no-create io-blocks reference size", long: map[string]string{"no-create": "c", "io-blocks": "o", "reference=": "r", "size=": "s"}})
 	if parsed == nil {
 		return status
 	}
 	if !parsed.has("r", "s") {
 		return call.Fail("you must specify either '--size' or '--reference'")
 	}
-	if len(parsed.operands) == 0 {
+	given := parsed.value("s", "")
+	text, sign, amount := strings.TrimLeft(given, " \t\n\v\f\r"), byte(0), int64(0)
+	if text != "" && strings.IndexByte("+-<>/%", text[0]) >= 0 {
+		sign, text = text[0], strings.TrimLeft(text[1:], " \t\n\v\f\r")
+	}
+	if parsed.has("s") {
+		var err error
+		if amount, err = parseSize(text); err != nil || strings.HasSuffix(text, "b") {
+			if digits := strings.TrimRight(text, "KMGTPEZYRQiBkm"); isDigits(digits) && !strings.HasSuffix(text, "b") {
+				return call.Fail("Invalid number: %s: Value too large for defined data type", call.quoteWord(given))
+			}
+			return call.Fail("Invalid number: %s", call.quoteWord(given))
+		}
+		if amount == 0 && (sign == '/' || sign == '%') {
+			return call.Fail("division by zero")
+		}
+	}
+	switch {
+	case parsed.has("r") && parsed.has("s") && sign == 0:
+		return call.Fail("you must specify a relative '--size' with '--reference'")
+	case parsed.has("o") && !parsed.has("s"):
+		return call.Fail("'--io-blocks' was specified but '--size' was not")
+	case len(parsed.operands) == 0:
 		return call.Fail("missing file operand")
 	}
-	text, reference := parsed.value("s", "+0"), int64(-1)
-	if parsed.has("r") {
-		info, err := call.Files.Stat(ctx, call.Path(parsed.value("r", "")))
+	if parsed.has("o") {
+		amount *= blockByteCount
+	}
+	reference := int64(-1)
+	if name := parsed.value("r", ""); parsed.has("r") {
+		info, err := call.look(ctx, name, true)
 		if err != nil {
-			return call.Fail("cannot stat %s: %s", quoteOperand(parsed.value("r", "")), errorText(err))
+			return call.Fail("cannot stat %s: %s", call.quoteFile(name), errorText(err))
 		}
 		reference = info.Size()
 	}
-	sign := byte(0)
-	if text != "" && strings.IndexByte("+-<>/%", text[0]) >= 0 {
-		sign, text = text[0], text[1:]
-	}
-	amount, err := parseSize(text)
-	if err != nil || amount == 0 && (sign == '/' || sign == '%') {
-		return call.Fail("Invalid number: '%s'", parsed.value("s", ""))
-	}
 	for _, name := range parsed.operands {
 		content := []byte{}
-		file, err := call.Files.Open(ctx, call.Path(name), readOnly)
+		file, err := call.openStream(ctx, name, readOnly)
 		if err == nil {
 			content, err = call.hold(file)
 			file.Close()
@@ -683,7 +696,7 @@ func truncate(ctx context.Context, call *Call) int {
 			err = nil
 		}
 		if err != nil {
-			status = call.Fail("cannot open %s for writing: %s", quoteOperand(name), errorText(err))
+			status = call.Fail("cannot open %s for writing: %s", call.quoteFile(name), errorText(err))
 			continue
 		}
 		base := int64(len(content))
@@ -697,23 +710,18 @@ func truncate(ctx context.Context, call *Call) int {
 		case '%':
 			size = (base + amount - 1) / amount * amount
 		}
-		if sign == 0 && !parsed.has("s") {
+		if !parsed.has("s") {
 			size = base
 		}
 		if call.Settings.HoldByteCount < size {
-			status = call.Fail("failed to truncate %s at %d bytes: File too large", quoteOperand(name), size)
+			status = call.Fail("failed to truncate %s at %d bytes: File too large", call.quoteFile(name), size)
 			continue
 		}
 		if int64(len(content)) < size {
 			content = append(content, make([]byte, size-int64(len(content)))...)
 		}
-		target, err := call.Files.Open(ctx, call.Path(name), writeNew)
-		if err == nil {
-			_, err = target.Write(content[:size])
-			err = errors.Join(err, target.Close())
-		}
-		if err != nil {
-			status = call.Fail("cannot open %s for writing: %s", quoteOperand(name), errorText(err))
+		if err := call.writeFile(ctx, name, content[:size]); err != nil {
+			status = call.Fail("cannot open %s for writing: %s", call.quoteFile(name), errorText(err))
 		}
 	}
 	return status
@@ -725,10 +733,7 @@ func (self *Call) zone() *time.Location {
 	if name == "" {
 		return self.shell.zone
 	}
-	if zone, err := time.LoadLocation(name); err == nil {
-		return zone
-	}
-	return time.UTC
+	return namedZone(name)
 }
 
 func (self *Call) now() time.Time { return self.shell.now() }
@@ -752,126 +757,4 @@ func parseStamp(text string, now time.Time, zone *time.Location) (time.Time, err
 		digits = century + digits
 	}
 	return time.ParseInLocation("20060102150405", digits+seconds, zone)
-}
-
-// A date as date -d takes the common ones: @seconds, ISO and mail dates, now, today, yesterday, tomorrow, and steps
-// such as "2 days ago" and "+1 week", alone or after a date.
-func parseDate(text string, now time.Time, zone *time.Location) (time.Time, error) {
-	text = strings.TrimSpace(text)
-	if seconds, ok := strings.CutPrefix(text, "@"); ok {
-		whole, fraction, _ := strings.Cut(seconds, ".")
-		value, err := strconv.ParseInt(whole, 10, 64)
-		if err != nil {
-			return time.Time{}, errDate
-		}
-		nanos, _ := strconv.ParseInt((fraction + "000000000")[:9], 10, 64)
-		return time.Unix(value, nanos).In(zone), nil
-	}
-	now = now.In(zone)
-	layouts := []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05 MST", "2006-01-02 15:04:05",
-		"2006-01-02 15:04", "2006-01-02", "2006/01/02 15:04:05", "2006/01/02 15:04", "2006/01/02", "01/02/2006 15:04", "01/02/2006", "20060102",
-		time.RFC1123Z, time.RFC1123, "Mon Jan 2 15:04:05 MST 2006", "Mon Jan 2 15:04:05 2006", "2 Jan 2006 15:04:05 -0700", "2 Jan 2006 15:04:05", "2 Jan 2006 15:04",
-		"2 Jan 2006", "2 January 2006", "Jan 2 2006", "January 2 2006", "Jan 2, 2006", "January 2, 2006", "Jan 2 2006 15:04"}
-	clocks := []string{"15:04:05", "15:04", "3:04pm", "3:04 pm", "3pm", "3 pm"}
-	date, words := now, strings.Fields(text)
-	// the longest beginning that is a date, and steps after it
-	for end := len(words); 0 < end; end-- {
-		part := strings.Join(words[:end], " ")
-		for _, layout := range layouts {
-			if at, err := time.ParseInLocation(layout, part, zone); err == nil {
-				return stepDate(at.In(zone), words[end:])
-			}
-		}
-		for _, layout := range clocks {
-			if at, err := time.ParseInLocation(layout, strings.ToLower(part), zone); err == nil {
-				date = time.Date(now.Year(), now.Month(), now.Day(), at.Hour(), at.Minute(), at.Second(), 0, zone)
-				return stepDate(date, words[end:])
-			}
-		}
-	}
-	return stepDate(date, words)
-}
-
-func stepDate(date time.Time, words []string) (time.Time, error) {
-	units := map[string]func(date time.Time, count int) time.Time{
-		"sec":       func(date time.Time, count int) time.Time { return date.Add(time.Duration(count) * time.Second) },
-		"min":       func(date time.Time, count int) time.Time { return date.Add(time.Duration(count) * time.Minute) },
-		"hour":      func(date time.Time, count int) time.Time { return date.Add(time.Duration(count) * time.Hour) },
-		"day":       func(date time.Time, count int) time.Time { return date.AddDate(0, 0, count) },
-		"week":      func(date time.Time, count int) time.Time { return date.AddDate(0, 0, 7*count) },
-		"fortnight": func(date time.Time, count int) time.Time { return date.AddDate(0, 0, 14*count) },
-		"month":     func(date time.Time, count int) time.Time { return date.AddDate(0, count, 0) },
-		"year":      func(date time.Time, count int) time.Time { return date.AddDate(count, 0, 0) },
-	}
-	aliases := map[string]string{"second": "sec", "minute": "min"}
-	weekdays := []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
-	midnight := func(date time.Time) time.Time {
-		return time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, date.Location())
-	}
-	for at := 0; at < len(words); at++ {
-		word := strings.ToLower(strings.TrimSuffix(words[at], ","))
-		switch word {
-		case "now", "today", "and":
-			continue
-		case "yesterday":
-			date = date.AddDate(0, 0, -1)
-			continue
-		case "tomorrow":
-			date = date.AddDate(0, 0, 1)
-			continue
-		case "midnight":
-			date = midnight(date)
-			continue
-		case "utc", "gmt", "z":
-			date = time.Date(date.Year(), date.Month(), date.Day(), date.Hour(), date.Minute(), date.Second(), date.Nanosecond(), time.UTC)
-			continue
-		}
-		count, known := 1, false
-		switch word {
-		case "next":
-			known = true
-		case "last":
-			count, known = -1, true
-		default:
-			end := strings.IndexFunc(strings.TrimLeft(word, "+-"), func(c rune) bool { return c < '0' || '9' < c })
-			digits := word
-			if 0 <= end {
-				digits = word[:end+len(word)-len(strings.TrimLeft(word, "+-"))]
-			}
-			if value, err := strconv.Atoi(digits); err == nil {
-				count, known = value, true
-				word = strings.TrimPrefix(word, digits)
-			}
-		}
-		if known && (word == "" || word == "next" || word == "last") {
-			if at += 1; at == len(words) {
-				return time.Time{}, errDate
-			}
-			word = strings.ToLower(words[at])
-		}
-		if day := slices.Index(weekdays, word[:min(3, len(word))]); 0 <= day && !strings.HasPrefix(word, "mont") && !strings.HasPrefix(word, "second") {
-			ahead := (day - int(date.Weekday()) + 7) % 7
-			if known && ahead == 0 {
-				ahead = 7
-			}
-			if known && count < 0 {
-				ahead -= 7
-			}
-			date = midnight(date).AddDate(0, 0, ahead)
-			continue
-		}
-		name := strings.TrimSuffix(word, "s")
-		if alias := aliases[name]; alias != "" {
-			name = alias
-		}
-		step := units[name]
-		if step == nil {
-			return time.Time{}, errDate
-		}
-		if at+1 < len(words) && strings.EqualFold(words[at+1], "ago") {
-			count, at = -count, at+1
-		}
-		date = step(date, count)
-	}
-	return date, nil
 }

@@ -1,0 +1,2063 @@
+# Commands that run scripts, that answer a value, and that show the bytes of a file.
+
+## bash
+normal: bash -c 'echo hi $1 $2 $0' name a b
+normal: echo 'echo "$0 $# $1"' > /tmp/s.sh; bash /tmp/s.sh x 'y z'; bash /tmp/s.sh
+normal: echo 'echo from a pipe' | bash
+normal: bash < <(echo 'echo $((1 + 1))')
+normal: bash -s a b <<< 'echo $1 $2 $#'
+normal: bash -e -c 'false; echo never'
+normal: bash -ec 'false; echo never'
+normal: bash -u -c 'echo $nothing; echo never' 2> /dev/null
+normal: bash -x -c 'x=1; echo $x'
+normal: bash -o pipefail -c 'false | true'
+normal: bash -euo pipefail -c 'false | true; echo never'
+normal: export A=1; B=2; bash -c 'echo "$A [$B]"; A=3'; echo $A; C=4 bash -c 'echo $C'
+normal: bash -c 'cd dir; pwd; exit 3'; echo $?; pwd
+normal: bash -c 'exit'
+normal: printf 'a\nb\nc\n' | bash -c 'read x; echo "got $x"; cat'
+normal: bash -c 'for i in 1 2; do echo $i; done
+	echo "$(cat b.txt)"'
+normal: x=$(bash -c 'echo out; echo err >&2' 2>&1); echo "$x"; bash -c 'echo a' | bash -c 'cat; echo b'
+empty: bash -c ''
+empty: bash empty.txt
+empty: bash < /dev/null
+empty: bash newline.txt
+empty: bash -c '' x y
+empty: bash -c '# only a comment'
+empty: printf '' | bash
+empty: bash -c 'echo "[$1]" $#' name ''
+error: bash missing.sh
+error: bash ./missing.sh
+error: bash dir/none/x
+error: bash a.txt/x
+error: bash dir
+error: bash /evs/keys/x
+error: bash -c
+error: bash -z
+error: bash --no-such-option
+error: bash -o nosuch -c 'echo x'
+error: bash -O nosuch -c 'echo x'
+error: bash -c 'if'
+error: bash -c 'missing-command'
+error: bash -c 'echo "'
+error: printf 'echo one\nfi\necho two\n' > /tmp/bad.sh; bash /tmp/bad.sh; echo $?; bash -n /tmp/bad.sh; echo $?
+error: printf 'echo one\nmissing-command\n\ncat missing.txt\nexit 4\n' > /tmp/s.sh; bash /tmp/s.sh; echo $?
+error: bash a.txt
+error: bash bin.dat
+error: bash -c 'echo ${x:?no x}; echo never'
+error: printf 'echo one\necho ${x:?no x}\necho never\n' > /tmp/s.sh; bash /tmp/s.sh
+error: printf 'f() {\n  cd nowhere\n  return\n}\nf\necho $?\nlocal x\n' > /tmp/s.sh; bash /tmp/s.sh
+corner: bash -n -c 'echo never'; echo $?; printf 'echo never\n' > /tmp/s.sh; bash -n /tmp/s.sh; echo $?
+corner: bash -c 'echo $0'
+corner: bash -c 'echo $0' x
+corner: bash -c 'echo "$@"' x
+corner: bash -c 'echo "$@"' _ -a -- b
+corner: bash -c 'shift; echo $1' _ a b
+corner: echo 'echo "$1"' > '/tmp/my script.sh'; bash '/tmp/my script.sh' 'a b'
+corner: echo 'echo dash' > ./-s.sh; bash -- -s.sh; bash ./-s.sh
+corner: printf 'echo one\r\necho two\r\n' > /tmp/crlf.sh; bash /tmp/crlf.sh | od -c
+corner: printf 'if true; then\r\n  echo x\r\nfi\r\n' > /tmp/crlf.sh; bash /tmp/crlf.sh
+corner: printf 'echo no end' > /tmp/s.sh; bash /tmp/s.sh
+corner: printf 'echo a\nexit 0\nthis ( is not bash\n' > /tmp/s.sh; bash /tmp/s.sh
+corner: printf 'echo a; exit\n)\n' | bash
+corner: printf 'read x\nthis is read\necho "x=$x"\n' | bash
+corner: printf 'cat\nrest 1\nrest 2\n' | bash
+corner: bash -c 'bash -c "bash -c \"echo deep\""'
+corner: bash -c 'echo $SHLVL $BASH_SUBSHELL'
+corner: bash -c 'exit 300'
+corner: bash -c 'exit -1'
+corner: bash -lc 'echo login'
+corner: bash --norc --noprofile -c 'echo plain'
+corner: bash --posix -c 'echo posix'
+corner: bash +e -c 'false; echo on'
+corner: bash - /tmp/none
+corner: bash -O nullglob -c 'echo x *.zip'
+corner: bash -O extglob -c 'echo @(a|b).txt'
+corner: bash -c 'echo $-'
+corner: bash -ec 'echo $-'
+corner: bash -s x < b.txt 2> /dev/null
+corner: printf '\357\273\277echo bom\n' > /tmp/s.sh; bash /tmp/s.sh
+corner: printf '#!/bin/sh\necho "line $LINENO"\n' > /tmp/s.sh; bash /tmp/s.sh
+corner: mkdir /tmp/d; echo 'echo $0; echo ${BASH_SOURCE[0]}; dirname "$0"' > /tmp/d/main.sh; bash /tmp/d/main.sh; cd /tmp; bash d/main.sh
+corner: mkdir /tmp/d; echo '. "$(dirname "$0")/lib.sh"; echo main' > /tmp/d/main.sh; echo 'echo lib $0 ${BASH_SOURCE[0]}' > /tmp/d/lib.sh; bash /tmp/d/main.sh; cd /tmp; bash d/main.sh
+corner: bash -c 'trap "echo bye" EXIT; echo hi'
+corner: bash -c 'exec echo x; echo never'
+corner: bash -c 'sleep 0.05 & wait; echo waited'
+corner: bash -c 'echo a >&2' 2> /dev/null
+
+## sh dash
+normal: sh -c 'echo hi $1 $0' name a; echo 'echo "$# $1"' > /tmp/s.sh; sh /tmp/s.sh 'x y'; echo 'echo piped' | sh
+normal: sh -c 'x=5; [ $x -gt 3 ] && echo big; for i in 1 2; do echo $i; done; case abc in a*) echo a;; esac; echo ${x:-d} ${x%5}'
+normal: sh -ec 'false; echo never'
+normal: sh -uc 'echo $nothing'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+normal: sh -c 'exit 3'
+normal: dash -c 'echo dash'
+normal: dash /tmp/none
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+normal: sh -c 'f() { local x=1; echo $x $1; return 4; }; f a; echo $?; echo $((2 + 3 * 4)) $(echo sub) `echo old`; cat <<EOF
+	doc $((1 + 1))
+	EOF'
+empty: sh -c ''
+empty: sh empty.txt
+empty: sh < /dev/null
+empty: dash -c '' a b
+empty: sh -c 'echo "[$x]" "$@" $#'
+error: sh missing.sh
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: dash ./missing.sh
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh dir
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -z
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh --no-such-option
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -o nosuch -c 'echo x'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'missing-command; echo $?'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'cat missing.txt; echo $?; ./a.txt; echo $?; ./dir'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'if'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'echo "'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'echo )'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: dash -c 'fi'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'cd nowhere; echo $?; echo x > dir; echo $?; cat < missing.txt; echo $?; exit abc'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'echo ${x:?no x}; echo never'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'readonly r=1; r=2; echo never'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c 'shift 3; echo never'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+error: sh -c '[[ a == a ]] && echo yes'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+error: sh -c 'a=(1 2)'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+error: sh -c 'set -o pipefail; false | true; echo $?'
+error: sh -c 'source b.txt'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+error: sh -c 'x=abc; echo ${x:1:1}'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+error: sh -c 'x=abc; echo ${x/b/c}'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+error: sh -c '((x = 1)); echo $x'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'echo "a\tb"; echo -e "x\ty"; echo -n no end; echo; echo "back\\slash" "nul\0nul"' | od -c
+differs: sh and dash are bash here, whose echo writes a backslash as it is, where dash's makes a tab of \t
+corner: sh -c 'echo {1..3} {a,b}; [ -z "$RANDOM$SECONDS" ]; echo $?; echo $UID; let x=1; echo $?'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'function f { echo x; }; f'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'cat <<< x'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'echo x &> /tmp/amp' | cat
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'diff <(echo a) <(echo b)'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'echo $((2 ** 3))'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'printf "%s\n" a b; printf "%05.1f|%x|%c\n" 3.14159 255 hello; printf "%q\n" "a b"'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'test a = a && echo same; [ a == a ]; echo $?'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'trap "echo bye" EXIT; echo $0 $#; type cat; type cd; command -v ls; echo ~; echo $PWD'
+corner: sh -c 'read x y; echo "$y $x"' <<< 'a b c'
+corner: sh -xc 'x=1; echo $x "a b"'
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+corner: printf 'echo one\nif\necho two\n' > /tmp/s.sh; sh /tmp/s.sh
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, with bash's messages and statuses
+corner: printf 'echo $LINENO\nfalse\necho $?\n' | dash
+differs: sh and dash are bash here, as sh is on a Mac and on Red Hat, and have what bash has and dash lacks
+corner: sh -c 'x=1 | true; echo a | read y; echo "[$y]"'
+
+## [ test
+normal: [ a = a ] && echo same
+normal: [ 3 -gt 2 ] && echo more
+normal: [ -f a.txt ] && echo file
+normal: test -d dir && echo folder
+normal: [ ! -e none ] && echo none
+normal: env [ a = a ]
+normal: env test -f a.txt
+normal: /usr/bin/test 1 -eq 2
+normal: /usr/bin/[ -d dir ]
+normal: env test abc '<' abd
+normal: ls -d a.txt dir none 2> /dev/null | while read f; do if [ -f "$f" ]; then echo "$f file"; elif [ -d "$f" ]; then echo "$f folder"; fi; done
+normal: echo a.txt | xargs test -s
+empty: [ ]
+empty: env [ ]
+empty: env test
+empty: env test ''
+empty: test ''
+empty: env test -n
+empty: env test -s empty.txt
+error: env [ a = a
+error: env test 1 -eq x
+error: env test a b
+error: env test a b c
+error: env test a = b c d
+error: env test 1 -eq ''
+error: test 1 -eq x
+error: test a b
+error: test -f a b
+error: [ a = a
+error: [ ( a ) ]
+error: test 1 -eq 1 -a
+error: test '(' a
+error: test a -o
+error: [ -f a.txt -a ]
+error: [ a -a b -a ]
+corner: env test -e /tmp/work/broken
+corner: env test -L /tmp/work/broken
+corner: env test -e /evs/keys/x
+corner: env test -r /evs/keys
+corner: env test -w /evs
+corner: env test -x dir
+corner: env test -a = -a
+corner: env test ! = b
+corner: env test ! a
+corner: env test '(' a = a ')'
+corner: env test a = a -a b = c -o d
+corner: env test -l abc -eq 3
+corner: env test 99999999999999999999 -gt 1
+corner: test -t
+corner: test -t 1
+corner: test -n x -a -z ''
+corner: test ! -n x -o y
+corner: test ' 7 ' -eq 7
+corner: test a -ef a
+
+## echo
+normal: echo
+normal: echo a 'b  c' d   e
+normal: echo -n no
+normal: echo ' end'
+normal: echo "x	y"
+normal: echo -e 'a\tb\nc\\d\a\b\f\r\v\e' | od -c
+normal: echo -e '\x41\x4a\x4A \0101 \060 \101'
+normal: echo -e 'one\ctwo'
+normal: echo ' three'
+normal: echo 'a\tb' "a\nb"
+normal: echo -E 'a\tb'
+normal: echo -ne 'x\ty\n'
+normal: echo -en 'z\n'
+normal: echo -e -n 'w\n'
+normal: echo -nE 'v\n'; echo
+normal: env echo hi
+normal: /bin/echo -e 'a\tb'
+normal: /bin/echo -n x
+normal: /bin/echo y
+normal: /bin/echo 'a\tb'
+normal: echo z | xargs echo -n; echo
+empty: echo | od -c
+empty: echo '' | od -c
+empty: echo -n | od -c
+empty: echo -n '' | od -c
+empty: echo '' '' | od -c
+empty: echo -e '' | od -c
+error: echo x > dir
+error: echo x > /evs/none
+error: echo x >&-
+error: env echo x >&-
+corner: echo -
+corner: echo --
+corner: echo -- x
+corner: echo -x
+corner: echo -nx
+corner: echo -n -x; echo
+corner: echo -e
+corner: echo -neE 'a\tb'; echo
+corner: echo - n
+corner: echo -n- a
+corner: echo ' -n'
+corner: echo -e '\q \" \x \xg \0 \08 \1 \e[1m' | od -c
+corner: echo -e 'end\'
+corner: echo -e '\u0041 \u00e9 \U00000042' | od -An -tx1
+corner: echo -e '\\n'
+corner: echo $(printf 'a\nb') "$(printf 'a\nb')"
+corner: echo *.log
+corner: echo "*"
+corner: printf '%070000d' 0 > /tmp/big; echo $(cat /tmp/big) | wc -c
+corner: echo a b c d e f g h i j | wc -w
+corner: /bin/echo -e '\x41 \0102 \101 \q'
+corner: /bin/echo -E 'a\tb'
+corner: /bin/echo -x
+corner: /bin/echo --
+corner: /bin/echo -e 'a\cb'; echo
+corner: /bin/echo -ne 'x\n'
+corner: POSIXLY_CORRECT=1 /bin/echo -n 'a\tb'
+
+## printf
+normal: printf '%s\n' a 'b c' d
+normal: printf '%s-%s\n' a b c
+normal: printf 'plain\n'
+normal: printf '%d %i %u\n' 5 -6 7
+normal: printf '%5d|%-5d|%05d|%+d|% d\n' 42 42 42 42 42
+normal: printf '%x %X %o %#x %#o\n' 255 255 8 255 8
+normal: printf '%.2f %8.3f|%-8.1f|%e %g %G\n' 3.14159 2.71828 1.5 12345.678 0.0001 1e10
+normal: printf '%c%c\n' hello x
+normal: printf '%10s|%-10s|%.2s|%10.3s|\n' abc abc abc abcdef
+normal: printf '%*d|%-*d|%.*f\n' 6 42 6 42 1 2.55
+normal: printf '%%|%5%|\n' 2> /dev/null
+normal: printf '%b' 'a\tb\n' 'c\0101\n'
+normal: printf '%q %q %q\n' 'a b' "it's" ''
+normal: printf -v x '%03d' 7; echo $x
+normal: printf '%s\t%s\n' name qty lamp 3 wick 12
+normal: printf 'a\tb\\n\n\x41\101\u0042\n'
+normal: printf '%d\n' 0x1f 010 "'A" '"B'
+normal: printf '%s %d\n' a 1 b 2 c 3
+normal: printf '%(%Y-%m-%d %H:%M:%S)T\n' 0
+normal: printf '%(%F)T|%5s\n' 86400 x
+normal: env printf '%s=%d\n' a 1 b 2
+normal: /usr/bin/printf '%5.1f|\n' 2.25
+empty: printf ''
+empty: printf '%s'
+empty: printf '%s|%d|%f|%c|\n'
+empty: printf '%s\n' ''
+empty: printf '[%s]\n'
+empty: printf '%b' '' | wc -c
+empty: printf '\n' | wc -l
+error: printf
+error: printf '%d\n' abc
+error: printf '%d\n' 3x
+error: printf '%d\n' 1.5
+error: printf '%d\n' ''
+error: printf '%z\n' 1
+error: printf 'a%'
+error: printf '%y' x
+error: printf 'before %k after\n' x
+error: printf -z x; echo $?; printf -v 1x a; echo $?; printf -v; echo $?; printf -- ; echo $?
+error: printf '%d\n' 9999999999999999999999
+error: printf '%f\n' x
+error: printf '%x\n' -1
+error: printf '%d\n' 08
+error: printf '%u\n' -5
+error: env printf
+error: env printf '%d\n' abc
+error: env printf '%d\n' 3x
+error: env printf '%z\n'
+error: env printf 'a%'
+error: env printf '%d\n' 99999999999999999999
+error: printf '%s\n' x > dir
+error: printf x >&-
+error: printf '\xZZ\n'
+error: printf '\u\n'
+corner: printf '%s\n' a b > /tmp/p; cat /tmp/p
+corner: printf -- '-%s-\n' a
+corner: printf -- '--\n'
+corner: printf '%s %s\n' "$(printf 'a\n\n')" b
+corner: printf '%s' a b c
+corner: printf '%s\n' -n -e
+corner: printf 'one\ctwo\n'
+corner: printf '%b' 'one\ctwo\n' x
+corner: printf '|%s\n' x
+corner: printf '%5b|%-5b|\n' 'a\t' b | od -c
+corner: printf '\0' | od -c
+corner: printf 'a\0b' | od -c
+corner: printf '%s\0' a b | od -c
+corner: printf '%.0f %.0f %.0f %.0f %.1f\n' 0.5 1.5 2.5 -0.5 0.25
+corner: printf '%f %e\n' inf nan
+corner: printf '%g %g %g %g\n' 100000 1000000 0.0001 0.00001
+corner: printf '%#.3g|%+.1e\n' 1 1234
+corner: printf '%5s|%5s\n' é ab
+corner: printf '%.3d|%8.3d|%-8.3d|%+.3d\n' 5 5 5 5
+corner: printf '%05s|%-05d|%+5d\n' a 5 5
+corner: printf "%'d\n" 1234567
+corner: printf '%ld %lld %hd\n' 1 2 3
+corner: printf '%d %d\n' 1
+corner: printf '%s %s %s\n' a b c d
+corner: printf '%d%%\n' 50
+corner: printf '%c|%c|%c\n' '' ab é | od -c
+corner: printf '%s\n' "a\nb" 'c\td'
+corner: printf 'no newline'
+corner: printf '%s,' 1 2 3 | sed 's/,$/\n/'
+corner: printf '%0.s-' 1 2 3 4 5
+corner: printf '%.s=' {1..10}
+corner: printf '%s\n' {a..c}{1,2} | tail -n 1
+corner: printf '%-10s%5s\n' item qty lamp 3
+corner: printf '%i\n' "'é"
+corner: printf '%d\n' ' 5' '5 '
+corner: printf '%d %s\n' +5 -5
+corner: printf '%x\n' 0XfF
+corner: printf '%s\n' "$(printf '%b' '\0141\0142')"
+corner: printf '%b\n' '\x' '\0' 'a\\b' | od -c
+corner: printf '%Q %q\n' "a'b" $'a\tb' 2>&1
+corner: printf '%q\n' 'a"b' '$x' 'a\b' '-n' 'a=b' 'a;b' '[x]' '~a' 'a~'
+corner: env printf '%q\n' 'a b' "it's" '' $'a\nb'
+corner: printf '%.3q|\n' 'a b c'
+corner: LC_ALL=C.UTF-8; printf '%5s|%-5s|%.2s|\n' é é éa
+
+## true false
+normal: true
+normal: false
+normal: true && echo yes
+normal: false || echo no
+normal: env true
+normal: env false
+normal: /bin/true
+empty: true < empty.txt | wc -c
+empty: false < empty.txt
+empty: true ''
+empty: false ''
+error: true --no-such-option
+error: false --no-such-option x y
+error: env true --no-such-option
+error: env false -x
+error: true < missing.txt
+error: false > /evs/none/x
+corner: true > /tmp/made; false > /tmp/other; ls /tmp
+corner: if true x; then echo yes; fi; if false x; then echo yes; fi; echo $?
+corner: ! false
+corner: ! true
+corner: true | false
+corner: false | true
+corner: x=1 true; echo "[$x]"
+corner: while true; do echo once; break; done; until false; do echo once; break; done
+corner: true & wait $!
+corner: false & wait $!
+corner: true && false || true && echo end
+corner: echo x | true
+corner: echo x | false
+
+## env
+normal: env A=1 B='two words' printenv A B
+normal: A=0; env A=2 bash -c 'echo $A'; echo $A
+normal: env -u HOME bash -c 'echo "[$HOME]"'
+normal: env HOME=/evs bash -c 'echo ~'
+normal: env -i A=1 B=2 env
+normal: env -i B=2 A=1 C=3
+normal: env - A=1 env
+normal: env -i bash -c 'echo "[$HOME][$A]"'
+normal: env | sort
+normal: X=1 env | grep '^X='
+normal: export Y=2; env | grep '^Y='
+normal: Z=3; env | grep '^Z='
+normal: env -C dir pwd
+normal: env --chdir=/tmp/work ls t.txt
+normal: env -u A -u TZ A=1 printenv A TZ
+normal: env -S 'echo a "b  c"'
+normal: env -S 'A=1 bash -c "echo \$A"'
+normal: env ls b.txt
+normal: echo x | env cat
+normal: env bash -c 'exit 5'
+normal: env -0 | tr '\0' '\n' | grep TZ
+normal: printf '#!/usr/bin/env bash\necho script\n' > s.sh; bash s.sh
+empty: env -i
+empty: env -i env | wc -c
+empty: env A= printenv A | od -c
+empty: env ''
+empty: env -u NOTHING true
+error: env missing-command
+error: env ./a.txt
+error: env ./dir
+error: env ./missing
+error: env A=1 missing-command x
+error: env -x
+error: env --no-such-option
+error: env -u
+error: env -u A=B true
+error: env -C missing pwd
+error: env -C a.txt pwd
+error: env -C dir
+error: env =x true
+error: env -u '' true
+error: env 'missing command' x
+error: env -S
+error: env -S 'echo "open'
+corner: env A=1 A=2 printenv A
+corner: env A=b=c printenv A
+corner: env a.b=1 env | grep a.b
+corner: env 'A B=1' env | grep 'A B'
+corner: env PATH=/nowhere ls b.txt
+corner: env cd dir
+corner: env -- echo x
+corner: env -- A=1 printenv A
+corner: f() { echo fn; }; export -f f; env bash -c f; env f
+corner: env exit
+corner: env -i sh -c 'echo $PATH' | wc -l
+corner: env --ignore-environment printenv
+corner: env -iu A B=1 env
+corner: env A=1 env B=2 bash -c 'echo $A$B'
+corner: env -S 'printf %s\n a\_b c'
+corner: env -S'echo x' y
+corner: env -S '-i A=1 env'
+corner: env -S 'echo ${HOME} $HOME'
+corner: env -S 'echo a # b'
+corner: env -v true
+corner: env -0 echo x
+corner: env -S 'echo \c x'; env -S 'echo "\c"'
+corner: env -a foo bash -c 'echo $0'; env --argv0=foo bash -c 'echo $0'
+error: env --default-signal=NOPE true
+corner: env -v -C dir A=1 pwd
+normal: env --help | head -n 1; env --version > /dev/null; echo $?
+
+## printenv
+normal: printenv HOME
+normal: printenv HOME TZ LC_ALL
+normal: A=1 printenv A
+normal: export B='x y'; printenv B
+normal: printenv | grep '^TZ='
+normal: printenv PATH | tr ':' '\n'
+normal: printenv | sort
+normal: printenv -0 HOME TZ | od -c
+normal: printenv --null TZ | od -c
+empty: export E=; printenv E | od -c
+empty: env -i printenv
+empty: env -i printenv X
+error: printenv NOTHING
+error: printenv HOME NOTHING TZ
+error: x=1; printenv x
+error: printenv -x
+error: printenv --no-such-option
+error: printenv A=B
+error: printenv > dir
+corner: printenv ''
+corner: printenv -- HOME
+corner: printenv home
+corner: export M=$'a\nb'; printenv M
+corner: printenv HOME | cat -A
+corner: readonly R=1; export R; printenv R
+corner: unset HOME; printenv HOME
+corner: env 'a.b=1' printenv a.b
+corner: export L="$(printf '%05000d' 7)"; printenv L | wc -c
+corner: HOME=/evs printenv HOME
+corner: a=(1 2); export a; printenv a
+corner: printenv HOME HOME
+
+## id
+normal: id
+normal: id -u
+normal: id -g
+normal: id -G
+normal: id -un
+normal: id -gn
+normal: id -Gn
+normal: id -nu
+normal: id -u -n
+normal: id --user
+normal: id --group --name
+normal: id --groups
+normal: id user
+normal: id -u user
+normal: id root
+normal: id -u root
+normal: id -gn root
+normal: id -ur
+normal: id -a
+normal: id -run
+none: empty; it takes no input, and always has a user to name
+error: id nosuchuser
+error: id -u nosuchuser
+error: id user nosuchuser root
+error: id -x
+error: id --no-such-option
+error: id -n
+error: id -r
+error: id -ug
+error: id -uG
+error: id -z
+error: id -Z
+corner: id -u user root
+corner: id ''
+corner: [ $(id -u) -eq 0 ] || echo not root
+corner: id -Gz | od -c
+corner: id -uz | od -c
+corner: id 1000
+corner: id -- user
+corner: id -Gn user root
+corner: id +1000
+normal: id -un root
+error: id -un nosuch
+corner: id -z -u | od -c
+
+## whoami
+normal: whoami
+normal: [ "$(whoami)" = "$(id -un)" ] && echo same
+normal: whoami | tr a-z A-Z
+none: empty; it takes no input, and always has a user to name
+error: whoami extra
+error: whoami -x
+error: whoami --no-such-option
+error: whoami a b
+error: whoami > dir
+corner: whoami --
+corner: whoami -- x
+corner: whoami < missing.txt
+corner: env -i whoami
+corner: echo $USER "[$LOGNAME]"
+corner: USER=other whoami
+corner: whoami ''
+
+## groups
+normal: groups
+normal: groups user
+normal: groups root
+normal: groups | wc -w
+none: empty; it takes no input, and always has a group to name
+error: groups nosuchuser
+error: groups user nosuchuser root
+error: groups -x
+error: groups --no-such-option
+corner: groups user root
+corner: groups ''
+corner: groups -- user
+corner: [ "$(groups)" = "$(id -Gn)" ] && echo same
+corner: groups 1000
+
+## logname
+none: normal; nobody has logged in, so that it can only fail
+none: empty; it takes no input
+error: logname
+error: logname extra
+error: logname -x
+error: logname --no-such-option
+corner: LOGNAME=other logname
+corner: logname --
+corner: logname 2> /dev/null || echo nobody
+corner: logname -- x
+
+## hostname
+normal: hostname
+normal: [ "$(hostname)" = "$(uname -n)" ] && echo same
+normal: hostname -s
+normal: hostname --short
+normal: echo $HOSTNAME
+none: empty; a machine always has a name
+error: hostname other
+error: hostname -x > /dev/null 2>&1
+error: hostname --no-such-option > /dev/null 2>&1
+error: hostname -F missing.txt
+error: hostname ''
+error: hostname a b > /dev/null 2>&1
+error: hostname -F empty.txt
+error: hostname > dir
+corner: hostname < b.txt; hostname | wc -l; HOSTNAME=other hostname; HOSTNAME=x; hostname; echo $HOSTNAME
+corner: hostname | tr a-z A-Z
+corner: hostname -s -s
+corner: hostname < missing.txt
+corner: [ $(hostname | wc -w) = 1 ] && echo one word
+error: hostname -y
+
+## uname
+normal: uname
+normal: uname -s
+normal: uname -n
+normal: uname -o
+normal: uname -sn
+normal: uname --kernel-name
+normal: uname --operating-system
+normal: uname --nodename -o
+normal: uname -so
+none: empty; a machine always has a name
+error: uname extra
+error: uname -x
+error: uname --no-such-option
+error: uname -s x y
+corner: uname -ns
+corner: uname -on
+corner: uname -s -s
+corner: uname -p
+corner: uname -i
+corner: uname -pi
+corner: uname -sp
+corner: uname -a | wc -l
+corner: uname -a | cut -d' ' -f1,2
+corner: [ "$(uname -a)" = "$(uname -snrvmo)" ] && echo all
+corner: uname --
+corner: uname -a | tr ' ' '\n' | tail -n 1
+error: uname --all extra
+
+## arch
+normal: arch | wc -l
+normal: [ "$(arch)" = "$(uname -m)" ] && echo same
+normal: arch | grep -cE '^(x86_64|aarch64|arm64)$'
+none: empty; a machine always has a kind
+error: arch extra
+error: arch -x
+error: arch --no-such-option
+corner: arch -- | wc -l
+corner: arch ''
+corner: arch < b.txt | wc -w
+corner: [ "$(arch)" = "$(uname --machine)" ]
+
+## nproc
+normal: [ $(nproc) -ge 1 ] && echo some
+normal: [ $(nproc --all) -ge $(nproc) ] && echo at least
+normal: nproc | wc -l
+normal: nproc --ignore=100000
+normal: nproc --ignore 100000 --all
+none: empty; a machine always has a processor
+error: nproc extra
+error: nproc -x
+error: nproc --ignore=x
+error: nproc --ignore=-1
+error: nproc --no-such-option
+error: nproc --ignore
+corner: OMP_NUM_THREADS=3 nproc
+corner: OMP_NUM_THREADS=3 nproc --all | grep -c '^[0-9]*$'
+corner: OMP_THREAD_LIMIT=1 nproc
+corner: OMP_NUM_THREADS=4 nproc --ignore=1
+corner: OMP_NUM_THREADS=2,3 nproc
+corner: [ $(OMP_NUM_THREADS=x nproc) -ge 1 ] && echo unread
+corner: nproc --ignore=0 | wc -l
+corner: OMP_THREAD_LIMIT=2 OMP_NUM_THREADS=8 nproc; nproc --ignore=100
+
+## tty
+none: normal; a script has no terminal, so that it can only say so
+empty: tty < empty.txt
+empty: tty < /dev/null
+empty: printf '' | tty
+error: tty | tr a-z A-Z
+error: tty
+error: tty extra
+error: tty -x
+error: tty --no-such-option
+corner: tty -s
+corner: tty --silent
+corner: tty --quiet < b.txt
+corner: if tty -s; then echo terminal; else echo script; fi
+corner: [ -t 0 ] || echo none
+corner: echo x | tty | cat
+corner: tty -s extra
+corner: tty --
+
+## sleep
+normal: sleep 0.01
+normal: sleep 0.01s
+normal: sleep 0.0001m 0.0001h
+normal: sleep 0.01 && echo slept
+empty: sleep 0
+empty: sleep 0 0 0
+empty: sleep 0d
+empty: sleep .0
+error: sleep
+error: sleep x
+error: sleep -1
+error: sleep 1x
+error: sleep ''
+error: sleep 0 y z
+error: sleep 1ss
+error: sleep --no-such-option
+corner: sleep 1e-3
+corner: sleep 0x0
+corner: sleep +0.01
+corner: timeout 0.1 sleep infinity
+corner: timeout 0.1 sleep inf
+corner: sleep 0.05 & sleep 0.05 & wait; echo $?
+corner: sleep ' 0'
+corner: sleep '0 '
+corner: sleep nan
+corner: sleep -- 0
+corner: sleep 0s 0m; sleep .01; sleep 1e-3; sleep 0x.1p-8; echo $?
+error: sleep 0.0.1
+
+## timeout
+normal: timeout 5 echo hi
+normal: timeout 0.1 sleep 5
+normal: timeout 5 false
+normal: timeout 5 bash -c 'exit 7'
+normal: timeout 5s cat b.txt
+normal: timeout 1m true
+normal: timeout --preserve-status 0.1 sleep 5
+normal: bash -c 'timeout -s KILL 0.1 sleep 5; exit $?' 2> /dev/null
+normal: timeout -s INT 0.1 sleep 5
+normal: timeout --signal=TERM 0.1 sleep 5
+normal: timeout -k 1 0.1 sleep 5
+empty: timeout 5 true
+empty: timeout 5 cat < empty.txt
+empty: timeout 0 echo no limit
+empty: timeout 5 cat < /dev/null | wc -c
+error: timeout
+error: timeout 5
+error: timeout x true
+error: timeout -1 true
+error: timeout 5x true
+error: timeout '' true
+error: timeout 5 missing-command
+error: timeout 5 ./a.txt
+error: timeout 5 ./dir
+error: timeout 5 cat missing.txt
+error: timeout -s NOSUCH 5 true
+error: timeout -x 5 true
+error: timeout -k x 5 true
+error: timeout -k
+corner: printf 'a\nb\n' | timeout 5 cat
+corner: timeout 5 cat < b.txt | head -n 1
+corner: timeout 0.5 bash -c 'echo begun; sleep 5; echo never'
+corner: timeout 5 sh -c 'echo $1' x y
+corner: timeout 5 echo -n -s
+corner: timeout -v 0.1 sleep 5
+corner: timeout 5 cd dir
+corner: timeout 5 exit 3
+corner: f() { echo fn; }; timeout 5 f
+corner: timeout 0.1 yes > /dev/null
+corner: timeout --foreground 5 echo front
+corner: timeout 5 timeout 0.1 sleep 5
+corner: set -e; timeout 0.1 sleep 5 || echo caught $?; timeout 0.1 sleep 5; echo never
+corner: timeout 0.1 bash -c 'while :; do :; done'
+corner: x=$(timeout 0.5 bash -c 'echo part; sleep 5'); echo $? $x
+corner: timeout 5 bash -c 'timeout 0.1 sleep 5; echo $?'
+corner: timeout 5 cat < missing.txt
+corner: timeout 5 cat a.txt > a.txt; wc -c a.txt
+corner: timeout 5 bash -c 'echo $$ > /dev/null; exit 124'
+corner: seq 3 | timeout 5 head -n 1
+corner: timeout -p -s INT 0.1 sleep 5; echo $?; timeout --foreground 0.1 sleep 5; echo $?
+corner: { echo half; sleep 0.6; } | timeout 0.2 tee part > /dev/null; echo $?; cat part
+corner: (sleep 0.6; echo late) | timeout 0.2 cat; echo $?
+corner: (sleep 0.6; echo late) | { timeout 0.2 cat; echo $?; cat; }
+
+## yes
+normal: yes | head -n 3
+normal: yes no | head -n 2
+normal: yes a 'b c' d | head -n 1
+normal: yes | head -c 5
+empty: yes '' | head -n 2 | od -c
+empty: yes | head -n 0
+error: yes --no-such-option
+error: yes -x
+error: yes > dir
+error: yes >&-
+corner: yes -- -x | head -n 1
+corner: yes | sed 3q | wc -l
+corner: set -o pipefail; yes | head -n 1; echo $?
+corner: yes - | head -n 1
+corner: yes "$(printf 'a\nb')" | head -n 3
+corner: yes | (read x; echo $x)
+corner: yes a -n | head -n 1
+corner: yes x | head -n 100000 | wc -l
+corner: yes | tr y n | head -n 1
+corner: yes "$(printf '%09000d' 1)" | head -n 2 | wc -c
+corner: yes | cat -n | tail -n +5 | head -n 1
+corner: yes | sed -n p | head -n 1; yes | grep y | head -n 1
+
+## which
+normal: which ls
+normal: which cat sort
+normal: which /usr/bin/ls
+normal: which bash sh
+normal: x=$(which grep); echo $x
+normal: which env > /dev/null && echo has
+empty: which
+empty: which ''
+error: which missing-command
+error: which ls missing-command cat
+error: which -x
+error: which --no-such-option
+error: which cd
+error: which if
+corner: which -a ls
+corner: which -s ls
+corner: which -s none
+corner: which ./a.txt
+corner: which a.txt
+corner: which dir
+corner: which /usr/bin/none
+corner: which 'a b'
+corner: f() { :; }; which f
+corner: PATH=/nowhere /usr/bin/which ls
+corner: which -- ls
+corner: which -a ls cat
+corner: which ls ls
+corner: which /bin/ls
+corner: which -as none ls
+corner: which -as ls; echo $?; which ls none cat; echo $?
+corner: which ''; echo $?
+
+## date
+normal: date -d '2026-12-20 12:34:56' '+%Y-%m-%d %H:%M:%S'
+normal: date -d '2026-12-20 12:34:56'
+normal: date -d '2026-12-20' +%F
+normal: date -d '2026-12-20 12:34' +%T
+normal: date -d @0
+normal: date -d @1700000000 +%c
+normal: date -d '2026-01-05 03:04:09' '+%a %A %b %B %d %e %j %u %w %U %V %W %G %g %y %C %h'
+normal: date -d '2026-01-05 15:04:09' '+%H %I %k %l %M %S %p %P %r %R %T %X %x %D %c'
+normal: date -d '2026-12-20 12:00:00.123456789' '+%s %N %3N %s.%N'
+normal: date -d '2026-12-20 12:00' '+%z %:z %::z %Z'
+normal: date -d '2026-12-20' '+%%|%n|%t|%q'
+normal: date +%Y | grep -cE '^[0-9]{4}$'
+normal: date -d '2026-12-20 +1 day' +%F
+normal: date -d '2026-12-20 -1 week' +%F
+normal: date -d '2026-12-20 next month' +%F
+normal: date -d '2026-12-20 2 years ago' +%F
+normal: date -d '2026-12-20 yesterday' +%F
+normal: date -d '2026-12-20 10:00 +90 minutes' '+%F %T'
+normal: date -d '2026-12-20 + 3 days - 1 hour' '+%F %T'
+normal: date -d '20 Dec 2026' +%F
+normal: date -d 'Dec 20, 2026' +%F
+normal: date -d '12/20/2026' +%F
+normal: date -d '20261220' +%F
+normal: date -d '20261220 1530' '+%F %T'
+normal: date -d '2026-12-20T12:00:00Z' '+%F %T'
+normal: date -d '2026-12-20T12:00:00+02:00' '+%F %T'
+normal: date -d 'Sun, 20 Dec 2026 12:00:00 +0000' +%s
+normal: date -u -d '2026-12-20 12:00'
+normal: date -I -d '2026-12-20 12:00'
+normal: date -Iseconds -d '2026-12-20 12:00'
+normal: date -Ihours -d '2026-12-20 12:00'
+normal: date -Iminutes -d '2026-12-20 12:00'
+normal: date -Ins -d '2026-12-20 12:00'
+normal: date -R -d '2026-12-20 12:00'
+normal: date --rfc-3339=seconds -d '2026-12-20 12:00'
+normal: date --rfc-3339=date -d '2026-12-20'
+normal: date --iso-8601=date -d '2026-12-20'
+normal: date -r a.txt
+normal: date -r b.txt +%F
+normal: date --reference=a.txt +%s
+normal: date -r dir '+%F %T'
+normal: TZ=America/New_York date -d '2026-07-01 12:00 UTC' '+%F %T %Z %z'
+normal: TZ=UTC-2 date -d @0 '+%T %z'
+normal: [ "$(date -d tomorrow +%s)" -gt "$(date +%s)" ] && echo later
+normal: [ "$(date -d yesterday +%F)" \< "$(date +%F)" ] && echo earlier
+normal: [ "$(date -d now +%F)" = "$(date -d today +%F)" ] && echo same
+normal: s=$(date +%s); [ $s -gt 1700000000 ] && echo now
+normal: echo $(($(date -d 2026-12-25 +%s) - $(date -d 2026-12-20 +%s)))
+empty: date -d '2026-12-20' + | od -c
+empty: date -d '2026-12-20' '+' | wc -c
+empty: [ "$(date -d '' +%T)" = 00:00:00 ] && echo midnight
+empty: date -f empty.txt
+error: date -d 'not a date'
+error: date -d '2026-13-01'
+error: date -d '2026-02-30'
+error: date -d '25:00'
+error: date -d '2026-12-20 12:60'
+error: date -r missing.txt
+error: date -x
+error: date --no-such-option
+error: date -d
+error: date -I=x
+error: date --iso-8601=nosuch
+error: date --rfc-3339=nosuch
+error: date --rfc-3339
+error: date +%F extra
+error: date extra
+error: date '%F'
+error: date -d 2026-12-20 -r a.txt
+error: date -f missing.txt
+error: date -r /evs/keys/x
+error: date -s '2026-12-20' > /dev/null
+corner: date -d '2026-12-05' '+%-d %-m %_d %_m %05d %e %^a %^B %#Z %10Y %-H %+4Y'
+corner: date -d '2026-12-05 09:07' '+%-I:%M %-H %_H %-M %l'
+corner: date -d '2026-12-05' '+%Ey %Od %E'
+corner: date -d '2026-12-05' '+plain text %'
+corner: date -d '2024-02-29 +1 year' +%F
+corner: date -d '2026-01-31 +1 month' +%F
+corner: date -d '2026-03-31 -1 month' +%F
+corner: date -d '2024-12-31' '+%j %G-W%V-%u'
+corner: date -d '2027-01-01' '+%G-W%V %U %W'
+corner: date -d '1969-12-31 23:59:59' +%s
+corner: date -d '0001-01-01' +%F
+corner: date -d '9999-12-31' +%s
+corner: date -d '2026-12-20 monday' +%F
+corner: date -d 'monday 2026-12-20' '+%a %F'
+corner: date -d '2026-12-20 last friday' +%F
+corner: date -d '2026-12-20 next year' +%F
+corner: date -d '2026-12-20 a day ago' +%F
+corner: date -d '2026-12-20 1 fortnight' +%F
+corner: date -d '2026-12-20 third day' +%F
+corner: printf '2026-12-20\n2026-12-21 10:00\nbad\n@5\n' | date -f - '+%F %T'
+corner: echo 2026-12-20 | date -f - +%A
+corner: date -d '@1700000000.5' '+%s.%1N'
+corner: date -d '@-1'
+corner: date -d @1e3
+corner: date -d '2026-12-20 3pm' +%T
+corner: date -d '2026-12-20 3:30 am' +%T
+corner: date -d '2026-12-20 12am' +%T
+corner: date -d '2026-12-20 noon' +%T 2>&1
+corner: date -d '2026-12-20 15:00 EST' +%T
+corner: date -d '2026-12-20 15:00 UTC+2' +%T
+corner: date -d '12/20' +%m-%d
+corner: date -d '2026-12-20 12:00 -0500' '+%T'
+corner: date -u -d '2026-12-20 12:00 PST'
+corner: date --date='2026-12-20' --utc +%Z
+corner: date --date 2026-12-20 +%F
+corner: date '+%F %T' --date='2026-12-20'
+corner: date -d '2026/12/20' +%F
+corner: date -d '2026-12' +%F
+corner: date -d '26-12-20' +%F
+corner: date -d '2026-12-20 00:00 1 hour ago' '+%F %T'
+corner: date -d 'TZ="Asia/Tokyo" 2026-12-20 09:00' '+%F %T'
+corner: date -d '2026-12-20' +%s%N
+corner: date -d '2026-12-20' '+%A, %-d %B %Y'
+corner: date -d '2026-12-20' +%F_%H-%M-%S
+corner: date -d '2026-02-28 +1 day' +%F
+corner: date -d '2024-02-28 +1 day' +%F
+corner: date -d '@1234567890' '+%F %T'
+corner: date -ud @1700000000 +%Y-%m-%dT%H:%M:%SZ
+corner: date -d '2026-12-20 23:59:59 +1 second' '+%F %T'
+corner: date -d 2026-12-20T10:00 +%H:%M
+corner: date -d '2026-12-20 10:00:00.5' +%N
+normal: for d in '2026-12-20 10:00 +3 days' '20 Dec 2026' 'Dec 20, 2026' '20-Dec-2026' '2026-12-20 10:30 PM' '2026/12/20' '20261220' 'Sun, 20 Dec 2026 10:00:00 +0200'; do date -u -d "$d" '+%F %T'; done
+error: date -d 2026-02-30
+error: date -d '2026-12-20 25:00'
+error: date -d '2026-12-20 10:00 +90 minutes'
+error: date +%F +%T
+error: date -d 2026-12-20 extra
+error: date -I -R
+error: date ''
+corner: date -u -d '2026-01-31 1 month' +%F; date -u -d '2024-02-29 1 year' +%F; date -u -d '2026-03-31 -1 month' +%F
+corner: date -u -d '2026-12-20 + 1 day - 2 hours 3 minutes ago' '+%F %T'
+corner: date -u -d '2026-12-20 10:00 a' +%T; date -u -d '2026-12-20 10:00 T' +%T; date -u -d '2026-12-20 10:00 EST DST' +%T
+corner: date -u -d '2026-01-02 03:04:05.12' '+%N|%-N|%_N|%4N|%12N|%_4N'
+corner: date -u -d '2026-01-02 03:04:05' '+%z|%-z|%_z|%:z|%::z|%:::z|%::::z|%7z|%5a|%05a|%^5a|%5p|%10D|%+5Y|%5C|%q'
+corner: TZ=XYZ-5:30 date -d @0 '+%T %Z %z'; TZ='<+04>-4' date -d @0 '+%T %Z'; TZ=EST5EDT,M3.2.0,M11.1.0 date -d '2026-07-01' '+%Z %z'
+corner: TZ=America/New_York date -d '2026-03-08 02:30'
+corner: TZ=America/New_York date -d '2026-03-08 01:30 1 hour'
+normal: date --version > /dev/null 2>&1 && echo GNU || echo BSD
+normal: date --version | grep -q 'GNU coreutils' && echo GNU
+normal: date --help | head -n 1
+
+## cal
+normal: cal 10 2026
+normal: cal 2 2024
+normal: cal 2025
+normal: cal -3 10 2026
+normal: cal -A1 -B1 1 2026
+normal: cal february 2026
+normal: cal feb 2026
+normal: cal -y 2025 | head -n 10
+normal: cal -m 2 2026 2> /dev/null
+normal: cal -d 2026-10
+normal: cal -j 2 2026
+none: empty; it takes no input, and always has a month to show
+error: cal 13 2026
+error: cal 0 2026
+error: cal x
+error: cal 12 x
+error: cal nosuch 2026
+error: cal 0
+error: cal 10000
+error: cal -5
+error: cal 1 2 3
+error: cal -z
+error: cal --no-such-option
+error: cal -d x
+corner: cal 9 1752
+corner: cal 1 1
+corner: cal 12 9999
+corner: cal 2 1900
+corner: cal 2 2000 | tail -n 3
+corner: [ "$(cal)" = "$(cal $(date '+%m %Y'))" ] && echo this month
+corner: cal | wc -l
+corner: cal 5 2026 | cat -A
+corner: cal -h 10 2026
+corner: cal -H 2026-10-24 10 2026
+corner: cal 010 2026
+normal: cal -3 1 2026
+normal: cal -j 2026 | head -n 20
+corner: cal 2 1900; cal 2 1700
+corner: cal -A 5 2 2026
+corner: cal 1 jan
+error: cal -3 2026
+
+## ncal
+normal: ncal 10 2026
+normal: ncal 2 2024
+normal: ncal -b 10 2026
+normal: ncal -w 1 2026
+normal: ncal -M 10 2026
+normal: ncal -S -b 10 2026
+normal: ncal -bM 10 2026
+normal: ncal -C 10 2026
+normal: ncal -3 10 2026
+normal: ncal -j 2 2026
+normal: ncal -m 2 -y 2025 2> /dev/null | head -n 5
+normal: ncal -d 2026-10
+normal: ncal 2025 | head -n 20
+none: empty; it takes no input, and always has a month to show
+error: ncal 13 2026
+error: ncal x
+error: ncal 0
+error: ncal 1 2 3
+error: ncal -z
+error: ncal -m 13
+corner: ncal -e 2026
+corner: ncal -o 2026
+corner: ncal -h 10 2026
+corner: ncal -p | head -n 3
+corner: ncal 9 1752
+corner: ncal -s US 9 1752
+corner: ncal -A1 10 2026
+corner: ncal 5 2026 | cat -A
+normal: ncal -wb 1 2026
+corner: ncal -s DE 2 1700
+error: ncal -s XX 10 2026
+corner: ncal -w -W 1 1 2026
+corner: ncal -J 2 1900
+
+## seq
+normal: seq 5
+normal: seq 2 5
+normal: seq 1 2 9
+normal: seq 5 1
+normal: seq 5 -1 1
+normal: seq 5 -2 0
+normal: seq 10 -5 -10
+normal: seq -s, 5
+normal: seq -s ' ' 1 3
+normal: seq -w 8 11
+normal: seq -w 1 50 101
+normal: seq --separator=: 3
+normal: seq --equal-width 9 10
+normal: seq -s '' 3
+normal: seq -ws, 98 101
+normal: seq 0.5 2
+normal: seq 1 0.5 3
+normal: seq 0 0.1 0.5
+normal: seq 1.10 1.12
+normal: seq 1 0.25 2
+normal: seq 0.1 0.1 1 | tail -n 1
+normal: seq 1 .5 2
+normal: seq -f %.2f 3
+normal: seq -f 'n%03g' 3
+normal: seq -f '%g%%' 2
+normal: seq -f '%e' 1 2
+normal: seq -f %05.1f 0.5 1.5
+normal: seq --format='<%g>' 2
+normal: for i in $(seq 1 3); do echo "f$i"; done
+empty: seq 0
+empty: seq 1 -1 5
+empty: seq -s, 0 | wc -c
+empty: seq 0 | wc -l
+error: seq
+error: seq x
+error: seq 1 2 3 4
+error: seq 1 0 5
+error: seq 1 y
+error: seq ''
+error: seq 1 '' 5
+error: seq -x 5
+error: seq --no-such-option 5
+error: seq -f
+error: seq -f %d 5
+error: seq -f x 5
+error: seq -f '%g%g' 5
+error: seq -w -f %g 5
+error: seq -f '%' 2
+error: seq nan
+corner: seq -3
+corner: seq -3 -1
+corner: seq -1 1
+corner: seq -- -2 0
+corner: seq +3
+corner: seq 1e1 | tail -n 1
+corner: seq 0x10 0x12
+corner: seq 1 1
+corner: seq 010 | tail -n 1
+corner: seq ' 2'
+corner: seq 9223372036854775806 9223372036854775808
+corner: seq 99999999999999999999 100000000000000000001
+corner: seq 1.0 3
+corner: seq 1 3.0
+corner: seq 1.5
+corner: seq 1 1.5
+corner: seq 3 -0.5 2
+corner: seq -w 0.5 0.5 10 | tail -n 2
+corner: seq -w -1 1
+corner: seq -w -10 5 0
+corner: seq 1000000 | tail -n 1
+corner: seq 100000 | wc -c
+corner: seq inf | head -n 2
+corner: seq 1 inf | head -n 2
+corner: set -o pipefail; seq 1000000 | head -n 1; echo $?
+corner: seq -s '\n' 2
+corner: seq -s $'\t' 3 | cat -A
+corner: seq 5 > /tmp/s; cat /tmp/s | wc -l
+corner: seq 3 | paste -sd+
+corner: seq 3 | while read x; do echo "<$x>"; done
+corner: seq -w 1 3 | tac
+corner: seq 2 > /tmp/n; seq 4 5 >> /tmp/n; cat /tmp/n
+corner: seq -5 -1 | sort -n | head -n 1
+corner: seq 1 3 > dir
+corner: seq -- 1 2
+corner: seq 5 --
+corner: seq -s, -w 9 10
+corner: seq -w -5 5 5; seq -w 1 010; seq -w 1 .5 3
+corner: seq 99999999999999999998 100000000000000000001
+corner: seq -f '%05g' -s, 3; seq -f 'a%gb%%' 2; seq -f '%.3f' 0 .1 .3
+error: seq -f '%zg' 2
+error: seq 1 0 3
+corner: seq 1e1 | tail -n 1; seq 1e-1 1; seq 0x3
+normal: seq --help | head -n 1; seq --version > /dev/null; echo $?
+
+## factor
+normal: factor 12
+normal: factor 1 2 3 7 100
+normal: echo 360 | factor
+normal: printf '6 35\n77\n' | factor
+normal: factor 1000000007 1234567890
+normal: factor -h 360 7 1024
+normal: factor --exponents 100
+empty: factor < empty.txt
+empty: factor < newline.txt
+empty: printf '  \n\n' | factor
+empty: factor 1
+error: factor x
+error: factor -5
+error: factor -- -5
+error: factor 1.5
+error: factor ''
+error: factor 12 y 15
+error: echo abc 9 | factor
+error: factor -x
+error: factor --no-such-option
+corner: factor 0
+corner: factor +7
+corner: factor 007
+corner: factor ' 8'
+corner: factor 18446744073709551615
+corner: factor 18446744073709551616
+corner: factor 340282366920938463463374607431768211456
+corner: factor 4294967291
+corner: factor 1e3
+corner: factor < a.txt 2>&1 | head -n 2
+corner: factor 2 2 2
+corner: seq 5 | factor
+corner: factor 6 > /tmp/f; cat /tmp/f
+corner: factor < dir
+corner: factor 9 9
+corner: factor 97 | cut -d: -f2
+corner: factor 18446744073709551557; factor 1000000016000000063; factor 99999999999999999999999
+corner: echo '12 13 0x10' | factor
+
+## numfmt
+normal: numfmt --to=iec 1024 1536 1048576 500 999999
+normal: numfmt --to=si 1000 1500 1000000 999 123456
+normal: numfmt --to=iec-i 1024 5000000
+normal: numfmt --from=iec 1K 2M 1.5G
+normal: numfmt --from=si 1K 2M
+normal: numfmt --from=iec-i 1Ki 2Mi
+normal: numfmt --from=auto 1K 1Ki
+normal: numfmt --from=iec --to=si 1M
+normal: echo 1048576 | numfmt --to=iec
+normal: printf '1000\n2000000\n' | numfmt --to=si
+normal: numfmt --to=iec --suffix=B 2048
+normal: numfmt --from=iec --suffix=B 2KB
+normal: numfmt 5 6.7
+normal: numfmt --to-unit=1000 5000
+normal: numfmt --from-unit=512 4
+normal: numfmt --to-unit=Ki 4096
+normal: printf 'a 1024 x\nbb 2048 y\n' | numfmt --field=2 --to=iec
+normal: echo 'x:2000:3000' | numfmt -d: --field=2,3 --to=si
+normal: echo '1000 2000 3000' | numfmt --field=2- --to=si
+normal: echo '1000 2000 3000' | numfmt --field=- --to=si
+normal: printf 'size\n1024\n' | numfmt --header --to=iec
+normal: numfmt --padding=8 --to=iec 2048
+normal: numfmt --padding=-8 --to=iec 2048 | cat -A
+normal: numfmt --format=%.2f --to=iec 1234567
+normal: numfmt --format='<%10f>' 5
+normal: numfmt --format=%.1f 3.14159
+normal: numfmt --grouping 1234567
+normal: numfmt --round=up --to=si 1234
+normal: numfmt --round=down --to=si 1999
+normal: numfmt --round=nearest --to=si 1250 1251
+empty: numfmt --to=iec < empty.txt
+empty: printf '' | numfmt
+empty: numfmt --header < empty.txt
+error: numfmt x
+error: numfmt 1K
+error: numfmt --from=si 1X
+error: numfmt --from=iec 1Ki
+error: numfmt ''
+error: numfmt --to=si < newline.txt
+error: numfmt --from=iec-i 1K
+error: numfmt 5 x 6
+error: numfmt --to=nosuch 1
+error: numfmt --from=nosuch 1
+error: numfmt -x 1
+error: numfmt --no-such-option 1
+error: numfmt --field=x 1
+error: numfmt --field=0 1
+error: numfmt --padding=x 1
+error: numfmt --padding=0 1
+error: numfmt --format=%d 1
+error: numfmt --format=x 1
+error: numfmt --round=nosuch 1
+error: numfmt --to-unit=x 1
+error: numfmt --from-unit=0 1
+error: numfmt -d ab 1
+error: numfmt --header=x 1
+error: numfmt --invalid=nosuch 1
+error: numfmt --format='%f %f' 1
+error: numfmt --grouping --to=si 1
+corner: printf '1000\nbad\n2000\n' | numfmt --to=si --invalid=warn
+corner: printf '1000\nbad\n2000\n' | numfmt --to=si --invalid=ignore
+corner: printf '1000\nbad\n2000\n' | numfmt --to=si --invalid=fail
+corner: printf '1000\nbad\n2000\n' | numfmt --to=si
+corner: printf '5\nbad\n' | numfmt --invalid=abort
+corner: numfmt --to=si -- -1500
+corner: numfmt --to=iec 1023 1025 10240 10250 1047553
+corner: numfmt --to=si 9999 99999 999500 9950 9949
+corner: numfmt --to=iec 0 0.5 1.5
+corner: numfmt --to=si 0.1
+corner: numfmt --from=si 1.5K 0.5M
+corner: numfmt --from=si 1k 1m
+corner: numfmt --to=si 1e3
+corner: numfmt --to=si 1000000000000000000000
+corner: numfmt --to=iec 18446744073709551615
+corner: numfmt --from=iec 1Y
+corner: numfmt --from=si 5E
+corner: numfmt --to=iec 1099511627776 1125899906842624
+corner: numfmt --from=iec 16E
+corner: numfmt 99999999999999999999
+corner: numfmt 0.123456789
+corner: numfmt 1.10
+corner: printf 'a  1024  b\n' | numfmt --field 2 --to=iec | cat -A
+corner: printf '1024\0002048\0' | numfmt -z --to=iec | od -c
+corner: printf 'h1\nh2\n1024\n' | numfmt --header=2 --to=iec
+corner: printf 'x\n' | numfmt --field=2 --to=si
+corner: printf '  2000\n' | numfmt --to=si | cat -A
+corner: numfmt --to=si '1000 2000'
+corner: echo '1000,2000' | numfmt -d, --to=si
+corner: numfmt --debug --to=si 5000
+corner: numfmt --to=iec 2048 > /tmp/n; cat /tmp/n
+corner: numfmt --to=iec < /tmp/none
+corner: numfmt --to=iec < dir
+corner: cut -d, -f1 sizes.txt | numfmt --from=iec
+corner: numfmt --from=iec < sizes.txt | sort -n | numfmt --to=iec
+corner: printf '1024\n\n2048\n' | numfmt --to=iec
+corner: printf '1024' | numfmt --to=iec | od -c
+corner: for n in 999 999.4 999.5 1000 1001 9999 10001 99950 999500 0.5 -1500; do echo "$(numfmt --to=si -- $n) $(numfmt --to=iec -- $n) $(numfmt --to=iec-i -- $n)"; done
+corner: for r in up down from-zero towards-zero nearest; do numfmt --to=si --round=$r -- 1449 1450 -1450 2.5; done
+corner: numfmt --format='%10.3f' --to=iec 1500000; numfmt --format='%%%f' 5; numfmt --format=%05.1f 2.25
+error: numfmt --format=%+f 2
+error: numfmt --field=0 5
+error: numfmt --padding=0 5
+corner: printf '1000\ta\n' | numfmt --to=si | cat -A; echo '     1000 a' | numfmt --to=si
+corner: numfmt --to-unit=Ki 4096; numfmt --to-unit=1K 4096
+
+## md5sum
+normal: md5sum a.txt
+normal: md5sum a.txt b.txt
+normal: echo hello | md5sum
+normal: md5sum < a.txt
+normal: echo hello | md5sum -
+normal: md5sum -b a.txt
+normal: md5sum -t a.txt
+normal: md5sum --tag a.txt b.txt
+normal: md5sum --binary bin.dat
+normal: md5sum a.txt b.txt | md5sum -c
+normal: md5sum a.txt b.txt > /tmp/sums; md5sum --check --quiet /tmp/sums
+normal: md5sum a.txt b.txt > /tmp/sums; md5sum -c --status /tmp/sums
+normal: md5sum --tag a.txt | md5sum -c -
+normal: md5sum *.csv | cut -d' ' -f1
+empty: md5sum empty.txt
+empty: md5sum < /dev/null
+empty: printf '' | md5sum
+empty: md5sum -c empty.txt
+empty: md5sum -c < /dev/null
+error: md5sum missing.txt
+error: md5sum a.txt missing.txt b.txt
+error: md5sum dir
+error: md5sum /evs/keys/x
+error: md5sum -x a.txt
+error: md5sum --no-such-option
+error: md5sum a.txt b.txt > /tmp/sums; echo changed > a.txt; md5sum -c /tmp/sums
+error: md5sum a.txt b.txt > /tmp/sums; echo changed > a.txt; md5sum -c --quiet /tmp/sums
+error: md5sum a.txt b.txt > /tmp/sums; echo changed > a.txt; md5sum -c --status /tmp/sums
+error: md5sum a.txt b.txt > /tmp/sums; echo changed > a.txt; rm b.txt; md5sum -c /tmp/sums
+error: md5sum a.txt b.txt > /tmp/sums; echo changed > a.txt; rm b.txt; md5sum -c --ignore-missing /tmp/sums
+error: md5sum a.txt b.txt > /tmp/sums; rm b.txt; md5sum -c --ignore-missing /tmp/sums
+error: md5sum -c a.txt
+error: md5sum -c missing.txt
+error: md5sum --quiet a.txt
+error: md5sum --status a.txt
+error: md5sum -w a.txt
+error: md5sum --strict a.txt
+error: md5sum --tag -c a.txt
+error: md5sum --ignore-missing a.txt
+error: md5sum --tag -t a.txt
+corner: printf 'x\n' > $'/tmp/new\nline'; md5sum /tmp/new*
+corner: printf 'x\n' > '/tmp/back\slash'; md5sum '/tmp/back\slash'
+corner: printf 'x\n' > $'/tmp/new\nline'; md5sum /tmp/new* | md5sum -c
+corner: printf 'x\n' > $'/tmp/new\nline'; md5sum -z $'/tmp/new\nline' | od -c | tail -n 3
+corner: md5sum 'with space.txt' ./-dash.txt 'a*b.txt'
+corner: (md5sum a.txt; echo 'not a sum'; echo) | md5sum -c
+corner: (md5sum a.txt; echo 'not a sum'; echo) | md5sum -c -w
+corner: (md5sum a.txt; echo 'not a sum'; echo) | md5sum -c --strict
+corner: md5sum a.txt | sed 's/^[0-9a-f]*/\U&/' | md5sum -c
+corner: md5sum a.txt | sed 's/$/\r/' | md5sum -c
+corner: echo '# note' | md5sum -c
+corner: (echo '# note'; md5sum a.txt) | md5sum -c
+corner: echo '764efa883dda1e11db47671c4a3bbd9e  -' > /tmp/s; echo hi | md5sum -c /tmp/s
+corner: md5sum -c a.txt b.txt
+corner: md5sum a.txt a.txt | uniq | wc -l
+corner: md5sum - a.txt < b.txt
+corner: md5sum b.txt | sed 's/  / */' | md5sum -c
+corner: md5sum - - < b.txt
+corner: md5sum b.txt | sed 's/  / /' | md5sum -c
+corner: sed 's/ .*//' <<< "$(md5sum b.txt)" | md5sum -c
+corner: md5sum newline.txt blank.txt crlf.txt utf8.txt
+corner: printf '%0100000d' 1 | md5sum
+corner: md5sum /evs
+corner: md5sum a.txt b.txt | sort | md5sum
+corner: md5sum link /tmp/work/link /tmp/work/broken
+corner: md5sum b.txt > sums; md5sum -c sums > sums; cat sums
+corner: h=$(md5sum < a.txt | cut -c1-32); printf "$h  a.txt\n$h a.txt\n" | md5sum -c
+corner: h=$(md5sum < a.txt | cut -c1-32); echo "MD5(a.txt)= $h" | md5sum -c; echo "${h^^}  a.txt" | md5sum -c; echo "  $h *a.txt" | md5sum -c
+error: md5sum -zc a.txt
+error: md5sum -c dir
+
+## sha1sum
+normal: sha1sum a.txt
+normal: sha1sum a.txt b.txt
+normal: echo hello | sha1sum
+normal: sha1sum -b a.txt
+normal: sha1sum --tag a.txt
+normal: sha1sum a.txt | sha1sum -c
+empty: sha1sum empty.txt
+empty: printf '' | sha1sum
+empty: sha1sum -c empty.txt
+error: sha1sum missing.txt b.txt
+error: sha1sum dir
+error: sha1sum -x
+error: md5sum a.txt | sha1sum -c
+error: sha1sum --quiet a.txt
+corner: sha1sum - < a.txt
+corner: sha1sum bin.dat 'with space.txt' 'a*b.txt'
+corner: sha1sum a.txt | sed s/a.txt/b.txt/ | sha1sum -c
+corner: sha1sum --tag a.txt | sha1sum -c --quiet
+corner: sha1sum -z a.txt | od -c | tail -n 2
+
+## sha224sum
+normal: sha224sum a.txt
+normal: echo hello | sha224sum
+normal: sha224sum --tag b.txt
+normal: sha224sum a.txt b.txt | sha224sum -c
+empty: sha224sum empty.txt
+empty: printf '' | sha224sum
+empty: sha224sum -c empty.txt
+error: sha224sum missing.txt
+error: sha224sum dir a.txt
+error: sha224sum -x
+error: sha256sum a.txt | sha224sum -c
+corner: sha224sum - 'with space.txt' < a.txt
+corner: sha224sum bin.dat | cut -c1-8
+corner: sha224sum a.txt | sed s/a.txt/none/ | sha224sum -c
+corner: sha224sum a.txt | sed s/a.txt/none/ | sha224sum -c --ignore-missing
+
+## sha256sum
+normal: sha256sum a.txt
+normal: sha256sum a.txt b.txt
+normal: echo -n hello | sha256sum
+normal: sha256sum < a.txt
+normal: sha256sum -b a.txt
+normal: sha256sum --tag a.txt
+normal: sha256sum a.txt | cut -d' ' -f1
+normal: echo hello | sha256sum | awk '{ print $1 }'
+normal: sha256sum a.txt b.txt > /tmp/SHA256SUMS; sha256sum -c /tmp/SHA256SUMS
+normal: sha256sum a.txt b.txt > /tmp/SHA256SUMS; sha256sum -c --quiet /tmp/SHA256SUMS && echo good
+normal: echo "$(sha256sum < a.txt | cut -c1-64)  a.txt" | sha256sum --check
+normal: find logs -type f | sort | xargs sha256sum | sha256sum
+empty: sha256sum empty.txt
+empty: printf '' | sha256sum
+empty: sha256sum -c empty.txt
+empty: sha256sum /dev/null
+error: sha256sum missing.txt
+error: sha256sum missing.txt a.txt
+error: sha256sum dir
+error: sha256sum -x
+error: sha256sum -c a.txt
+error: sha256sum -c none.sums
+error: sha256sum --check --tag a.txt
+error: sha256sum a.txt b.txt > /tmp/s; echo more >> b.txt; sha256sum -c /tmp/s
+error: sha256sum a.txt b.txt > /tmp/s; echo more >> b.txt; sha256sum -c --status /tmp/s
+error: sha256sum a.txt b.txt > /tmp/s; echo more >> b.txt; sha256sum -c --quiet /tmp/s 2> /dev/null
+error: sha256sum a.txt | sed 's/^./z/' | sha256sum -c
+error: sha256sum a.txt | cut -c1-60 | sha256sum -c
+corner: seq 200000 | sha256sum
+corner: sha256sum bin.dat utf8.txt 'with space.txt' ./-dash.txt
+corner: sha256sum -z a.txt b.txt | tr '\0' '\n'
+corner: sha256sum --tag a.txt | sha256sum -c
+corner: (cd dir; sha256sum in.txt > /tmp/i); sha256sum -c /tmp/i
+corner: (cd dir; sha256sum in.txt > /tmp/i); cd dir; sha256sum -c /tmp/i
+corner: sha256sum *.log
+corner: sha256sum a.txt > a.txt; cat a.txt
+normal: sha256sum --help | head -n 1; sha256sum --version > /dev/null; echo $?
+
+## sha384sum
+normal: sha384sum a.txt
+normal: echo hello | sha384sum
+normal: sha384sum --tag b.txt
+normal: sha384sum a.txt b.txt | sha384sum -c
+empty: sha384sum empty.txt
+empty: printf '' | sha384sum
+empty: sha384sum -c empty.txt
+error: sha384sum missing.txt
+error: sha384sum dir a.txt
+error: sha384sum -x
+error: sha256sum a.txt | sha384sum -c
+corner: sha384sum - 'with space.txt' < a.txt
+corner: sha384sum bin.dat | cut -c1-8
+corner: sha384sum b.txt > /tmp/s; echo again >> b.txt; sha384sum -c /tmp/s
+corner: sha384sum -c -w a.txt
+
+## sha512sum
+normal: sha512sum a.txt
+normal: echo hello | sha512sum
+normal: sha512sum --tag b.txt
+normal: sha512sum a.txt b.txt | sha512sum -c
+normal: sha512sum -b a.txt | cut -c125-
+empty: sha512sum empty.txt
+empty: printf '' | sha512sum
+empty: sha512sum -c empty.txt
+error: sha512sum missing.txt
+error: sha512sum dir a.txt
+error: sha512sum -x
+error: sha256sum a.txt | sha512sum -c
+corner: sha512sum - 'with space.txt' < a.txt
+corner: sha512sum bin.dat | cut -c1-8
+corner: b2sum a.txt | sha512sum -c
+corner: sha512sum a.txt b.txt a.txt | sort | uniq -d | wc -l
+corner: sha512sum --tag a.txt | sha512sum -c --strict
+
+## shasum
+none: normal, empty, error, corner; the container has no shasum to compare with, since Debian ships it with perl
+
+## b2sum
+normal: b2sum a.txt
+normal: echo hello | b2sum
+normal: b2sum -l 256 a.txt
+normal: b2sum --length=128 b.txt
+normal: b2sum --tag a.txt
+normal: b2sum -l 160 --tag a.txt
+normal: b2sum a.txt b.txt | b2sum -c
+empty: b2sum empty.txt
+empty: printf '' | b2sum -l 8
+empty: b2sum -c empty.txt
+empty: b2sum -l 0 a.txt | cut -c1-16
+error: b2sum missing.txt
+error: b2sum dir a.txt
+error: b2sum -x
+error: b2sum -l 7 a.txt
+error: b2sum -l 520 a.txt
+error: b2sum -l x a.txt
+error: b2sum -l
+error: md5sum a.txt | b2sum -c
+corner: b2sum -l 256 a.txt | b2sum -c
+corner: b2sum -l 256 --tag a.txt | b2sum -c
+corner: b2sum -l 512 a.txt | cut -c1-8
+corner: b2sum - 'with space.txt' < a.txt
+corner: sha512sum a.txt | b2sum -c
+corner: b2sum -z a.txt | wc -c
+error: echo 'BLAKE2b-7 (a.txt) = 00' | b2sum -c
+corner: b2sum -l 128 --tag a.txt | b2sum -c
+
+## cksum
+normal: cksum a.txt
+normal: cksum a.txt b.txt
+normal: cksum < a.txt
+normal: echo hello | cksum
+normal: cksum -a md5 a.txt
+normal: cksum -a sha256 a.txt b.txt
+normal: cksum --algorithm=sha1 --untagged a.txt
+normal: cksum -a crc a.txt
+normal: cksum -a bsd a.txt
+normal: cksum -a sysv a.txt
+normal: cksum -a sha512 b.txt
+normal: cksum -a blake2b b.txt
+normal: cksum -a sm3 b.txt
+normal: cksum -a crc32b b.txt
+normal: cksum -a sha224 b.txt
+normal: cksum -a sha384 b.txt
+normal: cksum -a blake2b -l 128 b.txt
+normal: cksum -a sha256 a.txt b.txt > /tmp/s; cksum -c /tmp/s
+normal: cksum -a md5 --untagged a.txt | cksum -a md5 -c
+normal: cksum --base64 -a sha256 a.txt
+normal: cksum --raw -a md5 a.txt | od -An -tx1
+normal: cksum --tag -a md5 a.txt
+empty: cksum empty.txt
+empty: printf '' | cksum
+empty: cksum -a md5 empty.txt
+empty: cksum -c empty.txt
+empty: cksum /dev/null
+error: cksum missing.txt
+error: cksum a.txt missing.txt b.txt
+error: cksum dir
+error: cksum -a nosuch a.txt
+error: cksum -x
+error: cksum -a
+error: cksum -c a.txt
+error: cksum -a crc -c a.txt
+error: cksum -l 128 a.txt
+error: cksum --raw a.txt b.txt
+corner: cksum - < a.txt
+corner: cksum 'with space.txt' ./-dash.txt
+corner: cksum bin.dat
+corner: seq 100000 | cksum
+corner: cksum -z a.txt | od -c | tail -n 2
+corner: cksum -a sha256 - < b.txt
+corner: echo hello | cksum -a sha256
+corner: cksum -a md5 a.txt | sed s/a.txt/b.txt/ | cksum -c
+corner: cksum -a sha2 -l 256 a.txt
+corner: { cksum -a md5 a.txt; cksum -a sha1 b.txt; cksum -a sm3 a.txt; cksum -a blake2b -l 64 b.txt; } | cksum -c
+corner: cksum -a sha256 --base64 a.txt | cksum -c
+corner: cksum --raw a.txt | od -An -tx1; cksum -a bsd --raw a.txt | od -An -tx1
+error: cksum -a md5 --base64 --raw a.txt
+error: md5sum a.txt | cksum -c
+
+## sum
+normal: sum a.txt
+normal: sum a.txt b.txt
+normal: sum -r a.txt
+normal: sum -s a.txt
+normal: sum --sysv a.txt b.txt
+normal: echo hello | sum
+normal: echo hello | sum -s
+normal: sum < a.txt
+empty: sum empty.txt
+empty: printf '' | sum
+empty: sum -s empty.txt
+empty: printf '' | sum -s
+error: sum missing.txt
+error: sum a.txt missing.txt
+error: sum dir
+error: sum -x
+error: sum --no-such-option
+error: sum /evs/keys/x
+corner: sum -
+corner: sum - < a.txt
+corner: sum -s -r a.txt
+corner: sum -r -s a.txt
+corner: seq 10000 | sum
+corner: seq 10000 | sum -s
+corner: sum bin.dat
+corner: sum 'with space.txt' ./-dash.txt
+corner: head -c 1024 /dev/zero | sum
+corner: head -c 1025 /dev/zero | sum
+corner: head -c 513 /dev/zero | sum -s
+corner: sum newline.txt
+corner: sum /evs
+corner: sum a.txt > a.txt; cat a.txt
+
+## base64
+normal: echo hello | base64
+normal: base64 a.txt
+normal: echo aGVsbG8K | base64 -d
+normal: echo aGVsbG8K | base64 --decode
+normal: base64 -w 20 a.txt
+normal: base64 -w0 a.txt
+normal: base64 --wrap=8 b.txt
+normal: echo -n 'user:pass' | base64
+normal: base64 bin.dat
+normal: base64 bin.dat | base64 -d | cmp - bin.dat && echo same
+normal: base64 long.txt
+normal: base64 < a.txt | base64 -d
+normal: x=$(echo secret | base64); echo "$x" | base64 -d
+normal: base64 a.txt > /tmp/a.b64; base64 -d /tmp/a.b64
+normal: seq 100 | base64 | wc -l
+empty: base64 empty.txt
+empty: printf '' | base64 -d
+empty: echo | base64 -d | wc -c
+empty: base64 -w 0 empty.txt | wc -c
+error: base64 missing.txt
+error: base64 dir
+error: base64 a.txt b.txt
+error: base64 -x
+error: base64 -w x a.txt
+error: base64 -w -1 a.txt
+error: base64 -w
+error: base64 --no-such-option
+error: echo 'not*base64' | base64 -d
+error: echo aGVsbG8 | base64 -d
+error: echo aGVsb | base64 -d
+error: base64 -d a.txt
+error: echo 'aGk=aGk=' | base64 -d
+error: echo aGk== | base64 -d
+corner: echo 'aGVs*bG8K' | base64 -di
+corner: printf 'aGVs\nbG8K\n' | base64 -d
+corner: printf 'aGVs bG8K' | base64 -d
+corner: printf 'aGVs\r\nbG8K\r\n' | base64 -d
+corner: echo aGVsbG8K | base64 -D
+corner: printf '\373\377\376' | base64
+corner: echo '-_-_' | base64 -d
+corner: echo 'aGk' | base64 -di
+corner: head -c 57 /dev/zero | base64
+corner: head -c 58 /dev/zero | base64
+corner: printf abc | base64 -w 4 | od -c
+corner: printf abcd | base64 -w 4
+corner: printf a | base64 -w 1
+corner: base64 -w 0 b.txt | od -c | tail -n 2
+corner: base64 - < b.txt
+corner: base64 'with space.txt'
+corner: base64 -- -dash.txt
+corner: seq 50000 | base64 -w 0 | wc -c
+corner: head -c 100000 /dev/zero | base64 -w 0 | wc -c
+corner: base64 newline.txt blank.txt
+corner: base64 blank.txt
+corner: base64 /evs
+corner: base64 b.txt > b.txt; wc -c b.txt
+corner: base64 -d <<< "$(base64 a.txt)" | cmp - a.txt && echo same
+corner: printf 'aGVs\n\n\nbG8K' | base64 -d
+corner: for t in aGk aG aGk== aGk=x 'aGk=aGk=' a YQ= YR== YWJjZA; do echo "$(printf %s "$t" | base64 -d 2>&1)"; done
+corner: base64 -w 99999999999999999999 a.txt
+
+## base32
+normal: echo hello | base32
+normal: base32 a.txt
+normal: echo NBSWY3DPBI====== | base32 -d
+normal: base32 -w 16 a.txt
+normal: base32 -w0 b.txt
+normal: base32 bin.dat | base32 --decode | cmp - bin.dat && echo same
+empty: base32 empty.txt
+empty: printf '' | base32 -d
+error: base32 missing.txt
+error: base32 dir
+error: base32 a.txt b.txt
+error: base32 -x
+error: base32 -w x a.txt
+error: echo 'NBSWY3D*' | base32 -d
+error: echo nbswy3dpbi====== | base32 -d
+error: echo NBSWY3DPBI | base32 -d
+corner: echo 'NBSW*Y3DPBI======' | base32 -di
+corner: printf a | base32
+corner: printf ab | base32
+corner: printf abc | base32
+corner: printf abcd | base32
+corner: printf abcde | base32
+corner: printf 'NBSWY3DP\nBI======\n' | base32 -d
+corner: base32 - < b.txt
+corner: seq 40 | base32 | tail -n 1
+corner: for t in NBUQ NBU NBUQ=== nbuq==== 'NBUQ====NBUQ====' NBUWK3DMN4; do echo "$(printf %s "$t" | base32 -d 2>&1)"; done
+
+## basenc
+normal: echo hello | basenc --base64
+normal: printf '\373\377\376' | basenc --base64url
+normal: echo hello | basenc --base32
+normal: echo hello | basenc --base32hex
+normal: echo hello | basenc --base16
+normal: echo 68656C6C6F0A | basenc --base16 -d
+normal: echo -_-_ | basenc --base64url -d | od -An -tx1
+normal: printf ab | basenc --base2msbf
+normal: printf ab | basenc --base2lsbf
+normal: printf 01100001 | basenc --base2msbf -d
+normal: printf 'abcdefgh' | basenc --z85
+normal: printf 'vqGfuzqG3$' | basenc --z85 -d
+normal: basenc --base16 -w 10 b.txt
+normal: basenc -w0 --base64 a.txt
+normal: basenc --base32hex b.txt | basenc --base32hex -d
+empty: basenc --base16 empty.txt
+empty: printf '' | basenc --base64 -d
+empty: basenc --z85 empty.txt
+error: basenc a.txt
+error: basenc
+error: basenc --base64 missing.txt
+error: basenc --base64 dir
+error: basenc --base16 a.txt b.txt
+error: basenc --base8 a.txt
+error: basenc -x
+error: basenc --base16 -w x a.txt
+error: echo xyz | basenc --base16 -d
+error: echo 687 | basenc --base16 -d
+error: echo ab+/ | basenc --base64url -d
+error: printf abc | basenc --z85
+error: printf 0110 | basenc --base2msbf -d
+error: printf 012 | basenc --base2msbf -d
+corner: echo 68656c6c6f0a | basenc --base16 -d
+corner: echo '68 65' | basenc --base16 -di
+corner: basenc --base64 --base16 b.txt
+corner: basenc --base16 --base64 b.txt
+corner: basenc --base16 bin.dat
+corner: basenc --base64url -d <<< aGVsbG8K
+corner: basenc --base16 - < b.txt
+corner: printf '6865\n6c6c\n' | basenc --base16 -d
+corner: echo -n 48656c6c6F | basenc -d --base16; echo; echo -n 0001011010010110 | basenc -d --base2lsbf; echo; echo -n 'xK#0@' | basenc -d --z85
+error: printf 12345 | basenc --z85
+error: echo -n '#####' | basenc -d --z85
+
+## od
+normal: od b.txt
+normal: od -c a.txt
+normal: od -An -tx1 b.txt
+normal: od -A d -c b.txt
+normal: od -A x -t x1z -v bin.dat
+normal: od -tx1 -An utf8.txt
+normal: od -t x1 bin.dat
+normal: od -b b.txt
+normal: od -x b.txt
+normal: od -d b.txt
+normal: od -s b.txt
+normal: od -i b.txt
+normal: od -l b.txt
+normal: od -o b.txt
+normal: od -a crlf.txt
+normal: od -t a -t x1 crlf.txt
+normal: od -t u1 b.txt
+normal: od -t d1 bin.dat
+normal: od -t o1 b.txt
+normal: od -t x2 b.txt
+normal: od -t x4 b.txt
+normal: od -t x8 b.txt
+normal: od -t u2 b.txt
+normal: od -t d4 b.txt
+normal: od -t u8 b.txt
+normal: od -t c b.txt
+normal: od -t dC -t xS b.txt
+normal: od -t xI b.txt
+normal: od -t dL b.txt
+normal: od -j 2 -N 3 -c a.txt
+normal: od -N 4 -An -tu1 b.txt
+normal: od -w4 -c b.txt
+normal: od -w8 -tx1 a.txt | head -n 2
+normal: od --skip-bytes=1 --read-bytes=2 -t x1 b.txt
+normal: od --address-radix=n --format=x1 b.txt
+normal: od --width=4 -An -tx1 b.txt
+normal: od -c a.txt b.txt | tail -n 2
+normal: echo hi | od -c
+empty: od empty.txt
+empty: od -An empty.txt
+empty: printf '' | od -c
+empty: od -c -N 0 a.txt
+empty: od -j 3 -An -tx1 -N 0 a.txt
+empty: od -A n < /dev/null | wc -c
+error: od missing.txt
+error: od -c a.txt missing.txt b.txt
+error: od dir
+error: od -t y a.txt
+error: od -t x3 a.txt
+error: od -t
+error: od -A z a.txt
+error: od --no-such-option
+error: od -y a.txt
+error: od -j 100 b.txt
+error: od -j x a.txt
+error: od -N x a.txt
+error: od -w3 b.txt
+error: od -N -1 a.txt
+error: od /evs/keys/x
+error: od -w=x a.txt
+corner: head -c 64 /dev/zero | od
+corner: head -c 64 /dev/zero | od -v
+corner: printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbb' | od -c
+corner: head -c 40 /dev/zero | od -An -tx1
+corner: (head -c 48 /dev/zero; echo x) | od -c
+corner: printf '\0\1\7\10\11\12\13\14\15\33\177\200\377 ' | od -c
+corner: printf '\0\1\7\10\11\12\13\14\15\33\177\200\377 ' | od -a
+corner: printf '\0\0\200\77' | od -t f4
+corner: printf '\0\0\0\0\0\0\360\77' | od -t f8
+corner: printf '\0\0\0\0\0\0\360\77' | od -f
+corner: printf 'abc' | od -t x4
+corner: printf 'abc' | od -t x2z
+corner: od -t x1 -t c b.txt
+corner: od -t x1c b.txt
+corner: od -t x1z -t x2 b.txt
+corner: od -cb b.txt
+corner: od -xc b.txt
+corner: od -An -c -w2 b.txt
+corner: od -A x -j 0x10 -N 010 -c rows.txt
+corner: od -j 1k -N 4 -c rows.txt
+corner: od -j 1b -N 4 -c rows.txt
+corner: od -N 2 - < b.txt
+corner: od -S 3 bin.dat
+corner: od --strings=4 bin.dat
+corner: od --endian=big -t x2 b.txt
+corner: od --endian=little -t x4 b.txt
+corner: od --endian=x b.txt
+corner: od a.txt +4 | head -n 2
+corner: od --traditional -c b.txt 2
+corner: od -An -tx1 -w16 a.txt b.txt
+corner: od -An -v -tx1 b.txt | tr -d ' \n'
+corner: od -A d -t d2 -w4 b.txt
+corner: od -vAn -N4 -tu4 b.txt
+corner: od -c 'with space.txt' ./-dash.txt
+corner: od -c -- -dash.txt
+corner: od -An -c newline.txt
+corner: od -c crlf.txt
+corner: printf '%0100d' 5 | od -An -c | wc -l
+corner: od -c /evs
+corner: od -An -tx1 b.txt > b.txt; wc -c b.txt
+corner: od -tx1z -tc a.txt; od -tx1 -td2 bin.dat
+corner: od --traditional a.txt 5 100
+corner: od -tf4 bin.dat; od -tf8 bin.dat; od -tfH bin.dat
+corner: printf '\377\377\377\377\377\377\377\377' | od -td1 -td2 -td4 -td8 -tu8
+error: od -w16x a.txt
+corner: od -j 30 -c a.txt b.txt
+
+## hexdump
+normal: hexdump b.txt
+normal: hexdump -C a.txt
+normal: hexdump -C bin.dat
+normal: hexdump -n 4 -C a.txt
+normal: hexdump -s 2 -n 4 -C a.txt
+normal: echo hi | hexdump -C
+normal: hexdump -C a.txt b.txt | tail -n 2
+normal: hexdump -b b.txt
+normal: hexdump -c b.txt
+normal: hexdump -d b.txt
+normal: hexdump -o b.txt
+normal: hexdump -x b.txt
+normal: hexdump --canonical b.txt
+normal: hexdump --length 3 --skip 1 -C b.txt
+normal: hexdump -v -C b.txt
+normal: hexdump -e '1/1 "%02x"' b.txt
+normal: hexdump -v -e '16/1 "%02x " "\n"' b.txt
+normal: hexdump -e '4/1 "%02x " "|" 4/1 "%_p" "|\n"' b.txt
+normal: hexdump -e '"%07.7_ax " 8/1 "%03o " "\n"' b.txt
+normal: hexdump -e '1/1 "%c"' b.txt
+normal: hexdump -ve '1/1 "%.2X"' b.txt
+empty: hexdump empty.txt
+empty: hexdump -C empty.txt
+empty: printf '' | hexdump -C
+empty: hexdump -n 0 a.txt
+empty: hexdump < /dev/null | wc -c
+error: hexdump missing.txt
+error: hexdump -C a.txt missing.txt
+error: hexdump dir
+error: hexdump -z
+error: hexdump -n x a.txt
+error: hexdump -n
+error: hexdump --no-such-option
+error: hexdump -e 'bad' a.txt
+error: hexdump -s x a.txt
+corner: head -c 64 /dev/zero | hexdump
+corner: head -c 64 /dev/zero | hexdump -C
+corner: head -c 64 /dev/zero | hexdump -v
+corner: head -c 33 /dev/zero | hexdump -C
+corner: (head -c 48 /dev/zero; echo x) | hexdump -C
+corner: hexdump -s 100 b.txt
+corner: hexdump -s 100 -C b.txt
+corner: printf abc | hexdump
+corner: printf abc | hexdump -C
+corner: printf 'abcdefgh' | hexdump -C
+corner: printf 'abcdefghijklmnopq' | hexdump -C
+corner: hexdump -s 0x10 -n 8 -C rows.txt
+corner: hexdump -n 1k rows.txt | wc -l
+corner: hexdump -C 'with space.txt'
+corner: hexdump -C ./-dash.txt
+corner: hexdump -Cx b.txt
+corner: hexdump -e '"%_c|"' b.txt
+corner: hexdump -e '2/4 "%u " "\n"' b.txt
+corner: hexdump -e '1/2 "%d\n"' b.txt
+corner: hexdump -C newline.txt
+corner: hexdump -C utf8.txt
+corner: hexdump -C -- -dash.txt
+corner: hexdump -C crlf.txt | head -n 1
+corner: hexdump -C - < b.txt
+corner: hexdump -e '"%08.8_ax  " 8/1 "%02x " "  "' -e '8/1 "%_p" "\n"' bin.dat
+corner: hexdump -e '1/4 "%f\n"' bin.dat; hexdump -e '1/8 "%g\n"' bin.dat; hexdump -e '1/1 "%i,"' bin.dat
+corner: hexdump -e '"%.3s|"' a.txt; hexdump -e '1/1 "%5_u" "|"' bin.dat
+error: hexdump -e '1/3 "%x"' a.txt
+error: hexdump -e '"%s\n"' b.txt
+corner: head -c 48 /dev/zero | hexdump -e '16/1 "%02x " "\n"'
+corner: hexdump -s 40 a.txt b.txt; hexdump -s 40 < a.txt
+
+## hd
+normal: hd b.txt
+normal: echo hi | hd
+normal: hd -n 4 a.txt
+normal: hd -s 2 -n 4 a.txt
+normal: hd bin.dat
+normal: hd < b.txt
+empty: hd empty.txt
+empty: printf '' | hd
+empty: hd -n 0 b.txt
+error: hd missing.txt
+error: hd dir
+error: hd -z
+error: hd missing.txt b.txt
+corner: head -c 40 /dev/zero | hd
+corner: hd -v < /dev/null
+corner: head -c 40 /dev/zero | hd -v
+corner: hd utf8.txt
+corner: hd -s 1000 b.txt
+corner: hd a.txt b.txt
+corner: hd -C b.txt
+corner: hd -x b.txt
+
+## xxd
+normal: xxd b.txt
+normal: xxd a.txt
+normal: xxd -p a.txt
+normal: xxd -p a.txt | xxd -r -p
+normal: xxd a.txt | xxd -r
+normal: echo 68690a | xxd -r -p
+normal: echo hi | xxd
+normal: xxd -l 4 a.txt
+normal: xxd -s 2 a.txt
+normal: xxd -s 2 -l 4 a.txt
+normal: xxd -c 8 a.txt
+normal: xxd -g 1 b.txt
+normal: xxd -g 4 b.txt
+normal: xxd -g 0 b.txt
+normal: xxd -u bin.dat
+normal: xxd -b b.txt
+normal: xxd -i b.txt
+normal: xxd -i < b.txt
+normal: xxd -e b.txt
+normal: xxd -plain b.txt
+normal: xxd -ps -c 4 b.txt
+normal: xxd -c 4 -g 2 b.txt
+normal: xxd -o 16 b.txt
+normal: xxd -len 3 -seek 1 b.txt
+normal: xxd b.txt /tmp/b.hex; cat /tmp/b.hex
+normal: xxd b.txt | xxd -r - /tmp/b.back; cmp /tmp/b.back b.txt && echo same
+normal: xxd -p bin.dat | tr -d '\n'
+normal: printf 'hello' | xxd -p -u
+normal: xxd -i -n name b.txt
+normal: xxd -i -C b.txt
+normal: xxd -a b.txt
+empty: xxd empty.txt
+empty: printf '' | xxd -p
+empty: xxd -p empty.txt | wc -c
+empty: xxd -r empty.txt
+empty: xxd -l 0 a.txt
+empty: xxd -i empty.txt
+empty: printf '' | xxd -r -p | wc -c
+error: xxd missing.txt
+error: xxd dir
+error: xxd -z 2> /dev/null
+error: xxd -c 300 b.txt
+error: xxd -c x b.txt 2> /dev/null
+error: xxd -r missing.txt
+error: xxd b.txt missing/x
+error: xxd a.txt b.txt c.txt 2> /dev/null
+error: xxd b.txt /evs/new
+corner: xxd -s -4 a.txt
+corner: xxd -s 100 b.txt
+corner: xxd -l 0x10 rows.txt
+corner: xxd -s 0x10 -l 010 rows.txt
+corner: head -c 64 /dev/zero | xxd
+corner: head -c 64 /dev/zero | xxd -a
+corner: echo 'zz 68 69' | xxd -r -p | od -c
+corner: echo '68 69 0a' | xxd -r -p
+corner: echo 6869a | xxd -r -p | od -c
+corner: echo '00000003: 6869' | xxd -r | od -c
+corner: xxd bin.dat
+corner: xxd -p long.txt
+corner: xxd -p -c 0 long.txt
+corner: xxd -c 1 b.txt | head -n 2
+corner: xxd -b -c 2 b.txt
+corner: xxd -g 3 b.txt
+corner: xxd -e -g 4 a.txt
+corner: xxd -E b.txt | head -n 1
+corner: xxd -d a.txt
+corner: xxd -i 'with space.txt'
+corner: xxd -r -p <<< '6 8 6 9'
+corner: xxd - < b.txt
+corner: xxd ./-dash.txt
+corner: xxd utf8.txt
+corner: xxd -c 256 b.txt
+corner: xxd -R always b.txt | od -c | head -n 2
+corner: xxd newline.txt
+corner: xxd crlf.txt
+corner: xxd -- -dash.txt
+corner: printf '%0100d' 5 | xxd | tail -n 1
+corner: xxd -r -p b.txt | wc -c
+corner: xxd < missing.txt
+corner: { head -c 48 /dev/zero; echo x; head -c 48 /dev/zero; } | xxd -a
+corner: xxd -e -g 3 bin.dat
+corner: echo '6f xyz 6e' | xxd -r -p | od -c; echo '0: 6f6e6 566' | xxd -r | od -c
+corner: echo '0: 5a' > /tmp/q; cp b.txt /tmp/t; xxd -r /tmp/q /tmp/t; cat /tmp/t
+corner: xxd -b -c 3 a.txt | xxd -r -b -c 3 | cmp - a.txt && echo same
+error: xxd -e -p b.txt
+error: printf '4: 4142\n0: 4344\n' | xxd -r | od -c
+corner: xxd -s -3 < b.txt; cat b.txt | xxd -s 3
+corner: xxd -b -i b.txt; cp b.txt 9b; xxd -i 9b

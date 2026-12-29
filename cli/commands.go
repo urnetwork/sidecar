@@ -94,8 +94,13 @@ func registerUrCommand(command *urCommand) {
 type urSettings struct {
 	// How long a script of ur bash may run here.
 	ScriptTimeout time.Duration
-	// What such a script has as /tmp, "" for the computer's own.
+	// What such a script has as /tmp, "" for the computer's own, and with it where the script starts, "" for /tmp.
 	ScriptTemporary string
+	ScriptFolder    string
+	// What such a script's environment, zone and clock are, nil for the usual and for the computer's.
+	ScriptEnvironment map[string]string
+	ScriptZone        *time.Location
+	ScriptClock       sidecar.Clock
 	// How long a relay, a control call or an app's start waits for a daemon it spawned to answer: 20 s, past a cold
 	// start's keychain and Argon2id run on a slow host and past DaemonSettleTimeout.
 	SpawnWaitTimeout time.Duration
@@ -588,6 +593,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	if err != nil {
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
+	}
+	if err := self.readRepoOptions(ctx, command.name, options); err != nil {
+		return self.commandExit(command.name, err)
 	}
 	code := self.commandExit(command.name, command.run(ctx, self, options))
 	self.sayNewerVersion(ctx, command.name)

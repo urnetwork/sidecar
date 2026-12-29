@@ -1,7 +1,6 @@
 package bash
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -19,12 +18,9 @@ import (
 // Commands that look at names and folders: ls, stat, find, tree, du, realpath, readlink, basename, dirname, pathchk,
 // mktemp and which.
 var pathCommands = map[string]Command{
-	"ls":  listFolder,
-	"dir": listFolder,
-	"vdir": func(ctx context.Context, call *Call) int {
-		call.Args = append([]string{"-l"}, call.Args...)
-		return listFolder(ctx, call)
-	},
+	"ls":       listFolder,
+	"dir":      listColumns,
+	"vdir":     listLongFolder,
 	"stat":     statFiles,
 	"tree":     tree,
 	"du":       diskUsage,
@@ -33,6 +29,7 @@ var pathCommands = map[string]Command{
 	"basename": basename,
 	"dirname":  dirname,
 	"pathchk":  pathchk,
+	"pwd":      printFolder,
 	"mktemp":   mktemp,
 	"which":    which,
 }
@@ -104,7 +101,7 @@ func dirname(ctx context.Context, call *Call) int {
 }
 
 func pathchk(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "pP", long: map[string]string{"portability": "p"}})
+	parsed, status := call.options(optionSpec{short: "pP", long: map[string]string{"portability": "portability"}})
 	if parsed == nil {
 		return status
 	}
@@ -112,37 +109,130 @@ func pathchk(ctx context.Context, call *Call) int {
 		return call.Fail("missing operand")
 	}
 	for _, name := range parsed.operands {
-		if name == "" {
-			status = call.Fail("'': No such file or directory")
-		}
-		for _, part := range strings.Split(name, "/") {
-			if parsed.has("P") && strings.HasPrefix(part, "-") {
-				status = call.Fail("leading '-' in a component of file name %s", quoteOperand(name))
-			}
-			if at := strings.IndexFunc(part, func(c rune) bool {
-				return !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("._-", c))
-			}); parsed.has("p") && 0 <= at {
-				status = call.Fail("nonportable character '%c' in file name %s", []rune(part[at:])[0], quoteOperand(name))
-			}
+		if !call.checkName(ctx, name, parsed.has("p", "portability"), parsed.has("P", "portability")) {
+			status = 1
 		}
 	}
 	return status
 }
 
-// Where a script is told that commands are.
-const commandFolder = "/usr/bin"
+// The longest name of a file and of one part of it that every POSIX system takes.
+const (
+	portableNameByteCount = 255
+	portablePartByteCount = 14
+)
 
-func which(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "as"})
+func (self *Call) checkName(ctx context.Context, name string, portable bool, noDashes bool) bool {
+	parts := strings.Split(name, "/")
+	if noDashes && slices.ContainsFunc(parts, func(part string) bool { return strings.HasPrefix(part, "-") }) {
+		self.Fail("leading '-' in a component of file name %s", self.quoteFile(name))
+		return false
+	}
+	if (portable || noDashes) && name == "" {
+		self.Fail("empty file name")
+		return false
+	}
+	if !portable {
+		// what there isn't yet may still be made
+		if _, err := self.look(ctx, name, false); err != nil && (!errors.Is(err, fs.ErrNotExist) || name == "") {
+			self.FailFile(name, err)
+			return false
+		}
+		return true
+	}
+	odd := ""
+	eachLetter(name, self.isByteLocale(), func(letter string, _ bool) {
+		if c := letter[0]; odd == "" && !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.Contains("/._-", letter)) {
+			odd = letter
+		}
+	})
+	if odd != "" {
+		self.Fail("non-portable character %s in file name %s", self.quoteWord(odd), self.quoteFile(name))
+		return false
+	}
+	if portableNameByteCount < len(name) {
+		self.Fail("limit %d exceeded by length %d of file name %s", portableNameByteCount, len(name), self.quoteFile(name))
+		return false
+	}
+	for _, part := range parts {
+		if portablePartByteCount < len(part) {
+			self.Fail("limit %d exceeded by length %d of file name component %s", portablePartByteCount, len(part), self.quoteFile(part))
+			return false
+		}
+	}
+	return true
+}
+
+// The script's folder, as pwd says it: by its real name, or with -L by the way the script went there.
+func printFolder(ctx context.Context, call *Call) int {
+	parsed, status := call.options(optionSpec{short: "LP", long: map[string]string{"logical": "L", "physical": "P"}})
 	if parsed == nil {
 		return status
 	}
-	for _, name := range parsed.operands {
-		if call.shell.commands[commandName(name)] == nil {
+	if 0 < len(parsed.operands) {
+		call.Fail("ignoring non-option arguments")
+	}
+	return call.printFolder(ctx, parsed.last("L", "P") != "L")
+}
+
+func (self *Call) printFolder(ctx context.Context, physical bool) int {
+	folder := self.Dir
+	if physical {
+		if resolved, err := self.resolve(ctx, ".", 0); err == nil {
+			folder = resolved
+		}
+	}
+	return self.print("%s\n", folder)
+}
+
+// Where a script is told that commands are.
+const commandFolder = "/usr/bin"
+
+// Debian's which: a script, whose options are read by the shell.
+func which(ctx context.Context, call *Call) int {
+	words, all, silent := call.Args, false, false
+	for 0 < len(words) && 1 < len(words[0]) && words[0][0] == '-' {
+		word := words[0]
+		words = words[1:]
+		if word == "--" {
+			break
+		}
+		for _, letter := range word[1:] {
+			switch letter {
+			case 'a':
+				all = true
+			case 's':
+				silent = true
+			default:
+				fmt.Fprintf(call.Stderr, "Illegal option -%c\n", letter)
+				call.print("Usage: %s/which [-as] args\n", commandFolder)
+				return StatusUsage
+			}
+		}
+	}
+	status := 0
+	if len(words) == 0 {
+		return 1
+	}
+	for _, name := range words {
+		places := []string{}
+		if !strings.Contains(name, "/") {
+			places = call.shell.placesOnPath(ctx, call, name)
+		} else if isCommandFolder(path.Dir(name)) && call.shell.commands[commandName(name)] != nil {
+			places = []string{name}
+		}
+		if len(places) == 0 {
 			status = 1
 			continue
 		}
-		call.print("%s/%s\n", commandFolder, path.Base(name))
+		if !all {
+			places = places[:1]
+		}
+		for _, place := range places {
+			if !silent {
+				call.print("%s\n", place)
+			}
+		}
 	}
 	return status
 }
@@ -181,6 +271,11 @@ func (self *Call) resolve(ctx context.Context, name string, missing int) (string
 			continue
 		}
 		if links++; self.Settings.LinkCount < links {
+			if missing == 2 {
+				// it leads nowhere, and is a name as any other
+				resolved = next
+				continue
+			}
 			return "", ErrLinkLoop
 		}
 		target, err := self.Files.Readlink(ctx, next)
@@ -193,24 +288,77 @@ func (self *Call) resolve(ctx context.Context, name string, missing int) (string
 		parts := slices.DeleteFunc(strings.Split(target, "/"), func(part string) bool { return part == "" || part == "." })
 		rest = append(parts, rest...)
 	}
+	if strings.HasSuffix(name, "/") && missing != 2 {
+		// it means a folder
+		if info, err := self.Files.Stat(ctx, resolved); err == nil && !info.IsDir() {
+			return "", ErrNotDirectory
+		}
+	}
 	return resolved, nil
 }
 
 func realpath(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "eLmPqsz", long: map[string]string{"canonicalize-existing": "e", "canonicalize-missing": "m", "logical": "L",
-		"physical": "P", "quiet": "q", "strip": "s", "no-symlinks": "s", "zero": "z", "relative-to=": "to", "relative-base=": "base"}})
+	parsed, status := call.options(optionSpec{short: "eELmPqsz", order: "canonicalize canonicalize-existing canonicalize-missing relative-to relative-base quiet strip no-symlinks zero logical physical",
+		long: map[string]string{"canonicalize": "E", "canonicalize-existing": "e", "canonicalize-missing": "m", "logical": "L",
+			"physical": "P", "quiet": "q", "strip": "s", "no-symlinks": "s", "zero": "z", "relative-to=": "to", "relative-base=": "base"}})
 	if parsed == nil {
 		return status
 	}
 	if len(parsed.operands) == 0 {
 		return call.Fail("missing operand")
 	}
-	missing := map[string]int{"e": 0, "m": 2, "": 1}[parsed.last("e", "m")]
+	missing := map[string]int{"e": 0, "m": 2, "E": 1, "": 1}[parsed.last("e", "m", "E")]
 	resolve := func(name string) (string, error) {
-		if parsed.has("s") {
-			return call.Path(name), nil
+		if name == "" {
+			return "", fs.ErrNotExist
 		}
-		return call.resolve(ctx, name, missing)
+		if parsed.last("L", "P", "s") == "P" || !parsed.has("L", "s") {
+			return call.resolve(ctx, name, missing)
+		}
+		// each ".." goes back by the way the name came
+		plain := path.Clean(name)
+		if !path.IsAbs(name) {
+			folder, err := call.resolve(ctx, ".", 0)
+			if err != nil {
+				return "", err
+			}
+			plain = path.Join(folder, name)
+		}
+		if parsed.has("s") {
+			return plain, nil
+		}
+		return call.resolve(ctx, plain, missing)
+	}
+	below := func(folder string, name string) bool {
+		return folder == name || strings.HasPrefix(name, strings.TrimSuffix(folder, "/")+"/")
+	}
+	to, base := "", ""
+	for _, given := range []struct {
+		option string
+		folder *string
+	}{{option: "to", folder: &to}, {option: "base", folder: &base}} {
+		if !parsed.has(given.option) {
+			continue
+		}
+		name := parsed.value(given.option, "")
+		resolved, err := resolve(name)
+		if err == nil && missing == 0 {
+			if info, statErr := call.Files.Stat(ctx, resolved); statErr == nil && !info.IsDir() {
+				err = ErrNotDirectory
+			}
+		}
+		if err != nil {
+			return call.FailFile(name, err)
+		}
+		*given.folder = resolved
+	}
+	if base != "" {
+		if to == "" {
+			to = base
+		} else if !below(base, to) {
+			// it would lead out of the one they are all below
+			to = ""
+		}
 	}
 	end := "\n"
 	if parsed.has("z") {
@@ -218,18 +366,14 @@ func realpath(ctx context.Context, call *Call) int {
 	}
 	for _, name := range parsed.operands {
 		resolved, err := resolve(name)
-		if err == nil && parsed.has("to") {
-			var base string
-			if base, err = resolve(parsed.value("to", "")); err == nil {
-				resolved = relativeName(base, resolved)
-			}
-		}
 		if err != nil {
-			status = 1
-			if !parsed.has("q") {
+			if status = 1; !parsed.has("q") {
 				call.FailFile(name, err)
 			}
 			continue
+		}
+		if to != "" && (base == "" || below(base, resolved)) {
+			resolved = relativeName(to, resolved)
 		}
 		call.print("%s%s", resolved, end)
 	}
@@ -237,8 +381,9 @@ func realpath(ctx context.Context, call *Call) int {
 }
 
 func readlink(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "efmnqsvz", long: map[string]string{"canonicalize": "f", "canonicalize-existing": "e",
-		"canonicalize-missing": "m", "no-newline": "n", "quiet": "q", "silent": "s", "verbose": "v", "zero": "z"}})
+	parsed, status := call.options(optionSpec{short: "efmnqsvz", order: "canonicalize canonicalize-existing canonicalize-missing no-newline quiet silent verbose zero",
+		long: map[string]string{"canonicalize": "f", "canonicalize-existing": "e",
+			"canonicalize-missing": "m", "no-newline": "n", "quiet": "q", "silent": "s", "verbose": "v", "zero": "z"}})
 	if parsed == nil {
 		return status
 	}
@@ -249,20 +394,26 @@ func readlink(ctx context.Context, call *Call) int {
 	if parsed.has("z") {
 		end = "\x00"
 	}
-	if parsed.has("n") && len(parsed.operands) == 1 {
-		end = ""
+	if parsed.has("n") {
+		if 1 < len(parsed.operands) {
+			call.Fail("ignoring --no-newline with multiple arguments")
+		} else {
+			end = ""
+		}
 	}
 	for _, name := range parsed.operands {
-		var target string
-		var err error
-		if mode := parsed.last("e", "f", "m"); mode != "" {
+		target, err := "", error(nil)
+		if mode := parsed.last("e", "f", "m"); name == "" {
+			err = fs.ErrNotExist
+		} else if mode != "" {
 			target, err = call.resolve(ctx, name, map[string]int{"e": 0, "f": 1, "m": 2}[mode])
-		} else {
-			target, err = call.Files.Readlink(ctx, call.Path(name))
+		} else if _, err = call.look(ctx, name, false); err == nil {
+			if err = fs.ErrInvalid; !strings.HasSuffix(name, "/") {
+				target, err = call.Files.Readlink(ctx, call.Path(name))
+			}
 		}
 		if err != nil {
-			status = 1
-			if parsed.has("v") {
+			if status = 1; parsed.last("q", "s", "v") == "v" {
 				call.FailFile(name, err)
 			}
 			continue
@@ -273,7 +424,7 @@ func readlink(ctx context.Context, call *Call) int {
 }
 
 func mktemp(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "dp:qtu", long: map[string]string{"directory": "d", "tmpdir?": "p", "quiet": "q", "dry-run": "u", "suffix=": "suffix"}})
+	parsed, status := call.options(optionSpec{short: "dp:qtuV", order: "directory quiet dry-run suffix tmpdir", long: map[string]string{"directory": "d", "tmpdir?": "p", "quiet": "q", "dry-run": "u", "suffix=": "suffix"}})
 	if parsed == nil {
 		return status
 	}
@@ -284,18 +435,41 @@ func mktemp(ctx context.Context, call *Call) int {
 	if 1 < len(parsed.operands) {
 		return call.Fail("too many templates")
 	}
-	template += parsed.value("suffix", "")
+	suffix := parsed.value("suffix", "")
 	last := strings.LastIndexByte(template, 'X')
+	if parsed.has("suffix") {
+		if last < 0 || last != len(template)-1 {
+			return call.Fail("with --suffix, template %s must end in X", call.quoteWord(template))
+		}
+	} else {
+		template, suffix = template[:last+1], template[last+1:]
+	}
+	if strings.Contains(suffix, "/") && 0 <= last {
+		return call.Fail("invalid suffix %s, contains directory separator", call.quoteWord(suffix))
+	}
 	first := last
 	for 0 < first && template[first-1] == 'X' {
 		first -= 1
 	}
 	if last < 0 || last-first < 2 {
-		return call.Fail("too few X's in template %s", quoteOperand(template))
+		return call.Fail("too few X's in template %s", call.quoteWord(template+suffix))
 	}
 	folder := ""
 	if len(parsed.operands) == 0 || parsed.has("p", "t") {
-		folder = cmp.Or(parsed.value("p", ""), call.Env("TMPDIR"), "/tmp") + "/"
+		folder = cmp.Or(parsed.value("p", ""), call.Env("TMPDIR"), "/tmp")
+		if parsed.has("t") {
+			if folder = cmp.Or(call.Env("TMPDIR"), parsed.value("p", ""), "/tmp"); strings.Contains(template, "/") {
+				return call.Fail("invalid template, %s, contains directory separator", call.quoteWord(template))
+			}
+		} else if path.IsAbs(template) {
+			return call.Fail("invalid template, %s; with --tmpdir, it may not be absolute", call.quoteWord(template))
+		}
+		folder = strings.TrimRight(folder, "/") + "/"
+	}
+	template += suffix
+	what, mode := "file", fs.FileMode(0o600)
+	if parsed.has("d") {
+		what, mode = "directory", 0o700
 	}
 	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	for range call.Settings.NameAttemptCount {
@@ -327,11 +501,15 @@ func mktemp(ctx context.Context, call *Call) int {
 			if parsed.has("q") {
 				return 1
 			}
-			return call.Fail("failed to create %s via template %s: %s", map[bool]string{true: "directory", false: "file"}[parsed.has("d")], quoteOperand(folder+template), errorText(err))
+			return call.Fail("failed to create %s via template %s: %s", what, call.quoteWord(folder+template), errorText(err))
+		}
+		if !parsed.has("u") {
+			// nobody else's to read, where the files have modes
+			_ = call.setModeOf(ctx, name, mode)
 		}
 		return call.print("%s\n", name)
 	}
-	return call.Fail("failed to create file via template %s: File exists", quoteOperand(folder+template))
+	return call.Fail("failed to create %s via template %s: File exists", what, call.quoteWord(folder+template))
 }
 
 // A mode as ls -l writes it.
@@ -354,6 +532,20 @@ func modeText(mode fs.FileMode) string {
 		} else {
 			text = append(text, "xwr"[shift%3])
 		}
+	}
+	for _, special := range []struct {
+		bit    fs.FileMode
+		at     int
+		letter byte
+	}{{bit: fs.ModeSetuid, at: 3, letter: 's'}, {bit: fs.ModeSetgid, at: 6, letter: 's'}, {bit: fs.ModeSticky, at: 9, letter: 't'}} {
+		if mode&special.bit == 0 {
+			continue
+		}
+		if text[special.at] == '-' {
+			// nobody may run it, which a capital says
+			special.letter -= 'a' - 'A'
+		}
+		text[special.at] = special.letter
 	}
 	return string(text)
 }
@@ -386,148 +578,6 @@ func humanSize(size int64, base float64) string {
 	return strconv.FormatInt(int64(up(value)), 10) + unit
 }
 
-// Options of ls that say how it orders and writes.
-type lister struct {
-	call                          *Call
-	parsed                        *options
-	all, almost, long, human, one bool
-}
-
-type listed struct {
-	name string
-	info fs.FileInfo
-	link string
-}
-
-func listFolder(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{usage: 2, short: "1aAbBcCdFghHiI:kLlmnNopqQrRsStT:uUvw:xXZ", long: map[string]string{"all": "a", "almost-all": "A",
-		"directory": "d", "classify?": "F", "human-readable": "h", "si": "si", "reverse": "r", "recursive": "R", "size": "s", "color?": "color", "dereference": "L",
-		"group-directories-first": "folders", "sort=": "sort", "time-style=": "style", "full-time": "full", "ignore=": "I", "ignore-backups": "B", "inode": "i",
-		"no-group": "G", "numeric-uid-gid": "n", "width=": "w", "format=": "format", "time=": "time", "file-type": "p", "indicator-style=": "", "quote-name": "Q", "literal": "N"}})
-	if parsed == nil {
-		return status
-	}
-	lists := &lister{call: call, parsed: parsed, all: parsed.has("a", "f"), almost: parsed.has("A"), long: parsed.has("l", "g", "o", "n", "full"), human: parsed.has("h")}
-	names := parsed.operands
-	if len(names) == 0 {
-		names = []string{"."}
-	}
-	files, folders := []listed{}, []listed{}
-	for _, name := range names {
-		ask := call.Files.Stat
-		if (lists.long || parsed.has("d", "F")) && !parsed.has("H", "L") {
-			ask = call.Files.Lstat
-		}
-		info, err := ask(ctx, call.Path(name))
-		if err != nil && errors.Is(err, fs.ErrNotExist) {
-			info, err = call.Files.Lstat(ctx, call.Path(name))
-		}
-		if err != nil {
-			call.Fail("cannot access %s: %s", quoteOperand(name), errorText(err))
-			status = 2
-			continue
-		}
-		one := listed{name: name, info: info}
-		if info.IsDir() && !parsed.has("d") {
-			folders = append(folders, one)
-		} else {
-			files = append(files, lists.withLink(ctx, name, one))
-		}
-	}
-	lists.order(files)
-	lists.order(folders)
-	out := bufio.NewWriter(call.Stdout)
-	defer out.Flush()
-	lists.write(out, files)
-	for i, folder := range folders {
-		if i == 0 && 0 < len(files) {
-			out.WriteByte('\n')
-		}
-		if 0 < i {
-			out.WriteByte('\n')
-		}
-		status = max(status, lists.folder(ctx, out, folder.name, 1 < len(names) || parsed.has("R"), 0))
-	}
-	return status
-}
-
-func (self *lister) withLink(ctx context.Context, name string, one listed) listed {
-	if one.info.Mode()&fs.ModeSymlink != 0 {
-		one.link, _ = self.call.Files.Readlink(ctx, self.call.Path(name))
-	}
-	return one
-}
-
-func (self *lister) folder(ctx context.Context, out *bufio.Writer, name string, title bool, depth int) int {
-	if title {
-		fmt.Fprintf(out, "%s:\n", name)
-	}
-	entries, err := self.call.Files.ReadDir(ctx, self.call.Path(name))
-	if err != nil {
-		out.Flush()
-		self.call.Fail("cannot open directory %s: %s", quoteOperand(name), errorText(err))
-		if depth == 0 {
-			return 2
-		}
-		return 1
-	}
-	rows := []listed{}
-	if self.all {
-		for _, own := range []string{".", ".."} {
-			if info, err := self.call.Files.Stat(ctx, self.call.Path(joinName(name, own))); err == nil {
-				rows = append(rows, listed{name: own, info: info})
-			}
-		}
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") && !self.all && !self.almost {
-			continue
-		}
-		if self.parsed.has("B") && strings.HasSuffix(entry.Name(), "~") {
-			continue
-		}
-		if slices.ContainsFunc(self.parsed.given, func(given option) bool {
-			matched, _ := path.Match(given.value, entry.Name())
-			return given.name == "I" && matched
-		}) {
-			continue
-		}
-		info, err := entry.Info()
-		if err == nil && self.parsed.has("L") {
-			if followed, err := self.call.Files.Stat(ctx, self.call.Path(joinName(name, entry.Name()))); err == nil {
-				info = followed
-			}
-		}
-		if err != nil {
-			continue
-		}
-		rows = append(rows, self.withLink(ctx, joinName(name, entry.Name()), listed{name: entry.Name(), info: info}))
-	}
-	self.order(rows)
-	if self.long || self.parsed.has("s") {
-		blocks := int64(0)
-		for _, row := range rows {
-			blocks += blockCount(row.info)
-		}
-		if self.human {
-			fmt.Fprintf(out, "total %s\n", humanSize(blocks*1024, 1024))
-		} else {
-			fmt.Fprintf(out, "total %d\n", blocks)
-		}
-	}
-	self.write(out, rows)
-	status := 0
-	if self.parsed.has("R") {
-		for _, row := range rows {
-			if row.info.IsDir() && row.name != "." && row.name != ".." && depth < self.call.Settings.WalkDepth {
-				out.WriteByte('\n')
-				status = max(status, self.folder(ctx, out, joinName(name, row.name), true, depth+1))
-			}
-		}
-	}
-	return status
-}
-
 // What a file counts for: a folder as one block, whatever the files below say of it.
 func sizeOf(info fs.FileInfo) int64 {
 	if info.IsDir() {
@@ -552,137 +602,6 @@ func blockCount(info fs.FileInfo) int64 {
 	return (info.Size() + blockByteCount - 1) / blockByteCount * (blockByteCount / 1024)
 }
 
-func (self *lister) order(rows []listed) {
-	if self.parsed.has("U", "f") {
-		return
-	}
-	by := self.parsed.last("S", "t", "v", "X", "sort")
-	if by == "sort" {
-		by = map[string]string{"size": "S", "time": "t", "version": "v", "extension": "X", "none": "U"}[self.parsed.value("sort", "")]
-	}
-	slices.SortStableFunc(rows, func(a listed, b listed) int {
-		if self.parsed.has("folders") && a.info.IsDir() != b.info.IsDir() {
-			if a.info.IsDir() {
-				return -1
-			}
-			return 1
-		}
-		order := 0
-		switch by {
-		case "U":
-			return 0
-		case "S":
-			order = cmp.Compare(sizeOf(b.info), sizeOf(a.info))
-		case "t":
-			order = b.info.ModTime().Compare(a.info.ModTime())
-		case "v":
-			order = compareVersions(a.name, b.name)
-		case "X":
-			order = strings.Compare(path.Ext(a.name), path.Ext(b.name))
-		}
-		if order = cmp.Or(order, strings.Compare(a.name, b.name)); self.parsed.has("r") {
-			return -order
-		}
-		return order
-	})
-}
-
-func (self *lister) write(out *bufio.Writer, rows []listed) {
-	if len(rows) == 0 {
-		return
-	}
-	mark := func(row listed) string {
-		if !self.parsed.has("F", "p") {
-			return ""
-		}
-		switch {
-		case row.info.IsDir():
-			return "/"
-		case !self.parsed.has("F"):
-			return ""
-		case row.info.Mode()&fs.ModeSymlink != 0 && !self.long:
-			return "@"
-		case row.info.Mode().IsRegular() && row.info.Mode().Perm()&0o111 != 0:
-			return "*"
-		}
-		return ""
-	}
-	if !self.long {
-		if self.parsed.has("m") {
-			width, _ := strconv.Atoi(self.parsed.value("w", "80"))
-			column := 0
-			for i, row := range rows {
-				word := row.name + mark(row)
-				if i+1 < len(rows) {
-					word += ","
-				}
-				if 0 < i {
-					if width <= column+1+len(word) {
-						out.WriteByte('\n')
-						column = 0
-					} else {
-						out.WriteByte(' ')
-						column += 1
-					}
-				}
-				out.WriteString(word)
-				column += len(word)
-			}
-			out.WriteByte('\n')
-			return
-		}
-		for _, row := range rows {
-			if self.parsed.has("s") {
-				fmt.Fprintf(out, "%d ", blockCount(row.info))
-			}
-			name := row.name
-			if self.parsed.has("Q") {
-				name = strconv.Quote(name)
-			}
-			fmt.Fprintf(out, "%s%s\n", name, mark(row))
-		}
-		return
-	}
-	sizes, width := []string{}, 0
-	for _, row := range rows {
-		size := strconv.FormatInt(sizeOf(row.info), 10)
-		if self.human {
-			size = humanSize(sizeOf(row.info), 1024)
-		}
-		sizes = append(sizes, size)
-		width = max(width, len(size))
-	}
-	zone, now := self.call.zone(), self.call.now()
-	owner, group := self.call.shell.user, self.call.shell.user
-	for i, row := range rows {
-		changed := row.info.ModTime().In(zone)
-		when := changed.Format("Jan _2 15:04")
-		if changed.After(now) || changed.Before(now.AddDate(0, -6, 0)) {
-			when = changed.Format("Jan _2  2006")
-		}
-		switch style := self.parsed.value("style", ""); {
-		case self.parsed.has("full") || style == "full-iso":
-			when = changed.Format("2006-01-02 15:04:05.000000000 -0700")
-		case style == "long-iso":
-			when = changed.Format("2006-01-02 15:04")
-		case strings.HasPrefix(style, "+"):
-			when = formatDate(style[1:], changed)
-		}
-		fmt.Fprintf(out, "%s 1", modeText(row.info.Mode()))
-		if !self.parsed.has("g") {
-			fmt.Fprintf(out, " %s", owner)
-		}
-		if !self.parsed.has("o", "G") {
-			fmt.Fprintf(out, " %s", group)
-		}
-		fmt.Fprintf(out, " %*s %s %s%s", width, sizes[i], when, row.name, mark(row))
-		if row.link != "" {
-			fmt.Fprintf(out, " -> %s", row.link)
-		}
-		out.WriteByte('\n')
-	}
-}
-
 func kindText(mode fs.FileMode, size int64) string {
 	switch {
 	case mode.IsDir():
@@ -699,408 +618,286 @@ func kindText(mode fs.FileMode, size int64) string {
 	return "regular file"
 }
 
-func statFiles(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "c:fLt", long: map[string]string{"format=": "c", "printf=": "printf", "dereference": "L", "file-system": "f", "terse": "t"}})
-	if parsed == nil {
-		return status
-	}
-	if len(parsed.operands) == 0 {
-		return call.Fail("missing operand")
-	}
-	if parsed.has("f") {
-		return call.Fail("these files have no file system to tell of")
-	}
-	for _, name := range parsed.operands {
-		ask := call.Files.Lstat
-		if parsed.has("L") {
-			ask = call.Files.Stat
-		}
-		info, err := ask(ctx, call.Path(name))
-		if err != nil {
-			status = call.Fail("cannot statx %s: %s", quoteOperand(name), errorText(err))
-			continue
-		}
-		changed := info.ModTime().In(call.zone())
-		field := func(letter byte) string {
-			switch letter {
-			case 'n':
-				return name
-			case 'N':
-				if link, err := call.Files.Readlink(ctx, call.Path(name)); err == nil && !parsed.has("L") {
-					return quoteOperand(name) + " -> " + quoteOperand(link)
-				}
-				return quoteOperand(name)
-			case 's':
-				return strconv.FormatInt(sizeOf(info), 10)
-			case 'b':
-				return strconv.FormatInt(blockCount(info)*2, 10)
-			case 'B':
-				return "512"
-			case 'o':
-				return "4096"
-			case 'F':
-				return kindText(info.Mode(), info.Size())
-			case 'a':
-				return strconv.FormatInt(int64(info.Mode().Perm()), 8)
-			case 'A':
-				return modeText(info.Mode())
-			case 'h':
-				return "1"
-			case 'U', 'G':
-				return call.shell.user
-			case 'u', 'g':
-				return "1000"
-			case 'Y', 'X', 'Z':
-				return strconv.FormatInt(changed.Unix(), 10)
-			case 'y', 'x', 'z':
-				return changed.Format("2006-01-02 15:04:05.000000000 -0700")
-			case 'W':
-				return "0"
-			case 'w':
-				return "-"
-			case 'i', 'd':
-				return "0"
-			}
-			return "?"
-		}
-		layout, end := parsed.value("c", ""), "\n"
-		if parsed.last("c", "printf") == "printf" {
-			layout, end = unescape(parsed.value("printf", "")), ""
-		}
-		if layout == "" {
-			layout = "  File: %N\n  Size: %s\t\tBlocks: %b\t   IO Block: %o\t%F\nAccess: (0%a/%A)  Uid: (%u/%U)   Gid: (%g/%G)\nModify: %y"
-		}
-		text := strings.Builder{}
-		for i := 0; i < len(layout); i++ {
-			if layout[i] != '%' || i+1 == len(layout) {
-				text.WriteByte(layout[i])
-				continue
-			}
-			end := i + 1
-			for end < len(layout)-1 && strings.IndexByte("-+ #0123456789.", layout[end]) >= 0 {
-				end += 1
-			}
-			if layout[end] == '%' {
-				text.WriteByte('%')
-			} else {
-				fmt.Fprintf(&text, "%"+layout[i+1:end]+"s", field(layout[end]))
-			}
-			i = end
-		}
-		call.print("%s%s", text.String(), end)
-	}
-	return status
-}
-
-func tree(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "adfFL:nP:I:iCr", long: map[string]string{"noreport": "quiet", "dirsfirst": "folders"}})
-	if parsed == nil {
-		return status
-	}
-	names := parsed.operands
-	if len(names) == 0 {
-		names = []string{"."}
-	}
-	deepest, err := strconv.Atoi(parsed.value("L", strconv.Itoa(call.Settings.WalkDepth)))
-	if err != nil || deepest < 1 {
-		return call.Fail("Invalid level, must be greater than 0.")
-	}
-	folderCount, fileCount := 0, 0
-	out := bufio.NewWriter(call.Stdout)
-	defer out.Flush()
-	var below func(name string, prefix string, depth int)
-	below = func(name string, prefix string, depth int) {
-		entries, err := call.Files.ReadDir(ctx, call.Path(name))
-		if err != nil {
-			return
-		}
-		entries = slices.DeleteFunc(entries, func(entry fs.DirEntry) bool {
-			if strings.HasPrefix(entry.Name(), ".") && !parsed.has("a") || parsed.has("d") && !entry.IsDir() {
-				return true
-			}
-			hidden, _ := path.Match(parsed.value("I", ""), entry.Name())
-			if hidden && parsed.has("I") {
-				return true
-			}
-			wanted, _ := path.Match(parsed.value("P", "*"), entry.Name())
-			return !entry.IsDir() && !wanted
-		})
-		if parsed.has("folders") {
-			slices.SortStableFunc(entries, func(a fs.DirEntry, b fs.DirEntry) int {
-				return map[bool]int{true: 0, false: 1}[a.IsDir()] - map[bool]int{true: 0, false: 1}[b.IsDir()]
-			})
-		}
-		for i, entry := range entries {
-			branch, next := "├── ", "│   "
-			if i == len(entries)-1 {
-				branch, next = "└── ", "    "
-			}
-			full := joinName(name, entry.Name())
-			shown := entry.Name()
-			if parsed.has("f") {
-				shown = full
-			}
-			if link, err := call.Files.Readlink(ctx, call.Path(full)); entry.Type()&fs.ModeSymlink != 0 && err == nil {
-				shown += " -> " + link
-			}
-			if parsed.has("F") && entry.IsDir() {
-				shown += "/"
-			}
-			fmt.Fprintf(out, "%s%s%s\n", prefix, branch, shown)
-			if !entry.IsDir() {
-				fileCount += 1
-				continue
-			}
-			folderCount += 1
-			if depth < deepest {
-				below(full, prefix+next, depth+1)
-			}
-		}
-	}
-	for _, name := range names {
-		info, err := call.Files.Stat(ctx, call.Path(name))
-		if err != nil || !info.IsDir() {
-			fmt.Fprintf(out, "%s  [error opening dir]\n", name)
-			status = 2
-			continue
-		}
-		fmt.Fprintf(out, "%s\n", name)
-		folderCount += 1
-		below(name, "", 1)
-	}
-	if !parsed.has("quiet") {
-		plural := func(count int, one string, many string) string {
-			if count == 1 {
-				return "1 " + one
-			}
-			return strconv.Itoa(count) + " " + many
-		}
-		fmt.Fprintf(out, "\n%s", plural(folderCount, "directory", "directories"))
-		if !parsed.has("d") {
-			fmt.Fprintf(out, ", %s", plural(fileCount, "file", "files"))
-		}
-		out.WriteByte('\n')
-	}
-	return status
-}
-
-func diskUsage(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "abcd:hkmsSx0", long: map[string]string{"all": "a", "bytes": "b", "total": "c", "max-depth=": "d", "human-readable": "h",
-		"summarize": "s", "apparent-size": "apparent", "null": "0", "exclude=": ""}})
-	if parsed == nil {
-		return status
-	}
-	deepest, err := strconv.Atoi(parsed.value("d", strconv.Itoa(call.Settings.WalkDepth)))
-	if err != nil {
-		return call.Fail("invalid maximum depth '%s'", parsed.value("d", ""))
-	}
-	if parsed.has("s") {
-		deepest = 0
-	}
-	names := parsed.operands
-	if len(names) == 0 {
-		names = []string{"."}
-	}
-	plain := parsed.has("b", "apparent")
-	size := func(info fs.FileInfo) int64 {
-		if plain {
-			return sizeOf(info)
-		}
-		return blockCount(info) * 1024
-	}
-	put := func(count int64, name string) {
-		text := strconv.FormatInt((count+1023)/1024, 10)
-		switch {
-		case parsed.has("h"):
-			text = humanSize(count, 1024)
-		case parsed.has("b"):
-			text = strconv.FormatInt(count, 10)
-		case parsed.has("m"):
-			text = strconv.FormatInt((count+1024*1024-1)/(1024*1024), 10)
-		}
-		call.print("%s\t%s%s", text, name, map[bool]string{true: "\x00", false: "\n"}[parsed.has("0")])
-	}
-	total := int64(0)
-	for _, name := range names {
-		depthSums := map[int]int64{}
-		err := call.walk(ctx, name, false, func(name string, info fs.FileInfo, depth int) error {
-			if info.IsDir() {
-				depthSums[depth] = size(info)
-				return nil
-			}
-			depthSums[depth-1] += size(info)
-			if depth == 0 || parsed.has("a") && depth <= deepest {
-				put(size(info), name)
-			}
-			if depth == 0 {
-				total += size(info)
-			}
-			return nil
-		}, func(name string, depth int) error {
-			sum := depthSums[depth]
-			if depth <= deepest {
-				put(sum, name)
-			}
-			if depth == 0 {
-				total += sum
-			} else if !parsed.has("S") {
-				depthSums[depth-1] += sum
-			}
-			return nil
-		})
-		status = max(status, call.failWalk(name, err, "cannot access %s"))
-	}
-	if parsed.has("c") {
-		put(total, "total")
-	}
-	return status
-}
-
-// A date by strftime's letters, as date + and ls --time-style=+ write it.
+// Writes a date as GNU's strftime does. Between % and the letter there may be _ - + 0 ^ or #, a width, and E or O.
 func formatDate(layout string, at time.Time) string {
 	text := strings.Builder{}
 	for i := 0; i < len(layout); i++ {
-		if layout[i] != '%' || i+1 == len(layout) {
+		if layout[i] != '%' {
 			text.WriteByte(layout[i])
 			continue
 		}
-		i += 1
-		pad := byte(0)
-		for i+1 < len(layout) && strings.IndexByte("-_0^#", layout[i]) >= 0 {
-			pad = layout[i]
-			i += 1
-		}
-		colons := 0
-		for layout[i] == ':' && i+1 < len(layout) {
-			colons += 1
-			i += 1
-		}
-		digits := i
-		for i+1 < len(layout) && '0' <= layout[i] && layout[i] <= '9' {
-			i += 1
-		}
-		width, _ := strconv.Atoi(layout[digits:i])
-		number := func(value int, count int, fill byte) string {
-			switch pad {
-			case '-':
-				return strconv.Itoa(value)
-			case '_':
-				fill = ' '
-			case '0':
-				fill = '0'
+		start, end := i, i+1
+		one := dateField{at: at, width: -1}
+		for ; end < len(layout) && strings.IndexByte("_-+0^#", layout[end]) >= 0; end++ {
+			switch layout[end] {
+			case '^':
+				one.upper = true
+			case '#':
+				one.swap = true
+			default:
+				one.pad = layout[end]
 			}
-			digits := strconv.Itoa(value)
-			return strings.Repeat(string(fill), max(0, max(count, width)-len(digits))) + digits
 		}
-		zoneText := func(colon int) string {
-			_, offset := at.Zone()
-			sign := "+"
-			if offset < 0 {
-				sign, offset = "-", -offset
-			}
-			hours, minutes, seconds := offset/3600, offset/60%60, offset%60
-			switch colon {
-			case 0:
-				return fmt.Sprintf("%s%02d%02d", sign, hours, minutes)
-			case 1:
-				return fmt.Sprintf("%s%02d:%02d", sign, hours, minutes)
-			}
-			return fmt.Sprintf("%s%02d:%02d:%02d", sign, hours, minutes, seconds)
+		for ; end < len(layout) && '0' <= layout[end] && layout[end] <= '9'; end++ {
+			one.width = min(10*max(one.width, 0)+int(layout[end]-'0'), maxDateWidth)
 		}
-		isoYear, isoWeek := at.ISOWeek()
-		yearDay, weekday := at.YearDay()-1, int(at.Weekday())
-		var part string
-		switch layout[i] {
-		case '%':
-			part = "%"
-		case 'n':
-			part = "\n"
-		case 't':
-			part = "\t"
-		case 'a':
-			part = at.Format("Mon")
-		case 'A':
-			part = at.Format("Monday")
-		case 'b', 'h':
-			part = at.Format("Jan")
-		case 'B':
-			part = at.Format("January")
-		case 'c':
-			part = at.Format("Mon Jan _2 15:04:05 2006")
-		case 'C':
-			part = number(at.Year()/100, 2, '0')
-		case 'd':
-			part = number(at.Day(), 2, '0')
-		case 'D', 'x':
-			part = at.Format("01/02/06")
-		case 'e':
-			part = number(at.Day(), 2, ' ')
-		case 'F':
-			part = at.Format("2006-01-02")
-		case 'g':
-			part = number(isoYear%100, 2, '0')
-		case 'G':
-			part = number(isoYear, 4, '0')
-		case 'H':
-			part = number(at.Hour(), 2, '0')
-		case 'I':
-			part = number((at.Hour()+11)%12+1, 2, '0')
-		case 'j':
-			part = number(yearDay+1, 3, '0')
-		case 'k':
-			part = number(at.Hour(), 2, ' ')
-		case 'l':
-			part = number((at.Hour()+11)%12+1, 2, ' ')
-		case 'm':
-			part = number(int(at.Month()), 2, '0')
-		case 'M':
-			part = number(at.Minute(), 2, '0')
-		case 'N':
-			part = fmt.Sprintf("%09d", at.Nanosecond())
-			if 0 < width && width < 9 {
-				part = part[:width]
-			}
-		case 'p':
-			part = at.Format("PM")
-		case 'P':
-			part = at.Format("pm")
-		case 'q':
-			part = strconv.Itoa((int(at.Month()) + 2) / 3)
-		case 'r':
-			part = at.Format("03:04:05 PM")
-		case 'R':
-			part = at.Format("15:04")
-		case 's':
-			part = strconv.FormatInt(at.Unix(), 10)
-		case 'S':
-			part = number(at.Second(), 2, '0')
-		case 'T', 'X':
-			part = at.Format("15:04:05")
-		case 'u':
-			part = strconv.Itoa((weekday+6)%7 + 1)
-		case 'U':
-			part = number((yearDay+7-weekday)/7, 2, '0')
-		case 'V':
-			part = number(isoWeek, 2, '0')
-		case 'w':
-			part = strconv.Itoa(weekday)
-		case 'W':
-			part = number((yearDay+7-(weekday+6)%7)/7, 2, '0')
-		case 'y':
-			part = number(at.Year()%100, 2, '0')
-		case 'Y':
-			part = number(at.Year(), 1, '0')
-		case 'z':
-			part = zoneText(colons)
-		case 'Z':
-			part = at.Format("MST")
-		default:
-			part = "%" + layout[i:i+1]
+		modifier := byte(0)
+		if end < len(layout) && (layout[end] == 'E' || layout[end] == 'O') {
+			modifier = layout[end]
+			end += 1
 		}
-		if pad == '^' {
-			part = strings.ToUpper(part)
+		for ; end < len(layout) && layout[end] == ':'; end++ {
+			one.colons += 1
 		}
-		text.WriteString(part)
+		ok := false
+		if end < len(layout) {
+			one.modifier = modifier
+			ok = one.write(&text, layout[end])
+		} else {
+			end -= 1
+		}
+		if !ok {
+			one.upper, one.swap = false, false
+			one.word(&text, layout[start:end+1])
+		}
+		i = end
 	}
 	return text.String()
+}
+
+// No date is wider, however wide it is asked for.
+const maxDateWidth = 1 << 12
+
+// One field of a date's layout.
+type dateField struct {
+	at time.Time
+	// _ - + or 0 after the %, or 0 for none
+	pad byte
+	// -1 for none
+	width       int
+	upper, swap bool
+	modifier    byte
+	colons      int
+}
+
+func (self *dateField) word(text *strings.Builder, word string) {
+	if self.upper {
+		word = strings.ToUpper(word)
+	}
+	if self.pad != '-' && len(word) < self.width {
+		fill := " "
+		if self.pad == '0' || self.pad == '+' {
+			fill = "0"
+		}
+		text.WriteString(strings.Repeat(fill, self.width-len(word)))
+	}
+	text.WriteString(word)
+}
+
+// Writes a number of at least so many digits, padded with fill where nothing else is asked for. The sign counts as one.
+func (self *dateField) number(text *strings.Builder, value int64, digits int, fill byte, signed bool) {
+	sign := ""
+	if value < 0 {
+		sign, value = "-", -value
+	} else if signed {
+		sign = "+"
+	}
+	if self.pad != 0 {
+		fill = self.pad
+	}
+	if fill == '+' {
+		fill = '0'
+	}
+	shown, width := strconv.FormatInt(value, 10), max(self.width, digits)
+	missing := max(0, width-len(sign)-len(shown))
+	if fill == '-' {
+		missing = 0
+	}
+	if fill == '_' || fill == ' ' {
+		text.WriteString(strings.Repeat(" ", missing) + sign + shown)
+		return
+	}
+	text.WriteString(sign + strings.Repeat("0", missing) + shown)
+}
+
+// Writes the field that the letter names, and answers false where there is none.
+func (self *dateField) write(text *strings.Builder, letter byte) bool {
+	at := self.at
+	if self.colons != 0 && letter != 'z' || self.modifier == 'E' && strings.IndexByte("cCxXyYzsNZp", letter) < 0 || self.modifier == 'O' && strings.IndexByte("bBCdeHIkljmMSuUVwWyzsqpZN", letter) < 0 {
+		return false
+	}
+	named := func(name string) bool {
+		self.upper = self.upper || self.swap
+		self.word(text, name)
+		return true
+	}
+	number := func(value int, digits int) bool {
+		self.number(text, int64(value), digits, '0', false)
+		return true
+	}
+	inner := func(layout string) bool {
+		self.word(text, formatDate(layout, at))
+		return true
+	}
+	year := func(value int, digits int) bool {
+		// a year longer than usual says so with a sign
+		most := map[int]int{2: 99, 4: 9999}[digits]
+		self.number(text, int64(value), digits, '0', self.pad == '+' && (most < value || digits < self.width))
+		return true
+	}
+	isoYear, isoWeek := at.ISOWeek()
+	yearDay, weekday, hour := at.YearDay()-1, int(at.Weekday()), (at.Hour()+11)%12+1
+	switch letter {
+	case '%', 'n', 't':
+		if letter == '%' && (self.width != -1 || self.pad != 0 || self.upper || self.swap) {
+			return false
+		}
+		self.word(text, map[byte]string{'%': "%", 'n': "\n", 't': "\t"}[letter])
+		return true
+	case 'a':
+		return named(at.Format("Mon"))
+	case 'A':
+		return named(at.Format("Monday"))
+	case 'b', 'h':
+		return named(at.Format("Jan"))
+	case 'B':
+		return named(at.Format("January"))
+	case 'c':
+		return inner("%a %b %e %H:%M:%S %-Y")
+	case 'C':
+		return year(at.Year()/100, 2)
+	case 'd':
+		return number(at.Day(), 2)
+	case 'D', 'x':
+		return inner("%m/%d/%y")
+	case 'e':
+		self.number(text, int64(at.Day()), 2, ' ', false)
+		return true
+	case 'F':
+		first := *self
+		if first.pad == 0 && first.width < 0 {
+			first.pad, first.width = '+', 4
+		} else {
+			first.width = max(0, first.width-6)
+		}
+		first.number(text, int64(at.Year()), first.width, '0', first.pad == '+' && (9999 < at.Year() || 4 < first.width))
+		text.WriteString(formatDate("-%m-%d", at))
+		return true
+	case 'g':
+		return number(isoYear%100, 2)
+	case 'G':
+		return year(isoYear, 4)
+	case 'H':
+		return number(at.Hour(), 2)
+	case 'I':
+		return number(hour, 2)
+	case 'j':
+		return number(yearDay+1, 3)
+	case 'k':
+		self.number(text, int64(at.Hour()), 2, ' ', false)
+		return true
+	case 'l':
+		self.number(text, int64(hour), 2, ' ', false)
+		return true
+	case 'm':
+		return number(int(at.Month()), 2)
+	case 'M':
+		return number(at.Minute(), 2)
+	case 'N':
+		width := self.width
+		if width <= 0 {
+			width = 9
+		}
+		digits := fmt.Sprintf("%09d", at.Nanosecond())
+		digits = digits[:min(width, 9)]
+		short := digits[:1] + strings.TrimRight(digits[1:], "0")
+		switch self.pad {
+		case '_':
+			text.WriteString(short + strings.Repeat(" ", width-len(short)))
+		default:
+			text.WriteString(short + strings.Repeat("0", width-len(short)))
+		}
+		return true
+	case 'p', 'P':
+		name := at.Format("PM")
+		if letter == 'P' || self.swap {
+			name, self.upper = strings.ToLower(name), false
+		}
+		self.word(text, name)
+		return true
+	case 'q':
+		return number((int(at.Month())+2)/3, 1)
+	case 'r':
+		return inner("%I:%M:%S %p")
+	case 'R':
+		return inner("%H:%M")
+	case 's':
+		self.number(text, at.Unix(), 1, '0', false)
+		return true
+	case 'S':
+		return number(at.Second(), 2)
+	case 'T', 'X':
+		return inner("%H:%M:%S")
+	case 'u':
+		return number((weekday+6)%7+1, 1)
+	case 'U':
+		return number((yearDay+7-weekday)/7, 2)
+	case 'V':
+		return number(isoWeek, 2)
+	case 'w':
+		return number(weekday, 1)
+	case 'W':
+		return number((yearDay+7-(weekday+6)%7)/7, 2)
+	case 'y':
+		return number(at.Year()%100, 2)
+	case 'Y':
+		return year(at.Year(), 4)
+	case 'z':
+		return self.zone(text)
+	case 'Z':
+		name, _ := at.Zone()
+		if self.swap {
+			name, self.upper = strings.ToLower(name), false
+		}
+		self.word(text, name)
+		return true
+	}
+	return false
+}
+
+// Writes the zone as numbers, with as many colons as %z has before its letter.
+func (self *dateField) zone(text *strings.Builder) bool {
+	_, offset := self.at.Zone()
+	sign := "+"
+	if offset < 0 {
+		sign, offset = "-", -offset
+	}
+	shown := fmt.Sprintf("%02d%02d", offset/3600, offset/60%60)
+	switch long := fmt.Sprintf("%02d:%02d:%02d", offset/3600, offset/60%60, offset%60); {
+	case 3 < self.colons:
+		return false
+	case self.colons == 1:
+		shown = long[:5]
+	case self.colons == 2 || self.colons == 3 && offset%60 != 0:
+		shown = long
+	case self.colons == 3 && offset/60%60 != 0:
+		shown = long[:5]
+	case self.colons == 3:
+		shown = long[:2]
+	}
+	// the zeros before it are the padding
+	short, width := shown, len(shown)
+	for 1 < len(short) && short[0] == '0' && short[1] != ':' {
+		short = short[1:]
+	}
+	width = max(width, self.width-1)
+	switch missing := strings.Repeat(" ", width-len(short)); self.pad {
+	case '-':
+		text.WriteString(sign + short)
+	case '_':
+		text.WriteString(missing + sign + short)
+	default:
+		text.WriteString(sign + strings.ReplaceAll(missing, " ", "0") + short)
+	}
+	return true
 }

@@ -105,12 +105,8 @@ func TestRefusesWhatItCannotRunBeforeItBegins(t *testing.T) {
 		script string
 		says   string
 	}{
-		{script: "touch begun\nfalse | true\necho ${PIPESTATUS[0]}", says: "bash: line 3: PIPESTATUS isn't supported"},
-		{script: "touch begun; exec 3> three", says: "bash: line 1: a script has only the streams 0, 1 and 2 here, not 3"},
-		{script: "touch begun; declare -i n=1", says: "bash: line 1: declare -i isn't supported"},
-		{script: "touch begun; coproc cat", says: "bash: line 1: coproc isn't supported"},
-		{script: "touch begun; declare -A m; [[ -v m[a] ]]", says: "bash: line 1: -v with an array's element isn't supported"},
-		{script: "touch begun; if", says: "bash: line 1: syntax error: "},
+		{script: "touch begun\necho {1..99999999}", says: "bash: line 2: a range of more than"},
+		{script: "touch begun; if", says: "bash: -c: line 2: syntax error: unexpected end of file"},
 	} {
 		files := corpusFiles(t)
 		_, stderr, status := corpusRun(t, files, one.script)

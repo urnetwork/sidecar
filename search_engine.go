@@ -353,7 +353,8 @@ func (self *SearchEngine) Close() {
 }
 
 // §16.10's doc-table filters and time bounds as a confirmation applies them: from, subject, to and title confined to
-// their fields; agent, run and session to a registered class's fields; kind[] to one of its kinds; sidecar to the
+// their fields; agent, run and session to a registered class's fields, an agent's or a run's id in the form that rows have
+// however it is given; kind[] to one of its kinds; sidecar to the
 // row's writer, field 7 in both registries, as rows spell ids (lowercase hex); member to one of the sidecars members
 // names for it; path_prefix to the locator.
 func searchRowFiltersOf(request *SearchRequest, normalizer *indexNormalizer, members func(memberId Id) []Id) (*searchRowFilters, error) {
@@ -410,8 +411,15 @@ func searchRowFiltersOf(request *SearchRequest, normalizer *indexNormalizer, mem
 				filters.fields = append(filters.fields, &searchFieldFilter{field: searchQueryHeaderFields[filter.Name], term: term})
 			}
 		case "agent", "run", "session":
-			name := map[string]string{"agent": "agent", "run": "run_id", "session": "session_ids"}[filter.Name]
-			term, ok, err := searchNewTerm(normalizer, filter.Value)
+			name, value := map[string]string{"agent": "agent", "run": "run_id", "session": "session_ids"}[filter.Name], filter.Value
+			if id, err := ParseId(value); err == nil && filter.Name != "session" {
+				// rows have 32 digits, and an agent's id in another field than its label. A session's id is its harness's own
+				value = hex.EncodeToString(id.Bytes())
+				if filter.Name == "agent" {
+					name = "agent_id"
+				}
+			}
+			term, ok, err := searchNewTerm(normalizer, value)
 			if err != nil {
 				return nil, err
 			}

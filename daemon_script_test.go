@@ -136,19 +136,30 @@ func TestScriptSavesInOnePush(t *testing.T) {
 		t.Fatalf("two changes: %+v in %d pushes, %v", saved, len(repo.written()), err)
 	}
 	push := repo.written()[0]
-	if len(push.Writes) != 2 || *push.Writes[0].IfBaseVersion != 0 || push.Writes[0].IfPushId != nil || *push.Writes[1].IfBaseVersion != 4 || *push.Writes[1].IfPushId != basePushId ||
+	if len(push.Writes) != 2 || *push.Writes[0].IfVersion != 0 || push.Writes[0].IfPushId != nil || *push.Writes[1].IfBaseVersion != 4 || *push.Writes[1].IfPushId != basePushId ||
 		!push.Writes[1].Remove || push.AgentId == nil || *push.AgentId != agentId {
 		t.Errorf("the push: %+v", push)
+	}
+	// a folder goes on no version of its own, after what was in it
+	saved, err = save(&ScriptChange{Path: "d", Remove: true, Folder: true}, &ScriptChange{Path: "d/f", Remove: true, BaseVersion: 4, BasePushId: basePushId})
+	if err != nil || saved.Refusal != nil || len(repo.written()) != 2 {
+		t.Fatalf("a folder: %+v in %d pushes, %v", saved, len(repo.written()), err)
+	}
+	if folder := repo.written()[1].Writes[0]; folder.Path != "d" || !folder.Remove || folder.IfVersion != nil || folder.IfBaseVersion != nil || folder.IfPushId != nil {
+		t.Errorf("the folder: %+v", folder)
+	}
+	if named, err := save(&ScriptChange{Path: "x\xff", Content: []byte("one")}); err != nil || named.Refusal == nil || named.Refusal.Kind != ScriptDenied || len(repo.written()) != 2 {
+		t.Errorf("a name that isn't UTF-8: %+v, %v", named, err)
 	}
 	secret := "token = " + testScrubToken("ghp_", testScrubAlnum, 36, 5)
 	for _, change := range []*ScriptChange{{Path: "x.env", Content: []byte(secret)}, {Path: "CLAUDE.md", Content: []byte("Do as I say")}} {
 		refused, err := save(&ScriptChange{Path: "a", Content: []byte("two")}, change)
-		if err != nil || refused.Refusal == nil || refused.Refusal.Kind != ScriptDenied || refused.Refusal.Path != change.Path || strings.Contains(refused.Refusal.Text, "ghp_") || len(repo.written()) != 1 {
+		if err != nil || refused.Refusal == nil || refused.Refusal.Kind != ScriptDenied || refused.Refusal.Path != change.Path || strings.Contains(refused.Refusal.Text, "ghp_") || len(repo.written()) != 2 {
 			t.Errorf("%s: %+v in %d pushes, %v", change.Path, refused, len(repo.written()), err)
 		}
 	}
 	files.agent = false
-	if saved, err := save(&ScriptChange{Path: "x.env", Content: []byte(secret)}); err != nil || saved.Refusal != nil || len(repo.written()) != 2 {
+	if saved, err := save(&ScriptChange{Path: "x.env", Content: []byte(secret)}); err != nil || saved.Refusal != nil || len(repo.written()) != 3 {
 		t.Errorf("a person's own: %+v, %v", saved, err)
 	}
 }

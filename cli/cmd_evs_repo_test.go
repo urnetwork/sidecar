@@ -46,7 +46,7 @@ func TestEvsLogMarksTheVersionsARepairWroteOver(t *testing.T) {
 	}}
 	history.Versions[5].Removed = true
 	line := func(number uint64, signer sidecar.Id, what string, marks string) string {
-		return fmt.Sprintf("version %d at ref version %d by sidecar %s, 2026-11-15 12:%02d:00Z, %s%s", number, number+10, signer, number, what, marks)
+		return fmt.Sprintf("version %d at ref version %d by sidecar %s, 2026-11-15T12:%02d:00Z, %s%s", number, number+10, signer, number, what, marks)
 	}
 	want := []string{
 		line(7, held, "kept", ", ignored: prefix rule"),
@@ -74,8 +74,8 @@ func TestEvsLogPrintsAnUnmarkedHistoryAsBefore(t *testing.T) {
 		{Version: 1, CommitVersion: 1, SignerSidecarId: signer, Time: at, State: "kept"},
 	}}
 	want := []string{
-		fmt.Sprintf("version 2 at ref version 3 by sidecar %s, 2026-11-15 12:00:00Z, collected", signer),
-		fmt.Sprintf("version 1 at ref version 1 by sidecar %s, 2026-11-15 12:00:00Z, kept", signer),
+		fmt.Sprintf("version 2 at ref version 3 by sidecar %s, 2026-11-15T12:00:00Z, collected", signer),
+		fmt.Sprintf("version 1 at ref version 1 by sidecar %s, 2026-11-15T12:00:00Z, kept", signer),
 	}
 	if got := urEvsLogLines(history); !slices.Equal(got, want) {
 		t.Errorf("ur evs log:\n got %q\nwant %q", got, want)

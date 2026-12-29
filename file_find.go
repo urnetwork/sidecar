@@ -102,6 +102,10 @@ type FileFindArgs struct {
 	// The folder a person searches from, whose own names come first within a
 	// tier. Only their terminal says so, never an agent or an external harness.
 	from string
+	// The results name a repo's files as the tools do, which only their terminal asks for: the apps know them by address.
+	places bool
+	// The path named the network's files (FileFindInPlaces).
+	network bool
 }
 
 // Only the authorized display path crosses the boundary.

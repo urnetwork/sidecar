@@ -333,10 +333,8 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 			fields[self.input] = *stdin
 		}
 	}
-	if strings.HasPrefix(self.name, "evs ") && schema.properties["repo"] != nil {
-		if err := harness.urEvsFields(ctx, self.name, fields); err != nil {
-			return nil, err
-		}
+	if schema.properties["base_version"] != nil {
+		urEvsFields(self.name, fields)
 	}
 	data, err := json.Marshal(fields)
 	if err != nil {

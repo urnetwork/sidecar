@@ -13,7 +13,7 @@ import (
 func TestUrSkillhub(t *testing.T) {
 	yes := true
 	status := &sidecar.SkillsView{On: &yes, DefaultOn: false, Own: []string{"our-lamps"}, Library: &sidecar.SkillLibraryStatus{Kept: true, Counter: 3, MadeMillis: 1798459200000, SkillCount: 2233, ByteCount: 52400000}}
-	wick := sidecar.SkillFound{Name: "wick", Description: "Trim a wick\x1b[2J", Origin: sidecar.SkillOriginLibrary, Repository: "https://github.com/author/lamps", License: "MIT"}
+	wick := sidecar.SkillFound{Name: "wick", Description: "Trim a wick\x1b[2J", Origin: sidecar.SkillOriginLibrary, Repository: "https://git.example/author/lamps", License: "MIT"}
 	for _, one := range []struct {
 		args      []string
 		method    string

@@ -371,6 +371,14 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"urbash/evs_fake_test.go time.Sleep": {
+				since: "2026-12-29",
+				why:   "an EVS that takes a while to answer and to save, beside a script's commands that run at the same time and go on without a clock of a test; the delay proves nothing, what the script reads and leaves does",
+			},
+			"urbash/evs_fake_test.go time.After": {
+				since: "2026-12-29",
+				why:   "as its sleeps: how long the stand-in's answer takes, unless the script ends first",
+			},
 			"sidecar_wake_ends_test.go time.Sleep": {
 				since: "2026-12-28",
 				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",

@@ -41,6 +41,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -139,7 +142,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 	if spec.MultiUse && spec.Tier != McpTierOutward && !spec.MayAct {
 		panic(fmt.Sprintf("mcp.AddTool %q: only a tool that files an outward action takes uses", spec.Name))
 	}
-	inSchema, err := jsonschema.For[In](nil)
+	inSchema, err := jsonschema.For[In](mcpSchemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: input schema: %v", spec.Name, err))
 	}
@@ -171,10 +174,11 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 				"until it is approved; omitted or 1, this call alone",
 		}
 	}
-	outSchema, err := jsonschema.For[Out](nil)
+	outSchema, err := jsonschema.For[Out](mcpSchemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: output schema: %v", spec.Name, err))
 	}
+	mcpToolSchema(reflect.TypeFor[Out](), outSchema)
 	// Resolve the same disjoint command forms that the catalog exposes.
 	if _, ok := any(new(In)).(*mcpEnclaveCommand); ok {
 		mcpEnclaveCommandSchemas(inSchema, outSchema)
@@ -228,6 +232,40 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 	})
 }
 
+// How a schema is made of a Go type: what writes itself as text is text, where its bytes would be a list of numbers.
+var mcpSchemaOptions = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[sidecar.Id](): {Type: "string"},
+	reflect.TypeFor[[]byte]():     {Types: []string{"null", "string"}},
+}}
+
+// Takes out of schema, which is of a value of type held, the members that a tool never answers with: those that a struct
+// has for the apps alone, which it marks with tool:"-".
+func mcpToolSchema(held reflect.Type, schema *jsonschema.Schema) {
+	if schema == nil {
+		return
+	}
+	switch held.Kind() {
+	case reflect.Pointer:
+		mcpToolSchema(held.Elem(), schema)
+	case reflect.Slice, reflect.Array:
+		mcpToolSchema(held.Elem(), schema.Items)
+	case reflect.Map:
+		mcpToolSchema(held.Elem(), schema.AdditionalProperties)
+	case reflect.Struct:
+		for _, field := range reflect.VisibleFields(held) {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			switch {
+			case name == "" || name == "-" || !field.IsExported():
+			case field.Tag.Get("tool") == "-":
+				delete(schema.Properties, name)
+				schema.PropertyOrder = slices.DeleteFunc(schema.PropertyOrder, func(ordered string) bool { return ordered == name })
+			default:
+				mcpToolSchema(field.Type, schema.Properties[name])
+			}
+		}
+	}
+}
+
 // The outputSchema every tool declares: the envelope, its data the handler's output, either form validating
 // (result.go). acts says that the tool can pass the gate, which done_before is of.
 func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool, acts bool) *jsonschema.Schema {
@@ -246,9 +284,9 @@ func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool, acts bool) *
 			"offline": {
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
-					"holder":       {Type: "string"},
-					"holder_id":    {Type: "string"},
-					"since_millis": {Type: "integer", Minimum: jsonschema.Ptr(0.0)},
+					"holder":    {Type: "string"},
+					"holder_id": {Type: "string"},
+					"since":     {Type: "string"},
 				},
 				Required: []string{"holder", "holder_id"},
 			},
@@ -312,7 +350,7 @@ func mcpImportPrivateHits(network McpToolNetwork, value any) bool {
 				return true
 			}
 			if hit.Doc.Type == "file" {
-				id, err := sidecar.ParseId(hit.RepoId)
+				id, _, err := hit.Place()
 				if err != nil || mcpImportPrivateRepo(network.RepoKind(id)) {
 					return true
 				}

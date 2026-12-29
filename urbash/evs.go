@@ -24,7 +24,7 @@ type Evs interface {
 	Repos(ctx context.Context) ([]*Repo, error)
 	// A folder's children, "" for the repository's own.
 	List(ctx context.Context, place *Place) ([]*Entry, error)
-	// A file's newest version, with its size where that is wanted.
+	// A file's newest version, with its size where that is wanted, or a folder's.
 	Stat(ctx context.Context, place *Place, sized bool) (*Version, error)
 	Read(ctx context.Context, place *Place, out io.Writer) (*Version, error)
 	// Saves changes of one repository with one signed push, all of them or none, and answers each one's new version.
@@ -74,8 +74,16 @@ type Change struct {
 	Path    string
 	Content []byte
 	Remove  bool
+	// With Remove, a folder: it is saved with the removal of all that is in it, or once it is empty. EVS keeps one whose
+	// last file went, as a disk does.
+	Folder bool
 	// The version it was made on, nil for a file that wasn't there. Another one there now is ErrChanged.
 	Base *Version
+
+	// How often the script had saved the path when Base was read. Where it has since, that is what this one goes on.
+	saveCount int
+	// The open file whose content this is, nil for none.
+	opened *openFile
 }
 
 // The limits of the files of a script. DefaultSettings gives a desktop's; a phone and a page pass smaller ones.

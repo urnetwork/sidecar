@@ -1,0 +1,300 @@
+# Commands that put lines in order.
+
+## sort
+normal: sort words.txt
+normal: sort -r words.txt
+normal: sort -n mixed.txt
+normal: sort -rn nums.txt
+normal: sort -nr -k2 table.txt
+normal: sort -k2,2n -k1,1r table.txt
+normal: sort -k2,2nr -k1,1 table.txt
+normal: sort -k 2 table.txt
+normal: sort -k2n table.txt
+normal: sort -k1,1 -k2,2n table.txt
+normal: sort -k1.2,1.3 words.txt
+normal: sort -k1.2 words.txt
+normal: sort -t: -k3n colon.txt
+normal: sort -t: -k3,3n colon.txt
+normal: sort -t : -k 2,2 colon.txt
+normal: sort -t, -k3 -n stock.csv
+normal: sort -t, -k2,2 stock.csv
+normal: sort -t $'\t' -k2,2 tabs.txt
+normal: sort -t ' ' -k2,2n -s table.txt
+normal: sort -s -k2,2n table.txt
+normal: sort -h sizes.txt
+normal: sort -hr sizes.txt
+normal: sort -V versions.txt
+normal: sort -rV versions.txt
+normal: sort -M months.txt
+normal: sort -g mixed.txt
+normal: sort -f words.txt
+normal: sort -fu words.txt
+normal: sort -d stock.csv
+normal: sort -u words.txt
+normal: sort -u -k2,2 table.txt
+normal: sort -u -n mixed.txt
+normal: sort -b spaces.txt
+normal: sort -c sorted.txt; echo $?
+normal: sort -C sorted.txt; echo $?
+normal: sort -m sorted.txt sorted2.txt
+normal: sort -mu sorted.txt sorted2.txt
+normal: sort a.txt b.txt
+normal: sort *2.txt b.txt
+normal: cat words.txt | sort | uniq -c | sort -rn
+normal: cat words.txt | sort | uniq -c | sort -k1,1nr -k2
+normal: sort -o out.txt words.txt; cat out.txt
+normal: sort --output=out.txt words.txt b.txt; cat out.txt
+normal: sort --reverse --numeric-sort nums.txt
+normal: sort --field-separator=: --key=3 --numeric-sort colon.txt
+normal: sort --unique --ignore-case words.txt
+normal: sort --key=2,2n --stable table.txt
+normal: sort --sort=human-numeric sizes.txt
+normal: sort --sort=version versions.txt
+normal: sort --sort=month months.txt
+normal: sort --human-numeric-sort --reverse sizes.txt
+normal: sort --version-sort versions.txt
+normal: sort --check sorted.txt; echo $?
+normal: sort --parallel=2 -S 10M -T /tmp words.txt
+normal: printf 'b\0a\0' | sort -z | od -c
+normal: printf 'b.txt\0a.txt\0' | sort --files0-from=-
+normal: sort -t. -k1,1n -k2,2n -k3,3n -k4,4n <<< $'10.0.0.2\n9.1.1.1\n10.0.0.10'
+normal: sort -k3,3nr -k2,2n rows.txt | head -n 4
+normal: sort -R words.txt | sort | cmp - <(sort words.txt); echo $?
+normal: sort -nk2 table.txt
+normal: sort -rnk2,2 table.txt
+normal: sort -t: -nk3 colon.txt
+normal: sort -u -t: -k2,2 colon.txt
+normal: sort words.txt > w; mv w words.txt; cat words.txt
+empty: sort empty.txt
+empty: printf '' | sort -u
+empty: sort -c empty.txt; echo $?
+empty: sort -m empty.txt empty.txt
+empty: sort empty.txt -o out.txt; wc -c out.txt
+error: sort missing.txt
+error: sort a.txt missing.txt b.txt
+error: sort dir
+error: sort a.txt dir
+error: sort -k0 a.txt
+error: sort -k a a.txt
+error: sort -k 1,0 a.txt
+error: sort -k 1.0 a.txt
+error: sort -k 1x a.txt
+error: sort -k '' a.txt
+error: sort -k
+error: sort -k -1 a.txt
+error: sort -t ab a.txt
+error: sort -t '' a.txt
+error: sort -t
+error: sort -t: -t, a.txt
+error: sort -o
+error: sort -o dir a.txt
+error: sort -o /evs/out.txt a.txt
+error: sort -o no/such/folder/out.txt a.txt
+error: sort -o x -o y a.txt
+error: sort -S abc a.txt
+error: sort -ng a.txt
+error: sort -nM a.txt
+error: sort -k1,1nh a.txt
+error: sort -hV a.txt
+error: sort -c a.txt b.txt
+error: sort -c -o out.txt a.txt
+error: sort -cC a.txt
+error: sort --sort=bad a.txt
+error: sort --check=bad a.txt
+error: sort --parallel=0 a.txt
+error: sort --batch-size=1 a.txt
+error: sort --files0-from=missing.txt
+error: printf 'b.txt\0' | sort --files0-from=- a.txt
+error: sort --no-such-option a.txt
+error: sort -x a.txt
+error: sort 'no such file.txt'
+error: sort /evs/keys/secret
+error: sort < missing.txt
+error: sort -C words.txt; echo $?
+error: sort -c -n mixed.txt
+error: sort --random-source=missing.txt -R a.txt
+corner: sort noend.txt
+corner: sort noend.txt b.txt
+corner: sort newline.txt
+corner: sort blank.txt | cat -A
+corner: sort -c words.txt
+corner: sort -cu words.txt
+corner: sort -cu <<< $'a\na'
+corner: sort -cr words.txt
+corner: sort -c -k2,2n table.txt
+corner: sort --check=quiet words.txt; echo $?
+corner: sort --check=diagnose-first words.txt
+corner: sort -u words.txt words.txt
+corner: sort -o words.txt words.txt; cat words.txt
+corner: sort words.txt > words.txt; wc -c words.txt
+corner: sort -z < bin.dat | od -c
+corner: sort bin.dat | od -c
+corner: sort - < words.txt
+corner: echo m | sort - b.txt
+corner: sort -- -dash.txt b.txt
+corner: sort -r -- -dash.txt b.txt
+corner: sort 'with space.txt' 'a*b.txt' .hidden
+corner: sort words.txt -r
+corner: sort words.txt -n -r nums.txt | head -n 3
+corner: sort -r -k2,2n table.txt
+corner: sort -s -r -k2,2n table.txt
+corner: sort -k2,2 table.txt
+corner: sort -k2b,2 spaces.txt
+corner: sort -k 2,1 table.txt
+corner: sort -k 9 table.txt
+corner: sort -k1,1.0 words.txt
+corner: sort -k1.5,1.6 -s words.txt
+corner: sort -k2.2b,2.3 table.txt
+corner: sort -t: -k2.1,2.1r -k1,1 colon.txt
+corner: sort -t: -k4 colon.txt
+corner: sort -t '\0' -k2 bin.dat | od -c
+corner: sort -n -k1.4 versions.txt
+corner: sort -ru -k2,2n table.txt
+corner: sort -n <<< $'1,000\n999\n-0\n0\n+5\n.5\n0x10\n - 3\n--1'
+corner: sort -g <<< $'nan\ninf\n-inf\n1e-3\n0x10\n+5\nabc\n-1.5e2'
+corner: sort -h <<< $'1.5K\n1500\n2k\n1M\n-1K\n0.5G\n900K\n1Ki'
+corner: sort -M <<< $'  feb 2\nJAN 1\nDecember\nmay\n\nJunk'
+corner: sort -V <<< $'a-1.0.tar.gz\na-1.0.1.tar.gz\na-1.10\na-1.9\n1.0~beta\n1.0\n1.0-1\n.x\nfile10\nfile9\nfile09'
+corner: sort -d <<< $'a-b\nab\na b\na.a'
+corner: sort -i <<< $'a\001b\naa\nac'
+corner: sort -df <<< $'B-1\nb2\na 3\nA1'
+corner: sort -f <<< $'b\nB\na\nA'
+corner: sort -b -k2 <<< $'x   b\nx a'
+corner: sort -k2 <<< $'x   b\nx a'
+corner: sort <<< $'_b\nZ\na\n1\n~\n \nB'
+corner: sort utf8.txt words.txt a.txt
+corner: LC_ALL=C.UTF-8 sort <<< $'é\nz\ne\nZ'
+corner: sort crlf.txt b.txt | od -c
+corner: sort -n nums.txt -o nums.txt; tail -n 2 nums.txt
+corner: seq 20000 -1 1 | sort -n | head -n 2; echo ${PIPESTATUS[@]}
+corner: seq 100000 | sort | head -n 3; echo ${PIPESTATUS[1]}
+corner: seq 20000 | sort -r | tail -n 1
+corner: sort -m words.txt b.txt
+corner: sort +1 table.txt
+corner: sort -k2,2n -k2,2 table.txt
+corner: sort -k1nr nums.txt | head -n 2
+corner: sort --random-source=rows.txt -R sorted.txt
+corner: sort -R --random-source=<(yes) words.txt
+corner: sort -n -t. -k2 <<< $'a.10\na.9\nb.1'
+corner: sort --debug -k2n table.txt | head -n 6
+corner: head -c 100000 /dev/zero | tr '\0' x | sort - b.txt | wc
+corner: sort -u -o words.txt words.txt; cat words.txt
+corner: sort *2.txt -k1.3
+corner: sort dir/in.txt ../lamps/b.txt
+normal: sort -t: -k2,2 -k1,1r colon.txt; sort -t: -k3,3nr colon.txt; sort -k2.2b spaces.txt; sort -k1b,1 spaces.txt; sort -k2nr,2 table.txt; sort -r -k2,2n table.txt
+normal: sort -m sorted.txt sorted2.txt; sort -mu sorted.txt sorted2.txt; sort -mr words.txt sorted.txt; sort -mn nums.txt mixed.txt
+normal: sort --debug table.txt; sort --debug -s -k2,2 table.txt; sort --debug -n nums.txt | head -n 6; sort --debug -t: -k2,2 -k3,3n colon.txt | head -n 8
+normal: sort --debug -M months.txt; sort --debug -h sizes.txt; sort --debug -g mixed.txt; sort --debug tabs.txt
+normal: sort -o new.txt a.txt; cat new.txt; sort -o a.txt a.txt b.txt; cat a.txt
+error: sort -k 1.a a.txt; sort -k 1, a.txt; sort -k .1 a.txt; sort -k 1,2,3 a.txt; sort -k 0.1 a.txt; sort -k1nx a.txt; sort +1 -2x a.txt
+error: sort -t '' a.txt; sort -t é a.txt; sort -S 1x a.txt; sort -S 1Y a.txt; sort -S '' a.txt; sort --parallel=x a.txt; sort --batch-size=x a.txt
+error: sort -dn a.txt; sort -Rn a.txt; sort -k1,1fn a.txt; sort -nMh a.txt; sort -ig a.txt; sort -bdfirn a.txt; sort -n --sort=month a.txt; sort -Co x a.txt
+error: sort -c - < words.txt; sort -cu <(printf 'a\na\n') 2>/dev/null; echo $?; sort --check=q words.txt; echo $?; sort -cr words.txt; sort -c -k2n table.txt; sort -c dir
+error: sort ''; sort -o '' a.txt; sort -o dir a.txt; sort -o no/x a.txt; sort a.txt missing.txt b.txt
+error: sort dir -o x; ls x; sort missing.txt -o y; ls y
+error: sort --files0-from=empty.txt; printf '\0b.txt\0' | sort --files0-from=-; printf -- '-\0' | sort --files0-from=-; sort --files0-from=dir
+error: sort -R --random-source=empty.txt a.txt; sort -R --random-source=dir a.txt; sort --r; sort --sort= a.txt; sort --debug -c a.txt; sort --debug -o x a.txt
+corner: sort +0 -1 table.txt; sort +1n table.txt; sort +0.1 table.txt; sort +1 -2r table.txt; sort +1.1 -1.2 table.txt
+corner: sort --debug +1 -2 table.txt | head -n 3; sort --debug -k 3,2 table.txt | head -n 3; sort --debug -k 9 a.txt; sort --debug -k1.2,1.3 table.txt | head -n 3
+corner: sort --debug -k2,2n -r table.txt | head -n 4; sort --debug -k2,2nr -k1,1 -d table.txt | head -n 5; sort --debug -t. -k1n versions.txt | head -n 3; sort --debug -rs -k1,1 table.txt | head -n 4
+corner: sort -g <<< $'0x1p4\n15\n0x\n1e5\n.5\n5.\n-.5\n1e\ninfinity\nnan(12)\n-nan\n9007199254740993\n9007199254740992\n--3\n1_000\n1e400\n1e401'
+corner: sort -h <<< $'1k\n1M\n1.5K\n-1K\n-2M\n0K\n0\n5\n1Ki\n1m\n.5G\n5.K\nabc\n 2K\n1R\n1Q'; sort -n <<< $'-0\n0\n-\n.\n.5\n-.5\n+1\n1,000\n00012\n12\n1e3\n-00.10\n-0.1'
+corner: sort -V <<< $'a.b\na\na.1\na1.b.c\na~\na.tar.gz\n..\n.\n.a\n.b1\n.b01\n1.0a\n1.0\n1.00\n1-0\nab\naB\nfoo.10x\nfoo.9x\nx.1.2~\nx.1.2'; sort -Vu <<< $'1.0\n1.00\n1.000'
+corner: sort -d <<< $'a-b\nab\na b\n_a\nA'; sort -df <<< $'B\na_\nA\nb-'; sort -fu <<< $'b\nB\na\nA'; sort -r -k1,1f <<< $'b\nB\na\nA'; sort -f <<< $'\303\251\n\303\211'
+corner: sort -R -k2 --random-source=rows.txt table.txt; sort -R -u --random-source=rows.txt words.txt; sort -Rf --random-source=rows.txt words.txt; sort -Rr --random-source=rows.txt words.txt
+corner: sort b.txt > b.txt; cat b.txt; sort -m a.txt a.txt -o a.txt; cat a.txt; sort -c -z <(printf 'b\0a\0') 2>/dev/null; echo $?
+normal: sort --version | head -n 1; sort --help | head -n 1
+differs: --version says that the command is ur bash's, and which release it does as
+error: sort -c <(printf 'b\na\n'); echo $?; sort -c <(printf 'a\n') <(printf 'b\n'); echo $?
+corner: LC_ALL=C.UTF-8 sort --debug b.txt
+differs: a script has the messages of the C locale whatever its locale is; the order is the same one in both
+
+## uniq
+normal: uniq words.txt
+normal: uniq -c sorted.txt
+normal: sort words.txt | uniq
+normal: sort words.txt | uniq -c
+normal: sort words.txt | uniq -d
+normal: sort words.txt | uniq -u
+normal: sort words.txt | uniq -D
+normal: sort words.txt | uniq -cd
+normal: sort words.txt | uniq -cu
+normal: sort -f words.txt | uniq -i
+normal: sort -f words.txt | uniq -ci
+normal: sort -f words.txt | uniq -di
+normal: sort words.txt | uniq -c | sort -rn | head -n 1
+normal: sort -k2 table.txt | uniq -f 1
+normal: sort -k2 table.txt | uniq -f1 -c
+normal: sort table.txt | uniq -w 3
+normal: sort table.txt | uniq -w3 -D
+normal: uniq -s 2 <<< $'1 a\n2 a\n3 b'
+normal: uniq -f 1 -s 1 -w 1 <<< $'x ab\ny ac\nz bc'
+normal: sort words.txt | uniq --count --repeated
+normal: sort words.txt | uniq --unique
+normal: sort words.txt | uniq --all-repeated=separate
+normal: sort words.txt | uniq --all-repeated=prepend
+normal: sort words.txt | uniq --group
+normal: sort words.txt | uniq --group=both
+normal: sort words.txt | uniq --group=prepend
+normal: sort words.txt | uniq --group=append
+normal: uniq --ignore-case --skip-fields=0 --skip-chars=0 --check-chars=1 words.txt
+normal: uniq sorted.txt out.txt; cat out.txt
+normal: sort words.txt | uniq - out.txt; cat out.txt
+normal: printf 'a\0a\0b\0' | uniq -z -c | od -c
+empty: uniq empty.txt
+empty: printf '' | uniq -c
+empty: uniq -d sorted.txt; echo $?
+empty: uniq -D sorted.txt
+empty: uniq -u <<< $'a\na'
+empty: uniq --group empty.txt
+error: uniq missing.txt
+error: uniq dir
+error: uniq a.txt b.txt c.txt
+error: uniq -w abc a.txt
+error: uniq -f abc a.txt
+error: uniq -s -1 a.txt
+error: uniq -w
+error: uniq -c -D words.txt
+error: uniq --group -c words.txt
+error: uniq --group -d words.txt
+error: uniq --group=bad words.txt
+error: uniq --all-repeated=bad words.txt
+error: uniq -x a.txt
+error: uniq --no-such-option a.txt
+error: uniq words.txt /evs/out.txt
+error: uniq words.txt dir
+error: uniq words.txt no/such/folder/out.txt
+error: uniq 'no such file.txt'
+error: uniq /evs/keys/secret
+corner: uniq -i words.txt
+corner: printf 'a\na' | uniq -c
+corner: printf 'a\na' | uniq | od -c
+corner: uniq noend.txt | od -c
+corner: uniq blank.txt
+corner: uniq -c blank.txt
+corner: uniq newline.txt | od -c
+corner: uniq -d -u words.txt; echo $?
+corner: uniq words.txt words.txt; wc -c words.txt
+corner: uniq -w 0 words.txt
+corner: uniq -f 9 words.txt
+corner: uniq -s 100 words.txt
+corner: uniq -c -w 2 -f 1 table.txt
+corner: uniq -1 table.txt
+corner: uniq +1 table.txt
+corner: uniq -f1 <<< $'a  x\nb x\nc\tx'
+corner: uniq - < words.txt
+corner: uniq -- -dash.txt
+corner: uniq 'with space.txt'
+corner: uniq <<< $'a\na \n a\na'
+corner: uniq crlf.txt | od -c
+corner: uniq -i <<< $'\303\211\n\303\251'
+corner: uniq bin.dat | od -c
+corner: yes | head -n 12345 | uniq -c
+corner: seq 100000 | uniq | head -n 1; echo ${PIPESTATUS[1]}
+normal: uniq -c -d words.txt; uniq --group=append -w1 words.txt; uniq --all-repeated=separate -z <(printf 'a\0a\0b\0b\0') | od -c
+error: uniq -f x a.txt; uniq -f -1 a.txt; uniq -s 1x a.txt; uniq -w '' a.txt; uniq a.txt b c; uniq words.txt no/x; uniq --s
+error: uniq --group= words.txt; uniq --group -u words.txt; uniq --all-repeated -c words.txt; uniq < dir
+error: uniq dir out; ls out; uniq missing.txt out2; ls out2
+corner: uniq -1 -2 table.txt; uniq -12 table.txt; uniq +1 -c table.txt; uniq +1 +2 table.txt; uniq -- +1
+corner: uniq -D -u words.txt; uniq -d -u words.txt; uniq -D -d words.txt; uniq -f 99999999999999999999 words.txt; uniq -w 0 words.txt; uniq -f 1 -c blank.txt
+corner: uniq -c <(printf 'a\na') | od -c; uniq words.txt words.txt; cat words.txt; uniq -cz <(printf 'a\0a') | od -c

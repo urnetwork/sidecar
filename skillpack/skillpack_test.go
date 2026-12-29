@@ -39,7 +39,7 @@ func testSource(skills ...testSkill) fstest.MapFS {
 		}
 		repository := skill.repository
 		if repository == "" {
-			repository = "https://github.com/author/skills"
+			repository = "https://git.example/author/skills"
 		}
 		license := skill.license
 		if license == "" {
@@ -93,7 +93,7 @@ func TestSourceLeavesOutWhatMayNotBePassedOn(t *testing.T) {
 	source := testSource(
 		testSkill{id: "Oil Lamps!", text: skillText("oil", "Trim a lamp", "Trim the wick."), files: map[string]string{"notes/more.md": "more\n"}},
 		testSkill{id: "nested", folder: "skills/Oil Lamps!/inner", text: skillText("nested", "Inside another", "Words.")},
-		testSkill{id: "stack", repository: "https://github.com/garrytan/gstack", text: skillText("stack", "d", "w")},
+		testSkill{id: "stack", repository: "https://git.example/author/stack", text: skillText("stack", "d", "w")},
 		testSkill{id: "eclipse", license: "MIT AND EPL-2.0", text: skillText("eclipse", "d", "w")},
 		testSkill{id: "two-free", license: "MIT, Apache-2.0", text: skillText("two-free", "Two licences", "w")},
 		testSkill{id: "headless", text: "# No front matter\n"},
@@ -104,7 +104,9 @@ func TestSourceLeavesOutWhatMayNotBePassedOn(t *testing.T) {
 		testSkill{id: "folded", text: "---\nname: folded\ndescription: >-\n  Over two\n  lines\nlicense: MIT\n---\nw\n"},
 		testSkill{id: "gone"},
 	)
-	skills, leftOut, err := ReadSource(source, DefaultSettings(), nil)
+	settings := DefaultSettings()
+	settings.LeftOutRepositories = []string{"git.example/author/stack"}
+	skills, leftOut, err := ReadSource(source, settings, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +133,7 @@ func TestSourceLeavesOutWhatMayNotBePassedOn(t *testing.T) {
 	}
 	// one that was withdrawn goes by its name or by its digest
 	digest := skills[0].Digest
-	if left, _, err := ReadSource(source, DefaultSettings(), []string{"keys", digest}); err != nil || len(left) != len(skills)-2 {
+	if left, _, err := ReadSource(source, settings, []string{"keys", digest}); err != nil || len(left) != len(skills)-2 {
 		t.Errorf("%d skills after two were withdrawn, %v", len(left), err)
 	}
 }

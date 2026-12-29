@@ -22,14 +22,16 @@ import (
 
 // Shared by find, rg --files and the journal. No callback holds stateLock.
 type workspaceNames struct {
-	enclave   bool
-	remotes   map[string]*fileCandidate
-	stateLock sync.Mutex
-	paths     map[string]*fileCandidate
-	ignores   map[string][]byte
-	gitRoots  map[string]bool
-	turns     []*fileTurn
-	deviceId  Id
+	enclave bool
+	remotes map[string]*fileCandidate
+	// how else the paths of remotes are written, by what they start with, and what remotes has there
+	remoteRoots map[string]string
+	stateLock   sync.Mutex
+	paths       map[string]*fileCandidate
+	ignores     map[string][]byte
+	gitRoots    map[string]bool
+	turns       []*fileTurn
+	deviceId    Id
 	// One layout for every find, made without holding stateLock. See file_names_layout.go.
 	layoutLock sync.Mutex
 	layout     *fileNamesLayout
@@ -134,20 +136,22 @@ func (self *workspaceNames) row(name string) *fileCandidate {
 
 // One point-in-time image. Values are never changed after publication.
 type workspaceSnapshot struct {
-	enclave  bool
-	remotes  map[string]*fileCandidate
-	paths    map[string]*fileCandidate
-	ignores  map[string][]byte
-	gitRoots map[string]bool
-	turns    []*fileTurn
-	deviceId Id
+	enclave bool
+	remotes map[string]*fileCandidate
+	// see workspaceNames
+	remoteRoots map[string]string
+	paths       map[string]*fileCandidate
+	ignores     map[string][]byte
+	gitRoots    map[string]bool
+	turns       []*fileTurn
+	deviceId    Id
 }
 
 // A short critical section suffices because all of the rows are immutable.
 func (self *workspaceNames) snapshot() *workspaceSnapshot {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return &workspaceSnapshot{enclave: self.enclave, remotes: maps.Clone(self.remotes), paths: maps.Clone(self.paths), ignores: maps.Clone(self.ignores), gitRoots: maps.Clone(self.gitRoots), turns: slices.Clone(self.turns), deviceId: self.deviceId}
+	return &workspaceSnapshot{enclave: self.enclave, remotes: maps.Clone(self.remotes), remoteRoots: maps.Clone(self.remoteRoots), paths: maps.Clone(self.paths), ignores: maps.Clone(self.ignores), gitRoots: maps.Clone(self.gitRoots), turns: slices.Clone(self.turns), deviceId: self.deviceId}
 }
 
 // The existing rg walker supplies all globs, type filters, diagnostics and
@@ -265,6 +269,7 @@ func (self *workspaceNames) linkIndex() *FileLinkIndex {
 	for _, candidate := range snapshot.remotes {
 		index.addRemote(candidate)
 	}
+	index.otherRoots = snapshot.remoteRoots
 	return index
 }
 

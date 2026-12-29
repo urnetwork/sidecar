@@ -48,7 +48,7 @@ func (self *attachedVault) decode(data json.RawMessage, into any) error {
 // Resolve the thread from its authenticated repo on every use. A locally
 // supplied display copy is never a source of permission or run state.
 func (self *attachedVault) task(ctx context.Context, id string) (*attachedCard, error) {
-	threadId, err := ParseAgentThreadId(id)
+	threadId, err := ParseAgentThreadId(ToolIdDigits(id))
 	if err != nil {
 		return nil, errAttachedInput
 	}

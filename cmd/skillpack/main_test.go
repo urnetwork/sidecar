@@ -22,7 +22,7 @@ func writeSource(t *testing.T, count int, over map[string]string) string {
 	table := "skill_group,skill_id,license,source_link,local_path\n"
 	for i := range count {
 		name := fmt.Sprintf("lamp-%03d", i)
-		table += "g," + name + ",MIT,https://github.com/author/lamps,SkillHub/skills/" + name + "/SKILL.md\n"
+		table += "g," + name + ",MIT,https://git.example/author/lamps,SkillHub/skills/" + name + "/SKILL.md\n"
 		files["skills/"+name+"/SKILL.md"] = "---\nname: " + name + "\ndescription: Care of " + name + "\n---\nTrim it.\n"
 	}
 	files["skillhub_source_licenses.csv"] = table

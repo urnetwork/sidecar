@@ -57,7 +57,7 @@ type testSkillsHost struct {
 	kept    []bool
 }
 
-var testSkillWick = SkillFound{Name: "wick", Description: "Trim a wick", Origin: SkillOriginLibrary, Repository: "https://github.com/author/lamps", License: "MIT"}
+var testSkillWick = SkillFound{Name: "wick", Description: "Trim a wick", Origin: SkillOriginLibrary, Repository: "https://git.example/author/lamps", License: "MIT"}
 
 func (self *testSkillsHost) Find(_ context.Context, needed string, count int, own []*SkillEntry, library bool) ([]*SkillFound, error) {
 	self.library = append(self.library, library)
@@ -255,7 +255,7 @@ func TestSkillGetAndRemove(t *testing.T) {
 	if !slices.Equal(files(), []string{"own/wick/SKILL.md", "own/wick/scripts/trim.sh", "own/wick/source.json"}) {
 		t.Errorf("the copy: %v", files())
 	}
-	if source := string(repo.files["own/wick/source.json"].content); !strings.Contains(source, "github.com/author/lamps") || !strings.Contains(source, `"d1"`) || !strings.Contains(source, "MIT") {
+	if source := string(repo.files["own/wick/source.json"].content); !strings.Contains(source, "git.example/author/lamps") || !strings.Contains(source, `"d1"`) || !strings.Contains(source, "MIT") {
 		t.Errorf("where it came from: %s", source)
 	}
 	if err := skills.SetLibrary(ctx, Id{}, false); err != nil {

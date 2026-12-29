@@ -1315,7 +1315,7 @@ func (self *AgentsClient) SendAsPerson(ctx context.Context, args *AgentPersonSen
 			return nil, err
 		}
 	}
-	refs, err := agentToolRefs(args.Refs)
+	refs, err := agentToolRefs(args.Refs, NewEvsPlaces(&EvsPlacesArgs{}))
 	if err != nil {
 		return nil, err
 	}
@@ -1352,9 +1352,9 @@ func (self *AgentsClient) SendAsPerson(ctx context.Context, args *AgentPersonSen
 // named, or taken from the replied message's provenance (agentsReplyRecipient), and written as the person's.
 func (self *AgentsClient) personContinue(ctx context.Context, place *agentsPlace, args *AgentPersonSendArgs, send *AgentSendArgs,
 	toAll bool) (*AgentSendResult, error) {
-	thread, err := ParseAgentThreadId(args.Thread)
+	thread, err := agentToolThread(args.Thread)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+		return nil, err
 	}
 	repoId, read, err := agentsThreadRepo(ctx, self, "", thread)
 	if err != nil {
@@ -1465,9 +1465,9 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 	threads := []*AgentThreadRead{}
 	notRead := 0
 	if args.Thread != "" {
-		thread, err := ParseAgentThreadId(args.Thread)
+		thread, err := agentToolThread(args.Thread)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+			return nil, err
 		}
 		_, read, err := agentsThreadRepo(ctx, self, "", thread)
 		if err != nil {

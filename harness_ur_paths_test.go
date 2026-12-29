@@ -11,46 +11,53 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// HSTR-17. Bind an operand to the actual built-in's schema and write through its native handler.
-// The same URL fails before execution when the repo is no longer in the readable set.
+// HSTR-17. A command's operand goes to the tool as it is, and the tool reads the place that it names. An address of another
+// network, a path that climbs and a repo beside another's path write nothing, nor does a repo without a current grant.
 func TestHarnessUrEvsUsesAdmittedRemote(t *testing.T) {
 	network := newHarnessTestNetwork()
 	id, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	network.names = map[Id]string{id: "notes"}
 	world := newHarnessDesignTestWorld(t, network, nil, nil)
 	agent := &harnessAgent{harness: world.harness, spec: &HarnessAgentSpec{}, strength: HarnessStrengthWeak, profile: HarnessProfileLocal}
 	network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
-		return map[Id]EvsRepoRemote{id: {Url: "ur://acme/notes"}}
+		return map[Id]EvsRepoRemote{id: {Url: "ur://acme/id:" + id.String()}}
 	}
-	resolve := func(line string) (*harnessUrInvocation, error) {
+	run := func(line string) error {
 		args, err := json.Marshal(map[string]string{"command": line, "stdin": "Today’s plan"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args)
+		call, err := agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args)
+		if err != nil {
+			return err
+		}
+		if call.spec.Name != HarnessToolEvsWrite {
+			t.Fatalf("%s goes to %s", line, call.spec.Name)
+		}
+		_, err = world.call(t, call.spec.Name, string(call.args))
+		return err
 	}
-	for _, line := range []string{"evs write ur://other/notes/today.md", "evs write ur://acme/notes/../today.md", "evs write ur://acme/notes/./today.md", "evs write ur://acme/notes/today//file", "evs write ur://acme/notes/a --repo other"} {
-		if _, err := resolve(line); err == nil {
-			t.Fatalf("resolved %q", line)
+	for _, line := range []string{"evs write ur://other/notes/today.md", "evs write ur://acme/notes/../today.md", "evs write ur://acme/notes/a --repo other", "evs write ur://acme/zebra/a"} {
+		if err := run(line); err == nil || len(repo.writes) != 0 {
+			t.Fatalf("%q wrote %d files, %v", line, len(repo.writes), err)
 		}
 	}
 	const line = "evs write ur://acme/notes/today.md"
-	call, err := resolve(line)
-	if err != nil || call.spec.Name != HarnessToolEvsWrite {
-		t.Fatalf("bad dispatch: %v", err)
-	}
-	if _, err := world.call(t, call.spec.Name, string(call.args)); err != nil {
+	if err := run(line); err != nil {
 		t.Fatal(err)
 	}
 	if stored := repo.files["today.md"]; stored == nil || string(stored.content) != "Today’s plan" || len(repo.writes) != 1 || *repo.writes[0].Writes[0].IfBaseVersion != 0 {
 		t.Fatal("the native path, body or expected base version changed")
 	}
-	// the same repo by its network's id, which another device may have shown
-	if call, err := resolve("evs write " + EvsRepoIdUrl(network.Identity(), id) + "/notes/other.md"); err != nil || call.spec.Name != HarnessToolEvsWrite {
-		t.Fatalf("the repo's address by the network's id: %v", err)
+	// the same repo by its network's id, which another device may have shown, and as the tools write it
+	for name, line := range map[string]string{"notes/other.md": "evs write " + EvsRepoIdUrl(network.Identity(), id) + "/notes/other.md", "more.md": "evs write /evs/notes/./more.md"} {
+		if err := run(line); err != nil || repo.files[name] == nil {
+			t.Fatalf("%s: %v", line, err)
+		}
 	}
-	network.refused[protocol.AclAction_ACL_ACTION_READ] = map[Id]bool{id: true}
-	if _, err := resolve(line); err == nil {
-		t.Fatal("matched a remote without a current grant")
+	network.refused[protocol.AclAction_ACL_ACTION_WRITE] = map[Id]bool{id: true}
+	if err := run("evs write ur://acme/notes/late.md"); err == nil || repo.files["late.md"] != nil {
+		t.Fatal("wrote without a current grant")
 	}
 }
 

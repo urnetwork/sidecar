@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -121,10 +122,49 @@ func TestRunawayScriptsEnd(t *testing.T) {
 		{script: "yes | sort"},
 		{script: "awk 'BEGIN{while(1);}'", err: ErrTimeout},
 		{script: "jq -n '[range(1e12)]|length'", err: ErrTimeout},
+		{script: "jq -n 'reduce range(1e12) as $x (0; . + $x)'", err: ErrTimeout},
+		{script: "yes | jq -R . > /dev/null", err: ErrTimeout},
+		{script: "echo 'while (1) x += 1' | bc", err: ErrTimeout},
+		{script: "echo '9^9^9^9' | bc"},
+		{script: "yes | rg -c zebra", err: ErrTimeout},
+		{script: "yes | xargs -n1 true", err: ErrTimeout},
+		{script: "yes | grep -E '(y*)*\\1b'", err: ErrTimeout},
+		{script: "seq 1 5000 | tr -d '\\n' | grep -P '(\\d+)+\\1+x'", err: ErrTimeout},
+		{script: "diff <(seq 1 8000) <(seq 2 3 16000 | sort -R)"},
+		{script: "awk 'BEGIN{for (;;) a[n++] = n}'", err: ErrTimeout},
 		{script: "sed ':a;ba' <<< x", err: ErrTimeout},
 		{script: "printf '#!/bin/bash\\n./s\\n' > s; ./s"},
 		{script: "tail -f /dev/zero"},
-		{script: "seq inf"},
+		{script: "echo x > f; tail -f f", err: ErrTimeout},
+		{script: "echo x > f; tail -s 0 -f f", err: ErrTimeout},
+		{script: "shuf -r -e a", err: ErrOutputLimit},
+		{script: "shuf -i 1-1000000000"},
+		{script: "echo x > f; split -n 1000000000 f", err: ErrTimeout},
+		{script: "yes | csplit - 1 '{*}'"},
+		{script: "echo x > f; pr -l 2000000000 f", err: ErrOutputLimit},
+		{script: "echo x > f; pr -o 2000000000 f"},
+		{script: "printf 'a\\tb\\n' | expand -t 1000000000", err: ErrOutputLimit},
+		{script: "nl -w 2000000000 <<< x"},
+		{script: "fmt < /dev/zero", err: ErrOutputLimit},
+		{script: "fold -w 1 < /dev/zero"},
+		{script: "ptx < /dev/zero"},
+		{script: "yes a | ptx -w 1000000000"},
+		{script: "yes \"$(seq 500)\" | column -t"},
+		{script: "strings < /dev/zero"},
+		{script: "tr '[a*1000000000000]' b <<< a", err: ErrTimeout},
+		{script: "yes | tac -r -s 'y*'"},
+		{script: "seq inf", err: ErrOutputLimit},
+		{script: "od -v /dev/zero", err: ErrOutputLimit},
+		{script: "xxd /dev/zero", err: ErrOutputLimit},
+		{script: "hexdump /dev/zero", err: ErrTimeout},
+		{script: "xxd -r -p < /dev/zero", err: ErrTimeout},
+		{script: "base64 -d < /dev/zero"},
+		{script: "base64 /dev/zero > big"},
+		{script: "md5sum /dev/zero", err: ErrTimeout},
+		{script: "numfmt < /dev/zero"},
+		{script: "printf '%0999999999d' 1; seq -f '%999999999f' 1; hexdump -e '1/1 \"%999999999d\"' <<< x"},
+		{script: "cal -A 99999999 2026", err: ErrOutputLimit},
+		{script: "factor 1522605027922533360535618378132637429718068114961380688657908494580122963258952897654000350692006139", err: ErrTimeout},
 	} {
 		files := NewMemoryFiles(settings, time.Now)
 		if err := files.Mkdir(t.Context(), "/tmp"); err != nil {
@@ -203,7 +243,7 @@ func TestLinksLeadThroughTheTree(t *testing.T) {
 		{script: "mkdir -p a/b; echo hi > a/f; ln -s /tmp/a/f a/b/l; cat a/b/l; readlink a/b/l", stdout: "hi\n../f\n"},
 		{script: "ln -s /tmp/a here; ls here/; cat here/f; echo new > here/g; cat a/g", stdout: "b\nf\nhi\nnew\n"},
 		{script: "mkdir /evs/plum; echo far > /evs/plum/x; ln -s /evs/plum far; echo $?; ln -s /etc/hosts out; echo $?; ln -s ../etc/hosts out; echo $?; ln -s a/../../x out; echo $?; ls", stdout: "1\n1\n1\n1\na\nhere\n"},
-		{script: "mkdir /evs/plum/d; ln -s /evs/plum/x /evs/plum/d/l; cat /evs/plum/d/l; readlink /evs/plum/d/l", stdout: "far\n../x\n"},
+		{script: "mkdir /evs/plum/d; ln -s /evs/plum/x /evs/plum/d/l; cat /evs/plum/d/l; readlink /evs/plum/d/l", stdout: "far\n/evs/plum/x\n"},
 		{script: "mv a/f /evs/plum/f; cat /evs/plum/f; ls a", stdout: "hi\nb\ng\n"},
 		{script: "ln -s /tmp/two /tmp/one; ln -s /tmp/one /tmp/two; cat one; echo $?", stdout: "1\n"},
 		{script: "cd /; echo x > y; echo $?; mkdir z; echo $?; ls", stdout: "1\n1\nevs\ntmp\n"},
@@ -212,5 +252,25 @@ func TestLinksLeadThroughTheTree(t *testing.T) {
 		if err != nil || stdout != one.stdout {
 			t.Errorf("%s\ngot %q, want %q\nsaid %q, %v", one.script, stdout, one.stdout, stderr, err)
 		}
+	}
+}
+
+// The folder may be one that others of the computer read, so what a script makes there is the person's alone. A link has
+// the mode that Linux gives each, which a Mac doesn't.
+func TestWhatAScriptMakesInALocalFolderIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no modes")
+	}
+	local, err := NewLocalFiles(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	files := NewTreeFiles(DefaultSettings(), map[string]Files{"tmp": local}, time.Now)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	script := "cd /tmp; echo a > f; mkdir d; ln -s f l; stat -c '%A %n' f d l; ls -l | tail -n 3 | cut -c1-10; chmod 644 f; stat -c %a f"
+	want := "-rw------- f\ndrwx------ d\nlrwxrwxrwx l\ndrwx------\n-rw-------\nlrwxrwxrwx\n644\n"
+	if _, err := Run(t.Context(), &Args{Files: files, Dir: "/tmp", Now: time.Now, Stdout: stdout, Stderr: stderr}, script); err != nil || stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("printed %q\n   want %q\nsaid %q, %v", stdout, want, stderr, err)
 	}
 }

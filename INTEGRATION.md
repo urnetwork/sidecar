@@ -208,7 +208,7 @@ This document refers to it rather than repeating it.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
-  SKL-1 to SKL-19 and SHL-1 to SHL-15 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
+  SKL-1 to SKL-20 and SHL-1 to SHL-16 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -1126,7 +1126,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-19, and `ur bash` (§61) SHL-1 to SHL-15. All are the
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) SHL-1 to SHL-16. All are the
 repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
@@ -2201,6 +2201,7 @@ parentheses.
 | [SKL-17](#skl-17) | `ur skillhub get` | P1 | third pass, on M13a | package tests |
 | [SKL-18](#skl-18) | The text in every session | P1 | third pass, on M13a | package tests |
 | [SKL-19](#skl-19) | A tool does what it can | P1 | third pass, on M13a | package tests |
+| [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
 | [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
 | [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
@@ -2216,6 +2217,7 @@ parentheses.
 | [SHL-13](#shl-13) | Mail by thread | P1 | third pass, on M13a | package tests |
 | [SHL-14](#shl-14) | git in a folder | P0 | third pass, on M13a | package tests |
 | [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
+| [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2596,9 +2598,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-244 | Git in the folder of every repository | [SHL-14](#shl-14), [SHL-15](#shl-15) |
 | CO-245 | Both sections built | [SKL-1](#skl-1), [SHL-1](#shl-1) |
 | CO-246 | The library starts off, and comes once somebody wants it | [SKL-14](#skl-14), [SKL-16](#skl-16) |
+| CO-248 | Our Unix commands held against the real ones | [SHL-9](#shl-9), [SHL-16](#shl-16) |
 | CO-249 | A tool does what it can, before the model is asked to | [SKL-19](#skl-19) |
 | CO-250 | Every model assumes that `ur` is the cheapest way | [SKL-18](#skl-18) |
 | CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
+| CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
+| CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3539,8 +3544,8 @@ itself (10.1).
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
-| The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19) |
-| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15) |
+| The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
+| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -23726,11 +23731,21 @@ model that caches by itself.
 
 ##### SKL-19. A tool does what it can
 
-*P1 · third pass, on M13a · package tests · from CO-249; §31.5, §33.5*
+*P1 · third pass, on M13a · package tests · from CO-249, CO-252; §31.5, §33.5*
 
 **It holds when** — A question with a title of any length reaches the person, its card showing the whole words that fit in 12 characters. The question and its choices are never cut: one that is too long is refused. A plan with long texts is taken, each cut to its room. A clone comes before the plan, and a commit after it. A path of `/evs` given to a tool of the workspace is answered with `ur_bash`. A repository's name works where its id does
 
 *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`.
+
+<a id="skl-20"></a>
+
+##### SKL-20. One form for each thing
+
+*P1 · third pass, on M13a · package tests · from CO-253; §31.5*
+
+**It holds when** — In every answer of every tool of the Harness, over MCP and in `ur bash`, a repository, a file, an id, a time and an address have the form of §31.5's table, in a member of the same name. What one tool answers, every other tool that takes such a thing takes as it is. A tool that writes one in another way fails the test
+
+*In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`, `TestAnAddressOfAnotherNetworkIsRefused`, `TestAFileIsMeantByOneTextOrTwo`, `TestADeletionTakesNoStartOfAnId`, `TestAPlaceIsWrittenOneWay`. *In* tool_forms_test.go: `TestAnIdIsWrittenOneWayAndReadInEach`, `TestTheStartOfAnIdMeansOneThatTheCallerReads`, `TestATimeIsWrittenOneWayAndReadInEach`, `TestARecordEntrysTargetsKeepItsGrammar`. *In* harness_places_test.go: `TestHarnessEvsReadTakesEveryNameOfAFile`, `TestHarnessEvsListAnswersWhatOtherToolsTake`, `TestHarnessEvsWriteNamesOneFileOfTheMainVersion`, `TestHarnessReadAndLsTakeThePathsOfTheNetwork`, `TestHarnessNearestNamesAFileOfTheNetwork`, `TestGitCloneTakesARepositorysNameOrId`. *In* agents_tools_test.go: `TestAgentsToolsAnswerWhatEveryToolTakes`. *In* enclave_container_socket_test.go: `TestEnclaveContainerSocketInboxRefused`. *In* mcp/places_test.go: `TestEvsToolsTakeEveryNameOfAPlace`, `TestEvsWritesNameOnePlace`, `TestDirectoryRequestNamesARepositoryAsEveryToolDoes`. *In* mcp/tool_forms_test.go: `TestNoToolAnswersAThingInAFormOfItsOwn`. *In* cli/repo_named_test.go: `TestACommandTakesARepositoryAsEveryToolWritesIt`.
 
 #### SHL. `ur bash`
 
@@ -23820,11 +23835,11 @@ model that caches by itself.
 
 ##### SHL-9. As bash does it
 
-*P1 · third pass, on M13a · package tests · from CO-234; §61.4*
+*P1 · third pass, on M13a · package tests · from CO-234, CO-248; §61.4*
 
-**It holds when** — The corpus prints the same here and under GNU bash, but for what 61.4 leaves out
+**It holds when** — The corpus prints the same here and under GNU bash. Each command and each part of the language has normal, empty, error and corner cases, or says why not, and each case has the output, the words of failure, the exit status and the changed files of the real command. One that has to be different says why
 
-*In* bash/corpus_test.go: `TestCorpusAnswersAsBashDoes`, `TestRefusesWhatItCannotRunBeforeItBegins`. *In* cli/cmd_rg_test.go: `TestUrGrepReadsGnuWords`. The answers are recorded from bash and the GNU tools by tools/bashcorpus.
+*In* bash/compat/compat_test.go: `TestCommandsDoAsTheRealOnes`, `TestEveryCommandHasCasesOfEachClass`. The cases are in bash/testdata/compat, and tools/bashcompat records the real answers in a Debian container without a network. *In* bash/corpus_test.go: `TestCorpusAnswersAsBashDoes`, `TestRefusesWhatItCannotRunBeforeItBegins`. *In* cli/cmd_rg_test.go: `TestUrGrepReadsGnuWords`. The corpus' answers are recorded from bash and the GNU tools by tools/bashcorpus.
 
 <a id="shl-10"></a>
 
@@ -23885,6 +23900,16 @@ model that caches by itself.
 **It holds when** — `ls -Ra /evs`, `grep -r` and `find` over 100 repositories make no working copy, and print nothing of any `.git` but its name in `ls -a`
 
 *In* urbash/evs_fake_test.go: `TestAGitFolderIsPassedBy`.
+
+<a id="shl-16"></a>
+
+##### SHL-16. The same as the real commands, over a real network
+
+*P1 · third pass, on M13a · package tests · from CO-248; §61.2, §61.3, §61.4*
+
+**It holds when** — Every case of SHL-9 does the same through `ur bash` itself, a daemon and EVS of a real network, where `/evs/plum` and `/evs/lamps` are repositories with the tree of the cases and `/evs/keys` is locked. What a network can't keep of a disk, such as a file's own time, is in one list with its reasons, and nothing else differs
+
+*In* cli/cmd_bash_compat_test.go: `TestUrBashDoesAsTheRealOnesOverANetwork`. A part runs alone with `-compat-part text/1`, and `-compat-script` runs one script of your own there. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestBufferHoldsUntilSync`.
 
 #### TUNE. Tuning in the app
 

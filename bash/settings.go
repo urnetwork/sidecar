@@ -23,7 +23,7 @@ type Settings struct {
 	LinkCount int
 	// How many scripts may run inside each other.
 	ScriptDepth int
-	// The number process substitutions count on from, above those a script's redirections take.
+	// The number that process substitutions count down from, above those a script's redirections take.
 	SubstitutionNumber int
 	// How many names mktemp draws before it gives up.
 	NameAttemptCount int
@@ -33,12 +33,20 @@ type Settings struct {
 	DifferenceCost int
 	// The most that one packed file may become, in bytes.
 	UnpackByteCount int64
+	// The most steps that a regular expression may become, its repeats written out.
+	PatternStepCount int
+	// How long a match may search where nothing else ends it, in steps.
+	PatternTryCount int
+	// The most digits of a number that bc reckons with. An operation on a longer one couldn't be stopped in time.
+	DigitCount int
 	// The most lines a command makes up itself, as shuf -i does.
 	LineCount int
 	// How deep a command walks below a folder it is given.
 	WalkDepth int
 	// The copy buffer of commands that pass bytes through.
 	CopyByteCount int
+	// How often tail -f looks whether a file has grown, but where its -s says.
+	FollowInterval time.Duration
 	// The longest sleep. A longer one ends there, as its script would.
 	SleepTimeout time.Duration
 }
@@ -47,6 +55,9 @@ type Settings struct {
 func DefaultSettings() *Settings {
 	return &Settings{
 		NameAttemptCount:    100,
+		PatternStepCount:    256 * 1024,
+		PatternTryCount:     64 * 1024 * 1024,
+		DigitCount:          1024 * 1024,
 		LineCount:           10 * 1000 * 1000,
 		UnpackByteCount:     1024 * 1024 * 1024,
 		DifferenceCost:      4 * 1024,
@@ -63,6 +74,7 @@ func DefaultSettings() *Settings {
 		SubstitutionNumber:  63,
 		WalkDepth:           256,
 		CopyByteCount:       64 * 1024,
+		FollowInterval:      time.Second,
 		SleepTimeout:        60 * time.Second,
 	}
 }

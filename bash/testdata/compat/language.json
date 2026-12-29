@@ -1,0 +1,6821 @@
+[
+ {
+  "script": "echo $((1 + 2 * 3)) $(((1 + 2) * 3)) $((7 / 2)) $((7 % 3)) $((2 ** 10)) $((-7 / 2)) $((-7 % 3))",
+  "real": {
+   "stdout": "7 9 3 1 1024 -3 -1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=5; echo $((i++)) $i $((++i)) $((i--)) $((--i)) $i",
+  "real": {
+   "stdout": "5 6 7 7 5 5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((5 > 3)) $((5 <= 3)) $((5 == 5)) $((5 != 5)) $((1 && 0)) $((1 || 0)) $((!3)) $((!0))",
+  "real": {
+   "stdout": "1 0 1 0 0 1 0 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((6 & 3)) $((6 | 3)) $((6 ^ 3)) $((~6)) $((1 << 4)) $((256 >> 2))",
+  "real": {
+   "stdout": "2 7 5 -7 16 64\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=7; echo $((x > 5 ? x * 2 : 0)) $((a = 3, b = a + 1, a * b)) $a $b",
+  "real": {
+   "stdout": "14 12 3 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=10; ((x += 5)); echo $x; ((x -= 3)); echo $x; ((x *= 2)); echo $x; ((x /= 5)); echo $x; ((x %= 3)); echo $x; ((x <<= 3)); echo $x; ((x |= 1)); echo $x; ((x ^= 3)); echo $x",
+  "real": {
+   "stdout": "15\n12\n24\n4\n1\n8\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((0x1F)) $((0Xff)) $((010)) $((2#1011)) $((16#ff)) $((36#zz)) $((64#_))",
+  "real": {
+   "stdout": "31 255 8 11 255 1295 63\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "let a=2+3 b=a*2; echo $a $b; let 'c = a > 3 ? 1 : 0'; echo $c; let c++; echo $c",
+  "real": {
+   "stdout": "5 10\n1\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "((x = 5)); echo $x $?; ((x > 3)) && echo big; ((x == 0)); echo $?",
+  "real": {
+   "stdout": "5 0\nbig\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "total=0; for n in $(cat nums.txt); do total=$((total + n)); done; echo $total",
+  "real": {
+   "stdout": "55\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -i n=5; n=n+2; echo $n; n+=3; echo $n",
+  "real": {
+   "stdout": "7\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $(( )) \"$((  ))\"",
+  "real": {
+   "stdout": "0 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=; echo $((x + 1)) $((nothing)) $((nothing + 2))",
+  "real": {
+   "stdout": "1 0 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "((0)); echo $?; ((1)); echo $?; (( )); echo $?",
+  "real": {
+   "stdout": "1\n0\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((1 / 0)); echo after $?",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 1 / 0: division by 0 (error token is \"0\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((5 % 0)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 5 % 0: division by 0 (error token is \"0\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "((1 / 0)); echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: ((: 1 / 0: division by 0 (error token is \"0\")\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((1 +)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 1 +: syntax error: operand expected (error token is \"+\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((08)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 08: value too great for base (error token is \"08\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((1.5)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 1.5: syntax error: invalid arithmetic operator (error token is \".5\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((2#3)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 2#3: value too great for base (error token is \"2#3\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((2 ** -1)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 2 ** -1: exponent less than 0 (error token is \"1\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((5 = 3)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 5 = 3: attempted assignment to non-variable (error token is \"= 3\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "x='a b'; echo $((x)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: a b: syntax error in expression (error token is \"b\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "x='1 +'; echo $((x)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 1 +: syntax error: operand expected (error token is \"+\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "x=3apples; echo $((x + 1)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 3apples: value too great for base (error token is \"3apples\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((1 2)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 1 2: syntax error in expression (error token is \"2\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $(((1 + 2)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching `)'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "a=a; echo $((a)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: a: expression recursion level exceeded (error token is \"a\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "let; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: let: expression expected\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "let 0; echo $?; let 1; echo $?; let 'x ='; echo $?",
+  "real": {
+   "stdout": "1\n0\n1\n",
+   "stderr": "bash: line 1: let: x =: syntax error: operand expected (error token is \"=\")\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "let 1/0; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: let: 1/0: division by 0 (error token is \"0\")\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; echo $((x++ ++)); echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: x++ ++: syntax error: operand expected (error token is \"+\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $((9223372036854775807 + 1)) $((-9223372036854775807 - 2)) $((9223372036854775807 * 2))",
+  "real": {
+   "stdout": "-9223372036854775808 9223372036854775807 -2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((9223372036854775808)) $((99999999999999999999))",
+  "real": {
+   "stdout": "-9223372036854775808 7766279631452241919\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=b; b=3; echo $((a)) $((a + 1)); b=c+2; c=5; echo $((a * 2))",
+  "real": {
+   "stdout": "3 4\n14\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=010; echo $((x)) $((10#$x)) $((10#08 + 1)) $((x + 0))",
+  "real": {
+   "stdout": "8 10 9 8\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(4 5 6); i=1; echo $((a[i] + a[2])) $((a[0]++)) ${a[0]} $((a[i + 1]))",
+  "real": {
+   "stdout": "11 4 5 6\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((0 && (x = 5))) \"[$x]\"; echo $((1 || (x = 6))) \"[$x]\"; echo $((1 ? 2 : 1 / 0))",
+  "real": {
+   "stdout": "0 []\n1 []\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $[1 + 2] $[3 * 4]",
+  "real": {
+   "stdout": "3 12\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; echo $((x+=2)) $x $((x)) $(($x)) $((${x} * 2))",
+  "real": {
+   "stdout": "7 7 7 7 14\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((1 << 63)) $((1 << 64)) $((1 << 65)) $((-1 >> 1)) $((-16 >> 2))",
+  "real": {
+   "stdout": "-9223372036854775808 1 2 -1 -4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((\n  1 +\n  2\n))",
+  "real": {
+   "stdout": "3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $(( - 5 )) $((- -5)) $((+5)) $((!!7)) $((~~7)) $((-(3)))",
+  "real": {
+   "stdout": "-5 5 5 1 7 -3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((2 ** 3 ** 2)) $((-2 ** 2)) $((10 - 3 - 2)) $((100 / 10 / 5)) $((1 < 2 < 3))",
+  "real": {
+   "stdout": "512 4 5 2 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((2 ** 62)) $((2 ** 63)) $((2 ** 64)) $((0 ** 0))",
+  "real": {
+   "stdout": "4611686018427387904 -9223372036854775808 0 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; echo \"$((x))$((x))\" a$((x + 1))b $((x))%",
+  "real": {
+   "stdout": "55 a6b 5%\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=3; ((x--)) && echo yes $x; ((x -= 2)) || echo zero $x",
+  "real": {
+   "stdout": "yes 2\nzero 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='2 + 3'; echo $((x * 2)) $(($x * 2))",
+  "real": {
+   "stdout": "10 8\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=0x10; echo $((x + 1)); x=2#101; echo $((x + 1))",
+  "real": {
+   "stdout": "17\n6\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((~0)) $((~0 & 0xff)) $((5 & ~1)) $((3 | 4 ^ 1 & 7))",
+  "real": {
+   "stdout": "-1 255 4 7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((\"5\" + 3)); x=\" 7 \"; echo $((x + 1))",
+  "real": {
+   "stdout": "8\n8\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=0; while ((i < 3)); do ((i++)); done; echo $i; for ((i = 10; i > 0; i -= 4)); do echo $i; done",
+  "real": {
+   "stdout": "3\n10\n6\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(one two three); echo ${a[0]} ${a[2]} ${#a[@]} \"${a[@]}\"",
+  "real": {
+   "stdout": "one three 3 one two three\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2); a+=(3 4); a[6]=7; echo \"${a[@]}\" \"${!a[@]}\" ${#a[@]}",
+  "real": {
+   "stdout": "1 2 3 4 7 0 1 2 3 6 5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -A m=([x]=1 [y]=2); m[z]=3; echo ${m[x]} ${#m[@]}; for k in \"${!m[@]}\"; do echo \"$k=${m[$k]}\"; done | sort",
+  "real": {
+   "stdout": "1 3\nx=1\ny=2\nz=3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(one two three four); echo \"${a[@]:1:2}\" \"${a[@]:2}\" \"${a[@]: -1}\" \"${a[@]:0:1}\"",
+  "real": {
+   "stdout": "two three three four four one\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(one two three); echo \"${a[@]/o/0}\" \"${a[@]^^}\" \"${a[@]#t}\" \"${a[@]%e}\" \"${a[@]//e/E}\"",
+  "real": {
+   "stdout": "0ne tw0 three ONE TWO THREE one wo hree on two thre onE two thrEE\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mapfile -t lines < b.txt; echo ${#lines[@]} \"${lines[1]}\"; readarray -t more < a.txt; printf '<%s>\\n' \"${more[@]}\"",
+  "real": {
+   "stdout": "2 two\n<alpha beta>\n<gamma>\n<delta epsilon zeta>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(x y z); IFS=,; echo \"${a[*]}\"; IFS=; echo \"${a[*]}\"; unset IFS; echo \"${a[*]}\"",
+  "real": {
+   "stdout": "x,y,z\nxyz\nx y z\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "IFS=, read -ra parts <<< 'a,b c,d'; echo ${#parts[@]}; printf '<%s>' \"${parts[@]}\"",
+  "real": {
+   "stdout": "3\n<a><b c><d>",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(a b c d); unset 'a[1]'; echo \"${!a[@]}\" \"${a[@]}\" ${#a[@]}",
+  "real": {
+   "stdout": "0 2 3 a c d 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(a b c); echo ${a[-1]} ${a[-2]} ${a[${#a[@]} - 1]}; i=1; echo ${a[i]} ${a[$i]} ${a[i + 1]}",
+  "real": {
+   "stdout": "c b c\nb b c\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(one 'two three'); declare -p a; declare -A m=([k]='v w'); declare -p m",
+  "real": {
+   "stdout": "declare -a a=([0]=\"one\" [1]=\"two three\")\ndeclare -A m=([k]=\"v w\" )\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(one 'two three' ''); for x in \"${a[@]}\"; do echo \"<$x>\"; done; echo -; for x in ${a[@]}; do echo \"<$x>\"; done; echo -; for x in \"${a[*]}\"; do echo \"<$x>\"; done",
+  "real": {
+   "stdout": "<one>\n<two three>\n<>\n-\n<one>\n<two>\n<three>\n-\n<one two three >\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "files=(logs/*.log); echo ${#files[@]} \"${files[@]}\" \"${files[0]##*/}\"",
+  "real": {
+   "stdout": "2 logs/one.log logs/two.log one.log\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "words=($(cat b.txt)); echo ${#words[@]} ${words[1]}",
+  "real": {
+   "stdout": "2 two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(pear apple fig); mapfile -t s < <(printf '%s\\n' \"${a[@]}\" | sort); echo \"${s[@]}\"",
+  "real": {
+   "stdout": "apple fig pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -A seen; while read -r w; do ((seen[$w]++)); done < words.txt; for w in \"${!seen[@]}\"; do echo \"$w ${seen[$w]}\"; done | sort",
+  "real": {
+   "stdout": "Apple 1\nBanana 1\napple 1\nbanana 1\nfig 3\npear 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -a a; a[2]=x; a[0]=y; echo \"${a[@]}\" \"${!a[@]}\" ${#a[@]}",
+  "real": {
+   "stdout": "y x 0 2 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { local -a l=(\"$@\"); l+=(end); echo ${#l[@]} \"${l[@]}\"; }; f 1 2; echo \"[${l[*]}]\"",
+  "real": {
+   "stdout": "3 1 2 end\n[]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(); echo ${#a[@]} \"[${a[*]}]\" \"[${a[0]}]\"; for x in \"${a[@]}\"; do echo never; done; set -- \"${a[@]}\"; echo $#",
+  "real": {
+   "stdout": "0 [] []\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -u; a=(); echo \"${a[@]}\" ${#a[@]}; echo \"[${a[@]:-none}]\"",
+  "real": {
+   "stdout": "0\n[none]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mapfile -t l < empty.txt; echo ${#l[@]}; mapfile -t l < newline.txt; echo ${#l[@]} \"[${l[0]}]\"",
+  "real": {
+   "stdout": "0\n1 []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -A m; echo ${#m[@]} \"[${m[x]}]\" \"[${!m[@]}]\"; a=(''); echo ${#a[@]}",
+  "real": {
+   "stdout": "0 [] []\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2 3); a=(); echo \"${#a[@]}\"; unset a; echo \"${#a[@]}\"",
+  "real": {
+   "stdout": "0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2); echo ${a[-5]}; echo after $?",
+  "real": {
+   "stdout": "\nafter 0\n",
+   "stderr": "bash: line 1: a: bad array subscript\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2); a[-5]=x; echo after $?",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: a[-5]: bad array subscript\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "a=(1 2; echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `;'\nbash: -c: line 1: `a=(1 2; echo x'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "declare -A m; m[]=1; echo after $?",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: m[]: bad array subscript\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "a=(1 2); readonly a; a[0]=5; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: a: readonly variable\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "a=(1 2); a[x y]=3; echo after $?",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: x y: syntax error in expression (error token is \"y\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "declare -a a=(1); declare -A a; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: declare: a: cannot convert indexed to associative array\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -A m=([a]=1); declare -a m; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: declare: m: cannot convert associative to indexed array\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mapfile -t l < missing.txt; echo $? ${#l[@]}",
+  "real": {
+   "stdout": "1 0\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mapfile -n x l < b.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: mapfile: x: invalid line count\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mapfile 1x < b.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: mapfile: `1x': not a valid identifier\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -u; a=(1 2); echo ${a[5]}; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: a[5]: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "unset 'a[0]'; echo $?; a=(1 2); unset 'a[9]'; echo $?; unset 'a[-9]'; echo $?",
+  "real": {
+   "stdout": "0\n0\n1\n",
+   "stderr": "bash: line 1: unset: [-9]: bad array subscript\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(x y); echo $a ${a} ${#a} \"$a\" \"${#a[1]}\"",
+  "real": {
+   "stdout": "x x 1 x 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "s=hey; echo ${s[0]} \"[${s[1]}]\" ${#s[@]}; s[1]=you; echo \"${s[@]}\"",
+  "real": {
+   "stdout": "hey [] 1\nhey you\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=([3]=x y [1]=z); echo \"${!a[@]}\" \"${a[@]}\"",
+  "real": {
+   "stdout": "1 3 4 z x y\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=('a b' 'c*' '' \"d'e\"); b=(\"${a[@]}\"); echo ${#b[@]}; printf '<%s>\\n' \"${b[@]}\"",
+  "real": {
+   "stdout": "4\n<a b>\n<c*>\n<>\n<d'e>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2 3); echo \"x${a[@]}y\"; printf '<%s>' \"x${a[@]}y\"; echo; printf '<%s>' \"x${a[*]}y\"",
+  "real": {
+   "stdout": "x1 2 3y\n<x1><2><3y>\n<x1 2 3y>",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(b a c); IFS=$'\\n' s=($(sort <<< \"${a[*]}\")); unset IFS; echo \"${s[@]}\"",
+  "real": {
+   "stdout": "a b c\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mapfile -n 2 -s 1 -t l < nums.txt; echo \"${l[@]}\"; mapfile l < b.txt; printf '<%s>' \"${l[@]}\"; mapfile -t < b.txt; echo ${MAPFILE[1]}",
+  "real": {
+   "stdout": "2 3\n<one\n><two\n>two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\0b c\\0' > /tmp/z; mapfile -d '' -t l < /tmp/z; echo ${#l[@]} \"${l[1]}\"; mapfile -t -O 2 l < b.txt; echo \"${l[@]}\"; rm /tmp/z",
+  "real": {
+   "stdout": "2 b c\na b c one two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mapfile -t l < noend.txt; echo ${#l[@]} \"${l[1]}\"; mapfile -t l < blank.txt; echo ${#l[@]}",
+  "real": {
+   "stdout": "2 last\n7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(a b c); [[ \" ${a[*]} \" == *\" b \"* ]] && echo has; [[ ${a[1]} == b ]] && echo is; [[ -v a[1] ]] && echo set; [[ -v a[7] ]] || echo unset",
+  "real": {
+   "stdout": "has\nis\nset\nunset\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { local -n ref=$1; ref+=(new); echo ${#ref[@]}; }; a=(old); f a; echo \"${a[@]}\"",
+  "real": {
+   "stdout": "2\nold new\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(one 'two three'); echo \"${a[@]@Q}\"; echo \"${a[*]@Q}\"; echo \"${a[@]@A}\"",
+  "real": {
+   "stdout": "'one' 'two three'\n'one' 'two three'\ndeclare -a a=([0]=\"one\" [1]=\"two three\")\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -A m; m['a b']=1; m[a.b]=2; m[\"c]\"]=3; k='a b'; echo ${m[$k]} ${m['a b']} ${m[a.b]} ${m[\"c]\"]}; unset 'm[a b]'; echo ${#m[@]}",
+  "real": {
+   "stdout": "1 1 2 3\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "m[x]=1; m[y]=2; echo ${m[x]} ${m[0]} ${#m[@]}",
+  "real": {
+   "stdout": "2 2 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2 3); a=(\"${a[@]:0:1}\" \"${a[@]:2}\"); echo \"${a[@]}\"; a=(\"${a[@]}\" 9); echo \"${a[@]}\"; a=(0 \"${a[@]}\"); echo \"${a[@]}\"",
+  "real": {
+   "stdout": "1 3\n1 3 9\n0 1 3 9\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=({1..3} {x,y}); echo ${#a[@]} \"${a[@]}\"; a=(*.zip); echo ${#a[@]} \"${a[0]}\"",
+  "real": {
+   "stdout": "5 1 2 3 x y\n1 *.zip\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2 3 4 5); echo \"${a[@]:1:1}\" \"${a[@]:9}\" \"${a[@]:3:9}\" \"${a[@]: -2:1}\"; set -- a b c d; echo \"${@:2:2}\" \"${@: -1}\" \"${@:1}\"",
+  "real": {
+   "stdout": "2 4 5 4\nb c d a b c d\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(z); a[1000]=far; echo ${#a[@]} \"${!a[@]}\"; a[5]+=x; a[0]+=y; echo \"${a[@]}\"",
+  "real": {
+   "stdout": "2 0 1000\nzy x far\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(1 2 3); a=x; echo \"${a[@]}\"; readonly -a r=(1 2); echo \"${r[@]}\"",
+  "real": {
+   "stdout": "x 2 3\n1 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "export a=(1 2); bash -c 'echo \"[$a]\"'; declare -A m=([a]=1 [b]=2) n; n[a]=${m[a]}; echo ${n[a]} $((m[a] + m[b]))",
+  "real": {
+   "stdout": "[]\n1 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=(3 1 2)\nfor ((i = 0; i < ${#a[@]}; i++)); do for ((j = 0; j < ${#a[@]} - i - 1; j++)); do if ((a[j] > a[j + 1])); then t=${a[j]}; a[j]=${a[j + 1]}; a[j + 1]=$t; fi; done; done\necho \"${a[@]}\"",
+  "real": {
+   "stdout": "1 2 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -A m=([one]=1); [[ -v m[one] ]] && echo there; [[ -n ${m[two]+x} ]] || echo not",
+  "real": {
+   "stdout": "there\nnot\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for x in apple fig 7 none; do case $x in a*) echo a-word;; f?g) echo three;; [0-9]) echo digit;; *) echo other;; esac; done",
+  "real": {
+   "stdout": "a-word\nthree\ndigit\nother\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=stop; case \"$x\" in start|run) echo go;; stop|halt) echo end;; esac",
+  "real": {
+   "stdout": "end\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case a in a) echo one;& b) echo two;; c) echo three;; esac",
+  "real": {
+   "stdout": "one\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case ab in a*) echo starts;;& *b) echo ends;;& *c) echo no;; *) echo any;; esac",
+  "real": {
+   "stdout": "starts\nends\nany\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case \"a.txt\" in\n  *.md) echo doc ;;\n  *.txt)\n    echo text\n    echo file\n    ;;\n  *) echo what ;;\nesac",
+  "real": {
+   "stdout": "text\nfile\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nocasematch; case ABC in abc) echo same;; *) echo not;; esac",
+  "real": {
+   "stdout": "same\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case $(wc -l < b.txt) in 2) echo two;; *) echo other;; esac",
+  "real": {
+   "stdout": "two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case x in (x) echo paren;; (y) echo no;; esac",
+  "real": {
+   "stdout": "paren\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s extglob\ncase aaa in +(a)) echo as;; esac; case foo.jpg in *.@(jpg|png)) echo image;; esac; case abc in !(abd)) echo not-abd;; esac",
+  "real": {
+   "stdout": "as\nimage\nnot-abd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case '' in '') echo empty;; *) echo full;; esac; case $unset in '') echo empty;; esac",
+  "real": {
+   "stdout": "empty\nempty\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case x in esac; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false; case x in y) echo y;; esac; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case x in x) ;; *) echo other;; esac; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case x in x) echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "case x in x) echo x;; esac esac",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `esac'\nbash: -c: line 1: `case x in x) echo x;; esac esac'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "case x x) echo x;; esac",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `x'\nbash: -c: line 1: `case x x) echo x;; esac'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "shopt -s extglob; case aaa in +(a)) echo on the same line;; esac",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `('\nbash: -c: line 1: `shopt -s extglob; case aaa in +(a)) echo on the same line;; esac'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "case x in x) false;; esac; echo $?; case x in x) (exit 7);; esac; echo $?",
+  "real": {
+   "stdout": "1\n7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case x in x) missing-command;; esac; echo $?",
+  "real": {
+   "stdout": "127\n",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case $((1 / 0)) in 0) echo zero;; esac; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: 1 / 0: division by 0 (error token is \"0\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "x='*'; case abc in \"$x\") echo literal;; $x) echo pattern;; esac; case '*' in '*') echo star;; esac",
+  "real": {
+   "stdout": "pattern\nstar\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case 'a b' in a\\ b) echo escaped;; esac; case 'a b' in 'a b') echo quoted;; esac; case 'a b' in a*b) echo wild;; esac",
+  "real": {
+   "stdout": "escaped\nquoted\nwild\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for c in a Z 5 _ ' '; do case $c in [[:lower:]]) echo lower;; [[:upper:]]) echo upper;; [[:digit:]]) echo digit;; [!a-z]) echo no-letter;; esac; done",
+  "real": {
+   "stdout": "lower\nupper\ndigit\nno-letter\nno-letter\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case a/b/c in a*c) echo crosses;; esac; case .hid in *) echo dots;; esac",
+  "real": {
+   "stdout": "crosses\ndots\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case -n in -*) echo option;; esac; case ']' in []]) echo bracket;; esac; case - in [a-]) echo dash;; esac",
+  "real": {
+   "stdout": "option\nbracket\ndash\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case \"$(printf 'a\\nb')\" in *$'\\n'*) echo two lines;; esac; case $'a\\nb' in a?b) echo any;; esac",
+  "real": {
+   "stdout": "two lines\nany\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case b in a|b|c) echo one of; esac; case x in \"x\") echo last-without-end\nesac",
+  "real": {
+   "stdout": "one of\nlast-without-end\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- -v file; case $1 in -v|--verbose) verbose=1; shift;; esac; echo $verbose $1",
+  "real": {
+   "stdout": "1 file\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case [a] in [a]) echo set;; \\[a\\]) echo itself;; esac; case a in [a) echo open;; *) echo none;; esac",
+  "real": {
+   "stdout": "itself\nnone\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case x in x) case y in y) echo inner;; esac;; esac; case x in *) break 2>/dev/null; echo here;; esac",
+  "real": {
+   "stdout": "inner\nhere\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "p='a|b'; case a in $p) echo split;; *) echo whole;; esac; case 'a|b' in $p) echo whole;; esac",
+  "real": {
+   "stdout": "whole\nwhole\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "case é in ?) echo one;; ??) echo two;; esac",
+  "real": {
+   "stdout": "two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir && pwd; cd deep; pwd; cd ..; pwd; cd ../..; pwd",
+  "real": {
+   "stdout": "/evs/plum/dir\n/evs/plum/dir/deep\n/evs/plum/dir\n/evs\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir; cd - ; pwd; echo $OLDPWD $PWD",
+  "real": {
+   "stdout": "/evs/plum\n/evs/plum\n/evs/plum/dir /evs/plum\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd; pwd; cd ~; pwd; cd ~/work; pwd; cd /; pwd",
+  "real": {
+   "stdout": "/tmp\n/tmp\n/tmp/work\n/\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(cd dir; pwd); pwd; cd dir && cat in.txt; ls",
+  "real": {
+   "stdout": "/evs/plum/dir\n/evs/plum\ninner\ndeep\nin.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pushd dir; pushd deep; dirs; popd; popd; pwd",
+  "real": {
+   "stdout": "/evs/plum/dir /evs/plum\n/evs/plum/dir/deep /evs/plum/dir /evs/plum\n/evs/plum/dir/deep /evs/plum/dir /evs/plum\n/evs/plum/dir /evs/plum\n/evs/plum\n/evs/plum\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd /evs/lamps; cat parts/list.txt; cd ../plum; cat b.txt",
+  "real": {
+   "stdout": "brass\nglass\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "CDPATH=/evs; cd lamps; pwd",
+  "real": {
+   "stdout": "/evs/lamps\n/evs/lamps\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd /tmp/work/tree; pwd; pwd -P; cd ..; pwd; cd tree/deep; pwd",
+  "real": {
+   "stdout": "/tmp/work/tree\n/evs/plum/dir\n/tmp/work\n/tmp/work/tree/deep\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd -P /tmp/work/tree; pwd; cd -L /tmp/work/tree; pwd",
+  "real": {
+   "stdout": "/evs/plum/dir\n/tmp/work/tree\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir/deep; echo x > new.txt; cd /; cat /evs/plum/dir/deep/new.txt",
+  "real": {
+   "stdout": "x\n",
+   "status": 0,
+   "changes": [
+    "file 73cb3858a687a849 /evs/plum/dir/deep/new.txt"
+   ]
+  }
+ },
+ {
+  "script": "cd ''; echo $?; pwd; cd \"$nothing\"; echo $?; pwd",
+  "real": {
+   "stdout": "0\n/evs/plum\n0\n/evs/plum\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd .; echo $?; pwd; cd ./; pwd",
+  "real": {
+   "stdout": "0\n/evs/plum\n/evs/plum\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd missing; echo $?; pwd",
+  "real": {
+   "stdout": "1\n/evs/plum\n",
+   "stderr": "bash: line 1: cd: missing: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd a.txt; echo $?; cd a.txt/x; echo $?",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "bash: line 1: cd: a.txt: Not a directory\nbash: line 1: cd: a.txt/x: Not a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd /evs/keys; echo $?; pwd; cd /evs/none; echo $?",
+  "real": {
+   "stdout": "1\n/evs/plum\n1\n",
+   "stderr": "bash: line 1: cd: /evs/keys: Permission denied\nbash: line 1: cd: /evs/none: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir deep; echo $?; pwd",
+  "real": {
+   "stdout": "1\n/evs/plum\n",
+   "stderr": "bash: line 1: cd: too many arguments\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd -; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: cd: OLDPWD not set\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "unset HOME; cd; echo $?; pwd",
+  "real": {
+   "stdout": "1\n/evs/plum\n",
+   "stderr": "bash: line 1: cd: HOME not set\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd -z; echo $?",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "bash: line 1: cd: -z: invalid option\ncd: usage: cd [-L|[-P [-e]] [-@]] [dir]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd /tmp/work/broken; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: cd: /tmp/work/broken: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "popd; echo $?; pushd; echo $?; pushd missing; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n",
+   "stderr": "bash: line 1: popd: directory stack empty\nbash: line 1: pushd: no other directory\nbash: line 1: pushd: missing: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd missing && echo there; cd missing || echo not; set -e; cd missing; echo never",
+  "real": {
+   "stdout": "not\n",
+   "stderr": "bash: line 1: cd: missing: No such file or directory\nbash: line 1: cd: missing: No such file or directory\nbash: line 1: cd: missing: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "cd 'no such place'; echo $?; cd ./-none; echo $?",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "bash: line 1: cd: no such place: No such file or directory\nbash: line 1: cd: ./-none: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mkdir -p '/tmp/a b' /tmp/-d; cd '/tmp/a b'; pwd; cd /tmp; cd -- -d; pwd; cd ./-d; echo $?",
+  "real": {
+   "stdout": "/tmp/a b\n/tmp/-d\n1\n",
+   "stderr": "bash: line 1: cd: ./-d: No such file or directory\n",
+   "status": 0,
+   "changes": [
+    "folder /tmp/-d",
+    "folder /tmp/a b"
+   ]
+  }
+ },
+ {
+  "script": "cd dir//deep/../deep/; pwd; cd /evs/plum/; pwd; cd //evs; pwd; cd /..; pwd",
+  "real": {
+   "stdout": "/evs/plum/dir/deep\n/evs/plum\n//evs\n/\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "/evs/plum/dir/deep\n/evs/plum\n/evs\n/\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir | true; pwd; cd dir > /dev/null; pwd",
+  "real": {
+   "stdout": "/evs/plum\n/evs/plum/dir\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "mkdir /tmp/gone; cd /tmp/gone; rmdir /tmp/gone; echo $?; echo x > y; echo $?; cd ..; pwd",
+  "real": {
+   "stdout": "0\n1\n/tmp\n",
+   "stderr": "bash: line 1: y: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=$(cd dir; pwd); echo $x; pwd; bash -c 'cd dir; pwd'; pwd",
+  "real": {
+   "stdout": "/evs/plum/dir\n/evs/plum\n/evs/plum/dir\n/evs/plum\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "PWD=/nowhere; pwd; cd dir; pwd; echo $PWD",
+  "real": {
+   "stdout": "/evs/plum\n/evs/plum/dir\n/evs/plum/dir\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir; ls ../b.txt; cat ../a.txt | head -n 1; echo ../*.csv; cd deep; echo $(basename $PWD)",
+  "real": {
+   "stdout": "../b.txt\nalpha beta\n../stock.csv\ndeep\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "HOME=/evs/lamps; cd; pwd; echo ~; cd ~/parts; pwd; cd \"$HOME\"; pwd; cd '~'; echo $?",
+  "real": {
+   "stdout": "/evs/lamps\n/evs/lamps\n/evs/lamps/parts\n/evs/lamps\n1\n",
+   "stderr": "bash: line 1: cd: ~: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir; OLDPWD=/tmp; cd -; pwd; dirs; cd ~+; pwd; echo ~-",
+  "real": {
+   "stdout": "/tmp\n/tmp\n~\n/tmp\n/tmp\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "pushd dir > /dev/null; echo ~1 ~0; dirs -v; dirs -p; dirs -c; dirs; pushd /tmp; pushd +1; pwd",
+  "real": {
+   "stdout": "/evs/plum /evs/plum/dir\n 0  /evs/plum/dir\n 1  /evs/plum\n/evs/plum/dir\n/evs/plum\n/evs/plum/dir\n~ /evs/plum/dir\n/evs/plum/dir ~\n/evs/plum/dir\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { cd dir; }; f; pwd; pwd extra; echo $?; pwd -z; echo $?",
+  "real": {
+   "stdout": "/evs/plum/dir\n/evs/plum/dir\n0\n2\n",
+   "stderr": "bash: line 1: pwd: -z: invalid option\npwd: usage: pwd [-LP]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=set; echo ${x:-d} ${nothing:-d} ${x-d} ${nothing-d} ${x:+a} \"[${nothing:+a}]\" ${x+a} \"[${nothing+a}]\"",
+  "real": {
+   "stdout": "set d set d a [] a []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo ${n:=5} $n; n=; echo \"[${n=6}]\" ${n:=7} $n",
+  "real": {
+   "stdout": "5 5\n[] 7 7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=path/to/file.tar.gz; echo ${x#*/} ${x##*/} ${x%.*} ${x%%.*} ${#x}",
+  "real": {
+   "stdout": "to/file.tar.gz file.tar.gz path/to/file.tar path/to/file 19\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='one two one'; echo \"${x/one/1}\" \"${x//one/1}\" \"${x/#one/1}\" \"${x/%one/1}\" \"${x// /_}\" \"${x/two}\"",
+  "real": {
+   "stdout": "1 two one 1 two 1 1 two one one two 1 one_two_one one  one\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=abcdef; echo ${x:2} ${x:1:3} ${x: -2} ${x:0:-2} ${x:(-3):2} \"[${x:6}]\" \"[${x:9}]\"",
+  "real": {
+   "stdout": "cdef bcd ef abcd de [] []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=hello; y=WORLD; echo ${x^} ${x^^} ${y,} ${y,,} ${x^^[el]} ${x~~}",
+  "real": {
+   "stdout": "Hello HELLO wORLD world hELLo HELLO\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "name=x; x=5; echo ${!name}; abc1=a abc2=b; echo ${!abc*} \"${!abc@}\"",
+  "real": {
+   "stdout": "5\nabc1 abc2 abc1 abc2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo {a,b}{1,2} {1..5} {1..10..3} {a..e} {5..1} {05..10} {a,b,c}.txt x{,.bak}",
+  "real": {
+   "stdout": "a1 a2 b1 b2 1 2 3 4 5 1 4 7 10 a b c d e 5 4 3 2 1 05 06 07 08 09 10 a.txt b.txt c.txt x x.bak\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $(echo inner $(echo deeper)) `echo old \\`echo older\\`` \"$(cat b.txt)\"",
+  "real": {
+   "stdout": "inner deeper old older one\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo *.log logs/*.log dir/* */*.go [ab].txt ?.txt",
+  "real": {
+   "stdout": "*.log logs/one.log logs/two.log dir/deep dir/in.txt src/main.go a.txt b.txt a.txt b.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- a 'b c' d; echo $# $1 \"$2\" $3; printf '<%s>' \"$@\"; echo; printf '<%s>' \"$*\"; echo; printf '<%s>' $*; echo; shift; echo $1 $#",
+  "real": {
+   "stdout": "3 a b c d\n<a><b c><d>\n<a b c d>\n<a><b><c><d>\nb c 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='a b  c'; printf '<%s>' $x; echo; printf '<%s>' \"$x\"; echo; IFS=:; y=a:b::c; printf '<%s>' $y; echo",
+  "real": {
+   "stdout": "<a><b><c>\n<a b  c>\n<a><b><><c>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"$(< b.txt)\" $(wc -l < nums.txt); x=$(printf 'a\\n\\n\\n'); echo \"[$x]\"",
+  "real": {
+   "stdout": "one\ntwo 10\n[a]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "diff <(sort words.txt | uniq) <(sort -u words.txt) && echo same; cat <(echo one) <(echo two)",
+  "real": {
+   "stdout": "same\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=\"it's\"; echo ${x@Q} ${x@U} ${x@u}; y=ABC; echo ${y@L}; z='a\\tb'; echo \"${z@E}\"; declare -r r=1; echo ${r@a}; echo ${x@A}",
+  "real": {
+   "stdout": "'it'\\''s' IT'S It's\nabc\na\tb\nr\nx='it'\\''s'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- a b c d e f g h i j k l; echo $10 ${10} ${11} ${#} $#; echo ${@: -2} ${*:2:3}",
+  "real": {
+   "stdout": "a0 j k 12 12\nk l b c d\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $UID $EUID $HOSTNAME $OSTYPE $BASH ${#BASH_VERSINFO[@]} ${BASH_VERSINFO[0]}",
+  "real": {
+   "stdout": "1000 1000 ur linux-gnu /usr/bin/bash 6 5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $LINENO\necho $LINENO\nf() { echo $LINENO; }\nf",
+  "real": {
+   "stdout": "1\n2\n3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $nothing \"$nothing\" [$nothing] ; echo ${nothing} ''; printf '<%s>' $nothing \"$nothing\" ''; echo",
+  "real": {
+   "stdout": " []\n\n<><>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"[$(true)]\" \"[$(< empty.txt)]\" \"[$(cat empty.txt)]\" \"[$(printf '\\n\\n')]\"",
+  "real": {
+   "stdout": "[] [] [] []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nullglob; echo *.zip; echo x *.zip y; set -- *.zip; echo $#",
+  "real": {
+   "stdout": "\nx y\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set --; echo \"$@\" $#; printf '<%s>' \"$@\"; echo; printf '<%s>' \"$*\"; echo",
+  "real": {
+   "stdout": "0\n<>\n<>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=; echo \"${#x}\" \"[${x#a}]\" \"[${x/a/b}]\" \"[${x:0:3}]\" \"[${x^^}]\" \"[${x:-}]\"",
+  "real": {
+   "stdout": "0 [] [] [] [] []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo ${x:?}; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: x: parameter null or not set\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "echo ${x:?no value given}; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: x: no value given\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "x=; echo ${x?fine}; echo ${x:?is empty}; echo after",
+  "real": {
+   "stdout": "\n",
+   "stderr": "bash: line 1: x: is empty\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "echo ${x!}; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: ${x!}: bad substitution\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo ${}; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: ${}: bad substitution\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo ${x:1:-5}; x=abc; echo ${x:1:-5}; echo after",
+  "real": {
+   "stdout": "\n",
+   "stderr": "bash: line 1: -5: substring expression < 0\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "shopt -s failglob; echo *.zip; echo after $?",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: no match: *.zip\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -u; echo $nothing; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "set -u; echo ${nothing:-fine} ${nothing+x}; echo $1; echo after",
+  "real": {
+   "stdout": "fine\n",
+   "stderr": "bash: line 1: $1: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "echo $(missing-command) $?; x=$(exit 3); echo $?; echo $(exit 4); echo $?",
+  "real": {
+   "stdout": "127\n3\n\n0\n",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $(echo unclosed",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: unexpected EOF while looking for matching `)'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo ${unclosed",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching `}'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "x=abc; echo ${x@Z}; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: ${x@Z}: bad substitution\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "name='a b'; echo ${!name}; echo after; echo ${!nothing}; echo after",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: a b: invalid variable name\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "echo $(cat missing.txt) end; echo $?",
+  "real": {
+   "stdout": "end\n0\n",
+   "stderr": "cat: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(echo ${x:?in a subshell}; echo never); echo after $?",
+  "real": {
+   "stdout": "after 1\n",
+   "stderr": "bash: line 1: x: in a subshell\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo *.zip '*.txt' \"*.txt\" \\*.txt [z].txt; x='*.zip'; echo $x \"$x\"",
+  "real": {
+   "stdout": "*.zip *.txt *.txt *.txt [z].txt\n*.zip *.zip\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a\\*b.txt a*b.txt \"a*b.txt\" *space* 'with space.txt'; ls -- -dash.txt; echo -d*; echo .h*; echo .[!.]*",
+  "real": {
+   "stdout": "a*b.txt a*b.txt a*b.txt spaces.txt with space.txt with space.txt\n-dash.txt\n-dash.txt\n.hidden\n.hidden\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s dotglob; echo dir/*; shopt -u dotglob; echo dir/*; echo dir/.*",
+  "real": {
+   "stdout": "dir/.hid dir/deep dir/in.txt\ndir/deep dir/in.txt\ndir/.hid\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s globstar; echo **/*.go; echo dir/**; shopt -u globstar; echo **/*.go",
+  "real": {
+   "stdout": "src/main.go src/pkg/add.go\ndir/ dir/deep dir/deep/d.txt dir/in.txt\nsrc/main.go\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nocaseglob; echo A.TXT; echo [AB].TXT; echo WORD*",
+  "real": {
+   "stdout": "A.TXT\na.txt b.txt\nwords.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s extglob\necho @(a|b).txt; echo !(*.txt|*.json|*.csv); echo ?(x)b.txt; x=aaab; echo ${x##+(a)} ${x/+(a)/-}; echo *(z)a.txt +(1|2).txt",
+  "real": {
+   "stdout": "a.txt b.txt\nbin.dat dir docs logs src\nb.txt\nb -b\na.txt +(1|2).txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo @(a|b).txt",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `('\nbash: -c: line 1: `echo @(a|b).txt'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "x=$(< missing.txt); echo $? \"[$x]\"; x=$(< b.txt); echo $? $x; echo $(< dir); echo $?",
+  "real": {
+   "stdout": "1 []\n0 one two\n\n0\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo */ dir/*/ /evs/* /evs/p*/b.txt /tmp/work/* /evs/keys/*; echo /*/plum",
+  "real": {
+   "stdout": "dir/ docs/ logs/ src/ dir/deep/ /evs/keys /evs/lamps /evs/plum /evs/plum/b.txt /tmp/work/broken /tmp/work/hollow /tmp/work/link /tmp/work/t.txt /tmp/work/tree /evs/keys/*\n/evs/plum\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -f; echo *.txt; set +f; echo ?.txt; GLOBIGNORE='a.*'; echo ?.txt",
+  "real": {
+   "stdout": "*.txt\na.txt b.txt\nb.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo {a} {a,} {,} {} {a,b {1..a} {1,2}{ a{b}c \"{a,b}\" {a,b\\,c} {1..3}{x,y}",
+  "real": {
+   "stdout": "{a} a {} {a,b {1..a} 1{ 2{ a{b}c {a,b} a b,c 1x 1y 2x 2y 3x 3y\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo {3..1..1} {1..5..2} {10..1..-4} {-2..2} {z..w} {A..C} {001..3} {1..1} {a,{b,c}}d ${x}{1,2}",
+  "real": {
+   "stdout": "3 2 1 1 3 5 10 6 2 -2 -1 0 1 2 z y x w A B C 001 002 003 1 ad bd cd 1 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; echo {1..$x}; eval \"echo {1..$x}\"; a=b; echo ${a}{1,2} \"$a\"{1,2}",
+  "real": {
+   "stdout": "{1..5}\n1 2 3 4 5\nb1 b2 b1 b2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='a  b'; echo $x \"$x\"; y=$x; echo \"$y\"; z=\"$x\"c; echo \"$z\"; echo x$x; echo \"pre $x post\"",
+  "real": {
+   "stdout": "a b a  b\na  b\na  bc\nxa b\npre a  b post\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "IFS=' :'; x='a : b::c '; printf '<%s>' $x; echo; IFS=; x='a b'; printf '<%s>' $x; echo; IFS=$'\\n'; printf '<%s>' $(cat a.txt); echo",
+  "real": {
+   "stdout": "<a><b><><c>\n<a b>\n<alpha beta><gamma><delta epsilon zeta>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "IFS=,; set -- a b c; echo \"$*\" $* \"$@\"; x=\"$*\"; echo \"$x\"; IFS=; echo \"$*\"",
+  "real": {
+   "stdout": "a,b,c a b c a b c\na,b,c\nabc\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=$(printf 'a\\0b'); echo \"$x\" ${#x}",
+  "real": {
+   "stdout": "ab 2\n",
+   "stderr": "bash: line 1: warning: command substitution: ignored null byte in input\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=café; echo ${#x} ${x:3} ${x^^}",
+  "real": {
+   "stdout": "5 é CAFé\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='a/b/c'; echo ${x//\\//-} ${x/\\/*/} \"${x//[ab]/&}\" ${x//b/} \"${x/b/\"$x\"}\"; y='*'; echo \"${x/\"$y\"/z}\" \"${x/$y/z}\"",
+  "real": {
+   "stdout": "a-b-c a a/b/c a//c a/a/b/c/c\na/b/c z\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=abcabc; echo ${x#*b} ${x##*b} ${x%b*} ${x%%b*} ${x#x} ${x%?} ${x#??} ${x#\"a\"} ${x%[a-c]}",
+  "real": {
+   "stdout": "cabc c abca a abcabc abcab cabc bcabc abcab\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "p='*.txt'; f=a.txt; echo ${f%$p} \"${f%\"$p\"}\" ${f%.txt} \"${f/%txt/md}\"",
+  "real": {
+   "stdout": "a a.txt a a.md\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo ~ \"~\" ~/x x~ a=~ ~nosuchuser; x=~; echo $x; y=~/a:~/b; echo $y; echo '~'/x",
+  "real": {
+   "stdout": "/tmp ~ /tmp/x x~ a=/tmp ~nosuchuser\n/tmp\n/tmp/a:/tmp/b\n~/x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $$x | tr -d 0-9; [ $$ -gt 0 ] && echo number; [ $RANDOM -ge 0 ] && echo random; [ $PPID -ge 0 ] && echo parent",
+  "real": {
+   "stdout": "x\nnumber\nrandom\nparent\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "true; echo \"$?$?\" $? \"${?}\"; set -- x; echo \"$1a\" \"${1}a\" $1a \"$#\" ${#1} ${1:-d}",
+  "real": {
+   "stdout": "00 0 0\nxa xa xa 1 1 x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"${x:-\"a b\"}\" ${x:-a b} \"${x:-'a b'}\" ${x:-'a b'} \"${x:-$(echo sub)}\" \"${x:-a}b\" ${x:-*.log} \"${x:-\\\"}\"",
+  "real": {
+   "stdout": "a b a b 'a b' a b sub ab *.log \"\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=1; echo ${x:+\"$x and\"} more ${y:+\"$y and\"} end; unset x; echo \"${x-unset}\" \"${x:-}\" \"${x+set}\"",
+  "real": {
+   "stdout": "1 and more end\nunset  \n",
+   "status": 0
+  }
+ },
+ {
+  "script": "BASH_SUBSHELL_BEFORE=$BASH_SUBSHELL; (echo $BASH_SUBSHELL); echo $BASH_SUBSHELL $SHLVL; bash -c 'echo $SHLVL'",
+  "real": {
+   "stdout": "1\n0 1\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "SECONDS=0; [ $SECONDS -lt 5 ] && echo early; [ $EPOCHSECONDS -gt 1700000000 ] && echo late; [ ${#SRANDOM} -gt 0 ] && echo s; echo ${IFS@Q}",
+  "real": {
+   "stdout": "early\nlate\ns\n$' \\t\\n'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $'a\\tb' $'\\x41\\101\\u0042' $'it\\'s' \"$'x'\" $'\\e[0m' | od -c | head -n 3",
+  "real": {
+   "stdout": "0000000   a  \\t   b       A   A   B       i   t   '   s       $   '   x\n0000020   '     033   [   0   m  \\n\n0000027\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a=1 b=$a c=$((b + 1)); echo $a $b $c; a=2 env | grep '^a='; a=3 eval 'echo $a'; echo $a",
+  "real": {
+   "stdout": "1 1 2\na=2\n3\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=y; x=$x$x; x+=z; echo $x; x=1; x+=1; echo $x; unset x; x+=q; echo $x",
+  "real": {
+   "stdout": "yyz\n11\nq\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "export V=1; bash -c 'echo $V'; W=2; bash -c 'echo \"[$W]\"'; W=3 bash -c 'echo $W'; echo $W; export -n V; bash -c 'echo \"[$V]\"'",
+  "real": {
+   "stdout": "1\n[]\n3\n2\n[]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"a\" > '/tmp/x y'; for f in /tmp/x*; do echo \"$f\"; done; cat /tmp/x* ; rm /tmp/x*",
+  "real": {
+   "stdout": "/tmp/x y\na\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $(echo 'a   b') \"$(echo 'a   b')\"; echo \"$(echo \"nested \\\"quotes\\\"\")\" \"$(echo 'single')\"; echo \"$(printf '%s' \"a b\" | tr ' ' '-')\"",
+  "real": {
+   "stdout": "a b a   b\nnested \"quotes\" single\na-b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo ${#nothing} ${#@} ${#*} \"${#}\"; x=$'l1\\nl2'; echo $x; echo \"$x\"; echo ${#x}",
+  "real": {
+   "stdout": "0 0 0 0\nl1 l2\nl1\nl2\n5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat $(ls [ab].txt) | wc -l; echo $(ls | grep json); ls $(echo missing.txt) 2>&1",
+  "real": {
+   "stdout": "5\nbad.json lines.json shop.json\nls: cannot access 'missing.txt': No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo \"$(for i in 1 2; do echo $i; done)\" $(case x in x) echo in;; esac) \"$( (echo sub) )\" $( ((1)) && echo yes)",
+  "real": {
+   "stdout": "1\n2 in sub yes\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=$(printf 'a\\n\\n'; echo x); x=${x%x}; printf '%s|' \"$x\" \"${x%$'\\n'}\" \"${x#a}\" \"${x/a/b}\" \"${x//a/&&}\" \"${x^^}\" \"${x:0}\" \"${x: -2}\"",
+  "real": {
+   "stdout": "a\n\n|a\n|\n\n|b\n\n|aa\n\n|A\n\n|a\n\n|\n\n|",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=$'a\\nb.c\\nd.e'; echo \"${x%.*}\"; echo \"${x%%.*}\"; echo \"${x#*.}\"; echo \"${x##*.}\"; y=.; echo \"${x%$y*}\"; a=(\"$x\"); echo \"${a[@]%.e}\"",
+  "real": {
+   "stdout": "a\nb.c\nd\na\nb\nc\nd.e\ne\na\nb.c\nd\na\nb.c\nd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s extglob\nx=aabbaabb; for p in '+(a)' '@(aa|a)' '*(a|b)' '!(a)' '@(b|abb|bb)' '+(a|b)a'; do echo \"$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-}\"; done",
+  "real": {
+   "stdout": "+(a): abbaabb bbaabb aabbaabb aabbaabb -bbaabb -bb-bb\n@(aa|a): abbaabb bbaabb aabbaabb aabbaabb -bbaabb -bb-bb\n*(a|b): aabbaabb  aabbaabb  - -\n!(a): aabbaabb  aabbaabb  - -\n@(b|abb|bb): aabbaabb aabbaabb aabbaab aabba a-aabb a-a-\n+(a|b)a: bbaabb bb aabbaabb aabbaabb -bb -bb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=aabb; p='+(a)'; echo ${x#+(a)} ${x#$p}",
+  "real": {
+   "stdout": "aabb aabb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=aabbaabb; for p in 'a*b' 'a*a' '??b' '[ab]*' '*b*' '[!b]*' ''; do echo \"$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-} ${x/#$p/-} ${x/%$p/-}\"; done",
+  "real": {
+   "stdout": "a*b: baabb  aabba  - - - -\na*a: bbaabb bb aabbaabb aabbaabb -bb -bb -bb aabbaabb\n??b: baabb baabb aabba aabba -baabb -b-b -baabb aabba-\n[ab]*: abbaabb  aabbaab  - - - -\n*b*: baabb  aabbaab  - - - -\n[!b]*: abbaabb  aabba  - - - -\n: aabbaabb aabbaabb aabbaabb aabbaabb aabbaabb aabbaabb -aabbaabb aabbaabb-\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nocasematch; x=aBab; echo ${x/b/-} ${x//B/-} ${x%b} ${x#A}",
+  "real": {
+   "stdout": "a-ab a-a- aBa aBab\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "str=\"  trim me  \"; str=\"${str#\"${str%%[![:space:]]*}\"}\"; str=\"${str%\"${str##*[![:space:]]}\"}\"; echo \"[$str]\"",
+  "real": {
+   "stdout": "[trim me]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "export LC_ALL=C.UTF-8; x='héllo'; echo ${#x} ${x:1:1} ${x^^} ${x%lo}; [[ é == ? ]] && echo one; case é in ?) echo c;; esac; LC_ALL=C; echo ${#x}; [[ é == ? ]] || echo two",
+  "real": {
+   "stdout": "5 é HÉLLO hél\none\nc\n6\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for x in a b 'c d'; do echo \"<$x>\"; done",
+  "real": {
+   "stdout": "<a>\n<b>\n<c d>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for ((i = 0; i < 3; i++)); do echo $i; done; echo end $i",
+  "real": {
+   "stdout": "0\n1\n2\nend 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for f in logs/*.log; do echo \"$f: $(wc -l < \"$f\")\"; done",
+  "real": {
+   "stdout": "logs/one.log: 3\nlogs/two.log: 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in {1..5}; do [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done",
+  "real": {
+   "stdout": "1\n3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in $(seq 3); do for j in x y; do echo $i$j; done; done",
+  "real": {
+   "stdout": "1x\n1y\n2x\n2y\n3x\n3y\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3; do for j in 1 2 3; do [ $j = 2 ] && continue 2; [ $i = 3 ] && break 2; echo $i$j; done; done",
+  "real": {
+   "stdout": "11\n21\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { for a; do echo \"<$a>\"; done; }; f one 'two three'; set -- p q; for a in \"$@\"; do echo $a; done",
+  "real": {
+   "stdout": "<one>\n<two three>\np\nq\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for word in $(cat a.txt); do echo ${#word}; done",
+  "real": {
+   "stdout": "5\n4\n5\n5\n7\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for f in *.log *.csv; do echo $f; done; for d in */; do echo ${d%/}; done",
+  "real": {
+   "stdout": "*.log\nstock.csv\ndir\ndocs\nlogs\nsrc\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for ((i = 0, j = 10; i < j; i += 3, j -= 2)); do echo $i $j; done",
+  "real": {
+   "stdout": "0 10\n3 8\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for f in a b; do cp $f.txt /tmp/$f.bak; done; ls /tmp/*.bak; for f in a b; do mv /tmp/$f.bak /tmp/new-$f; done",
+  "real": {
+   "stdout": "/tmp/a.bak\n/tmp/b.bak\n",
+   "status": 0,
+   "changes": [
+    "file cc85115698c66771 /tmp/new-a",
+    "file c3f9c8c283a2b1f2 /tmp/new-b"
+   ]
+  }
+ },
+ {
+  "script": "for x in; do echo never; done; echo $?; for x in $nothing; do echo never; done; echo $?",
+  "real": {
+   "stdout": "0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false; for x in; do :; done; echo $?; for ((i = 0; i < 0; i++)); do echo never; done; echo $? $i",
+  "real": {
+   "stdout": "0\n0 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for x in \"$nothing\"; do echo \"[$x]\"; done; for x in ''; do echo \"<$x>\"; done; set --; for x; do echo never; done",
+  "real": {
+   "stdout": "[]\n<>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nullglob; for f in *.zip; do echo $f; done; echo done",
+  "real": {
+   "stdout": "done\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for x in a b; echo $x; done",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `echo'\nbash: -c: line 1: `for x in a b; echo $x; done'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "for x in a b; do echo $x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "for 1x in a b; do echo $x; done; echo after",
+  "real": {
+   "stdout": "after\n",
+   "stderr": "bash: line 1: `1x': not a valid identifier\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for x in a b; do; echo $x; done",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `;'\nbash: -c: line 1: `for x in a b; do; echo $x; done'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "for x in a b; do missing-command $x; done; echo $?; for x in 1 2; do false; done; echo $?",
+  "real": {
+   "stdout": "127\n1\n",
+   "stderr": "bash: line 1: missing-command: command not found\nbash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "break; echo $?; continue; echo $?",
+  "real": {
+   "stdout": "0\n0\n",
+   "stderr": "bash: line 1: break: only meaningful in a `for', `while', or `until' loop\nbash: line 1: continue: only meaningful in a `for', `while', or `until' loop\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2; do break 0; echo here; done; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: break: 0: loop count out of range\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2; do echo $i; break x; done; echo after",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: break: x: numeric argument required\n",
+   "status": 128
+  }
+ },
+ {
+  "script": "for i in 1 2; do echo $i; continue 1 2; done; echo after $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: continue: too many arguments\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "for ((i = 0; i < 3); do echo $i; done",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near `;'\nbash: -c: line 1: `for ((i = 0; i < 3); do echo $i; done'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "for ((i = 0; i < 1 / 0; i++)); do echo $i; done; echo after $?",
+  "real": {
+   "stdout": "after 1\n",
+   "stderr": "bash: line 1: ((: i < 1 / 0: division by 0 (error token is \"0\")\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for f in missing.txt b.txt; do cat $f; done; echo $?",
+  "real": {
+   "stdout": "one\ntwo\n0\n",
+   "stderr": "cat: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for f in *.zip; do echo \"$f\"; [ -e \"$f\" ] || echo none; done",
+  "real": {
+   "stdout": "*.zip\nnone\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for f in *s*.txt; do echo \"$f\"; done; for f in $(ls *s*.txt); do echo \"$f\"; done",
+  "real": {
+   "stdout": "-dash.txt\nmonths.txt\nnums.txt\nrows.txt\nsizes.txt\nsorted.txt\nsorted2.txt\nspaces.txt\ntabs.txt\nversions.txt\nwith space.txt\nwords.txt\n",
+   "stderr": "ls: invalid option -- '.'\nTry 'ls --help' for more information.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=before; for x in a b; do :; done; echo $x; for x in 1 2; do x=z; echo $x; done",
+  "real": {
+   "stdout": "b\nz\nz\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- a b c; for x in \"$@\"; do shift; echo $x $#; done; a=(1 2); for x in \"${a[@]}\"; do a+=($x); done; echo ${#a[@]}",
+  "real": {
+   "stdout": "a 2\nb 1\nc 0\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3; do echo $i; done > /tmp/out; cat /tmp/out; for i in 1 2; do echo $i; done | sort -r; for i in 1; do cat; done < b.txt",
+  "real": {
+   "stdout": "1\n2\n3\n2\n1\none\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 14c5e74c4b96ccef /tmp/out"
+   ]
+  }
+ },
+ {
+  "script": "for ((;;)); do echo once; break; done; for ((i = 3; i--; )); do echo $i; done; for ((i = 0; i < 2; )) { echo $((i++)); }",
+  "real": {
+   "stdout": "once\n2\n1\n0\n0\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2; do for j in 1 2; do break 5; done; done; echo $? $i $j",
+  "real": {
+   "stdout": "0 1 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for x in a b; do { echo $x; exit 3; } | cat; done; echo $?; for x in a b; do (exit 4); done; echo $?",
+  "real": {
+   "stdout": "a\nb\n0\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "IFS=:; for p in $(echo a:b:c); do echo $p; done; unset IFS; for x in 'a b' \"c  d\" e\\ f; do echo $x; done",
+  "real": {
+   "stdout": "a\nb\nc\na b\nc d\ne f\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for x in a\ndo\n  echo $x\ndone\nfor x in b; do\n  echo $x; done; for x in c d ;do echo $x ;done",
+  "real": {
+   "stdout": "a\nb\nc\nd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "select x in red green; do echo \"$x $REPLY\"; break; done <<< 2",
+  "real": {
+   "stdout": "green 2\n",
+   "stderr": "1) red\n2) green\n#? ",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in {1..3}; do echo $i > /tmp/n$i; done; cat /tmp/n*; for i in 1 2; do sleep 0 & done; wait; echo $?",
+  "real": {
+   "stdout": "1\n2\n3\n0\n",
+   "status": 0,
+   "changes": [
+    "file 4355a46b19d348dc /tmp/n1",
+    "file 53c234e5e8472b6a /tmp/n2",
+    "file 1121cfccd5913f0a /tmp/n3"
+   ]
+  }
+ },
+ {
+  "script": "for in in in; do echo $in; done; for do in do done; do echo $do; done",
+  "real": {
+   "stdout": "in\ndo\ndone\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false; for x in 1; do echo $?; done; for x in a b; do case $x in a) continue;; esac; echo $x; done; for x in a b; do if [ $x = b ]; then break; fi; echo $x; done; echo $x",
+  "real": {
+   "stdout": "1\nb\na\nb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo \"hi $1 of $#\"; }; f a b; function g { echo g; }; g; function h() { echo h; }; h",
+  "real": {
+   "stdout": "hi a of 2\ng\nh\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { return 3; }; f; echo $?; g() { false; }; g; echo $?; h() { echo x; return; }; h; echo $?",
+  "real": {
+   "stdout": "3\n1\nx\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { local x=in; y=out; echo $x $y; }; x=was; f; echo $x $y",
+  "real": {
+   "stdout": "in out\nwas out\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "fact() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fact $(($1 - 1))))); fi; }; fact 5",
+  "real": {
+   "stdout": "120\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo \"${1:-none}\" \"${2:-none}\"; shift; echo $1 $#; }; f a b; f x",
+  "real": {
+   "stdout": "a b\nb 1\nx none\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { cat; echo end; }; echo in | f; f < b.txt; x=$(f < noend.txt); echo \"$x\"",
+  "real": {
+   "stdout": "in\nend\none\ntwo\nend\nfirst\nlastend\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "add() { echo $(($1 + $2)); }; s=$(add 2 3); echo $s; if add 1 1 > /dev/null; then echo ok; fi",
+  "real": {
+   "stdout": "5\nok\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo out; echo err >&2; }; f 2>/dev/null; f > /dev/null; f > /tmp/o 2>&1; cat /tmp/o",
+  "real": {
+   "stdout": "out\nout\nerr\n",
+   "stderr": "err\n",
+   "status": 0,
+   "changes": [
+    "file 9f345aa1474b011f /tmp/o"
+   ]
+  }
+ },
+ {
+  "script": "f() { echo $FUNCNAME ${FUNCNAME[1]}; g; }; g() { echo ${FUNCNAME[0]} ${FUNCNAME[1]}; }; f",
+  "real": {
+   "stdout": "f\ng f\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo one; }; type -t f; type f; declare -F f; declare -f f; unset -f f; type -t f; echo $?",
+  "real": {
+   "stdout": "function\nf is a function\nf () \n{ \n    echo one\n}\nf\nf () \n{ \n    echo one\n}\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'V=5\\ng() { echo \"g $V\"; }\\n' > /tmp/lib.sh; . /tmp/lib.sh; g; source /tmp/lib.sh; echo $V",
+  "real": {
+   "stdout": "g 5\n5\n",
+   "status": 0,
+   "changes": [
+    "file 3c9c1bd65e20ca3f /tmp/lib.sh"
+   ]
+  }
+ },
+ {
+  "script": "usage() { echo \"use: $0 file\" >&2; exit 2; }; [ $# -eq 1 ] || usage; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "use: bash file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "while getopts \"ab:c\" opt a.txt; do echo x; done; f() { local OPTIND opt; while getopts ab:c opt; do echo \"$opt ${OPTARG}\"; done; shift $((OPTIND - 1)); echo \"$@\"; }; f -a -b val -c rest more; f -ab2 x",
+  "real": {
+   "stdout": "a \nb val\nc \nrest more\na \nb 2\nx\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo \"$@\"; }; export -f f; bash -c 'f from a child'",
+  "real": {
+   "stdout": "from a child\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { :; }; f; echo $?; f ''; echo $#",
+  "real": {
+   "stdout": "0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo \"$# [$1]\"; }; f; f ''; f \"$nothing\"; f $nothing; f \"$@\"",
+  "real": {
+   "stdout": "0 []\n1 []\n1 []\n0 []\n0 []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { true; }; x=$(f); echo \"[$x]\"; f | wc -c",
+  "real": {
+   "stdout": "[]\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { }; f",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `}'\nbash: -c: line 1: `f() { }; f'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "f() { echo a",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "(f() { return x; echo here; }; f; echo $?) 2>&1 | sed 's/^environment:/bash:/'",
+  "real": {
+   "stdout": "bash: line 1: return: x: numeric argument required\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "return; echo $?; return 3; echo $?",
+  "real": {
+   "stdout": "2\n2\n",
+   "stderr": "bash: line 1: return: can only `return' from a function or sourced script\nbash: line 1: return: can only `return' from a function or sourced script\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "local x=1; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: local: can only be used in a function\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f; f() { echo late; }; f; unset -f f; f; echo $?",
+  "real": {
+   "stdout": "late\n127\n",
+   "stderr": "bash: line 1: f: command not found\nbash: line 1: f: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(f() { shift 5; echo $? $1; shift -1; echo $?; shift x; echo $?; }; f a b) 2>&1 | sed 's/^environment:/bash:/'",
+  "real": {
+   "stdout": "1 a\nbash: line 1: shift: -1: shift count out of range\n1\nbash: line 1: shift: x: numeric argument required\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { return 300; }; f; echo $?; f() { return -1; }; f; echo $?",
+  "real": {
+   "stdout": "44\n255\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { return 1 2; }; f; echo never $?",
+  "real": {
+   "stdout": "",
+   "stderr": "environment: line 1: return: too many arguments\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "(f() { local 1x; echo $?; local -z y; echo $?; }; f) 2>&1 | sed 's/^environment:/bash:/'",
+  "real": {
+   "stdout": "bash: line 1: local: `1x': not a valid identifier\n1\nbash: line 1: local: -z: invalid option\nlocal: usage: local [option] name[=value] ...\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": ". missing.sh; echo $?; source; echo $?; . ./dir; echo $?; . /evs/keys/x; echo $?; . ./empty.txt; echo $?",
+  "real": {
+   "stdout": "1\n2\n1\n1\n0\n",
+   "stderr": "bash: line 1: missing.sh: No such file or directory\nbash: line 1: source: filename argument required\nsource: usage: source filename [arguments]\nbash: line 1: .: ./dir: is a directory\nbash: line 1: /evs/keys/x: Permission denied\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { while getopts ab: o; do echo \"$o [$OPTARG]\"; done; }; f -z; OPTIND=1; f -b; OPTIND=1; g() { while getopts :ab: o; do echo \"$o [$OPTARG]\"; done; }; g -z -b",
+  "real": {
+   "stdout": "? []\n? []\n? [z]\n: [b]\n",
+   "stderr": "bash: illegal option -- z\nbash: option requires an argument -- b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { cat missing.txt; }; f; echo $?; f || echo failed; if ! f 2>/dev/null; then echo no; fi",
+  "real": {
+   "stdout": "1\nfailed\nno\n",
+   "stderr": "cat: missing.txt: No such file or directory\ncat: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ls() { echo mine \"$@\"; }; ls b.txt; command ls b.txt; \\ls b.txt; unset -f ls; ls b.txt",
+  "real": {
+   "stdout": "mine b.txt\nb.txt\nmine b.txt\nb.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { x=changed; }; x=1; f; echo $x; (f; x=sub); echo $x; x=1; x=$(f; echo $x); echo $x",
+  "real": {
+   "stdout": "changed\nchanged\nchanged\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { local x=$(false); echo $?; local y; y=$(false); echo $?; }; f",
+  "real": {
+   "stdout": "0\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "outer() { local v=outer; inner; echo $v; }; inner() { echo \"sees $v\"; v=changed; }; v=global; outer; echo $v",
+  "real": {
+   "stdout": "sees outer\nchanged\nglobal\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() ( x=sub; echo $x; exit 4 ); x=main; f; echo $? $x; f() { echo a; } > /tmp/fo; f; cat /tmp/fo",
+  "real": {
+   "stdout": "sub\n4 main\na\n",
+   "status": 0,
+   "changes": [
+    "file 87428fc522803d31 /tmp/fo"
+   ]
+  }
+ },
+ {
+  "script": "my-fn() { echo dashed; }; my-fn; a.b() { echo dotted; }; a.b; _x1() { echo under; }; _x1",
+  "real": {
+   "stdout": "dashed\ndotted\nunder\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { g() { echo made; }; }; f; g; f() { echo first; f() { echo second; }; }; f; f",
+  "real": {
+   "stdout": "made\nfirst\nsecond\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- a b; f() { echo \"$@\" $#; set -- x; echo \"$@\"; }; f 1 2 3; echo \"$@\" $#",
+  "real": {
+   "stdout": "1 2 3 3\nx\na b 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { for i in 1 2 3; do [ $i = 2 ] && return 9; echo $i; done; }; f; echo $?; g() { while read -r l; do echo $l; return 5; done < a.txt; }; g; echo $?",
+  "real": {
+   "stdout": "1\n9\nalpha beta\n5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { printf 'a\\nb\\n' | while read l; do echo $l; return 6; done; echo \"after $?\"; }; f; echo $?",
+  "real": {
+   "stdout": "a\nafter 6\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { local x; echo \"[${x-unset}]\"; local z=; echo \"[${z-unset}]\"; }; x=1 z=1; f; f() { unset x; echo \"[${x-gone}]\"; }; f; echo \"[${x-gone}]\"",
+  "real": {
+   "stdout": "[unset]\n[]\n[gone]\n[gone]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { trap 'echo leaving' RETURN; echo in; }; f; trap - RETURN; f() { echo $BASH_LINENO; caller; caller 0; }; f",
+  "real": {
+   "stdout": "in\nleaving\n1\n1 NULL\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "f() { echo $1; [ $1 -gt 0 ] && f $(($1 - 1)); echo back $1; }; f 2",
+  "real": {
+   "stdout": "2\n1\n0\nback 0\nback 1\nback 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(f() { local -r c=1; c=2; echo $c; }; f; echo after) 2>&1 | sed 's/^environment:/bash:/'; readonly k=1; k=2; echo after",
+  "real": {
+   "stdout": "bash: line 1: c: readonly variable\n",
+   "stderr": "bash: line 1: k: readonly variable\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "f () { echo spaced; }; f; f()\n{\n  echo own line\n}\nf; f() if true; then echo no braces; fi; f",
+  "real": {
+   "stdout": "spaced\nown line\nno braces\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { eval \"$1=val\"; }; f name; echo $name; f() { printf -v \"$1\" '%03d' 7; }; f n; echo $n; f() { declare d=1; declare -g e=2; }; f; echo \"[$d]\" $e",
+  "real": {
+   "stdout": "val\n007\n[] 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "declare -f nothing; echo $?; f() { if [ a ]; then for x in 1; do echo $x | cat; done; fi && echo 'q' > /dev/null; }; declare -f",
+  "real": {
+   "stdout": "1\nf () \n{ \n    if [ a ]; then\n        for x in 1;\n        do\n            echo $x | cat;\n        done;\n    fi && echo 'q' > /dev/null\n}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'echo \"$0 $1 $#\"; return 4; echo never\\n' > /tmp/s.sh; . /tmp/s.sh arg; echo $? $#; printf 'exit 5\\n' > /tmp/e.sh; . /tmp/e.sh; echo never",
+  "real": {
+   "stdout": "bash arg 1\n4 0\n",
+   "status": 5,
+   "changes": [
+    "file 65367496bad36708 /tmp/e.sh",
+    "file 2dd695aa7bb4bc98 /tmp/s.sh"
+   ]
+  }
+ },
+ {
+  "script": "alias hi='echo aliased'; hi 2>/dev/null; echo $?; shopt -s expand_aliases; alias ll='ls -1'\nll b.txt; alias ll; unalias ll; ll 2>/dev/null; echo $?",
+  "real": {
+   "stdout": "127\nb.txt\nalias ll='ls -1'\n-dash.txt\na*b.txt\na.txt\nb.txt\nbad.json\nbin.dat\nblank.txt\ncolon.txt\ncolon2.txt\ncrlf.txt\ndir\ndocs\nempty.txt\nlines.json\nlogs\nlong.txt\nmixed.txt\nmonths.txt\nnewline.txt\nnoend.txt\nnums.txt\nrows.txt\nshop.json\nsizes.txt\nsorted.txt\nsorted2.txt\nspaces.txt\nsrc\nstock.csv\ntable.txt\ntabs.txt\nutf8.txt\nversions.txt\nwith space.txt\nwords.txt\n0\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "127\nb.txt\nalias ll='ls -1'\n127\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "log() { printf '[%s] %s\\n' \"${FUNCNAME[1]}\" \"$*\"; }; main() { log one; log two; }; main",
+  "real": {
+   "stdout": "[main] one\n[main] two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { echo \"$# $1\"; shift; [ $# -gt 0 ] && f \"$@\"; }; f a b c; echo $?",
+  "real": {
+   "stdout": "3 a\n2 b\n1 c\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'V=3\\ngreet() { echo \"hello $1 from ${BASH_SOURCE[0]##*/}\"; }\\nreturn 0\\necho never\\n' > /tmp/lib.sh; . /tmp/lib.sh; greet bob; echo $V $?",
+  "real": {
+   "stdout": "hello bob from lib.sh\n3 0\n",
+   "status": 0,
+   "changes": [
+    "file 650ba96c81051451 /tmp/lib.sh"
+   ]
+  }
+ },
+ {
+  "script": "x=5; cat <<EOF\none $x $((x + 1)) $(echo sub) `echo old`\ntwo\nEOF",
+  "real": {
+   "stdout": "one 5 6 sub old\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; cat <<'EOF'\none $x $((x + 1)) $(echo sub)\nEOF",
+  "real": {
+   "stdout": "one $x $((x + 1)) $(echo sub)\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<-EOF\n\ttabbed\n\t\ttwice\n\tEOF\necho after",
+  "real": {
+   "stdout": "tabbed\ntwice\nafter\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF > /tmp/made.txt\nline 1\nline 2\nEOF\ncat /tmp/made.txt",
+  "real": {
+   "stdout": "line 1\nline 2\n",
+   "status": 0,
+   "changes": [
+    "file 9060554863a62b9d /tmp/made.txt"
+   ]
+  }
+ },
+ {
+  "script": "cat <<EOF | tr a-z A-Z | sort -r\nb\na\nEOF",
+  "real": {
+   "stdout": "B\nA\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "tr a-z A-Z <<< 'here string'; x='a  b'; cat <<< $x; cat <<< \"$x and more\"; wc -c <<< ''",
+  "real": {
+   "stdout": "HERE STRING\na  b\na  b and more\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r a b; do echo \"$b $a\"; done <<EOF\none two\nthree four five\nEOF",
+  "real": {
+   "stdout": "two one\nfour five three\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { cat <<EOF\nin $1\nEOF\n}\nf a; f b",
+  "real": {
+   "stdout": "in a\nin b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat > script.sh <<'EOF'\n#!/bin/bash\necho \"run with $1\"\nEOF\nbash script.sh now",
+  "real": {
+   "stdout": "run with now\n",
+   "status": 0,
+   "changes": [
+    "file 2984341ef48ce6f7 /evs/plum/script.sh"
+   ]
+  }
+ },
+ {
+  "script": "x=$(cat <<EOF\nheld\ntwice\nEOF\n); echo \"$x\"",
+  "real": {
+   "stdout": "held\ntwice\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF\nEOF\necho $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF\n\nEOF",
+  "real": {
+   "stdout": "\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<< \"\" | od -c; cat <<< $nothing | wc -l; read x <<< ''; echo \"$? [$x]\"",
+  "real": {
+   "stdout": "0000000  \\n\n0000001\n1\n0 []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF\nnever ended",
+  "real": {
+   "stdout": "never ended\n",
+   "stderr": "bash: line 2: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF\ntext\nEOF \nstill text",
+  "real": {
+   "stdout": "text\nEOF \nstill text\n",
+   "stderr": "bash: line 4: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat << ",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `newline'\nbash: -c: line 1: `cat << '\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "missing-command <<EOF\ntext\nEOF\necho $?",
+  "real": {
+   "stdout": "127\n",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF > dir\ntext\nEOF\necho $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: dir: Is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -u; cat <<EOF\nx $nothing y\nEOF\necho after",
+  "real": {
+   "stdout": "after\n",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF\n${x:?not given}\nEOF\necho after $?",
+  "real": {
+   "stdout": "after 127\n",
+   "stderr": "bash: line 1: x: not given\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF /evs/none/x\nunread\nEOF\necho $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "cat: /evs/none/x: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF\n\\$x \\\\ \\` \\a \\\" \"quoted\" 'single' \\$(no)\njoined \\\nline\nEOF",
+  "real": {
+   "stdout": "$x \\ ` \\a \\\" \"quoted\" 'single' $(no)\njoined line\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<\"E O F\"\nspaced delimiter $x\nE O F\ncat <<\\EOF\nescaped $x\nEOF\ncat <<E'O'F\npart $x\nEOF",
+  "real": {
+   "stdout": "spaced delimiter $x\nescaped $x\npart $x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<A; cat <<B\nfirst\nA\nsecond\nB",
+  "real": {
+   "stdout": "first\nsecond\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat - b.txt <<EOF\nfrom here\nEOF\ncat <<A <<B\nlost\nA\nkept\nB",
+  "real": {
+   "stdout": "from here\none\ntwo\nkept\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF\n  spaces stay\n EOF\nEOFX\nEOF",
+  "real": {
+   "stdout": "  spaces stay\n EOF\nEOFX\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- 'a  b' c; cat <<EOF\n$@ | $* | $# | ${1/a/z} | \"$1\" | *.txt | ~ | {a,b}\nEOF",
+  "real": {
+   "stdout": "a  b c | a b c | 2 | z  b | \"a  b\" | *.txt | ~ | {a,b}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if true; then\n  cat <<EOF\ninside if\nEOF\nfi\nfor i in 1 2; do cat <<EOF; done\nturn $i\nEOF",
+  "real": {
+   "stdout": "inside if\nturn 1\nturn 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "bash <<'EOF'\nx=1\ncat <<IN\ninner $x\nIN\nEOF",
+  "real": {
+   "stdout": "inner 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<EOF && echo joined || echo not\ntext\nEOF\ncat <<EOF; echo ended\n$(cat b.txt)\nEOF",
+  "real": {
+   "stdout": "text\njoined\none\ntwo\nended\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<'EOF' > /tmp/a; cat <<EOF >> /tmp/a\n$one\nEOF\ntwo\nEOF\ncat /tmp/a",
+  "real": {
+   "stdout": "$one\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 0e80fcdb471fff2d /tmp/a"
+   ]
+  }
+ },
+ {
+  "script": "cat <<< *.log; cat <<< \"a\nb\"; cat <<< 'x' b.txt; grep -c . <<< $'1\\n2\\n\\n3'",
+  "real": {
+   "stdout": "*.log\na\nb\none\ntwo\n3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -r a b <<< \"$(echo 1 2 3)\"; echo \"$a,$b\"; IFS=, read x y <<< 'p,q'; echo $y$x; sort <<< \"$(printf 'b\\na')\"",
+  "real": {
+   "stdout": "1,2 3\nqp\na\nb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat <<-EOF\n\tx\n  \tmixed\n    spaces\n\tEOF",
+  "real": {
+   "stdout": "x\n  \tmixed\n    spaces\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat 0<<EOF\nnumbered\nEOF\n{ read a; cat; } <<EOF\nfirst\nrest 1\nrest 2\nEOF\necho $a",
+  "real": {
+   "stdout": "numbered\nrest 1\nrest 2\nfirst\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if true; then echo yes; fi; if false; then echo no; else echo else; fi",
+  "real": {
+   "stdout": "yes\nelse\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; if [ $x -gt 10 ]; then echo big; elif [ $x -gt 3 ]; then echo middle; else echo small; fi",
+  "real": {
+   "stdout": "middle\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if grep -q gamma a.txt; then echo found; fi; if ! grep -q nothing a.txt; then echo absent; fi",
+  "real": {
+   "stdout": "found\nabsent\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if [ -f a.txt ] && [ -d dir ]; then echo both; fi; if [[ -f missing || -d dir ]]; then echo one; fi; if ((3 > 2)); then echo more; fi",
+  "real": {
+   "stdout": "both\none\nmore\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if cat b.txt | grep -q two; then echo piped; fi; if x=$(cat b.txt); then echo ${#x}; fi",
+  "real": {
+   "stdout": "piped\n7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if [ -e a.txt ]\nthen\n  if [ -s empty.txt ]\n  then echo full\n  else echo nothing in it\n  fi\nfi",
+  "real": {
+   "stdout": "nothing in it\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if test -d dir; then echo folder; fi; if cd dir; then pwd; fi; if (exit 0); then echo sub; fi; if { false; true; }; then echo last; fi",
+  "real": {
+   "stdout": "folder\n/evs/plum/dir\nsub\nlast\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if false; then echo never; fi; echo $?; if false; then :; elif false; then :; fi; echo $?",
+  "real": {
+   "stdout": "0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if [ \"\" ]; then echo yes; else echo no; fi; if [ $nothing ]; then echo yes; else echo no; fi; if [ -n \"$nothing\" ]; then echo yes; else echo no; fi",
+  "real": {
+   "stdout": "no\nno\nno\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if :; then :; fi; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if true; echo x; fi",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `fi'\nbash: -c: line 1: `if true; echo x; fi'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "if true; then echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "if true; then; fi",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `;'\nbash: -c: line 1: `if true; then; fi'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "if missing-command; then echo yes; else echo no $?; fi",
+  "real": {
+   "stdout": "no 127\n",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if [ 1 -eq x ]; then echo yes; else echo no $?; fi",
+  "real": {
+   "stdout": "no 2\n",
+   "stderr": "bash: line 1: [: x: integer expression expected\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if [ a b ]; then echo yes; else echo no $?; fi; if [ ; then echo yes; else echo no $?; fi",
+  "real": {
+   "stdout": "no 2\nno 2\n",
+   "stderr": "bash: line 1: [: a: unary operator expected\nbash: line 1: [: missing `]'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if cat missing.txt; then echo yes; else echo no $?; fi",
+  "real": {
+   "stdout": "no 1\n",
+   "stderr": "cat: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "else echo x; fi",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `else'\nbash: -c: line 1: `else echo x; fi'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "if true; then echo a; else echo b; else echo c; fi",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `else'\nbash: -c: line 1: `if true; then echo a; else echo b; else echo c; fi'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "if true then echo x; fi",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `fi'\nbash: -c: line 1: `if true then echo x; fi'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo first; if",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "if false; then :; else echo $?; fi; if (exit 7); then :; else echo $?; fi; if ! (exit 7); then echo $?; fi",
+  "real": {
+   "stdout": "1\n7\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if true; then false; fi; echo $?; if true; then (exit 5); fi && echo ok || echo bad $?",
+  "real": {
+   "stdout": "1\nbad 5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if [ x ]; then echo word; fi; if [ 0 ]; then echo zero; fi; if [ false ]; then echo text; fi; if ((0)); then echo no; else echo nought; fi",
+  "real": {
+   "stdout": "word\nzero\ntext\nnought\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if true; then echo to-file; fi > /tmp/i; cat /tmp/i; if read x; then echo $x; fi < b.txt; echo x | if grep -q x; then echo in-pipe; fi",
+  "real": {
+   "stdout": "to-file\none\nin-pipe\n",
+   "status": 0,
+   "changes": [
+    "file 7c8978d9206a5bd0 /tmp/i"
+   ]
+  }
+ },
+ {
+  "script": "if=5; echo $if if then fi; echo if; then=1; echo $then",
+  "real": {
+   "stdout": "5 if then fi\nif\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if true; then echo a; fi; if true; then echo b; fi & wait; if true; then if false; then echo c; else echo d; fi; fi",
+  "real": {
+   "stdout": "a\nb\nd\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -f a.txt ] && echo yes || echo no; [ -f none ] && echo yes || echo no; [ -f none ] && echo yes; echo $?",
+  "real": {
+   "stdout": "yes\nno\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=; if [ -z $x ]; then echo empty; fi; if [ $x = a ]; then echo a; else echo $?; fi; if [ \"$x\" = a ]; then echo a; else echo $?; fi",
+  "real": {
+   "stdout": "empty\n2\n1\n",
+   "stderr": "bash: line 1: [: =: unary operator expected\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if [ -f a.txt -a -d dir ]; then echo and; fi; if [ -f none -o -d dir ]; then echo or; fi; if [ ! -f none ]; then echo not; fi; if [ ! -f a.txt -o ! -d dir ]; then echo x; else echo neither; fi",
+  "real": {
+   "stdout": "and\nor\nnot\nneither\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat words.txt | sort | uniq -c | sort -rn | head -n 2",
+  "real": {
+   "stdout": "      3 fig\n      2 pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "{ echo b; echo a; } | sort; (echo 2; echo 1) | sort | cat -n",
+  "real": {
+   "stdout": "a\nb\n     1\t1\n     2\t2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -o pipefail; false | true; echo $?; true | true; echo $?; false | (exit 3) | true; echo $?",
+  "real": {
+   "stdout": "1\n0\n3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat missing.txt |& wc -l; { echo out; echo err >&2; } 2>&1 | sort",
+  "real": {
+   "stdout": "1\nerr\nout\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo one | tee /tmp/t1 /tmp/t2 | wc -c; cat /tmp/t1 /tmp/t2",
+  "real": {
+   "stdout": "4\none\none\n",
+   "status": 0,
+   "changes": [
+    "file 2c8b08da5ce60398 /tmp/t1",
+    "file 2c8b08da5ce60398 /tmp/t2"
+   ]
+  }
+ },
+ {
+  "script": "cat a.txt | while read -r first rest; do echo \"$first\"; done | paste -sd, -",
+  "real": {
+   "stdout": "alpha,gamma,delta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ls *.log logs | grep one; cat table.txt | awk '{ s += $2 } END { print s }'; seq 5 | xargs echo",
+  "real": {
+   "stdout": "one.log\n189\n1 2 3 4 5\n",
+   "stderr": "ls: cannot access '*.log': No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "wc -l < <(seq 7); paste <(seq 2) <(seq 3 4); echo x | tee >(cat > /tmp/ps) > /dev/null; sleep 0.2; cat /tmp/ps",
+  "real": {
+   "stdout": "7\n1\t3\n2\t4\nx\n",
+   "status": 0,
+   "changes": [
+    "file 73cb3858a687a849 /tmp/ps"
+   ]
+  }
+ },
+ {
+  "script": "! false | true; echo $?; ! true; echo $?; ! grep -q zzz a.txt | cat; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sleep 0 & wait; echo $?; (exit 3) & wait $!; echo $?; { echo bg; } & wait; echo done",
+  "real": {
+   "stdout": "0\n3\nbg\ndone\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false | true | false; echo ${PIPESTATUS[0]} ${PIPESTATUS[1]} ${PIPESTATUS[2]}; true | (exit 3); echo \"${PIPESTATUS[@]}\"",
+  "real": {
+   "stdout": "1 0 1\n0 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "true | cat; echo $?; : | wc -c; cat empty.txt | sort | uniq -c; echo -n | od -c",
+  "real": {
+   "stdout": "0\n0\n0000000\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "grep nothing a.txt | wc -l; grep nothing a.txt | head -n 1; echo $?; printf '' | while read x; do echo never; done; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat missing.txt | wc -l; echo $?; true | cat missing.txt; echo $?",
+  "real": {
+   "stdout": "0\n0\n1\n",
+   "stderr": "cat: missing.txt: No such file or directory\ncat: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "missing-command | cat; echo $?; echo x | missing-command; echo $?",
+  "real": {
+   "stdout": "0\n127\n",
+   "stderr": "bash: line 1: missing-command: command not found\nbash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -o pipefail; cat missing.txt | sort; echo $?; missing-command | cat; echo $?; set -e; false | true; echo never",
+  "real": {
+   "stdout": "1\n127\n",
+   "stderr": "cat: missing.txt: No such file or directory\nbash: line 1: missing-command: command not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "| cat",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `|'\nbash: -c: line 1: `| cat'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo x |",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo x | | cat",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `|'\nbash: -c: line 1: `echo x | | cat'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo x || || echo y",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `||'\nbash: -c: line 1: `echo x || || echo y'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo x |; echo y",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `;'\nbash: -c: line 1: `echo x |; echo y'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort words.txt | head -n x; echo $?; cat a.txt | grep; echo $?",
+  "real": {
+   "stdout": "1\n2\n",
+   "stderr": "head: invalid number of lines: 'x'\nUsage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "wait 99999; echo $?; wait x; echo $?; wait -z; echo $?",
+  "real": {
+   "stdout": "127\n1\n2\n",
+   "stderr": "bash: line 1: wait: pid 99999 is not a child of this shell\nbash: line 1: wait: `x': not a pid or valid job spec\nbash: line 1: wait: -z: invalid option\nwait: usage: wait [-fn] [-p var] [id ...]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=1; echo 2 | read x; echo $x; echo 3 | { read x; echo $x; }; echo $x; shopt -s lastpipe; echo 4 | read x; echo $x",
+  "real": {
+   "stdout": "1\n3\n1\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "yes | head -n 2; seq 100000 | head -n 1; cat rows.txt | head -c 5; echo; yes | sed 2q | wc -l",
+  "real": {
+   "stdout": "y\ny\n1\nrow 1\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -o pipefail; yes | head -n 1; echo $?; seq 100000 | head -n 1; echo $?; cat rows.txt | head -n 1; echo $?",
+  "real": {
+   "stdout": "y\n141\n1\n141\nrow 1 7\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a | exit 3; echo $?; exit 4 | true; echo $?; (exit 5) | cat; echo $?",
+  "real": {
+   "stdout": "3\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo x | cat - b.txt | tac; echo x | cat b.txt; cat < b.txt | cat < a.txt | head -n 1",
+  "real": {
+   "stdout": "two\none\nx\none\ntwo\nalpha beta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a |\n  tr a b |\n  cat",
+  "real": {
+   "stdout": "b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a | tr a b &&\n  echo next || echo never",
+  "real": {
+   "stdout": "b\nnext\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cd dir | cd /; pwd; x=5 | x=6; echo \"[$x]\"; { x=7; } | cat; echo \"[$x]\"",
+  "real": {
+   "stdout": "/evs/plum\n[]\n[]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt > words.txt; echo $?; wc -c words.txt",
+  "real": {
+   "stdout": "0\n0 words.txt\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "cat b.txt >> b.txt; echo $?; cat b.txt; cat b.txt > b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "1\none\ntwo\n0\n",
+   "stderr": "cat: b.txt: input file is output file\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "head -n 1 a.txt > a.txt; cat a.txt; sed s/one/1/ b.txt > b.txt; wc -c b.txt; grep a words.txt > words.txt; echo $?; wc -c words.txt",
+  "real": {
+   "stdout": "0 b.txt\n2\n0 words.txt\n",
+   "stderr": "grep: words.txt: input file is also the output\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/a.txt",
+    "file e3b0c44298fc1c14 /evs/plum/b.txt",
+    "file e3b0c44298fc1c14 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "tr a-z A-Z < b.txt > b.txt; wc -c < b.txt; sort -r a.txt -o a.txt; cat a.txt; tac nums.txt > nums.txt; echo $?; wc -l nums.txt",
+  "real": {
+   "stdout": "0\ngamma\ndelta epsilon zeta\nalpha beta\n0\n0 nums.txt\n",
+   "status": 0,
+   "changes": [
+    "file f10a1cb2d3408bef /evs/plum/a.txt",
+    "file e3b0c44298fc1c14 /evs/plum/b.txt",
+    "file e3b0c44298fc1c14 /evs/plum/nums.txt"
+   ]
+  }
+ },
+ {
+  "script": "x=$(sort words.txt); echo \"$x\" > words.txt; head -n 3 words.txt; sort nums.txt | cat > /tmp/n && mv /tmp/n nums.txt; head -n 2 nums.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\n1\n10\n",
+   "status": 0,
+   "changes": [
+    "file 7c06d16c519c3fdd /evs/plum/nums.txt",
+    "file afde882e1b108cf1 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "tac b.txt | (read x; echo \"got $x\"; cat); echo 'a b c' | (read a b; echo \"$b\"); seq 4 | { head -n 1; cat > /dev/null; }",
+  "real": {
+   "stdout": "got two\none\nb c\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "true && true | false; echo $?; false || echo x | cat; true; echo a | cat && echo b | cat; echo $?",
+  "real": {
+   "stdout": "1\nx\na\nb\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\nb\\n' | cat -n | cat -A; echo | cat | cat | cat | wc -l; echo hi | (cat; echo; cat)",
+  "real": {
+   "stdout": "     1^Ia$\n     2^Ib$\n1\nhi\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3< b.txt; read a <&3; exec 3<&-; echo $a; { ls missing.txt b.txt 3>&1 1>&2 2>&3 3>&-; } 2> /dev/null | wc -l; { echo to-3 >&3; } 3>&1",
+  "real": {
+   "stdout": "one\n1\nto-3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "coproc cat; echo hi >&\"${COPROC[1]}\"; read -r x <&\"${COPROC[0]}\"; echo $x",
+  "real": {
+   "stdout": "hi\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sleep 0.1 & echo first; wait; jobs; echo $?; (sleep 0; echo sub) & wait $!; echo $?; [ -n \"$!\" ] && echo has a number",
+  "real": {
+   "stdout": "first\n0\nsub\n0\nhas a number\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "yes | tail -n +5 | head -n 1; yes | cat -n | tail -n +5 | head -n 1; yes | tr y n | head -n 1",
+  "real": {
+   "stdout": "y\n     5\ty\nn\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false | true | (exit 5); r=(\"${PIPESTATUS[@]}\"); echo ${#r[@]} ${r[*]}",
+  "real": {
+   "stdout": "3 1 0 5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3>&1; out=$( { echo out; echo err >&2; } 2>&1 1>&3 ); exec 3>&-; echo \"[$out]\"",
+  "real": {
+   "stdout": "out\n[err]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "{ time true; } 2> /dev/null; echo x; x=$( { time true; } 2>&1 ); echo \"$x\" | grep -c real; TIMEFORMAT=%0R; { time true; time -p true; } 2>&1 | tr 0-9 N",
+  "real": {
+   "stdout": "x\n1\nN\nreal N.NN\nuser N.NN\nsys N.NN\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3>&2 2> /tmp/e; time false; echo $?; time -- echo c > /tmp/o; cat /tmp/o; exec 2>&3; tr 0-9 N < /tmp/e; rm /tmp/e",
+  "real": {
+   "stdout": "1\nc\n\nreal\tNmN.NNNs\nuser\tNmN.NNNs\nsys\tNmN.NNNs\nreal N.NN\nuser N.NN\nsys N.NN\n",
+   "status": 0,
+   "changes": [
+    "file a3a5e715f0cc574a /tmp/o"
+   ]
+  }
+ },
+ {
+  "script": "seq 50000 | { sh -c true; wc -l; }; seq 50000 > n; { sh -c true; bash -c \"head -n 1\"; wc -l; } < n; rm n",
+  "real": {
+   "stdout": "50000\n1\n49999\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 4 | { read a; bash -c 'read b; echo $b'; cat; }",
+  "real": {
+   "stdout": "2\n3\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; echo '$x' \"$x\" \\$x \"\\$x\" '\"' \"'\" \\' \\\"",
+  "real": {
+   "stdout": "$x 5 $x $x \" ' ' \"\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo 'it'\\''s' \"it's\" \"say \\\"hi\\\"\" 'a\\nb' \"a\\nb\" a\\nb",
+  "real": {
+   "stdout": "it's it's say \"hi\" a\\nb a\\nb anb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $'a\\tb\\nc' $'\\x41\\102\\u0043' $'it\\'s' $'\\\\' $'\\e[1m' | od -c",
+  "real": {
+   "stdout": "0000000   a  \\t   b  \\n   c       A   B   C       i   t   '   s       \\\n0000020     033   [   1   m  \\n\n0000026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='a  b'; echo $x \"$x\" '$x'\"$x\"'$x' a\"$x\"b",
+  "real": {
+   "stdout": "a b a  b $xa  b$x aa  bb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"$(echo \"in $(echo \"deeper\")\")\" \"`echo \"back\"`\"",
+  "real": {
+   "stdout": "in deeper back\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cmd='echo a b'; $cmd; eval \"$cmd; echo c\"; eval 'x=9'; echo $x; eval echo '$x'",
+  "real": {
+   "stdout": "a b\na b\nc\n9\n9\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '%q\\n' 'a b' \"it's\" '' a '*' $'a\\nb' 'a$b' é '~' '#x' 'a#' '{a}' 'a,b' '!'",
+  "real": {
+   "stdout": "a\\ b\nit\\'s\n''\na\n\\*\n$'a\\nb'\na\\$b\n$'\\303\\251'\n\\~\n\\#x\na#\n\\{a\\}\na\\,b\n\\!\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"line one\nline two\" 'three\nfour'",
+  "real": {
+   "stdout": "line one\nline two three\nfour\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a\\\nb \"c\\\nd\" 'e\\\nf'",
+  "real": {
+   "stdout": "ab cd e\\\nf\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo '' \"\" ''\"\"; printf '<%s>' '' \"\" x''y; echo; echo; echo \"\"",
+  "real": {
+   "stdout": "  \n<><><xy>\n\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "eval; echo $?; eval ''; echo $?; eval ' '; echo $?; '' 2>/dev/null; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n127\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=''; [ \"$x\" = '' ] && echo same; set -- '' ''; echo $#; \"$nothing\"; echo $?; $nothing; echo $?",
+  "real": {
+   "stdout": "same\n2\n127\n0\n",
+   "stderr": "bash: line 1: : command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo 'unclosed",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching `''\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo \"unclosed",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching `\"'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo `unclosed",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching ``'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo $'unclosed",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching `''\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo \"$(echo 'a)\"",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching `''\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "eval 'echo \"'; echo $?; eval 'if'; echo $?; eval '(exit 3)'; echo $?; eval 'missing-command'; echo $?",
+  "real": {
+   "stdout": "2\n2\n3\n127\n",
+   "stderr": "bash: eval: line 1: unexpected EOF while looking for matching `\"'\nbash: eval: line 2: syntax error: unexpected end of file\nbash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "''; echo $?; ' '; echo $?; 'a b'; echo $?; \"echo hi\"; echo $?",
+  "real": {
+   "stdout": "127\n127\n127\n127\n",
+   "stderr": "bash: line 1: : command not found\nbash: line 1:  : command not found\nbash: line 1: a b: command not found\nbash: line 1: echo hi: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo )",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `)'\nbash: -c: line 1: `echo )'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo (a)",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `a'\nbash: -c: line 1: `echo (a)'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "}; echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `}'\nbash: -c: line 1: `}; echo x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo \"a\\tb\" \"\\a\" \"\\\\\" \"\\\\n\" \"\\`\" \"\\!\" '\\\\' \\\\ \\a \\\tx",
+  "real": {
+   "stdout": "a\\tb \\a \\ \\n ` \\! \\\\ \\ a \tx\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='\"a b\"'; echo $x; printf '<%s>' $x; echo; x=\"'a b'\"; printf '<%s>' $x; echo; eval \"printf '<%s>' $x\"; echo",
+  "real": {
+   "stdout": "\"a b\"\n<\"a><b\">\n<'a><b'>\n<a b>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"!\" '!' \"a!b\" !a \"hi!\"\necho done!",
+  "real": {
+   "stdout": "! ! a!b !a hi!\ndone!\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a#b '#c' # a comment\necho #nothing\n# a comment alone\necho \\# end; echo $#",
+  "real": {
+   "stdout": "a#b #c\n\n# end\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"${x:-\"a b\"}\" \"${x:-$(echo \"a  b\")}\" \"$(echo \"a  b\")\" \"$((1 + 1))\" \"${x:-a \"b\" c}\"",
+  "real": {
+   "stdout": "a b a  b a  b 2 a b c\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a;echo b;echo 'c;d';echo e\\;f;echo g&&echo h",
+  "real": {
+   "stdout": "a\nb\nc;d\ne;f\ng\nh\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"a\" \"b\"'c'd \"e\"$'f'\"g\" $\"h\" \"*\" '*.txt' \"?\" \\*.txt [a]\".\"txt\necho \"tab\there\" 'tab\tthere'\ttab\tapart",
+  "real": {
+   "stdout": "a bcd efg h * *.txt ? *.txt a.txt\ntab\there tab\tthere tab apart\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo -e 'a\\\\b' \"a\\\\\\\\b\" 'a\\\\\\\\b'; echo -E 'a\\tb'; echo \"a\\\\tb\"; echo $'a\\\\tb'; echo -e \"a\\\\tb\"",
+  "real": {
+   "stdout": "a\\b a\\b a\\\\b\na\\tb\na\\tb\na\\tb\na\tb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $'\\q' $'\\x' $'\\xZ' $'\\0' $'\\1777' | od -c; echo $'a\\0b'; echo $'\\cA' | od -c; echo $'\\u20ac' $'\\U1F600' | od -An -tx1",
+  "real": {
+   "stdout": "0000000   \\   q       \\   x       \\   x   Z         177   7  \\n\n0000016\na\n0000000 001  \\n\n0000002\n 5c 75 32 30 41 43 20 5c 55 30 30 30 31 46 36 30\n 30 0a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a='x y'; b=\"$a\"; c=$a; echo \"$b\" \"$c\"; d=$(echo $a z); echo \"$d\"; e=\"a\"b'c'; echo $e; f=a\\ b; echo \"$f\"",
+  "real": {
+   "stdout": "x y x y\nx y z\nabc\na b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo {,\\ }x \"{a,b}\" '{a,b}' {a\",\"b} {\"a b\",c}; echo \"~\" ~ \\~ '~'; echo \"a\"*\".txt\" 'a'*",
+  "real": {
+   "stdout": "x  x {a,b} {a,b} {a,b} a b c\n~ /tmp ~ ~\na*b.txt a.txt a*b.txt a.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for a in \"x y\" 'z'\\ w; do echo \"$a\"; done; x=\"a b\"; [ \"$x\" = \"a b\" ] && echo equal; [ $x = b ]; echo $?",
+  "real": {
+   "stdout": "x y\nz w\nequal\n2\n",
+   "stderr": "bash: line 1: [: too many arguments\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=$'l1\\nl2'; echo $x; echo \"$x\"; eval \"y='$x'\"; echo \"$y\"; z=${x@Q}; echo \"$z\"; eval \"w=$z\"; [ \"$w\" = \"$x\" ] && echo back",
+  "real": {
+   "stdout": "l1 l2\nl1\nl2\nl1\nl2\n$'l1\\nl2'\nback\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"$\" $ \"a$\" a$ '$' \"$ x\" $% \"100%\" $/ \"$'a'\"; echo \"\\$(date)\" '$(date)' \\`x\\`",
+  "real": {
+   "stdout": "$ $ a$ a$ $ $ x $% 100% $/ $'a'\n$(date) $(date) `x`\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo \"'$x'\" '\"$x\"' \"\\\"$x\\\"\" \"a'b\"'c\"d'; echo \\\n  joined \\\n  words",
+  "real": {
+   "stdout": "'' \"$x\" \"\" a'bc\"d\njoined words\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read a b <<< 'one two three'; echo \"$a|$b\"; read x < a.txt; echo $x",
+  "real": {
+   "stdout": "one|two three\nalpha beta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -r x <<< 'a\\tb'; echo \"$x\"; read x <<< 'a\\tb'; echo \"$x\"",
+  "real": {
+   "stdout": "a\\tb\natb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "IFS=: read name mode qty < colon.txt; echo $name-$mode-$qty; while IFS=: read -r a b c; do echo \"$c $a\"; done < colon.txt",
+  "real": {
+   "stdout": "ann-x-30\n30 ann\n4 bob\n100 cat\n25 dan\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r line; do echo \"[$line]\"; done < spaces.txt; while IFS= read -r line; do echo \"[$line]\"; done < spaces.txt",
+  "real": {
+   "stdout": "[a  b    c]\n[lead]\n[eight  spaces]\n[a  b    c]\n[   lead]\n[        eight  spaces]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -a w <<< 'x y z'; echo ${#w[@]} ${w[1]}; read <<< ' kept  '; echo \"[$REPLY]\"",
+  "real": {
+   "stdout": "3 y\n[ kept  ]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -n 3 x <<< abcdef; echo $x; read -N 4 x <<< $'a\\nbcd'; echo \"$x\"; read -d , x <<< 'a,b'; echo $x",
+  "real": {
+   "stdout": "abc\na\nbc\na\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -p 'name: ' x <<< bob; echo $x; read -s x <<< hid; echo $x; read -t 1 x <<< fast; echo $x $?",
+  "real": {
+   "stdout": "bob\nhid\nfast 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "{ read a; read b; cat; } < nums.txt | tail -n 1; { read a; echo $a; read b; echo $b; } < b.txt",
+  "real": {
+   "stdout": "10\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec < b.txt; read x; echo $x; read y; echo $y; read z; echo $? \"[$z]\"",
+  "real": {
+   "stdout": "one\ntwo\n1 []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat table.txt | while read who n; do [ $n -gt 25 ] && echo $who; done",
+  "real": {
+   "stdout": "bob\ncat\ndan\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read x < empty.txt; echo $? \"[$x]\"; read x < /dev/null; echo $?; read x <<< ''; echo $? \"[$x]\"; read x < newline.txt; echo $? \"[$x]\"",
+  "real": {
+   "stdout": "1 []\n1\n0 []\n0 []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=was; read x < empty.txt; echo \"[$x]\"; read a b c <<< 'only'; echo \"[$a][$b][$c]\"; read -a w < empty.txt; echo ${#w[@]}",
+  "real": {
+   "stdout": "[]\n[only][][]\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read x; do echo \"<$x>\"; done < empty.txt; echo $?; while read -r x; do echo \"<$x>\"; done < blank.txt",
+  "real": {
+   "stdout": "0\n<x>\n<>\n<>\n<>\n<y>\n<>\n<z>\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read 1x <<< a; echo $?; read 'a b' <<< a; echo $?",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "bash: line 1: read: `1x': not a valid identifier\nbash: line 1: read: `a b': not a valid identifier\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -z x <<< a; echo $?",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "bash: line 1: read: -z: invalid option\nread: usage: read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -n x y <<< a; echo $?; read -n -1 y <<< a; echo $?; read -n; echo $?",
+  "real": {
+   "stdout": "1\n1\n2\n",
+   "stderr": "bash: line 1: read: x: invalid number\nbash: line 1: read: -1: invalid number\nbash: line 1: read: -n: option requires an argument\nread: usage: read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read x < missing.txt; echo $? \"[$x]\"",
+  "real": {
+   "stdout": "1 []\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read x < dir; echo $? \"[$x]\"",
+  "real": {
+   "stdout": "1 []\n",
+   "stderr": "bash: line 1: read: read error: 0: Is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "readonly r=1; read r <<< 2; echo $? $r",
+  "real": {
+   "stdout": "1 1\n",
+   "stderr": "bash: line 1: r: readonly variable\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -t x y <<< a; echo $?; read -t -1 y <<< a; echo $?; read -u 9 x; echo $?; read -u x y; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n1\n",
+   "stderr": "bash: line 1: read: x: invalid timeout specification\nbash: line 1: read: -1: invalid timeout specification\nbash: line 1: read: 9: invalid file descriptor: Bad file descriptor\nbash: line 1: read: x: invalid file descriptor specification\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read x < noend.txt; echo $? $x; { read x; read x; echo $? $x; } < noend.txt; while read -r l || [ -n \"$l\" ]; do echo \"[$l]\"; done < noend.txt",
+  "real": {
+   "stdout": "0 first\n1 last\n[first]\n[last]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r l; do echo \"[$l]\"; done < noend.txt; printf 'only' | while read l; do echo never; done; printf 'only' | { read l; echo \"$? $l\"; }",
+  "real": {
+   "stdout": "[first]\n1 only\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read a b <<< '  lead  and  trail  '; echo \"[$a][$b]\"; IFS= read a <<< '  lead  '; echo \"[$a]\"; read a <<< $'\\ttab\\t'; echo \"[$a]\"",
+  "real": {
+   "stdout": "[lead][and  trail]\n[  lead  ]\n[tab]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "IFS=: read a b c <<< 'x::y:z'; echo \"[$a][$b][$c]\"; IFS=: read a b <<< 'x:y:'; echo \"[$a][$b]\"; IFS=: read a <<< 'x:'; echo \"[$a]\"; IFS=: read a b <<< ':x'; echo \"[$a][$b]\"",
+  "real": {
+   "stdout": "[x][][y:z]\n[x][y]\n[x]\n[][x]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "IFS=' :' read a b c <<< 'x : y  z'; echo \"[$a][$b][$c]\"; IFS=, read -a f <<< 'a,,b,'; echo ${#f[@]} \"[${f[1]}]\"; IFS=$'\\t' read a b <<< $'p\\t\\tq r'; echo \"[$a][$b]\"",
+  "real": {
+   "stdout": "[x][y][z]\n3 []\n[p][q r]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\\\\\nb\\n' | { read x; echo \"[$x]\"; }; printf 'a\\\\\\nb\\n' | { read -r x; echo \"[$x]\"; read -r y; echo \"[$y]\"; }; read a b <<< 'x\\ y z'; echo \"[$a][$b]\"",
+  "real": {
+   "stdout": "[ab]\n[a\\]\n[b]\n[x y][z]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a b | read x y; echo \"[$x]\"; x=$(echo v | { read q; echo \"$q!\"; }); echo $x; read x y < <(echo 1 2); echo $y$x",
+  "real": {
+   "stdout": "[]\nv!\n21\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r l; do echo \"$l\"; cat > /dev/null; done < nums.txt; while read a; do read b; echo \"$a+$b\"; done < nums.txt",
+  "real": {
+   "stdout": "1\n1+2\n3+4\n5+6\n7+8\n9+10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read x < crlf.txt; echo \"$x\" | od -c; printf 'a\\0b\\n' | { read x; echo \"$x\" | od -c; }; printf 'a\\0b\\0' | while read -d '' x; do echo $x; done",
+  "real": {
+   "stdout": "0000000   w   i   n  \\r  \\n\n0000005\n0000000   a   b  \\n\n0000003\na\nb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -r _ second _ < a.txt; echo \"$second\"; read -r x x <<< '1 2'; echo $x; read a[1] <<< in; echo ${a[1]}; declare -A m; read m[k] <<< v; echo ${m[k]}",
+  "real": {
+   "stdout": "beta\n2\nin\nv\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -n 0 x <<< abc; echo \"$? [$x]\"; read -n 9 x <<< ab; echo \"$? [$x]\"; read -N 9 x <<< ab; echo \"$? [$x]\"; read -d '' x <<< $'a\\nb'; echo \"$? [$x]\"; read -t 0 < b.txt; echo $?",
+  "real": {
+   "stdout": "0 []\n0 [ab]\n1 [ab\n]\n1 [a\nb]\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { local x; read x; echo \"in $x\"; }; echo given | f; echo \"[$x]\"; read x; echo \"$? [$x]\"; read -ra a -d ';' <<< 'x y;z'; echo ${#a[@]}",
+  "real": {
+   "stdout": "in given\n[]\n1 []\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'caf\\303\\251 b\\n' | { read a b; echo \"$b $a\"; }; printf '\\377\\n' | { read x; printf %s \"$x\" | od -An -tx1; }; read x <<< \"$(printf '%05000d' 7)\"; echo ${#x}",
+  "real": {
+   "stdout": "b café\n ff\n5000\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "read -n 2 z <<< hello; echo $z; read -d : w <<< \"k:v\"; echo $w; read -r a b c <<< \"one two three four\"; echo \"$c|$b|$a\"; read -t 1 u < /dev/null; echo $?",
+  "real": {
+   "stdout": "he\nk\nthree four|two|one\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "export LC_ALL=C.UTF-8; read -n 1 a <<< éab; echo $a; read -n 2 a <<< éab; echo $a; read -N 3 a <<< éabc; echo $a",
+  "real": {
+   "stdout": "é\néa\néab\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo one > /tmp/r; echo two >> /tmp/r; cat < /tmp/r; wc -l < /tmp/r",
+  "real": {
+   "stdout": "one\ntwo\n2\n",
+   "status": 0,
+   "changes": [
+    "file c3f9c8c283a2b1f2 /tmp/r"
+   ]
+  }
+ },
+ {
+  "script": "ls missing.txt 2> /tmp/e; cat /tmp/e; ls missing.txt b.txt > /tmp/all 2>&1; cat /tmp/all; ls missing.txt b.txt &> /tmp/both; cat /tmp/both; echo more &>> /tmp/both; tail -n 1 /tmp/both",
+  "real": {
+   "stdout": "ls: cannot access 'missing.txt': No such file or directory\nls: cannot access 'missing.txt': No such file or directory\nb.txt\nls: cannot access 'missing.txt': No such file or directory\nb.txt\nmore\n",
+   "status": 0,
+   "changes": [
+    "file 76acb45993c40ec4 /tmp/all",
+    "file 7ac7758be03315a5 /tmp/both",
+    "file 58a4335d60dfb27d /tmp/e"
+   ]
+  }
+ },
+ {
+  "script": "echo to-err >&2; echo err 1>&2 2> /dev/null; { echo out; echo err >&2; } > /tmp/o 2> /tmp/e; cat /tmp/e /tmp/o",
+  "real": {
+   "stdout": "err\nout\n",
+   "stderr": "to-err\nerr\n",
+   "status": 0,
+   "changes": [
+    "file 2ccde4875ec59575 /tmp/e",
+    "file 54034ac5c6e9ea95 /tmp/o"
+   ]
+  }
+ },
+ {
+  "script": "echo new > a.txt; cat a.txt; echo x > dir/new.txt; echo y > '/tmp/a b'; cat dir/new.txt '/tmp/a b'",
+  "real": {
+   "stdout": "new\nx\ny\n",
+   "status": 0,
+   "changes": [
+    "file 7aa7a5359173d05b /evs/plum/a.txt",
+    "file 73cb3858a687a849 /evs/plum/dir/new.txt",
+    "file 3bb2abb69ebb27fb /tmp/a b"
+   ]
+  }
+ },
+ {
+  "script": "> /tmp/l; for i in 1 2 3; do echo $i >> /tmp/l; done; cat /tmp/l; while read x; do echo $x; done < /tmp/l > /tmp/m; cat /tmp/m",
+  "real": {
+   "stdout": "1\n2\n3\n1\n2\n3\n",
+   "status": 0,
+   "changes": [
+    "file 14c5e74c4b96ccef /tmp/l",
+    "file 14c5e74c4b96ccef /tmp/m"
+   ]
+  }
+ },
+ {
+  "script": "cat < a.txt > /tmp/copy; cmp a.txt /tmp/copy && echo same; < b.txt cat; > /tmp/f echo before; cat /tmp/f",
+  "real": {
+   "stdout": "same\none\ntwo\nbefore\n",
+   "status": 0,
+   "changes": [
+    "file cc85115698c66771 /tmp/copy",
+    "file 9160d4be34c8695b /tmp/f"
+   ]
+  }
+ },
+ {
+  "script": "exec > /tmp/log; echo hid; exec 2>&1; ls missing.txt; echo end",
+  "real": {
+   "stdout": "",
+   "status": 0,
+   "changes": [
+    "file d6cdbae5b80b9b33 /tmp/log"
+   ]
+  }
+ },
+ {
+  "script": "cat /dev/stdin < b.txt; echo x | cat /dev/stdin; { echo y > /dev/stdout; echo z > /dev/stderr; } 2>&1 | cat; echo n > /dev/null; cat < /dev/null",
+  "real": {
+   "stdout": "one\ntwo\nx\ny\nz\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3> /tmp/three; echo x >&3; exec 3>&-; cat /tmp/three; exec 4< b.txt; read x <&4; echo $x",
+  "real": {
+   "stdout": "x\none\n",
+   "status": 0,
+   "changes": [
+    "file 73cb3858a687a849 /tmp/three"
+   ]
+  }
+ },
+ {
+  "script": "(echo a; echo b) > /tmp/g; cat /tmp/g; if true; then echo c; fi >> /tmp/g; tail -n 1 /tmp/g; f() { echo f; }; f > /tmp/g; cat /tmp/g",
+  "real": {
+   "stdout": "a\nb\nc\nf\n",
+   "status": 0,
+   "changes": [
+    "file 092fcfbbcfca3b5b /tmp/g"
+   ]
+  }
+ },
+ {
+  "script": "> new.txt; : > a.txt; wc -c new.txt a.txt; true > dir/made.txt; cat < empty.txt > /tmp/none; wc -c < /tmp/none",
+  "real": {
+   "stdout": "0 new.txt\n0 a.txt\n0 total\n0\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/a.txt",
+    "file e3b0c44298fc1c14 /evs/plum/dir/made.txt",
+    "file e3b0c44298fc1c14 /evs/plum/new.txt",
+    "file e3b0c44298fc1c14 /tmp/none"
+   ]
+  }
+ },
+ {
+  "script": "cat missing.txt 2> /dev/null > /tmp/x; echo $?; wc -c < /tmp/x; ls > /dev/null 2> err.txt; wc -c < err.txt",
+  "real": {
+   "stdout": "1\n0\n0\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/err.txt",
+    "file e3b0c44298fc1c14 /tmp/x"
+   ]
+  }
+ },
+ {
+  "script": "cat < missing.txt; echo $?; echo x < missing.txt; echo $?",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\nbash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo x > dir; echo $?; echo x > missing/x; echo $?; echo x > a.txt/x; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n",
+   "stderr": "bash: line 1: dir: Is a directory\nbash: line 1: missing/x: No such file or directory\nbash: line 1: a.txt/x: Not a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo x > /evs/new.txt; echo $?; echo x > /evs/new/x; echo $?; echo x > /evs/keys/x; echo $?; cat < /evs/keys/x; echo $?; echo x > /evs; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n1\n1\n",
+   "stderr": "bash: line 1: /evs/new.txt: Permission denied\nbash: line 1: /evs/new/x: No such file or directory\nbash: line 1: /evs/keys/x: Permission denied\nbash: line 1: /evs/keys/x: Permission denied\nbash: line 1: /evs: Is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo x > ''; echo $?; echo x > $nothing; echo $?; echo x > \"$nothing\"; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n",
+   "stderr": "bash: line 1: : No such file or directory\nbash: line 1: $nothing: ambiguous redirect\nbash: line 1: : No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f='a b'; echo x > $f; echo $?; echo x > *.txt; echo $?",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "bash: line 1: $f: ambiguous redirect\nbash: line 1: *.txt: ambiguous redirect\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -C; echo x > a.txt; echo $?; cat a.txt | head -n 1; echo x >| a.txt; cat a.txt; echo x > new.txt; echo x > new.txt; echo $?",
+  "real": {
+   "stdout": "1\nalpha beta\nx\n1\n",
+   "stderr": "bash: line 1: a.txt: cannot overwrite existing file\nbash: line 1: new.txt: cannot overwrite existing file\n",
+   "status": 0,
+   "changes": [
+    "file 73cb3858a687a849 /evs/plum/a.txt",
+    "file 73cb3858a687a849 /evs/plum/new.txt"
+   ]
+  }
+ },
+ {
+  "script": "cat < dir; echo $?; while read x; do echo $x; done < dir; echo $?",
+  "real": {
+   "stdout": "1\n0\n",
+   "stderr": "cat: -: Is a directory\nbash: line 1: read: read error: 0: Is a directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo x >&9; echo $?; cat <&9; echo $?",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "bash: line 1: 9: Bad file descriptor\nbash: line 1: 9: Bad file descriptor\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo x >",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `newline'\nbash: -c: line 1: `echo x >'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "cat < b.txt < missing.txt; echo $?; > /tmp/one > missing/two echo x; echo $?; ls /tmp",
+  "real": {
+   "stdout": "1\n1\none\nwork\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\nbash: line 1: missing/two: No such file or directory\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /tmp/one"
+   ]
+  }
+ },
+ {
+  "script": "for x in 1 2; do echo $x; done > missing/x; echo $?; if true; then echo in; fi < missing.txt; echo $?; { echo in; } > dir; echo $?; f() { echo in; }; f < missing.txt; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n1\n",
+   "stderr": "bash: line 1: missing/x: No such file or directory\nbash: line 1: missing.txt: No such file or directory\nbash: line 1: dir: Is a directory\nbash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec < missing.txt; echo after $?",
+  "real": {
+   "stdout": "after 1\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; echo x > missing/x; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: missing/x: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "x=1 > missing/y; echo \"$? [$x]\"; : > missing/z || echo failed; ! : < missing.txt; echo $?",
+  "real": {
+   "stdout": "1 [1]\nfailed\n0\n",
+   "stderr": "bash: line 1: missing/y: No such file or directory\nbash: line 1: missing/z: No such file or directory\nbash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo x >&-; echo $?; cat >&- < b.txt; echo $?; cat <&-; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n",
+   "stderr": "bash: line 1: echo: write error: Bad file descriptor\ncat: standard output: Bad file descriptor\ncat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ls missing.txt b.txt 2>&1 > /tmp/o; echo -; cat /tmp/o; ls missing.txt 2>&1 | wc -l; ls missing.txt > /dev/null 2>&1; echo $?; ls missing.txt 2>&1 > /dev/null | wc -l",
+  "real": {
+   "stdout": "ls: cannot access 'missing.txt': No such file or directory\n-\nb.txt\n1\n2\n1\n",
+   "status": 0,
+   "changes": [
+    "file c880c199d0db1b5a /tmp/o"
+   ]
+  }
+ },
+ {
+  "script": "echo x > /tmp/one > /tmp/two; wc -c /tmp/one /tmp/two; cat < b.txt < a.txt | head -n 1",
+  "real": {
+   "stdout": "0 /tmp/one\n2 /tmp/two\n2 total\nalpha beta\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /tmp/one",
+    "file 73cb3858a687a849 /tmp/two"
+   ]
+  }
+ },
+ {
+  "script": "echo x>/tmp/t;cat</tmp/t;echo 2>/tmp/t;cat /tmp/t;echo 2 >/tmp/t;cat /tmp/t;echo a2>/tmp/t;cat /tmp/t",
+  "real": {
+   "stdout": "x\n\n2\na2\n",
+   "status": 0,
+   "changes": [
+    "file 333d36c15ed252b5 /tmp/t"
+   ]
+  }
+ },
+ {
+  "script": "echo s > 'with space.txt'; cat with\\ space.txt; echo d > -new; cat ./-new; echo st > 'q*'; ls q*; x='c d'; echo v > \"/tmp/$x\"; ls /tmp",
+  "real": {
+   "stdout": "s\nd\nq*\nc d\nwork\n",
+   "status": 0,
+   "changes": [
+    "file 8d74beec1be99632 /evs/plum/-new",
+    "file ecbbca9fdd4ffa45 /evs/plum/q*",
+    "file cbc80bb5c0c0f894 /evs/plum/with space.txt",
+    "file 73324e1ab1db72ee /tmp/c d"
+   ]
+  }
+ },
+ {
+  "script": "echo through > /tmp/work/link; cat /tmp/work/t.txt; echo made > /tmp/work/broken; cat /tmp/work/nowhere; echo in > /tmp/work/tree/l.txt; cat dir/l.txt",
+  "real": {
+   "stdout": "through\nmade\nin\n",
+   "status": 0,
+   "changes": [
+    "file ab5080369a968a36 /evs/plum/dir/l.txt",
+    "file 9ccbd3f1b19a1cdf /tmp/work/nowhere",
+    "file 2e56183432951988 /tmp/work/t.txt"
+   ]
+  }
+ },
+ {
+  "script": "cat <> b.txt; echo n <> /tmp/rw; ls /tmp/rw; echo ONE 1<> b.txt; cat b.txt",
+  "real": {
+   "stdout": "one\ntwo\nn\n/tmp/rw\nONE\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file c78a5ec2c28be893 /evs/plum/b.txt",
+    "file e3b0c44298fc1c14 /tmp/rw"
+   ]
+  }
+ },
+ {
+  "script": "exec {fd}> /tmp/x; echo hi >&$fd; exec {fd}>&-; cat /tmp/x",
+  "real": {
+   "stdout": "hi\n",
+   "status": 0,
+   "changes": [
+    "file 98ea6e4f216f2fb4 /tmp/x"
+   ]
+  }
+ },
+ {
+  "script": "missing-command 2> /dev/null; echo $?; missing-command > /tmp/o 2>&1; cat /tmp/o; ./a.txt 2> /dev/null; echo $?",
+  "real": {
+   "stdout": "127\nbash: line 1: missing-command: command not found\n126\n",
+   "status": 0,
+   "changes": [
+    "file ff30439c8b783e25 /tmp/o"
+   ]
+  }
+ },
+ {
+  "script": "echo a >&2 2> /dev/null; { echo b >&2; } 2> /dev/null; (echo c; ls missing.txt) 2> /dev/null; echo d 2>&1 >&2 | wc -c",
+  "real": {
+   "stdout": "c\n2\n",
+   "stderr": "a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat < $(echo b.txt); echo x > \"$(echo /tmp/sub)\"; cat /tmp/sub; cat < ?.md; echo x > ~/home; cat /tmp/home; i=1; echo n > /tmp/f$((i + 1)); ls /tmp/f2",
+  "real": {
+   "stdout": "one\ntwo\nx\nx\n/tmp/f2\n",
+   "stderr": "bash: line 1: ?.md: No such file or directory\n",
+   "status": 0,
+   "changes": [
+    "file a4fb621495a01224 /tmp/f2",
+    "file 73cb3858a687a849 /tmp/home",
+    "file 73cb3858a687a849 /tmp/sub"
+   ]
+  }
+ },
+ {
+  "script": "exec 2> /tmp/err; ls missing.txt; echo x >&2; missing-command; exec 2>&1; cat /tmp/err",
+  "real": {
+   "stdout": "ls: cannot access 'missing.txt': No such file or directory\nx\nbash: line 1: missing-command: command not found\n",
+   "status": 0,
+   "changes": [
+    "file bdea83d21596cc72 /tmp/err"
+   ]
+  }
+ },
+ {
+  "script": "sort > /tmp/s < words.txt; head -n 1 /tmp/s; sort < words.txt | head -n 1 > /tmp/s; cat /tmp/s; cat a.txt - < b.txt | tail -n 2; cat - - < b.txt",
+  "real": {
+   "stdout": "Apple\nApple\none\ntwo\none\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 07a9b7b36597df7d /tmp/s"
+   ]
+  }
+ },
+ {
+  "script": "echo x | cat > /tmp/p && cat /tmp/p; { cat; } < b.txt; { echo 1; { echo 2; echo 3 >&2; } 2> /tmp/in; } | wc -l; cat /tmp/in",
+  "real": {
+   "stdout": "x\none\ntwo\n2\n3\n",
+   "status": 0,
+   "changes": [
+    "file 1121cfccd5913f0a /tmp/in",
+    "file 73cb3858a687a849 /tmp/p"
+   ]
+  }
+ },
+ {
+  "script": "echo x > b.txt | cat b.txt > /dev/null; cat b.txt; cat b.txt b.txt > /tmp/twice; wc -l < /tmp/twice; cat < b.txt >> /tmp/twice; wc -l < /tmp/twice",
+  "real": {
+   "stdout": "x\n2\n3\n",
+   "status": 0,
+   "changes": [
+    "file 73cb3858a687a849 /evs/plum/b.txt",
+    "file 4731f7f60d8781b7 /tmp/twice"
+   ]
+  }
+ },
+ {
+  "script": "echo out > /tmp/a 2>&1; cat /tmp/a; ls missing.txt >> /tmp/a 2>> /tmp/a; cat /tmp/a; command echo q > /tmp/q; cat /tmp/q; { time true; } 2>&1 | grep -c real",
+  "real": {
+   "stdout": "out\nout\nls: cannot access 'missing.txt': No such file or directory\nq\n1\n",
+   "status": 0,
+   "changes": [
+    "file 59e7c17ea2678262 /tmp/a",
+    "file 4adc33bd9fe74303 /tmp/q"
+   ]
+  }
+ },
+ {
+  "script": "set -C; echo x > /dev/null; echo $?; set +C; echo x > a.txt; cat a.txt; set -o noclobber; { echo y > a.txt; } 2> /dev/null; echo $?; echo y >> a.txt; cat a.txt",
+  "real": {
+   "stdout": "0\nx\n1\nx\ny\n",
+   "status": 0,
+   "changes": [
+    "file 09834d488008f5f1 /evs/plum/a.txt"
+   ]
+  }
+ },
+ {
+  "script": "cat > /tmp/a < /dev/null; cat >> /tmp/a <<< x; cat /tmp/a; tee < b.txt /tmp/a > /dev/null; cat /tmp/a; echo >/tmp/a; od -c /tmp/a",
+  "real": {
+   "stdout": "x\none\ntwo\n0000000  \\n\n0000001\n",
+   "status": 0,
+   "changes": [
+    "file 01ba4719c80b6fe9 /tmp/a"
+   ]
+  }
+ },
+ {
+  "script": "exec > /tmp/log 2>&1; echo a; echo b >&2; exec > /dev/null; echo c; cat /tmp/log >&2",
+  "real": {
+   "stdout": "",
+   "status": 1,
+   "changes": [
+    "file c61c1c565dcd1202 /tmp/log"
+   ]
+  }
+ },
+ {
+  "script": "{ read -r a; read -r b; cat; } < rows.txt | head -n 1; { head -n 1; cat; } < b.txt",
+  "real": {
+   "stdout": "row 3 21\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "{ head -n 1 <&0; cat; } < b.txt",
+  "real": {
+   "stdout": "one\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3< nums.txt; head -n 2 <&3; read x <&3; echo $x; exec 4<&3; read -u 4 y; echo $y",
+  "real": {
+   "stdout": "1\n2\n3\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3 4 5 6; do (echo $i >> log) & done; wait; sort log; rm log",
+  "real": {
+   "stdout": "1\n2\n3\n4\n5\n6\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3 4; do (echo $i > n; echo $i$i > n) & done; wait; wc -l < n; echo last > n",
+  "real": {
+   "stdout": "1\n",
+   "status": 0,
+   "changes": [
+    "file 761d1fb145ca8c71 /evs/plum/n"
+   ]
+  }
+ },
+ {
+  "script": "echo one > r; rm r; echo two > r; cat r; rm r; ls r",
+  "real": {
+   "stdout": "two\n",
+   "stderr": "ls: cannot access 'r': No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "{ echo first; cat r; echo second; } > r; cat r; wc -l < r",
+  "real": {
+   "stdout": "first\nsecond\n2\n",
+   "stderr": "cat: r: input file is output file\n",
+   "status": 0,
+   "changes": [
+    "file dbea9325179efe46 /evs/plum/r"
+   ]
+  }
+ },
+ {
+  "script": "set -e; echo one; false; echo never",
+  "real": {
+   "stdout": "one\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -u; x=1; echo $x; echo $nothing; echo never",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "set -x; x=5; echo hi $x 'a b'; set +x; echo quiet",
+  "real": {
+   "stdout": "hi 5 a b\nquiet\n",
+   "stderr": "+ x=5\n+ echo hi 5 'a b'\n+ set +x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -o pipefail; false | true; echo $?; set +o pipefail; false | true; echo $?",
+  "real": {
+   "stdout": "1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- a b c; echo $# $2; set -- \"$@\" d; echo $# \"$4\"; set x y; echo $1 $#",
+  "real": {
+   "stdout": "3 b\n4 d\nx 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -euo pipefail; cat a.txt | head -n 1; grep nothing a.txt | wc -l; echo never",
+  "real": {
+   "stdout": "alpha beta\n0\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -f; echo *.txt; set +f; echo [ab].txt; set -a; V=x; bash -c 'echo $V'; set +a; W=y; bash -c 'echo \"[$W]\"'",
+  "real": {
+   "stdout": "*.txt\na.txt b.txt\nx\n[]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nullglob dotglob; shopt nullglob; shopt -u nullglob; shopt nullglob; shopt -q nullglob; echo $?",
+  "real": {
+   "stdout": "nullglob       \ton\nnullglob       \toff\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; set | grep '^x='; set -o | grep -E 'errexit|pipefail|nounset'; set -e; set +o | grep errexit",
+  "real": {
+   "stdout": "x=5\nerrexit        \toff\nnounset        \toff\npipefail       \toff\nset -o errexit\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -v; echo shown\necho again; set +v\necho not",
+  "real": {
+   "stdout": "shown\nagain\nnot\n",
+   "stderr": "echo again; set +v\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; f() { false; echo in; }; f; echo never",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; x=$(false); echo never",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "set --; echo $#; set -- ''; echo $#; set -- $nothing \"$nothing\"; echo $#",
+  "real": {
+   "stdout": "0\n1\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; true; :; echo fine; set +e; false; echo $?",
+  "real": {
+   "stdout": "fine\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -u; echo \"$@\" $# \"$*\"; echo \"[${nothing:-}]\" \"[${nothing-}]\" \"[${nothing:+x}]\"",
+  "real": {
+   "stdout": "0 \n[] [] []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -k -q; echo $?; echo after",
+  "real": {
+   "stdout": "2\nafter\n",
+   "stderr": "bash: line 1: set: -q: invalid option\nset: usage: set [-abefhkmnptuvxBCEHPT] [-o option-name] [--] [-] [arg ...]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -o nosuch; echo $?; set +o nosuch; echo $?",
+  "real": {
+   "stdout": "2\n2\n",
+   "stderr": "bash: line 1: set: nosuch: invalid option name\nbash: line 1: set: nosuch: invalid option name\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "shopt -s nosuch; echo $?; shopt -z; echo $?; shopt nosuch; echo $?",
+  "real": {
+   "stdout": "1\n2\n1\n",
+   "stderr": "bash: line 1: shopt: nosuch: invalid shell option name\nbash: line 1: shopt: -z: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]\nbash: line 1: shopt: nosuch: invalid shell option name\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; missing-command; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "set -e; cat missing.txt; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "cat: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; (exit 5); echo never",
+  "real": {
+   "stdout": "",
+   "status": 5
+  }
+ },
+ {
+  "script": "set -u; echo \"${nothing}\"; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "set -u; set --; echo \"$1\"; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: $1: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "set -u; echo $((nothing + 1)); echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "set -u; (echo $nothing; echo never); echo after $?",
+  "real": {
+   "stdout": "after 1\n",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -eu; f() { echo \"$1\"; }; f; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "environment: line 1: $1: unbound variable\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -n; echo never",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; false || echo or; false && echo and; if false; then :; fi; ! true; while false; do :; done; echo reached",
+  "real": {
+   "stdout": "or\nreached\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; f() { false; echo ran on; }; if f; then echo ok; fi; f || echo not; f && echo ok",
+  "real": {
+   "stdout": "ran on\nok\nran on\nran on\nok\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; false | true; echo pipe; true | false; echo never",
+  "real": {
+   "stdout": "pipe\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; i=0; ((i++)); echo never",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; i=0; ((++i)); echo $i; i=$((i - 1)); echo $i; let i=0 || true; echo $i; let i=0; echo never",
+  "real": {
+   "stdout": "1\n0\n0\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; local_test() { local x=$(false); echo still; }; local_test; export y=$(false); echo still; echo $(false) still; y=$(false); echo never",
+  "real": {
+   "stdout": "still\nstill\nstill\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; (false; echo never); echo never",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; x=$(false; echo in); echo \"[$x]\"; true && false; echo never",
+  "real": {
+   "stdout": "[in]\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; { false; } && echo a; echo b; { false; }; echo never",
+  "real": {
+   "stdout": "b\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; cat missing.txt || true; diff a.txt b.txt > /dev/null || echo differ $?; [ -f none ] && echo x; echo end; [ -f none ]; echo never",
+  "real": {
+   "stdout": "differ 1\nend\n",
+   "stderr": "cat: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; for i in 1 2; do echo $i; [ $i = 2 ] && false; done; echo after; for i in 1 2; do echo $i; false; done; echo never",
+  "real": {
+   "stdout": "1\n2\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -x; a=(1 2); for x in \"${a[@]}\"; do [ \"$x\" = 2 ] && echo $x; done; y=$(echo sub); cat < b.txt > /tmp/y; [[ $y == s* ]]; ((1 + 1)); case $y in s*) :;; esac",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "+ a=(1 2)\n+ for x in \"${a[@]}\"\n+ '[' 1 = 2 ']'\n+ for x in \"${a[@]}\"\n+ '[' 2 = 2 ']'\n+ echo 2\n++ echo sub\n+ y=sub\n+ cat\n+ [[ sub == s* ]]\n+ (( 1 + 1 ))\n+ case $y in\n+ :\n",
+   "status": 0,
+   "changes": [
+    "file c3f9c8c283a2b1f2 /tmp/y"
+   ]
+  }
+ },
+ {
+  "script": "PS4='> '; set -x; echo \"it's\" '' $'a\\tb' '$x' \"*\" > /dev/null; x='a b' y=; f() { :; }; f \"$x\"",
+  "real": {
+   "stdout": "",
+   "stderr": "> echo 'it'\\''s' '' 'a\tb' '$x' '*'\n> x='a b'\n> y=\n> f 'a b'\n> :\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $-; set -eu; echo $-; set -f +e; echo $-; bash -c 'echo $-'; set - x y; echo $1 $#; set -- -a; echo $1",
+  "real": {
+   "stdout": "hBc\nehuBc\nfhuBc\nhBc\nx 2\n-a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -u; a=(); echo ${#a[@]} \"${a[@]}\"; echo $#; x=; echo \"[$x]\"; echo ${#nothing}; echo never",
+  "real": {
+   "stdout": "0\n0\n[]\n",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "set -ex; echo a; false; echo never",
+  "real": {
+   "stdout": "a\n",
+   "stderr": "+ echo a\n+ false\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; trap 'echo at the end $?' EXIT; false; echo never",
+  "real": {
+   "stdout": "at the end 1\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -o errexit; set -o | head -n 3; shopt -o errexit; false; echo never",
+  "real": {
+   "stdout": "allexport      \toff\nbraceexpand    \ton\nemacs          \toff\nerrexit        \ton\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; echo \"$(false)\"; eval false; echo never",
+  "real": {
+   "stdout": "\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; eval 'true; false' || echo or; bash -c 'false; echo child goes on'; bash -ec 'false; echo never'; echo never",
+  "real": {
+   "stdout": "or\nchild goes on\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; f() { false; echo in f; }; f || echo caught; if f; then echo yes; fi; f; echo never",
+  "real": {
+   "stdout": "in f\nin f\nyes\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; local_test() { local v=$(false); echo \"local hides it\"; }; local_test; ! true; echo neg; ((0)) || echo zero; ((0)); echo never",
+  "real": {
+   "stdout": "local hides it\nneg\nzero\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "( set -e; false; echo no ); echo $?; set -e; ( false ) || echo caught; x=$(false) || echo caught2; false; echo never",
+  "real": {
+   "stdout": "1\ncaught\ncaught2\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "true; echo $?; false; echo $?; (exit 4); echo $?; [ a = b ]; echo $?; echo $?",
+  "real": {
+   "stdout": "0\n1\n4\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo one; exit 3; echo never",
+  "real": {
+   "stdout": "one\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "true && echo and; false || echo or; true && false || echo both; false && echo x || echo y; ! true; echo $?; ! false; echo $?",
+  "real": {
+   "stdout": "and\nor\nboth\ny\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "f() { exit 6; }; f; echo never",
+  "real": {
+   "stdout": "",
+   "status": 6
+  }
+ },
+ {
+  "script": "x=$(echo a; exit 3); echo $? $x; x=1; echo $?; x=$(true)$(false); echo $?",
+  "real": {
+   "stdout": "3 a\n0\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "type cd ls if; type -t cd ls if nosuch; command -v ls cd if; echo $?",
+  "real": {
+   "stdout": "cd is a shell builtin\nls is /usr/bin/ls\nif is a shell keyword\nbuiltin\nfile\nkeyword\n/usr/bin/ls\ncd\nif\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "{ echo a; exit 2; } | cat; echo $?; { true; false; }; echo $?; (true; false; true); echo $?",
+  "real": {
+   "stdout": "a\n0\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'echo in $1; exit 5\\n' > /tmp/s.sh; bash /tmp/s.sh x; echo $?; . /tmp/s.sh y; echo never",
+  "real": {
+   "stdout": "in x\n5\nin y\n",
+   "status": 5,
+   "changes": [
+    "file 025e23e48ef97415 /tmp/s.sh"
+   ]
+  }
+ },
+ {
+  "script": "exec echo replaced; echo never",
+  "real": {
+   "stdout": "replaced\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "grep -q zzz a.txt; echo $?; diff a.txt b.txt > /dev/null; echo $?; cmp -s a.txt a.txt; echo $?; ls missing.txt 2> /dev/null; echo $?",
+  "real": {
+   "stdout": "1\n1\n0\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": ":; echo $?; $(true); echo $?; $(false); echo $?; x=; echo $?",
+  "real": {
+   "stdout": "0\n0\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exit",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "false; exit",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "true\n\n# nothing else",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "missing-command; echo $?; missing-command arg 2> /dev/null || echo not there",
+  "real": {
+   "stdout": "127\nnot there\n",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "./a.txt; echo $?; ./dir; echo $?; ./missing; echo $?; dir/; echo $?; /evs/plum/none/x; echo $?",
+  "real": {
+   "stdout": "126\n126\n127\n126\n127\n",
+   "stderr": "bash: line 1: ./a.txt: Permission denied\nbash: line 1: ./dir: Is a directory\nbash: line 1: ./missing: No such file or directory\nbash: line 1: dir/: Is a directory\nbash: line 1: /evs/plum/none/x: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exit abc; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: exit: abc: numeric argument required\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "exit 1 2; echo after $?",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: exit: too many arguments\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "false; (exit); echo $?; exit 300",
+  "real": {
+   "stdout": "1\n",
+   "status": 44
+  }
+ },
+ {
+  "script": "echo first\necho second\nif",
+  "real": {
+   "stdout": "first\nsecond\n",
+   "stderr": "bash: -c: line 4: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo first; done",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `done'\nbash: -c: line 1: `echo first; done'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "echo first\n)\necho third",
+  "real": {
+   "stdout": "first\n",
+   "stderr": "bash: -c: line 2: syntax error near unexpected token `)'\nbash: -c: line 2: `)'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "command missing-command; echo $?; command -v missing-command; echo $?; type missing-command; echo $?; builtin ls; echo $?; command; echo $?",
+  "real": {
+   "stdout": "127\n1\n1\n1\n0\n",
+   "stderr": "bash: line 1: missing-command: command not found\nbash: line 1: type: missing-command: not found\nbash: line 1: builtin: ls: not a shell builtin\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec missing-command; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: exec: missing-command: not found\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "unset -z; echo $?; readonly r=1; unset r; echo $?; export 1x=2; echo $?; readonly 1y=2; echo $?; unset 1z; echo $?",
+  "real": {
+   "stdout": "2\n1\n1\n1\n0\n",
+   "stderr": "bash: line 1: unset: -z: invalid option\nunset: usage: unset [-f] [-v] [-n] [name ...]\nbash: line 1: unset: r: cannot unset: readonly variable\nbash: line 1: export: `1x=2': not a valid identifier\nbash: line 1: readonly: `1y=2': not a valid identifier\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "r=1; readonly r; r=2; echo never",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: r: readonly variable\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "5x=1; echo $?; x =1; echo $?; x= 1; echo $?",
+  "real": {
+   "stdout": "127\n127\n127\n",
+   "stderr": "bash: line 1: 5x=1: command not found\nbash: line 1: x: command not found\nbash: line 1: 1: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo ok; kill; echo $?; kill -0 abc; echo $?; kill -NOSUCH 1; echo $?",
+  "real": {
+   "stdout": "ok\n2\n1\n1\n",
+   "stderr": "kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]\nbash: line 1: kill: abc: arguments must be process or job IDs\nbash: line 1: kill: NOSUCH: invalid signal specification\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exit 256",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "exit -1",
+  "real": {
+   "stdout": "",
+   "status": 255
+  }
+ },
+ {
+  "script": "(exit 255); echo $?; (exit 256); echo $?; (exit 257); echo $?; (exit -2); echo $?; (exit 1000); echo $?",
+  "real": {
+   "stdout": "255\n0\n1\n254\n232\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false; echo $? $?; false; x=5; echo $?; false; x=$?; echo $x; false; true; echo $?",
+  "real": {
+   "stdout": "1 1\n0\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "if false; then :; fi; echo $?; while false; do :; done; echo $?; for x in; do :; done; echo $?; case x in y) ;; esac; echo $?; [[ a == b ]]; echo $?; ((0)); echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n0\n1\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "false & wait $!; echo $?; (exit 9) & (exit 8) & wait; echo $?; sleep 0 & sleep 0 & wait $! $!; echo $?",
+  "real": {
+   "stdout": "1\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(exit 3) & wait -n; echo $?; wait -n; echo $?",
+  "real": {
+   "stdout": "3\n127\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ls() { return 7; }; ls; echo $?; command ls b.txt; echo $?; unset -f ls; type -a echo; type -p ls; type -P ls; command -V cd",
+  "real": {
+   "stdout": "7\nb.txt\n0\necho is a shell builtin\necho is /usr/bin/echo\necho is /bin/echo\n/usr/bin/ls\n/usr/bin/ls\ncd is a shell builtin\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a; echo b & wait; echo c; (echo d; exit 1) || echo e; { echo f; } ; ( echo g ); (echo h); echo $?",
+  "real": {
+   "stdout": "a\nb\nc\nd\ne\nf\ng\nh\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "a.txt; echo $?; PATH=; ls; echo $?; PATH=/usr/bin; ls b.txt; ./bin.dat; echo $?",
+  "real": {
+   "stdout": "127\n127\nb.txt\n126\n",
+   "stderr": "bash: line 1: a.txt: command not found\nbash: line 1: ls: No such file or directory\nbash: line 1: ./bin.dat: Permission denied\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '#!/bin/sh\\necho script $1\\n' > run.sh; bash run.sh a; bash ./run.sh b; ./run.sh; echo $?",
+  "real": {
+   "stdout": "script a\nscript b\n126\n",
+   "stderr": "bash: line 1: ./run.sh: Permission denied\n",
+   "status": 0,
+   "changes": [
+    "file c3334843f0491c75 /evs/plum/run.sh"
+   ]
+  },
+  "ours": {
+   "stdout": "script a\nscript b\nscript\n0\n",
+   "status": 0,
+   "changes": [
+    "file c3334843f0491c75 /evs/plum/run.sh"
+   ]
+  }
+ },
+ {
+  "script": "x=5 true; echo \"[$x]\"; x=6 :; echo \"[$x]\"; x=7 echo \"[$x]\"; x=8 eval 'echo $x'; echo \"[$x]\"; y=1 z=$y; echo \"[$z]\"",
+  "real": {
+   "stdout": "[]\n[]\n[]\n8\n[]\n[1]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo a;; echo b",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `;;'\nbash: -c: line 1: `echo a;; echo b'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "true; { exit; }; echo never",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "false; { exit; }; echo never",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "umask; umask 077; umask; umask -S; umask 8; echo $?; ulimit -n > /dev/null; echo $?; times > /dev/null; echo $?; enable -n echo; echo builtin off; enable echo",
+  "real": {
+   "stdout": "0022\n0077\nu=rwx,g=,o=\n1\n0\n0\nbuiltin off\n",
+   "stderr": "bash: line 1: umask: 8: octal number out of range\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "help true > /dev/null; echo $?; history > /dev/null; echo $?; hash -r; echo $?; hash ls; echo $?; hash nosuch; echo $?; bind 2> /dev/null; suspend 2> /dev/null; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n0\n1\n1\n",
+   "stderr": "bash: line 1: hash: nosuch: not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "export -p | grep HOME; declare -x Q=1; export -p | grep Q=; declare -p Q HOME; declare -p nosuch; echo $?; readonly R=2; readonly -p | grep R=; declare -r | grep R=; declare -u up=abc; echo $up; declare -l low=ABC; echo $low",
+  "real": {
+   "stdout": "declare -x HOME=\"/tmp\"\ndeclare -x Q=\"1\"\ndeclare -x Q=\"1\"\ndeclare -x HOME=\"/tmp\"\n1\ndeclare -r R=\"2\"\ndeclare -r R=\"2\"\nABC\nabc\n",
+   "stderr": "bash: line 1: declare: nosuch: not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 2>&1; missing-command; exit 7",
+  "real": {
+   "stdout": "bash: line 1: missing-command: command not found\n",
+   "status": 7
+  }
+ },
+ {
+  "script": "cmd() { echo out; echo err >&2; return 7; }; o=$(cmd 2>/dev/null); echo \"$o $?\"; e=$(cmd 2>&1 >/dev/null); echo \"$e $?\"; cmd >/dev/null 2>&1 || echo \"st $?\"",
+  "real": {
+   "stdout": "out 7\nerr 7\nst 7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '#!/no/such\\n' > v; chmod +x v; ./v; echo $?",
+  "real": {
+   "stdout": "127\n",
+   "stderr": "bash: line 1: ./v: cannot execute: required file not found\n",
+   "status": 0,
+   "changes": [
+    "file a45ae4136c85125d /evs/plum/v"
+   ]
+  }
+ },
+ {
+  "script": "[ a = a ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ a = b ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ a != b ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "test a == a",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ a == a ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ a \\< b ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ b > a ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ 1 -eq 1 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ 1 -ne 1 ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ 2 -gt 1 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ 2 -ge 3 ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ 1 -lt 2 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ 2 -le 1 ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -5 -lt 3 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "for t in e f d s r w L h p S b c; do [ -$t a.txt ] && echo \"$t file\"; [ -$t dir ] && echo \"$t dir\"; [ -$t /tmp/work/link ] && echo \"$t link\"; [ -$t none ] && echo \"$t none\"; done; echo end",
+  "real": {
+   "stdout": "e file\ne dir\ne link\nf file\nf link\nd dir\ns file\ns dir\ns link\nr file\nr dir\nr link\nw file\nw dir\nw link\nL link\nh link\nend\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -z '' ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -n '' ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -z a ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -n a ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ a ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ ! a ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ ! '' ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ a.txt -nt b.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ a.txt -ot b.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ a.txt -ef ./a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ a.txt -ef b.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ /tmp/work/link -ef /tmp/work/t.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ abc == a* ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ abc == \"a*\" ]]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[[ abc != *c ]]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[[ a.txt == *.@(txt|md) ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ x == [a-z] ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ 2026-12-01 =~ ^([0-9]+)-([0-9]+) ]]; echo $? ${BASH_REMATCH[0]} ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}; [[ abc =~ b ]]; echo $? ${BASH_REMATCH[0]}; [[ abc =~ ^b ]]; echo $? ${#BASH_REMATCH[@]}",
+  "real": {
+   "stdout": "0 2026-12 2026 12\n0 b\n1 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ -f a.txt && -d dir ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ -f none || -d dir ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ ! -f none ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ ( -f a.txt || -f none ) && ! -d a.txt ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=5; [[ $x -gt 3 ]]; echo $?; [[ x -eq 5 ]]; echo $?; [[ -v x ]]; echo $?; [[ -v nothing ]]; echo $?; [ -v x ]; echo $?; [[ -o errexit ]]; echo $?; [[ 2+3 -eq 5 ]]; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n1\n0\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -f a.txt -a -d dir ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -f none -o -d dir ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ \\( a = a \\) -a b = b ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ ! -f a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "test -f a.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ '' ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "test",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -n ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -z ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ $nothing ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -n $nothing ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -f $nothing ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ '' ]]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[[ -z '' ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ $nothing == '' ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ $nothing ]]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ '' = '' ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ '' =~ ^$ ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ -f '' ]]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -s empty.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ 1 -eq x ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: x: integer expression expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ 1 -gt '' ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: : integer expression expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ 1.5 -gt 1 ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: 1.5: integer expression expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ ' 5' -eq 5 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ 5a -eq 5 ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: 5a: integer expression expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ a b ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: a: unary operator expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ a b c ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: b: binary operator expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ a = b c ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: too many arguments\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ a b c d e ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: too many arguments\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ -q a ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: -q: unary operator expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "test a b",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: test: a: unary operator expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ a = a",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: missing `]'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: missing `]'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ a = a]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: missing `]'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[a = a ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [a: command not found\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "[[ a == a; echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error in conditional expression: unexpected token `;'\nbash: -c: line 1: syntax error near `;'\nbash: -c: line 1: `[[ a == a; echo x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[[ a b ]]; echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: conditional binary operator expected\nbash: -c: line 1: syntax error near `b'\nbash: -c: line 1: `[[ a b ]]; echo x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[[ ]]; echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near `;'\nbash: -c: line 1: `[[ ]]; echo x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[[ 1 -eq x+ ]]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [[: x+: syntax error: operand expected (error token is \"+\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "[[ a =~ [ ]]",
+  "real": {
+   "stdout": "",
+   "status": 2
+  }
+ },
+ {
+  "script": "[[ a =~ ( ]]; echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: unexpected EOF while looking for matching `)'\nbash: -c: line 2: unexpected argument to conditional binary operator\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "x=; [ $x = a ]; echo $?; x='a b'; [ $x = a ]; echo $?; [ $x ]; echo $?; [ -f a.txt b.txt ]; echo $?; [ -f *.txt ]; echo $?",
+  "real": {
+   "stdout": "2\n2\n2\n2\n2\n",
+   "stderr": "bash: line 1: [: =: unary operator expected\nbash: line 1: [: too many arguments\nbash: line 1: [: a: unary operator expected\nbash: line 1: [: a.txt: binary operator expected\nbash: line 1: [: too many arguments\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ 1 -eq '1 2' ]]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [[: 1 2: syntax error in expression (error token is \"2\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "[[ 08 -eq 8 ]]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [[: 08: value too great for base (error token is \"08\")\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ 08 -eq 8 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ a -eq 0 ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "re='['; [[ a =~ $re ]]; echo $?; re='a{2'; [[ aa =~ $re ]]; echo $?; re='*'; [[ a =~ $re ]]; echo $?",
+  "real": {
+   "stdout": "2\n2\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -f = -f ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ ! = ! ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ ! ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ ! ! ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ = ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ '(' ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -a a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ ! a = b ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ '(' a ')' ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -e ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "x='a b'; [[ $x == 'a b' ]]; echo $?; [[ $x == a\\ b ]]; echo $?; y='a*'; [[ abc == $y ]]; echo $?; [[ abc == \"$y\" ]]; echo $?; [[ $x = *' '* ]]; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "re='^([a-z]+) ([a-z]+)$'; [[ 'foo bar' =~ $re ]] && echo \"${BASH_REMATCH[2]} ${BASH_REMATCH[1]}\"; [[ 'foo bar' =~ \"$re\" ]]; echo $?; [[ a.c =~ a\\.c ]]; echo $?; [[ abc =~ a\".\"c ]]; echo $?; [[ 'a b' =~ a\\ b ]]; echo $?",
+  "real": {
+   "stdout": "bar foo\n1\n0\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ ab12 =~ [[:alpha:]]+([[:digit:]]+)(x)? ]]; echo $? \"${#BASH_REMATCH[@]}\" \"${BASH_REMATCH[1]}\" \"[${BASH_REMATCH[2]}]\"; [[ aXb =~ (X|Y) ]] && echo ${BASH_REMATCH[1]}; shopt -s nocasematch; [[ ABC =~ b ]]; echo $?; [[ ABC == abc ]]; echo $?",
+  "real": {
+   "stdout": "0 3 12 []\nX\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -d /tmp/work/tree ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -L /tmp/work/broken ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -e /tmp/work/broken ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -d /evs/keys ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -e /evs/keys/x ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -r /evs/keys ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -w /evs ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -w /evs/plum ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -e /dev/null ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -c /dev/null ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '#!/bin/sh\\n' > s.sh; [ -x s.sh ]; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "status": 0,
+   "changes": [
+    "file a8076d3d28d21e02 /evs/plum/s.sh"
+   ]
+  }
+ },
+ {
+  "script": "[ -x a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -x dir ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -O a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -G a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -k a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -u a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -t 0 ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -t 1 ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ a.txt -nt none ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ none -nt a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ none -ot a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ none -ef none ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ 'with space.txt' -nt b.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -f with space.txt ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: with: binary operator expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[ -f 'with space.txt' ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -e -dash.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ 10 < 9 ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ 10 -lt 9 ]]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ 10 \\< 9 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ a < B ]]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ 007 -eq 7 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[[ 010 -eq 8 ]]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ +5 -eq 5 ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ 9223372036854775808 -gt 1 ]",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: [: 9223372036854775808: integer expression expected\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "[[ -n a && ( 1 -eq 2 || b == b ) ]] && echo yes; [[ a == b || a == a && b == a ]]; echo $?; [[ ! a == b ]]; echo $?; [[ ! ( a == a ) ]]; echo $?; [[ -f a.txt &&\n  -d dir ]] && echo lines",
+  "real": {
+   "stdout": "yes\n1\n0\n1\nlines\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ > b ]",
+  "real": {
+   "stdout": "",
+   "status": 1,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/b"
+   ]
+  }
+ },
+ {
+  "script": "[ a > made ]; echo $?; ls made",
+  "real": {
+   "stdout": "0\nmade\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/made"
+   ]
+  }
+ },
+ {
+  "script": "[ 1 -eq 1 ] && [ 2 -eq 2 ] && echo both",
+  "real": {
+   "stdout": "both\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ a.txt/ -ef a.txt ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -f a.txt/ ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ -d dir/ ]",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ -e '' ]",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "trap 'echo bye' EXIT; echo hi",
+  "real": {
+   "stdout": "hi\nbye\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo bye $?' EXIT; exit 3",
+  "real": {
+   "stdout": "bye 3\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "t=/tmp/scratch; echo x > $t; trap 'rm -f \"$t\"; echo cleaned' EXIT; cat $t",
+  "real": {
+   "stdout": "x\ncleaned\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo failed $?' ERR; false; echo on; (exit 4); true",
+  "real": {
+   "stdout": "failed 1\non\nfailed 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo one' EXIT; trap 'echo two' EXIT; trap - EXIT; echo none; trap 'echo three' EXIT",
+  "real": {
+   "stdout": "none\nthree\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo bye' EXIT; trap 'echo x' INT TERM; trap -p; trap -p EXIT; trap",
+  "real": {
+   "stdout": "trap -- 'echo bye' EXIT\ntrap -- 'echo x' SIGINT\ntrap -- 'echo x' SIGTERM\ntrap -- 'echo bye' EXIT\ntrap -- 'echo bye' EXIT\ntrap -- 'echo x' SIGINT\ntrap -- 'echo x' SIGTERM\nbye\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; trap 'echo \"line $LINENO\"' ERR; echo a\nfalse\necho never",
+  "real": {
+   "stdout": "a\nline 2\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "trap 'echo got it' USR1; kill -USR1 $$; echo after; trap 'echo term; exit 5' TERM; kill $$; echo never",
+  "real": {
+   "stdout": "got it\nafter\nterm\n",
+   "status": 5
+  }
+ },
+ {
+  "script": "f() { trap 'echo from f' EXIT; echo in; }; f; echo out",
+  "real": {
+   "stdout": "in\nout\nfrom f\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap; echo $?; trap '' EXIT; echo x; trap - EXIT; echo $?; trap -p; echo $?",
+  "real": {
+   "stdout": "0\nx\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap '' INT; trap -p INT; trap '' ERR; false; echo $?; trap -- '' TERM; kill -TERM $$; echo ignored",
+  "real": {
+   "stdout": "trap -- '' SIGINT\n1\nignored\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo x' NOSUCH; echo $?; trap 'echo x' 999; echo $?; trap - NOSUCH; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n",
+   "stderr": "bash: line 1: trap: NOSUCH: invalid signal specification\nbash: line 1: trap: 999: invalid signal specification\nbash: line 1: trap: NOSUCH: invalid signal specification\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo x'; echo $?; trap EXIT; echo $?; trap -z; echo $?",
+  "real": {
+   "stdout": "2\n0\n2\n",
+   "stderr": "trap: usage: trap [-lp] [[arg] signal_spec ...]\nbash: line 1: trap: -z: invalid option\ntrap: usage: trap [-lp] [[arg] signal_spec ...]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'missing-command' EXIT; echo x",
+  "real": {
+   "stdout": "x\n",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'cat missing.txt; echo $?' EXIT; exit 0",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "cat: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'if' EXIT; echo x",
+  "real": {
+   "stdout": "x\n",
+   "stderr": "bash: exit trap: line 2: syntax error: unexpected end of file\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo bye $?' EXIT; echo ${x:?gone}; echo never",
+  "real": {
+   "stdout": "bye 127\n",
+   "stderr": "bash: line 1: x: gone\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "trap 'echo bye $?' EXIT; set -u; echo $nothing; echo never",
+  "real": {
+   "stdout": "bye 127\n",
+   "stderr": "bash: line 1: nothing: unbound variable\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "trap 'echo bye $?' EXIT; missing-command",
+  "real": {
+   "stdout": "bye 127\n",
+   "stderr": "bash: line 1: missing-command: command not found\n",
+   "status": 127
+  }
+ },
+ {
+  "script": "trap 'exit 9' EXIT; exit 3",
+  "real": {
+   "stdout": "",
+   "status": 9
+  }
+ },
+ {
+  "script": "trap 'echo a; exit 0' EXIT; false",
+  "real": {
+   "stdout": "a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "x=1; trap \"echo $x\" EXIT; x=2; trap 'echo err $x' ERR; false; x=3; false",
+  "real": {
+   "stdout": "err 2\nerr 3\n1\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "(trap 'echo sub' EXIT; echo in); echo out; trap 'echo main' EXIT; (echo child); $(true); x=$(trap 'echo captured' EXIT); echo \"[$x]\"",
+  "real": {
+   "stdout": "in\nsub\nout\nchild\n[captured]\nmain\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo err' ERR; false || true; if false; then :; fi; ! true; false && true; f() { false; }; f; echo f; f || echo or; false | true; true | false; echo end",
+  "real": {
+   "stdout": "err\nf\nor\nerr\nend\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo debug' DEBUG; x=1; echo $x; trap - DEBUG; echo quiet",
+  "real": {
+   "stdout": "debug\ndebug\n1\ndebug\nquiet\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo \"0 works\"' 0; trap 'echo hup' SIGHUP hup 1; trap -p; trap 'echo x' int; trap -p SIGINT; trap - 0 1 2; trap -p",
+  "real": {
+   "stdout": "trap -- 'echo \"0 works\"' EXIT\ntrap -- 'echo hup' SIGHUP\ntrap -- 'echo x' SIGINT\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo out' EXIT; bash -c 'echo child'; exec echo replaced",
+  "real": {
+   "stdout": "child\nreplaced\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo \"$0 $# $1\"' EXIT; set -- a b; echo end; cd dir",
+  "real": {
+   "stdout": "end\nbash 2 a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo \"it'\\''s $PWD\"' EXIT; cd dir; trap -p EXIT",
+  "real": {
+   "stdout": "trap -- 'echo \"it'\\''s $PWD\"' EXIT\nit's /evs/plum/dir\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo it'\\''s' EXIT; echo x",
+  "real": {
+   "stdout": "x\n",
+   "stderr": "bash: exit trap: line 1: unexpected EOF while looking for matching `''\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -E; trap 'echo err in $FUNCNAME' ERR; f() { false; echo on; }; f; g() { trap 'echo ret' RETURN; true; }; g; echo end",
+  "real": {
+   "stdout": "err in f\non\nret\nend\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo one\necho two' EXIT; false",
+  "real": {
+   "stdout": "one\ntwo\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "trap 'echo bye' EXIT; echo x | { trap 'echo pipe' EXIT; cat; }; { exit 4; } | cat; echo $?; exit 2 & wait $!; echo $?",
+  "real": {
+   "stdout": "x\npipe\n0\n2\nbye\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo err; exit 3' ERR; false; echo no",
+  "real": {
+   "stdout": "err\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "( trap 'echo sub $?' EXIT; exit 4 ); echo $?; x=$(trap 'echo s' EXIT; echo y); echo $x",
+  "real": {
+   "stdout": "sub 4\n4\ny s\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "trap 'echo \"line $LINENO: $BASH_COMMAND\"; exit 1' ERR\nset -E\nwork() {\n  false\n}\nwork\necho never",
+  "real": {
+   "stdout": "line 4: false\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "i=0; while [ $i -lt 3 ]; do echo $i; i=$((i + 1)); done; echo end $i",
+  "real": {
+   "stdout": "0\n1\n2\nend 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=3; until [ $i -eq 0 ]; do echo $i; ((i--)); done; until true; do echo never; done; echo $?",
+  "real": {
+   "stdout": "3\n2\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while true; do n=$((n + 1)); [ $n -eq 2 ] && continue; [ $n -gt 3 ] && break; echo $n; done; echo $n",
+  "real": {
+   "stdout": "1\n3\n4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r line; do echo \"> $line\"; done < b.txt; cat b.txt | while read -r line; do echo \"< $line\"; done",
+  "real": {
+   "stdout": "> one\n> two\n< one\n< two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while IFS=, read -r id name rest; do [ \"$id\" = id ] && continue; echo \"$id: $name\"; done < stock.csv",
+  "real": {
+   "stdout": "1: \"lamp\n2: wick\n3: \"glass \"\"tall\"\"\"\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -- -a -b val file; while [ $# -gt 0 ]; do case $1 in -a) a=1; shift;; -b) b=$2; shift 2;; *) echo rest \"$1\"; shift;; esac; done; echo $a $b",
+  "real": {
+   "stdout": "rest file\n1 val\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=0; while ((i < 10)); do ((i += 4)); echo $i; done; while [[ $i -gt 4 ]]; do i=$((i / 2)); echo $i; done",
+  "real": {
+   "stdout": "4\n8\n12\n6\n3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r f; do wc -l < \"$f\"; done < <(ls *.log 2> /dev/null; ls logs/*.log); i=0; while :; do i=$((i + 1)); if [ $i = 5 ]; then break; fi; done; echo $i",
+  "real": {
+   "stdout": "3\n4\n5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=0; while [ $i -lt 2 ]; do j=0; while [ $j -lt 3 ]; do j=$((j + 1)); [ $j -eq 2 ] && continue 2; echo $i$j; i=$((i + 1)); done; done | head -n 4",
+  "real": {
+   "stdout": "01\n11\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while false; do echo never; done; echo $?; until :; do echo never; done; echo $?; while read x; do echo never; done < empty.txt; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r x; do echo \"[$x]\"; done < newline.txt; while read -r x; do echo \"[$x]\"; done <<< ''",
+  "real": {
+   "stdout": "[]\n[]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while true; echo x; done",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `done'\nbash: -c: line 1: `while true; echo x; done'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "while true; do echo x",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 2: syntax error: unexpected end of file\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "while; do echo x; done",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: -c: line 1: syntax error near unexpected token `;'\nbash: -c: line 1: `while; do echo x; done'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "while missing-command; do echo never; done; echo $?; while [ 1 -lt x ]; do echo never; done; echo $?",
+  "real": {
+   "stdout": "0\n0\n",
+   "stderr": "bash: line 1: missing-command: command not found\nbash: line 1: [: x: integer expression expected\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read x; do echo $x; done < missing.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=0; while [ $i -lt 2 ]; do i=$((i + 1)); cat missing$i.txt; done; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "cat: missing1.txt: No such file or directory\ncat: missing2.txt: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=0; until [ $i -ge 2 ] || missing-command; do i=$((i + 1)); done; echo $? $i",
+  "real": {
+   "stdout": "0 2\n",
+   "stderr": "bash: line 1: missing-command: command not found\nbash: line 1: missing-command: command not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "n=0; cat b.txt | while read x; do n=$((n + 1)); done; echo $n; while read x; do n=$((n + 1)); done < b.txt; echo $n",
+  "real": {
+   "stdout": "0\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r x; do echo \"$x\"; done < noend.txt; while read -r x || [[ $x ]]; do echo \"$x\"; done < noend.txt",
+  "real": {
+   "stdout": "first\nfirst\nlast\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=5; while ((i--)); do ((i == 2)) && break; done; echo $i; while [ $((i++)) -lt 5 ]; do :; done; echo $i",
+  "real": {
+   "stdout": "2\n6\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r a; do while read -r b; do echo \"$a-$b\"; done < b.txt; done < b.txt; while read x && [ $x != 3 ]; do echo $x; done < nums.txt",
+  "real": {
+   "stdout": "one-one\none-two\ntwo-one\ntwo-two\n1\n2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read -r x; do head -n 1; done < nums.txt; while read -r x; do echo $x; done < b.txt > /tmp/w; cat /tmp/w",
+  "real": {
+   "stdout": "2\n4\n6\n8\n10\none\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file c3f9c8c283a2b1f2 /tmp/w"
+   ]
+  }
+ },
+ {
+  "script": "while read -r -u 3 x; do echo $x; done 3< b.txt; while read -r a <&3 && read -r b <&4; do echo $a$b; done 3< b.txt 4< nums.txt",
+  "real": {
+   "stdout": "one\ntwo\none1\ntwo2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "i=0; while [ $i -lt 1000 ]; do i=$((i + 1)); done; echo $i; s=; while [ ${#s} -lt 8 ]; do s=$s.; done; echo $s",
+  "real": {
+   "stdout": "1000\n........\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while true; do break; done; echo $?; while true; do false; break; done; echo $?; while [ $((n++)) -lt 2 ]; do false; done; echo $?; while true; do (exit 3); break; done || echo no",
+  "real": {
+   "stdout": "0\n0\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while cat b.txt | grep -q one && ((k++ < 2)); do echo $k; done; while { read x; [ \"$x\" ]; }; do echo $x; done < blank.txt",
+  "real": {
+   "stdout": "1\n2\nx\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read x\ndo\n  echo $x\ndone <<EOF\nin 1\nin 2\nEOF\nwhile ! [ -e /tmp/flag ]; do touch /tmp/flag; echo once; done",
+  "real": {
+   "stdout": "in 1\nin 2\nonce\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /tmp/flag"
+   ]
+  }
+ },
+ {
+  "script": "i=0; while [ $i -lt 3 ]; do i=$((i + 1)); echo $i >> grown.txt; done; while read x; do [ $x -lt 6 ] && echo $((x + 3)) >> grown.txt; done < grown.txt; cat grown.txt",
+  "real": {
+   "stdout": "1\n2\n3\n4\n5\n6\n7\n8\n",
+   "status": 0,
+   "changes": [
+    "file fa39f85dc698e8c0 /evs/plum/grown.txt"
+   ]
+  }
+ },
+ {
+  "script": "while read -r x; do echo \"$x\" | tr a-z A-Z; done < a.txt | sort | head -n 1; ls *.log | while read f; do echo \"$f\"; done; echo $?",
+  "real": {
+   "stdout": "ALPHA BETA\n0\n",
+   "stderr": "ls: cannot access '*.log': No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "retry() { local n=0; until \"$@\"; do n=$((n+1)); [ $n -ge 3 ] && return 1; echo \"try $n\"; done; }; retry false; echo $?; retry true; echo $?",
+  "real": {
+   "stdout": "try 1\ntry 2\n1\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 5< nums.txt; while read -r -u 5 x; do [ $x = 3 ] && break; done; read -u 5 y; echo $y; exec 5<&-",
+  "real": {
+   "stdout": "4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while IFS= read -r line || [ -n \"$line\" ]; do echo \"[$line]\"; done < noend.txt",
+  "real": {
+   "stdout": "[first]\n[last]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read x; do echo \"got $x\"; sh -c \"echo in\"; done < nums.txt",
+  "real": {
+   "stdout": "got 1\nin\ngot 2\nin\ngot 3\nin\ngot 4\nin\ngot 5\nin\ngot 6\nin\ngot 7\nin\ngot 8\nin\ngot 9\nin\ngot 10\nin\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while read x; do echo \"got $x\"; sh -c 'read y; echo \"in $y\"'; done < nums.txt",
+  "real": {
+   "stdout": "got 1\nin 2\ngot 3\nin 4\ngot 5\nin 6\ngot 7\nin 8\ngot 9\nin 10\n",
+   "status": 0
+  }
+ }
+]

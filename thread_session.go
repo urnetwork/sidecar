@@ -118,7 +118,7 @@ func (self *Harness) FileSessionThreads(ctx context.Context, source ThreadSource
 		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, threadReviewId(filing.Version.Thread.Id))
+		ids = append(ids, ToolIdText(filing.Version.Thread.Id))
 	}
 	return ids, nil
 }

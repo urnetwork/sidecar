@@ -78,7 +78,7 @@ func (self *testMcpSearch) Agents(ctx context.Context, env *sidecar.SearchToolEn
 	}, nil
 }
 
-func (self *testMcpSearch) Status(args *sidecar.SearchStatusToolArgs) (*sidecar.SearchStatusToolResult, error) {
+func (self *testMcpSearch) StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces) (*sidecar.SearchStatusToolResult, error) {
 	return &sidecar.SearchStatusToolResult{Repos: []*sidecar.SearchToolRepoStatus{{IndexOn: true, FormatSupported: true, AllCachedByteCount: 1024}}}, nil
 }
 
@@ -92,7 +92,7 @@ func (self *testMcpSearch) recorded() []*sidecar.SearchToolEnv {
 // One hit of trust, whose text is constant.
 func testMcpSearchHit(trust string) *sidecar.SearchToolHit {
 	return &sidecar.SearchToolHit{
-		HitId: "hit-1", RepoId: sidecar.NewId().String(), Network: sidecar.NewId().String(), Doc: sidecar.SearchToolDoc{Type: "file", Key: "00"},
+		HitId: "hit-1", Repo: "id:" + sidecar.NewId().String(), Network: sidecar.NewId().String(), Doc: sidecar.SearchToolDoc{Type: "file", Key: "00"},
 		Version: 1, Time: "2026-11-05T07:12:09Z", Match: "confirmed", By: "field", Partition: "current", Trust: trust, Source: "index",
 		Fields: map[string]string{"title": "rate limiter notes"},
 		Open:   &sidecar.SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"hit": "hit-1"}},

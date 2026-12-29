@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/bash"
 	"github.com/urnetwork/sidecar/urbash"
 )
 
@@ -48,9 +49,10 @@ func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
 	}
 	var found *sidecar.ScriptRepo
 	for _, repo := range self.repos {
-		id := repo.RepoId.String()
-		start, isOneOf := strings.CutPrefix(name, repo.Name+"~")
-		if repo.Name != name && name != "id:"+id && !(isOneOf && start != "" && strings.HasPrefix(id, start)) {
+		// a name with a / is shown with a - for it
+		start, isOneOf := strings.CutPrefix(name, strings.ReplaceAll(repo.Name, "/", "-")+"~")
+		repoId, err := sidecar.ParseToolId(name)
+		if repo.Name != name && !(err == nil && repoId == repo.RepoId) && !(isOneOf && start != "" && strings.HasPrefix(repo.RepoId.String(), start)) {
 			continue
 		}
 		if found != nil {
@@ -85,6 +87,8 @@ func ErrorOf(refusal *sidecar.ScriptRefusal) error {
 	switch {
 	case refusal.Kind == sidecar.ScriptAbsent:
 		err = fs.ErrNotExist
+	case refusal.Kind == sidecar.ScriptNotFolder:
+		err = bash.ErrNotDirectory
 	case refusal.Kind == sidecar.ScriptChanged:
 		err = urbash.ErrChanged
 	case refusal.Text != "":
@@ -180,7 +184,7 @@ func (self *Evs) Save(ctx context.Context, repo *urbash.Repo, changes []*urbash.
 	}
 	params := &sidecar.ScriptSaveParams{Network: self.Network, RepoId: repoId}
 	for _, change := range changes {
-		saved := &sidecar.ScriptChange{Path: change.Path, Content: change.Content, Remove: change.Remove}
+		saved := &sidecar.ScriptChange{Path: change.Path, Content: change.Content, Remove: change.Remove, Folder: change.Folder}
 		if change.Base != nil {
 			saved.BaseVersion = change.Base.Number
 			if saved.BasePushId, err = sidecar.ParseId(change.Base.PushId); err != nil {
@@ -202,6 +206,9 @@ func (self *Evs) Save(ctx context.Context, repo *urbash.Repo, changes []*urbash.
 			return nil, err
 		}
 		for i, change := range changes {
+			if change.Folder {
+				continue
+			}
 			if err := self.baseInCopy(ctx, params.Changes[i], repo, change); err != nil {
 				return nil, err
 			}

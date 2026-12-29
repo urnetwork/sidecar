@@ -327,7 +327,7 @@ func harnessListStub(agent HarnessManageAgent, host string, writer Id, settings 
 		stub.State = string(agent.Status)
 	}
 	if agent.Run != (Id{}) {
-		stub.Run = agentCardIdText(agent.Run)
+		stub.Run = ToolIdText(agent.Run)
 	}
 	if agent.Parent != nil {
 		stub.Parent = AgentStubWithheld

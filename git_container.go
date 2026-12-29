@@ -312,7 +312,7 @@ func (self *gitContainerTool) Execute(ctx context.Context, callId string, args [
 	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {
 		return nil, err
 	}
-	argv, err := gitToolArgv(args)
+	argv, err := self.argv(call, args)
 	if err != nil {
 		return nil, err
 	}

@@ -47,7 +47,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
 		"admin.auth_keys.names", "admin.auth_keys.pre_approve.check", "admin.network", "bridge.forwarding.changes",
 		"compute.mismatches", "connections.leave.plan", "enclave.kept",
-		"enclave.kept_by_indexer", "evs.mount.find", "evs.mount.listen", "evs.names", "id.admin", "login.admission", "record.vault.wants",
+		"enclave.kept_by_indexer", "evs.mount.find", "evs.mount.listen", "evs.names", "evs.places", "id.admin", "login.admission", "record.vault.wants",
 		"status.lfs_prune", "storage.enclave", "storage.join_status",
 		"acl.log", "acl.test", "admin.agents.plan", "admin.delegations.list",
 		"admin.directory.show", "admin.mail.disable_plan", "admin.members.owed", "admin.members.plan", "admin.scopes.show",

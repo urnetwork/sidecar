@@ -38,6 +38,8 @@ func localName(name string) string {
 	return filepath.FromSlash(name)
 }
 
+// A new file is the person's alone, whatever their umask: the folder may be one that all who use the computer share, and
+// what a script puts there may have come from the network's private files.
 func (self *LocalFiles) Open(ctx context.Context, name string, flag int) (File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -60,7 +62,7 @@ func (self *LocalFiles) Stat(ctx context.Context, name string) (fs.FileInfo, err
 
 func (self *LocalFiles) Lstat(ctx context.Context, name string) (fs.FileInfo, error) {
 	info, err := self.root.Lstat(localName(name))
-	return info, localError("lstat", name, err)
+	return plainLink(info), localError("lstat", name, err)
 }
 
 func (self *LocalFiles) ReadDir(ctx context.Context, name string) ([]fs.DirEntry, error) {
@@ -74,7 +76,35 @@ func (self *LocalFiles) ReadDir(ctx context.Context, name string) ([]fs.DirEntry
 		return nil, localError("readdir", name, err)
 	}
 	sortEntries(entries)
+	for i, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			entries[i] = linkEntry{DirEntry: entry}
+		}
+	}
 	return entries, nil
+}
+
+// A link as Linux tells of it, where it has no mode of its own. On a Mac it has the one that it was made with.
+type linkInfo struct {
+	fs.FileInfo
+}
+
+func (linkInfo) Mode() fs.FileMode { return fs.ModeSymlink | 0o777 }
+
+func plainLink(info fs.FileInfo) fs.FileInfo {
+	if info != nil && info.Mode()&fs.ModeSymlink != 0 {
+		return linkInfo{FileInfo: info}
+	}
+	return info
+}
+
+type linkEntry struct {
+	fs.DirEntry
+}
+
+func (self linkEntry) Info() (fs.FileInfo, error) {
+	info, err := self.DirEntry.Info()
+	return plainLink(info), err
 }
 
 func (self *LocalFiles) Mkdir(ctx context.Context, name string) error {
@@ -106,6 +136,24 @@ func (self *LocalFiles) Readlink(ctx context.Context, name string) (string, erro
 
 func (self *LocalFiles) SetTime(ctx context.Context, name string, changed time.Time) error {
 	return localError("chtimes", name, self.root.Chtimes(localName(name), changed, changed))
+}
+
+func (self *LocalFiles) SetMode(ctx context.Context, name string, mode fs.FileMode) error {
+	return localError("chmod", name, self.root.Chmod(localName(name), mode&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky)))
+}
+
+func (self *LocalFiles) Link(ctx context.Context, from string, to string) error {
+	return localError("link", to, self.root.Link(localName(from), localName(to)))
+}
+
+// The system's rooted folder has no way to do this.
+func (self *LocalFiles) SetLinkTime(ctx context.Context, name string, changed time.Time) error {
+	return pathError("chtimes", name, ErrUnsupported)
+}
+
+func (self *LocalFiles) Space(ctx context.Context, name string) (total int64, free int64, err error) {
+	total, free, err = diskSpace(self.root)
+	return total, free, localError("stat", name, err)
 }
 
 // The error under the script's own name for the file, never the disk's. A name that leads out of the root is none.

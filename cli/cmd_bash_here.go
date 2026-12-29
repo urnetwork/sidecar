@@ -44,7 +44,7 @@ const urStandInMark = "⟦ask:"
 var urScriptLeftOut = []string{"app-daemon", "bash", "daemon", "git-credential", "git-hook", "hook", "lfs-agent", "mcp", "native-host"}
 
 // Commands of ur whose plain name is a Unix command's in a script. ur <name> is ours.
-var urScriptUnixNames = []string{"cat", "find", "grep", "history", "id", "install", "logout", "ls", "mount"}
+var urScriptUnixNames = []string{"cat", "find", "grep", "history", "id", "install", "logout", "ls", "mount", "rg"}
 
 // Where a script is told to look for what isn't here.
 var urScriptHints = map[string]string{
@@ -60,7 +60,7 @@ func init() {
 }
 
 func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
-	script, name, err := cli.scriptOf(parsed)
+	script, name, isFile, err := cli.scriptOf(parsed)
 	if err != nil {
 		fmt.Fprintf(cli.stderr, "ur bash: %s\n", err)
 		return urExitUsage
@@ -87,14 +87,17 @@ func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
 			fmt.Fprintf(cli.stderr, "ur bash: %s\n", err)
 			return urExitFailed
 		}
-		return cli.runScript(ctx, parsed, name, script, temporary, folder, dir)
+		return cli.runScript(ctx, parsed, name, script, isFile, temporary, folder, dir)
 	}
-	return cli.runScript(ctx, parsed, name, script, temporary, folder, "/tmp")
+	return cli.runScript(ctx, parsed, name, script, isFile, temporary, folder, cmp.Or(cli.settings.ScriptFolder, "/tmp"))
 }
 
-// Runs a script's text from a folder of /tmp.
-func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name string, script string, temporary bash.Files, folder string, dir string) int {
-	clock := sidecar.RealClock{}
+// Runs a script's text from one of its folders.
+func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name string, script string, isFile bool, temporary bash.Files, folder string, dir string) int {
+	clock := self.settings.ScriptClock
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
 	session := &urScript{cli: self, network: parsed.network, folder: folder}
 	evs := &scriptevs.Evs{
 		Network: parsed.network, Ask: self.confirmScriptChanges, Say: func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) },
@@ -107,12 +110,15 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 		},
 	}
 	session.evs = evs
-	settings := bash.DefaultSettings()
+	settings, environment := bash.DefaultSettings(), self.settings.ScriptEnvironment
 	settings.RunTimeout = self.settings.ScriptTimeout
+	if environment == nil {
+		environment = map[string]string{"HOME": "/tmp", "PATH": "/usr/bin", "LANG": "C.UTF-8"}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: map[string]string{"HOME": "/tmp", "PATH": "/usr/bin", "LANG": "C.UTF-8"},
-		Commands: session.commands(), Missing: session.missing, Now: clock.Now, Zone: time.Local, BashSettings: settings,
-		Name: name, Words: parsed.words, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
+		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
+		Commands: session.commands(), Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
+		Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}, script)
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(self.stderr, "ur bash: %s\n", err)
@@ -122,32 +128,32 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 }
 
 // The script's text and the name its messages begin with: the word itself, the file it
-// names, or the standard input.
-func (self *urCli) scriptOf(parsed *urBashArgs) (script string, name string, err error) {
+// names, or the standard input. isFile is for the last two.
+func (self *urCli) scriptOf(parsed *urBashArgs) (script string, name string, isFile bool, err error) {
 	limit := int64(bash.DefaultSettings().ScriptByteCount)
 	switch {
 	case parsed.isText:
-		return parsed.script, parsed.name, nil
+		return parsed.script, parsed.name, false, nil
 	case parsed.hasScript:
 		file, err := os.Open(parsed.script)
 		if err != nil {
 			// a script of more than a word is no file's name
 			if !strings.ContainsAny(parsed.script, " \n;|&$") && strings.ContainsAny(parsed.script, "/.") {
-				return "", "", fmt.Errorf("%s: no such file", parsed.script)
+				return "", "", false, fmt.Errorf("%s: no such file", parsed.script)
 			}
-			return parsed.script, parsed.name, nil
+			return parsed.script, parsed.name, false, nil
 		}
 		defer file.Close()
 		if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-			return parsed.script, parsed.name, nil
+			return parsed.script, parsed.name, false, nil
 		}
 		content, err := io.ReadAll(io.LimitReader(file, limit+1))
-		return string(content), parsed.script, err
+		return string(content), parsed.script, true, err
 	case self.stdinIsTerminal != nil && self.stdinIsTerminal():
-		return "", "", nil
+		return "", "", false, nil
 	}
 	content, err := io.ReadAll(io.LimitReader(self.stdin, limit+1))
-	return string(content), parsed.name, err
+	return string(content), parsed.name, true, err
 }
 
 // The computer's own folder for temporary files.
@@ -201,11 +207,10 @@ func (self *urScript) commands() map[string]bash.Command {
 			return self.run(ctx, call, append([]string{name}, call.Args...))
 		}
 	}
-	network := commands["rg"]
 	commands["rg"] = func(ctx context.Context, call *bash.Call) int {
-		if bash.RgIsOf(call, "/evs") {
-			// the network's own index
-			return network(ctx, call)
+		if slices.ContainsFunc(call.Args, func(word string) bool { return strings.HasPrefix(word, "ur://") }) {
+			// it names what only the network's own index has
+			return self.run(ctx, call, append([]string{"rg"}, call.Args...))
 		}
 		return bash.Rg(ctx, call)
 	}
@@ -281,9 +286,8 @@ func (self *urScript) inFolder(ctx context.Context, call *bash.Call, args []stri
 			return slices.Insert(args, 2, map[string]string{"git": "-C", "jj": "-R"}[args[1]], local)
 		}
 	case "rg", "grep":
-		// a search with no path is of the folder it stands in
-		operands := slices.DeleteFunc(slices.Clone(args[2:]), func(word string) bool { return strings.HasPrefix(word, "-") })
-		if len(operands) == 1 {
+		// a search with no path is of the folder it stands in, and never of the process's own
+		if len(sidecar.RgPaths(&sidecar.RgArgs{Args: args[2:], Grep: args[1] == "grep"})) == 0 {
 			if folder, err := self.outside(ctx, call, args[1], call.Dir); err == nil {
 				return append(args, folder)
 			}
