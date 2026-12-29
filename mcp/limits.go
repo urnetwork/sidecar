@@ -5,7 +5,8 @@
 // at CallTimeout, under Codex's 60 s tool_timeout_sec. A call awaiting a person returns pending at once, so it never
 // holds a slot (§16.4). An import's call, which only its waiting invocation may run once the person approves it
 // (DESIGN-COMPUTE §43.11, K-126), waits in place: it gives its slot back and its time stands still until they decide,
-// its request's not_after being that wait's limit. Search's own session limits, inside these, are session_search.go's.
+// its request's not_after being that wait's limit. So does a call that holds a stand-in for a private input (§37.15),
+// for as long as its dialog may stand. Search's own session limits, inside these, are session_search.go's.
 //
 // Time is the server's Clock, so a test moves it and never sleeps. A call holds its slot until its handler returns,
 // even past its timeout, so the bound is on work that actually runs; the timeout cancels the handler's context, and

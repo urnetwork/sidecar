@@ -242,6 +242,15 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	if !world.follower(running).bootstraps(StorageModeHosted) {
 		t.Fatal("the asked device starts no log")
 	}
+	// the config client that the app's replica opens for the start serves on after it, so what the person confirms in the
+	// app, her first policy among it, needs its writer from here on (START-1)
+	replica := &MemberReplica{running: running}
+	if replica.ConfirmedAclConfigRef() == nil {
+		t.Error("the app that starts its network gets no writer for what its person confirms")
+	}
+	if page := (&MemberReplica{running: running, browserSignIn: true}); page.ConfirmedAclConfigRef() != nil {
+		t.Error("a page that only reads gets a writer")
+	}
 	world.api.stateLock.Lock()
 	removed := slices.Contains(world.api.removed, child.ClientId)
 	world.api.stateLock.Unlock()
@@ -262,6 +271,9 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	world.serve(running, starter)
 	if start := running.NetworkStart(); start != SidecarNetworkStartReturn {
 		t.Fatalf("with the log standing: %q", start)
+	}
+	if replica.ConfirmedAclConfigRef() == nil {
+		t.Error("the app that started its network gets no writer for what its person confirms")
 	}
 	if world.follower(running).bootstraps(StorageModeHosted) {
 		t.Fatal("an anchored device starts another log")

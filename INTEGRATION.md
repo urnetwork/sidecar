@@ -4346,8 +4346,8 @@ A person makes their always-on computer the store for every device, and keeps wo
 
 1. Sam designates the NAS as store indexer in the app. The laptop and phone each show the bar, find the store, compare
    the safety number and move over.
-2. The laptop writes, the sleeping phone is woken and reads. Every byte between the devices and the NAS is relayed: no
-   sidecar opens a direct path to another until the owner turns those on (DESIGN's owner decision 296).
+2. The laptop writes, the sleeping phone is woken and reads. The bytes between the devices and the NAS go over contracts
+   of the network's own, relayed, or direct where two devices can reach each other (DESIGN's owner decision 1593).
 3. The NAS is unplugged. The laptop and phone each edit the same file and others. The NAS returns.
 4. A new tablet is added while the NAS is on.
 
