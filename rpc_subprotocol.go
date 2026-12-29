@@ -147,8 +147,11 @@ type Subprotocol struct {
 	sessionReady    subprotocolSessionReadyFunction
 	sessionSettled  subprotocolSessionSettledFunction
 	send            subprotocolSendFunction
-	// asks for a new contract with a silent peer (stream_keepalive.go): the client's RenewContract outside internal tests
+	// asks for a new contract with a silent peer (stream_keepalive.go, rpc_contract_ack.go): the client's RenewContract
+	// outside internal tests
 	renewContract func(peerId connect.Id) bool
+	// when rpc_contract_ack.go last asked for one with each peer
+	contractAsks contractAsks
 	// ends the subscription to connect's word that an established session may have moved to a new epoch
 	// (stream_session.go)
 	removeSessionsMoved func()
