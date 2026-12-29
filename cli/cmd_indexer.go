@@ -94,6 +94,22 @@ type urIndexerParams struct {
 type urIndexerDesignateReply struct {
 	// signed, and sent again until the network's log takes it, as while its store is on its way to another device
 	Pending bool `json:"pending,omitempty"`
+	// With Store: why the device that holds the network's storage took no such change. Nothing was named, and nothing waits.
+	Refusal *sidecar.DaemonStorageRefusal `json:"refusal,omitempty"`
+}
+
+// indexer.designate's answer for err, what became of the designation.
+func urIndexerDesignated(params *urIndexerParams, err error) (*urIndexerDesignateReply, error) {
+	if errors.Is(err, sidecar.ErrSidecarActPending) {
+		return &urIndexerDesignateReply{Pending: true}, nil
+	}
+	if refusal := sidecar.StoreNamingRefusal(err); params.Store && refusal != nil {
+		return &urIndexerDesignateReply{Refusal: &sidecar.DaemonStorageRefusal{Code: refusal.Code, Message: refusal.Message}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &urIndexerDesignateReply{}, nil
 }
 
 // One indexer as indexer.list answers it.
@@ -179,10 +195,7 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 					err = call.Sidecar.DesignateIndexer(ctx, protocol.IndexerScope(params.Scope), services, false,
 						follower.CurrentConfigKey, sidecar.SidecarActConfirmed, nil)
 				}
-				if err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
-					return nil, err
-				}
-				return &urIndexerDesignateReply{Pending: err != nil}, nil
+				return urIndexerDesignated(params, err)
 			},
 		},
 		{
@@ -394,6 +407,9 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	reply := &urIndexerDesignateReply{}
 	if err := cli.callDaemon(ctx, urMethodIndexerDesignate, params, true, reply); err != nil {
 		return err
+	}
+	if reply.Refusal != nil {
+		return urStorageRefusalError(reply.Refusal)
 	}
 	// an indexer restarts at login: its unit, installed if absent (CORE-M2-09)
 	if _, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {

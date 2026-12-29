@@ -2330,7 +2330,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           gets, unless its statement went out and only the answer was lost;
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
-          goes again there as it is; a device that took the store over itself delivers what it had waiting to its own
+          goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
+          it taken yet, is taken for that one, and git hears nothing of the change; a device that took the store over itself delivers what it had waiting to its own
           store, and the files, git pushes and record pushes it writes meanwhile go behind that until the last of
           it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
           record push that a device made while it held the store itself goes to the next holder too, once that

@@ -58,6 +58,8 @@ type storageHostedReposArgs struct {
 	Settled func() error
 	// Told that repos came to the list, nil for nobody: hints about them come from the hosted store from now on.
 	Added func()
+	// Told that the hosted store has the network's log from now on, nil for nobody.
+	LogCame func()
 	// Asks the store in use about one repo.
 	AskHome func(ctx context.Context, repoId Id) error
 	// The hosted store's endpoints.
@@ -271,12 +273,19 @@ func (self *storageHostedRepos) hasLog() bool {
 
 // Keeps whether the hosted service has the network's log.
 func (self *storageHostedRepos) setLog(there bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.loadWithLock()
-	if self.logThere != there {
+	came := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.loadWithLock()
+		if self.logThere == there {
+			return false
+		}
 		self.logThere = there
 		self.keepWithLock()
+		return there
+	}()
+	if came && self.args.LogCame != nil {
+		self.args.LogCame()
 	}
 }
 
@@ -615,6 +624,12 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 		Added: func() {
 			if sidecar := device.Value(); sidecar != nil && sidecarHostedReposCame != nil {
 				sidecarHostedReposCame(sidecar)
+			}
+		},
+		LogCame: func() {
+			if sidecar := device.Value(); sidecar != nil {
+				// whoever has the log has the storage by api's word (owner decision 1188), and the last answer is from before
+				sidecar.followStorageLimits(true)
 			}
 		},
 		Ctx: func() context.Context {

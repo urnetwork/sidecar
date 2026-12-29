@@ -302,13 +302,22 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 	case errors.Is(err, ErrSidecarActPending):
 		return nil
 	case errors.Is(err, ErrSidecarActRefused):
-		message := storageRefusedNaming
-		if _, away := EvsHolderOfflineOf(err); away {
-			message = storageRemovalRefusedAway
-		}
-		return fmt.Errorf("%w: %w", &StorageRefusalError{Code: StorageRefusalRefused, Message: message}, err)
+		return fmt.Errorf("%w: %w", StoreNamingRefusal(err), err)
 	}
 	return err
+}
+
+// Why the store's log took no naming of its holder, in the person's words for every surface that names one: the device that
+// holds the log refused it, or did not answer, which leaves nothing waiting. nil for any other error.
+func StoreNamingRefusal(err error) *StorageRefusalError {
+	if !errors.Is(err, ErrSidecarActRefused) {
+		return nil
+	}
+	message := storageRefusedNaming
+	if _, away := EvsHolderOfflineOf(err); away {
+		message = storageRemovalRefusedAway
+	}
+	return &StorageRefusalError{Code: StorageRefusalRefused, Message: message}
 }
 
 // DesignateStoreHolder of designation's subject, a person's confirmed act; ErrSidecarActPending for one that waits.
