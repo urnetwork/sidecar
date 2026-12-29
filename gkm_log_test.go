@@ -377,10 +377,6 @@ func TestAPoisonedFirstGenerationTellsItsLog(t *testing.T) {
 	if err := a.client.TestHoldPoisonedFirst(world.repoId, world.groupId, world.gen1.generation, world.gen1.key); err != nil {
 		t.Fatal(err)
 	}
-	// a refused generation alone is no key to read the repo by: one is on its way
-	if _, err := a.client.CurrentRepoKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
-		t.Errorf("the current key where the only one held was refused: %v", err)
-	}
 	world.followOtherLog(6, 5)
 	if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
 		t.Errorf("a rotation: %v", err)
@@ -393,6 +389,23 @@ func TestAPoisonedFirstGenerationTellsItsLog(t *testing.T) {
 	}
 	if otherLogAlarms(a) != 1 {
 		t.Errorf("the alarms: %+v", a.alarms)
+	}
+}
+
+// A first generation that failed its checks is no key to read the repo by: one is on its way. A flow at a state of the
+// log it came by names that log beside it, as it does beside a pinned one.
+func TestAPoisonedFirstGenerationIsNoCurrentKey(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.flows[world.a]
+	a.enrolledLog = world.log.GenesisSha256()
+	if err := a.client.TestHoldPoisonedFirst(world.repoId, world.groupId, world.gen1.generation, world.gen1.key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.client.CurrentRepoKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Errorf("the current key where the only one held was refused: %v", err)
+	}
+	if log, err := a.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, world.log.GenesisSha256()) {
+		t.Errorf("the log of the records: %x %v", log, err)
 	}
 }
 
