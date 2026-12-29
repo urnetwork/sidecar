@@ -717,6 +717,8 @@ func (self *awkSource) rewriteField(at int) error {
 func (self *awkSource) rewriteName(at int) error {
 	token := &self.tokens[at]
 	switch token.text {
+	case "printf":
+		self.rewriteFormat(at)
 	case "NF":
 		if self.cuts {
 			if self.isSet(at, at+1) {
@@ -801,6 +803,8 @@ func (self *awkSource) rewriteCall(at int) error {
 	}
 	more := func(added string) { self.tokens[end].before += added }
 	switch name {
+	case "printf", "sprintf":
+		self.rewriteFormat(at)
 	case "log", "sqrt", "strtonum":
 		self.change(at, "__"+name)
 	case "toupper", "tolower":
@@ -1047,6 +1051,90 @@ func (self *awkSource) explain(text string, err error) error {
 	return self.mistake(token.from, 1, "error: %s", said)
 }
 
+// C's sizes of numbers, which say nothing in awk.
+const awkFormatSizes = "hlLjztP"
+
+// Where the conversion that a % begins ends in a format, how many values it takes, and whether gawk knows it.
+func awkConversion(format string, at int) (end int, values int, known bool) {
+	for at += 1; at < len(format) && strings.IndexByte("-+ #0123456789.*'"+awkFormatSizes, format[at]) >= 0; at++ {
+		if format[at] == '*' {
+			values += 1
+		}
+	}
+	switch {
+	case at == len(format):
+		return at, values, false
+	case format[at] == '%':
+		return at + 1, values, true
+	}
+	return at + 1, values + 1, strings.IndexByte("diouxXeEfFgGaAcs$", format[at]) >= 0
+}
+
+// A format in which each % that begins no conversion stands for itself, as in "100%\n". GoAWK ends the program there.
+func awkFormat(format string) string {
+	if !strings.Contains(format, "%") {
+		return format
+	}
+	out := strings.Builder{}
+	for at := 0; at < len(format); {
+		if format[at] != '%' {
+			out.WriteByte(format[at])
+			at += 1
+			continue
+		}
+		end, _, known := awkConversion(format, at)
+		if known {
+			for _, c := range []byte(format[at : end-1]) {
+				if strings.IndexByte(awkFormatSizes, c) < 0 {
+					out.WriteByte(c)
+				}
+			}
+			out.WriteByte(format[end-1])
+		} else {
+			out.WriteString("%" + format[at:end])
+		}
+		at = end
+	}
+	return out.String()
+}
+
+// The format of a printf or sprintf, as GoAWK takes one.
+func (self *awkSource) rewriteFormat(at int) {
+	ends := func(i int) bool {
+		return self.tokens[i].kind == awkNewline || self.tokens[i].kind == awkEnd ||
+			slices.ContainsFunc([]string{";", "}", ">", ">>", "|", "|&"}, func(sign string) bool { return self.is(i, sign) })
+	}
+	from, to := at+1, at+1
+	if self.is(at+1, "(") && (self.tokens[at].text == "sprintf" || ends(self.closing(at+1)+1)) {
+		values, _ := self.values(at)
+		if len(values) == 0 {
+			return
+		}
+		from, to = values[0][0], values[0][1]
+	} else {
+		for depth := 0; to < len(self.tokens) && (0 < depth || !ends(to) && !self.is(to, ",")); to++ {
+			switch {
+			case self.is(to, "("), self.is(to, "["):
+				depth += 1
+			case self.is(to, ")"), self.is(to, "]"):
+				depth -= 1
+			}
+		}
+	}
+	if to <= from || len(self.tokens) < to {
+		return
+	}
+	if first := self.tokens[from]; to == from+1 && first.kind == awkString {
+		format, _ := awkUnescape(first.text[1 : len(first.text)-1])
+		if whole := awkFormat(format); whole != format {
+			self.change(from, awkQuoted(whole))
+		}
+		return
+	}
+	self.tokens[from].before = "__format(" + self.tokens[from].before
+	self.tokens[to-1].after += ")"
+}
+
 // The first printf or sprintf of the program with fewer values than its format asks for, as a text that stands in it, and
 // how far in it the first is that lacks one.
 func (self *awkSource) shortFormat() (format string, at int, ok bool) {
@@ -1077,13 +1165,9 @@ func (self *awkSource) shortFormat() (format string, at int, ok bool) {
 			if format[at] != '%' {
 				continue
 			}
-			for at += 1; at < len(format) && strings.IndexByte("-+ #0123456789.*'", format[at]) >= 0; at++ {
-				if format[at] == '*' {
-					count -= 1
-				}
-			}
-			if at < len(format) && format[at] != '%' {
-				if count -= 1; count < 0 {
+			end, values, known := awkConversion(format, at)
+			if at = end - 1; known {
+				if count -= values; count < 0 {
 					return format, at, true
 				}
 			}

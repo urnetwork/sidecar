@@ -345,6 +345,7 @@ func (self *awkState) functions() map[string]any {
 		"rshift": func(value float64, by float64) float64 { return float64(uint64(value) >> uint64(by)) },
 		// of as many bits as a number holds whole
 		"compl":      func(value float64) float64 { return float64(^uint64(value) & (1<<53 - 1)) },
+		"__format":   awkFormat,
 		"__strtonum": func(text string) float64 { return awkStrtonum(text) },
 		"__log": func(value float64) float64 {
 			warn("log", value)

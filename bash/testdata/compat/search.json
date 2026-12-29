@@ -7676,6 +7676,17 @@
   }
  },
  {
+  "script": "sed 's/.*/\\U&/' utf8.txt | od -c",
+  "real": {
+   "stdout": "0000000   C   A   F 377 377       N   A 377 377   V   E     377 377 377\n0000020  \\n\n0000021\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "0000000   C   A   F 303 251       N   A 303 257   V   E     342 202 254\n0000020  \\n\n0000021\n",
+   "status": 0
+  }
+ },
+ {
   "script": "awk -F, '{print $2}' stock.csv",
   "real": {
    "stdout": "name\n\"lamp\nwick\n\"glass \"\"tall\"\"\"\n",
@@ -10022,6 +10033,73 @@
   },
   "ours": {
    "stdout": "awk: cmd. line:1: warning: log: received negative argument -1\nnan inf 17 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "awk 'BEGIN{printf \"%z\\n\", 1}'; echo $?",
+  "real": {
+   "stdout": "%z\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "awk 'BEGIN{printf \"%d %z %s|\\n\", 1, 2, 3; printf \"%5y|\\n\", 1; printf \"%\", 1; printf \"%d%\", 1; print \"\"; print sprintf(\"%k\", 4)}'; echo $?",
+  "real": {
+   "stdout": "1 %s|\n%5y|\n%1%\n%k\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "awk 'BEGIN{printf \"100%\\n\"; f=\"%d%%|%d%|%q\\n\"; printf f, 1, 2; printf(\"%s%\\n\", \"a\") > \"/dev/stderr\"; x=sprintf(\"%5.1f%\", 12.34); print x; printf \"a\" \"%\" \"\\n\"; printf(\"%d of 100%\", 3); print \"\"; printf (1 ? \"%s!\\n\" : \"b\"), \"c\"; printf \"%d %%\\n\", 7}'; echo $?",
+  "real": {
+   "stdout": "100%\n1%|2%|%q\n 12.3%\na%\n3 of 100%\nc!\n7 %\n0\n",
+   "stderr": "a%\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "awk 'BEGIN{printf \"50% done\\n\"}'; echo $?",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "awk: cmd. line:1: fatal: not enough arguments to satisfy format string\n\t`50% done\n'\n\t    ^ ran out for this one\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "awk '{printf \"%s %d%\\n\", $1, NR*10}' b.txt; awk '{printf $1 \"\\n\"}' b.txt; awk 'BEGIN{printf \"%z %d\\n\"}'; echo $?; awk 'BEGIN{printf \"%5y %*d\\n\", 1}'; echo $?",
+  "real": {
+   "stdout": "one 10%\ntwo 20%\none\ntwo\n%d\n0\n2\n",
+   "stderr": "awk: cmd. line:1: fatal: not enough arguments to satisfy format string\n\t`%5y %*d\n'\n\t      ^ ran out for this one\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "awk 'BEGIN{printf \"a\\n\" > \"/tmp/o\"; printf(\"%s\\n\", \"b\") >> \"/tmp/o\"; close(\"/tmp/o\"); printf(\"%c%c|\\n\", 256+65, \"xy\"); while ((getline l < \"/tmp/o\") > 0) printf l \"\\n\"; if (1) printf \"x\"; else printf \"y\"; printf \"\\n\"}'",
+  "real": {
+   "stdout": "Ax|\na\nb\nx\n",
+   "status": 0,
+   "changes": [
+    "file 911169ddaaf146af /tmp/o"
+   ]
+  }
+ },
+ {
+  "script": "awk 'BEGIN{printf \"%ld %5.2lf %hd %-l5d|%zd\\n\", 1, 2.5, 3, 4, 5}'",
+  "real": {
+   "stdout": "1  2.50 3 4    |5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "awk 'BEGIN{printf \"%2$s %1$s\\n\", \"a\", \"b\"}'; echo $?",
+  "real": {
+   "stdout": "b a\n0\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "2\n",
+   "stderr": "awk: cmd. line:1: fatal: format error: invalid format type '$'\n",
    "status": 0
   }
  },

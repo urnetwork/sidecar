@@ -1077,6 +1077,8 @@ error: sed p < dir; echo $?
 differs: not yet: a command here isn't told what < reads or that it can't be read, so a folder there reads as nothing
 corner: sed -n 'L' b.txt; echo $?
 differs: sed 4.9 has a rest of a command L that it took out, and fails inside itself; ours says that there is no such command
+corner: sed 's/.*/\U&/' utf8.txt | od -c
+differs: in the C locale GNU's \U makes the byte 377 of every byte above ASCII, and the text is lost; ours leaves them as they are
 
 ## awk
 normal: awk -F, '{print $2}' stock.csv
@@ -1419,6 +1421,15 @@ corner: printf 'k v\r\n' | awk '{$1="x"; print}' | od -c
 differs: GoAWK, the awk here, takes a carriage return for a blank between fields; ours cuts the fields itself, but not where one is set
 corner: awk 'BEGIN{print log(-1), -log(0), 0x11, index("abc", "")}' 2>&1
 differs: GoAWK, the awk here, writes a number without an end as inf, and gawk as +inf
+corner: awk 'BEGIN{printf "%z\n", 1}'; echo $?
+corner: awk 'BEGIN{printf "%d %z %s|\n", 1, 2, 3; printf "%5y|\n", 1; printf "%", 1; printf "%d%", 1; print ""; print sprintf("%k", 4)}'; echo $?
+corner: awk 'BEGIN{printf "100%\n"; f="%d%%|%d%|%q\n"; printf f, 1, 2; printf("%s%\n", "a") > "/dev/stderr"; x=sprintf("%5.1f%", 12.34); print x; printf "a" "%" "\n"; printf("%d of 100%", 3); print ""; printf (1 ? "%s!\n" : "b"), "c"; printf "%d %%\n", 7}'; echo $?
+error: awk 'BEGIN{printf "50% done\n"}'; echo $?
+error: awk '{printf "%s %d%\n", $1, NR*10}' b.txt; awk '{printf $1 "\n"}' b.txt; awk 'BEGIN{printf "%z %d\n"}'; echo $?; awk 'BEGIN{printf "%5y %*d\n", 1}'; echo $?
+corner: awk 'BEGIN{printf "a\n" > "/tmp/o"; printf("%s\n", "b") >> "/tmp/o"; close("/tmp/o"); printf("%c%c|\n", 256+65, "xy"); while ((getline l < "/tmp/o") > 0) printf l "\n"; if (1) printf "x"; else printf "y"; printf "\n"}'
+normal: awk 'BEGIN{printf "%ld %5.2lf %hd %-l5d|%zd\n", 1, 2.5, 3, 4, 5}'
+corner: awk 'BEGIN{printf "%2$s %1$s\n", "a", "b"}'; echo $?
+differs: not yet: a format can't name its values by their number, as %2$s does; GoAWK has no such formats, and ours doesn't put the values in order for it
 
 ## gawk
 normal: gawk 'BEGIN{print gensub(/(a)(b)/, "\\2\\1", "g", "abab")}'
