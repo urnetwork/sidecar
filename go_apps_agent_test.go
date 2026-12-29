@@ -401,6 +401,41 @@ func TestGoAppBuildOutlastsItsCall(t *testing.T) {
 	}
 }
 
+// go.mod is the agent's to write, and a module's path is an address that a download asks for (DESIGN-COMPUTE §22.5). So an
+// agent's build downloads nothing, and the person's does.
+func TestGoAppBuildOfAnAgentDownloadsNothing(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	host := world.host()
+	builder := &goAppTestModuleBuilder{offline: make(chan bool, 1)}
+	host.Builder = builder
+	device := world.addDevice("laptop", host)
+	device.build(goAppTestSource, func(program *goAppTestProgram) int { return 0 })
+	if <-builder.offline {
+		t.Error("the person's build may not download")
+	}
+	world.storage.put("notes-api/go.mod", "module notes.example\n\nrequire words.example/fold v1.0.0\n", device.id, &EvsPushProvenance{})
+	if build, err := device.buildAndWait(0, newGoAppTestAgent(t, device)); err != nil || build.Sha256 == "" {
+		t.Fatalf("the agent's build: %+v, %v", build, err)
+	}
+	if !<-builder.offline {
+		t.Error("the agent's build may download")
+	}
+	if text := (&GoAppBuild{MissingModules: []string{"words.example/fold@v1.0.0"}}).AgentText(); !strings.Contains(text, "words.example/fold@v1.0.0") || !strings.Contains(text, "ask your person") {
+		t.Errorf("a module that isn't kept reads %q", text)
+	}
+}
+
+// A builder that notes whether a build may download.
+type goAppTestModuleBuilder struct {
+	goAppTestBuilder
+	offline chan bool
+}
+
+func (self *goAppTestModuleBuilder) BuildGoApp(ctx context.Context, run *GoAppBuildRun) (*GoAppBuilt, error) {
+	self.offline <- run.Offline
+	return self.goAppTestBuilder.BuildGoApp(ctx, run)
+}
+
 // A builder that waits before each build's end.
 type goAppTestSlowBuilder struct {
 	goAppTestBuilder

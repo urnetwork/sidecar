@@ -16,8 +16,10 @@
 //	              was rebuilt, or whose source changed, is another file
 //	its words     a file built from outside words, or with modules, prints outside words: the run is tainted and marked
 //	              before the build and before the start, whoever built it
-//	nobody else   an agent ends no run of the person's or of another agent's, adds no module and downloads no compiler. A
-//	              scheduled run has nobody there, and builds and runs nothing
+//	downloads     none: no compiler, and no module that the person's own builds haven't kept yet. go.mod is the agent's to
+//	              write, and a module's path is an address that reaches whoever has the host, as a URL does (§22.5)
+//	nobody else   an agent ends no run of the person's or of another agent's, and adds no module. A scheduled run has nobody
+//	              there, and builds and runs nothing
 //	where         on a person's own device alone, and nowhere once an admin switched the members' Go apps off
 //
 // What an agent may never have, whatever its tools: a connection of its own (go_app_dial.go).

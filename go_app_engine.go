@@ -110,6 +110,8 @@ type GoAppBuildRun struct {
 	Source fs.FS
 	// adds the modules of packages that no module of go.mod has
 	AddModules bool
+	// downloads no module: one that isn't kept yet is a *GoAppModulesError
+	Offline bool
 	// from any goroutine
 	Progress func(progress *GoAppBuildProgress)
 }

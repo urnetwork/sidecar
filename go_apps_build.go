@@ -80,7 +80,7 @@ type goAppSource struct {
 }
 
 // Whether what a build of it answers can hold somebody else's words: a fault quotes the source it is in, and one in a
-// module quotes that. Only a module that go.mod requires is fetched, as an agent adds none.
+// module quotes that. Only a module that go.mod requires is in a build, as an agent adds none.
 func (self *goAppSource) quotesOutside() bool {
 	if self.untrusted {
 		return true
@@ -302,7 +302,7 @@ func (self *GoAppBuild) isOf(record *goAppRecord, source *goAppSource) bool {
 
 // Builds and writes what it came to, and answers how it ended.
 func (self *GoApps) build(ctx context.Context, builder GoAppBuilder, record *goAppRecord, source *goAppSource, addModules bool, agent *GoAppAgentRun, building *goAppBuilding) *GoAppBuild {
-	built, err := builder.BuildGoApp(ctx, &GoAppBuildRun{Source: source.bytes, AddModules: addModules, Progress: func(progress *GoAppBuildProgress) {
+	built, err := builder.BuildGoApp(ctx, &GoAppBuildRun{Source: source.bytes, AddModules: addModules, Offline: agent != nil, Progress: func(progress *GoAppBuildProgress) {
 		moved := func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()

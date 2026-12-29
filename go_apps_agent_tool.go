@@ -96,7 +96,8 @@ func (self *GoAppBuild) AgentText() string {
 	case 0 < len(lines):
 		return "It doesn't build:\n" + strings.Join(lines, "\n")
 	case 0 < len(self.MissingModules):
-		return "go.mod has no module for:\n" + strings.Join(self.MissingModules, "\n") + "\nUse Go's own library, or ask your person to add them in the app."
+		return "These modules aren't kept here yet, and your build downloads none:\n" + strings.Join(self.MissingModules, "\n") +
+			"\nUse Go's own library, or ask your person to build it once in the app, which downloads them."
 	case self.ErrorText != "":
 		return "It wasn't built: " + self.ErrorText
 	case self.Sha256 == "":

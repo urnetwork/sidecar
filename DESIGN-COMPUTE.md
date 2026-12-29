@@ -25848,7 +25848,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
   - The app acts as the agent's own run, with no Delegation of its own. What it reads taints and marks the run, and each call is judged as the same call by the agent, with the agent's own tools. Nobody is asked but by an approval that the agent's call would need too.
   - The agent names the file by its hash. A rebuilt file, or one whose source changed since, is refused.
   - It runs on the person's own consented device alone: in no enclave, on no page and no device that a Delegation admitted, and nowhere once an admin switched the members' Go apps off.
-  - It opens no connection. An agent adds no module and downloads no compiler.
+  - It opens no connection. An agent adds no module and downloads no compiler. Its build downloads no module either, only the person's does, which keeps it for both: `go.mod` is the agent's to write, and a module's path reaches whoever has the host, as a URL does (22.5).
   - It ends with its call, its time limit (2 minutes, at most 10; 25 seconds over MCP), or the agent's run or session. A scheduled run, one that only plans, an outside assistant and an agent for another person have neither tool.
   - An agent ends no run of the person's or of another agent's.
   - Data under `limited_use` is refused to an app of a harness whose model calls don't pass the gateway.
