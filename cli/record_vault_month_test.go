@@ -133,9 +133,9 @@ func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
 		t.Fatalf("the log is kept from entry %d on, and the phone read to %d: this tests nothing", point, readTo)
 	}
 	meanwhile := &sidecar.SessionRun{RunId: sidecar.NewId()}
-	refs := world.vaultRefCount(laptop, vaultId)
+	writes := world.vaultWrites(laptop, vaultId)
 	world.say(laptop, meanwhile, "0000000b", "", "it came on Thursday")
-	world.await("the second chat in the vault", func() (bool, string) { return refs < world.vaultRefCount(laptop, vaultId), "no ref" })
+	world.await("the second chat in the vault", func() (bool, string) { return writes < world.vaultWrites(laptop, vaultId), "nothing written" })
 	world.putAway("first")
 
 	phone = world.takeUp("phone")
@@ -145,4 +145,24 @@ func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
 	reply := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	world.say(phone, reply, "0000000c", "", "thank you")
 	world.awaitChat(world.instances["first"].Sidecar(world.networkId), reply.RunId, "thank you")
+}
+
+// The names of the network's repos come from its config's head, which the app verified before it was put away. The log has
+// nothing new when it starts again, so it answers them from the head it holds, and nobody waits for the next change.
+func TestTheNetworksNamesStandWhenTheAppStartsAgain(t *testing.T) {
+	world, phone := newTestMemberVaultNetwork(t)
+	world.asApp("first")
+	world.open(phone)
+	vaultId := world.awaitVault(phone)
+	world.during("the repo's name", func() error {
+		return phone.SetRepoNames(world.ctx, map[sidecar.Id]string{vaultId: "notes"}, sidecar.SidecarActConfirmed)
+	})
+	named := func() (bool, string) {
+		names, known := phone.StandingRepoNames()
+		return known && names[vaultId] == "notes", fmt.Sprintf("%v, known %t", names, known)
+	}
+	world.await("the name in the config", named)
+	world.putAway("first")
+	phone = world.takeUp("first")
+	world.await("the name after the start", named)
 }
