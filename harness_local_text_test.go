@@ -22,6 +22,8 @@ func testHarnessLocalRouter(t *testing.T) *harnessScriptedRouter {
 	local.Kind, local.Remote, local.Local = InferCatalogKindLocal, nil, &InferLocalModel{}
 	remote := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
 	local.ContextWindow, remote.ContextWindow = 32*1024, 32*1024
+	// as the release's do: an answer as long as the window leaves no room for the note
+	local.MaxOutput, remote.MaxOutput = 8*1024, 8*1024
 	return newHarnessScriptedRouter(t, local, remote)
 }
 
