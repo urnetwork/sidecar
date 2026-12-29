@@ -470,7 +470,11 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 		}
 		return SidecarMigrationStepPlaced, self.homeStillFrees(arriveErr)
 	case SidecarMigrationStepPlaced:
-		return SidecarMigrationStepFinal, self.copyRound(ctx, repo)
+		err := self.copyRound(ctx, repo)
+		if self.home() != nil && errors.Is(err, errEvsReplayOrderPassed) {
+			err = self.homeCopyAgain(repo, err.Error())
+		}
+		return SidecarMigrationStepFinal, err
 	case SidecarMigrationStepFinal:
 		return SidecarMigrationStepVerified, self.homeVerify(ctx, repo)
 	case SidecarMigrationStepVerified:

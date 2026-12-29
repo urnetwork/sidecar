@@ -7,10 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The arrival can't take a version, whichever is sent next: another ref went past what the version names. A copy that
+// was made by an earlier program can stand so. Only a new copy goes on.
+var errEvsReplayOrderPassed = errors.New("evs: the copy is past what a version was written on")
 
 // A move's git-mode refs in their order (evs_replay_order.go). Its rows are sealed beside each ref's log, so a round
 // goes on from the one before, and so does one that a stop cut off.
@@ -273,6 +278,11 @@ func (self *evsMigrationOrderWalk) orderSend(ctx context.Context, ordered *evsRe
 	err := self.run.sendMigrationVersion(ctx, ref.log, self.slots, ref.result, version, ref.moved)
 	if err != nil {
 		self.failed = &ordered.refId
+		isGone := IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH) ||
+			IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE)
+		if isGone && ordered.namesNext() {
+			err = fmt.Errorf("%w: %w", errEvsReplayOrderPassed, err)
+		}
 	}
 	return false, err
 }

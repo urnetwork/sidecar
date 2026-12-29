@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -450,6 +451,64 @@ func (self *gitRefsMove) forgetOrder() {
 	if removedCount == 0 {
 		self.t.Fatal("the first run kept no row of the order")
 	}
+}
+
+// Whether a request replays the second version of a ref. Its body can still be read.
+func isGitRefsSecondPush(t *testing.T, request *http.Request, refId sidecar.Id) bool {
+	t.Helper()
+	bodyBytes, err := io.ReadAll(request.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	replayed, signed, push := &protocol.EvsReseedRequest{}, &bridge.Signed{}, &protocol.EvsPush{}
+	if proto.Unmarshal(bodyBytes, replayed) != nil || len(replayed.GetPayload()) == 0 || proto.Unmarshal(replayed.GetStatement(), signed) != nil ||
+		proto.Unmarshal(signed.GetBody(), push) != nil {
+		return false
+	}
+	return bytes.Equal(push.GetRefId(), refId.Bytes()) && push.GetBaseVersion() == 1
+}
+
+// A copy on its way home that is past what a version was written on is given up, with the source as it was, and a new
+// one has every ref.
+func TestStorageHomeCopiesGitRefsAnewWhereTheCopyIsPastThem(t *testing.T) {
+	home := newHomeWorld(t)
+	world := &gitRefsWorld{epochWorld: home.epochWorld, writer: home.writer, entryVersions: map[gitRefsPath]uint64{}, versions: map[sidecar.Id]uint64{}}
+	gitRefsNeedEachOther(world)
+	chains := world.chains()
+	// the first copy of the version that cites the branch is refused as evs refuses one whose cited entry went
+	isCiting, isPassed := false, false
+	home.destination.before = func(request *http.Request) {
+		isCiting = !isPassed && request.Method == http.MethodPost && isGitRefsSecondPush(t, request, gitRefsId(0xf0))
+	}
+	home.destination.reply = func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error) {
+		if !isCiting {
+			return recorder.Result(), nil
+		}
+		isPassed = true
+		reply, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE})
+		if err != nil {
+			return nil, err
+		}
+		refused := httptest.NewRecorder()
+		refused.Header().Set("Content-Type", recorder.Header().Get("Content-Type"))
+		refused.WriteHeader(http.StatusConflict)
+		if _, err := refused.Write(reply); err != nil {
+			return nil, err
+		}
+		return refused.Result(), nil
+	}
+	engine := home.wholeEngine(nil)
+	home.proposeWhole(engine)
+	migration, err := engine.Start(home.ctx, home.migrationId, home.holderId, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrStorageMigrateMismatch) || !isPassed {
+		t.Fatalf("a copy that is past a version ended %+v: %v", migration, err)
+	}
+	if migration, err = home.copyAnew(engine); err != nil {
+		t.Fatal(err)
+	}
+	home.checkMoved(migration, migrateWorldPaths())
+	world.requireRefs("moved", home.destination, chains)
 }
 
 // After a site loss a mirror returns git refs with every version.

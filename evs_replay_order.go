@@ -518,6 +518,11 @@ func (self *evsReplayOrder) meets(pair *evsReplayOrderPair) (bool, error) {
 	return true, nil
 }
 
+// Whether the ref's next version names another ref.
+func (self *evsReplayOrderRef) namesNext() bool {
+	return slices.ContainsFunc(self.names, func(pair *evsReplayOrderPair) bool { return pair.version() == self.sent+1 })
+}
+
 // Sends the ref's next version.
 func (self *evsReplayOrder) send(ctx context.Context, ref *evsReplayOrderRef) error {
 	version := ref.sent + 1
