@@ -7,6 +7,7 @@ package computer
 import (
 	"bufio"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -156,7 +157,7 @@ func (self *KeyStore) serve(conn net.Conn) {
 		return
 	}
 	in := bufio.NewReader(conn)
-	err := keyStoreAuth(in, conn)
+	err := busAuth(in, conn, nil)
 	for serial := uint32(1); err == nil; serial += 1 {
 		var call *busMessage
 		if call, err = readBusMessage(in); err == nil {
@@ -172,10 +173,11 @@ func (self *KeyStore) serve(conn net.Conn) {
 	self.problems = append(self.problems, err)
 }
 
-// The handshake before the first message: the socket's own peer is who it says, and no files are passed.
-func keyStoreAuth(in *bufio.Reader, out io.Writer) error {
+// The handshake before the first message: no files are passed, and the client is who it says where admit, given the user's
+// number that it names, allows it. A nil admit allows everyone.
+func busAuth(in *bufio.Reader, out io.Writer, admit func(user string) bool) error {
 	if first, err := in.ReadByte(); err != nil || first != 0 {
-		return errors.Join(err, fmt.Errorf("a session bus's client starts with a zero byte, not %d", first))
+		return errors.Join(err, fmt.Errorf("a bus's client starts with a zero byte, not %d", first))
 	}
 	for {
 		line, err := in.ReadString('\n')
@@ -187,6 +189,11 @@ func keyStoreAuth(in *bufio.Reader, out io.Writer) error {
 		case len(words) == 1 && words[0] == "BEGIN":
 			return nil
 		case 1 < len(words) && words[0] == "AUTH" && words[1] == "EXTERNAL":
+			user, err := hex.DecodeString(strings.Join(words[2:], ""))
+			if err != nil || admit != nil && !admit(string(user)) {
+				reply = "REJECTED EXTERNAL"
+				break
+			}
 			reply = "OK " + strings.Repeat("0", 31) + "1"
 		case 0 < len(words) && (words[0] == "AUTH" || words[0] == "CANCEL"):
 			reply = "REJECTED EXTERNAL"
@@ -264,30 +271,40 @@ func (self *KeyStore) answer(call *busMessage) *busMessage {
 	return reply
 }
 
-// The two kinds of message it answers with, and the header's fields it reads and writes (D-Bus Specification,
+// The kinds of message, a flag of a call's, and the header's fields that are read and written (D-Bus Specification,
 // "Message Protocol").
 const (
+	busCall   = 1
 	busReturn = 2
 	busError  = 3
 
+	busNoReply = 1
+
 	busFieldPath        = 1
+	busFieldInterface   = 2
 	busFieldMember      = 3
 	busFieldErrorName   = 4
 	busFieldReplySerial = 5
+	busFieldDestination = 6
+	busFieldSender      = 7
 	busFieldSignature   = 8
 )
 
 // A message. Its body's values are Go's of the same width: a string for s, o and g, []any for an array, a struct and a
 // dictionary's entry, and a busVariant for v.
 type busMessage struct {
-	kind        byte
-	serial      uint32
-	replySerial uint32
-	path        string
-	member      string
-	errorName   string
-	signature   string
-	body        []any
+	kind          byte
+	flags         byte
+	serial        uint32
+	replySerial   uint32
+	path          string
+	interfaceName string
+	member        string
+	errorName     string
+	destination   string
+	sender        string
+	signature     string
+	body          []any
 }
 
 type busVariant struct {
@@ -374,7 +391,7 @@ func readBusMessage(in io.Reader) (*busMessage, error) {
 	if _, err := io.ReadFull(in, data[16:]); err != nil {
 		return nil, err
 	}
-	message := &busMessage{kind: data[1], serial: binary.LittleEndian.Uint32(data[8:])}
+	message := &busMessage{kind: data[1], flags: data[2], serial: binary.LittleEndian.Uint32(data[8:])}
 	fields := &busReader{data: data[:16+fieldsLength], at: 12}
 	for _, field := range fields.values("a(yv)") {
 		for _, pair := range field.([]any) {
@@ -382,8 +399,18 @@ func readBusMessage(in io.Reader) (*busMessage, error) {
 			switch pair.([]any)[0] {
 			case byte(busFieldPath):
 				message.path, _ = value.(string)
+			case byte(busFieldInterface):
+				message.interfaceName, _ = value.(string)
 			case byte(busFieldMember):
 				message.member, _ = value.(string)
+			case byte(busFieldErrorName):
+				message.errorName, _ = value.(string)
+			case byte(busFieldReplySerial):
+				message.replySerial, _ = value.(uint32)
+			case byte(busFieldDestination):
+				message.destination, _ = value.(string)
+			case byte(busFieldSender):
+				message.sender, _ = value.(string)
 			case byte(busFieldSignature):
 				message.signature, _ = value.(string)
 			}
@@ -486,14 +513,24 @@ func (self *busReader) value(one string) any {
 func (self *busMessage) encode(serial uint32) []byte {
 	body := &busWriter{}
 	body.values(self.signature, self.body)
-	fields := []any{[]any{byte(busFieldReplySerial), busVariant{signature: "u", value: self.replySerial}}}
-	if self.errorName != "" {
-		fields = append(fields, []any{byte(busFieldErrorName), busVariant{signature: "s", value: self.errorName}})
+	fields := []any{}
+	if self.replySerial != 0 {
+		fields = append(fields, []any{byte(busFieldReplySerial), busVariant{signature: "u", value: self.replySerial}})
 	}
-	if self.signature != "" {
-		fields = append(fields, []any{byte(busFieldSignature), busVariant{signature: "g", value: self.signature}})
+	for _, field := range []struct {
+		code      byte
+		signature string
+		value     string
+	}{
+		{busFieldPath, "o", self.path}, {busFieldInterface, "s", self.interfaceName}, {busFieldMember, "s", self.member},
+		{busFieldErrorName, "s", self.errorName}, {busFieldDestination, "s", self.destination}, {busFieldSender, "s", self.sender},
+		{busFieldSignature, "g", self.signature},
+	} {
+		if field.value != "" {
+			fields = append(fields, []any{field.code, busVariant{signature: field.signature, value: field.value}})
+		}
 	}
-	message := &busWriter{data: []byte{'l', self.kind, 0, 1}}
+	message := &busWriter{data: []byte{'l', self.kind, self.flags, 1}}
 	message.values("uua(yv)", []any{uint32(len(body.data)), serial, fields})
 	message.align(8)
 	return append(message.data, body.data...)
