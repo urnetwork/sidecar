@@ -198,7 +198,7 @@ func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]pr
 		for _, repo := range migration.Repos {
 			switch {
 			case repo == nil:
-			case arrives && logoutRepoMoved(repo.Step):
+			case arrives && migration.logoutBrings(repo):
 				// a move that ended brought it into the current store, which another device may hold by now
 				kind, known := kinds[repo.RepoId]
 				if known && (status.HolderThis || migration.State != SidecarMigrationDone) &&
@@ -242,6 +242,13 @@ func logoutRepoMoved(step SidecarMigrationStep) bool {
 		return true
 	}
 	return false
+}
+
+// Whether the move brings repo to its destination by now. From the change-over on that is all of it, whatever arrived yet:
+// the source is closed to everybody, and this device alone goes on with the move.
+func (self *SidecarMigration) logoutBrings(repo *SidecarMigrationRepo) bool {
+	changesOver := self.State != SidecarMigrationDone && (self.LogHandedOver || self.Home != nil && self.Home.Committed)
+	return logoutRepoMoved(repo.Step) || changesOver && !repo.Finished()
 }
 
 // Names what a person was shown: the enrollment, each repo and whether changes wait, not how many, since the count

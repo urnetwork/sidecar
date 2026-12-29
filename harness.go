@@ -638,6 +638,8 @@ type Harness struct {
 	// the open questions whether a program keeps its approved plan (program_kept_work.go)
 	followCtx    context.Context
 	followCancel context.CancelFunc
+	// how many follow each run (Harness.followLost)
+	followedRuns map[Id]int
 	followers    sync.WaitGroup
 }
 
@@ -708,6 +710,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
+		followedRuns:    map[Id]int{},
 		hostSet:         make(chan struct{}),
 	}
 	harness.followCtx, harness.followCancel = context.WithCancel(context.Background())

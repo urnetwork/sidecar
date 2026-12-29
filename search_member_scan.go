@@ -112,28 +112,27 @@ func (self *memberSearchSource) scan(ctx context.Context, repo, ref Id) (*Search
 	return &SearchScanView{Source: &memberFileSearchScan{repoId: repo, documents: rows, text: self.text(repo, ref)}, RefKey: key, valid: valid}, nil
 }
 
-// The log as its last sync left it and its revision, nil where this device has not read it whole. A search's context
-// carries its wait, so a sync that is reading the log is waited out for what is left of it. Past that, or where ctx
-// carries no wait, a log that a sync reads is nil too, and the search reports it as a gap: what that sync finds is
-// missing from it (search_sync_wait.go; QD-1721). A body fetch leaves the log whole, so it is taken as it stands.
-func (self *memberSearchSource) wholeLog(ctx context.Context, repo Id) (*recordReadLog, uint64) {
+// The log as its last sync left it, its view revision and how many entries it shows, nil where this device has not read
+// it whole. A search's context carries its wait, so a sync that is reading the log is waited out for what is left of it.
+// Past that, or where ctx carries no wait, a log that a sync reads is nil too, and the search reports it as a gap: what
+// that sync finds is missing from it (search_sync_wait.go; QD-1721). A body fetch leaves the log whole, so it is taken as
+// it stands.
+func (self *memberSearchSource) wholeLog(ctx context.Context, repo Id) (whole *recordReadLog, revision uint64, length int) {
 	reader := self.record.Reader()
-	var whole *recordReadLog
-	var revision uint64
 	take := func(log *recordReadLog) {
 		if log != nil && log.complete {
-			whole, revision = log, log.searchRevision
+			whole, revision, length = log, log.viewRevision, len(log.shownWithLock())
 		}
 	}
 	if wait := searchSyncWaitOf(ctx); wait != nil && reader.viewSynced(ctx, repo, wait.bound, take) == nil {
-		return whole, revision
+		return whole, revision, length
 	}
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
 	if log := reader.logs[repo]; log != nil && !log.syncing {
 		take(log)
 	}
-	return whole, revision
+	return whole, revision, length
 }
 
 // A verified reader supplies the per-class searchable lifetime and the current liveness of each stream's
@@ -144,11 +143,12 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		return nil, nil
 	}
 	reader := self.record.Reader()
-	log, revision := self.wholeLog(ctx, repo.RepoId)
+	log, revision, length := self.wholeLog(ctx, repo.RepoId)
 	if log == nil {
 		return nil, nil
 	}
-	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
+	// a sync that changes nothing these rows read, as one that reads new entries, leaves the revision, and ends nothing
+	// (record_reader.go's search row)
 	var unreadable atomic.Bool
 	valid := func() bool {
 		if !history.valid() {
@@ -156,7 +156,7 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return !unreadable.Load() && log.searchRevision == revision
+		return !unreadable.Load() && log.viewRevision == revision
 	}
 	type name struct {
 		ref  Id
@@ -179,10 +179,10 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		members := map[name]RecordKind{}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		if log.searchRevision != revision {
+		if log.viewRevision != revision {
 			return members
 		}
-		for _, entry := range log.shownWithLock() {
+		for _, entry := range log.shownWithLock()[:length] {
 			if entry == nil || entry.Header == nil {
 				continue
 			}
@@ -336,7 +336,7 @@ func (self *memberSearchSource) recordScanOf(ctx context.Context, repo, ref Id, 
 			if ref == held {
 				verified, err := EvsRefId(key, RecordStreamRefName(writer))
 				if err == nil && verified == ref {
-					scan.log, scan.writer, scan.revision, scan.length = log, writer, log.searchRevision, len(log.shownWithLock())
+					scan.log, scan.writer, scan.revision, scan.length = log, writer, log.viewRevision, len(log.shownWithLock())
 					if indexRunCardLog(kind) {
 						scan.collectCardsWithLock()
 					}
@@ -378,7 +378,7 @@ func (self *memberSearchSource) recordScanOf(ctx context.Context, repo, ref Id, 
 }
 
 // A changed read or erasure invalidates every page of this scan; a sync that changes nothing the scan reads, held
-// incomplete as it runs, does not (record_reader.go's search row).
+// incomplete as it runs, does not, and neither do new entries, which the scan goes without (record_reader.go's search row).
 func (self *memberRecordSearchScan) valid() bool {
 	if !self.history.valid() {
 		return false
@@ -386,7 +386,7 @@ func (self *memberRecordSearchScan) valid() bool {
 	reader := self.record.Reader()
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
-	return self.log.searchRevision == self.revision
+	return self.log.viewRevision == self.revision
 }
 
 // Collects the positions of each run's sources on this stream, without retaining another copy of their bodies.
@@ -415,7 +415,7 @@ func (self *memberRecordSearchScan) collectCardsWithLock() {
 func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocument, error) {
 	reader := self.record.Reader()
 	reader.stateLock.Lock()
-	if self.log.searchRevision != self.revision {
+	if self.log.viewRevision != self.revision {
 		reader.stateLock.Unlock()
 		return nil, ErrSearchCursorExpired
 	}
@@ -515,7 +515,7 @@ func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64
 func (self *memberRecordSearchScan) entryAt(position int) (*SearchScanDocument, error) {
 	reader := self.record.Reader()
 	reader.stateLock.Lock()
-	if self.log.searchRevision != self.revision {
+	if self.log.viewRevision != self.revision {
 		reader.stateLock.Unlock()
 		return nil, ErrSearchCursorExpired
 	}

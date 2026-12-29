@@ -77,8 +77,11 @@ func (self *gkmSyncRecord) encode() []byte {
 	return binary.BigEndian.AppendUint64([]byte{gkmRecordVersion, forked}, self.forkedGeneration)
 }
 
-// A sync record's fields.
+// A sync record's fields, an earlier build's too (gkm_records_earlier.go).
 func decodeGkmSyncRecord(encoded []byte) (*gkmSyncRecord, error) {
+	if record, earlier := earlierGkmSyncRecord(encoded); earlier {
+		return record, nil
+	}
 	if len(encoded) != gkmSyncRecordByteCount || encoded[0] != gkmRecordVersion || 1 < encoded[1] {
 		return nil, fmt.Errorf("%w: a sync record", ErrGkmMalformed)
 	}
