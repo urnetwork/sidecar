@@ -68,7 +68,8 @@ func (self *testContinueWorld) held(t *testing.T) int {
 // nothing for the computer's other callers.
 func TestARunGoesOnInTheMembersEnclaveFromUr(t *testing.T) {
 	for name, hosted := range map[string]bool{"an app": false, "a computer that runs ur": true} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world := newTestContinueWorld(t)
 			if hosted {
 				requireTestDaemonMemberScope(t, world.core, world.devices.net.member)
@@ -110,7 +111,7 @@ func TestARunGoesOnInTheMembersEnclaveFromUr(t *testing.T) {
 			if count := world.dials.Load(); count != dials {
 				t.Errorf("the enclave got %d more links", count-dials)
 			}
-		})
+		}()
 	}
 }
 

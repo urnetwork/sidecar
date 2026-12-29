@@ -244,6 +244,7 @@ func (self *Sidecar) checkRevokedAnswer(ctx context.Context, sidecarId Id) (bool
 	return revoked, err
 }
 
+// Keeps our servers' word that sidecarId was revoked, for the generation that asked them.
 func (self *Sidecar) noteRevokedAnswer(sidecarId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

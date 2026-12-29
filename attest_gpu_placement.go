@@ -186,6 +186,7 @@ type attestGpuPlaces struct {
 	chips     map[string]map[attestChip]time.Time
 }
 
+// Places that know no GPU yet.
 func newAttestGpuPlaces(settings *AttestSettings) *attestGpuPlaces {
 	return &attestGpuPlaces{settings: settings, chips: map[string]map[attestChip]time.Time{}}
 }

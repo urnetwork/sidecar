@@ -247,7 +247,8 @@ func TestDaemonOpensNoOtherEnclave(t *testing.T) {
 		},
 		"another network's enclave": func(*testEnclaveNet, Id) Id { return NewId() },
 	} {
-		t.Run(what, func(t *testing.T) {
+		t.Log(what)
+		func() {
 			world := newTestEnclaveLinkWorld(t)
 			network := world.devices.net
 			file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
@@ -317,7 +318,7 @@ func TestDaemonOpensNoOtherEnclave(t *testing.T) {
 			if _, err := world.call(t, client, "enclave:studio", "manage", "", nil); err != nil {
 				t.Errorf("the person's own enclave: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -378,7 +379,8 @@ func TestDaemonEnclaveLinksEndWithTheSignIn(t *testing.T) {
 			world.core.ConfigFollower().Client().position.Set(network.n)
 		},
 	} {
-		t.Run(what, func(t *testing.T) {
+		t.Log(what)
+		func() {
 			world := newTestEnclaveLinkWorld(t)
 			world.serveFiles(t)
 			client := dialTestDaemon(t, world.started, DaemonModeControl)
@@ -399,7 +401,7 @@ func TestDaemonEnclaveLinksEndWithTheSignIn(t *testing.T) {
 			if _, err := world.call(t, client, "enclave:studio", "attach", "", map[string]string{"session": world.devices.agent.run.Id().String()}); err == nil {
 				t.Error("the session opens again")
 			}
-		})
+		}()
 	}
 }
 

@@ -304,6 +304,7 @@ func (self *sshRecheck) start(clock Clock, interval time.Duration, allowed func(
 	})
 }
 
+// Whether it was told to end.
 func (self *sshRecheck) ended() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
