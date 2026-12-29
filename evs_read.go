@@ -554,6 +554,8 @@ type evsReadPath struct {
 	record     *EvsReadRecord
 	// the floor the call gathered, 0 none
 	floor uint64
+	// the floor an earlier read of the same walk gathered, 0 none: a removed path has no record to keep it
+	walkFloor uint64
 	// epochs the verifier needs proofs in, asked once more
 	more      []uint64
 	moreAsked bool
@@ -1186,6 +1188,9 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 		return nil, err
 	}
 	takesWritesMs := result.takesWritesMs
+	if args.takesWritesMs != nil {
+		*args.takesWritesMs = takesWritesMs
+	}
 	walk := &evsPrefixRead{}
 	if ruled != nil && args.Version == 0 {
 		// the effective version: evs's newest one this device does not ignore (DESIGN-DETAILS 16.2.5)

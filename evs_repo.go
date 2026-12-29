@@ -118,6 +118,8 @@ type EvsReadArgs struct {
 	// to come back, as an MCP tool asks (§16; D-MCP-36). A read that does not ask waits, until its ctx ends. A Fresh
 	// read asks for the holder's head, which no cache answers, so it is never read from the cache.
 	NoWait bool
+	// ReadHead: takes EvsFileInfo.takesWritesMs, where the path is absent too.
+	takesWritesMs *uint64
 }
 
 // One file version as a read shows it, verified against its signed statement (§11.9).
@@ -287,6 +289,8 @@ type evsHistoryStep struct {
 	belowCommit    uint64
 	impliedRemoval uint64
 	wholeLineage   bool
+	// the floor of the reads so far (evs_epoch_read.go), 0 for none
+	floor uint64
 	// the version listed above it, nil at the walk's first
 	newer *EvsHistoryVersion
 }

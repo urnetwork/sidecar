@@ -21,6 +21,7 @@ type MemberReplica struct {
 	hostCtx          context.Context
 	cancel           context.CancelFunc
 	identity         SidecarIdentity
+	browserSignIn    bool
 	trustFirstUse    bool
 	pageConfigWrites bool
 	// a page that only reads files no request and spends none
@@ -70,10 +71,12 @@ func (self *Sidecar) openMemberReplicaWithPageWriter(ctx context.Context, browse
 	return self.openMemberReplicaWith(ctx, browserSignIn, pageConfigWrites, nil)
 }
 
-// The presence check and optional attachment to carry over when a join replaces the replica.
+// What the next replica keeps of the one that a join replaces: its presence check, its trust in the first genesis, whose
+// reason may be over by then, and its optional attachment.
 type memberReplicaStoreJoin struct {
-	presence SidecarPresenceCheck
-	attach   func(*MemberReplica) error
+	presence      SidecarPresenceCheck
+	trustFirstUse bool
+	attach        func(*MemberReplica) error
 }
 
 // The join owns replica construction while it changes the selected store.
@@ -123,10 +126,10 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
-		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
+		browserSignIn: browserSignIn, trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
 		hostApprovals: memberReplicaHostsApprovals(browserSignIn, pageConfigWrites)}
 	if join != nil {
-		replica.presence = join.presence
+		replica.presence, replica.trustFirstUse = join.presence, replica.trustFirstUse || join.trustFirstUse
 	}
 	if err := replica.open(); err != nil {
 		replica.Close()

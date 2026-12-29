@@ -242,6 +242,7 @@ func gitRefsHistories() []*gitRefsHistory {
 		{name: "two refs that need each other", make: gitRefsNeedEachOther},
 		{name: "a branch from before its base's path epoch", isEpoch: true, make: gitRefsBeforeEpoch},
 		{name: "a file cited and then written many times", make: gitRefsWrittenManyTimes},
+		{name: "a file cited behind a path epoch and then written many times", isEpoch: true, make: gitRefsCitedBehindEpoch},
 		{name: "a deleted branch", make: func(world *gitRefsWorld) {
 			world.push(&gitRefsPush{refId: high, paths: []string{"a"}})
 			world.push(gitRefsBranch(low, high, 1, "b"))
@@ -299,6 +300,20 @@ func gitRefsWrittenManyTimes(world *gitRefsWorld) {
 	world.push(&gitRefsPush{refId: high, paths: []string{"b"}, cites: []gitRefsPath{{refId: low, epoch: 1, path: "a"}}})
 	for range 300 {
 		world.push(&gitRefsPush{refId: low, paths: []string{"a"}})
+	}
+}
+
+// A ref begins a path epoch, which waits for the round after the one that lists it, and then cites a file of a ref that has
+// no path epoch to wait for and writes the file over until its old number isn't found any more.
+func gitRefsCitedBehindEpoch(world *gitRefsWorld) {
+	low, high := gitRefsId(0x01), gitRefsId(0xf0)
+	world.push(&gitRefsPush{refId: low, paths: []string{"a"}})
+	world.removeReader()
+	world.beginEpoch(low, 2)
+	world.push(&gitRefsPush{refId: high, epoch: 2, paths: []string{"b"}})
+	world.push(&gitRefsPush{refId: low, epoch: 2, paths: []string{"c"}, cites: []gitRefsPath{{refId: high, epoch: 2, path: "b"}}})
+	for range 300 {
+		world.push(&gitRefsPush{refId: high, epoch: 2, paths: []string{"b"}})
 	}
 }
 

@@ -2026,7 +2026,8 @@ func (self *harnessAgent) stopLaunched() {
 	}
 }
 
-// Keeps that the agent was stopped, since nothing starts it now but a prompt, a restart of the process neither.
+// Keeps that the agent was stopped, since nothing starts it now but a prompt or the person's answer to a question it left
+// open, a restart of the process neither.
 func (self *harnessAgent) noteStopped() {
 	self.harness.openRunStopped(self)
 	self.noteIdle()
@@ -2514,10 +2515,10 @@ type harnessInput struct {
 	origin    *HarnessOrigin
 	// the program that this prompt is of, nil for none that isn't recorded yet
 	program *ProgramPromptStart
-	// Told once the journal has the text, which came to the agent's inbox from its person (harness_inbox.go). Nil for
-	// every other.
-	delivered func()
-	inbox     *agentInboxReceipt
+	// The message of its person's to the agent's inbox that the text is of, told once it is taken (harness_inbox.go). Nil
+	// for every other.
+	waiting *harnessInboxMessage
+	inbox   *agentInboxReceipt
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

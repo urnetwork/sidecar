@@ -78,8 +78,10 @@ type FakeReleaseSettings struct {
 // The defaults, the only place one is set.
 func DefaultFakeReleaseSettings() *FakeReleaseSettings {
 	return &FakeReleaseSettings{
-		Lifetime:           60 * 24 * time.Hour,
-		OtherArtifactNames: []string{"uninstall.sh", "uninstall.ps1", "index.html", "loader.js", "worker.js", "sidecar.wasm"},
+		Lifetime: 60 * 24 * time.Hour,
+		// the browser bundle is every file that the key origin serves of a release (DESIGN 18.8)
+		OtherArtifactNames: []string{"uninstall.sh", "uninstall.ps1", "index.html", "loader.js", "worker.js", "sidecar.wasm", "sidecar-store.wasm",
+			"sidecar-proof.wasm", "sidecar-tuning.wasm", "sidecar-cloud.wasm", "sidecar-whole.wasm", "cloud-return.html", "cloud-return.js"},
 	}
 }
 

@@ -90,16 +90,24 @@ func TestComputePersonChangesAPlanAStoreSold(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		deviceId Id
+		shown    func(period *ComputePeriod)
 		buys     bool
 	}{
 		{name: "the plan that was shown", deviceId: phoneId, buys: true},
 		{name: "a plan that another device reported", deviceId: NewId()},
+		// what an app shows is its device's own read, and the service names the store's device to nobody who may not buy there
+		{name: "a plan shown without its device", deviceId: phoneId, shown: func(period *ComputePeriod) { period.StoreSidecarId = nil }, buys: true},
+		// that device's config names the phone, and the person's own read has no config
+		{name: "a plan shown with its device's name", deviceId: phoneId, shown: func(period *ComputePeriod) { period.StoreDevice = "Dana's iPhone" }, buys: true},
 	} {
 		api := &testComputePersonApi{answers: map[string]string{"GET /compute/tiers": sold(phoneId), "POST /compute/checkout": testComputePersonCheckout}}
 		client := NewComputePersonClient(networkId, nil, api.send)
 		tiers, err := client.Tiers(t.Context())
 		if err != nil || tiers.Period == nil || tiers.Period.StoreSidecarId == nil || *tiers.Period.StoreSidecarId != phoneId {
 			t.Fatalf("%s: %+v, %v", test.name, tiers, err)
+		}
+		if test.shown != nil {
+			test.shown(tiers.Period)
 		}
 		reviewed := tiers.Review(ComputeTierPro)
 		api.answers["GET /compute/tiers"] = sold(test.deviceId)

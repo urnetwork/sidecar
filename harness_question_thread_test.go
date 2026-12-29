@@ -181,6 +181,41 @@ func TestThreadWaitingQuestionAnsweredDaysLaterContinuesTheRun(t *testing.T) {
 	}
 }
 
+// The person stops the run and answers its question later: the run goes on with the answer, as after any other end (§36.6).
+// Nothing else starts what they stopped.
+func TestThreadQuestionOfAStoppedRunContinuesIt(t *testing.T) {
+	world := newHarnessQuestionThreadWorld(t)
+	world.agent.AbortAs(HarnessPersonOrigin())
+	choice := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(world.thread.Id), Recommended: true}
+	preview, err := world.harness.PreviewThread(t.Context(), choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessTextCall("Sent as text."))
+	if err := world.harness.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if closed := world.close(t); closed.Close.Text != "your answer: Text" {
+		t.Fatalf("closed as %+v", closed.Close)
+	}
+	// a run that waits for a prompt has the answer in its queue, and one that goes on has none
+	if steering, followUps := world.agent.queues(); len(steering)+len(followUps) != 0 {
+		t.Fatalf("the answer waits for a prompt: %q %q", steering, followUps)
+	}
+	world.log.until(t, HarnessEventAgentSettled)
+	if made := len(world.router.made()); made != 3 {
+		t.Fatalf("the answered run made %d model calls, not its third", made)
+	}
+
+	world.agent.AbortAs(HarnessPersonOrigin())
+	if err := world.agent.deliverLater(t.Context(), "Decided for you: Text", false); err != nil {
+		t.Fatal(err)
+	}
+	if made := len(world.router.made()); made != 3 || world.agent.Running() {
+		t.Fatalf("what nobody answered took a stopped run on for %d model calls", made-3)
+	}
+}
+
 // An answer that comes after the run's time was up restarts its clock, not its originals: a test the agent changed
 // before it asked is still a changed one.
 func TestThreadWaitingQuestionAnsweredLateKeepsTheOriginalTests(t *testing.T) {

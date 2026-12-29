@@ -112,10 +112,15 @@ func (self *codex) turn(id json.RawMessage, params map[string]json.RawMessage) e
 		}
 	}
 	self.program.got(message)
+	text, _, _ := strings.Cut(message, " [skill ")
+	steps := self.program.Script(text)
+	if 0 < len(steps) && steps[0].Refuse != "" {
+		self.wire.write(map[string]any{"id": id, "error": map[string]any{"code": -32000, "message": steps[0].Refuse}})
+		return nil
+	}
 	self.result(id, map[string]any{"turn": map[string]any{"id": self.turnId, "items": []any{}, "status": "inProgress", "error": nil}})
 	self.wire.write(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": codexThread, "turn": map[string]any{"id": self.turnId, "status": "inProgress"}}})
-	text, _, _ := strings.Cut(message, " [skill ")
-	for _, step := range self.program.Script(text) {
+	for _, step := range steps {
 		if 0 < step.Exit {
 			return exitError(step.Exit - 1)
 		}

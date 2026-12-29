@@ -17,6 +17,7 @@ package evsservice
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 
@@ -84,6 +85,20 @@ func (self *EvsPathTokens) In(epoch uint64, current uint64) sidecar.EvsTokenPath
 		return self.Current
 	}
 	return self.ByEpoch[epoch]
+}
+
+// Notes the path's token path in an epoch the read doesn't name, for the statements of that epoch alone: the request's
+// own epochs stay as they are.
+func (self *EvsPathTokens) note(epoch uint64, tokenPath sidecar.EvsTokenPath) {
+	if _, ok := self.ByEpoch[epoch]; ok {
+		return
+	}
+	byEpoch := maps.Clone(self.ByEpoch)
+	if byEpoch == nil {
+		byEpoch = map[uint64]sidecar.EvsTokenPath{}
+	}
+	byEpoch[epoch] = tokenPath
+	self.ByEpoch = byEpoch
 }
 
 // The head's current path epoch: 1 for a ref whose head names none yet.

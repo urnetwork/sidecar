@@ -466,7 +466,9 @@ func (self *copyRun) tailMoves(mapSha256 []byte, visit func(*sidecar.EvsScannedP
 			return false, nil
 		}
 		if 0 < len(sealParts) {
-			return true, self.walkSealedTail(statement, sealParts, visit)
+			return true, walkSealedTail(statement, sealParts, func(place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error) {
+				return ReadRecordLocated(self.ctx, self.records, self.locator, self.cluster, self.repoId, self.refId, place)
+			}, visit)
 		}
 		_, tail, err := sidecar.EvsCheckMappedRecordPayload(statement, payloadBytes, true)
 		if err != nil {
@@ -511,12 +513,13 @@ func (self *copyRun) tailMoves(mapSha256 []byte, visit func(*sidecar.EvsScannedP
 	return false, nil
 }
 
-// The tail of a PATH_EPOCH in parts, joined from the parts its seal names and held to the statement, each move visited
-// in order. The parts are held together while they are checked: a tail of so many moves is one mass creation's.
-func (self *copyRun) walkSealedTail(statement *sidecar.EvsStatement, sealParts []*sidecar.EvsSealPart, visit func(*sidecar.EvsScannedPathMove) error) error {
+// The tail of a PATH_EPOCH in parts, joined from the parts its seal names, each read by read, and held to the statement,
+// each move visited in order. The parts are held together while they are checked: a tail of so many moves is one mass
+// creation's.
+func walkSealedTail(statement *sidecar.EvsStatement, sealParts []*sidecar.EvsSealPart, read func(place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error), visit func(*sidecar.EvsScannedPathMove) error) error {
 	parts := make([][]byte, len(sealParts))
 	for i, sealPart := range sealParts {
-		record, err := ReadRecordLocated(self.ctx, self.records, self.locator, self.cluster, self.repoId, self.refId, sealPart.Place)
+		record, err := read(sealPart.Place)
 		if err != nil {
 			return err
 		}

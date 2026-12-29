@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -26,6 +27,9 @@ type evsReplayOrderTest struct {
 	order   *evsReplayOrder
 	// how many versions of its ref a cited entry is found for from the one that wrote over it on
 	foundCount uint64
+	// the most paths that the order keeps, 0 for a million, and how many it kept at the end
+	maxAheadCount int
+	aheadCount    int
 	// kept from round to round, as a move's rows
 	entryVersions map[evsReseedOrderPath]uint64
 	listed        map[Id]uint64
@@ -189,7 +193,8 @@ func (self *evsReplayOrderTest) commit(count int) {
 // One round of a move: the refs' heads as a list that takes commitCount commits to read has them.
 func (self *evsReplayOrderTest) replay(commitCount int, isFinal bool) error {
 	self.t.Helper()
-	self.order = newEvsReplayOrder(self, isFinal, 1<<20)
+	self.order = newEvsReplayOrder(self, isFinal, cmp.Or(self.maxAheadCount, 1<<20))
+	defer func() { self.aheadCount = self.order.aheadCount }()
 	listed := []*evsReplayOrderTestRef{}
 	for refId := (Id{}); ; {
 		var next *evsReplayOrderTestRef
@@ -327,6 +332,47 @@ func TestEvsReplayOrderSendsWhatEachVersionNamesFirst(t *testing.T) {
 			}
 			if err := test.replay(0, true); err != nil {
 				t.Fatalf("seed %d, the last of %d rounds: %v", seed, roundCount+1, err)
+			}
+		}
+	}
+}
+
+// The paths that the order keeps in memory are those of the versions still to come, however long the histories are: each is
+// forgotten once the version that cites it was sent.
+func TestEvsReplayOrderForgetsWhatWasSent(t *testing.T) {
+	for seed := range uint64(100) {
+		for _, commitCount := range []int{400, 1200} {
+			test := &evsReplayOrderTest{
+				t: t, random: rand.New(rand.NewPCG(seed, 3)), source: map[Id]*evsReplayOrderTestRef{}, arrived: map[Id]*evsReplayOrderTestRef{},
+				entryVersions: map[evsReseedOrderPath]uint64{}, listed: map[Id]uint64{}, maxAheadCount: 64,
+			}
+			test.commit(commitCount)
+			if err := test.replay(0, true); err != nil || test.aheadCount != 0 {
+				t.Fatalf("seed %d, %d commits: %d paths are kept at the end: %v", seed, commitCount, test.aheadCount, err)
+			}
+		}
+	}
+}
+
+// While nothing is written during a list, no round goes past an entry that a version still to come cites: such a version
+// can wait for the next round behind a path epoch of its own ref. Here a cited entry isn't found any more once it was
+// written over.
+func TestEvsReplayOrderRoundsHoldWhatAWaitingVersionCites(t *testing.T) {
+	for seed := range uint64(300) {
+		for _, betweenCount := range []int{0, 40} {
+			test := &evsReplayOrderTest{
+				t: t, random: rand.New(rand.NewPCG(seed, 2)), source: map[Id]*evsReplayOrderTestRef{}, arrived: map[Id]*evsReplayOrderTestRef{},
+				entryVersions: map[evsReseedOrderPath]uint64{}, listed: map[Id]uint64{},
+			}
+			test.commit(400)
+			for round := range 3 {
+				if err := test.replay(0, false); err != nil {
+					t.Fatalf("seed %d, round %d, %d commits between rounds: %v", seed, round, betweenCount, err)
+				}
+				test.commit(betweenCount)
+			}
+			if err := test.replay(0, true); err != nil {
+				t.Fatalf("seed %d, the last round, %d commits between rounds: %v", seed, betweenCount, err)
 			}
 		}
 	}
