@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -74,6 +75,10 @@ type threadDropStat struct {
 // How long a write into a memory map may leave a file's times as they were: a system moves them with the first write to a
 // page, and again only once that page is on the disk, about half a minute later.
 const threadDropTimesLag = time.Minute
+
+// What a look reads at most of the ignored files that changed last (digestRecent). A Drop looks up to four times within
+// one call, which an app gives 30 s, and a build may have written gigabytes in its last minute.
+const threadDropRecentByteCount = int64(128) << 20
 
 // What the disk says of an ignored file, asked once the file is open: a network drive answers from memory for up to a
 // minute, but looks again as a file is opened, so what another computer just wrote shows. One that this person may not
@@ -723,10 +728,11 @@ func (self *threadDropStat) digest(open func() (io.ReadCloser, error)) error {
 }
 
 // Reads whole the ignored files whose times may not say yet that they changed: each that changed less than
-// threadDropTimesLag before the look. The files' own times tell which these can be, since one that much older than the
-// newest of them was that old at every look since. By the time of the look itself, the same files would read as others once
-// the person took a minute to confirm. One dated later than now was written under a wrong clock, so it is read and counts
-// for no other. One that the person may not read goes by its times.
+// threadDropTimesLag before the look, the smallest first, up to threadDropRecentByteCount in all. A larger one goes by its
+// times and size alone, so that a big build never keeps its worktree from being dropped. The files' own times tell which
+// these can be, since one that much older than the newest of them was that old at every look since. By the time of the look
+// itself, the same files would read as others once the person took a minute to confirm. One dated later than now was
+// written under a wrong clock, so it is read and counts for no other. One that the person may not read goes by its times.
 func (self *threadDropSnapshot) digestRecent(ctx context.Context, view *threadGitFileSystem, now time.Time) error {
 	newest := int64(0)
 	for _, stat := range self.Inventory {
@@ -734,10 +740,18 @@ func (self *threadDropSnapshot) digestRecent(ctx context.Context, view *threadGi
 			newest = max(newest, stat.FileChange)
 		}
 	}
+	recent := []*threadDropStat{}
 	for i := range self.Inventory {
-		stat := &self.Inventory[i]
-		if stat.FileId == 0 || int64(threadDropTimesLag) <= newest-stat.FileChange {
-			continue
+		if stat := &self.Inventory[i]; stat.FileId != 0 && newest-stat.FileChange < int64(threadDropTimesLag) {
+			recent = append(recent, stat)
+		}
+	}
+	// in the inventory's order where two are as large, so that every look reads the same
+	slices.SortStableFunc(recent, func(a, b *threadDropStat) int { return cmp.Compare(a.Size, b.Size) })
+	remaining := threadDropRecentByteCount
+	for _, stat := range recent {
+		if remaining -= stat.Size; remaining < 0 {
+			return nil
 		}
 		if err := ctx.Err(); err != nil {
 			return err
