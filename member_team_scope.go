@@ -278,6 +278,15 @@ func withDaemonMemberTeamScope(ctx context.Context) context.Context {
 	return context.WithValue(ctx, daemonMemberTeamScopeKey{}, true)
 }
 
+// ctx with the form of the member's scope that asked's caller may take, for work which asked's call has done under a
+// context of its own, as an agent's turns are.
+func withMemberTeamScopeOf(ctx context.Context, asked context.Context) context.Context {
+	if checked, _ := asked.Value(daemonMemberTeamScopeKey{}).(bool); checked {
+		return withDaemonMemberTeamScope(ctx)
+	}
+	return ctx
+}
+
 // The form of the member's scope that ctx's caller may take: the daemon's own under withDaemonMemberTeamScope, else the
 // one an app's member replica gives.
 func (self *Sidecar) memberTeamScopeCaptureOf(ctx context.Context) memberTeamScopeCapture {

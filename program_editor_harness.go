@@ -137,7 +137,8 @@ func (self *Sidecar) runProgramEditor(ctx context.Context, review *ProgramEditor
 }
 
 // The editor's registry is passed to this Harness alone. A model in a weak harness, as every frontier
-// model is, gets exactly the same small tool set. Neither an agent registration nor a journal entry installs these tools for other runs.
+// model is, gets exactly the same small tool set. Neither an agent registration nor a journal entry
+// installs these tools for other runs.
 func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditorReview, tools *programEditorTools, redactions func(*HarnessArgs) bool) error {
 	if self.skill == nil || self.ui == nil || self.settings == nil || review.AcknowledgmentRequired ||
 		tools.settings.EditorProposalMaxCount <= 0 || !tools.current(ctx) {

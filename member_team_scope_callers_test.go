@@ -279,6 +279,7 @@ func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 		"withDaemonMemberTeamScope":            {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
 		"captureEnclaveMemberTeamScope":        {"harness_remote_controller.go", "harness_remote_roster.go", "member_team_scope.go"},
 		"captureSettledEnclaveMemberTeamScope": {"enclave_tools.go", "harness_remote_roster.go", "member_team_scope.go"},
+		"withMemberTeamScopeOf":                {"member_team_scope.go", "program_editor_review.go"},
 		"memberTeamScopeCaptureOf":             {"member_team_scope.go", "program_export_sheet.go"},
 		"memberTeamFollower":                   {"member_team_scope.go"},
 		"safetyApprovalSourceHere":             {"member_review_daemon.go", "safety_modes_native.go"},

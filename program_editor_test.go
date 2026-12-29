@@ -44,6 +44,16 @@ type testProgramEditor struct {
 	reads      int
 	history    *programHistorySet
 	receipts   map[Id][]Id
+	// what a caller's context carries, nil for an app's own
+	caller func(context.Context) context.Context
+}
+
+// The context of the person's call.
+func (self *testProgramEditor) context(t *testing.T) context.Context {
+	if self.caller == nil {
+		return t.Context()
+	}
+	return self.caller(t.Context())
 }
 
 // Provide one enrolled person, a versioned source and two runs. The router accepts only local scripts.
@@ -139,7 +149,7 @@ func (self *testProgramEditor) review(t *testing.T) ProgramEditorArgs {
 	t.Helper()
 	reads, calls := self.reads, len(self.router.made())
 	args := self.args
-	sheet, err := self.controller.ReviewEditor(t.Context(), &args, true)
+	sheet, err := self.controller.ReviewEditor(self.context(t), &args, true)
 	if err != nil || sheet.Goal != "report [removed]" || sheet.AllowHistory != args.AllowHistory || sheet.DisclosureVersion != self.model.DisclosureVersion ||
 		len(self.router.made()) != calls || self.reads != reads || sheet.ReviewId == "" {
 		t.Fatalf("editor review changed state or lost the model: %+v, %v", sheet, err)
@@ -170,7 +180,7 @@ func (self *testProgramEditor) proposal(t *testing.T) *ProgramEditorPreview {
 		t.Fatal(err)
 	}
 	self.router.script(harnessToolsCall([3]string{"propose", "program_propose", string(draft)}))
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.context(t), 30*time.Second)
 	defer cancel()
 	preview, err := self.controller.Propose(ctx, &args, true)
 	calls := self.router.made()[begin:]
@@ -399,6 +409,26 @@ func TestProgramEditorBoundedRetries(t *testing.T) {
 	defer cancel()
 	if preview, err := world.controller.Propose(ctx, &args, true); err == nil || preview != nil || len(world.router.made()) != limit+1 || world.saved != 0 || ctx.Err() != nil {
 		t.Fatalf("malformed completion: %v, %d calls", err, len(world.router.made()))
+	}
+}
+
+// ur daemon has no member replica, so the program is read there under the form of the scope that its method names. Every
+// call of the editor's model and tools reads the program again, under the run's own context, and takes the same form.
+func TestProgramEditorReadsUnderItsCallersScope(t *testing.T) {
+	world := newTestProgramEditor(t)
+	read := world.controller.read
+	world.controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {
+		if checked, _ := ctx.Value(daemonMemberTeamScopeKey{}).(bool); !checked {
+			return nil, ErrProgramVaultUnavailable
+		}
+		return read(ctx, id)
+	}
+	if review, err := world.controller.ReviewEditor(t.Context(), &world.args, true); review != nil || !errors.Is(err, ErrProgramVaultUnavailable) {
+		t.Fatalf("a review by a caller without the daemon's form: %v", err)
+	}
+	world.caller = withDaemonMemberTeamScope
+	if preview := world.proposal(t); preview.Entry != "alpha" || len(preview.Citations) != 1 {
+		t.Fatalf("the daemon's proposal: %+v", preview)
 	}
 }
 
