@@ -73,9 +73,9 @@ func TestUrGitPassesArgvAndExitStatus(t *testing.T) {
 	if !strings.Contains(stderr.String(), "not supported by ur git") || fake.params[1].Network != "home" || strings.Join(fake.params[1].Args, "|") != "rebase|-i|HEAD~2" {
 		t.Fatalf("ur git --network: %+v, %q", fake.params[1], stderr.String())
 	}
-	// help and version flags are git's to answer, not ur's
-	if code := testUrRun(cli, "git", "-h"); code != 0 || strings.Join(fake.params[2].Args, "|") != "-h" {
-		t.Fatalf("ur git -h: %d, %+v", code, fake.params)
+	// a flag of git's own before any command is git's to answer; help is ur's (help_test.go)
+	if code := testUrRun(cli, "git", "--version"); code != 0 || len(fake.params) != 3 || strings.Join(fake.params[2].Args, "|") != "--version" {
+		t.Fatalf("ur git --version: %d, %+v", code, fake.params)
 	}
 }
 

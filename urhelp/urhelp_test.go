@@ -113,6 +113,16 @@ func TestProblemNamesWhatIsWrong(t *testing.T) {
 	}
 }
 
+// A slip of the hand has its name, and another word has none.
+func TestNearest(t *testing.T) {
+	names := []string{"install", "install-daemon", "ls", "mail", "search", "web-search", "ip"}
+	for word, want := range map[string]string{"mial": "mail", "serach": "search", "web-serch": "web-search", "instal": "install", "install-harness": "", "up": "", "xyzzy": ""} {
+		if got := Nearest(word, names); got != want {
+			t.Errorf("%s is near to %q", word, got)
+		}
+	}
+}
+
 // Help is asked for by each of its words, and past a lone -- by none.
 func TestAsked(t *testing.T) {
 	for _, row := range []struct {

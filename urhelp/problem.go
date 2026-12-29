@@ -223,11 +223,15 @@ func (self *usagePart) needed(options []*givenOption) []string {
 	return needed
 }
 
-// The name that word is a slip of, "" for none that is near enough.
+// The name that word is a slip of, "" for none that is near enough: one letter off for a short word, and one more for
+// every six letters. A word of one or two letters is near to too much to say.
 func Nearest(word string, names []string) string {
-	nearest, least := "", 1+len(word)/3
+	if len(word) < 3 {
+		return ""
+	}
+	nearest, least := "", 2+len(word)/6
 	for _, name := range names {
-		if distance := wordDistance(word, name); distance < least || distance == least && nearest == "" {
+		if distance := wordDistance(word, name); distance < least {
 			nearest, least = name, distance
 		}
 	}
