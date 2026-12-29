@@ -4346,8 +4346,8 @@ A person makes their always-on computer the store for every device, and keeps wo
 
 1. Sam designates the NAS as store indexer in the app. The laptop and phone each show the bar, find the store, compare
    the safety number and move over.
-2. The laptop writes, the sleeping phone is woken and reads. Every byte between the devices and the NAS is relayed: no
-   sidecar opens a direct path to another until the owner turns those on (DESIGN's owner decision 296).
+2. The laptop writes, the sleeping phone is woken and reads. The bytes between the devices and the NAS go over contracts
+   of the network's own, relayed, or direct where two devices can reach each other (DESIGN's owner decision 1593).
 3. The NAS is unplugged. The laptop and phone each edit the same file and others. The NAS returns.
 4. A new tablet is added while the NAS is on.
 
@@ -21242,7 +21242,8 @@ left.
 
 **Holds**
 
-- At $0.10 the run doesn't start, and offers the budget raise (kind 21) or the switch off.
+- At $0.10 the run doesn't start, and offers the budget raise or the switch off, in plain words with what is left in
+  dollars.
 - At $2 the hold is taken at the start, and the review runs at delivery though the rest is spent; the hold's unused
   part returns at the end.
 - The meter's line reads "reviewer 1 check" with what it cost.
@@ -22226,7 +22227,7 @@ model that caches by itself.
 
 1. Use extreme hints. Inspect the draw weights at ratios one and two, then inject a 429. No draw exceeds the configured ratio or repeats a previous choice.
 2. Feed a synthetic registry marker through policy and corpus checks. Only the registry line and field end byte or corpus line identify the failure. The marker never appears in output.
-3. Both builder checks refuse a transport descriptor by default and identify the provider. A compatible fixture policy passes with the setting enabled.
+3. While the setting is off, as beside a release that reads none, both builder checks refuse a transport descriptor and identify the provider. This release's setting is on, and a compatible fixture policy passes with it.
 
 <a id="dec-15"></a>
 

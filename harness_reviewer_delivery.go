@@ -30,7 +30,7 @@ type harnessReviewStart struct {
 // Both switches come from the same verified read of the current member's config. While the store doesn't answer they are as
 // this device last read them: every prompt asks first whether its run has a reviewer, and a session that the person works
 // on goes on without a network (DESIGN-COMPUTE 7.10, owner decision 1142). A reviewer that is a remote model is still
-// checked against the vault as it is picked.
+// checked against the vault as it is picked, and one on this device goes by the same last read (selectDeliveryReviewer).
 func (self *Sidecar) deliveryReviewSettings(ctx context.Context) (*harnessReviewSettings, error) {
 	read, err := self.ModelsKeyOnDevice(ctx)
 	if err != nil || read == nil || read.Unreadable {
@@ -142,7 +142,13 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 	if task == "" {
 		task = string(PickerChat)
 	}
-	listing, err := member.sidecar.inferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
+	readKey := member.sidecar.ModelsKey
+	if run != nil && appointment == nil {
+		// a session that the person works on goes on without a network, so a model on the device may review it by the picks
+		// that the device last read (DESIGN-COMPUTE 7.10). A schedule's reviewer waits for the vault.
+		readKey = member.sidecar.ModelsKeyOnDevice
+	}
+	listing, err := member.sidecar.inferModelsByKey(ctx, &InferModelsFilter{Task: task, All: true}, nil, readKey)
 	if err != nil {
 		// with its cause: a read of the person's picks that got no answer refuses no reviewer (ProgramStanding.checkStart)
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReviewUnavailable, err)
@@ -301,7 +307,7 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 // Naming the person's options never changes a limit or a review setting.
 func harnessReviewReservationError(err error) error {
 	if errors.Is(err, ErrBudgetExceeded) {
-		return fmt.Errorf("independent review needs more room. Raise the budget (kind 21) or turn off independent review: %w", err)
+		return fmt.Errorf("independent review needs more room. Raise the budget or turn off independent review: %w", err)
 	}
 	return err
 }

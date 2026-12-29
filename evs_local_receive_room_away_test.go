@@ -221,6 +221,7 @@ func TestEvsLocalReceiveGoesOnAtTheNextStore(t *testing.T) {
 					if one.owned {
 						name = string(EvsOwnedRefName(client.args.Identity().SidecarId, "work"))
 					}
+					publisher.ref(name)
 					passed, moved := atomic.Int32{}, make(chan struct{})
 					evsLocalReceiveKillHook = func(point string) error {
 						if point != one.point {

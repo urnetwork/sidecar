@@ -16525,7 +16525,7 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
 - Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
 - A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
-- A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
+- A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you. That wait is outside the 30 seconds a call over MCP has (DESIGN §16.4), which begin anew with the person's answer.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
 - A lookalike is a host outside every domain the policy's services have that reads as one of them once its likely-confused letters do (`rn` and `m`, `0` and `o`), or that holds one before its own end. The dialog names the real domain. This warning is the dialog's alone: a value stays held or saved for its host as the services listed change.
 - The takeover's first line says who asks: the agent, "not ur" (37.20), an agent ur can't name, or `ur bash` where the daemon found no agent's run over it; and it says so where no task is known.
@@ -18160,6 +18160,9 @@ conflict  otherwise the person sees the merge and chooses, nothing lost either w
           editor writes over; Save mine as a copy, `123
           (my copy).md` beside it; or Resolve here, the merged text with diff3's markers, which Save refuses
           while one is left; a merge runs once, never again over its own output (Q-OPEN-6)
+          the terminal's heading names who changed it, "Changed while you edited by Codex on Laptop", and the
+          person's own change as a merge does: "Changed while you edited · dana-laptop's change", or "· your
+          change" (reading of 2026-12-29)
 again     a choice is for the version the person was shown: where the file changed once more before it, the choice
           writes nothing and the person sees the merge with the version there is now and chooses again, from
           their own text; one they resolved goes on from the version they resolved it with, so what they

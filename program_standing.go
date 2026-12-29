@@ -1008,7 +1008,9 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			return nil, err
 		}
 		if reviewed.unattended && previous.withdrawn() {
-			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramStandingNotCovered)
+			// They took it back as this approval was used. Not done would be its end, and it stays theirs to use, by their
+			// own press (DESIGN-COMPUTE §41.7).
+			return nil, ErrProgramStandingNotCovered
 		}
 		if reviewed.selection != nil {
 			selected, _, err := catalog.selectProgram(schedule.ProgramId, record.writer.sidecarId, vaultId)
@@ -1102,10 +1104,15 @@ type programScheduleVersion struct {
 	actionId []byte
 }
 
-// Whether the person took back some of what was approved, by turning the schedule off or narrowing it. Only an act of
-// theirs starts it again (§29.10). nil is a schedule that never was.
+// Whether only an act of the person's own starts the schedule again (§29.10): they turned it off or narrowed it, or it
+// paused for what they have to change first. One that paused for an approval waits for no other act, and the approval of
+// the program as it is now is that (owner decision 1256). nil is a schedule that never was.
 func (self *programScheduleVersion) withdrawn() bool {
-	return self != nil && (self.body.GetState() != programScheduleStateActive || len(self.body.GetNarrowedScopeJson()) != 0)
+	if self == nil {
+		return false
+	}
+	asksApproval := self.body.GetState() == programScheduleStatePaused && self.body.GetOffReason() == ProgramScheduleReasonApproval
+	return self.body.GetState() != programScheduleStateActive && !asksApproval || len(self.body.GetNarrowedScopeJson()) != 0
 }
 
 // One session entry in the writer's journal, as far as a scheduled run's root is told by it (scheduledRoot).

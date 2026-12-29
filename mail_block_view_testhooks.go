@@ -72,6 +72,15 @@ func (self *MailClient) BlockPublicationForTest(ctx context.Context) (*MailBlock
 	return &MailBlockPublicationForTest{Repo: record.Repo, Receivers: record.Receivers, Version: record.Version}, nil
 }
 
+// The block key as the vault of a consented device of the owner's opens it, which draws one where none stands.
+func (self *MailClient) BlockKeyForTest(ctx context.Context) ([]byte, error) {
+	vault, err := self.Vault()
+	if err != nil {
+		return nil, err
+	}
+	return vault.blockKey(ctx, nil)
+}
+
 // The mailbox path of the block key, for a test of who may read it.
 func MailBlockKeyPathForTest() string { return mailShardedPath(mailVaultFamily, "block-key") }
 
