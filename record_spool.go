@@ -537,27 +537,52 @@ func spoolDrained(cursor SpoolRecordId, id SpoolRecordId) bool {
 	return id.SegmentId == cursor.SegmentId && id.Index < cursor.Index
 }
 
+// Shows visit every capture record that no drain has taken, in capture order, and takes none: the next drain hands each over as if it had
+// not been read. Unlocked only, as a drain is, and never beside one: the caller keeps drains out. An error where a segment's key is gone,
+// since what it held can't be named.
+func (self *Spool) Read(visit func(id SpoolRecordId, record *SpoolRecord) error) error {
+	segments, cursor, _, err := self.closedSegments()
+	if err != nil {
+		return err
+	}
+	for _, segment := range segments {
+		if err := self.readSegment(segment, func(index uint64, record *SpoolRecord) error {
+			id := SpoolRecordId{SegmentId: segment.segmentId, Index: index}
+			if spoolDrained(cursor, id) || record.Kind != SpoolRecordCapture {
+				return nil
+			}
+			return visit(id, record)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The segments written so far, the drain's cursor and the epoch now. Appends from here on start new segments, so whoever reads these
+// reads only closed ones.
+func (self *Spool) closedSegments() ([]*spoolSegment, SpoolRecordId, *spoolEpoch, error) {
+	self.appendLock.Lock()
+	defer self.appendLock.Unlock()
+	if _, err := self.openWithLock(); err != nil {
+		return nil, SpoolRecordId{}, nil, err
+	}
+	self.sealedName = ""
+	self.lockedSegment = nil
+	segments, err := self.listSegments()
+	if err != nil {
+		return nil, SpoolRecordId{}, nil, err
+	}
+	cursor, err := self.readCursor()
+	return segments, cursor, self.epoch, err
+}
+
 // Hands consume every spooled record, taint records first, then the rest in capture order, and removes each segment
 // once its records are taken. Unlocked only: ErrSidecarStoreLocked otherwise. A consume error stops the drain, and
 // the next drain starts again at the cursor. A locked segment whose epoch's key is gone is unreadable for good: it
 // counts as one drop and is removed.
 func (self *Spool) Drain(ctx context.Context, consume func(id SpoolRecordId, record *SpoolRecord) error) error {
-	segments, cursor, currentEpoch, err := func() ([]*spoolSegment, SpoolRecordId, *spoolEpoch, error) {
-		self.appendLock.Lock()
-		defer self.appendLock.Unlock()
-		if _, err := self.openWithLock(); err != nil {
-			return nil, SpoolRecordId{}, nil, err
-		}
-		// appends from here on start new segments, so this drain reads only closed ones
-		self.sealedName = ""
-		self.lockedSegment = nil
-		segments, err := self.listSegments()
-		if err != nil {
-			return nil, SpoolRecordId{}, nil, err
-		}
-		cursor, err := self.readCursor()
-		return segments, cursor, self.epoch, err
-	}()
+	segments, cursor, currentEpoch, err := self.closedSegments()
 	if err != nil {
 		return err
 	}

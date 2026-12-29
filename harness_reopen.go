@@ -21,7 +21,8 @@
 //	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, on which nobody
 //	          relies any more, and takes the run up at once (owner decision 1275). A run whose claim another device has, or
 //	          that can't be read yet, is tried again until it can be had or the session went on there
-//	          (harness_session_moved.go)
+//	          (harness_session_moved.go). One that the store was told nothing of is read from this device and goes on without
+//	          asking (harness_untold.go)
 //	parked    a call that waits for its person's approval waits on, under the same request (harness_wait_reopen.go)
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
@@ -530,6 +531,7 @@ func (self *Harness) openRunPlanningUpdate(agent *harnessAgent, planning *harnes
 
 // Removes from the registry the run of an agent its person, its parent or its schedule closed.
 func (self *Harness) openRunClosed(agent *harnessAgent) {
+	agent.lease.forgetUntold()
 	if self.openRuns == nil {
 		return
 	}
@@ -609,7 +611,17 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		file, err := self.runs.Get(open.RunId)
 		isOwn = err == nil && file != nil && !file.Scheduled
 	}
-	lease, err := self.sessionClaims.resume(ctx, open.RunId, isOwn)
+	// read first: once its claim is asked for, a part of the run may be on its way
+	untold, err := self.untoldRun(ctx, open, isOwn)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
+	}
+	var lease *harnessSessionLease
+	if untold != nil {
+		lease, err = self.sessionClaims.resumeUntold(ctx, open.RunId)
+	} else {
+		lease, err = self.sessionClaims.resume(ctx, open.RunId, isOwn)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -625,8 +637,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		// the sweep after this finishes with its folder
 		return nil, errHarnessRunClosing
 	}
-	nodes, recorded, err := self.recordedRun(ctx, open.RunId)
-	if err != nil {
+	var nodes []*HarnessJournalNode
+	var recorded *harnessRecordedRun
+	if untold != nil {
+		nodes, recorded = untold.nodes, untold.recorded
+	} else if nodes, recorded, err = self.recordedRun(ctx, open.RunId); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
 	}
 	hadUserPrompt := false

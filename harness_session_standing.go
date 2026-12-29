@@ -71,7 +71,7 @@ func (self *harnessSessionClaims) acquireOwn(ctx context.Context, runId Id) (*ha
 	if err != nil {
 		return nil, err
 	}
-	return self.acquireLease(ctx, runId, vault, sessionClaimStart{goesOn: true})
+	return self.acquireLease(ctx, runId, vault, sessionClaimStart{goesOn: true, begins: true})
 }
 
 // One operation on the claim: it ends with the lease and at limit. A store with too many writes at once names a wait, most often 5 s, and
@@ -240,6 +240,7 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 			}
 		}
 		start := self.claims.clock.Now()
+		self.mayStand.Store(true)
 		written, err := self.vault.write(operation, self.claim, version, settings)
 		self.claims.wrote(self.vault, err)
 		if err == nil {

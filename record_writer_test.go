@@ -105,6 +105,24 @@ func (self *testRecordSpool) Drain(ctx context.Context, consume func(id sidecar.
 	return nil
 }
 
+func (self *testRecordSpool) Read(visit func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error) error {
+	self.stateLock.Lock()
+	waiting := slices.Clone(self.waiting)
+	isLocked := self.locked
+	self.stateLock.Unlock()
+	if isLocked {
+		return fmt.Errorf("spool: %w", sidecar.ErrSidecarStoreLocked)
+	}
+	for _, spooled := range waiting {
+		if spooled.record.Kind == sidecar.SpoolRecordCapture {
+			if err := visit(spooled.id, spooled.record); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (self *testRecordSpool) isLocked() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -56,8 +56,8 @@
 // away; and a direct writer that starts while the holder is away spools until its startup reconcile reads the
 // stream's head (the direct startup row), which needs the holder.
 //
-// Safe for concurrent use. Locks are taken in this order: runLock, pumpLock, drainLock, sealLock, stateLock; the chain
-// store's own locks sit inside sealLock. stateLock is never held across I/O, a barrier or a call out.
+// Safe for concurrent use. Locks are taken in this order: runLock, pumpLock, the untold runs' lock (record_untold.go), drainLock,
+// sealLock, stateLock; the chain store's own locks sit inside sealLock. stateLock is never held across I/O, a barrier or a call out.
 
 package sidecar
 
@@ -194,6 +194,11 @@ type RecordEntryRef struct {
 type RecordSpool interface {
 	Append(record *SpoolRecord) error
 	Drain(ctx context.Context, consume func(id SpoolRecordId, record *SpoolRecord) error) error
+}
+
+// A spool that can also be read, with every record left in it (Spool.Read).
+type recordReadSpool interface {
+	Read(visit func(id SpoolRecordId, record *SpoolRecord) error) error
 }
 
 // A Sidecar's provenance signer for its record's writer (record_agent_body.go sets it); nil on a leg that links no
@@ -678,6 +683,7 @@ type recordWriter struct {
 	sign              func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
 	signProvenance    RecordAgentEntrySignFunction
 	spool             RecordSpool
+	untold            *recordUntoldRuns
 	runs              RecordRunView
 	gap               func(runId Id, code string)
 	alarm             func(alarm *RecordAlarm)
@@ -782,12 +788,14 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 	if holds == nil {
 		holds = &recordHolds{}
 	}
+	chain := NewRecordChainStore(args.Store, args.SidecarId)
 	return &recordWriter{
 		support:           vaultSupport{log: args.SupportLog},
 		sidecarId:         args.SidecarId,
 		identityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		store:             args.Store,
-		chain:             NewRecordChainStore(args.Store, args.SidecarId),
+		chain:             chain,
+		untold:            &recordUntoldRuns{chain: chain},
 		sign:              args.Sign,
 		signProvenance:    args.SignProvenance,
 		spool:             args.Spool,

@@ -2,7 +2,8 @@
 
 // Whether a run has anything left to send: what a session asks before it gives its claim up, since the device that takes
 // the claim reads the run from the vault (DESIGN-COMPUTE §7.10, §24.7), and what this device asks before it reads a run of
-// its own back from there, after its app was started again.
+// its own back from there, after its app was started again. A run that the store was told nothing of is read here instead
+// (harness_untold.go).
 //
 //	recorded   the run's queue is written, so each of its entries is numbered in the vault's log or in the spool
 //	sealed     nothing waits in the spool, which a locked network fills

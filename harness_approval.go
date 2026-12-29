@@ -382,14 +382,18 @@ func (self *HarnessRun) asksAway() bool {
 
 // The one exception to an outward action's need of the claim (DESIGN-COMPUTE 7.10): the store is silent, and the person approved this very
 // request on this device since then. What nobody decided there and then waits, as does what was approved elsewhere or before, and an approval
-// of which this process can't say when it was given.
+// of which this process can't say when it was given, but for a run that the store was told nothing of (harness_untold.go).
 func (self *HarnessRun) actsAway(approvalId Id) bool {
 	approvals, canSay := self.approvals.(harnessAwayApprovals)
 	if !canSay || approvalId == (Id{}) {
 		return false
 	}
 	heldAt, isOffline := self.lease.offlineSince()
-	return isOffline && approvals.approvedAway(approvalId, heldAt)
+	if !isOffline || approvals.approvedAway(approvalId, heldAt) {
+		return isOffline
+	}
+	inRun, canSay := self.approvals.(harnessRunApprovals)
+	return canSay && self.lease.isUntold() && inRun.approvedIn(approvalId, self.runId)
 }
 
 // Has what the person was asked for without the claim judged again once it is there: a grant, or this device's own check, counts then.

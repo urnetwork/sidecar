@@ -42,6 +42,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -1011,7 +1012,8 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 }
 
 // Checks the writer's authenticated pending entries and one complete verified
-// vault view. A negative result requires an unchanged writer and vault snapshot.
+// vault view, or, of a run that the store was told nothing of, all that this
+// device has of it (session_untold.go). A negative result requires an unchanged writer and vault snapshot.
 // afterPending, where given, runs between the two reads; it holds the caller's
 // barrier, whose name stays a literal the barrier inventory reads.
 func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id,
@@ -1063,6 +1065,22 @@ func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id
 	}
 	if afterPending != nil {
 		afterPending()
+	}
+	if view, isUntold, err := reader.untoldView(ctx, runId); isUntold {
+		// the vault has nothing of the run, and this is all of it
+		if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
+			return false, err
+		}
+		found, err := vaultMatch(view, self.writer.sidecarId)
+		if found || err != nil {
+			return found, err
+		}
+		if after, err := self.writer.workProofState(vaultId); err != nil || after != before {
+			return false, cmp.Or(err, ErrHarnessWorkHistory)
+		}
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
@@ -1154,20 +1172,11 @@ func (self *SidecarRecord) pendingSessionWorkNode(header *StoredRecordHeader, en
 		// can be judged by the vault once its push lands.
 		return nil, nil
 	}
-	body, err := RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+	body, err := self.pendingBody(header, entry)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(body)
-	if recordEntryVersionAgentSigned(entry.Version) && recordAgentBodyOpener != nil {
-		body, _, err = recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-			header: header, sealed: body, version: entry.Version, settings: self.reader.agentSubkeys,
-		})
-		if err != nil {
-			return nil, err
-		}
-		defer clear(body)
-	}
 	node := &protocol.SessionEntryBody{}
 	if err := proto.Unmarshal(body, node); err != nil {
 		return nil, err

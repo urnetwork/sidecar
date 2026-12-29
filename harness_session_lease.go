@@ -45,6 +45,8 @@ type harnessSessionLease struct {
 	asked chan struct{}
 	// The run was open on this device before the app was started again, or before another device took it (harness_session_moved.go).
 	resumes bool
+	// The store may have a claim of this lease, since one was asked for.
+	mayStand atomic.Bool
 	// The card of the session's agent, where it began before the card was written (harness_late_card.go). Set before the agent is
 	// published, nil for every other agent.
 	agentCard atomic.Pointer[harnessLateCard]
@@ -142,6 +144,8 @@ type sessionClaimStart struct {
 	// see harnessSessionLease
 	goesOn  bool
 	resumes bool
+	// the run is a new one, of which nothing went anywhere
+	begins bool
 }
 
 // Takes the claim on a run's session and returns the lease on it, once the claim settings are sound.
@@ -178,6 +182,9 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 	if lease.goesOn {
 		if err := lease.first(attempt, claim); err != nil {
 			return nil, err
+		}
+		if how.begins {
+			lease.noteUntold()
 		}
 		acquired = true
 		go lease.keep()
