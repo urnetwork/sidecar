@@ -88,6 +88,10 @@ func TestARemovedDeviceComesInAgainOnceItIsSignedOut(t *testing.T) {
 	if err := world.enroll(t.Context()); err != nil {
 		t.Fatalf("after its sign-out: %v", err)
 	}
+	// the run loop starts what the sign-in left
+	awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool {
+		return status.State == SidecarStateOffline && world.sidecar.currentIdentity() != nil
+	})
 	if after := world.sidecar.currentIdentity(); after == nil || after.SidecarId == identity.SidecarId {
 		t.Fatalf("it came in as %+v", after)
 	}
@@ -146,6 +150,7 @@ func TestOnlyARevokedAnswerIsOurServersWordForTheSignOut(t *testing.T) {
 	if err := world.enroll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateOnline })
 	if world.sidecar.refusedAsRevoked() {
 		t.Error("a sign-in that succeeded left it revoked")
 	}
