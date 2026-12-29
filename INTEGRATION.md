@@ -22226,7 +22226,7 @@ model that caches by itself.
 
 1. Use extreme hints. Inspect the draw weights at ratios one and two, then inject a 429. No draw exceeds the configured ratio or repeats a previous choice.
 2. Feed a synthetic registry marker through policy and corpus checks. Only the registry line and field end byte or corpus line identify the failure. The marker never appears in output.
-3. Both builder checks refuse a transport descriptor by default and identify the provider. A compatible fixture policy passes with the setting enabled.
+3. While the setting is off, as beside a release that reads none, both builder checks refuse a transport descriptor and identify the provider. This release's setting is on, and a compatible fixture policy passes with it.
 
 <a id="dec-15"></a>
 
