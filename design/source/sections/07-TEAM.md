@@ -268,6 +268,8 @@ Only a committed self-account deletion that removed a personal network may retur
 
 **Invitations.** `POST /network/member-invite {email, role, expire_days ≤30}` stores a hashed token for a sign-in with that email; the link's fragment, never sent to the server, carries the genesis hash and authorization pin (7.9), the inviter's device key and a one-time secret MACing the join request an admin device admits; api and that device refuse an ephemeral client's join, so the invite stays unspent and the member's first device from it is never ephemeral (§8.5's invited clause). A token names one network (server/IDP.md §2); `POST /auth/network-switch` honors the target's sign-in rule.
 
+**An invite is read before it is taken.** `POST /network/member-invite-read` is public, and its credential is the invite's secret. It answers the Team's name, the role, the inviter's address, until when, whether the name came from another network lately, and whether this person has joined with it already. A wrong invite and an unknown one get the same answer. Each caller's address and each invite has 60 reads in 10 minutes. The apps and `ur login --invite` show it and ask, before the person's sign-in is used.
+
 **An invite ends with the right it was made by.** Accepting one asks whether its maker may invite people at that moment: the signed log first, then the membership, locked against a removal. A role that may invite nobody ends the invites its person made, and a role given back revives none. Joining by one invite ends the Team's other open invites to that person. While the maker has to sign in through the Team's provider again, the invite waits, and the invited person is told so. A log that can't be read lets nobody in and spends no invite. Somebody who joined before the maker's removal stays a member.
 
 **Open invites are listed and taken back (owner decision 1452).** `GET /network/member-invites` answers the invites nobody accepted yet, to whom, as what, by whom and until when, never a link again, and `POST /network/member-invite-revoke {invite_id}` ends one at once, also where its link was opened. Both take whoever may invite somebody as the invite's role, and an admin token of `ur admin members invites` and `uninvite`. An acceptance holds the invite's row until it is whole, so an invite is accepted or taken back and never both. An admin event names the invite without the address.
@@ -1614,7 +1616,8 @@ fold       once the oldest statement or tick past the newest base's folded_throu
            previous base, so it waits for every such body under that base (§17.8; owner decision 478)
 limits     per network, api takes at most 60 statements a minute in bursts to 600 and 2,000 a day (20,000 on
            Team), and one base a minute and 200 a day (pro.yml, §20.4), counted in Redis {acl_<networkId>}q
-           (TTL 25 h), answering 429 {retry_after_ms} beyond them; revocations of every kind, Suspend,
+           (TTL 25 h), answering 429 {retry_after_ms} beyond them, a device whose base is refused so waiting that
+           long and trying again by itself; revocations of every kind, Suspend,
            BridgeWithdraw and RecoveryVeto are exempt, but one whose subject is already so, with no stronger
            reason (compromise over lost or removed, any of the three over unpaired, unpaired over reaped
            (QD-1561), a since_n over none, or an earlier since_n), answers with that entry's
@@ -2463,7 +2466,9 @@ enum MemberActKind {
 
 ### 7.12 Network names for teams
 
-All three rename routes (server/controller/account_controller.go:13,160-256) call one `model.RenameNetwork`: §12's label rules and reserved list, the distance-1 check, 2 per day, the Admin permission, an admin event, a `network_name_reclaim` tombstone held 24 h (Q-TEAM-9), and refusal of any name in `dns_label`, label or alias, live or tombstoned (§12.5). Create and claim read tombstones; deletion writes one. Policy names networks by id, so a reclaimed name captures no grant. Owner decision 928 makes the name part of identity, claimable by a trademark's or a public likeness's owner or, automatically, by the matching X handle, with sign-in by X and Microsoft and reports of a name's abuse, an agent mediating both; sidecar/DESIGN-NAMES.md drafts it, its questions open, and these rules stand until it is folded.
+All three rename routes (server/controller/account_controller.go:13,160-256) call one `model.RenameNetwork`: §12's label rules and reserved list, the distance-1 check, 2 per day, the Admin permission, an admin event, a `network_name_reclaim` tombstone, and refusal of any name in `dns_label`, label or alias, live or tombstoned (§12.5). The tombstone holds a released name for 24 h, or for 90 days where the network had it for 30 (Q-TEAM-9), and that network may take it back meanwhile. Create and claim read tombstones; deletion writes one. Policy names networks by id, so a reclaimed name captures no grant.
+
+**A name can be claimed (owner decision 928; [DESIGN-NAMES.md](DESIGN-NAMES.md)).** A person who proves an X account gets the network name that matches its handle: at once where it is free, after 7 days' notice where another network has it. A trademark's or a public likeness's owner claims one with evidence, and anybody can report a name; a person decides these, with an agent that prepares the case. Only the name moves: the label, devices, files, plan and mail stay. X and Microsoft are platform sign-ins beside Apple and Google.
 
 ### 7.13 Alternatives considered
 
@@ -2590,7 +2595,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
 **Q-TEAM-8.** Do a departing member's tagged agents leave? **Decided by owner 2026-11-03 (owner decision 83):** (b) no; they keep their tags' grants under `SponsorSet` (7.10). **Amended by owner 2026-11-23 (owner decision 775):** an enclave incarnation carrying bit 3 is the exception: its sponsor never moves, readers refusing a `SponsorSet` naming it, and a member's leaving or removal revokes their enclave incarnations with their devices. *Residual:* none.
 
-**Q-TEAM-9.** How long is a released name held? **Decided by owner 2026-11-03 (implied by owner decision 83):** (a) 24 h. *Residual:* none.
+**Q-TEAM-9.** How long is a released name held? **Decided by owner 2026-11-03 (implied by owner decision 83):** (a) 24 h, and 90 days for a name that the network had for 30 (DESIGN-NAMES.md). *Residual:* none.
 
 **Q-TEAM-10.** Cross-cutting (§5.6, §10.4). May a member's own device alone admit that member's new device? **Decided by owner 2026-11-04 (owner decision 112):** (a) yes, as a scoped statement unless `self_admit` is off; an AdminSet member's new device still needs k of n, its existing device counting as one. It subsumes §10's DeviceAdmit; the signer commits the config group's Add or, if wrapped, a first wrap (owner decisions 128, 144). *Residual:* none.
 
@@ -2628,7 +2633,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
                        (read by every member; owner decision 1145; both pairs 7.8);
                        GET /network/clients gains acl_enforcing (owner decision 106); POST /account/api-key
                        gains scopes and expiry
-  Public               POST /network/enroll; POST /auth/sso-discover;
+  Public               POST /network/enroll; POST /auth/sso-discover; POST /network/member-invite-read (7.5);
                        GET /auth/sso/callback; /scim/v2/<network_id>/...; POST /oauth/device_authorization;
                        three new /oauth/token grants; published origins at /oauth/authorize
   Client               GET /network/config/projection?after= (genesis beside the entries at after=0); POST

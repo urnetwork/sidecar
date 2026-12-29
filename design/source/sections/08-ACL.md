@@ -636,9 +636,8 @@ RepoRestore{repo_id, deletion_id}                                  a repo admin,
 RepoVersioning{repo_id, lock: locked | unlocked,                   a repo admin or a config writer; in an
   rules (sealed, optional)}; v1 (owner decision 160), see below    owner-bound repo a consented device of
                                                                    its owner (8.5)
-RepoPrefixRules{repo_id, rules (sealed)}; Later (owner decisions   a repo admin or a config writer; only in a
-  345, 586), see below; SignedType 0x1111, after the row order's   general repo that is not deleted
-  0x1101 to 0x110F (§6.11)
+RepoPrefixRules{repo_id, rules (sealed)}, see below; SignedType    a repo admin or a config writer; only in a
+  0x1111, after the row order's 0x1101 to 0x110F (§6.11)           general repo that is not deleted
 ApprovalDelivery{header, requester_sidecar_id, sealed}; SignedType the approver's device that signed the decision
   0x1110 (owner decision 447): the Signed ApprovalDecision or      or cancel it carries, after it signs; every
   ApprovalCancel, padded to 1,024 B blocks, HPKE-XWing to the      verifier holds the signer to approval_capable

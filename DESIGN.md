@@ -5379,7 +5379,7 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // ct_alarm: [0], the leaf's SHA-256; key_changed: [0], the foreign key's SHA-256
 	EvsAlarm    SidecarEvsAlarm  // evs_alarm, a closed set: missing_segment, tamper (a failed entry hash, AEAD,
 	                             // oid or statement), version_rule (off §11.7's rule), epoch_overdue (a writer
-	                             // 1 h past due_by_ms) or prefix_rule (Later, with 8.8's rules)
+	                             // 1 h past due_by_ms) or prefix_rule (8.8's rules)
 	VerifiedSince time.Time      // evs_gap: the time of the newest re-pin past §11.9's budget, which the pin
 	                             // record holds; EvsRepo.VerifiedSince(refId) answers it later, zero when
 	                             // nothing was skipped
@@ -5665,7 +5665,7 @@ type SidecarRate struct { // Count per Interval, bursting to Burst
 
 type SidecarDirectorySettings struct { // §16.11's team directory, in team networks; its renewal and expiry
 	// times are format values that every reader applies alike (§16.11), not settings (connect/CODESTYLE.md:145)
-	SessionSyncInterval   time.Duration // 15 min while the daemon serves a harness session in the network
+	SessionSyncInterval   time.Duration // 15 min while the daemon serves a session in the network
 	IdleSyncInterval      time.Duration // 1 h otherwise
 	ViewCoalesce          time.Duration // 30 s: a sync at each directory search or view, coalesced
 	PhoneMeteredByteCount int64         // 8 MiB of cards a metered session on phones, which keep cards only while
@@ -7819,6 +7819,8 @@ Only a committed self-account deletion that removed a personal network may retur
 
 **Invitations.** `POST /network/member-invite {email, role, expire_days ≤30}` stores a hashed token for a sign-in with that email; the link's fragment, never sent to the server, carries the genesis hash and authorization pin (7.9), the inviter's device key and a one-time secret MACing the join request an admin device admits; api and that device refuse an ephemeral client's join, so the invite stays unspent and the member's first device from it is never ephemeral (§8.5's invited clause). A token names one network (server/IDP.md §2); `POST /auth/network-switch` honors the target's sign-in rule.
 
+**An invite is read before it is taken.** `POST /network/member-invite-read` is public, and its credential is the invite's secret. It answers the Team's name, the role, the inviter's address, until when, whether the name came from another network lately, and whether this person has joined with it already. A wrong invite and an unknown one get the same answer. Each caller's address and each invite has 60 reads in 10 minutes. The apps and `ur login --invite` show it and ask, before the person's sign-in is used.
+
 **An invite ends with the right it was made by.** Accepting one asks whether its maker may invite people at that moment: the signed log first, then the membership, locked against a removal. A role that may invite nobody ends the invites its person made, and a role given back revives none. Joining by one invite ends the Team's other open invites to that person. While the maker has to sign in through the Team's provider again, the invite waits, and the invited person is told so. A log that can't be read lets nobody in and spends no invite. Somebody who joined before the maker's removal stays a member.
 
 **Open invites are listed and taken back ([owner decision 1452](#od-1452)).** `GET /network/member-invites` answers the invites nobody accepted yet, to whom, as what, by whom and until when, never a link again, and `POST /network/member-invite-revoke {invite_id}` ends one at once, also where its link was opened. Both take whoever may invite somebody as the invite's role, and an admin token of `ur admin members invites` and `uninvite`. An acceptance holds the invite's row until it is whole, so an invite is accepted or taken back and never both. An admin event names the invite without the address.
@@ -9165,7 +9167,8 @@ fold       once the oldest statement or tick past the newest base's folded_throu
            previous base, so it waits for every such body under that base (§17.8; owner decision 478)
 limits     per network, api takes at most 60 statements a minute in bursts to 600 and 2,000 a day (20,000 on
            Team), and one base a minute and 200 a day (pro.yml, §20.4), counted in Redis {acl_<networkId>}q
-           (TTL 25 h), answering 429 {retry_after_ms} beyond them; revocations of every kind, Suspend,
+           (TTL 25 h), answering 429 {retry_after_ms} beyond them, a device whose base is refused so waiting that
+           long and trying again by itself; revocations of every kind, Suspend,
            BridgeWithdraw and RecoveryVeto are exempt, but one whose subject is already so, with no stronger
            reason (compromise over lost or removed, any of the three over unpaired, unpaired over reaped
            (QD-1561), a since_n over none, or an earlier since_n), answers with that entry's
@@ -10014,7 +10017,9 @@ enum MemberActKind {
 
 ### 7.12 Network names for teams
 
-All three rename routes (server/controller/account_controller.go:13,160-256) call one `model.RenameNetwork`: §12's label rules and reserved list, the distance-1 check, 2 per day, the Admin permission, an admin event, a `network_name_reclaim` tombstone held 24 h (Q-TEAM-9), and refusal of any name in `dns_label`, label or alias, live or tombstoned (§12.5). Create and claim read tombstones; deletion writes one. Policy names networks by id, so a reclaimed name captures no grant. [Owner decision 928](#od-928) makes the name part of identity, claimable by a trademark's or a public likeness's owner or, automatically, by the matching X handle, with sign-in by X and Microsoft and reports of a name's abuse, an agent mediating both; sidecar/DESIGN-NAMES.md drafts it, its questions open, and these rules stand until it is folded.
+All three rename routes (server/controller/account_controller.go:13,160-256) call one `model.RenameNetwork`: §12's label rules and reserved list, the distance-1 check, 2 per day, the Admin permission, an admin event, a `network_name_reclaim` tombstone, and refusal of any name in `dns_label`, label or alias, live or tombstoned (§12.5). The tombstone holds a released name for 24 h, or for 90 days where the network had it for 30 (Q-TEAM-9), and that network may take it back meanwhile. Create and claim read tombstones; deletion writes one. Policy names networks by id, so a reclaimed name captures no grant.
+
+**A name can be claimed ([owner decision 928](#od-928); [DESIGN-NAMES.md](DESIGN-NAMES.md)).** A person who proves an X account gets the network name that matches its handle: at once where it is free, after 7 days' notice where another network has it. A trademark's or a public likeness's owner claims one with evidence, and anybody can report a name; a person decides these, with an agent that prepares the case. Only the name moves: the label, devices, files, plan and mail stay. X and Microsoft are platform sign-ins beside Apple and Google.
 
 ### 7.13 Alternatives considered
 
@@ -10141,7 +10146,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
 **Q-TEAM-8.** Do a departing member's tagged agents leave? **Decided by owner 2026-11-03 ([owner decision 83](#od-83)):** (b) no; they keep their tags' grants under `SponsorSet` (7.10). **Amended by owner 2026-11-23 ([owner decision 775](#od-775)):** an enclave incarnation carrying bit 3 is the exception: its sponsor never moves, readers refusing a `SponsorSet` naming it, and a member's leaving or removal revokes their enclave incarnations with their devices. *Residual:* none.
 
-**Q-TEAM-9.** How long is a released name held? **Decided by owner 2026-11-03 (implied by [owner decision 83](#od-83)):** (a) 24 h. *Residual:* none.
+**Q-TEAM-9.** How long is a released name held? **Decided by owner 2026-11-03 (implied by [owner decision 83](#od-83)):** (a) 24 h, and 90 days for a name that the network had for 30 (DESIGN-NAMES.md). *Residual:* none.
 
 **Q-TEAM-10.** Cross-cutting (§5.6, §10.4). May a member's own device alone admit that member's new device? **Decided by owner 2026-11-04 ([owner decision 112](#od-112)):** (a) yes, as a scoped statement unless `self_admit` is off; an AdminSet member's new device still needs k of n, its existing device counting as one. It subsumes §10's DeviceAdmit; the signer commits the config group's Add or, if wrapped, a first wrap (owner decisions [128](#od-128), [144](#od-144)). *Residual:* none.
 
@@ -10179,7 +10184,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
                        (read by every member; owner decision 1145; both pairs 7.8);
                        GET /network/clients gains acl_enforcing (owner decision 106); POST /account/api-key
                        gains scopes and expiry
-  Public               POST /network/enroll; POST /auth/sso-discover;
+  Public               POST /network/enroll; POST /auth/sso-discover; POST /network/member-invite-read (7.5);
                        GET /auth/sso/callback; /scim/v2/<network_id>/...; POST /oauth/device_authorization;
                        three new /oauth/token grants; published origins at /oauth/authorize
   Client               GET /network/config/projection?after= (genesis beside the entries at after=0); POST
@@ -10902,9 +10907,8 @@ RepoRestore{repo_id, deletion_id}                                  a repo admin,
 RepoVersioning{repo_id, lock: locked | unlocked,                   a repo admin or a config writer; in an
   rules (sealed, optional)}; v1 (owner decision 160), see below    owner-bound repo a consented device of
                                                                    its owner (8.5)
-RepoPrefixRules{repo_id, rules (sealed)}; Later (owner decisions   a repo admin or a config writer; only in a
-  345, 586), see below; SignedType 0x1111, after the row order's   general repo that is not deleted
-  0x1101 to 0x110F (§6.11)
+RepoPrefixRules{repo_id, rules (sealed)}, see below; SignedType    a repo admin or a config writer; only in a
+  0x1111, after the row order's 0x1101 to 0x110F (§6.11)           general repo that is not deleted
 ApprovalDelivery{header, requester_sidecar_id, sealed}; SignedType the approver's device that signed the decision
   0x1110 (owner decision 447): the Signed ApprovalDecision or      or cancel it carries, after it signs; every
   ApprovalCancel, padded to 1,024 B blocks, HPKE-XWing to the      verifier holds the signer to approval_capable
@@ -12151,6 +12155,9 @@ retry      the GenRotate bytes, named by their commitment, a restart resuming fr
            holder but a read_only one (10.6's late wraps, 10.9)
 remove X   any writer rotates, the revoking device first (10.9): X gets no delivery, so it opens nothing of
            g+1, and no repo stays gated while every member device is offline (owner decisions 114, 1598)
+at a fork  a device whose log is stopped at a fork (§7.9) still rotates, since a removal has to take effect, but
+           hands the new key only to whom the parent's claim reached and to the members' recovery keys. It records
+           whom it left out and hands them the key once it follows the log again (gkm_rotate_fork.go)
 ```
 
 **Key holders (D-KEYS-16).** For repo R at state S and time t:
@@ -19655,7 +19662,7 @@ SELECT count(*) FILTER (WHERE network_name !~ '^[a-z0-9-]{5,50}$') AS pre_rule,
 FROM network;
 ```
 
-**Renames, deletion and restore (D-DNS-10).** Renaming network_name changes nothing. A changed or released alias serves 90 days as `retiring` (outlasting 5-day sender retries) under CAA `issue ";"`, its certificates revoked (§13), then is tombstoned forever; deleting a network withdraws its records at once and tombstones label and alias, whose certificates are revoked or expire within 45 days. After a Postgres restore and 12.6's restore step (§19.10), taskworker re-reads CT for `<root>` names logged since the restored dump's time minus 7 d and inserts each name `dns_label` lacks as `retiring` with no network; `label-reclaim` (12.8) re-binds it to its network, and the rest tombstone after the 90 days, so I-14 holds across the gap.
+**Renames, deletion and restore (D-DNS-10).** Renaming network_name changes nothing. A changed or released alias serves 90 days as `retiring` (outlasting 5-day sender retries) under CAA `issue ";"`, its certificates revoked (§13), then is tombstoned forever, with one exception: a network that got the name by an X claim or a person's decision (§7.12) takes the alias anew after the 90 days, for the web alone where another network's mail came to it; deleting a network withdraws its records at once and tombstones label and alias, whose certificates are revoked or expire within 45 days. After a Postgres restore and 12.6's restore step (§19.10), taskworker re-reads CT for `<root>` names logged since the restored dump's time minus 7 d and inserts each name `dns_label` lacks as `retiring` with no network; `label-reclaim` (12.8) re-binds it to its network, and the rest tombstone after the 90 days, so I-14 holds across the gap.
 
 ### 12.6 Hosting: the self-hosted dns edge
 
@@ -20086,7 +20093,7 @@ On app paths C14's `LocalZone` owns the same names and answers each NODATA, sinc
 
 **D-DNS-9 (amended by CO-130).** Custom domains on every plan use 12.8's verified TXT, one-time `_acme-challenge` CNAME and the customer's CAA `accounturi` pin ([owner decision 39](#od-39)). A strong-mode host keeps its effective CAA under customer authority, through customer A/AAAA or an ALIAS that synthesizes only A and AAAA, never a CNAME into `<root>`, which certs checks by the walk and the canary probe before the host goes live and on §13.8's schedule; a CNAME host is weak mode, under §2.8 EX1. *Why:* devices pass DNS-01 without per-order edits, and CAA discovery follows a CNAME, or an ALIAS that also flattens CAA, to a target URnetwork writes (RFC 8659 §3), so only a customer-held chain keeps URnetwork from issuing.
 
-**D-DNS-10 (proposed).** Labels and aliases are tombstoned forever; a changed alias retires over 90 days. *Why:* old certificates and mail retries cannot enable a takeover.
+**D-DNS-10 (proposed).** Labels and aliases are tombstoned forever, but for an alias whose name another network got by a claim (§7.12); a changed alias retires over 90 days. *Why:* old certificates and mail retries cannot enable a takeover.
 
 **D-DNS-11 (proposed).** A `<blabel>` with any child owner carries an explicit copy of the wildcard's MX, TXT, A and AAAA, written and removed atomically with its selectors; dnsedge answers the copy from `*`'s current records, health drops included (12.6, 12.7). *Why:* an empty non-terminal blocks the wildcard (RFC 4592 §2.2), so a replying burner's first selector would otherwise end its inbound mail, and copied addresses would keep serving a dropped interface.
 
@@ -27188,7 +27195,7 @@ directory   the team directory (§16.11; owner decisions 171, 177): phones fetch
             view scopes it to the directory alone by the repo id SidecarDirectory binds (18.5), through the
             one search entry point (D-SDK-22; owner decision 628); phones lease
             notices for their member's targets and each own pending request's notice path (18.7); ur daemon
-            hosts sync cards every 15 min while serving a harness session in the network, at each view or
+            hosts sync cards every 15 min while serving a session in the network, at each view or
             search (coalesced to 30 s), else hourly, with the moved streams 64 to a read (§11.9), reproduce
             index heads from the cards they fetch (§11.14) and keep all by Search.AllPolicy
 ```
@@ -31707,7 +31714,7 @@ counsel  alongside the build, holding nothing (owner decision 1196), confirms ea
 
 **The form on ur.io's Services page** ([owner decision 1140](#od-1140)). What a person sends through it, their name, email address, company and message, is no sidecar data and has no row in §2.8. The server deletes each entry after 12 months, by a daily job, and the page says so. Each request is also posted to a channel of URnetwork's Slack, which the job can't reach. The owner sets that channel to delete its messages after 12 months ([owner decision 1141](#od-1141)), before the new page goes live. The privacy page gets a section on all of it, “Services requests” ([owner decision 1143](#od-1143); ur.io/docs/legal/privacy.md in mmm), live together with the deletion.
 
-**Staff.** The `abuse` role acts only through api's one staff route, `POST /abuse/action` (`x-internal`), whose kinds are lookup, by case id or join key and never in bulk, review, an appeal's decision, a limit row, a hold's placement and renewal, a legal request, a production's sign-off, a restore flag's clear, a mailed action's re-apply and a notice's filing, `file_notice`, by which the rota files a notice its company mailbox paged (21.8; owner decisions [530](#od-530), [612](#od-612)). Each staff member holds a bearer of their own, kept in vault's `abuse-staff.yml` only as its SHA-256 with the member's reviewer id, roles (reviewer, legal, engineering) and an expiry at most 90 days out, compared in constant time; the lb refuses the route from outside the operators' addresses. Each read writes `abuse_access_log` before it answers, an appeal's reviewer differs from the action's, and a production needs one legal and one engineering id: `legal_request` keeps who signed, `legal_signoff_id` and `engineering_signoff_id`, each a staff member's opaque id from abuse-staff.yml as a reviewer id is, which api-14 names ([owner decision 259](#od-259)). The staff client is `sidecarctl abuse <kind>`, one subcommand per kind, `sidecarctl abuse file_notice` among them ([owner decision 612](#od-612)), reading the bearer from a file a flag or `UR_ABUSE_STAFF_BEARER_FILE` names, never from an argument, and printing the answer's JSON; there is no web UI ([owner decision 532](#od-532)). "Separate from ops" is a process rule in v0, since nothing stops someone who holds vault or Postgres.
+**Staff.** The `abuse` role acts only through api's one staff route, `POST /abuse/action` (`x-internal`), whose kinds are lookup, by case id or join key and never in bulk, review, an appeal's decision, a limit row, a hold's placement and renewal, a legal request, a production's sign-off, a restore flag's clear, a mailed action's re-apply and a notice's filing, `file_notice`, by which the rota files a notice its company mailbox paged (21.8; owner decisions [530](#od-530), [612](#od-612)). Each staff member holds a bearer of their own, kept in vault's `abuse-staff.yml` only as its SHA-256 with the member's reviewer id, roles (reviewer, legal, engineering, and `names_agent`, which prepares the cases of network names and decides none; DESIGN-NAMES.md) and an expiry at most 90 days out, compared in constant time; the lb refuses the route from outside the operators' addresses. Each read writes `abuse_access_log` before it answers, an appeal's reviewer differs from the action's, and a production needs one legal and one engineering id: `legal_request` keeps who signed, `legal_signoff_id` and `engineering_signoff_id`, each a staff member's opaque id from abuse-staff.yml as a reviewer id is, which api-14 names ([owner decision 259](#od-259)). The staff client is `sidecarctl abuse <kind>`, one subcommand per kind, `sidecarctl abuse file_notice` among them ([owner decision 612](#od-612)), reading the bearer from a file a flag or `UR_ABUSE_STAFF_BEARER_FILE` names, never from an argument, and printing the answer's JSON; there is no web UI ([owner decision 532](#od-532)). "Separate from ops" is a process rule in v0, since nothing stops someone who holds vault or Postgres.
 
 **Restore.** A Postgres restore returns §21's tables, `network_tls_suspension`, zone and host suspensions and halts to the sidecar dump's age (§19.10); it lifts no recorded action:
 

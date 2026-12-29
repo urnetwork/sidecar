@@ -73,7 +73,7 @@ SELECT count(*) FILTER (WHERE network_name !~ '^[a-z0-9-]{5,50}$') AS pre_rule,
 FROM network;
 ```
 
-**Renames, deletion and restore (D-DNS-10).** Renaming network_name changes nothing. A changed or released alias serves 90 days as `retiring` (outlasting 5-day sender retries) under CAA `issue ";"`, its certificates revoked (§13), then is tombstoned forever; deleting a network withdraws its records at once and tombstones label and alias, whose certificates are revoked or expire within 45 days. After a Postgres restore and 12.6's restore step (§19.10), taskworker re-reads CT for `<root>` names logged since the restored dump's time minus 7 d and inserts each name `dns_label` lacks as `retiring` with no network; `label-reclaim` (12.8) re-binds it to its network, and the rest tombstone after the 90 days, so I-14 holds across the gap.
+**Renames, deletion and restore (D-DNS-10).** Renaming network_name changes nothing. A changed or released alias serves 90 days as `retiring` (outlasting 5-day sender retries) under CAA `issue ";"`, its certificates revoked (§13), then is tombstoned forever, with one exception: a network that got the name by an X claim or a person's decision (§7.12) takes the alias anew after the 90 days, for the web alone where another network's mail came to it; deleting a network withdraws its records at once and tombstones label and alias, whose certificates are revoked or expire within 45 days. After a Postgres restore and 12.6's restore step (§19.10), taskworker re-reads CT for `<root>` names logged since the restored dump's time minus 7 d and inserts each name `dns_label` lacks as `retiring` with no network; `label-reclaim` (12.8) re-binds it to its network, and the rest tombstone after the 90 days, so I-14 holds across the gap.
 
 ### 12.6 Hosting: the self-hosted dns edge
 
@@ -504,7 +504,7 @@ On app paths C14's `LocalZone` owns the same names and answers each NODATA, sinc
 
 **D-DNS-9 (amended by CO-130).** Custom domains on every plan use 12.8's verified TXT, one-time `_acme-challenge` CNAME and the customer's CAA `accounturi` pin (owner decision 39). A strong-mode host keeps its effective CAA under customer authority, through customer A/AAAA or an ALIAS that synthesizes only A and AAAA, never a CNAME into `<root>`, which certs checks by the walk and the canary probe before the host goes live and on §13.8's schedule; a CNAME host is weak mode, under §2.8 EX1. *Why:* devices pass DNS-01 without per-order edits, and CAA discovery follows a CNAME, or an ALIAS that also flattens CAA, to a target URnetwork writes (RFC 8659 §3), so only a customer-held chain keeps URnetwork from issuing.
 
-**D-DNS-10 (proposed).** Labels and aliases are tombstoned forever; a changed alias retires over 90 days. *Why:* old certificates and mail retries cannot enable a takeover.
+**D-DNS-10 (proposed).** Labels and aliases are tombstoned forever, but for an alias whose name another network got by a claim (§7.12); a changed alias retires over 90 days. *Why:* old certificates and mail retries cannot enable a takeover.
 
 **D-DNS-11 (proposed).** A `<blabel>` with any child owner carries an explicit copy of the wildcard's MX, TXT, A and AAAA, written and removed atomically with its selectors; dnsedge answers the copy from `*`'s current records, health drops included (12.6, 12.7). *Why:* an empty non-terminal blocks the wildcard (RFC 4592 §2.2), so a replying burner's first selector would otherwise end its inbound mail, and copied addresses would keep serving a dropped interface.
 

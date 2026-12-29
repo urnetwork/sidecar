@@ -198,7 +198,7 @@ directory   the team directory (§16.11; owner decisions 171, 177): phones fetch
             view scopes it to the directory alone by the repo id SidecarDirectory binds (18.5), through the
             one search entry point (D-SDK-22; owner decision 628); phones lease
             notices for their member's targets and each own pending request's notice path (18.7); ur daemon
-            hosts sync cards every 15 min while serving a harness session in the network, at each view or
+            hosts sync cards every 15 min while serving a session in the network, at each view or
             search (coalesced to 30 s), else hourly, with the moved streams 64 to a read (§11.9), reproduce
             index heads from the cards they fetch (§11.14) and keep all by Search.AllPolicy
 ```

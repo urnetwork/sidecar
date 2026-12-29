@@ -5937,8 +5937,8 @@ From 2026-11-25 to 2026-11-27 the owner designed the apps' and ur.io's UI with a
 
 928. **The network name is part of identity: whoever owns a trademark or public likeness can claim a name, anyone can report a name's abuse, anyone can connect an X account to claim its handle, which alone claims a network name automatically, displacing its holder, sign-in adds X and Microsoft, and an agent mediates the claim and abuse flows by a process (UI-22, 2026-11-27).**
     - Statement: "Also since the network name is becoming part of identity, like having &lt;you&gt;.ur.network, we need a way to claim your name if you own the trademark or public likeness, and to report abuse of a name. I want to make it so that anyone can connect their X account to claim the X handle. I want to add login with X and Microsoft. Only X can auto claim the network name, kicking off any current owner. Teh claim name and abuse flows need to mediated by an agent that will follow a process."
-    - Answer: decided ahead of its design: sidecar/DESIGN-NAMES.md drafts it, the claims, reports, the mediating agent and the two sign-ins, with its own questions open. Until they are answered and it is folded, §7.12's rename and reclaim rules and §12.5's labels stand, the network's DNS label staying opaque and immutable (owner decision 14), so a claim moves a name, never an address.
-    - Cost: DESIGN-NAMES.md's, once answered.
+    - Answer: DESIGN-NAMES.md has it, the claims, reports, the mediating agent and the two sign-ins, and §7.12 its rules in short. The network's DNS label stays opaque and immutable (owner decision 14), so a claim moves a name, never a device's address.
+    - Cost: DESIGN-NAMES.md's.
     - Not taken: none yet.
     - Raised by the owner (UI-22).
 

@@ -211,7 +211,7 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // ct_alarm: [0], the leaf's SHA-256; key_changed: [0], the foreign key's SHA-256
 	EvsAlarm    SidecarEvsAlarm  // evs_alarm, a closed set: missing_segment, tamper (a failed entry hash, AEAD,
 	                             // oid or statement), version_rule (off §11.7's rule), epoch_overdue (a writer
-	                             // 1 h past due_by_ms) or prefix_rule (Later, with 8.8's rules)
+	                             // 1 h past due_by_ms) or prefix_rule (8.8's rules)
 	VerifiedSince time.Time      // evs_gap: the time of the newest re-pin past §11.9's budget, which the pin
 	                             // record holds; EvsRepo.VerifiedSince(refId) answers it later, zero when
 	                             // nothing was skipped
@@ -497,7 +497,7 @@ type SidecarRate struct { // Count per Interval, bursting to Burst
 
 type SidecarDirectorySettings struct { // §16.11's team directory, in team networks; its renewal and expiry
 	// times are format values that every reader applies alike (§16.11), not settings (connect/CODESTYLE.md:145)
-	SessionSyncInterval   time.Duration // 15 min while the daemon serves a harness session in the network
+	SessionSyncInterval   time.Duration // 15 min while the daemon serves a session in the network
 	IdleSyncInterval      time.Duration // 1 h otherwise
 	ViewCoalesce          time.Duration // 30 s: a sync at each directory search or view, coalesced
 	PhoneMeteredByteCount int64         // 8 MiB of cards a metered session on phones, which keep cards only while
