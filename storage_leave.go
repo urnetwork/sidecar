@@ -243,6 +243,9 @@ func (self *Sidecar) selectNewIsland(sidecarId Id, left *ConfigState) error {
 	if err := self.forgetStorageJoin(); err != nil {
 		return err
 	}
+	// what our servers have is of a move of the store left. Kept, it would have them asked for the log of the island,
+	// which begins with this device alone
+	self.hostedRepos().clear()
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		if record.ownStoreBegun() == nil {
 			record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{
