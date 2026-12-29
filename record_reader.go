@@ -890,7 +890,10 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		}
 		complete = complete && mergedComplete
 	}
-	if err := self.readErasures(ctx, streams, log); err != nil {
+	if err := self.readErasures(ctx, streams, log); errors.Is(err, ErrRecordAuthAhead) {
+		// an ERASE this state can't judge yet is taken by the sync after it can
+		complete = false
+	} else if err != nil {
 		return err
 	}
 	if err := self.settleApart(ctx, auth, log, complete); err != nil {
@@ -975,7 +978,8 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 }
 
 // Reads each of heads' streams past what this reader read, in the order of their sidecars. False where a stream was not
-// read to its head: a push waits on a pin this state has not reached, or the stream was wound back, which alarms.
+// read to its head: a push waits on a pin this state has not reached, as Ahead says before the read, or the stream was
+// wound back, which alarms.
 func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams, auth RecordAuthView, log *recordReadLog, heads []*RecordStreamHead) (bool, error) {
 	logId := log.logId
 	hookKey := recordChainIdText(logId)
@@ -991,9 +995,16 @@ func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams
 			}
 			return log.streamVersions[head.SidecarId]
 		}()
+		if head.Ahead {
+			complete = false
+		}
 		pinned, err := self.pinnedVersion(log, head.SidecarId)
 		if err != nil {
 			return false, err
+		}
+		if head.Ahead && head.Version < max(readVersion, pinned) {
+			// read when this device's state stood further, on the same history (record_evs_ahead.go): nothing is lost
+			continue
 		}
 		if head.Version < max(readVersion, pinned) {
 			// evs holds less of this stream than this device already read: a lost read, which ends every search view
@@ -1880,6 +1891,10 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 	hookKey := recordChainIdText(log.logId)
 	complete := true
 	for _, head := range heads {
+		if head.Ahead {
+			complete = false
+			continue
+		}
 		if head.Moved == nil {
 			// a merge's stream is its merge's only once its EvsMoved closes it
 			continue

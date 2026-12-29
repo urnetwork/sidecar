@@ -1154,6 +1154,9 @@ func (self *recordVaultMerge) depositBatch(ctx context.Context, entries []*recor
 func (self *recordVaultMerge) closeStream(ctx context.Context) error {
 	args := self.args
 	heads, err := self.merge.MergedStreams(ctx, args.DestinationLogId)
+	if err == nil {
+		err = recordMergesJudged(heads)
+	}
 	if err != nil {
 		return err
 	}

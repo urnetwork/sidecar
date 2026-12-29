@@ -96,6 +96,9 @@ func (self *recordMergeVoucher) lookMergedStreams(ctx context.Context, repoId Id
 		return nil, nil, nil
 	}
 	heads, err := merge.MergedStreams(ctx, repoId)
+	if err == nil {
+		err = recordMergesJudged(heads)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
