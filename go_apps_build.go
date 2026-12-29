@@ -251,6 +251,9 @@ func (self *GoApps) beginBuild(ctx context.Context, key string, addModules bool,
 	runId := Id{}
 	if agent != nil {
 		runId = agent.Run.Id()
+		if err := self.admitAgentSource(ctx, record, source); err != nil {
+			return nil, err
+		}
 		if err := source.reach(ctx, agent); err != nil {
 			return nil, err
 		}

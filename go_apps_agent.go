@@ -10,7 +10,8 @@
 //	the tools     a call needs the agent's own tool for it (goAppAgentTools), and Refusal says why the agent itself couldn't
 //	              use that one now. No question goes to the person: only the gate's approvals do, as for the agent's act
 //	the folder    a build reads, lists and writes the source's folder and a run reads it, so the agent needs its evs tools
-//	              for that, the guard's yes and its device's access
+//	              for that, the guard's yes and its device's access. The guard has its say on each file of the source too: a
+//	              program carries what it embeds, as a group inbox's mail, which evs_read refuses the agent
 //	the file      an agent runs the exact file that it names by its hash, built from the source that is there now. One that
 //	              was rebuilt, or whose source changed, is another file
 //	its words     a file built from outside words, or with modules, prints outside words: the run is tainted and marked
@@ -191,6 +192,18 @@ func (self *GoApps) admitAgentFolder(ctx context.Context, record *goAppRecord, a
 	return nil
 }
 
+// Refuses a source with a file that the agent's own evs_read would be refused.
+func (self *GoApps) admitAgentSource(ctx context.Context, record *goAppRecord, source *goAppSource) error {
+	network, targets := self.network().design(), []harnessGuardTarget{}
+	for _, file := range source.files {
+		targets = append(targets, harnessEvsTarget(ctx, network, record.RepoId, harnessRepoRead, strings.Trim(path.Join(record.Folder, file.Path), "/")))
+	}
+	if err := harnessGuard(targets); err != nil {
+		return goAppRefusal(GoAppRefusedNotAllowed, "the Go app's source has a file that the agent may not read itself", err)
+	}
+	return nil
+}
+
 // Taints and marks the agent's run with what the source holds, before a build of it or its program says anything.
 func (self *goAppSource) reach(ctx context.Context, agent *GoAppAgentRun) error {
 	if self.limitedUse {
@@ -237,6 +250,9 @@ func (self *GoApps) runForAgent(ctx context.Context, key string, sha256 string, 
 	}
 	source, err := self.readSource(ctx, record.RepoId, record.Folder)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.admitAgentSource(ctx, record, source); err != nil {
 		return nil, err
 	}
 	if source.moved(record.File) {
