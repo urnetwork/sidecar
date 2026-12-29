@@ -140,10 +140,11 @@ type CloudSettings struct {
 	// Where a test's release of the enclaves' images is read, and the keys that sign it (SetEnclaveReleaseForTest). Nil, as
 	// in every build but a test's, for the release's own page and the release keys built in.
 	enclaveRelease     CloudEnclaveReleaseSource
-	enclaveReleaseKeys *releasesig.Keys
+	enclaveReleaseKeys *releasesig.Keys `settings:"zero"`
 	// A test's client of the chip makers' and Google's certificates for the evidence of the person's own cloud
-	// (SetEnclaveCollateralForTest); nil for the one over the Sidecar's own egress.
-	enclaveCollateral *AttestCollateralClient
+	// (SetEnclaveCollateralForTest); nil for the one over the Sidecar's own egress. A function, as gcpMtlsTransport is: the
+	// client is no settings struct, and NewSidecar's check of the settings doesn't walk into it.
+	enclaveCollateral func() *AttestCollateralClient
 }
 
 // The client that reaches a cloud on transport, nil for a nil transport, which leaves the adapter its own.
