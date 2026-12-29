@@ -108,6 +108,8 @@ type testBridgeFileApi struct {
 	answers   []string
 	// every post's Signed, in order
 	posts [][]byte
+	// why the log refused the last statement it refused
+	refused error
 	// what another device files as the next post is on its way, once; nil for nothing
 	beforePost func()
 	authClient func(wire *sidecarAuthClientWire) (int, any)
@@ -175,6 +177,9 @@ func (self *testBridgeFileApi) RoundTrip(request *http.Request) (*http.Response,
 		return nil, errors.New("the answer was lost")
 	}
 	if !verdict.Accepted() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.refused = verdict.Refusal
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	}
 	return respond(http.StatusOK, &sidecarConfigPinReply{N: verdict.Pin.GetVersion(), Chain: verdict.Pin.GetChain()}), nil
