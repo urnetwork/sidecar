@@ -120,7 +120,7 @@ func TestMcpEvsReposReportsTheStore(t *testing.T) {
 		if err := json.Unmarshal(envelope.Data, &data); err != nil {
 			t.Fatal(err)
 		}
-		if len(data.Repos) != 3 || envelope.Trust != McpTrustOwn {
+		if len(data.Repos) != 4 || envelope.Trust != McpTrustOwn {
 			t.Errorf("the repos beside the store: %d, trust %s", len(data.Repos), envelope.Trust)
 		}
 		return data.Store

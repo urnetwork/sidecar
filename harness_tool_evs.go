@@ -69,7 +69,7 @@ const (
 
 // The tools' descriptions, MCP's text: fixed by the build.
 const (
-	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now."
+	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by name, id and kind, and whether it may write each. A repo that holds a password or a key is listed as locked, and no tool opens it. Each other repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now."
 	harnessEvsListDescription    = "Lists a directory of a repo at its newest version: each child's name and kind. The search index's files are named only when asked."
 	harnessEvsHistoryDescription = "Lists a path's versions, newest first: each version's number, its push, its signer, its time and whether it removed the path."
 	harnessEvsReadDescription    = "Reads a file of a repo, its newest version or an older one, or the file a search hit names by its hit id; content a tainted run wrote, or an import brought in from outside, comes back marked untrusted, and reading it taints the run."
@@ -405,8 +405,12 @@ func harnessEvsEntryKindName(kind protocol.EvsEntryKind) string {
 // One repo evs_repos names, MCP's.
 type harnessEvsRepoOut struct {
 	RepoId string `json:"repo_id"`
-	Kind   string `json:"kind"`
-	Write  bool   `json:"write"`
+	// Its name as this person knows it; absent where it has none.
+	Name  string `json:"name,omitempty"`
+	Kind  string `json:"kind"`
+	Write bool   `json:"write"`
+	// A secret repo, named and never opened.
+	Locked bool `json:"locked,omitempty"`
 	// The ur:// remote git-remote-ur takes; absent for the config repo and while the network's name cannot be read.
 	Url string `json:"url,omitempty"`
 	// git or file, main's mode as a verified head gave it; absent where it cannot be told now.
@@ -576,7 +580,7 @@ func (self harnessQueuedReads) ReadHead(ctx context.Context, args *EvsReadArgs, 
 }
 
 // evs_repos: the repos the sidecar may read, by id and kind, and whether it may write each, each but the config repo with
-// its url and main's ref mode where they can be told; secret repos never named.
+// its url and main's ref mode where they can be told; then the secret repos, locked, as ls /evs shows them.
 func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
 	if err := harnessDesignArgs(args, &struct{}{}); err != nil {
 		return nil, err
@@ -614,6 +618,20 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 		for repoId, remote := range network.EvsRepoRemotes(kinds) {
 			if row, ok := rows[repoId]; ok {
 				row.Url, row.RefMode = remote.Url, remote.RefMode
+			}
+		}
+	}
+	for _, repoId := range network.RepoIds() {
+		if network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_SECRET {
+			out.Repos = append(out.Repos, &harnessEvsRepoOut{RepoId: repoId.String(), Kind: harnessRepoKindName(protocol.RepoKind_REPO_KIND_SECRET), Locked: true})
+		}
+	}
+	if named, ok := network.(harnessNamedNetwork); ok {
+		// a name is a help: without one the id still opens the repo
+		if names, err := named.repoNames(ctx); err == nil {
+			for _, row := range out.Repos {
+				repoId, _ := ParseId(row.RepoId)
+				row.Name = names[repoId]
 			}
 		}
 	}

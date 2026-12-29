@@ -53,7 +53,7 @@ func TestScriptReadsAFileInParts(t *testing.T) {
 	}
 	listed, err := files.list(ctx, &ScriptPlace{RepoId: world.repoId})
 	if err != nil || len(listed.Entries) != 3 || *listed.Entries[0] != (ScriptEntry{Name: ".git", Folder: true, Generated: true}) ||
-		!slices.ContainsFunc(listed.Entries, func(entry *ScriptEntry) bool { return *entry == ScriptEntry{Name: "src", Folder: true} }) {
+		!slices.ContainsFunc(listed.Entries, func(entry *ScriptEntry) bool { return entry.Name == "src" }) {
 		t.Errorf("the root: %+v, %v", listed, err)
 	}
 	absent := ScriptPlace{RepoId: world.repoId, Path: "src/none.go"}

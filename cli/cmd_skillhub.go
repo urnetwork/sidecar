@@ -147,10 +147,15 @@ func printUrSkillsStatus(cli *urCli, reply *sidecar.SkillsView, asJson bool) err
 		lines = append(lines, "This session:  "+onOff(*reply.On))
 	}
 	lines = append(lines, "New sessions:  "+onOff(reply.DefaultOn))
-	if library := reply.Library; library != nil && library.Counter != 0 {
-		lines = append(lines, fmt.Sprintf("Library:       %d skills of %s, %.0f MB", library.SkillCount, time.UnixMilli(library.MadeMillis).Format(time.DateOnly), float64(library.ByteCount)/1e6))
-	} else {
+	switch library := reply.Library; {
+	case library == nil:
+		lines = append(lines, "Library:       this device keeps none")
+	case library.Deleted:
+		lines = append(lines, "Library:       deleted; ur skillhub update brings it back")
+	case library.Counter == 0:
 		lines = append(lines, "Library:       not here yet")
+	default:
+		lines = append(lines, fmt.Sprintf("Library:       %d skills of %s, %.0f MB", library.SkillCount, time.UnixMilli(library.MadeMillis).Format(time.DateOnly), float64(library.ByteCount)/1e6))
 	}
 	if library := reply.Library; library != nil && library.Problem != "" {
 		lines = append(lines, "Last look:     "+library.Problem)
@@ -158,6 +163,8 @@ func printUrSkillsStatus(cli *urCli, reply *sidecar.SkillsView, asJson bool) err
 	own := "none"
 	if 0 < len(reply.Own) {
 		own = strings.Join(slices.Sorted(slices.Values(reply.Own)), ", ")
+	} else if reply.OwnProblem != "" {
+		own = "can't be read now: " + urSearchSafe(reply.OwnProblem)
 	}
 	return printUrSkillsLines(cli, strings.Join(append(lines, "Your own:      "+own), "\n"))
 }

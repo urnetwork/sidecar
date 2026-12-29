@@ -106,22 +106,17 @@ func TestShellCommandWaitsForThePersonAlone(t *testing.T) {
 	if view.ToolName != HarnessToolComputeBalance || view.CallId != "s" {
 		t.Errorf("what waits is %s of the call %s", view.ToolName, view.CallId)
 	}
-	request1 := world.router.made()[1]
-	encoded, err := json.Marshal(request1)
+	harnessAwaitIdle(t, agent)
+	encoded, err := json.Marshal(world.router.made()[1])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if said := string(encoded); !strings.Contains(said, "one listener") || !strings.Contains(said, "what comes after it didn't run") || !strings.Contains(said, "waiting_on") {
 		t.Errorf("the model reads %s", said)
 	}
-	if err := agent.WaitForIdle(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 	log.until(t, HarnessEventCallResumed)
-	if err := agent.WaitForIdle(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	harnessAwaitIdle(t, agent)
 	stateLock.Lock()
 	defer stateLock.Unlock()
 	if looks != 1 || approval.effect.count() != 1 {
@@ -140,6 +135,7 @@ func TestShellIsHeldAsTheToolsAre(t *testing.T) {
 		t.Helper()
 		world.router.script(harnessToolsCall(shellCall(id, script)), harnessTextCall("Done."))
 		harnessPromptIdle(t, agent, "go on")
+		harnessAwaitIdle(t, agent)
 		made := world.router.made()
 		encoded, err := json.Marshal(made[len(made)-1])
 		if err != nil {

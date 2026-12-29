@@ -34,7 +34,8 @@ func TestUrSkillhub(t *testing.T) {
 		{args: []string{"on", "--default"}, method: sidecar.DaemonMethodSkillsLibrary, params: `{"default":true,"on":true}`, reply: status, printed: "This session:"},
 		{args: []string{"status"}, method: sidecar.DaemonMethodSkillsStatus, params: `{}`, reply: status, printed: "This session:  on\nNew sessions:  off\nLibrary:       2233 skills of 2026-12-28, 52 MB\nYour own:      our-lamps\n"},
 		{args: []string{"update"}, method: sidecar.DaemonMethodSkillsUpdate, params: `{}`, reply: status, printed: "This session:"},
-		{args: []string{"delete"}, method: sidecar.DaemonMethodSkillsKeep, params: `{"kept":false}`, reply: &sidecar.SkillsView{Own: []string{}, Library: &sidecar.SkillLibraryStatus{}}, printed: "New sessions:  off\nLibrary:       not here yet\nYour own:      none\n"},
+		{args: []string{"delete"}, method: sidecar.DaemonMethodSkillsKeep, params: `{"kept":false}`, reply: &sidecar.SkillsView{Own: []string{}, Library: &sidecar.SkillLibraryStatus{Deleted: true}}, printed: "New sessions:  off\nLibrary:       deleted; ur skillhub update brings it back\nYour own:      none\n"},
+		{args: []string{"status"}, method: sidecar.DaemonMethodSkillsStatus, params: `{}`, reply: &sidecar.SkillsView{Own: []string{}, OwnProblem: "the storage is locked"}, printed: "New sessions:  off\nLibrary:       this device keeps none\nYour own:      can't be read now: the storage is locked\n"},
 	} {
 		called := 0
 		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {

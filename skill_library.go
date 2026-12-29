@@ -126,6 +126,8 @@ type SkillsView struct {
 	Library *SkillLibraryStatus `json:"library,omitempty"`
 	// The names of the person's own skills, sorted.
 	Own []string `json:"own"`
+	// Why they can't be read now, for the person. The rest is said all the same.
+	OwnProblem string `json:"own_problem,omitempty"`
 }
 
 // The library on this device and the search over it and own skills.
@@ -640,7 +642,7 @@ func (self *Skills) View(ctx context.Context, runId Id) (*SkillsView, error) {
 	}
 	own, err := self.own(ctx)
 	if err != nil {
-		return nil, err
+		view.OwnProblem = err.Error()
 	}
 	for _, text := range own {
 		view.Own = append(view.Own, text.Name)

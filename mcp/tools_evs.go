@@ -282,6 +282,7 @@ func mcpEvsRepoId(call *McpCall, text string) (sidecar.Id, error) {
 // The network of a call that knows its repositories' names: a *sidecar.Sidecar.
 type mcpNamedNetwork interface {
 	RepoIdNamed(ctx context.Context, text string) (sidecar.Id, error)
+	PersonRepoNames(ctx context.Context) (map[sidecar.Id]string, error)
 }
 
 // A path a call names: names joined by /, none empty, "" the root alone where root is allowed.
@@ -483,8 +484,12 @@ type mcpEvsReposIn struct{}
 // One repo this sidecar may read.
 type mcpEvsRepoOut struct {
 	RepoId string `json:"repo_id"`
-	Kind   string `json:"kind"`
-	Write  bool   `json:"write"`
+	// Its name as this person knows it; absent where it has none.
+	Name  string `json:"name,omitempty"`
+	Kind  string `json:"kind"`
+	Write bool   `json:"write"`
+	// A secret repo, named and never opened.
+	Locked bool `json:"locked,omitempty"`
 	// The ur:// remote git-remote-ur takes; absent for the config repo and while the network's name cannot be read.
 	Url string `json:"url,omitempty"`
 	// git or file, main's mode as a verified head gave it; absent where it cannot be told now.
@@ -1266,8 +1271,8 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 	AddTool(catalog, &McpToolSpec[mcpEvsReposIn]{
 		Name: "evs_repos",
 		Tier: McpTierRead,
-		Description: "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. " +
-			"Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now. " +
+		Description: "Lists the repos this sidecar may read in the network, by name, id and kind, and whether it may write each. A repo that holds a password or a key is listed as locked, and no tool opens it. " +
+			"Each other repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now. " +
 			"store says where the network's store lives, read-only: its mode, its holder and whether it is reachable, the changes waiting for it, and whether it is full.",
 		// the listing names repos, each judged by the guard as it is named
 		Targets: func(call *McpCall, in *mcpEvsReposIn) ([]McpTarget, error) { return nil, nil },
@@ -1307,6 +1312,20 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			for repoId, remote := range network.EvsRepoRemotes(kinds) {
 				if row, ok := rows[repoId]; ok {
 					row.Url, row.RefMode = remote.Url, remote.RefMode
+				}
+			}
+		}
+		for _, repoId := range network.RepoIds() {
+			if network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_SECRET {
+				out.Repos = append(out.Repos, &mcpEvsRepoOut{RepoId: repoId.String(), Kind: mcpRepoKindName(protocol.RepoKind_REPO_KIND_SECRET), Locked: true})
+			}
+		}
+		if named, ok := call.Network.(mcpNamedNetwork); ok {
+			// a name is a help: without one the id still opens the repo
+			if names, err := named.PersonRepoNames(ctx); err == nil {
+				for _, row := range out.Repos {
+					repoId, _ := sidecar.ParseId(row.RepoId)
+					row.Name = names[repoId]
 				}
 			}
 		}

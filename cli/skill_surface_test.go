@@ -13,10 +13,11 @@ import (
 )
 
 var (
-	skillInlineCode  = regexp.MustCompile("`([^`\n]+)`")
-	skillBareCommand = regexp.MustCompile(`\bur[ \t]+[a-z][a-z0-9-]*(?:[ \t]+[^ \t\r\n,;()]+)*`)
-	skillArgument    = regexp.MustCompile(`<[^<>]+>`)
-	skillIdentifier  = regexp.MustCompile(`\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b`)
+	skillInlineCode    = regexp.MustCompile("`([^`\n]+)`")
+	skillBareCommand   = regexp.MustCompile(`\bur[ \t]+[a-z][a-z0-9-]*(?:[ \t]+[^ \t\r\n,;()]+)*`)
+	skillArgument      = regexp.MustCompile(`<[^<>]+>`)
+	skillOptionalValue = regexp.MustCompile(`--[a-z-]+\[=[^\]]*\]`)
+	skillIdentifier    = regexp.MustCompile(`\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b`)
 )
 
 // Answer codes and argument or result fields that the current skills mention.
@@ -37,8 +38,16 @@ func skillCommandRegistered(command string) bool {
 	if registered == nil {
 		return false
 	}
+	// docopt has no form for an option whose value may be left out, so the usage is read as the command writes the option
+	usage := skillOptionalValue.ReplaceAllStringFunc(registered.usage, func(option string) string {
+		name, _, _ := strings.Cut(option, "[=")
+		if slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, name+"=") }) {
+			return name + "=<value>"
+		}
+		return name
+	})
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	_, err := parser.ParseArgs("Usage:\n"+registered.usage+"\n", args[1:], "")
+	_, err := parser.ParseArgs("Usage:\n"+usage+"\n", args[1:], "")
 	return err == nil
 }
 

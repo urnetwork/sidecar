@@ -20,9 +20,11 @@ type testSkillsNetwork struct {
 	repoId   Id
 	runStore *RunStore
 	instance *SidecarInstance
+	// Why the person's repository can't be read.
+	failed error
 }
 
-func (self *testSkillsNetwork) repository(context.Context) (Id, error) { return self.repoId, nil }
+func (self *testSkillsNetwork) repository(context.Context) (Id, error) { return self.repoId, self.failed }
 
 func (self *testSkillsNetwork) makeRepository(context.Context) (Id, error) {
 	self.repoId, _ = self.evs.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
@@ -261,6 +263,16 @@ func TestSkillGetAndRemove(t *testing.T) {
 	}
 	if err := skills.Remove(ctx, "wick"); !errors.Is(err, ErrSkillAbsent) {
 		t.Errorf("removed twice: %v", err)
+	}
+}
+
+// Own skills that can't be read hide neither the library nor the switch.
+func TestSkillsViewSaysWhatItCan(t *testing.T) {
+	skills, network, _ := newTestSkills(t)
+	network.failed = errors.New("the storage is locked")
+	view, err := skills.View(t.Context(), Id{})
+	if err != nil || view.OwnProblem != "the storage is locked" || len(view.Own) != 0 || view.Library == nil || view.Library.Counter != 1 || view.DefaultOn != skills.settings.LibraryOn {
+		t.Errorf("%+v, %v", view, err)
 	}
 }
 

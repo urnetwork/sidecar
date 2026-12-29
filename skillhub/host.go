@@ -200,19 +200,24 @@ func (self *Host) Find(ctx context.Context, needed string, count int, own []*sid
 		// without it yet, own skills are all there is
 		pack = held
 	}
+	return findIn(needed, count, own, pack, self.settings.Pack), nil
+}
+
+// pack is nil where there is no library to search.
+func findIn(needed string, count int, own []*sidecar.SkillEntry, pack *skillpack.Pack, settings *skillpack.Settings) []*sidecar.SkillFound {
 	ownSkills := []*skillpack.OwnSkill{}
 	for _, text := range own {
 		ownSkills = append(ownSkills, skillpack.NewOwnSkill(text.Name, text.Description, text.Origin, text.Description+"\n"+text.Text))
 	}
 	found := []*sidecar.SkillFound{}
-	for _, one := range skillpack.Find(needed, ownSkills, pack, count, self.settings.Pack) {
+	for _, one := range skillpack.Find(needed, ownSkills, pack, count, settings) {
 		if one.Own != nil {
 			found = append(found, &sidecar.SkillFound{Name: one.Own.Name, Description: one.Own.Description, Origin: one.Own.Origin})
 			continue
 		}
 		found = append(found, foundOf(one.Library))
 	}
-	return found, nil
+	return found
 }
 
 func foundOf(skill *skillpack.Skill) *sidecar.SkillFound {
