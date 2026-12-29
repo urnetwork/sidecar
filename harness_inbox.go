@@ -94,12 +94,13 @@ func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*Harn
 	return nil
 }
 
-// Whether the run may read waiting: what isn't trusted taints it first, and waits on where that did not persist.
+// Whether the run may read waiting: what isn't trusted taints it first, and waits on where that did not persist. Its text
+// is one of the inputs that the automatic check reads (§27.6).
 func (self *harnessAgent) admitsInbox(ctx context.Context, waiting *harnessInboxMessage) bool {
 	if !waiting.untrusted {
 		return true
 	}
-	if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+	if err := self.run.taintReading(ctx, waiting.text); err != nil {
 		self.harness.log.Warningf("[harness]the run's taint did not persist, so a message stays in the inbox: %v", err)
 		return false
 	}

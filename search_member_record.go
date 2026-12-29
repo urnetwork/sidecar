@@ -40,16 +40,22 @@ func (self *memberSearchSource) heldStream(ctx context.Context, repo, ref Id) (*
 	if err != nil || key == nil || !memberSearchRecordKind(row.Kind) {
 		return nil, err
 	}
-	log, revision, _ := self.wholeLog(ctx, repo)
+	return self.heldScan(ctx, repo, ref, row.Kind, key)
+}
+
+// The scan of a stream over what the log's last sync left. A sync that reads on in the log before the scan opens may have
+// read a part of a push by then, and none of its erasures, so what it adds is left out as it is once the scan is open.
+func (self *memberSearchSource) heldScan(ctx context.Context, repo, ref Id, kind protocol.RepoKind, key *EvsRefKey) (*memberRecordSearchScan, error) {
+	log, revision, length := self.wholeLog(ctx, repo)
 	if log == nil {
 		return nil, nil
 	}
 	reader := self.record.Reader()
-	return self.recordScanOf(ctx, repo, ref, row.Kind, key, func(take func(log *recordReadLog)) error {
+	return self.recordScanOf(ctx, repo, ref, kind, key, func(take func(log *recordReadLog, length int)) error {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
 		if log.complete && log.viewRevision == revision {
-			take(log)
+			take(log, length)
 		}
 		return nil
 	})

@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -499,6 +500,64 @@ func TestAMoveIsUnpaidOnlyOnceOurServersSaidSo(t *testing.T) {
 				t.Errorf("our servers heard %v", served.reports)
 			}
 		})
+	})
+}
+
+// The hosted store hears of a payment some seconds after our servers do and refuses the files until then. The move of a
+// person who has paid never tells them that they haven't, and goes on within seconds of the store's news (HOME-7). A store
+// that keeps to its refusal is believed after a minute, and once it is over a later payment has its own minute.
+func TestAPaidMoveGoesOnOnceTheHostedStoreHeardOfIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		heard, tries := time.Time{}, 0
+		migration := testStorageMove(StorageMoveStagePay)
+		if err := mover.engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+		mover.set(func() {
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				tries += 1
+				if err := mover.step(migrationId, StorageMoveStageFiles); err != nil {
+					return err
+				}
+				if heard.IsZero() || time.Now().Before(heard) {
+					return storageUpgradeMissing(&EvsError{Status: http.StatusPaymentRequired, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT})
+				}
+				migration, err := mover.engine.Get(migrationId)
+				if err != nil {
+					return err
+				}
+				migration.State, migration.Stage = SidecarMigrationDone, ""
+				return mover.engine.save(migration)
+			}
+		})
+		waits := func(when string, want StorageMoveWait) {
+			t.Helper()
+			synctest.Wait()
+			if view := moves.View(migration.MigrationId); view.WaitsFor != want {
+				t.Fatalf("%s the move waits for %q, not %q, after %d tries", when, view.WaitsFor, want, tries)
+			}
+		}
+		// the store refuses for longer than its news takes
+		moves.goOn()
+		waits("right after the payment", StorageMoveWaitNone)
+		time.Sleep(storageMovePaidTimeout + storageMovePaidInterval)
+		waits("a minute after the payment", StorageMoveWaitPayment)
+		// our servers say so too, and then the person pays again
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesUnpaid}
+		})
+		time.Sleep(storageMoveSlowInterval + time.Second)
+		waits("while our servers say that it isn't paid", StorageMoveWaitPayment)
+		served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo} })
+		heard = time.Now().Add(10 * time.Second)
+		moves.goOn()
+		waits("right after the next payment", StorageMoveWaitNone)
+		time.Sleep(10*time.Second + storageMovePaidInterval)
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, migration.MigrationId, SidecarMigrationDone, "")
 	})
 }
 

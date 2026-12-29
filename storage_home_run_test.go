@@ -195,6 +195,33 @@ func TestAStorageHomeOfferSaysWhatCouldNotBeAsked(t *testing.T) {
 	}
 }
 
+// A storage that went to our servers from here is done for its person, while the store here is cleaned up for days: neither
+// what is left of it nor the storage itself is offered to move, and the person hears that something is still to be finished.
+func TestAStorageThatIsOnlyCleanedUpIsNotOfferedToMoveOn(t *testing.T) {
+	moves, mover, up := newTestStorageHomes(t, nil)
+	mover.set(func() { mover.look = &StorageHomeLook{Places: []*StorageHomePlace{{ClientId: NewId(), Name: "desk"}}} })
+	for _, c := range []struct {
+		state   SidecarMigrationState
+		blocked string
+	}{
+		{state: SidecarMigrationRunning, blocked: StorageMoveBlockedBusy},
+		{state: SidecarMigrationDone},
+	} {
+		migration := testStorageMove(StorageMoveStageCleaning)
+		migration.State = c.state
+		if err := up.engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+		for _, direction := range []StorageHomeDirection{StorageHomeFromServers, StorageHomeToDevice, StorageHomeToEnclave} {
+			look, err := moves.LookFor(t.Context(), direction)
+			if err != nil || look == nil || look.Blocked != c.blocked || (len(look.Places) == 0) != (c.blocked != "") {
+				t.Errorf("a clean-up that is %s, the way %s: %+v, %v", c.state, direction, look, err)
+			}
+		}
+		up.engine.forget(migration.MigrationId)
+	}
+}
+
 // A move is taken back until the change-over: the run ends first, and where it committed as it ended the move goes on.
 func TestAStorageHomeIsTakenBackUntilTheChangeOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

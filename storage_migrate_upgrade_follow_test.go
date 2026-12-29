@@ -251,3 +251,52 @@ func TestAnotherDeviceLeavesAHolderBackFromAnOlderCopy(t *testing.T) {
 		t.Fatalf("once api answers the hosted store is in use %t, api asked %d times", hosted, asked)
 	}
 }
+
+// A device that was away saved a file for the store another device holds, and that store moved up meanwhile. Back again it
+// looks at a start, and as a person opens the app: the hosted store is taken only once the file went, to where its repo is by
+// now, since nothing delivers it from there.
+func TestAnotherDeviceSendsWhatWaitsBeforeItTakesTheHostedStore(t *testing.T) {
+	net := newStorageJoinTestNet(t, "moved up with a queue", "store owner")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.owner))
+	follow := newStorageUpgradeFollowTest(t, net, false)
+	writer := newEvsTestWriter(t)
+	client := writer.test.client
+	follow.device.leg = &sidecarConnectLeg{sidecar: follow.device, components: []SidecarComponent{&EvsComponent{client: client}}}
+	repos := follow.device.hostedRepos()
+	repos.args.View = func() *storageHostedView { return nil }
+	repos.args.Evs = func() (StorageEndpoint, error) {
+		return StorageEndpoint{
+			Url: client.args.EvsUrl, Transport: client.args.Transport,
+			Token: client.args.ServiceToken, ForgetToken: client.args.ForgetServiceToken,
+		}, nil
+	}
+	handle := storageCurrentRemoteTestUse(t, writer.test, follow.device)
+	follow.holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	if result, err := writer.write(t, "docs/plan.md", []byte("written on the way")); err != nil || result.Queued == nil {
+		t.Fatalf("a file saved away from the store: %+v, %v", result, err)
+	}
+
+	follow.logStatus, follow.log = http.StatusOK, storageUpgradeFollowTestLog(t, net, net.log.Pin())
+	repos.add(writer.world.repoId)
+	for _, opened := range []bool{false, true} {
+		if opened {
+			follow.device.RefreshStoreJoin()
+		}
+		if _, asked, hosted := follow.pass(t); hosted || asked == 0 {
+			t.Fatalf("with %d changes waiting the hosted store is in use %t, and api asked %d times", client.QueueCount(), hosted, asked)
+		}
+	}
+	if err := client.SetStoreEndpoint(follow.device.CurrentStore().Evs()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Errorf("what waited, now that our servers have the storage: %v", err)
+	}
+	if version, _ := writer.world.head(); version != 1 || client.QueueCount() != 0 {
+		t.Errorf("our servers are at version %d, and %d changes wait", version, client.QueueCount())
+	}
+	if _, asked, hosted := follow.pass(t); !hosted || asked == 0 {
+		t.Fatalf("with nothing waiting the hosted store is in use %t, and api asked %d times", hosted, asked)
+	}
+}
