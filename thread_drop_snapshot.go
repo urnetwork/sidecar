@@ -696,7 +696,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 	if err := walk(".", false); err != nil {
 		return err
 	}
-	if err := self.digestRecent(ctx, view, time.Now()); err != nil {
+	if err := self.digestRecent(ctx, view, clockOrReal(settings.Scan.Git.Clock).Now()); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(changes)) {
