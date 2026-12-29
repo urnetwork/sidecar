@@ -15,6 +15,10 @@ import (
 	"time"
 )
 
+func init() {
+	scriptGuardRefusals = []error{errDaemonContentUntold, errDaemonContentVault, errDaemonContentUnnamed}
+}
+
 type ScriptCopyParams struct {
 	Network string `json:"network,omitempty"`
 	RepoId  Id     `json:"repo_id"`

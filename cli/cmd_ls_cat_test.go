@@ -6,7 +6,7 @@ import (
 )
 
 func TestUrEvsPathOfAnAddress(t *testing.T) {
-	const id = "01JZZZZZZZZZZZZZZZZZZZZZZZ"
+	const id = "019a0000-0000-7000-8000-000000000001"
 	for _, one := range []struct {
 		word, name, network string
 		ok                  bool

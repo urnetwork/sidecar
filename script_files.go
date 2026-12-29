@@ -248,6 +248,9 @@ func (self *scriptFiles) repoOf(repoId Id, action protocol.AclAction) (harnessEv
 	return repo, nil, err
 }
 
+// How the daemon's guard refuses an agent's call. Written only by the init of a build that has a daemon.
+var scriptGuardRefusals []error
+
 // What a file system would say of an error, nil where it has no word for it.
 func scriptRefusalOf(err error) *ScriptRefusal {
 	var guard *HarnessGuardError
@@ -263,7 +266,7 @@ func scriptRefusalOf(err error) *ScriptRefusal {
 			refusal.Path = conflict.Paths[0]
 		}
 		return refusal
-	case errors.Is(err, errDaemonContentUntold), errors.Is(err, errDaemonContentVault), errors.Is(err, errDaemonContentUnnamed):
+	case slices.ContainsFunc(scriptGuardRefusals, func(refusal error) bool { return errors.Is(err, refusal) }):
 		return &ScriptRefusal{Kind: ScriptDenied, Text: err.Error()}
 	}
 	return nil

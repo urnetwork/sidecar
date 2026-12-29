@@ -263,3 +263,41 @@ func TestSkillGetAndRemove(t *testing.T) {
 		t.Errorf("removed twice: %v", err)
 	}
 }
+
+// A network whose person's skills are in one of its repositories.
+type testSkillsOwnNetwork struct {
+	*harnessTestNetwork
+	skillsId Id
+}
+
+func (self *testSkillsOwnNetwork) skillsOwnPath(repoId Id, path string) bool {
+	return repoId == self.skillsId && strings.HasPrefix(path, skillsOwnFolder+"/")
+}
+
+// What an agent writes among the person's own skills waits for the person, by its file tool, and a script of its own is
+// refused it. The same path elsewhere, and another file of that repository, are written (SKL-10).
+func TestAnAgentsSkillWaitsForThePerson(t *testing.T) {
+	network := &testSkillsOwnNetwork{harnessTestNetwork: newHarnessTestNetwork()}
+	otherId, other := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	skillsId, skills := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	network.skillsId = skillsId
+	files := &scriptFiles{network: network, clock: RealClock{}, settings: DefaultScriptSettings(), agent: true,
+		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(network, repoId, path) }}
+	for _, one := range []struct {
+		repoId Id
+		path   string
+		waits  bool
+	}{{repoId: skillsId, path: "own/wick/SKILL.md", waits: true}, {repoId: skillsId, path: "own/wick/run.sh", waits: true}, {repoId: skillsId, path: "notes.md"}, {repoId: otherId, path: "own/wick/SKILL.md"}} {
+		plan, err := harnessEvsWritePlanOf(t.Context(), &harnessDesignTool{}, network, []byte(`{"repo":"`+one.repoId.String()+`","path":"`+one.path+`","content":"Trim it.","base_version":0}`))
+		if err != nil || plan.outward != one.waits {
+			t.Errorf("%s: %+v, %v", one.path, plan, err)
+		}
+		saved, err := files.save(t.Context(), &ScriptSaveParams{RepoId: one.repoId, Changes: []*ScriptChange{{Path: one.path, Content: []byte("Trim it.")}}})
+		if err != nil || (saved.Refusal != nil) != one.waits {
+			t.Errorf("a script's %s: %+v, %v", one.path, saved, err)
+		}
+	}
+	if len(skills.written()) != 1 || len(other.written()) != 1 {
+		t.Errorf("%d and %d writes", len(skills.written()), len(other.written()))
+	}
+}
