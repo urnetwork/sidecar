@@ -248,7 +248,7 @@ func (self *Subprotocol) SendEdge(ctx context.Context, clientId Id, messageType 
 		} else {
 			testHookBarrier("rpc.send_edge.after", barrierKey)
 		}
-	})
+	}, nil)
 }
 
 // The one place this layer hands connect an envelope: to destinationId, waiting at most timeout for

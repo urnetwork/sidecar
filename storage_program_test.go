@@ -374,17 +374,9 @@ func TestStorageProgramAsksItsSidecar(t *testing.T) {
 	}
 
 	remote.AloneEnded()
-	select {
-	case <-host.aloneEnded:
-	case <-t.Context().Done():
-		t.Fatal("the page wasn't told that the lock-down ended")
-	}
+	testAwait(t, host.aloneEnded, "word to the page that the lock-down ended")
 	remote.LogReleased()
-	select {
-	case <-host.logReleased:
-	case <-t.Context().Done():
-		t.Fatal("the page wasn't told that the log went to its next holder")
-	}
+	testAwait(t, host.logReleased, "word to the page that the log went to its next holder")
 
 	// a store that closed asks nobody
 	programs.page.hosts.remove(storeId)
