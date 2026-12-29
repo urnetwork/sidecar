@@ -1,5 +1,6 @@
 // §11.13.1's epochs row on T2: what waits for a path epoch's copy in an arriving repo doesn't wait in vain. A version that
-// waits has the copy queued, whatever became of an earlier request.
+// waits has the copy queued, whatever became of an earlier request, and a version that reuses another ref's waits for that
+// ref's copy.
 
 package evsservice
 
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -20,6 +22,16 @@ func (self *migrateFixture) copiesQueued() int {
 		}
 	}
 	return count
+}
+
+// The first version of another ref, which creates b in epoch 2 out of what version of a in the fixture's ref holds.
+func (self *migrateFixture) reusingBody(commitment []byte, epoch uint64, version uint64) *protocol.EvsReseedRequest {
+	plan := self.planAtTwo(commitment)
+	plan.RefId, plan.PathEpoch = testId("branch"), 2
+	plan.BaseVersion, plan.BaseChain = 0, sidecar.EvsChainStart(self.check.repoId, plan.RefId)
+	plan.Changes = append(plan.Changes, self.check.change(plan, epochPath(2, "b"), 0, 1))
+	plan.ReuseList = []*sidecar.EvsReuse{{RefId: self.check.refId, EntryVersion: version, TokenPath: epochPath(epoch, "a")}}
+	return self.reseedBody(plan)
 }
 
 // The request that a commit makes can be lost, and an arrival may have come to its path epoch before this store ran copies
@@ -42,5 +54,49 @@ func TestMigrateQueuesTheCopyThatAVersionWaitsFor(t *testing.T) {
 	fixture.requireCommitted(fixture.migrate(body), 5)
 	if queued := fixture.copiesQueued() - before; queued != 0 {
 		t.Fatalf("%d copies queued by a version that waits for none", queued)
+	}
+}
+
+// A version of another ref that reuses a path's content names it in that ref's epoch alone. Until the copy there has moved
+// the path, the version waits, refusing nothing; a source that no copy brings is refused as ever.
+func TestMigrateHoldsAReuseUntilItsSourcesCopyEnded(t *testing.T) {
+	fixture, commitment := newMigrateEpochFixture(t)
+	body := fixture.reusingBody(commitment, 2, 2)
+	before := fixture.copiesQueued()
+	reply := fixture.migrate(body)
+	requireRefusal(t, reply, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT)
+	if refusal := refusalOf(t, reply); refusal.GetRecorded() || refusal.GetRetryAfterMs() == 0 {
+		t.Fatalf("the refusal %v", refusal)
+	}
+	if queued := fixture.copiesQueued() - before; queued != 1 {
+		t.Fatalf("%d copies of the source's ref queued", queued)
+	}
+	if result, err := fixture.runCopy(nil); err != nil || !result.SourcesDropped {
+		t.Fatalf("the copy: %+v, %v", result, err)
+	}
+	fixture.requireCommitted(fixture.migrate(body), 1)
+
+	// one that the window still shows in its own epoch waits for nothing
+	shown, commitment := newMigrateEpochFixture(t)
+	shown.requireCommitted(shown.migrate(shown.reusingBody(commitment, 1, 2)), 1)
+
+	unknown, commitment := newMigrateEpochFixture(t)
+	if result, err := unknown.runCopy(nil); err != nil || !result.SourcesDropped {
+		t.Fatalf("the copy: %+v, %v", result, err)
+	}
+	requireRefusal(t, unknown.migrate(unknown.reusingBody(commitment, 2, 3)), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE)
+}
+
+// An ordinary push that reuses a path whose copy is under way gets the answer that its writer plans again on.
+func TestPushOfAReuseWhoseCopyRunsIsNoWait(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	commitment := fixture.committedEpochTwo()
+	fixture.awaitStepEights()
+	requireRefusal(t, fixture.pushed(fixture.reusingBody(commitment, 2, 2)), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE)
+	later := fixture.planAtTwo(commitment)
+	later.PathEpoch = 2
+	fixture.write(later, 2, "epoch 2", "a")
+	if reply := fixture.pushed(fixture.reseedBody(later)); reply.Code == http.StatusTooManyRequests {
+		t.Fatalf("an ordinary push waits: %v", refusalOf(t, reply))
 	}
 }

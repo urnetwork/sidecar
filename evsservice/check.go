@@ -82,6 +82,9 @@ type ReuseRead struct {
 	Epoch      uint64
 	DropMark   *protocol.EvsDropMark
 	HeadCached bool
+	// Its ref's head lists a path epoch's sources, so a source that step 4 found none of may still stand there under an
+	// older token path, which the reuse item doesn't name.
+	SourcesStand bool
 }
 
 // Classifies a push against the storage limit: QuotaGate, or a test's stand-in. Answers from memory.
