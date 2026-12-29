@@ -115,7 +115,7 @@ type harnessTerminalStatus struct {
 	profile string
 	// Who holds the TEE's machine and where its seller says it is (InferHolderLine), empty for a label with no TEE.
 	holder string
-	// What its check doesn't show of its GPUs, or their mode leaves open (AttestGpuNotes), empty for nothing.
+	// What is true of its GPUs (AttestGpuNotes), empty for nothing.
 	gpuNotes      string
 	chargeNanoUsd uint64
 	runNanoUsd    uint64
