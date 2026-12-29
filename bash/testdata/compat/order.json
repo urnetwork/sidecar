@@ -1,0 +1,166 @@
+[
+ {
+  "script": "sort words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -n mixed.txt",
+  "real": {
+   "stdout": "-3\n-3\n\nabc\n1e3\n2.5\n 4\n007\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2,2n -k1,1r table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\ncat 30\nbob 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -k3n colon.txt",
+  "real": {
+   "stdout": "bob:y:4\ndan:z:25\nann:x:30\ncat:x:100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort empty.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '' | sort -u",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort missing.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: cannot read: missing.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k0 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: field number is zero: invalid field specification '0'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort --no-such-option a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: unrecognized option '--no-such-option'\nTry 'sort --help' for more information.\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort dir",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: read failed: dir: Is a directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort noend.txt",
+  "real": {
+   "stdout": "first\nlast\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort newline.txt",
+  "real": {
+   "stdout": "\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -c words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: words.txt:2: disorder: apple\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort -u words.txt words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -o words.txt words.txt; cat words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0,
+   "changes": [
+    "file afde882e1b108cf1 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort -z < bin.dat | od -c",
+  "real": {
+   "stdout": "0000000   a  \\0   b 001 377  \\n 200   t   a   i   l  \\0\n0000014\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -c sorted.txt",
+  "real": {
+   "stdout": "      1 apple\n      1 banana\n      1 fig\n      1 pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq empty.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq missing.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq a.txt b.txt c.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: extra operand 'c.txt'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -i words.txt",
+  "real": {
+   "stdout": "pear\napple\nfig\npear\nbanana\nfig\nBanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\na' | uniq -c",
+  "real": {
+   "stdout": "      2 a\n",
+   "status": 0
+  }
+ }
+]

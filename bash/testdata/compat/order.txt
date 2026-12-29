@@ -1,0 +1,27 @@
+# Commands that put lines in order.
+
+## sort
+normal: sort words.txt
+normal: sort -n mixed.txt
+normal: sort -k2,2n -k1,1r table.txt
+normal: sort -t: -k3n colon.txt
+empty: sort empty.txt
+empty: printf '' | sort -u
+error: sort missing.txt
+error: sort -k0 a.txt
+error: sort --no-such-option a.txt
+error: sort dir
+corner: sort noend.txt
+corner: sort newline.txt
+corner: sort -c words.txt
+corner: sort -u words.txt words.txt
+corner: sort -o words.txt words.txt; cat words.txt
+corner: sort -z < bin.dat | od -c
+
+## uniq
+normal: uniq -c sorted.txt
+empty: uniq empty.txt
+error: uniq missing.txt
+error: uniq a.txt b.txt c.txt
+corner: uniq -i words.txt
+corner: printf 'a\na' | uniq -c
