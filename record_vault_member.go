@@ -3,9 +3,10 @@
 // The member's vault on an enrolled device (§11.12's owner-bound repos; RECORD.md 4.1). The record component runs it
 // beside the push loop, on each client generation, for as long as the network's verified config stands:
 //
-//	no vault    the first of the member's consented, not read_only devices to stand makes it (RecordVault.Ensure), with
-//	            no entry waiting: what a person saves first, a program, a thread or a setting, writes to the vault and
-//	            never spools, and an agent's deposit waits for a vault that only a device of its owner's may make
+//	no vault    where the log's end holds none (newestVault), the first of the member's consented, not read_only devices
+//	            to stand makes it (RecordVault.Ensure), with no entry waiting: what a person saves first, a program, a
+//	            thread or a setting, writes to the vault and never spools, and an agent's deposit waits for a vault that
+//	            only a device of its owner's may make
 //	admin       this device files RepoAdmin{add} for itself in the vault once it holds the key, as in a mailbox
 //	            (MailRepos.EnsureRepoAdmin), so erasure and retention never wait on the device that made the vault:
 //	            once in the vault's life (repo_admin_filed.go), so a device whose RepoAdmin was removed stays out until
@@ -97,6 +98,7 @@ func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsC
 		SidecarId: self.sidecarId,
 		Client:    evs,
 		Auth:      writer.auth,
+		Newest:    self.newestVault,
 		Authority: self,
 		Store:     writer.store,
 		Clock:     self.clock,
@@ -127,6 +129,23 @@ func (self *recordVaultMember) acl() *AclState {
 		return nil
 	}
 	return acl
+}
+
+// Reads the network's log to its end before a vault is begun. The state a start kept may lack the vault another of the
+// member's devices made since, and also that one of them just put an unfinished one away, which is left to that device.
+func (self *recordVaultMember) newestVault(ctx context.Context) error {
+	state, err := self.config.newestState(ctx)
+	if err != nil {
+		return err
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return err
+	}
+	if memberId, ok := self.vault.auth().Member(self.sidecarId); ok && self.replacedElsewhere(acl, memberId) {
+		return errRecordVaultUnfinished
+	}
+	return nil
 }
 
 // Looks at each entry of the network's log until ctx ends, and again after a failure.
