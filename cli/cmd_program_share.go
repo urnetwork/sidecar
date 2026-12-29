@@ -178,7 +178,7 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 		case sidecar.ProgramShareStatePending:
 			if !asked && result.ApprovalId != nil {
 				asked = true
-				where, err := urApproveInPlace(ctx, cli, *result.ApprovalId)
+				where, err := urApproveInPlace(ctx, cli, *result.ApprovalId, nil)
 				if err != nil {
 					return err
 				}

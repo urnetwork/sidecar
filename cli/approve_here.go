@@ -24,11 +24,15 @@ const (
 	urApproveElsewhere      = "on another approval-capable device"
 	// the daemon doesn't list the request
 	urApproveSomewhere = "on this computer or another device that can approve it"
+	// nowhere: the action went on meanwhile
+	urApproveWentOn = "went on"
 )
 
 // Where the request approvalId can be approved: on this computer, by its person, or elsewhere. What this computer just
-// filed reaches the daemon's list a moment later, about a second with hosted storage, so ur waits for it there.
-func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) string {
+// filed reaches the daemon's list a moment later, about a second with hosted storage, so ur waits for it there. A request
+// approved a moment ago never gets there, since the person ran ur approve and then the command again: again, nil for
+// none, asks for the action once more and says whether it went on, which ends the wait with urApproveWentOn.
+func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id, again func() bool) string {
 	networks := urApproveNetworks(ctx, cli)
 	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
 	defer cancel()
@@ -51,6 +55,9 @@ func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) stri
 			return urApproveSomewhere
 		case <-time.After(cli.settings.ApprovalSeenInterval):
 		}
+		if again != nil && again() {
+			return urApproveWentOn
+		}
 	}
 }
 
@@ -61,15 +68,20 @@ func urApproveCommand(approvalId sidecar.Id, place string) string {
 
 // urApproveCommand for a request that nobody was asked about yet.
 func urApproveWhere(ctx context.Context, cli *urCli, approvalId sidecar.Id) string {
-	return urApproveCommand(approvalId, urApprovePlace(ctx, cli, approvalId))
+	return urApproveCommand(approvalId, urApprovePlace(ctx, cli, approvalId, nil))
 }
 
 // Asks the person for approvalId on this command's terminal. where is "" once they approved it, and else what to run
 // instead: nobody was asked, since this computer can't or the command has no terminal, or this computer tried and could
-// not ask, which it says first. An error is the person's own no, or the end of ctx.
-func urApproveInPlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) (where string, err error) {
+// not ask, which it says first. An error is the person's own no, or the end of ctx. again is urApprovePlace's; where is ""
+// too once it went on.
+func urApproveInPlace(ctx context.Context, cli *urCli, approvalId sidecar.Id, again func() bool) (where string, err error) {
 	cli.waitedOn = append(cli.waitedOn, approvalId)
-	if place := urApprovePlace(ctx, cli, approvalId); place != urApproveOnThisComputer {
+	switch place := urApprovePlace(ctx, cli, approvalId, again); place {
+	case urApproveOnThisComputer:
+	case urApproveWentOn:
+		return "", nil
+	default:
 		return urApproveCommand(approvalId, place), ctx.Err()
 	}
 	tty, err := cli.openTty()
@@ -89,36 +101,16 @@ func urApproveInPlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) (w
 	return urApproveCommand(approvalId, urApproveElsewhere), nil
 }
 
-// Calls method, whose reply may name the approval it waits for, and once more after the person gave that approval here.
-// A reply that still names it says where to give it.
+// Calls method as callUrApproved does. A reply that still names an approval says where to give it.
 func callUrIdApproved(ctx context.Context, cli *urCli, method string, params *urIdParams, confirmed bool) (*urIdReply, error) {
 	reply := &urIdReply{}
-	if err := cli.callDaemon(ctx, method, params, confirmed, reply); err != nil || reply.ApprovalId == nil {
-		return reply, err
-	}
-	where, err := urApproveInPlace(ctx, cli, *reply.ApprovalId)
-	if err != nil || where != "" {
-		reply.approveWhere = where
-		return reply, err
-	}
-	// the approval, too, reaches what the daemon reads a moment after it was given
-	approvalId := *reply.ApprovalId
-	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
-	defer cancel()
-	for {
+	where, err := callUrApproved(ctx, cli, func() (*sidecar.Id, error) {
 		reply = &urIdReply{}
-		if err := cli.callDaemon(ctx, method, params, confirmed, reply); err != nil || reply.ApprovalId == nil || *reply.ApprovalId != approvalId {
-			return reply, err
-		}
-		select {
-		case <-waitCtx.Done():
-			if ctx.Err() != nil {
-				return reply, ctx.Err()
-			}
-			return reply, errUrApprovalUnseen
-		case <-time.After(cli.settings.ApprovalSeenInterval):
-		}
-	}
+		err := cli.callDaemon(ctx, method, params, confirmed, reply)
+		return reply.ApprovalId, err
+	})
+	reply.approveWhere = where
+	return reply, err
 }
 
 var errUrApprovalUnseen = errors.New("you approved it, and this computer hasn't read that back yet. Run the same command again in a moment")

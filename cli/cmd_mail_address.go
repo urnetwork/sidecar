@@ -196,7 +196,7 @@ func (self *urMailAddressReply) setReceiving(status *urMailStatusReply, err erro
 // Asks this computer's person whether it may receive the network's mail, as ur approve <approvalId> does. where is "" once
 // they said yes, and else the command that asks again. Their no leaves the address, and the request waiting.
 func askUrMailReceiving(ctx context.Context, cli *urCli, approvalId sidecar.Id) (where string, err error) {
-	where, err = urApproveInPlace(ctx, cli, approvalId)
+	where, err = urApproveInPlace(ctx, cli, approvalId, nil)
 	if err != nil && ctx.Err() == nil && urPersonSaidNo(err) {
 		return urApproveCommand(approvalId, urApproveOnThisComputer), nil
 	}
