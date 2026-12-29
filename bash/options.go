@@ -1,0 +1,171 @@
+package bash
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+)
+
+const (
+	readOnly    = os.O_RDONLY
+	writeNew    = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	writeAppend = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+)
+
+// The options a command takes, read as GNU's getopt_long reads them: short ones together, a value joined or next, a long
+// name cut short where it is still the only one, options after operands, and -- before words that begin with a dash.
+type optionSpec struct {
+	// The short options, one letter each, a colon after one that takes a value and two after one whose value is joined.
+	short string
+	// The long ones, each to the short letter or the name it means. "=" at its end takes a value, "?" one it may leave out.
+	long map[string]string
+	// Options end at the first operand, as for env and timeout.
+	inOrder bool
+	// A number for an option, as head -5.
+	number string
+	// The status of a mistake, 1 for none given.
+	usage int
+}
+
+func (self optionSpec) usageStatus() int {
+	if self.usage == 0 {
+		return 1
+	}
+	return self.usage
+}
+
+// One option as it was given.
+type option struct {
+	name  string
+	value string
+}
+
+// The options and operands of a call, in the order they were given.
+type options struct {
+	given    []option
+	operands []string
+}
+
+func (self *options) has(names ...string) bool {
+	return slices.ContainsFunc(self.given, func(given option) bool { return slices.Contains(names, given.name) })
+}
+
+// The last value given, otherwise where there is none.
+func (self *options) value(name string, otherwise string) string {
+	for i := len(self.given) - 1; 0 <= i; i-- {
+		if self.given[i].name == name {
+			return self.given[i].value
+		}
+	}
+	return otherwise
+}
+
+// The last given of some options that take each other's place, "" for none.
+func (self *options) last(names ...string) string {
+	for i := len(self.given) - 1; 0 <= i; i-- {
+		if slices.Contains(names, self.given[i].name) {
+			return self.given[i].name
+		}
+	}
+	return ""
+}
+
+func parseOptions(args []string, spec optionSpec) (*options, error) {
+	parsed := &options{}
+	for i := 0; i < len(args); i++ {
+		word := args[i]
+		switch {
+		case word == "--":
+			parsed.operands = append(parsed.operands, args[i+1:]...)
+			return parsed, nil
+		case strings.HasPrefix(word, "--"):
+			name, value, joined := strings.Cut(word[2:], "=")
+			given, takes, may, err := spec.longOption(name)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case joined && !takes && !may:
+				return nil, fmt.Errorf("option '--%s' doesn't allow an argument", name)
+			case takes && !joined:
+				if i+1 == len(args) {
+					return nil, fmt.Errorf("option '--%s' requires an argument", name)
+				}
+				i++
+				value = args[i]
+			}
+			parsed.given = append(parsed.given, option{name: given, value: value})
+		case spec.number != "" && 1 < len(word) && word[0] == '-' && isDigits(word[1:]):
+			parsed.given = append(parsed.given, option{name: spec.number, value: word[1:]})
+		case 1 < len(word) && word[0] == '-':
+			for rest := word[1:]; rest != ""; {
+				letter := rest[:1]
+				rest = rest[1:]
+				at := strings.Index(spec.short, letter)
+				if at < 0 || letter == ":" {
+					return nil, fmt.Errorf("invalid option -- '%s'", letter)
+				}
+				after := spec.short[at+1:]
+				given := option{name: letter}
+				switch {
+				case strings.HasPrefix(after, "::"):
+					given.value, rest = rest, ""
+				case strings.HasPrefix(after, ":"):
+					if rest == "" {
+						if i+1 == len(args) {
+							return nil, fmt.Errorf("option requires an argument -- '%s'", letter)
+						}
+						i++
+						rest = args[i]
+					}
+					given.value, rest = rest, ""
+				}
+				parsed.given = append(parsed.given, given)
+			}
+		default:
+			if spec.inOrder {
+				parsed.operands = append(parsed.operands, args[i:]...)
+				return parsed, nil
+			}
+			parsed.operands = append(parsed.operands, word)
+		}
+	}
+	return parsed, nil
+}
+
+// A long option by its name or the start of it.
+func (self optionSpec) longOption(name string) (given string, takes bool, may bool, err error) {
+	matches := []string{}
+	for long := range self.long {
+		plain := strings.TrimRight(long, "=?")
+		if plain == name {
+			matches = []string{long}
+			break
+		}
+		if name != "" && strings.HasPrefix(plain, name) {
+			matches = append(matches, long)
+		}
+	}
+	means := map[string]bool{}
+	for _, long := range matches {
+		means[self.long[long]] = true
+	}
+	switch {
+	case len(matches) == 0:
+		return "", false, false, fmt.Errorf("unrecognized option '--%s'", name)
+	case 1 < len(means):
+		return "", false, false, fmt.Errorf("option '--%s' is ambiguous", name)
+	}
+	long := matches[0]
+	given = self.long[long]
+	if given == "" {
+		return "", false, false, errors.New("option '--" + name + "' isn't supported here")
+	}
+	return given, strings.HasSuffix(long, "="), strings.HasSuffix(long, "?"), nil
+}
+
+func isDigits(text string) bool {
+	return text != "" && !strings.ContainsFunc(text, func(c rune) bool { return c < '0' || '9' < c })
+}

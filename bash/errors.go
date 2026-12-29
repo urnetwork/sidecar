@@ -1,0 +1,70 @@
+package bash
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"syscall"
+)
+
+// What Files answers beside io/fs's errors.
+var (
+	ErrIsDirectory  = errors.New("Is a directory")
+	ErrNotDirectory = errors.New("Not a directory")
+	ErrNotEmpty     = errors.New("Directory not empty")
+	ErrCrossDevice  = errors.New("Invalid cross-device link")
+	ErrLinkLoop     = errors.New("Too many levels of symbolic links")
+	ErrReadOnly     = errors.New("Read-only file system")
+	// The files have no such thing, as EVS has no owners.
+	ErrUnsupported = errors.New("Operation not supported")
+	// Someone else changed the file after this script read it.
+	ErrChanged = errors.New("the file changed since it was read")
+	// More than Settings.HoldByteCount at once.
+	errHoldLimit = errors.New("too large to hold in memory")
+	errLineLimit = errors.New("a line is too long")
+	errNoCommand = errors.New("No such file or directory")
+)
+
+// An error in the words GNU's commands use for it, without the path io/fs puts before it.
+func errorText(err error) string {
+	named := []error{ErrIsDirectory, ErrNotDirectory, ErrNotEmpty, ErrCrossDevice, ErrLinkLoop, ErrReadOnly, ErrUnsupported, ErrChanged}
+	for _, known := range named {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "No such file or directory"
+	case errors.Is(err, fs.ErrExist):
+		return "File exists"
+	case errors.Is(err, fs.ErrPermission):
+		return "Permission denied"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "Interrupted"
+	}
+	if pathError := (*fs.PathError)(nil); errors.As(err, &pathError) {
+		return pathError.Err.Error()
+	}
+	return err.Error()
+}
+
+// A system's error as one of this package's, for files that are on a disk.
+func systemError(err error) error {
+	for _, pair := range []struct {
+		number syscall.Errno
+		known  error
+	}{
+		{number: syscall.EISDIR, known: ErrIsDirectory},
+		{number: syscall.ENOTDIR, known: ErrNotDirectory},
+		{number: syscall.ENOTEMPTY, known: ErrNotEmpty},
+		{number: syscall.EXDEV, known: ErrCrossDevice},
+		{number: syscall.ELOOP, known: ErrLinkLoop},
+		{number: syscall.EROFS, known: ErrReadOnly},
+	} {
+		if errors.Is(err, pair.number) {
+			return &fs.PathError{Op: "open", Path: "", Err: pair.known}
+		}
+	}
+	return err
+}

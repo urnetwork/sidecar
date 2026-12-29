@@ -1,0 +1,155 @@
+// Package bash runs bash scripts inside this process (DESIGN-COMPUTE §61). The language is bash's, read by
+// mvdan.cc/sh. Every command is one of ours, no program is ever started, and the files are those a Files holds:
+//
+//	commands  the core Unix commands of this package, and those the caller adds (Args.Commands)
+//	files     Args.Files alone. The interpreter's own ways to the system are each taken by a hook in run.go
+//	ends      with the script, its context or a limit of Settings. Nothing goes on running after Run returns
+//
+// It imports nothing of sidecar's, so the root's Harness, the command line and the apps can each hold it to their own
+// files, commands and checks.
+//
+// Run is safe for concurrent use where its Files is.
+package bash
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"strings"
+	"time"
+
+	"mvdan.cc/sh/v3/interp"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// The exit statuses a shell gives of its own.
+const (
+	StatusUsage     = 2
+	StatusCannotRun = 126
+	StatusNotFound  = 127
+	StatusLimit     = 124
+)
+
+var (
+	// The script ran longer than Settings.RunTimeout.
+	ErrTimeout = errors.New("the script ran out of time")
+	// The script printed more than Settings.OutputByteCount.
+	ErrOutputLimit = errors.New("the script printed too much")
+	errNoFiles     = errors.New("bash needs files")
+)
+
+// What a script runs with.
+type Args struct {
+	// Nil takes DefaultSettings.
+	Settings *Settings
+	Files    Files
+	// Where it starts, absolute.
+	Dir string
+	// The environment it sees, and nothing of this process's.
+	Env map[string]string
+	// Commands beside this package's. One of the same name takes the core one's place.
+	Commands map[string]Command
+	// Called with the name of a command there is none of. The answer is said after "command not found", "" for nothing.
+	Missing func(name string) string
+	// What id, whoami and hostname answer, "" for "user" and "ur".
+	User string
+	Host string
+	// The time date and touch take, and the zone they write it in. Nil for the system's.
+	Now  func() time.Time
+	Zone *time.Location
+	// Nil is empty.
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// Runs a script and answers its exit status. An error is a limit it met or a caller's mistake, never the script's own
+// failure, which is a status and a line on Stderr.
+func Run(ctx context.Context, args *Args, text string) (int, error) {
+	if args == nil || args.Files == nil {
+		return StatusUsage, errNoFiles
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultSettings()
+	}
+	stdout, stderr := orDiscard(args.Stdout), orDiscard(args.Stderr)
+	if settings.ScriptByteCount < len(text) {
+		fmt.Fprintf(stderr, "bash: the script is longer than %d bytes\n", settings.ScriptByteCount)
+		return StatusUsage, nil
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "bash")
+	if err != nil {
+		fmt.Fprintln(stderr, syntaxText("bash", err))
+		return StatusUsage, nil
+	}
+
+	if text := prepare(file); text != "" {
+		fmt.Fprintf(stderr, "bash: %s\n", text)
+		return StatusUsage, nil
+	}
+
+	runCtx, cancel := context.WithTimeoutCause(ctx, settings.RunTimeout, ErrTimeout)
+	defer cancel()
+	stopCtx, stop := context.WithCancelCause(runCtx)
+	defer stop(nil)
+	budget := newOutputBudget(settings.OutputByteCount, func() { stop(ErrOutputLimit) })
+	defer budget.end()
+	shell := &shell{
+		settings: settings,
+		files:    newDeviceFiles(args.Files, settings),
+		commands: commandsWith(args.Commands),
+		missing:  args.Missing,
+		user:     cmp.Or(args.User, "user"),
+		host:     cmp.Or(args.Host, "ur"),
+		now:      args.Now,
+		zone:     args.Zone,
+	}
+	if shell.now == nil {
+		shell.now = time.Now
+	}
+	if shell.zone == nil {
+		shell.zone = time.Local
+	}
+	script := &script{shell: shell, name: "bash"}
+	runner, err := script.runner(&scriptArgs{
+		environ: environment{nameValues: args.Env}, dir: args.Dir, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
+	})
+	if err != nil {
+		return StatusUsage, err
+	}
+	err = runner.Run(stopCtx, file)
+	if cause := context.Cause(stopCtx); cause != nil {
+		return StatusLimit, cause
+	}
+	unsaved := shell.takeUnsaved()
+	if status := interp.ExitStatus(0); errors.As(err, &status) {
+		return int(status), nil
+	}
+	if err != nil {
+		// functions that call each other without an end
+		fmt.Fprintf(stderr, "bash: %s\n", errorText(err))
+		return 1, nil
+	}
+	if unsaved {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+// The core commands with the caller's over them.
+func commandsWith(added map[string]Command) map[string]Command {
+	nameCommands := maps.Clone(coreCommands())
+	maps.Copy(nameCommands, added)
+	return nameCommands
+}
+
+func orDiscard(writer io.Writer) io.Writer {
+	if writer == nil {
+		return io.Discard
+	}
+	return writer
+}

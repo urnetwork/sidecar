@@ -1,0 +1,165 @@
+package bash
+
+import (
+	"context"
+	"crypto/rand"
+	"io"
+	"io/fs"
+	"path"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The caller's files with the devices scripts name: /dev/null, /dev/zero, /dev/random and /dev/urandom, and a process
+// substitution's /dev/fd/N. A script's /dev/stdin, /dev/stdout and /dev/stderr are its own streams, which run.go opens.
+type deviceFiles struct {
+	Files
+	settings *Settings
+
+	stateLock sync.Mutex
+	namePipes map[string]*substitutionPipe
+}
+
+func newDeviceFiles(files Files, settings *Settings) *deviceFiles {
+	return &deviceFiles{Files: files, settings: settings, namePipes: map[string]*substitutionPipe{}}
+}
+
+const deviceFolder = "/dev"
+
+// The devices by name. Each reads as itself, and takes and drops what is written.
+var nameDevices = map[string]func() io.Reader{
+	"null":    func() io.Reader { return strings.NewReader("") },
+	"zero":    func() io.Reader { return zeroReader{} },
+	"random":  func() io.Reader { return rand.Reader },
+	"urandom": func() io.Reader { return rand.Reader },
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(buffer []byte) (int, error) {
+	clear(buffer)
+	return len(buffer), nil
+}
+
+// An open device.
+type deviceFile struct {
+	io.Reader
+}
+
+func (deviceFile) Write(data []byte) (int, error) { return len(data), nil }
+func (deviceFile) Close() error                   { return nil }
+
+func (self *deviceFiles) Open(ctx context.Context, name string, flag int) (File, error) {
+	device, ok := strings.CutPrefix(name, deviceFolder+"/")
+	if !ok {
+		return self.Files.Open(ctx, name, flag)
+	}
+	if read := nameDevices[device]; read != nil {
+		return deviceFile{Reader: read()}, nil
+	}
+	if pipe := self.pipe(name); pipe != nil {
+		return pipe.consumer(), nil
+	}
+	return nil, pathError("open", name, fs.ErrNotExist)
+}
+
+func (self *deviceFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
+	if info, ok, err := self.deviceInfo(name); ok {
+		return info, err
+	}
+	return self.Files.Stat(ctx, name)
+}
+
+func (self *deviceFiles) Lstat(ctx context.Context, name string) (fs.FileInfo, error) {
+	if info, ok, err := self.deviceInfo(name); ok {
+		return info, err
+	}
+	return self.Files.Lstat(ctx, name)
+}
+
+func (self *deviceFiles) deviceInfo(name string) (info fs.FileInfo, ok bool, err error) {
+	if name == deviceFolder {
+		return &Info{EntryName: "dev", FileMode: fs.ModeDir | 0o555}, true, nil
+	}
+	device, ok := strings.CutPrefix(name, deviceFolder+"/")
+	switch {
+	case !ok:
+		return nil, false, nil
+	case nameDevices[device] != nil:
+		return &Info{EntryName: device, FileMode: fs.ModeDevice | fs.ModeCharDevice | 0o666}, true, nil
+	case self.pipe(name) != nil:
+		return &Info{EntryName: path.Base(name), FileMode: fs.ModeNamedPipe | 0o600}, true, nil
+	}
+	return nil, true, pathError("stat", name, fs.ErrNotExist)
+}
+
+func (self *deviceFiles) pipe(name string) *substitutionPipe {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.namePipes[name]
+}
+
+// The devices are nobody's to change.
+func (self *deviceFiles) Remove(ctx context.Context, name string) error {
+	if name == deviceFolder || strings.HasPrefix(name, deviceFolder+"/") {
+		return pathError("remove", name, fs.ErrPermission)
+	}
+	return self.Files.Remove(ctx, name)
+}
+
+func (self *deviceFiles) SetTime(ctx context.Context, name string, changed time.Time) error {
+	if _, ok, err := self.deviceInfo(name); ok {
+		return err
+	}
+	return self.Files.SetTime(ctx, name, changed)
+}
+
+// One process substitution, `<(…)` or `>(…)`, in memory.
+type substitutionPipe struct {
+	reader *io.PipeReader
+	writer *io.PipeWriter
+	// Whether the script's inner commands write and the outer one reads.
+	inward bool
+}
+
+func (self *substitutionPipe) consumer() File {
+	if self.inward {
+		return &pipeFile{reader: self.reader}
+	}
+	return &pipeFile{writer: self.writer}
+}
+
+func (self *substitutionPipe) inner() File {
+	if self.inward {
+		return &pipeFile{writer: self.writer}
+	}
+	return &pipeFile{reader: self.reader}
+}
+
+// One end of a pipe.
+type pipeFile struct {
+	reader *io.PipeReader
+	writer *io.PipeWriter
+}
+
+func (self *pipeFile) Read(buffer []byte) (int, error) {
+	if self.reader == nil {
+		return 0, fs.ErrPermission
+	}
+	return self.reader.Read(buffer)
+}
+
+func (self *pipeFile) Write(data []byte) (int, error) {
+	if self.writer == nil {
+		return 0, fs.ErrPermission
+	}
+	return self.writer.Write(data)
+}
+
+func (self *pipeFile) Close() error {
+	if self.reader != nil {
+		return self.reader.Close()
+	}
+	return self.writer.Close()
+}

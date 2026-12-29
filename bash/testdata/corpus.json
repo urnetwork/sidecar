@@ -1,0 +1,756 @@
+[
+ {
+  "script": "cat a.txt",
+  "stdout": "alpha beta\ngamma\ndelta epsilon zeta\n",
+  "status": 0
+ },
+ {
+  "script": "cat -n a.txt b.txt",
+  "stdout": "     1\talpha beta\n     2\tgamma\n     3\tdelta epsilon zeta\n     4\tone\n     5\ttwo\n",
+  "status": 0
+ },
+ {
+  "script": "cat -A tabs.txt",
+  "stdout": "a^Ib^Ic$\n^Ilead^Itrail^I$\nlong word^Ix$\n",
+  "status": 0
+ },
+ {
+  "script": "cat -b blank.txt; cat -s blank.txt; cat -E noend.txt b.txt",
+  "stdout": "     1\tx\n\n\n\n     2\ty\n\n     3\tz\nx\n\ny\n\nz\nfirst$\nlastone$\ntwo$\n",
+  "status": 0
+ },
+ {
+  "script": "cat missing.txt a.txt; echo $?",
+  "stdout": "alpha beta\ngamma\ndelta epsilon zeta\n1\n",
+  "stderr": "cat: missing.txt: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "cat dir; echo $?",
+  "stdout": "1\n",
+  "stderr": "cat: dir: Is a directory\n",
+  "status": 0
+ },
+ {
+  "script": "printf 'x\\ny' | cat - a.txt",
+  "stdout": "x\nyalpha beta\ngamma\ndelta epsilon zeta\n",
+  "status": 0
+ },
+ {
+  "script": "cat < a.txt > copy.txt; cat copy.txt",
+  "stdout": "alpha beta\ngamma\ndelta epsilon zeta\n",
+  "status": 0
+ },
+ {
+  "script": "head -n 2 nums.txt; head -3 nums.txt; head -c 5 nums.txt",
+  "stdout": "1\n2\n1\n2\n3\n1\n2\n3",
+  "status": 0
+ },
+ {
+  "script": "tail -n 2 nums.txt; tail -3 nums.txt; tail -c 5 nums.txt; tail -n +8 nums.txt; tail +9 nums.txt",
+  "stdout": "9\n10\n8\n9\n10\n9\n10\n8\n9\n10\n9\n10\n",
+  "status": 0
+ },
+ {
+  "script": "head -n -7 nums.txt; tail -c +15 nums.txt",
+  "stdout": "1\n2\n3\n8\n9\n10\n",
+  "status": 0
+ },
+ {
+  "script": "head -n 1 a.txt b.txt; tail -qn 1 a.txt b.txt; head -v -n1 a.txt",
+  "stdout": "==> a.txt <==\nalpha beta\n\n==> b.txt <==\none\ndelta epsilon zeta\ntwo\n==> a.txt <==\nalpha beta\n",
+  "status": 0
+ },
+ {
+  "script": "head -n x a.txt; echo $?",
+  "stdout": "1\n",
+  "stderr": "head: invalid number of lines: 'x'\n",
+  "status": 0
+ },
+ {
+  "script": "head -c 1K nums.txt | wc -c",
+  "stdout": "21\n",
+  "status": 0
+ },
+ {
+  "script": "seq 100000 | head -n 1",
+  "stdout": "1\n",
+  "status": 0
+ },
+ {
+  "script": "tail -n 1 noend.txt; echo; tail -n 0 a.txt",
+  "stdout": "last\n",
+  "status": 0
+ },
+ {
+  "script": "wc a.txt; wc -l a.txt; wc -w < a.txt; wc -c a.txt b.txt; wc -lw a.txt nums.txt",
+  "stdout": " 3  6 36 a.txt\n3 a.txt\n6\n36 a.txt\n 8 b.txt\n44 total\n 3  6 a.txt\n10 10 nums.txt\n13 16 total\n",
+  "status": 0
+ },
+ {
+  "script": "wc missing.txt a.txt; echo $?",
+  "stdout": " 3  6 36 a.txt\n 3  6 36 total\n1\n",
+  "stderr": "wc: missing.txt: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "printf 'one two\\nthree' | wc; printf '' | wc -l; wc -L a.txt nums.txt",
+  "stdout": "      1       3      13\n0\n18 a.txt\n 2 nums.txt\n18 total\n",
+  "status": 0
+ },
+ {
+  "script": "tac nums.txt; tac noend.txt; echo; rev a.txt",
+  "stdout": "10\n9\n8\n7\n6\n5\n4\n3\n2\n1\nlastfirst\n\nateb ahpla\nammag\natez nolispe atled\n",
+  "status": 0
+ },
+ {
+  "script": "nl a.txt; nl -ba blank.txt; nl -w3 -s': ' a.txt; nl -v10 -i5 -nrz a.txt; nl -nln a.txt",
+  "stdout": "     1\talpha beta\n     2\tgamma\n     3\tdelta epsilon zeta\n     1\tx\n     2\t\n     3\t\n     4\t\n     5\ty\n     6\t\n     7\tz\n  1: alpha beta\n  2: gamma\n  3: delta epsilon zeta\n000010\talpha beta\n000015\tgamma\n000020\tdelta epsilon zeta\n1     \talpha beta\n2     \tgamma\n3     \tdelta epsilon zeta\n",
+  "status": 0
+ },
+ {
+  "script": "echo hi | tee x.txt y.txt; cat x.txt y.txt; echo more | tee -a x.txt >/dev/null; cat x.txt",
+  "stdout": "hi\nhi\nhi\nhi\nmore\n",
+  "status": 0
+ },
+ {
+  "script": "echo hi | tee dir; echo $?",
+  "stdout": "hi\n1\n",
+  "stderr": "tee: dir: Is a directory\n",
+  "status": 0
+ },
+ {
+  "script": "sort words.txt; sort -r words.txt; sort -u words.txt; sort -f words.txt",
+  "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\npear\npear\nfig\nfig\nfig\nbanana\napple\nBanana\nApple\nApple\nBanana\napple\nbanana\nfig\npear\nApple\napple\nBanana\nbanana\nfig\nfig\nfig\npear\npear\n",
+  "status": 0
+ },
+ {
+  "script": "sort -n mixed.txt; sort -rn mixed.txt; sort -g mixed.txt",
+  "stdout": "-3\n-3\n\nabc\n1e3\n2.5\n 4\n007\n9\n10\n10\n9\n007\n 4\n2.5\n1e3\nabc\n\n-3\n-3\n\nabc\n-3\n-3\n2.5\n 4\n007\n9\n10\n1e3\n",
+  "status": 0
+ },
+ {
+  "script": "sort -k2 table.txt; sort -k2,2n -k1,1r table.txt; sort -t: -k3n colon.txt; sort -t: -k2,2 -s colon.txt",
+  "stdout": "dan 100\nann 25\nbob 30\ncat 30\nann 4\nann 4\nann 25\ncat 30\nbob 30\ndan 100\nbob:y:4\ndan:z:25\nann:x:30\ncat:x:100\nann:x:30\ncat:x:100\nbob:y:4\ndan:z:25\n",
+  "status": 0
+ },
+ {
+  "script": "sort -h sizes.txt; sort -V versions.txt; sort -M months.txt",
+  "stdout": "0\n500\n1K\n3K\n10K\n2M\n1G\nv1.2\nv1.2.1\nv1.9\nv1.10\nv2.0~rc1\nv2.0\nxyz\njan\nFeb\nMar\nDEC\n",
+  "status": 0
+ },
+ {
+  "script": "sort -c nums.txt; echo $?; sort -c words.txt; echo $?",
+  "stdout": "1\n1\n",
+  "stderr": "sort: nums.txt:10: disorder: 10\nsort: words.txt:2: disorder: apple\n",
+  "status": 0
+ },
+ {
+  "script": "sort -o words.txt words.txt; cat words.txt",
+  "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+  "status": 0
+ },
+ {
+  "script": "sort -t: -k1.2,1.3 colon.txt; sort -b -k2 table.txt; sort -d words.txt",
+  "stdout": "dan:z:25\ncat:x:100\nann:x:30\nbob:y:4\ndan 100\nann 25\nbob 30\ncat 30\nann 4\nApple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+  "status": 0
+ },
+ {
+  "script": "sort missing.txt; echo $?",
+  "stdout": "2\n",
+  "stderr": "sort: cannot read: missing.txt: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "sort -nu mixed.txt; sort -k1,1 -u table.txt",
+  "stdout": "-3\nabc\n1e3\n2.5\n 4\n007\n9\n10\nann 4\nbob 30\ncat 30\ndan 100\n",
+  "status": 0
+ },
+ {
+  "script": "printf 'b\\0a\\0' | sort -z | tr '\\0' '\\n'",
+  "stdout": "a\nb\n",
+  "status": 0
+ },
+ {
+  "script": "sort words.txt | uniq; sort words.txt | uniq -c; sort words.txt | uniq -d; sort words.txt | uniq -u",
+  "stdout": "Apple\nBanana\napple\nbanana\nfig\npear\n      1 Apple\n      1 Banana\n      1 apple\n      1 banana\n      3 fig\n      2 pear\nfig\npear\nApple\nBanana\napple\nbanana\n",
+  "status": 0
+ },
+ {
+  "script": "sort -f words.txt | uniq -ic; uniq -f1 table.txt; uniq -w2 words.txt; uniq -s1 words.txt; sort words.txt | uniq -D",
+  "stdout": "      2 Apple\n      2 Banana\n      3 fig\n      2 pear\nbob 30\nann 4\ncat 30\nann 25\ndan 100\npear\napple\nApple\nfig\npear\nbanana\nfig\nBanana\npear\napple\nfig\npear\nbanana\nfig\nBanana\nfig\nfig\nfig\npear\npear\n",
+  "status": 0
+ },
+ {
+  "script": "uniq words.txt out.txt; cat out.txt",
+  "stdout": "pear\napple\nApple\nfig\npear\nbanana\nfig\nBanana\n",
+  "status": 0
+ },
+ {
+  "script": "cut -d: -f1 colon.txt; cut -d: -f2- colon.txt; cut -d: -f1,3 --output-delimiter=' ' colon.txt; cut -c1-3 a.txt; cut -c-2,4 a.txt",
+  "stdout": "ann\nbob\ncat\ndan\nx:30\ny:4\nx:100\nz:25\nann 30\nbob 4\ncat 100\ndan 25\nalp\ngam\ndel\nalh\ngam\ndet\n",
+  "status": 0
+ },
+ {
+  "script": "cut -f2 tabs.txt; cut -s -d: -f1 a.txt; cut -d: -f2 a.txt; cut --complement -d: -f2 colon.txt; cut -b2 a.txt",
+  "stdout": "b\nlead\nx\nalpha beta\ngamma\ndelta epsilon zeta\nann:30\nbob:4\ncat:100\ndan:25\nl\na\ne\n",
+  "status": 0
+ },
+ {
+  "script": "cut a.txt; echo $?; cut -f0 a.txt; echo $?",
+  "stdout": "1\n1\n",
+  "stderr": "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\ncut: fields are numbered from 1\nTry 'cut --help' for more information.\n",
+  "status": 0
+ },
+ {
+  "script": "paste a.txt b.txt; paste -d, a.txt b.txt nums.txt; paste -s a.txt; paste -sd+ nums.txt; seq 6 | paste - - -",
+  "stdout": "alpha beta\tone\ngamma\ttwo\ndelta epsilon zeta\t\nalpha beta,one,1\ngamma,two,2\ndelta epsilon zeta,,3\n,,4\n,,5\n,,6\n,,7\n,,8\n,,9\n,,10\nalpha beta\tgamma\tdelta epsilon zeta\n1+2+3+4+5+6+7+8+9+10\n1\t2\t3\n4\t5\t6\n",
+  "status": 0
+ },
+ {
+  "script": "paste -d'\\n' a.txt b.txt; paste -sd'\\0' a.txt",
+  "stdout": "alpha beta\none\ngamma\ntwo\ndelta epsilon zeta\n\nalpha betagammadelta epsilon zeta\n",
+  "status": 0
+ },
+ {
+  "script": "tr a-z A-Z < a.txt; tr -d aeiou < a.txt; tr -s ' ' < spaces.txt; tr -cd '[:digit:]' < mixed.txt; echo",
+  "stdout": "ALPHA BETA\nGAMMA\nDELTA EPSILON ZETA\nlph bt\ngmm\ndlt psln zt\na b c\n lead\n eight spaces\n1093250071343\n",
+  "status": 0
+ },
+ {
+  "script": "tr '[:lower:]' '[:upper:]' < a.txt; tr ' ' '\\n' < spaces.txt; echo hello | tr -s l; echo aabbcc | tr -s a-b x",
+  "stdout": "ALPHA BETA\nGAMMA\nDELTA EPSILON ZETA\na\n\nb\n\n\n\nc\n\n\n\nlead\n\n\n\n\n\n\n\n\neight\n\nspaces\nhelo\nxcc\n",
+  "status": 0
+ },
+ {
+  "script": "echo abc | tr abc 'x[y*]'; echo 'a-b' | tr -- -b _c; echo abc | tr -c b .; echo; echo hello | tr -t helo ab",
+  "stdout": "xyy\na_c\n.b..\nabllo\n",
+  "status": 0
+ },
+ {
+  "script": "echo a | tr; echo $?; echo 'x' | tr 'z-a' b; echo $?",
+  "stdout": "1\n1\n",
+  "stderr": "tr: missing operand\nTry 'tr --help' for more information.\ntr: range-endpoints of 'z-a' are in reverse collating sequence order\n",
+  "status": 0
+ },
+ {
+  "script": "sort words.txt > s1; sort -u words.txt > s2; comm s1 s2; comm -12 s1 s2; comm -23 s1 s2; comm -3 s1 s2",
+  "stdout": "\t\tApple\n\t\tBanana\n\t\tapple\n\t\tbanana\n\t\tfig\nfig\nfig\n\t\tpear\npear\nApple\nBanana\napple\nbanana\nfig\npear\nfig\nfig\npear\nfig\nfig\npear\n",
+  "status": 0
+ },
+ {
+  "script": "join -t: colon.txt colon2.txt; join -t: -a1 colon.txt colon2.txt; join -t: -v2 colon.txt colon2.txt; join -t: -o 1.1,2.2 colon.txt colon2.txt",
+  "stdout": "ann:x:30:red\ncat:x:100:blue\nann:x:30:red\nbob:y:4\ncat:x:100:blue\ndan:z:25\neve:green\nann:red\ncat:blue\n",
+  "status": 0
+ },
+ {
+  "script": "join -t: -a1 -e NONE -o 0,2.2 colon.txt colon2.txt",
+  "stdout": "ann:red\nbob:NONE\ncat:blue\ndan:NONE\n",
+  "status": 0
+ },
+ {
+  "script": "fold -w 10 long.txt; fold -s -w 12 long.txt; expand tabs.txt; expand -t4 tabs.txt; expand tabs.txt | unexpand -a; unexpand spaces.txt",
+  "stdout": "the quick \nbrown fox \njumps over\n the lazy \ndog and ru\nns\nthe quick \nbrown fox \njumps over \nthe lazy \ndog and runs\na       b       c\n        lead    trail   \nlong word       x\na   b   c\n    lead    trail   \nlong word   x\na\tb\tc\n\tlead\ttrail\t\nlong word\tx\na  b    c\n   lead\n\teight  spaces\n",
+  "status": 0
+ },
+ {
+  "script": "cp a.txt c.txt; cat c.txt; cp a.txt b.txt dir; ls dir; cp -r dir dir2; ls -R dir2; cp dir dir3; echo $?",
+  "stdout": "alpha beta\ngamma\ndelta epsilon zeta\na.txt\nb.txt\nin.txt\ndir2:\na.txt\nb.txt\nin.txt\n1\n",
+  "stderr": "cp: -r not specified; omitting directory 'dir'\n",
+  "status": 0
+ },
+ {
+  "script": "cp a.txt missing/x; echo $?; cp missing.txt x; echo $?; cp a.txt b.txt c.txt; echo $?; cp a.txt a.txt; echo $?",
+  "stdout": "1\n1\n1\n1\n",
+  "stderr": "cp: cannot create regular file 'missing/x': No such file or directory\ncp: cannot stat 'missing.txt': No such file or directory\ncp: target 'c.txt': No such file or directory\ncp: 'a.txt' and 'a.txt' are the same file\n",
+  "status": 0
+ },
+ {
+  "script": "cp -v a.txt c.txt; cp -rv dir dir4 | sort; cp -n b.txt a.txt; cat a.txt",
+  "stdout": "'a.txt' -> 'c.txt'\n'dir' -> 'dir4'\n'dir/.hid' -> 'dir4/.hid'\n'dir/in.txt' -> 'dir4/in.txt'\nalpha beta\ngamma\ndelta epsilon zeta\n",
+  "status": 0
+ },
+ {
+  "script": "mv a.txt z.txt; ls; mv z.txt dir; ls dir; mv dir dir9; ls; mv missing.txt x; echo $?; mv dir9 dir9/sub; echo $?",
+  "stdout": "b.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\nz.txt\nin.txt\nz.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir9\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\n1\n1\n",
+  "stderr": "mv: cannot stat 'missing.txt': No such file or directory\nmv: cannot move 'dir9' to a subdirectory of itself, 'dir9/sub'\n",
+  "status": 0
+ },
+ {
+  "script": "mv -v b.txt q.txt; mv -n q.txt nums.txt; ls",
+  "stdout": "renamed 'b.txt' -> 'q.txt'\na.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nq.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\n",
+  "status": 0
+ },
+ {
+  "script": "rm a.txt; ls; rm a.txt; echo $?; rm -f a.txt; echo $?; rm dir; echo $?; rm -r dir; ls; rm -rv link 2>&1; rm; echo $?",
+  "stdout": "b.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\n1\n0\n1\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\nremoved 'link'\n1\n",
+  "stderr": "rm: cannot remove 'a.txt': No such file or directory\nrm: cannot remove 'dir': Is a directory\nrm: missing operand\nTry 'rm --help' for more information.\n",
+  "status": 0
+ },
+ {
+  "script": "rm -d dir; echo $?; mkdir e; rm -d e; ls -d e; echo $?",
+  "stdout": "1\n2\n",
+  "stderr": "rm: cannot remove 'dir': Directory not empty\nls: cannot access 'e': No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "mkdir n; mkdir n; echo $?; mkdir -p n/a/b; ls -R n; mkdir x/y; echo $?; mkdir -pv p/q; rmdir n; echo $?; rmdir n/a/b; rmdir -p n/a; ls",
+  "stdout": "1\nn:\na\n\nn/a:\nb\n\nn/a/b:\n1\nmkdir: created directory 'p'\nmkdir: created directory 'p/q'\n1\na.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\np\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\n",
+  "stderr": "mkdir: cannot create directory 'n': File exists\nmkdir: cannot create directory 'x/y': No such file or directory\nrmdir: failed to remove 'n': Directory not empty\n",
+  "status": 0
+ },
+ {
+  "script": "touch new; ls new; wc -c new; touch -c absent; ls absent; echo $?; touch -d '2024-05-06 07:08:09' new; date -r new '+%F %T'; touch missing/x; echo $?",
+  "stdout": "new\n0 new\n2\n2024-05-06 07:08:09\n1\n",
+  "stderr": "ls: cannot access 'absent': No such file or directory\ntouch: cannot touch 'missing/x': No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "touch -t 202401020304.05 new; stat -c '%Y %s %F' new; touch -r new other; stat -c %Y other",
+  "stdout": "1704164645 0 regular empty file\n1704164645\n",
+  "status": 0
+ },
+ {
+  "script": "ln -s a.txt l; cat l; readlink l; readlink a.txt; echo $?; realpath l; readlink -f l; ln -s nowhere broken; cat broken; echo $?; realpath broken; realpath -e broken; echo $?",
+  "stdout": "alpha beta\ngamma\ndelta epsilon zeta\na.txt\n1\n/tmp/w/a.txt\n/tmp/w/a.txt\n1\n/tmp/w/nowhere\n1\n",
+  "stderr": "cat: broken: No such file or directory\nrealpath: broken: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "ln -s a.txt l; ln -s b.txt l; echo $?; ln -sf b.txt l; cat l; mkdir k; ln -s ../a.txt k; cat k/a.txt; ln -sr a.txt k/r; readlink k/r",
+  "stdout": "1\none\ntwo\nalpha beta\ngamma\ndelta epsilon zeta\n../a.txt\n",
+  "stderr": "ln: failed to create symbolic link 'l': File exists\n",
+  "status": 0
+ },
+ {
+  "script": "ln -s loop2 loop1; ln -s loop1 loop2; cat loop1; echo $?; realpath --relative-to=dir a.txt; realpath -m no/such/../thing; realpath -s l",
+  "stdout": "1\n../a.txt\n/tmp/w/no/thing\n/tmp/w/l\n",
+  "stderr": "cat: loop1: Too many levels of symbolic links\n",
+  "status": 0
+ },
+ {
+  "script": "ls; ls -1; ls -a dir; ls -A dir; ls -r; ls -d dir; ls -F; ls -p; ls a.txt dir; ls missing.txt; echo $?; ls -m",
+  "stdout": "a.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\na.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\n.\n..\n.hid\nin.txt\n.hid\nin.txt\nwords.txt\nversions.txt\ntree\ntabs.txt\ntable.txt\nspaces.txt\nsizes.txt\nnums.txt\nnoend.txt\nmonths.txt\nmixed.txt\nlong.txt\nlink\ndir\ncolon2.txt\ncolon.txt\nblank.txt\nb.txt\na.txt\ndir\na.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir/\nlink@\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree/\nversions.txt\nwords.txt\na.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir/\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree/\nversions.txt\nwords.txt\na.txt\n\ndir:\nin.txt\n2\na.txt, b.txt, blank.txt, colon.txt, colon2.txt, dir, link, long.txt, mixed.txt,\nmonths.txt, noend.txt, nums.txt, sizes.txt, spaces.txt, table.txt, tabs.txt,\ntree, versions.txt, words.txt\n",
+  "stderr": "ls: cannot access 'missing.txt': No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "ls -R; ls -S; ls -d */; ls *.txt | head -3; ls -X; ls --group-directories-first",
+  "stdout": ".:\na.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\ndir\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\ntree\nversions.txt\nwords.txt\n\n./dir:\nin.txt\n\n./tree:\nconf.ini\ndocs\nempty\nsrc\n\n./tree/docs:\nreadme.md\n\n./tree/src:\nmain.go\npkg\n\n./tree/src/pkg:\nadd.go\ndir\ntree\nlong.txt\nwords.txt\nspaces.txt\nversions.txt\na.txt\ncolon.txt\ntable.txt\nmixed.txt\ntabs.txt\ncolon2.txt\nsizes.txt\nnums.txt\nmonths.txt\nblank.txt\nnoend.txt\nb.txt\nlink\ndir/\ntree/\na.txt\nb.txt\nblank.txt\ndir\nlink\ntree\na.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\nversions.txt\nwords.txt\ndir\ntree\na.txt\nb.txt\nblank.txt\ncolon.txt\ncolon2.txt\nlink\nlong.txt\nmixed.txt\nmonths.txt\nnoend.txt\nnums.txt\nsizes.txt\nspaces.txt\ntable.txt\ntabs.txt\nversions.txt\nwords.txt\n",
+  "status": 0
+ },
+ {
+  "script": "stat -c '%n %s %F' a.txt dir link; stat -L -c %F link; stat --printf='%s\\n' a.txt; stat missing.txt; echo $?",
+  "stdout": "a.txt 36 regular file\ndir 4096 directory\nlink 5 symbolic link\nregular file\n36\n1\n",
+  "stderr": "stat: cannot statx 'missing.txt': No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "basename /a/b/c.txt; basename /a/b/c.txt .txt; basename -s .txt a.txt b.txt; basename -a x/y z/; basename /; dirname /a/b/c; dirname a; dirname a/b/; dirname /; dirname /a a/b",
+  "stdout": "c.txt\nc\na\nb\ny\nz\n/\n/a/b\n.\na\n/\n/\na\n",
+  "status": 0
+ },
+ {
+  "script": "basename; echo $?; dirname; echo $?",
+  "stdout": "1\n1\n",
+  "stderr": "basename: missing operand\nTry 'basename --help' for more information.\ndirname: missing operand\nTry 'dirname --help' for more information.\n",
+  "status": 0
+ },
+ {
+  "script": "seq 3; seq 2 5; seq 1 2 7; seq 5 -2 1; seq -s, 5; seq -w 8 11; seq 0.5 0.5 2; seq -f 'n%03g' 3; seq 3 1; seq -5 -3; seq 1 0 5; echo $?; seq x; echo $?; seq -w -5 5 5",
+  "stdout": "1\n2\n3\n2\n3\n4\n5\n1\n3\n5\n7\n5\n3\n1\n1,2,3,4,5\n08\n09\n10\n11\n0.5\n1.0\n1.5\n2.0\nn001\nn002\nn003\n-5\n-4\n-3\n1\n1\n-5\n00\n05\n",
+  "stderr": "seq: invalid Zero increment value: '0'\nTry 'seq --help' for more information.\nseq: invalid floating point argument: 'x'\nTry 'seq --help' for more information.\n",
+  "status": 0
+ },
+ {
+  "script": "factor 12 97 1 0 4294967297; factor x; echo $?; yes | head -n 2; yes a b | head -n 1; true; echo $?; false; echo $?",
+  "stdout": "12: 2 2 3\n97: 97\n1:\n0:\n4294967297: 641 6700417\n1\ny\ny\na b\n0\n1\n",
+  "stderr": "factor: 'x' is not a valid positive integer\n",
+  "status": 0
+ },
+ {
+  "script": "date -u -d @0; date -d '2024-02-29 13:05:09' '+%Y-%m-%d %H:%M:%S %j %a %A %b %B %y %e %I %p %u %w %U %V %W %s'; date -d 2024-01-31 +%x; date -Id -d 2024-03-01; date -Is -d '2024-03-01 10:00'; date -R -d '2024-03-01 10:00'",
+  "stdout": "Thu Jan  1 00:00:00 UTC 1970\n2024-02-29 13:05:09 060 Thu Thursday Feb February 24 29 01 PM 4 4 08 09 09 1709211909\n01/31/24\n2024-03-01\n2024-03-01T10:00:00+00:00\nFri, 01 Mar 2024 10:00:00 +0000\n",
+  "status": 0
+ },
+ {
+  "script": "date -d '2024-01-31 +1 day' +%F; date -d '2024-03-10 2 weeks ago' +%F; date -d '2024-01-15 +2 months' +%F; date -d 'nonsense words'; echo $?; date -d '2024-05-01 yesterday' +%F; date -d '1 May 2024' +%F; date -d '2024-05-06T07:08:09Z' +%s; date +%-d -d 2024-05-06; date -d '2024-05-06' '+%-m/%-d/%y %k|%l'",
+  "stdout": "2024-02-01\n2024-02-25\n2024-03-15\n1\n2024-04-30\n2024-05-01\n1714979289\n6\n5/6/24  0|12\n",
+  "stderr": "date: invalid date 'nonsense words'\n",
+  "status": 0
+ },
+ {
+  "script": "env -i A=1 B=2; env -i A=1 printenv A; A=5 printenv A; printenv NOPE; echo $?; env nosuch; echo $?; X=1; export X; printenv X",
+  "stdout": "A=1\nB=2\n1\n5\n1\n127\n1\n",
+  "stderr": "env: 'nosuch': No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "timeout 5 echo ok; timeout 0.1 sleep 5; echo $?; timeout 5 false; echo $?; timeout x echo; echo $?",
+  "stdout": "ok\n124\n1\n125\n",
+  "stderr": "timeout: invalid time interval 'x'\nTry 'timeout --help' for more information.\n",
+  "status": 0
+ },
+ {
+  "script": "for i in 1 2 3; do echo $i; done | paste -sd,; x=$(cat a.txt | wc -l); echo $((x + 1)); [ -f a.txt ] && echo file; [ -d dir ] && echo folder; [ -L link ] && echo link; [ -e none ] || echo none; [ -s a.txt ] && echo filled",
+  "stdout": "1,2,3\n4\nfile\nfolder\nlink\nnone\nfilled\n",
+  "status": 0
+ },
+ {
+  "script": "while read -r a b; do echo \"$b $a\"; done < table.txt; cat <<X | sort -r\nb\na\nX",
+  "stdout": "30 bob\n4 ann\n30 cat\n25 ann\n100 dan\nb\na\n",
+  "status": 0
+ },
+ {
+  "script": "diff_like() { [ \"$1\" = \"$2\" ]; }; diff_like a a && echo same; set -- p q r; echo $# $2; shift; echo $1; echo \"${1:-none} ${9:-none}\"; s=hello.txt; echo ${s%.txt} ${s#he} ${s/l/L} ${s//l/L} ${s^^} ${#s} ${s:1:3}",
+  "stdout": "same\n3 q\nq\nq none\nhello llo.txt heLlo.txt heLLo.txt HELLO.TXT 9 ell\n",
+  "status": 0
+ },
+ {
+  "script": "cd dir; pwd; ls; cd ..; pwd; cd missing; echo $?; cd -; echo *.txt; echo d*; shopt -s nullglob; echo zz*; mapfile -t rows < table.txt; echo ${#rows[@]} \"${rows[1]}\"",
+  "stdout": "/tmp/w/dir\nin.txt\n/tmp/w\n1\n/tmp/w/dir\nin.txt\nd*\n\n0 \n",
+  "stderr": "bash: line 1: cd: missing: No such file or directory\nbash: line 1: table.txt: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "nosuch; echo $?; ./a.txt; echo $?; echo a > /dev/null; echo b >&2; cat /dev/null | wc -c; head -c 3 /dev/zero | wc -c; cat <(echo in) <(echo two); exit 7",
+  "stdout": "127\n126\n0\n3\nin\ntwo\n",
+  "stderr": "bash: line 1: nosuch: command not found\nbash: line 1: ./a.txt: Permission denied\nb\n",
+  "status": 7
+ },
+ {
+  "script": "set -e; echo one; false; echo two",
+  "stdout": "one\n",
+  "status": 1
+ },
+ {
+  "script": "set -o pipefail; false | true; echo $?; trap 'echo bye' EXIT; echo x | while read -r v; do echo \"got $v\"; done; case abc in a*) echo starts;; esac; printf '%05d|%-5s|%x\\n' 42 ab 255; echo -e 'a\\tb'; echo $'q\\x41'; echo {1..5} {a..c}{1,2}",
+  "stdout": "1\ngot x\nstarts\n00042|ab   |ff\na\tb\nqA\n1 2 3 4 5 a1 a2 b1 b2 c1 c2\nbye\n",
+  "status": 0
+ },
+ {
+  "script": "echo old > f; echo new >> f; cat f; echo x > dir; echo $?; cat < missing.txt; echo $?; { echo out; echo err >&2; } > both.txt 2>&1; cat both.txt; echo $(( 7 / 2 )) $(( 7 % 3 )) $(( 1 << 4 ))",
+  "stdout": "old\nnew\n1\n1\nout\nerr\n3 1 16\n",
+  "stderr": "bash: line 1: dir: Is a directory\nbash: line 1: missing.txt: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "printf '#!/bin/bash\\necho \"$0 $# $2\"\\nnosuch\\nexit 3\\n' > s.sh; bash s.sh a 'b c'; echo $?; chmod +x s.sh; ./s.sh x y z; echo $?; bash -c 'echo $0 $1; exit 4' name one; echo $?; bash missing.sh; echo $?; echo 'echo from $1' | bash -s stdin",
+  "stdout": "s.sh 2 b c\n3\n./s.sh 3 y\n3\nname one\n4\n127\nfrom stdin\n",
+  "stderr": "s.sh: line 3: nosuch: command not found\n./s.sh: line 3: nosuch: command not found\nbash: missing.sh: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "printf '#!/bin/sh\\necho $V; V=2; cd dir\\n' > v.sh; chmod 755 v.sh; V=1; ./v.sh; export V; ./v.sh; echo $V; . ./v.sh; pwd; bash -e -c 'false; echo no'; echo $?; bash -c 'if' 2>/dev/null; echo $?",
+  "stdout": "\n1\n1\n1\n/tmp/w/dir\n1\n2\n",
+  "status": 0
+ },
+ {
+  "script": "env printf '%s\\n' x; env pwd; env test -d dir; echo $?; env [ a = b ]; echo $?; timeout 2 bash -c 'echo in; exit 5'; echo $?; printf '#!/usr/bin/env nosuch\\n' > n.sh; chmod +x n.sh; ./n.sh 2>/dev/null; echo $?",
+  "stdout": "x\n/tmp/w\n0\n1\nin\n5\n127\n",
+  "status": 0
+ },
+ {
+  "script": "cd missing 2>/dev/null; echo $?; cd a.txt; echo $?; f() { cd dir && pwd; }; f; (cd ..; pwd); pwd; echo x 2>/dev/null > missing/x; echo $?",
+  "stdout": "1\n1\n/tmp/w/dir\n/tmp/w\n/tmp/w/dir\n1\n",
+  "stderr": "bash: line 1: cd: a.txt: Not a directory\n",
+  "status": 0
+ },
+ {
+  "script": "printf '=%.0s' {1..5}; echo; printf '%0.s-' {1..5}; echo; printf '%s\\n' a b c; printf '%d %i %o %X %#x %+d % d\\n' 10 011 8 255 255 5 5; printf '%5.2f|%-8s|%08.3f|%e|%g\\n' 3.14159 ab 2.5 12345.678 0.0001",
+  "stdout": "=====\n-----\na\nb\nc\n10 9 10 FF 0xff +5  5\n 3.14|ab      |0002.500|1.234568e+04|0.0001\n",
+  "status": 0
+ },
+ {
+  "script": "printf '%c%c\\n' hello x; printf '%%|%5d|%-5d|%05d\\n' 42 42 42; printf '%b' 'a\\tb\\n'; printf '%q %q\\n' 'a b' \"it's\"; printf 'no newline'; echo; printf '%s %s\\n' one; printf '%*d|%-*d|\\n' 5 42 5 42; printf '\\x41\\101\\n'",
+  "stdout": "hx\n%|   42|42   |00042\na\tb\na\\ b it\\'s\nno newline\none \n   42|42   |\nAA\n",
+  "status": 0
+ },
+ {
+  "script": "printf '%d\\n' abc; echo $?; printf '%d\\n' \"'A\"; printf -v v '%03d' 7; echo $v; printf '%s' ''; printf '%.3s|\\n' abcdef; printf '%x\\n' -1; printf '%(%Y)T\\n' 0; printf '%u\\n' 5",
+  "stdout": "0\n1\n65\n007\nabc|\nffffffffffffffff\n1970\n5\n",
+  "stderr": "bash: line 1: printf: abc: invalid number\n",
+  "status": 0
+ },
+ {
+  "script": "command -v cat; command -v nosuch; echo $?; command -v cd; type -t cat; type -t cd; f() { :; }; type -t f; type nosuch 2>/dev/null; echo $?; command cat b.txt; which cat; hash cat; echo $?; if ! command -v jqq >/dev/null 2>&1; then echo absent; fi; builtin echo b",
+  "stdout": "/usr/bin/cat\n1\ncd\nfile\nbuiltin\nfunction\n1\none\ntwo\n/usr/bin/cat\n0\nabsent\nb\n",
+  "status": 0
+ },
+ {
+  "script": "a=(x 'y z' w); echo ${#a[@]} \"${a[1]}\" \"${a[@]}\" \"${!a[@]}\" \"${a[-1]}\" \"${a[@]:1:2}\"; a+=(new); a[7]=far; echo \"${!a[@]}\"; unset 'a[0]'; echo \"${a[*]}\"; for i in \"${a[@]}\"; do echo \"<$i>\"; done; IFS=,; echo \"${a[*]}\"",
+  "stdout": "3 y z x y z w 0 1 2 w y z w\n0 1 2 3 7\ny z w new far\n<y z>\n<w>\n<new>\n<far>\ny z,w,new,far\n",
+  "status": 0
+ },
+ {
+  "script": "declare -A m=([one]=1 [two]=2); m[three]=3; echo ${#m[@]} ${m[two]}; for k in $(echo \"${!m[@]}\" | tr ' ' '\\n' | sort); do echo $k=${m[$k]}; done; unset 'm[one]'; echo ${#m[@]}; read -ra parts <<< 'p q r'; echo ${parts[2]} ${#parts[@]}; IFS=: read -r x y <<< 'k:v:w'; echo $x $y",
+  "stdout": "3 2\none=1\nthree=3\ntwo=2\n2\nr 3\nk v:w\n",
+  "status": 0
+ },
+ {
+  "script": "s=path/to/file.tar.gz; echo ${s##*/} ${s%%.*} ${s%.*} ${s#*/} ${s/to/TO} ${s//\\//_} ${s:0:4} ${s: -2} ${#s}; u=; echo ${u:-d} ${u-e} ${nope-f} ${s:+set}; : ${def:=val}; echo $def; v=s; echo ${!v}; x=abc; echo ${x^} ${x^^} ${x,,} ${x/#a/A} ${x/%c/C}; (echo ${bad?gone}) 2>/dev/null; echo no",
+  "stdout": "file.tar.gz path/to/file path/to/file.tar to/file.tar.gz path/TO/file.tar.gz path_to_file.tar.gz path gz 19\nd f set\nval\npath/to/file.tar.gz\nAbc ABC abc Abc abC\nno\n",
+  "status": 0
+ },
+ {
+  "script": "echo $((1+2*3)) $((2**10)) $((10/3)) $((-7%3)) $((0x1f)) $((010)) $((2#101)) $((5>3?1:0)) $((1<<3|1)); i=5; ((i++)); echo $i; ((i+=10)); echo $i; let i=i-1; echo $i; ((0)); echo $?; ((3)); echo $?; echo $((i>3 && i<100)); for ((n=0;n<3;n++)); do echo -n \"$n \"; done; echo",
+  "stdout": "7 1024 3 -1 31 8 5 1 9\n6\n16\n15\n1\n0\n1\n0 1 2 \n",
+  "status": 0
+ },
+ {
+  "script": "[[ abc == a* ]] && echo glob; [[ abc =~ ^a(b)(c)$ ]] && echo ${BASH_REMATCH[1]}${BASH_REMATCH[2]}; [[ a < b && ! -e nope ]] && echo and; [ 3 -lt 10 ] && echo lt; [ -z \"\" -a -n x ] && echo za; [[ -n $HOME || -f x ]] && echo or; [ a = b ] || echo ne; test 5 -eq 05 && echo eq; [[ a.txt -nt none ]] && echo nt; [ -r a.txt ] && echo r; [ -d a.txt ]; echo $?",
+  "stdout": "glob\nbc\nand\nlt\nza\nor\nne\neq\nnt\nr\n1\n",
+  "status": 0
+ },
+ {
+  "script": "case hello in h*o|x) echo m;; *) echo d;; esac; case x in y) ;; esac; i=0; while true; do ((i++)); [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done; until [ $i = 0 ]; do i=$((i-1)); done; echo $i; for f in *.txt; do [ $f = b.txt ] && echo found; done; if false; then :; elif true; then echo elif; fi; for x; do echo never; done; true && false || echo chain; ! true; echo $?",
+  "stdout": "m\n1\n3\n0\nfound\nelif\nchain\n1\n",
+  "status": 0
+ },
+ {
+  "script": "f() { local x=in; g; echo $x $1 $#; return 3; }; g() { x=changed; }; x=out; f a b; echo $? $x; h() { echo \"$@\"; }; h \"a b\" c; r() { [ $1 -le 1 ] && echo 1 && return; echo $(( $1 * $(r $(($1-1))) )); }; r 6; (x=sub; exit 4); echo $? $x; { x=grp; }; echo $x; k() ( y=1; echo s ); k; echo \"${FUNCNAME[0]}\"",
+  "stdout": "changed a 2\n3 out\na b c\n720\n4 out\ngrp\ns\n\n",
+  "status": 0
+ },
+ {
+  "script": "cat <<< \"here $((1+1))\"; cat <<'X'\n\traw $HOME\nX",
+  "stdout": "here 2\n\traw $HOME\n",
+  "status": 0
+ },
+ {
+  "script": "cat <<-Y\n\ttab $((2+2))\n\tY",
+  "stdout": "tab 4\n",
+  "status": 0
+ },
+ {
+  "script": "{ echo o; echo e >&2; } 2>&1 | sort; ls nope 2>/dev/null; echo $?; echo z &> all; cat all; echo q >| all; cat all; : > empty; wc -c < empty; while read -r l; do echo \"[$l]\"; done < b.txt; cat b.txt - <<< in; read -r one < b.txt; echo $one; exec < b.txt; read -r a; read -r b; echo $a$b; echo x | { read -r v; echo \"v=$v\"; }; paste <(echo 1) <(echo 2)",
+  "stdout": "e\no\n2\nz\nq\n0\n[one]\n[two]\none\ntwo\nin\none\nonetwo\nv=x\n1\t2\n",
+  "status": 0
+ },
+ {
+  "script": "echo \"a  b\"   c 'd \"e\"' \"f'g\" \\$x \"\\$x\" \"`echo tick`\" \"$(echo \"in ner\")\" a\\ b; echo -n x; echo -e 'n\\nm'; echo -E 'n\\nm'; x='a  b'; echo $x \"$x\"; echo \"*\"; echo '*' \\*; echo {a,b}{1,2} {01..03} {a..e..2} x{,y}; echo ~ ~/x ~nosuch; e=''; echo \"\" \"$e\" x | wc -c; echo a#b # c",
+  "stdout": "a  b c d \"e\" f'g $x $x tick in ner a b\nxn\nm\nn\\nm\na b a  b\n*\n* *\na1 a2 b1 b2 01 02 03 a c e x xy\n/tmp/w /tmp/w/x ~nosuch\n4\na#b\n",
+  "status": 0
+ },
+ {
+  "script": "set -u; echo ${undefined-ok}; (echo $undefined) 2>/dev/null; echo reached",
+  "stdout": "ok\nreached\n",
+  "status": 0
+ },
+ {
+  "script": "set -f; echo *; set +f; set -- 1 2 3; echo $*; shift 2; echo $@ $#; set -e; f() { false; echo in; }; f || echo caught; if f; then echo t; fi; false; echo unreached",
+  "stdout": "*\n1 2 3\n3 1\nin\nin\nt\n",
+  "status": 1
+ },
+ {
+  "script": "set -euo pipefail; x=$(false) || echo c; y=$(echo ok); echo $y; false | true; echo unreached",
+  "stdout": "c\nok\n",
+  "status": 1
+ },
+ {
+  "script": "echo $LINENO $0 $$x | cut -c1-6; [ $RANDOM -ge 0 ] && echo rnd; sleep 0.01 & wait; echo $?; (sleep 0; echo bg) & wait $!; trap 'echo exit $?' EXIT; exit 5",
+  "stdout": "1 bash\nrnd\n0\nbg\nexit 5\n",
+  "status": 5
+ },
+ {
+  "script": "touch a1 a2 b1 .h; echo a?; echo [ab]1; echo [!a]1; echo a[1-9]; echo nomatch*; shopt -s dotglob; echo .h* | wc -w; mkdir -p d1/d2; touch d1/d2/f.go d1/g.go; shopt -s globstar; echo d1/**/*.go; echo d*/; echo \"a\"*1",
+  "stdout": "a1 a2\na1 b1\nb1\na1 a2\nnomatch*\n1\nd1/d2/f.go d1/g.go\nd1/ dir/\na1\n",
+  "status": 0
+ },
+ {
+  "script": "f() { local OPTIND; while getopts 'ab:c' o; do case $o in a) echo A;; b) echo B=$OPTARG;; *) echo bad;; esac; done; shift $((OPTIND-1)); echo rest $@; }; f -a -b val x y; f -bjoined; f -z 2>/dev/null; n=0; while read -r w; do n=$((n+1)); done < <(cat a.txt b.txt); echo $n; n=0; cat a.txt | while read -r w; do n=$((n+1)); done; echo $n; for l in $(cat b.txt); do echo \"-$l\"; done; echo a,b,c | tr , '\\n' | while IFS= read -r x; do printf '%s;' \"$x\"; done; echo; seq 3 | xargs; mapfile -t q < <(seq 3); echo ${#q[@]}",
+  "stdout": "A\nB=val\nrest x y\nB=joined\nrest\nbad\nrest\n5\n0\n-one\n-two\na;b;c;\n1 2 3\n3\n",
+  "status": 0
+ },
+ {
+  "script": "readonly R=1; echo $R; export E=x; bash -c 'echo $E'; declare -p E | tr -d '\"'; local z 2>/dev/null; echo $?; unset E; echo ${E-unset}; eval 'echo ev$((1+1))'; x=y; declare $x=1; echo $y; source nope.sh 2>/dev/null; echo $?; echo 'echo src $1' > src.sh; source src.sh arg; . ./src.sh b; exit 300",
+  "stdout": "1\nx\ndeclare -x E=x\n1\nunset\nev2\n1\n1\nsrc arg\nsrc b\n",
+  "status": 44
+ },
+ {
+  "script": "grep a a.txt; grep -n a a.txt; grep -c a a.txt; grep -v a a.txt; echo $?; grep zzz a.txt; echo $?; grep -i APPLE words.txt; grep -w pea words.txt; echo $?; grep -x fig words.txt; grep -o 'e[a-z]' a.txt; cat a.txt | grep beta; grep -l a a.txt b.txt; grep -L a a.txt b.txt",
+  "stdout": "alpha beta\ngamma\ndelta epsilon zeta\n1:alpha beta\n2:gamma\n3:delta epsilon zeta\n3\n1\n1\napple\nApple\n1\nfig\nfig\nfig\net\nel\nep\net\nalpha beta\na.txt\nb.txt\n",
+  "status": 0
+ },
+ {
+  "script": "grep a a.txt b.txt words.txt; grep -h a a.txt words.txt; grep -H a a.txt; grep -c a a.txt b.txt; grep -q a a.txt; echo $?; grep a nope.txt a.txt; echo $?; grep -s a nope.txt; echo $?; grep a dir; echo $?; grep -m1 a words.txt; grep -b g a.txt; grep -e fig -e pear words.txt",
+  "stdout": "a.txt:alpha beta\na.txt:gamma\na.txt:delta epsilon zeta\nwords.txt:pear\nwords.txt:apple\nwords.txt:pear\nwords.txt:banana\nwords.txt:Banana\nalpha beta\ngamma\ndelta epsilon zeta\npear\napple\npear\nbanana\nBanana\na.txt:alpha beta\na.txt:gamma\na.txt:delta epsilon zeta\na.txt:3\nb.txt:0\n0\na.txt:alpha beta\na.txt:gamma\na.txt:delta epsilon zeta\n2\n2\n2\npear\n11:gamma\npear\nfig\npear\nfig\nfig\n",
+  "stderr": "grep: nope.txt: No such file or directory\ngrep: dir: Is a directory\n",
+  "status": 0
+ },
+ {
+  "script": "grep -r hello tree | sort; grep -rn TODO tree | sort; grep -rl hello tree | sort; grep -rin todo tree --include='*.md'; grep -r TODO --exclude-dir=docs tree; cd tree; grep -r hello | sort; grep -r hello . | sort; grep -rc hello src | sort; grep -rL hello . | sort",
+  "stdout": "tree/src/main.go:\tprintln(\"hello\")\ntree/src/pkg/add.go:// TODO: hello again\ntree/docs/readme.md:4:TODO one\ntree/src/pkg/add.go:3:// TODO: hello again\ntree/src/main.go\ntree/src/pkg/add.go\ntree/docs/readme.md:4:TODO one\ntree/docs/readme.md:5:todo two\ntree/src/pkg/add.go:// TODO: hello again\nsrc/main.go:\tprintln(\"hello\")\nsrc/pkg/add.go:// TODO: hello again\n./src/main.go:\tprintln(\"hello\")\n./src/pkg/add.go:// TODO: hello again\nsrc/main.go:1\nsrc/pkg/add.go:1\n./conf.ini\n./docs/readme.md\n./empty\n",
+  "status": 0
+ },
+ {
+  "script": "grep -E 'a+|z' a.txt; grep 'a\\+' a.txt; grep -E '^(al|de)' a.txt; grep '^\\(al\\|de\\)' a.txt; grep -E 'l{1}p' a.txt; grep -F '(a, b' tree/src/pkg/add.go; grep '[[:digit:]]' tree/conf.ini; grep -P '\\d' tree/conf.ini; grep '\\bmain\\b' tree/src/main.go; grep '\\<func' tree/src/main.go; egrep 'x|y' colon.txt; fgrep . tree/docs/readme.md; grep -E 'a{' a.txt; echo $?; grep '*' tree/docs/readme.md; echo $?; grep '\\(' a.txt; echo $?; grep -E '(' a.txt; echo $?",
+  "stdout": "alpha beta\ngamma\ndelta epsilon zeta\nalpha beta\ngamma\ndelta epsilon zeta\nalpha beta\ndelta epsilon zeta\nalpha beta\ndelta epsilon zeta\nalpha beta\nfunc Add(a, b int) int { return a + b }\nkey=1\nkey=2\nkey=1\nkey=2\npackage main\nfunc main() {\nfunc main() {\nann:x:30\nbob:y:4\ncat:x:100\nHello world, see [link](http://x.y).\n1\n1\n2\n2\n",
+  "stderr": "grep: Unmatched ( or \\(\ngrep: Unmatched ( or \\(\n",
+  "status": 0
+ },
+ {
+  "script": "grep -A1 -n 4 nums.txt; grep -B2 5 nums.txt; grep -C1 -e 3 -e 8 nums.txt; grep -A1 1 nums.txt; grep -n --color=never fig words.txt; printf 'a\\0b\\n' | grep a; printf 'x\\0y\\0' | grep -z y | tr '\\0' '\\n'; grep '' b.txt; grep -v '' b.txt; echo $?; grep -no fig words.txt; grep -5 5 nums.txt | wc -l; printf 'fig\\npear\\n' > pats; grep -f pats words.txt; grep -Z -l a a.txt | tr '\\0' '\\n'; echo abc | grep -o .",
+  "stdout": "4:4\n5-5\n3\n4\n5\n2\n3\n4\n--\n7\n8\n9\n1\n2\n--\n10\n4:fig\n7:fig\n8:fig\ny\none\ntwo\n1\n4:fig\n7:fig\n8:fig\n10\npear\nfig\npear\nfig\nfig\na.txt\na\nb\nc\n",
+  "stderr": "grep: (standard input): binary file matches\n",
+  "status": 0
+ },
+ {
+  "script": "sed 's/a/A/' a.txt; sed 's/a/A/g' a.txt; sed -n 2p a.txt; sed 1d a.txt; sed '$d' a.txt; sed -n '2,3p' a.txt; sed '/gamma/d' a.txt; sed -n '/beta/,/gamma/p' a.txt; sed 's/\\(a[a-z]*\\) \\(b.*\\)/\\2 \\1/' a.txt; sed -E 's/(a[a-z]*) (b.*)/\\2 \\1/' a.txt; sed 's/a/[&]/2' a.txt; sed 's/a/x/2g' a.txt",
+  "stdout": "Alpha beta\ngAmma\ndeltA epsilon zeta\nAlphA betA\ngAmmA\ndeltA epsilon zetA\ngamma\ngamma\ndelta epsilon zeta\nalpha beta\ngamma\ngamma\ndelta epsilon zeta\nalpha beta\ndelta epsilon zeta\nalpha beta\ngamma\nbeta alpha\ngamma\ndelta epsilon zeta\nbeta alpha\ngamma\ndelta epsilon zeta\nalph[a] beta\ngamm[a]\ndelta epsilon zet[a]\nalphx betx\ngammx\ndelta epsilon zetx\n",
+  "status": 0
+ },
+ {
+  "script": "sed -i 's/one/ONE/' b.txt; cat b.txt; sed -i.bak 's/two/TWO/' b.txt; cat b.txt b.txt.bak; sed -e 's/a/1/' -e 's/b/2/' a.txt; sed 's|/|-|g' <<< /a/b/c; sed 's/.*/\\U&/' a.txt; sed 's/\\w*/\\u&/' a.txt; sed 's/\\b\\(.\\)/\\u\\1/g' a.txt; sed 's/ .*//' a.txt; sed = b.txt; sed -n '$=' a.txt; sed 5q nums.txt; sed '2q3' b.txt; echo $?",
+  "stdout": "ONE\ntwo\nONE\nTWO\nONE\ntwo\n1lpha 2eta\ng1mma\ndelt1 epsilon zeta\n-a-b-c\nALPHA BETA\nGAMMA\nDELTA EPSILON ZETA\nAlpha beta\nGamma\nDelta epsilon zeta\nAlpha Beta\nGamma\nDelta Epsilon Zeta\nalpha\ngamma\ndelta\n1\nONE\n2\nTWO\n3\n1\n2\n3\n4\n5\nONE\nTWO\n3\n",
+  "status": 0
+ },
+ {
+  "script": "sed '1i\\top' b.txt; sed '1i top' b.txt; sed '$a end' b.txt; sed '2c changed' a.txt; sed '1,2c changed' a.txt; sed 'a\\  spaced' b.txt; sed '/two/a after\\nmore' b.txt; sed '1!G;h;$!d' nums.txt; sed ':a;N;$!ba;s/\\n/,/g' nums.txt; sed 'N;P;D' b.txt; sed '$!N;s/\\n/ /' nums.txt; sed -n 'h;n;G;p' nums.txt; sed 'n;d' nums.txt; sed '1~3d' nums.txt; sed '2,+1d' nums.txt; sed '0~4p' -n nums.txt",
+  "stdout": "top\none\ntwo\ntop\none\ntwo\none\ntwo\nend\nalpha beta\nchanged\ndelta epsilon zeta\nchanged\ndelta epsilon zeta\none\n  spaced\ntwo\n  spaced\none\ntwo\nafter\nmore\n10\n9\n8\n7\n6\n5\n4\n3\n2\n1\n1,2,3,4,5,6,7,8,9,10\none\ntwo\n1 2\n3 4\n5 6\n7 8\n9 10\n2\n1\n4\n3\n6\n5\n8\n7\n10\n9\n1\n3\n5\n7\n9\n2\n3\n5\n6\n8\n9\n1\n4\n5\n6\n7\n8\n9\n10\n4\n8\n",
+  "status": 0
+ },
+ {
+  "script": "sed 'y/abc/xyz/' a.txt; sed '/^$/d' blank.txt; sed 's/^/> /' a.txt; sed 's/$/;/' a.txt; sed -n 'l' tabs.txt; sed '/alpha/{s/a/1/;s/b/2/}' a.txt; sed '/x/!s/a/Q/' a.txt; sed 's/a/\\n/' a.txt; sed 's/a\\|e/_/g' a.txt; sed 's/x*/-/g' <<< abc; sed -n '/a/=' a.txt; sed '2r b.txt' a.txt; sed -n 's/a/A/pw out' a.txt; cat out; sed '0,/a/s//Z/' a.txt; sed -s -n '$p' a.txt b.txt; sed '/one/,/two/{/two/!d}' b.txt",
+  "stdout": "xlphx yetx\ngxmmx\ndeltx epsilon zetx\nx\ny\nz\n> alpha beta\n> gamma\n> delta epsilon zeta\nalpha beta;\ngamma;\ndelta epsilon zeta;\na\\tb\\tc$\n\\tlead\\ttrail\\t$\nlong word\\tx$\n1lpha 2eta\ngamma\ndelta epsilon zeta\nQlpha beta\ngQmma\ndeltQ epsilon zeta\n\nlpha beta\ng\nmma\ndelt\n epsilon zeta\n_lph_ b_t_\ng_mm_\nd_lt_ _psilon z_t_\n-a-b-c-\n1\n2\n3\nalpha beta\ngamma\none\ntwo\ndelta epsilon zeta\nAlpha beta\ngAmma\ndeltA epsilon zeta\nAlpha beta\ngAmma\ndeltA epsilon zeta\nZlpha beta\ngamma\ndelta epsilon zeta\ndelta epsilon zeta\ntwo\ntwo\n",
+  "status": 0
+ },
+ {
+  "script": "sed 's/a' a.txt; echo $?; sed 'k' a.txt; echo $?; sed p missing.txt; echo $?; sed -n '/[0-9]\\{2\\}/p' nums.txt; sed 's/[^,]*,//' <<< 'a,b,c'; sed 's/[/]/x/' <<< a/b; sed -E 's/([0-9]+)-([0-9]+)/\\2-\\1/' <<< 10-20; sed 's/\\t/TAB/g' tabs.txt; printf 'a\\nb' | sed 's/b/c/'; echo; sed '/a/s/a/&&/;t;s/$/!/' b.txt; sed 's/.\\{2\\}$//' a.txt; sed 's#a#b#;s,l,L,' a.txt; sed -e 1b -e d nums.txt; sed '/start/,$d' a.txt; sed '3,1p' -n nums.txt",
+  "stdout": "1\n1\n2\n10\nb,c\naxb\n20-10\naTABbTABc\nTABleadTABtrailTAB\nlong wordTABx\na\nc\none!\ntwo!\nalpha be\ngam\ndelta epsilon ze\nbLpha beta\ngbmma\ndeLtb epsilon zeta\n1\nalpha beta\ngamma\ndelta epsilon zeta\n3\n",
+  "stderr": "sed: -e expression #1, char 3: unterminated `s' command\nsed: -e expression #1, char 1: unknown command: `k'\nsed: can't read missing.txt: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "find tree | sort; find tree -name '*.go' | sort; find tree -type f | sort; find tree -type d | sort; find tree -maxdepth 1 | sort; find tree -mindepth 2 -name '*.md'; find tree -empty; find . -name dir; find tree -not -name '*.go' -type f | sort; find tree \\( -name '*.md' -o -name '*.ini' \\) | sort; find tree -path '*pkg*' | sort; find tree -iname 'README*'; cd tree; find . -name '*.go' | sort; find -name '*.go' | sort",
+  "stdout": "tree\ntree/conf.ini\ntree/docs\ntree/docs/readme.md\ntree/empty\ntree/src\ntree/src/main.go\ntree/src/pkg\ntree/src/pkg/add.go\ntree/src/main.go\ntree/src/pkg/add.go\ntree/conf.ini\ntree/docs/readme.md\ntree/empty\ntree/src/main.go\ntree/src/pkg/add.go\ntree\ntree/docs\ntree/src\ntree/src/pkg\ntree\ntree/conf.ini\ntree/docs\ntree/empty\ntree/src\ntree/docs/readme.md\ntree/empty\n./dir\ntree/conf.ini\ntree/docs/readme.md\ntree/empty\ntree/conf.ini\ntree/docs/readme.md\ntree/src/pkg\ntree/src/pkg/add.go\ntree/docs/readme.md\n./src/main.go\n./src/pkg/add.go\n./src/main.go\n./src/pkg/add.go\n",
+  "status": 0
+ },
+ {
+  "script": "find tree -name '*.go' -exec wc -l {} \\; | sort; find tree -name '*.go' -exec echo {} + | tr ' ' '\\n' | sort; find tree -name pkg -prune -o -type f -print | sort; find tree -type f -printf '%f %s %d %P\\n' | sort; find tree -size +50c -type f | sort; find tree -name empty -delete; find tree -name empty; find missing; echo $?; find tree -bogus; echo $?; find tree -regex '.*/[a-m]*\\.go' | sort; find tree -name '*.go' -print0 | sort -z | xargs -0 -n1 basename; find . -type l; find tree -name '*.md' -o -name '*.go' -type d; find tree -newer missing; echo $?",
+  "stdout": "4 tree/src/pkg/add.go\n5 tree/src/main.go\ntree/src/main.go\ntree/src/pkg/add.go\ntree/conf.ini\ntree/docs/readme.md\ntree/empty\ntree/src/main.go\nadd.go 74 3 src/pkg/add.go\nconf.ini 43 1 conf.ini\nempty 0 1 empty\nmain.go 48 2 src/main.go\nreadme.md 64 2 docs/readme.md\ntree/docs/readme.md\ntree/src/pkg/add.go\n1\n1\ntree/src/pkg/add.go\nmain.go\nadd.go\n./link\ntree/docs/readme.md\n1\n",
+  "stderr": "find: 'missing': No such file or directory\nfind: unknown predicate `-bogus'\nfind: 'missing': No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "echo a b c | xargs; echo a b c | xargs -n1 echo x; seq 5 | xargs -n2; printf 'a b\\nc\\n' | xargs -I{} echo '<{}>'; echo | xargs echo none; echo | xargs -r echo none; echo \"'q r' s\" | xargs -n1; ls *.txt | xargs -n3; echo a | xargs false; echo $?; echo a | xargs nosuch; echo $?; printf 'x\\0y z\\0' | xargs -0 -n1; seq 3 | xargs -L1 echo l; seq 3 | xargs -t echo; printf '3\\n1\\n' | xargs -I% sh -c 'echo $((% * 2))'; echo a:b | xargs -d: echo; find tree -name '*.go' | sort | xargs grep -l hello",
+  "stdout": "a b c\nx a\nx b\nx c\n1 2\n3 4\n5\n<a b>\n<c>\nnone\nq r\ns\na.txt b.txt blank.txt\ncolon.txt colon2.txt long.txt\nmixed.txt months.txt noend.txt\nnums.txt sizes.txt spaces.txt\ntable.txt tabs.txt versions.txt\nwords.txt\n123\n127\nx\ny z\nl 1\nl 2\nl 3\n1 2 3\n6\n2\na b\n\ntree/src/main.go\ntree/src/pkg/add.go\n",
+  "stderr": "xargs: nosuch: No such file or directory\necho 1 2 3\n",
+  "status": 0
+ },
+ {
+  "script": "awk '{print $1}' table.txt; awk '{s+=$2} END {print s}' table.txt; awk -F: '{print $3, $1}' colon.txt; awk 'NR==2' a.txt; awk '/beta/ {print NR\": \"$0}' a.txt; awk 'END {print NR}' a.txt b.txt; awk '{print FILENAME, FNR, NF}' a.txt b.txt; awk -v x=5 'BEGIN {print x*2}'; awk '{c[$1]++} END {for (k in c) print k, c[k]}' table.txt | sort; awk 'BEGIN {printf \"%5.2f|%-5s|%03d\\n\", 3.14159, \"ab\", 7}'",
+  "stdout": "bob\nann\ncat\nann\ndan\n189\n30 ann\n4 bob\n100 cat\n25 dan\ngamma\n1: alpha beta\n5\na.txt 1 2\na.txt 2 1\na.txt 3 3\nb.txt 1 1\nb.txt 2 1\n10\nann 2\nbob 1\ncat 1\ndan 1\n 3.14|ab   |007\n",
+  "status": 0
+ },
+ {
+  "script": "awk '{print > ($1 \".out\")}' table.txt; cat ann.out; echo x | awk '{ \"echo cmd\" | getline y; print y, $0; system(\"echo sys\") }'; awk '{print length($0), toupper($1), substr($0, 2, 3)}' a.txt; awk 'BEGIN {n=split(\"a,b,c\", p, \",\"); print n, p[2]; gsub(/a/, \"b\", p[1]); print p[1]; print index(\"hello\", \"l\"), match(\"foobar\", /o+/), RSTART, RLENGTH}'; awk '!seen[$0]++' words.txt; awk '{$2=\"X\"; print}' OFS=- a.txt; awk 'BEGIN{exit 3}'; echo $?; awk 'BEGIN{print gensub(/(a)(b)/, \"\\\\2\\\\1\", \"g\", \"abab\")}'; awk 'BEGIN{print strftime(\"%Y\", 0)}'; awk '{print' a.txt 2>/dev/null; echo $?; awk 1 nope.txt; echo $?; awk 'BEGIN { while ((getline line < \"b.txt\") > 0) print \"got \" line }'; awk 'BEGIN {print ENVIRON[\"TZ\"]}'; seq 5 | awk 'ORS=NR%2?\",\":\"\\n\"'; echo",
+  "stdout": "ann 4\nann 25\ncmd x\nsys\n10 ALPHA lph\n5 GAMMA amm\n18 DELTA elt\n3 b\nb\n3 2 2 2\npear\napple\nApple\nfig\nbanana\nBanana\nalpha-X\ngamma-X\ndelta-X-zeta\n3\nbaba\n1970\n1\n2\ngot one\ngot two\nUTC\n1,2\n3,4\n5,\n",
+  "stderr": "awk: fatal: cannot open file `nope.txt' for reading: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "echo '{\"b\":1,\"a\":[1,2,{\"c\":null}],\"s\":\"x\\u00e9\"}' > j.json; jq . j.json; jq -c . j.json; jq .b j.json; jq -r .s j.json; jq '.a[2].c' j.json; jq '.a | length' j.json; jq -c '.a[]' j.json; jq 'keys' -c j.json; jq -S -c . j.json; jq -c '.b = 2 | .z = 3' j.json; jq -n '{x:1,a:2}' -c; jq --arg v hi -n '$v'; jq --argjson v '{\"q\":1}' -nc '$v'; jq -e .nope j.json; echo $?; echo '[3,1,2]' | jq -c 'sort, map(.+1), add'; echo '1 2 3' | jq -s -c .; jq -r '.a[0:2] | @csv' j.json; jq -r '\"\\(.b) and \\(.s)\"' j.json",
+  "stdout": "{\n  \"b\": 1,\n  \"a\": [\n    1,\n    2,\n    {\n      \"c\": null\n    }\n  ],\n  \"s\": \"xé\"\n}\n{\"b\":1,\"a\":[1,2,{\"c\":null}],\"s\":\"xé\"}\n1\nxé\nnull\n3\n1\n2\n{\"c\":null}\n[\"a\",\"b\",\"s\"]\n{\"a\":[1,2,{\"c\":null}],\"b\":1,\"s\":\"xé\"}\n{\"b\":2,\"a\":[1,2,{\"c\":null}],\"s\":\"xé\",\"z\":3}\n{\"x\":1,\"a\":2}\n\"hi\"\n{\"q\":1}\nnull\n1\n[1,2,3]\n[4,2,3]\n6\n[1,2,3]\n1,2\n1 and xé\n",
+  "status": 0
+ },
+ {
+  "script": "echo '{\"b\":{\"y\":1,\"x\":2},\"a\":3}' | jq --tab .; echo '{\"b\":{\"y\":1,\"x\":2},\"a\":3}' | jq --indent 4 'del(.a)'; jq '.' missing.json; echo $?; echo '{bad' | jq . 2>/dev/null; echo $?; jq '.a |' j.json 2>/dev/null; echo $?; printf 'l1\\nl2\\n' | jq -R .; printf 'l1\\nl2\\n' | jq -Rs .; echo '{\"a\":1}' | jq '.a.b' 2>/dev/null; echo $?; echo '[{\"n\":\"a\",\"v\":1},{\"n\":\"b\",\"v\":2}]' | jq -r '.[] | select(.v>1) | .n'; echo '[{\"n\":\"a\",\"v\":1},{\"n\":\"b\",\"v\":2}]' | jq -c 'map({(.n): .v}) | add'; echo '{}' | jq -r '.x // \"none\"'; echo '\"a\"' | jq -j .; echo; jq -nr '[1,2]|@json,@base64,@sh' 2>/dev/null; echo '{\"a\":[]}' | jq .; echo 1.0 100000000000000000001 | jq -c .",
+  "stdout": "{\n\t\"b\": {\n\t\t\"y\": 1,\n\t\t\"x\": 2\n\t},\n\t\"a\": 3\n}\n{\n    \"b\": {\n        \"y\": 1,\n        \"x\": 2\n    }\n}\n2\n5\n3\n\"l1\"\n\"l2\"\n\"l1\\nl2\\n\"\n5\nb\n{\"a\":1,\"b\":2}\nnone\na\n[1,2]\nWzEsMl0=\n1 2\n{\n  \"a\": []\n}\n1.0\n100000000000000000001\n",
+  "stderr": "jq: error: Could not open file missing.json: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "printf 'a\\nb\\nc\\nd\\ne\\n' > x; printf 'a\\nB\\nc\\ne\\nf\\n' > y; diff x y; echo $?; diff x x; echo $?; diff -u x y | tail -n +3; diff -q x y; diff -s x x; diff x nope; echo $?; diff -U1 x y | tail -n +3; diff -U0 x y | tail -n +3; diff -c x y | tail -n +3; printf 'a\\nb' > n1; printf 'a\\nb\\n' > n2; diff n1 n2; diff -u n1 n2 | tail -n +3; diff -i <(echo A) <(echo a); echo $?; diff -w <(echo 'a  b') <(echo 'a b'); echo $?; diff -B <(printf 'a\\n\\nb\\n') <(printf 'a\\nb\\n'); echo $?",
+  "stdout": "2c2\n< b\n---\n> B\n4d3\n< d\n5a5\n> f\n1\n0\n@@ -1,5 +1,5 @@\n a\n-b\n+B\n c\n-d\n e\n+f\nFiles x and y differ\nFiles x and x are identical\n2\n@@ -1,5 +1,5 @@\n a\n-b\n+B\n c\n-d\n e\n+f\n@@ -2 +2 @@\n-b\n+B\n@@ -4 +3,0 @@\n-d\n@@ -5,0 +5 @@\n+f\n***************\n*** 1,5 ****\n  a\n! b\n  c\n- d\n  e\n--- 1,5 ----\n  a\n! B\n  c\n  e\n+ f\n2c2\n< b\n\\ No newline at end of file\n---\n> b\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n0\n0\n0\n",
+  "stderr": "diff: nope: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "mkdir d1 d2; echo 1 > d1/a; echo 2 > d2/a; echo o > d1/only; echo s > d1/s; echo s > d2/s; diff d1 d2; echo $?; diff -rq d1 d2; diff -r d1 d2; diff -ruN d1 d2 | grep -v '^[-+][-+][-+]'; diff nums.txt <(sed 's/5/five/;/8/d' nums.txt); diff -u nums.txt <(sed '2d;9s/$/x/' nums.txt) | tail -n +3; diff <(seq 1 20) <(seq 3 22); diff --label L1 --label L2 -u x y | head -2; printf 'a\\0b' > b1; printf 'a\\0c' > b2; diff b1 b2; cmp x y; echo $?; cmp x x; echo $?; cmp -l x y; cmp -s x y; echo $?; cmp n1 n2; echo $?",
+  "stdout": "diff d1/a d2/a\n1c1\n< 1\n---\n> 2\nOnly in d1: only\n1\nFiles d1/a and d2/a differ\nOnly in d1: only\ndiff -r d1/a d2/a\n1c1\n< 1\n---\n> 2\nOnly in d1: only\ndiff -ruN d1/a d2/a\n@@ -1 +1 @@\n-1\n+2\ndiff -ruN d1/only d2/only\n@@ -1 +0,0 @@\n-o\n5c5\n< 5\n---\n> five\n8d7\n< 8\n@@ -1,10 +1,9 @@\n 1\n-2\n 3\n 4\n 5\n 6\n 7\n 8\n-9\n+9x\n 10\n1,2d0\n< 1\n< 2\n20a19,20\n> 21\n> 22\nBinary files b1 and b2 differ\n2\n2\n2\n2\n",
+  "stderr": "diff: x: No such file or directory\ndiff: y: No such file or directory\ncmp: x: No such file or directory\ncmp: x: No such file or directory\ncmp: x: No such file or directory\ncmp: n1: No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "printf 'a\\nb\\nc\\nd\\ne\\n' > x; cp x orig; printf 'a\\nB\\nc\\ne\\nf\\n' > y; diff -u x y > p; patch x < p; cat x; patch -R x < p; cmp x orig && echo back; patch -p0 < p; cat x; cp orig x; sed -i '1i new top' x; patch x p; cat x; patch --dry-run x < p; echo $?; mkdir t; printf -- '--- /dev/null\\n+++ b/t/new.txt\\n@@ -0,0 +1,2 @@\\n+one\\n+two\\n' | patch -p1; cat t/new.txt; echo garbage | patch x; echo $?",
+  "stdout": "patching file x\na\nB\nc\ne\nf\npatching file x\nback\npatching file x\na\nB\nc\ne\nf\npatching file x\nHunk #1 succeeded at 2 (offset 1 line).\nnew top\na\nB\nc\ne\nf\nchecking file x\nReversed (or previously applied) patch detected!  Assume -R? [n] \nApply anyway? [n] \nSkipping patch.\n1 out of 1 hunk ignored\n1\npatching file t/new.txt\none\ntwo\n2\n",
+  "stderr": "patch: **** Only garbage was found in the patch input.\n",
+  "status": 0
+ },
+ {
+  "script": "md5sum a.txt; sha1sum a.txt b.txt; sha256sum < a.txt; sha224sum a.txt; sha384sum a.txt; sha512sum a.txt; b2sum a.txt; sha256sum a.txt b.txt > sums; sha256sum -c sums; echo x >> b.txt; sha256sum -c sums; echo $?; sha256sum --tag a.txt; cksum a.txt; cksum < a.txt; sum a.txt; sum -s a.txt; md5sum nope; echo $?; cksum -a sha256 a.txt; md5sum dir; echo $?",
+  "stdout": "d8f187aee8fe5439dafc50732ae3591c  a.txt\n57696715a55d97e55bb1177cb286941f51c72dae  a.txt\nc708d7ef841f7e1748436b8ef5670d0b2de1a227  b.txt\ncc85115698c66771e22ad5904daf3cdbdb7e907dd8c89f3b9a535bf2fb31e594  -\n1fb111e2b20c2636a9b581f52ab20d0ac87f5c6e822491cbfbcae0c8  a.txt\n4fdefdf20dce111f187904b5924cb16ac12ec1fd435e22d6b0694a4816aa30eaf9460352ff7f5d226883e9c7d824fa00  a.txt\n2f8a7371069e1dc334a4474a408129af25a0cc88da3c57bb5aeb2e1ccaaa0476013ae31e53cd1f2bd048be0fdb7413464be59edcc67ea5d9fac351003d6faac7  a.txt\n1b08218b089c9cdb439706044ab48b43fbd079a93827c8bc8dad10217cf800a6b1f4625b5faf9f1d7abfe412ec8bf0eeaacee656e89018ca6b46b64ddd065110  a.txt\na.txt: OK\nb.txt: OK\na.txt: OK\nb.txt: FAILED\n1\nSHA256 (a.txt) = cc85115698c66771e22ad5904daf3cdbdb7e907dd8c89f3b9a535bf2fb31e594\n1451367107 36 a.txt\n1451367107 36\n39002     1 a.txt\n3291 1 a.txt\n1\nSHA256 (a.txt) = cc85115698c66771e22ad5904daf3cdbdb7e907dd8c89f3b9a535bf2fb31e594\n1\n",
+  "stderr": "sha256sum: WARNING: 1 computed checksum did NOT match\nmd5sum: nope: No such file or directory\nmd5sum: dir: Is a directory\n",
+  "status": 0
+ },
+ {
+  "script": "base64 a.txt; base64 -w0 long.txt; echo; base64 long.txt | base64 -d; echo aGk= | base64 -d; echo; base32 b.txt; base32 b.txt | base32 -d; basenc --base16 b.txt; basenc --base64url b.txt; echo '!!' | base64 -d; echo $?; echo -n hello | base64",
+  "stdout": "YWxwaGEgYmV0YQpnYW1tYQpkZWx0YSBlcHNpbG9uIHpldGEK\ndGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIHRoZSBsYXp5IGRvZyBhbmQgcnVucwo=\nthe quick brown fox jumps over the lazy dog and runs\nhi\nN5XGKCTUO5XQU===\none\ntwo\n6F6E650A74776F0A\nb25lCnR3bwo=\n1\naGVsbG8=\n",
+  "stderr": "base64: invalid input\n",
+  "status": 0
+ },
+ {
+  "script": "od a.txt; od -c b.txt; od -An -tx1 b.txt; od -t x1z b.txt | cut -c1-20; od -A d -t u1 b.txt; od -x b.txt; od -b b.txt; od -N4 -c a.txt; od -j3 -c b.txt; head -c 64 /dev/zero | od; xxd b.txt; xxd -p a.txt; xxd -p a.txt | xxd -r -p; xxd a.txt | xxd -r; xxd -l 5 a.txt; xxd -c 8 b.txt; xxd -b -l 3 b.txt; xxd -i b.txt; hexdump b.txt; hexdump -C a.txt; hexdump -c b.txt; echo -n abc | hexdump -C; od -An -td4 -N8 a.txt; od -a b.txt",
+  "stdout": "0000000 066141 064160 020141 062542 060564 063412 066541 060555\n0000020 062012 066145 060564 062440 071560 066151 067157 075040\n0000040 072145 005141\n0000044\n0000000   o   n   e  \\n   t   w   o  \\n\n0000010\n 6f 6e 65 0a 74 77 6f 0a\n0000000 6f 6e 65 0a \n0000010\n0000000 111 110 101  10 116 119 111  10\n0000008\n0000000 6e6f 0a65 7774 0a6f\n0000010\n0000000 157 156 145 012 164 167 157 012\n0000010\n0000000   a   l   p   h\n0000004\n0000003  \\n   t   w   o  \\n\n0000010\n0000000 000000 000000 000000 000000 000000 000000 000000 000000\n*\n0000100\n00000000: 6f6e 650a 7477 6f0a                      one.two.\n616c70686120626574610a67616d6d610a64656c746120657073696c6f6e\n207a6574610a\nalpha beta\ngamma\ndelta epsilon zeta\nalpha beta\ngamma\ndelta epsilon zeta\n00000000: 616c 7068 61                             alpha\n00000000: 6f6e 650a 7477 6f0a  one.two.\n00000000: 01101111 01101110 01100101                             one\nunsigned char b_txt[] = {\n  0x6f, 0x6e, 0x65, 0x0a, 0x74, 0x77, 0x6f, 0x0a\n};\nunsigned int b_txt_len = 8;\n0000000 6e6f 0a65 7774 0a6f                    \n0000008\n00000000  61 6c 70 68 61 20 62 65  74 61 0a 67 61 6d 6d 61  |alpha beta.gamma|\n00000010  0a 64 65 6c 74 61 20 65  70 73 69 6c 6f 6e 20 7a  |.delta epsilon z|\n00000020  65 74 61 0a                                       |eta.|\n00000024\n0000000   o   n   e  \\n   t   w   o  \\n                                \n0000008\n00000000  61 62 63                                          |abc|\n00000003\n  1752198241  1700929633\n0000000   o   n   e  nl   t   w   o  nl\n0000010\n",
+  "status": 0
+ },
+ {
+  "script": "gzip -k a.txt; ls a.txt*; zcat a.txt.gz; gunzip -c a.txt.gz | cmp - a.txt; rm a.txt; gunzip a.txt.gz; ls a.txt*; gzip < b.txt | gzip -d; gzip nope; echo $?; echo x | gunzip; echo $?; gzip a.txt; gzip a.txt.gz; echo $?; gunzip a.txt; gzip dir; echo $?",
+  "stdout": "a.txt\na.txt.gz\nalpha beta\ngamma\ndelta epsilon zeta\na.txt\none\ntwo\n1\n1\n0\n2\n",
+  "stderr": "gzip: nope: No such file or directory\n\ngzip: stdin: not in gzip format\ngzip: a.txt.gz already has .gz suffix -- unchanged\ngzip: dir is a directory -- ignored\n",
+  "status": 0
+ },
+ {
+  "script": "tar cf t.tar tree dir; tar tf t.tar | sort; mkdir out; tar xf t.tar -C out; diff -r tree out/tree && echo same; tar czf t.tgz -C tree src; tar tzf t.tgz | sort; tar -xzvf t.tgz -C out | sort; tar cf - b.txt | tar xOf - b.txt; tar xf t.tar -C out --strip-components=1; ls out; tar cvf v.tar b.txt a.txt; tar tf t.tar tree/conf.ini; tar xf t.tar nope; echo $?; tar xf missing.tar; echo $?; tar cf e.tar --exclude='*.go' tree; tar tf e.tar | sort; tar c; echo $?; tar tf b.txt; echo $?",
+  "stdout": "dir/\ndir/.hid\ndir/in.txt\ntree/\ntree/conf.ini\ntree/docs/\ntree/docs/readme.md\ntree/empty\ntree/src/\ntree/src/main.go\ntree/src/pkg/\ntree/src/pkg/add.go\nsame\nsrc/\nsrc/main.go\nsrc/pkg/\nsrc/pkg/add.go\nsrc/\nsrc/main.go\nsrc/pkg/\nsrc/pkg/add.go\none\ntwo\nconf.ini\ndir\ndocs\nempty\nin.txt\nsrc\ntree\nb.txt\na.txt\ntree/conf.ini\n2\n2\ntree/\ntree/conf.ini\ntree/docs/\ntree/docs/readme.md\ntree/empty\ntree/src/\ntree/src/pkg/\n2\n2\n",
+  "stderr": "tar: nope: Not found in archive\ntar: Exiting with failure status due to previous errors\ntar: missing.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\ntar: Cowardly refusing to create an empty archive\nTry 'tar --help' or 'tar --usage' for more information.\ntar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors\n",
+  "status": 0
+ },
+ {
+  "script": "zip -q z.zip a.txt b.txt; unzip -Z1 z.zip; unzip -p z.zip b.txt; mkdir u; unzip -q z.zip -d u; ls u; zip -qr r.zip tree; unzip -Z1 r.zip | sort; unzip -qo r.zip -d u; diff -r tree u/tree && echo same; unzip nope.zip >/dev/null 2>&1; echo $?; unzip -q z.zip nothere; echo $?",
+  "stdout": "a.txt\nb.txt\none\ntwo\na.txt\nb.txt\ntree/\ntree/conf.ini\ntree/docs/\ntree/docs/readme.md\ntree/empty\ntree/src/\ntree/src/main.go\ntree/src/pkg/\ntree/src/pkg/add.go\nsame\n9\n11\n",
+  "stderr": "caution: filename not matched:  nothere\n",
+  "status": 0
+ },
+ {
+  "script": "column -t table.txt; column -t -s: colon.txt; column -t -s: -o' | ' colon.txt; fmt -w 20 long.txt; fmt long.txt; printf 'a b\\nc d\\n\\n  in dent\\n' | fmt; shuf -e a b c | sort; shuf -n1 -e z; shuf -i 1-5 | sort -n | tr '\\n' ' '; echo; printf 'a b\\nb c\\na c\\n' | tsort; printf 'a b\\nb a\\n' | tsort; echo $?; pr -t nums.txt; pr -2 -t nums.txt; pr -m -t a.txt b.txt; seq 9 | pr -2 -t; seq 10 | pr -3 -t; seq 30 | column -c 40",
+  "stdout": "bob  30\nann  4\ncat  30\nann  25\ndan  100\nann  x  30\nbob  y  4\ncat  x  100\ndan  z  25\nann | x | 30\nbob | y | 4\ncat | x | 100\ndan | z | 25\nthe quick brown fox\njumps over the lazy\ndog and runs\nthe quick brown fox jumps over the lazy dog and runs\na b c d\n\n  in dent\na\nb\nc\nz\n1 2 3 4 5 \na\nb\nc\na\nb\n1\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n1\t\t\t\t    6\n2\t\t\t\t    7\n3\t\t\t\t    8\n4\t\t\t\t    9\n5\t\t\t\t    10\nalpha beta\t\t\t    one\ngamma\t\t\t\t    two\ndelta epsilon zeta\t\t    \n1\t\t\t\t    6\n2\t\t\t\t    7\n3\t\t\t\t    8\n4\t\t\t\t    9\n5\n1\t\t\t5\t\t\t8\n2\t\t\t6\t\t\t9\n3\t\t\t7\t\t\t10\n4\n1\t7\t13\t19\t25\n2\t8\t14\t20\t26\n3\t9\t15\t21\t27\n4\t10\t16\t22\t28\n5\t11\t17\t23\t29\n6\t12\t18\t24\t30\n",
+  "stderr": "tsort: -: input contains a loop:\ntsort: a\ntsort: b\n",
+  "status": 0
+ },
+ {
+  "script": "split -l 4 nums.txt; ls x??; cat xaa; split -b 5 -d nums.txt part; ls part*; cat part01; split -n 3 nums.txt n; wc -c n??; csplit -s nums.txt 4 7; cat xx01; csplit nums.txt /3/ '{0}' /7/; cat xx01; split -l 5 --additional-suffix=.txt nums.txt k; ls k*; split -n l/3 nums.txt g; wc -l g??",
+  "stdout": "xaa\nxab\nxac\n1\n2\n3\n4\npart00\npart01\npart02\npart03\npart04\n\n4\n5\n 7 naa\n 7 nab\n 7 nac\n21 total\n4\n5\n6\n4\n8\n9\n3\n4\n5\n6\nkaa.txt\nkab.txt\n 4 gaa\n 3 gab\n 3 gac\n10 total\n",
+  "status": 0
+ },
+ {
+  "script": "dd if=a.txt bs=4 count=2 2>/dev/null; echo; dd if=a.txt of=d.out bs=1 skip=6 count=4 status=none; cat d.out; echo; echo abc | dd conv=ucase status=none; printf 'XX' | dd of=a.txt bs=1 seek=2 conv=notrunc status=none; cat a.txt; dd if=nope status=none; echo $?; install -d in/st/all; install -D a.txt in/deep/f; cat in/deep/f; install a.txt in; ls in",
+  "stdout": "alpha be\nbeta\nABC\nalXXa beta\ngamma\ndelta epsilon zeta\n1\nalXXa beta\ngamma\ndelta epsilon zeta\na.txt\ndeep\nst\n",
+  "stderr": "dd: failed to open 'nope': No such file or directory\n",
+  "status": 0
+ },
+ {
+  "script": "expr 1 + 2 \\* 3; expr 7 / 2; expr 7 % 3; expr a = a; expr a = b; echo $?; expr length hello; expr substr hello 2 3; expr index hello l; expr hello : 'h\\(.*\\)'; expr hello : 'he'; expr 0; echo $?; expr 1 / 0; echo $?; expr 5 '>' 3 '&' 2 '<' 1; expr abc '|' x; expr '(' 1 + 2 ')' \\* 3; expr 1 +; echo $?; expr match abc 'a'; expr -- -3 + 1; expr x + 1; echo $?",
+  "stdout": "7\n3\n1\n1\n0\n1\n5\nell\n3\nello\n2\n0\n1\n2\n0\nabc\n9\n2\n1\n-2\n2\n",
+  "stderr": "expr: division by zero\nexpr: syntax error: missing argument after '+'\nexpr: non-integer argument\n",
+  "status": 0
+ },
+ {
+  "script": "echo '1+2*3' | bc; echo 'scale=3; 10/3' | bc; echo '10/3' | bc; echo '2^10' | bc; echo '1.5*2.25' | bc; echo 'scale=2; 1/3 + 1/3' | bc; echo '5>3' | bc; echo 'sqrt(2)' | bc; echo 'scale=5; sqrt(2)' | bc; echo '-7%3' | bc; echo 'x=5; x*2' | bc; echo '1/0' | bc; echo '(1+2)*3; 4' | bc; echo '.5+.25' | bc; echo '0.1' | bc; echo '10.0/2' | bc; echo '1+' | bc; echo 'e(0)' | bc -l; echo 'scale=1; 7/2' | bc; echo '3-5.5' | bc",
+  "stdout": "7\n3.333\n3\n1024\n3.37\n.66\n1\n1\n1.41421\n-1\n10\n9\n4\n.75\n.1\n5\n1.00000000000000000000\n3.5\n-2.5\n",
+  "stderr": "Runtime error (func=(main), adr=3): Divide by zero\n(standard_in) 2: syntax error\n",
+  "status": 0
+ },
+ {
+  "script": "numfmt --to=iec 1024 1536 1048576 999; numfmt --to=si 1500 1000000; numfmt --from=iec 1K 2M; numfmt --from=si 1K; numfmt --to=iec-i 4096; echo 'x 2048 y' | numfmt --field=2 --to=iec; numfmt --to=iec --suffix=B 2048; numfmt abc; echo $?; numfmt --from=iec --to-unit=1024 1M; numfmt --padding=8 --to=iec 2048; numfmt --to=si 999999 12345",
+  "stdout": "1.0K\n1.5K\n1.0M\n999\n1.5k\n1.0M\n1024\n2097152\n1000\n4.0Ki\nx 2.0K y\n2.0KB\n2\n1024\n    2.0K\n1.0M\n13k\n",
+  "stderr": "numfmt: invalid number: 'abc'\n",
+  "status": 0
+ },
+ {
+  "script": "cal 2 2024; cal 12 2026; cal -3 1 2025",
+  "stdout": "   February 2024      \nSu Mo Tu We Th Fr Sa  \n             1  2  3  \n 4  5  6  7  8  9 10  \n11 12 13 14 15 16 17  \n18 19 20 21 22 23 24  \n25 26 27 28 29        \n                      \n   December 2026      \nSu Mo Tu We Th Fr Sa  \n       1  2  3  4  5  \n 6  7  8  9 10 11 12  \n13 14 15 16 17 18 19  \n20 21 22 23 24 25 26  \n27 28 29 30 31        \n                      \n   December 2024          January 2025         February 2025      \nSu Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  Su Mo Tu We Th Fr Sa  \n 1  2  3  4  5  6  7            1  2  3  4                     1  \n 8  9 10 11 12 13 14   5  6  7  8  9 10 11   2  3  4  5  6  7  8  \n15 16 17 18 19 20 21  12 13 14 15 16 17 18   9 10 11 12 13 14 15  \n22 23 24 25 26 27 28  19 20 21 22 23 24 25  16 17 18 19 20 21 22  \n29 30 31              26 27 28 29 30 31     23 24 25 26 27 28     \n                                                                  \n",
+  "status": 0
+ }
+]

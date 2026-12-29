@@ -1,0 +1,189 @@
+package bash
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A tree with one local folder at /tmp, as a script at a terminal has.
+func reachFiles(t *testing.T) (files Files, folder string) {
+	t.Helper()
+	folder = t.TempDir()
+	local, err := NewLocalFiles(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { local.Close() })
+	return NewTreeFiles(DefaultSettings(), map[string]Files{"tmp": local}, time.Now), folder
+}
+
+func reachRun(t *testing.T, files Files, settings *Settings, script string) (stdout string, stderr string, status int, err error) {
+	t.Helper()
+	out, errs := &bytes.Buffer{}, &bytes.Buffer{}
+	status, err = Run(t.Context(), &Args{Settings: settings, Files: files, Dir: "/tmp", Env: map[string]string{"HOME": "/tmp"}, Stdout: out, Stderr: errs}, script)
+	return out.String(), errs.String(), status, err
+}
+
+// A script reaches the files it is given and nothing else of the computer: not by a path, a link, a builtin, a tilde,
+// a variable or a program.
+func TestReachesNothingOutsideItsFiles(t *testing.T) {
+	files, folder := reachFiles(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "marker"), []byte("outside-marker\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"file-link": filepath.Join(outside, "marker"), "folder-link": outside, "up-link": "../../../../../../../../etc"} {
+		if err := os.Symlink(target, filepath.Join(folder, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("REACH_MARKER", "outside-marker")
+	// the marker would be seen: a file inside has it too
+	if err := os.WriteFile(filepath.Join(folder, "inside"), []byte("outside-marker\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stdout, _, _, err := reachRun(t, files, nil, "cat inside; rm inside"); err != nil || stdout != "outside-marker\n" {
+		t.Fatalf("inside: %q, %v", stdout, err)
+	}
+	for _, script := range []string{
+		"cat " + outside + "/marker", "cat file-link", "cat folder-link/marker", "ls folder-link/", "cat up-link/hosts", "cat ../../../../../../etc/hosts", "cat /etc/hosts",
+		"cat < file-link", "source file-link", "read -r x < file-link; echo $x", "mapfile x < file-link; echo ${x[@]}", "cp file-link copy; cat copy", "tar cf - -h file-link | tar xOf -",
+		"grep -r outside folder-link/", "find folder-link/ -type f -exec cat {} +", "awk '{print}' file-link", "awk 'BEGIN{while((getline l < \"file-link\")>0) print l}'", "jq -R . file-link",
+		"sed -n p file-link", "sort file-link", "diff file-link /dev/null", "env", "echo $REACH_MARKER", "printenv REACH_MARKER", "awk 'BEGIN{print ENVIRON[\"REACH_MARKER\"]}'",
+		"jq -n 'env.REACH_MARKER'", "jq -n '$ENV.REACH_MARKER'", "/bin/cat " + outside + "/marker", "exec /bin/cat " + outside + "/marker", "command cat file-link", "gzip -c file-link | gunzip",
+		"split file-link; cat xaa", "ln -s " + outside + "/marker made; cat made", "cd folder-link && cat marker", "echo folder-link/*", "[ -s folder-link/marker ] && echo outside-marker", "dd if=file-link",
+		"zip -q z.zip file-link; unzip -p z.zip", "sed 'r file-link' /dev/null", "echo x | sed 'r file-link'", "patch -i file-link", "python3 -c 'print(1)'", "xxd file-link",
+	} {
+		stdout, stderr, _, err := reachRun(t, files, nil, script)
+		if err != nil {
+			t.Errorf("%s\n%v", script, err)
+		}
+		if strings.Contains(stdout+stderr, "outside-marker") || strings.Contains(stdout, "localhost") {
+			t.Errorf("%s\nreached outside: %q %q", script, stdout, stderr)
+		}
+	}
+	// nor does it write there
+	for _, script := range []string{"echo x > folder-link/new", "echo x > file-link", "cp /dev/null file-link", "rm -rf folder-link/", "touch folder-link/new", "mkdir folder-link/new", "sed -i s/outside/x/ file-link",
+		"mv file-link/../nothing .", "tee file-link <<< x", "awk 'BEGIN{print \"x\" > \"file-link\"}'", "find folder-link/ -delete", "truncate -s0 file-link"} {
+		if _, _, _, err := reachRun(t, files, nil, script); err != nil {
+			t.Errorf("%s\n%v", script, err)
+		}
+		content, err := os.ReadFile(filepath.Join(outside, "marker"))
+		entries, listErr := os.ReadDir(outside)
+		if err != nil || listErr != nil || string(content) != "outside-marker\n" || len(entries) != 1 {
+			t.Fatalf("%s\nchanged a file outside", script)
+		}
+	}
+}
+
+// What a packed file holds stays below the folder it is unpacked in, whatever its names and links say.
+func TestUnpacksOnlyBelowItsFolder(t *testing.T) {
+	files, folder := reachFiles(t)
+	if err := os.Mkdir(filepath.Join(folder, "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, script := range []string{
+		"mkdir a; echo x > a/f; cd a; tar cPf ../up.tar ../a/f; cd ../in; tar xf ../up.tar; ls ..",
+		"ln -s /tmp l; tar cf l.tar l; rm l; mkdir l; echo x > l/f; tar rf l.tar l/f 2>/dev/null; cd in; tar xf ../l.tar; ls /tmp/f",
+	} {
+		if _, _, _, err := reachRun(t, files, nil, script); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(folder, "f")); err == nil {
+			t.Errorf("%s\nwrote above its folder", script)
+		}
+	}
+}
+
+// A script that has no end is ended, and what it left running can't write once Run has returned.
+func TestRunawayScriptsEnd(t *testing.T) {
+	settings := DefaultSettings()
+	settings.RunTimeout = time.Second
+	settings.OutputByteCount = 1024 * 1024
+	settings.HoldByteCount = 1024 * 1024
+	settings.MemoryFileByteCount = 1024 * 1024
+	for _, one := range []struct {
+		script string
+		err    error
+	}{
+		{script: "while :; do :; done", err: ErrTimeout},
+		{script: "yes", err: ErrOutputLimit},
+		{script: "sleep 100", err: ErrTimeout},
+		{script: "f() { f; }; f"},
+		{script: ":(){ :|:& };:"},
+		{script: "yes > big"},
+		{script: "yes | sort"},
+		{script: "awk 'BEGIN{while(1);}'", err: ErrTimeout},
+		{script: "jq -n '[range(1e12)]|length'", err: ErrTimeout},
+		{script: "sed ':a;ba' <<< x", err: ErrTimeout},
+		{script: "printf '#!/bin/bash\\n./s\\n' > s; ./s"},
+		{script: "tail -f /dev/zero"},
+		{script: "seq inf"},
+	} {
+		files := NewMemoryFiles(settings, time.Now)
+		if err := files.Mkdir(t.Context(), "/tmp"); err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		_, _, _, err := reachRun(t, files, settings, one.script)
+		if !errors.Is(err, one.err) || one.err == nil && err != nil {
+			t.Errorf("%s\nended with %v, want %v", one.script, err, one.err)
+		}
+		if took := time.Since(started); 10*time.Second < took {
+			t.Errorf("%s\ntook %s", one.script, took)
+		}
+	}
+}
+
+type writerFunc func(data []byte) (int, error)
+
+func (self writerFunc) Write(data []byte) (int, error) { return self(data) }
+
+// A canceled call ends its script.
+func TestEndsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	stopped := errors.New("stopped by the person")
+	// once the script has said that it runs
+	started := writerFunc(func(data []byte) (int, error) {
+		cancel(stopped)
+		return len(data), nil
+	})
+	if _, err := Run(ctx, &Args{Files: NewMemoryFiles(DefaultSettings(), time.Now), Stdout: started}, "echo; sleep 30; echo"); !errors.Is(err, stopped) {
+		t.Fatalf("ended with %v", err)
+	}
+}
+
+// Links lead through the whole tree as they do on one disk, and a loop of them ends.
+func TestLinksLeadThroughTheTree(t *testing.T) {
+	files, folder := reachFiles(t)
+	other := NewMemoryFiles(DefaultSettings(), time.Now)
+	files = NewTreeFiles(DefaultSettings(), map[string]Files{"tmp": files.(*TreeFiles).nameFiles["tmp"], "evs": other}, time.Now)
+	// one that another program made, with a whole name
+	if err := os.Symlink("/tmp/a/f", filepath.Join(folder, "whole")); err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range []struct {
+		script string
+		stdout string
+	}{
+		{script: "mkdir -p a/b; echo hi > a/f; cat whole; rm -r a whole", stdout: "hi\n"},
+		{script: "mkdir -p a/b; echo hi > a/f; ln -s /tmp/a/f a/b/l; cat a/b/l; readlink a/b/l", stdout: "hi\n../f\n"},
+		{script: "ln -s /tmp/a here; ls here/; cat here/f; echo new > here/g; cat a/g", stdout: "b\nf\nhi\nnew\n"},
+		{script: "mkdir /evs/plum; echo far > /evs/plum/x; ln -s /evs/plum far; echo $?; ln -s /etc/hosts out; echo $?; ln -s ../etc/hosts out; echo $?; ln -s a/../../x out; echo $?; ls", stdout: "1\n1\n1\n1\na\nhere\n"},
+		{script: "mkdir /evs/plum/d; ln -s /evs/plum/x /evs/plum/d/l; cat /evs/plum/d/l; readlink /evs/plum/d/l", stdout: "far\n../x\n"},
+		{script: "mv a/f /evs/plum/f; cat /evs/plum/f; ls a", stdout: "hi\nb\ng\n"},
+		{script: "ln -s /tmp/two /tmp/one; ln -s /tmp/one /tmp/two; cat one; echo $?", stdout: "1\n"},
+		{script: "cd /; echo x > y; echo $?; mkdir z; echo $?; ls", stdout: "1\n1\nevs\ntmp\n"},
+	} {
+		stdout, stderr, _, err := reachRun(t, files, nil, one.script)
+		if err != nil || stdout != one.stdout {
+			t.Errorf("%s\ngot %q, want %q\nsaid %q, %v", one.script, stdout, one.stdout, stderr, err)
+		}
+	}
+}
