@@ -158,6 +158,9 @@ func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err er
 		}
 		// what is new since goes over while the store still takes writes, so that it's closed for as short as it can be
 		if err := self.moveOf(repo).copyRounds(ctx, repo); err != nil {
+			if errors.Is(err, errEvsReplayOrderPassed) {
+				return false, self.copyAnew(repo, "refs", err)
+			}
 			if gone, goneErr := self.deletedHere(ctx, repo.RepoId); goneErr == nil && gone {
 				err = self.leaveDeleted(ctx, repo)
 			}
