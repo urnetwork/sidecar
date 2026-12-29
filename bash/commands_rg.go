@@ -20,39 +20,9 @@ import (
 )
 
 // ripgrep's rg over a script's files and pipes: its options, its patterns, what it passes by, and its output as a pipe gets
-// it. A caller with an index of its files gives an rg of its own for those (RgIsOf).
+// it. It reads every file that it is asked about: an index is another command's to ask.
 func init() {
 	grepCommands["rg"] = Rg
-}
-
-// Whether all that an rg call searches is below a folder: a caller's own rg may then answer it. A call that doesn't read is
-// for that one to refuse.
-func RgIsOf(call *Call, folder string) bool {
-	given, paths, err := parseRgWords(call.Args)
-	if err != nil {
-		return true
-	}
-	hasPattern := slices.ContainsFunc(given, func(one rgGiven) bool {
-		return slices.Contains([]string{"regexp", "file", "files", "type-list"}, one.name)
-	})
-	if !hasPattern && 0 < len(paths) {
-		paths = paths[1:]
-	}
-	if len(paths) == 0 {
-		if call.HasInput() {
-			return false
-		}
-		paths = []string{"."}
-	}
-	for _, name := range paths {
-		if strings.Contains(name, "://") {
-			continue
-		}
-		if full := call.Path(name); name == "-" || full != folder && !strings.HasPrefix(full, folder+"/") {
-			return false
-		}
-	}
-	return true
 }
 
 type rgSearch struct {

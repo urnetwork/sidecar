@@ -47,22 +47,3 @@ printf 'Trim\n' > src/.hidden/x; printf 'Trim\n' > .env; printf 'Trim\0x\n' > sr
 		}
 	}
 }
-
-// Whose rg answers goes by where all of a call's files are.
-func TestRgIsOfAFolder(t *testing.T) {
-	for _, one := range []struct {
-		dir   string
-		input bool
-		args  string
-		is    bool
-	}{
-		{dir: "/evs/notes", args: "wick", is: true}, {dir: "/evs/notes", input: true, args: "wick", is: false}, {dir: "/tmp", args: "wick", is: false},
-		{dir: "/tmp", args: "wick /evs/notes /evs", is: true}, {dir: "/tmp", args: "wick /evs/notes /tmp/a", is: false}, {dir: "/evs", args: "-n -g *.go wick .", is: true},
-		{dir: "/tmp", args: "wick ur://plum-home/x", is: true}, {dir: "/evs", args: "wick -", is: false}, {dir: "/evs", args: "-e wick notes", is: true}, {dir: "/tmp", args: "wick /evsother", is: false},
-	} {
-		call := &Call{Name: "rg", Dir: one.dir, Args: strings.Fields(one.args), Settings: DefaultSettings(), hasInput: one.input}
-		if is := RgIsOf(call, "/evs"); is != one.is {
-			t.Errorf("in %s, piped %t: rg %s: %t", one.dir, one.input, one.args, is)
-		}
-	}
-}

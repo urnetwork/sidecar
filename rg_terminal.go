@@ -18,7 +18,7 @@ func RgLocal(ctx context.Context, in *RgArgs, ask RgSparseAsk) (*RgResult, error
 	if in == nil {
 		return nil, ErrSearchRequest
 	}
-	for _, name := range rgLocalPaths(in) {
+	for _, name := range RgPaths(in) {
 		if strings.HasPrefix(name, "ur://") {
 			return nil, nil
 		}
@@ -40,7 +40,7 @@ func RgLocal(ctx context.Context, in *RgArgs, ask RgSparseAsk) (*RgResult, error
 
 // The paths an argv names, by the front end it is for. None for an argv
 // that doesn't parse, whose error the search itself reports.
-func rgLocalPaths(in *RgArgs) []string {
+func RgPaths(in *RgArgs) []string {
 	if in.Grep {
 		if args, err := rgParseGnuArgs(in.Args, defaultRgArgsSettings()); err == nil && args != nil {
 			return args.Paths
