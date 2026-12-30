@@ -198,6 +198,10 @@ func (self *testUrDisclosureStand) list(params *sidecar.DaemonComputeDisclosureL
 		return self.registry.List(params.Locale)
 	}
 	view, err := self.registry.View(params.Id, params.Locale)
+	if errors.Is(err, sidecar.ErrComputeDisclosureNotCarried) {
+		// an id without a text answers an empty list (Sidecar.ComputeDisclosureNamed)
+		return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{}}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
