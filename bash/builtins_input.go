@@ -34,7 +34,7 @@ func (self *builtinCall) read() error {
 			if !ok || number < 0 {
 				return self.fail(1, "%s: invalid number", value)
 			}
-			count = number
+			count = boundedCount(number)
 		}
 	}
 	ctx, wait := self.ctx, time.Duration(-1)
@@ -258,7 +258,7 @@ func (self *builtinCall) mapfile() error {
 	if err != nil {
 		return err
 	}
-	numbers := map[string]int{"n": 0, "O": 0, "s": 0, "c": 5000}
+	numbers := map[string]int64{"n": 0, "O": 0, "s": 0, "c": 5000}
 	for _, one := range []struct{ letter, what string }{{letter: "n", what: "line count"}, {letter: "O", what: "array origin"}, {letter: "s", what: "line count"}, {letter: "c", what: "callback quantum"}} {
 		if !hasOption(given, one.letter) {
 			continue
@@ -295,7 +295,7 @@ func (self *builtinCall) mapfile() error {
 		fmt.Fprintf(text, "%s=()\n", name)
 	}
 	fmt.Fprintf(text, "%s+=(", name)
-	index, skipped, taken := numbers["O"], 0, 0
+	index, skipped, taken := numbers["O"], int64(0), int64(0)
 	read := func(line []byte, ended bool) error {
 		if err := self.ctx.Err(); err != nil {
 			return err

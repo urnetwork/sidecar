@@ -96,14 +96,19 @@ type indexReader struct {
 	bad  bool
 }
 
-func (self *indexReader) number(most int) int {
+func (self *indexReader) number(most int) int { return int(self.wide(uint64(most))) }
+
+// How often a text has a word, or how many it has: past what an int holds where that has 32 bits.
+func (self *indexReader) count() uint32 { return uint32(self.wide(math.MaxUint32)) }
+
+func (self *indexReader) wide(most uint64) uint64 {
 	value, count := binary.Uvarint(self.data)
-	if count <= 0 || uint64(most) < value {
+	if count <= 0 || most < value {
 		self.bad = true
 		return 0
 	}
 	self.data = self.data[count:]
-	return int(value)
+	return value
 }
 
 func (self *indexReader) bytes(count int) []byte {
@@ -126,7 +131,7 @@ func DecodeIndex(data []byte, settings *Settings) (*Index, error) {
 	index := &Index{settings: settings}
 	// nothing holds more entries than there are bytes
 	for range reader.number(len(data)) {
-		index.lengths = append(index.lengths, uint32(reader.number(math.MaxUint32)))
+		index.lengths = append(index.lengths, reader.count())
 		if reader.bad {
 			return nil, errIndex
 		}
@@ -136,7 +141,8 @@ func DecodeIndex(data []byte, settings *Settings) (*Index, error) {
 		shared := reader.number(len(before))
 		added := reader.bytes(reader.number(len(data)))
 		offset += reader.number(len(data))
-		if reader.bad {
+		// at each word: a sum of many would begin again at 0 where an int has 32 bits
+		if reader.bad || len(data) < offset {
 			return nil, errIndex
 		}
 		word := before[:shared] + string(added)
@@ -198,7 +204,7 @@ func (self *Index) addScores(word string, scores map[int]float64) {
 	number := 0
 	for range found {
 		number += reader.number(len(self.lengths))
-		times := float64(reader.number(math.MaxUint32))
+		times := float64(reader.count())
 		if reader.bad || len(self.lengths) <= number {
 			return
 		}

@@ -252,6 +252,13 @@ const (
 	tooLarge   = "Value too large for defined data type"
 )
 
+// value as a count of lines, columns or places. One that no input reaches is 1<<30, which leaves room to add to it: an
+// app for a phone of 32 bits has an int of as many, where a cast makes another number of it, often a negative one.
+func boundedCount(value int64) int {
+	const most = 1 << 30
+	return int(max(-most, min(value, most)))
+}
+
 // A whole number from least to most. It says what is wrong with any other, small and large being why one that is out of
 // them is refused.
 func (self *Call) number(what string, text string, least int64, most int64, small string, large string) (int64, bool) {

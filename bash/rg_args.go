@@ -276,7 +276,8 @@ func (self *Call) rgArgs() (*rgArgs, error) {
 			}
 			return min(value, most)
 		}
-		const many = 1 << 31
+		// as boundedCount's
+		const many = 1 << 30
 		choice := func(names ...string) {
 			if !slices.Contains(names, one.value) {
 				err = fmt.Errorf("error parsing flag %s: choice '%s' is unrecognized", one.typed, one.value)

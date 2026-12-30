@@ -782,7 +782,8 @@ func jsonNumberText(value any) string {
 	case json.Number:
 		return canonicalNumber(string(value))
 	case int:
-		if -whole <= value && value <= whole {
+		// where an int has 32 bits, gojq has any larger number as a *big.Int, which below makes the same text
+		if wide := int64(value); -whole <= wide && wide <= whole {
 			return strconv.Itoa(value)
 		}
 		return doubleText(float64(value))
@@ -841,7 +842,7 @@ func canonicalNumber(text string) string {
 		sign, plain = "-", text[1:]
 	}
 	mantissa, power, _ := strings.Cut(strings.ToLower(plain), "e")
-	exponent, err := strconv.Atoi(power)
+	exponent, err := strconv.ParseInt(power, 10, 64)
 	if err != nil {
 		return text
 	}
@@ -850,17 +851,18 @@ func canonicalNumber(text string) string {
 	if digits == "" {
 		digits = "0"
 	}
-	exponent -= len(after)
-	adjusted := exponent + len(digits) - 1
+	exponent -= int64(len(after))
+	adjusted := exponent + int64(len(digits)) - 1
 	const least = -6
 	if exponent <= 0 && least <= adjusted {
 		if exponent == 0 {
 			return sign + digits
 		}
-		if missing := 1 - exponent - len(digits); 0 < missing {
+		places := int(-exponent)
+		if missing := 1 + places - len(digits); 0 < missing {
 			digits = strings.Repeat("0", missing) + digits
 		}
-		return sign + digits[:len(digits)+exponent] + "." + digits[len(digits)+exponent:]
+		return sign + digits[:len(digits)-places] + "." + digits[len(digits)-places:]
 	}
 	if 1 < len(digits) {
 		digits = digits[:1] + "." + digits[1:]

@@ -208,9 +208,9 @@ func (self *builtinCall) ulimit() error {
 }
 
 // A number as exit, return, shift and break take it.
-func wholeNumber(word string) (int, bool) {
+func wholeNumber(word string) (int64, bool) {
 	value, err := strconv.ParseInt(strings.Trim(word, " \t\n"), 10, 64)
-	return int(value), err == nil
+	return value, err == nil
 }
 
 func (self *builtinCall) exit() error {
@@ -229,7 +229,7 @@ func (self *builtinCall) exit() error {
 			self.fail(1, "too many arguments")
 			return self.discard(self.ctx)
 		}
-		status = number & 0xff
+		status = int(number & 0xff)
 	}
 	return self.end(status)
 }
@@ -264,7 +264,7 @@ func (self *builtinCall) leaveFunction() error {
 			self.fail(1, "too many arguments")
 			return self.discard(self.ctx)
 		}
-		status = number & 0xff
+		status = int(number & 0xff)
 	}
 	self.runTrap(self.ctx, self.handler, "RETURN")
 	self.refused.Store(false)
@@ -296,7 +296,7 @@ func (self *builtinCall) leaveLoop() error {
 		self.native(self.ctx, "break", "1000000")
 		return statusError(1)
 	}
-	return self.native(self.ctx, self.name, strconv.Itoa(number))
+	return self.native(self.ctx, self.name, strconv.Itoa(boundedCount(number)))
 }
 
 func (self *builtinCall) shift() error {
@@ -317,7 +317,7 @@ func (self *builtinCall) shift() error {
 	case number < 0:
 		return self.fail(1, "%s: shift count out of range", words[0])
 	}
-	return self.native(self.ctx, "shift", strconv.Itoa(number))
+	return self.native(self.ctx, "shift", strconv.Itoa(boundedCount(number)))
 }
 
 func (self *builtinCall) runBuiltin() error {
@@ -528,7 +528,7 @@ func (self *builtinCall) caller() error {
 			self.fail(StatusUsage, "%s: invalid number", self.words[0])
 			return self.usage()
 		}
-		at = number
+		at = boundedCount(number)
 	}
 	source := "NULL"
 	if at+1 < len(sources) {
@@ -1680,7 +1680,7 @@ func (self *builtinCall) input(number string) (io.Reader, error) {
 	if !ok || at < 0 {
 		return nil, errors.New("invalid file descriptor specification")
 	}
-	one := self.streams.get(at)
+	one := self.streams.get(boundedCount(at))
 	if one == nil || one.reader == nil {
 		return nil, errBadStream
 	}

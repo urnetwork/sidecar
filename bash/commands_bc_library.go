@@ -19,11 +19,11 @@ const bcGuardBits = 64
 func (self *bcMachine) library(name string, values []decimal) (decimal, error) {
 	x := values[len(values)-1]
 	whole := x.to(0).value
-	scaleBits := uint(float64(self.scale)*math.Log2(10)) + bcGuardBits
-	library := &bcLibrary{machine: self, bits: scaleBits + uint(whole.BitLen())}
-	if self.call.Settings.DigitCount < whole.BitLen()+self.scale {
+	if int64(self.call.Settings.DigitCount) < int64(whole.BitLen())+int64(self.scale) {
 		return decimal{}, errHoldLimit
 	}
+	scaleBits := uint(float64(self.scale)*math.Log2(10)) + bcGuardBits
+	library := &bcLibrary{machine: self, bits: scaleBits + uint(whole.BitLen())}
 	zero, one := decimal{value: new(big.Int), scale: self.scale}, wholeDecimal(1).to(self.scale)
 	if x.value.Sign() == 0 {
 		// these have no last places to cut off

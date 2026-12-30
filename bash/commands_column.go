@@ -191,18 +191,18 @@ func column(ctx context.Context, call *Call) int {
 	out := bufio.NewWriter(call.Stdout)
 	defer out.Flush()
 	if !lays {
-		call.fill(out, lines, int(width), parsed.has("x"))
+		call.fill(out, lines, boundedCount(width), parsed.has("x"))
 		return min(1, failures)
 	}
 	self := &table{call: call, out: out, treeField: -1}
-	if !self.read(parsed, lines, int(limit)) || !self.shape(parsed) {
+	if !self.read(parsed, lines, boundedCount(limit)) || !self.shape(parsed) {
 		return 1
 	}
 	if parsed.has("J") {
 		self.writeJson(cmp.Or(parsed.value("n", ""), "table"))
 		return 0
 	}
-	self.write(ctx, parsed, int(width))
+	self.write(ctx, parsed, boundedCount(width))
 	return 0
 }
 

@@ -364,10 +364,10 @@ func (self *script) setSeconds(ctx context.Context, environ expand.Environ, give
 		self.seconds.begin = self.started
 	}
 	if given {
-		value, _ := strconv.Atoi(strings.TrimSpace(environ.Get("SECONDS").String()))
+		value, _ := strconv.ParseInt(strings.TrimSpace(environ.Get("SECONDS").String()), 10, 64)
 		self.seconds.begin = now.Add(-time.Duration(value) * time.Second)
 	}
-	count := int(now.Sub(self.seconds.begin).Seconds())
+	count := int64(now.Sub(self.seconds.begin).Seconds())
 	self.noteLock.Unlock()
 	self.quietly(ctx, fmt.Sprintf("SECONDS=%d EPOCHSECONDS=%d EPOCHREALTIME=%d.%06d", count, now.Unix(), now.Unix(), now.Nanosecond()/1000))
 }
@@ -768,7 +768,7 @@ func (self *script) isSet(environ expand.Environ, name string) bool {
 		if err != nil {
 			return false
 		}
-		_, ok := elementOf(variable, int(index))
+		_, ok := elementOf(variable, index)
 		return ok
 	}
 	return variable.IsSet() && subscript == "0"

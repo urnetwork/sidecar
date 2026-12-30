@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"slices"
@@ -210,6 +212,55 @@ func TestAnAlteredPackIsRefused(t *testing.T) {
 			// a changed count may still read, and finds what it finds without a fault
 			read.Search("trim lamps gate hinges", 5)
 		}
+	}
+}
+
+// An index counts words in 32 bits, which an int of the 32-bit Android app doesn't hold: a count past 2147483647 is read
+// as it was written, or the index is refused. No 32-bit build runs on the computers that test this.
+func TestAnIndexReadsCountsPastAnInt32(t *testing.T) {
+	settings := DefaultSettings()
+	index := NewIndex([]string{"wick lamp", "gate"}, settings)
+	index.lengths = []uint32{3000000000, math.MaxUint32}
+	read, err := DecodeIndex(index.Encode(), settings)
+	if err != nil || !slices.Equal(read.lengths, index.lengths) || read.meanLength != (3000000000+math.MaxUint32)/2.0 {
+		t.Fatalf("%+v, %v", read, err)
+	}
+	reader := &indexReader{data: binary.AppendUvarint(nil, 3000000000)}
+	if count := reader.count(); reader.bad || count != 3000000000 {
+		t.Errorf("a count: %d, %t", count, reader.bad)
+	}
+	for _, most := range []int{1, math.MaxInt32} {
+		reader := &indexReader{data: binary.AppendUvarint(nil, 3000000000)}
+		if number := reader.number(most); !reader.bad || number != 0 {
+			t.Errorf("a number of at most %d: %d", most, number)
+		}
+	}
+	if reader := (&indexReader{data: binary.AppendUvarint(nil, 1<<32)}); reader.count() != 0 || !reader.bad {
+		t.Error("a count past 32 bits is taken")
+	}
+
+	// words whose places add up to 1<<32 and so to 0 again in 32 bits: none is past the postings by itself
+	const words, step = 1 << 15, 1 << 17
+	data := binary.AppendUvarint([]byte(indexMagic), 0)
+	data = binary.AppendUvarint(data, words)
+	before := ""
+	for number := range words {
+		word := fmt.Sprintf("w%05d", number)
+		shared := 0
+		for shared < len(before) && before[shared] == word[shared] {
+			shared += 1
+		}
+		data = binary.AppendUvarint(data, uint64(shared))
+		data = binary.AppendUvarint(data, uint64(len(word)-shared))
+		data = binary.AppendUvarint(append(data, word[shared:]...), step)
+		before = word
+	}
+	data = append(binary.AppendUvarint(data, 1), 0)
+	if len(data) < step {
+		t.Fatalf("CONTROL FAILED: %d bytes, so that each place is refused by itself", len(data))
+	}
+	if _, err := DecodeIndex(data, settings); !errors.Is(err, errIndex) {
+		t.Errorf("places past the postings: %v", err)
 	}
 }
 

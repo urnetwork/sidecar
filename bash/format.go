@@ -413,7 +413,7 @@ func formatWords(ctx context.Context, call *Call) int {
 				text = rest
 				continue
 			}
-			one, rest, err := parseConversion(text, "diouxXfFeEgGaAcsbqQ", func() int { return int(integer(next())) })
+			one, rest, err := parseConversion(text, "diouxXfFeEgGaAcsbqQ", func() int { return boundedCount(integer(next())) })
 			if err != nil {
 				call.Stdout.Write([]byte(out.String()))
 				switch {

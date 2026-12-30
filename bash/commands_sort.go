@@ -45,7 +45,7 @@ func keyCount(text string, what string) (count int, rest string, err error) {
 		return 0, "", fmt.Errorf("%s: invalid count at start of '%s'", what, text)
 	}
 	value, _, _ := parseUnits(text[:end], "")
-	return int(min(value, 1<<31)), text[end:], nil
+	return boundedCount(value), text[end:], nil
 }
 
 // Takes the order's letters that text begins with, and answers the rest.

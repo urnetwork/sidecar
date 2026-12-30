@@ -219,7 +219,7 @@ func (self *script) device(ctx context.Context, word string) (io.ReadWriteCloser
 			return complain(err.Error(), false)
 		}
 		_, variable := handler.Env.Get(name).Resolve(handler.Env)
-		element, ok := elementOf(variable, int(index))
+		element, ok := elementOf(variable, index)
 		if !ok {
 			// said, and the command goes on without a value
 			self.complain(handler.Stderr, made.before()+name+": bad array subscript")
@@ -297,7 +297,7 @@ func (self *script) arithmetic(environ expand.Environ, ctx context.Context) *ari
 		if variable.Kind != expand.Indexed {
 			return variable.String(), variable.IsSet() && index == 0
 		}
-		return elementOf(variable, int(index))
+		return elementOf(variable, index)
 	}
 	if ctx != nil {
 		made.set = func(name string, value string) {
@@ -311,22 +311,22 @@ func (self *script) arithmetic(environ expand.Environ, ctx context.Context) *ari
 }
 
 // The element of an array at an index, a negative one from its end.
-func elementOf(variable expand.Variable, index int) (string, bool) {
+func elementOf(variable expand.Variable, index int64) (string, bool) {
 	if index < 0 {
-		index += len(variable.List)
+		index += int64(len(variable.List))
 		if 0 < len(variable.Indexes) {
-			index += variable.Indexes[len(variable.Indexes)-1] + 1 - len(variable.List)
+			index += int64(variable.Indexes[len(variable.Indexes)-1] + 1 - len(variable.List))
 		}
 	}
 	if variable.Indexes != nil {
 		for i, one := range variable.Indexes {
-			if one == index {
+			if int64(one) == index {
 				return variable.List[i], true
 			}
 		}
 		return "", false
 	}
-	if index < 0 || len(variable.List) <= index {
+	if index < 0 || int64(len(variable.List)) <= index {
 		return "", false
 	}
 	return variable.List[index], true

@@ -600,7 +600,8 @@ func (self *dateReader) time(zone *time.Location) (time.Time, error) {
 		if 0 < weeks && ahead != 0 {
 			weeks -= 1
 		}
-		if weeks < -most || most < weeks {
+		// the days are what has to fit, as C's int does
+		if weeks < -most || most < weeks || 7*weeks+ahead < -most || most < 7*weeks+ahead {
 			return failed, errDate
 		}
 		at = moveDate(at, 0, 0, int(7*weeks+ahead))

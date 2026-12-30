@@ -625,7 +625,7 @@ func riffKind(head []byte) *fileKind {
 
 func peKind(head []byte) *fileKind {
 	little, at := binary.LittleEndian, int(binary.LittleEndian.Uint32(head[0x3c:]))
-	if at < 0 || len(head) < at+0x60 || string(head[at:at+4]) != "PE\x00\x00" {
+	if at < 0 || len(head)-0x60 < at || string(head[at:at+4]) != "PE\x00\x00" {
 		return &fileKind{text: "MS-DOS executable", mime: "application/x-dosexec", charset: binaryCharset}
 	}
 	form, machine := "PE32", map[uint16]string{0x14c: "Intel i386", 0x8664: "x86-64", 0xaa64: "Aarch64"}[little.Uint16(head[at+4:])]
