@@ -5,7 +5,8 @@
 //	go test -c -vet=off -overlay <overlay.json> -o <program> <package folder>
 //
 // Kept are the wanted files, and from there each file that declares a name which a kept one uses, or a method that one
-// calls. A file too few is told by the build, which then lacks a name. What was left out is counted, and named with its
+// calls or that an interface of the package may ask of a kept type. Build tags count for nothing: a file is needed or not
+// whatever it says it is built for. A file too few is told by the build, which then lacks a name. What was left out is counted, and named with its
 // tests in <overlay.json>.left-out: a test that isn't in the program didn't run, and has not passed.
 //
 // Without -vet=off the go command reads the whole package a second time. No file of the package is changed.
@@ -79,6 +80,8 @@ type testPackage struct {
 	// The files that declare a name, and the methods by their type's, which may be one of the package itself.
 	declaring map[testName][]*testFile
 	methods   map[testName][]*testMethod
+	// The names of the methods that the package's interfaces have, its tests' among them.
+	isAsked map[string]bool
 
 	kept  map[*testFile]bool
 	queue []*testFile
@@ -125,11 +128,11 @@ func trim(folder string, overlay string, wanted []string) (said string, err erro
 }
 
 func readTestPackage(folder string) (*testPackage, error) {
-	paths, err := filepath.Glob(filepath.Join(folder, "*_test.go"))
+	paths, err := filepath.Glob(filepath.Join(folder, "*.go"))
 	if err != nil {
 		return nil, err
 	}
-	tests := &testPackage{declaring: map[testName][]*testFile{}, methods: map[testName][]*testMethod{}, kept: map[*testFile]bool{}}
+	tests := &testPackage{declaring: map[testName][]*testFile{}, methods: map[testName][]*testMethod{}, isAsked: map[string]bool{}, kept: map[*testFile]bool{}}
 	for _, path := range paths {
 		if err := tests.read(path); err != nil {
 			return nil, err
@@ -146,6 +149,19 @@ func (self *testPackage) read(path string) error {
 	parsed, err := parser.ParseFile(token.NewFileSet(), path, data, 0)
 	if err != nil {
 		return err
+	}
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		if of, ok := node.(*ast.InterfaceType); ok {
+			for _, method := range of.Methods.List {
+				for _, name := range method.Names {
+					self.isAsked[name.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	if !strings.HasSuffix(path, "_test.go") {
+		return nil
 	}
 	file := &testFile{path: path, isOutside: strings.HasSuffix(parsed.Name.Name, "_test"), byteCount: int64(len(data)), tests: map[string]bool{}, uses: map[string]bool{}, selects: map[string]bool{}}
 	self.files = append(self.files, file)
@@ -280,26 +296,32 @@ func (self *testPackage) followNames() bool {
 	return hasMore
 }
 
-// A method may stand in another file than its type, and its type in no test file.
+// A method may stand in another file than its type, and its type in no test file. One of a kept type is needed too where an
+// interface asks for its name, though nothing calls it.
 func (self *testPackage) followMethods() bool {
 	hasMore := false
 	for owner, methods := range self.methods {
 		declaring := self.declaring[owner]
-		if len(declaring) != 0 && !slices.ContainsFunc(declaring, func(file *testFile) bool { return self.kept[file] }) {
+		isKept := slices.ContainsFunc(declaring, func(file *testFile) bool { return self.kept[file] })
+		if len(declaring) != 0 && !isKept {
 			continue
 		}
 		for _, method := range methods {
-			if self.kept[method.file] {
-				continue
-			}
-			for user := range self.kept {
-				if user.selects[method.name] {
-					self.keep(method.file)
-					hasMore = true
-					break
-				}
+			if !self.kept[method.file] && (isKept && self.isAsked[method.name] || self.isCalled(method.name)) {
+				self.keep(method.file)
+				hasMore = true
 			}
 		}
 	}
 	return hasMore
+}
+
+// Whether a kept file calls a method of this name.
+func (self *testPackage) isCalled(name string) bool {
+	for file := range self.kept {
+		if file.selects[name] {
+			return true
+		}
+	}
+	return false
 }

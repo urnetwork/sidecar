@@ -13,16 +13,18 @@ import (
 	"testing"
 )
 
-// A package whose tests need each other's files by a function, a type, a method of a test's type and one of the package's.
+// A package whose tests need each other's files by a function, a type, a method of a test's type, called or for an
+// interface, and one of the package's.
 func newTestPackage(t *testing.T) string {
 	t.Helper()
 	folder := t.TempDir()
 	for name, text := range map[string]string{
 		"go.mod":         "module shed\n\ngo 1.24\n",
-		"shed.go":        "package shed\n\ntype Shed struct{ lamps int }\n",
+		"shed.go":        "package shed\n\ntype Shed struct{ lamps int }\n\ntype Tallier interface{ Tally() int }\n",
 		"lamp_test.go":   "package shed\n\nimport \"testing\"\n\nfunc TestLamp(t *testing.T) {\n\tif newWorld().shed.count() != 2 {\n\t\tt.Error(\"no lamps\")\n\t}\n}\n",
-		"world_test.go":  "package shed\n\ntype world struct{ shed *Shed }\n\nfunc newWorld() *world {\n\tself := &world{}\n\tself.fill()\n\treturn self\n}\n",
+		"world_test.go":  "package shed\n\ntype world struct{ shed *Shed }\n\nvar _ Tallier = (*world)(nil)\n\nfunc newWorld() *world {\n\tself := &world{}\n\tself.fill()\n\treturn self\n}\n",
 		"fill_test.go":   "package shed\n\nfunc (self *world) fill() { self.shed = &Shed{lamps: 2} }\n",
+		"tally_test.go":  "package shed\n\nfunc (self *world) Tally() int { return 2 }\n",
 		"count_test.go":  "package shed\n\nfunc (self *Shed) count() int { return self.lamps }\n",
 		"export_test.go": "package shed\n\nvar LampsForTest = 2\n",
 		"out_test.go":    "package shed_test\n\nimport (\n\t\"testing\"\n\n\t\"shed\"\n)\n\nfunc TestOut(t *testing.T) {\n\tif shed.LampsForTest != 2 {\n\t\tt.Error(\"no lamps\")\n\t}\n}\n",
