@@ -46,10 +46,11 @@ const (
 	kept    = "1.1.1.1"
 	kept6   = "2606:4700:4700::1111"
 	public  = "8.8.8.8"
+	public6 = "2001:4860:4860::8888"
 
 	timeout = 15 * time.Second
 	// how long the internet traffic is taken at most, whatever happens
-	internetTimeout = 20 * time.Second
+	internetTimeout = 40 * time.Second
 	// a utun's packet has its family in front, 4 bytes
 	familyByteCount = 4
 )
@@ -225,7 +226,7 @@ func wayTo(host string) string {
 
 // Connects to a host of the internet and hangs up, bound to the interface link where it is given.
 func reach(host string, link string) error {
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	dialer := &net.Dialer{Timeout: 4 * time.Second}
 	if link != "" {
 		found, err := net.InterfaceByName(link)
 		if err != nil {
@@ -234,12 +235,16 @@ func reach(host string, link string) error {
 		dialer.Control = func(network string, address string, conn syscall.RawConn) error {
 			var bindErr error
 			err := conn.Control(func(fd uintptr) {
-				bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, found.Index)
+				if strings.Contains(host, ":") {
+					bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, found.Index)
+				} else {
+					bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, found.Index)
+				}
 			})
 			return errors.Join(err, bindErr)
 		}
 	}
-	conn, err := dialer.DialContext(context.Background(), "tcp4", net.JoinHostPort(host, "443"))
+	conn, err := dialer.DialContext(context.Background(), "tcp", net.JoinHostPort(host, "443"))
 	if err != nil {
 		return err
 	}
@@ -323,10 +328,26 @@ func tryRefused(args []string) error {
 	return nil
 }
 
+// Each check goes on where the one before it failed, so that one run tells all.
 func tryInternet(args []string) error {
 	before, before6 := wayTo(nobody), wayTo(nobody6)
 	if before == "" {
 		return errors.New("this Mac has no internet now, so this can't be tried")
+	}
+	wrongCount := 0
+	check := func(what string, err error) {
+		if err != nil {
+			fmt.Printf("  NO   %s: %v\n", what, err)
+			wrongCount += 1
+			return
+		}
+		say(what)
+	}
+	// what this network lets through without a tunnel, which is all that can be asked of it with one
+	has6 := before6 != "" && reach(public6, before6) == nil
+	check("before: a socket bound to "+before+" reaches a host of the internet", reach(public, before))
+	if !has6 {
+		fmt.Println("       no host of the internet answers by IPv6 on this network, so its bound sockets aren't tried")
 	}
 	opened, err := open(args[0])
 	if err != nil {
@@ -335,49 +356,47 @@ func tryInternet(args []string) error {
 	if _, err := opened.set(false); err != nil {
 		return err
 	}
-	if way := wayTo(nobody); way != before {
-		return fmt.Errorf("the internet goes by %s before it was asked for", way)
+	ways := func(when string, into string, into6 string) {
+		for _, c := range []struct{ host, want string }{
+			{nobody, into}, {public, into}, {kept, before}, {nobody6, into6}, {public6, into6}, {kept6, before6},
+		} {
+			// a Mac with no IPv6 may refuse the tunnel's
+			if way := wayTo(c.host); way != c.want && (before6 != "" || !strings.Contains(c.host, ":")) {
+				check(when+", "+c.host, fmt.Errorf("it goes by %q, not %q", way, c.want))
+			}
+		}
 	}
+	ways("before it was asked for", before, before6)
 	if err := opened.takeInternet(); err != nil {
 		return err
 	}
-	for host, want := range map[string]string{nobody: opened.name, kept: before, nobody6: opened.name, kept6: before6} {
-		if strings.Contains(host, ":") && before6 == "" {
-			// a Mac with no IPv6 may refuse the tunnel's
-			continue
-		}
-		if way := wayTo(host); way != want {
-			return fmt.Errorf("%s goes by %q, not %q", host, way, want)
-		}
-	}
-	if err := opened.ping(nobody); err != nil {
-		return err
-	}
-	say("the Mac's internet traffic went into the tunnel, and an answer came back out of it")
+	ways("with the internet traffic taken", opened.name, opened.name)
+	check("the Mac's internet traffic went into the tunnel, and an answer came back out of it", opened.ping(nobody))
 	if before6 != "" {
-		if err := opened.sees(nobody6); err != nil {
-			return err
-		}
-		say("its IPv6 went into the tunnel too, and not out beside it, but for the address that keeps its own way")
+		check("its IPv6 went into the tunnel too, and not out beside it", opened.sees(nobody6))
 	}
-	if err := reach(kept, ""); err != nil {
-		return fmt.Errorf("an address that keeps its own way: %w", err)
+	check("an address that keeps its own way went round the tunnel", reach(kept, ""))
+	check("a socket that is bound to "+before+", as ur's own are, went round the tunnel", reach(public, before))
+	if has6 {
+		check("an IPv6 address that keeps its own way went round the tunnel", reach(kept6, ""))
+		check("an IPv6 socket that is bound to "+before6+" went round the tunnel", reach(public6, before6))
 	}
-	if err := reach(public, before); err != nil {
-		return fmt.Errorf("a socket that is bound to %s, as ur's own are: %w", before, err)
+	// as ur asks again whenever something on the computer changes
+	if err := opened.takeInternet(); err != nil {
+		check("asked for again", err)
 	}
-	say("an address that keeps its own way, and a socket bound to " + before + " as ur's own are, went round the tunnel")
-	if _, err := opened.set(false); err != nil {
+	if done, err := opened.set(false); err != nil {
 		return err
+	} else if done.FailedCount != 0 || done.DefaultTraffic != "" {
+		check("the internet traffic given back", fmt.Errorf("macOS refused %s", whyOf(done)))
 	}
-	if way := wayTo(nobody); way != before {
-		return fmt.Errorf("the internet goes by %s after it was given back", way)
+	ways("after it was given back", before, before6)
+	check("the Mac has its internet back, while the tunnel is still up", reach(public, ""))
+	check("the tunnel ended, and nothing of it is left", opened.end())
+	if 0 < wrongCount {
+		return fmt.Errorf("%d of these went wrong", wrongCount)
 	}
-	if err := reach(public, ""); err != nil {
-		return fmt.Errorf("the internet after it was given back: %w", err)
-	}
-	say("the Mac has its internet back, while the tunnel is still up")
-	return opened.end()
+	return nil
 }
 
 func tryHold(args []string) error {

@@ -14,23 +14,24 @@
 //	resolver   bridge_dns_darwin.go's
 //	local      bridge_local_darwin.go's
 //	exits      where the tun's plan takes the host's default route (tun_default.go; QD-1052), "under exits"
-//	           here, IPv4's two halves through the device (urTunExitsHalves), each more specific
+//	           here, IPv4's default route in parts through the device (urTunDarwinExitsParts), each more specific
 //	           than the host's own default route, which stays. connect's sockets are bound to that default route's
 //	           interface first (IP_BOUND_IF, connect.SetEgressInterfaceIndex) and its transports dial again, so the
 //	           daemon's own transport, and every link the bridge sends on, keeps the host's route; each sync binds them
-//	           to the default route's interface again where it moved. The halves come off first and the binding last
-//	ipv6       under exits, IPv6's two halves through the device after IPv4's (urTunExitsIpv6Halves; QD-881), so the
+//	           to the default route's interface again where it moved. The parts come off first and the binding last.
+//	           A bound socket finds the host's default route only while no part holds 0.0.0.0, so none does
+//	ipv6       under exits, IPv6's parts through the device after IPv4's (urTunDarwinExitsIpv6Parts; QD-881), so the
 //	           host's IPv6 reaches the tun, where the bridge drops it and counts it, since no exit carries IPv6, while
 //	           connect's IPv6 sockets, bound to the IPv6 default route's interface (IPV6_BOUND_IF), keep the host's
-//	           route. Where the host has an IPv6 default route, a refusal of IPv6's halves holds the exits as one of
-//	           IPv4's does; where it has none, IPv4's halves stand alone, since no IPv6 leaves the host to begin with,
-//	           and the next SetExits tries IPv6's again. A half another program holds holds the exits in either family
+//	           route. Where the host has an IPv6 default route, a refusal of IPv6's parts holds the exits as one of
+//	           IPv4's does; where it has none, IPv4's parts stand alone, since no IPv6 leaves the host to begin with,
+//	           and the next SetExits tries IPv6's again. A part another program holds holds the exits in either family
 //	carved     under exits, a host route for each address the bridge carves that the host's own table reaches only by
 //	           its default route of that family, an off-link resolver above all, by that route's gateway and interface
 //	           (tun_host_routes.go; QD-869), IPv6's by the IPv6 default route's (QD-971), written to the routing socket
 //	           with the gateway as its next hop, a link-local IPv6 one carrying its interface as its scope, and the
-//	           interface named (RTA_IFP). They go on before the halves, follow each SetCarved and the default routes
-//	           where they move, and a family's come off once no half of that family is left
+//	           interface named (RTA_IFP). They go on before the parts, follow each SetCarved and the default routes
+//	           where they move, and a family's come off once no part of that family is left
 //
 // Only what this interface added is removed. Close takes the exits and the carved addresses' host routes off, reverts
 // the resolver, removes the routes and addresses and closes the device, which the kernel destroys with whatever was
@@ -103,6 +104,39 @@ type urTunDarwinRoute struct {
 	// the address that programs which take the route use as their own
 	source netip.Addr
 	flags  int
+}
+
+// The default route in parts, IPv4's and IPv6's, as under exits: each wins over the host's own default route, which
+// stays. All but 0.0.0.0/8 and ::/10, in which no host of the internet is. xnu finds the default route for a socket that
+// is bound to an interface by looking up 0.0.0.0 or :: (route.c's node_lookup_default), so a part that holds it, as the
+// half 0.0.0.0/1 does, hides the host's default route from connect's bound sockets: network is unreachable.
+func urTunDarwinExitsParts() []netip.Prefix {
+	return urTunDarwinPrefixes("1.0.0.0/8", "2.0.0.0/7", "4.0.0.0/6", "8.0.0.0/5", "16.0.0.0/4", "32.0.0.0/3", "64.0.0.0/2",
+		"128.0.0.0/1")
+}
+
+func urTunDarwinExitsIpv6Parts() []netip.Prefix {
+	return urTunDarwinPrefixes("40::/10", "80::/9", "100::/8", "200::/7", "400::/6", "800::/5", "1000::/4", "2000::/3",
+		"4000::/2", "8000::/1")
+}
+
+func urTunDarwinPrefixes(texts ...string) []netip.Prefix {
+	prefixes := []netip.Prefix{}
+	for _, text := range texts {
+		prefixes = append(prefixes, netip.MustParsePrefix(text))
+	}
+	return prefixes
+}
+
+// Whether a route of table that is not ownIndex's has one of the parts or more, as another VPN's half does.
+func urTunDarwinPartInUse(table []urTunDarwinRoute, ownIndex int) bool {
+	return slices.ContainsFunc(append(urTunDarwinExitsParts(), urTunDarwinExitsIpv6Parts()...), func(part netip.Prefix) bool {
+		return slices.ContainsFunc(table, func(held urTunDarwinRoute) bool {
+			return held.index != ownIndex && held.flags&unix.RTF_UP != 0 &&
+				held.flags&(unix.RTF_IFSCOPE|urTunDarwinCachedRouteFlags) == 0 && held.dst.IsValid() && 0 < held.dst.Bits() &&
+				held.dst.Bits() <= part.Bits() && held.dst.Contains(part.Addr())
+		})
+	})
 }
 
 // The platform's half of ur tun on macOS. Safe for concurrent use.
@@ -276,7 +310,7 @@ const urTunDarwinCachedRouteFlags = unix.RTF_LLINFO | unix.RTF_WASCLONED
 // (QD-971): each family's by the gateway and interface of its default route that leaves by an interface other than
 // ownIndex, none for a family with none, and by that interface alone where the route names no gateway of the family.
 // An address is reached where a route other than a default one holds it, but a route through ownIndex, which is the
-// tun's, a half among them; a scoped route, which only a socket bound to its interface takes, a link-local IPv6
+// tun's, a part among them; a scoped route, which only a socket bound to its interface takes, a link-local IPv6
 // prefix's among them; a cached entry; and, for an address of onRoutes, its own host route, which this interface put
 // on.
 func urTunDarwinHostRoutes(carvedAddrs []netip.Addr, table []urTunDarwinRoute, ownIndex int, ownRoutes []netip.Prefix,
@@ -657,15 +691,15 @@ type urTunDarwinInterface struct {
 	addresses   []netip.Addr
 	routes      []netip.Prefix
 	resolverSet bool
-	// what the exits put on, which SetExits(false) and Close take off: IPv4's halves and IPv6's (QD-881), and connect's
+	// what the exits put on, which SetExits(false) and Close take off: IPv4's parts and IPv6's (QD-881), and connect's
 	// binding to the interfaces of the host's default routes
-	exitsHalves []netip.Prefix
+	exitsParts  []netip.Prefix
 	exitsBound  bool
 	boundIndex4 int
 	boundIndex6 int
 	// the addresses the bridge carves, IPv4's then IPv6's, each sorted (SetCarved), and the host routes this interface
 	// put on for those of them the host reaches only by its default route of their family, which go with that family's
-	// halves
+	// parts
 	carvedAddrs []netip.Addr
 	hostRoutes  []urTunHostRoute
 	closed      bool
@@ -727,7 +761,7 @@ func (self *urTunDarwinInterface) SetAddresses(addresses []netip.Addr) error {
 	stays := slices.IndexFunc(on, func(held netip.Addr) bool { return slices.Contains(addresses, held) })
 	goes := slices.ContainsFunc(on, func(held netip.Addr) bool { return !slices.Contains(addresses, held) })
 	if goes && 0 <= stays {
-		for _, held := range slices.Concat(self.routes, self.exitsHalves) {
+		for _, held := range slices.Concat(self.routes, self.exitsParts) {
 			if !held.Addr().Is4() {
 				continue
 			}
@@ -813,11 +847,11 @@ func (self *urTunDarwinInterface) SetResolver(resolver netip.Addr, zones []strin
 
 // Under exits, binds connect's sockets to the interfaces of the host's own default routes, puts on the host routes of
 // the carved addresses SetCarved last gave, of both families, by the default routes as they are now, so one that moved
-// takes them with it, then puts IPv4's halves on the device and IPv6's after them (QD-881), and has connect's
-// transports dial again where the binding is new or moved or a half went on, so no socket made before it stays in the
+// takes them with it, then puts IPv4's parts on the device and IPv6's after them (QD-881), and has connect's
+// transports dial again where the binding is new or moved or a part went on, so no socket made before it stays in the
 // tun's way. It refuses, and leaves nothing on, where no default route leaves by another interface, another program
-// holds a half of either family, or the host has an IPv6 default route and IPv6's halves will not go on; where it has
-// none, IPv4's halves stand alone, and no IPv6 address takes a host route. A host route that will not go on refuses
+// holds a part of either family, or the host has an IPv6 default route and IPv6's parts will not go on; where it has
+// none, IPv4's parts stand alone, and no IPv6 address takes a host route. A host route that will not go on refuses
 // nothing, and is SetCarved's to try again. Off exits, takes them off. Answers whether the default route rides the
 // device.
 func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
@@ -829,7 +863,7 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 		}
 		if !exits {
 			err := self.clearExitsWithLock()
-			return false, 0 < len(self.exitsHalves), err
+			return false, 0 < len(self.exitsParts), err
 		}
 		table, err := self.system.kernel.Routes()
 		if err != nil {
@@ -840,7 +874,10 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 		if index4 == 0 {
 			return false, false, errors.Join(errUrTunExitsNoDefault, self.clearExitsWithLock())
 		}
-		// whether IPv6 leaves the host by a route of its own, which IPv6's halves must then take
+		if urTunDarwinPartInUse(table, self.index) {
+			return false, false, errors.Join(errUrTunExitsHalfInUse, self.clearExitsWithLock())
+		}
+		// whether IPv6 leaves the host by a route of its own, which IPv6's parts must then take
 		ipv6Routed := index6 != 0
 		if index6 == 0 {
 			index6 = index4
@@ -850,14 +887,14 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 			self.system.setEgressInterface(uint32(index4), uint32(index6))
 			self.exitsBound, self.boundIndex4, self.boundIndex6 = true, index4, index6
 		}
-		// before the halves, so no lookup of a carved address meets one: IPv6's go by the IPv6 default route, so a host
-		// with none, whose IPv6 halves may stay off, takes none
+		// before the parts, so no lookup of a carved address meets one: IPv6's go by the IPv6 default route, so a host
+		// with none, whose IPv6 parts may stay off, takes none
 		_ = self.setHostRoutesWithLock(urTunDarwinHostRoutes(self.carvedAddrs, table, self.index, self.routes, self.hostRoutes), table)
-		for _, half := range urTunExitsHalves() {
-			if slices.Contains(self.exitsHalves, half) {
+		for _, part := range urTunDarwinExitsParts() {
+			if slices.Contains(self.exitsParts, part) {
 				continue
 			}
-			err := self.system.kernel.AddRoute(self.index, half)
+			err := self.system.kernel.AddRoute(self.index, part)
 			if errors.Is(err, unix.EEXIST) {
 				err = errUrTunExitsHalfInUse
 			}
@@ -865,21 +902,21 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 				// nothing of a partial set stays on behind a refusal
 				return false, false, errors.Join(err, self.clearExitsWithLock())
 			}
-			self.exitsHalves = append(self.exitsHalves, half)
+			self.exitsParts = append(self.exitsParts, part)
 			rebound = true
 		}
 		ipv6Added := false
 		ipv6Err := self.giveIpv6WithLock()
-		for _, half := range urTunExitsIpv6Halves() {
-			if slices.Contains(self.exitsHalves, half) {
+		for _, part := range urTunDarwinExitsIpv6Parts() {
+			if slices.Contains(self.exitsParts, part) {
 				continue
 			}
 			err := ipv6Err
 			if err == nil {
-				err = self.system.kernel.AddRoute(self.index, half)
+				err = self.system.kernel.AddRoute(self.index, part)
 			}
 			if err == nil {
-				self.exitsHalves = append(self.exitsHalves, half)
+				self.exitsParts = append(self.exitsParts, part)
 				ipv6Added = true
 				continue
 			}
@@ -890,9 +927,9 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 				return false, false, errors.Join(fmt.Errorf("IPv6's default route did not go on, and the host's IPv6 "+
 					"would leave outside the exits (%v)", err), self.clearExitsWithLock())
 			}
-			// no IPv6 leaves the host by a route of its own: IPv4's halves stand alone and the next call tries IPv6's
+			// no IPv6 leaves the host by a route of its own: IPv4's parts stand alone and the next call tries IPv6's
 			// again, and what of them would not come off is the next clear's
-			_ = self.clearHalvesWithLock(urTunExitsIpv6Halves())
+			_ = self.clearPartsWithLock(urTunDarwinExitsIpv6Parts())
 			ipv6Added = false
 			break
 		}
@@ -921,11 +958,11 @@ func (self *urTunDarwinInterface) giveIpv6WithLock() error {
 	return nil
 }
 
-// Sets the addresses the bridge carves (§17.4), of both families (QD-869, QD-971): while a half of a family is on, that
+// Sets the addresses the bridge carves (§17.4), of both families (QD-869, QD-971): while a part of a family is on, that
 // family's host routes follow at once, over the table as it reads now: one for each address the host reaches only by
 // its default route of that family that holds none, those of addresses no longer carved, or that a route of the host's
 // own has come to reach, off, and those the default route moved from under replaced by its gateway now. A family with
-// no half on keeps none, and its list waits for SetExits(true), a host route a clear left on tried off again. Answers
+// no part on keeps none, and its list waits for SetExits(true), a host route a clear left on tried off again. Answers
 // what would not go on or come off, which the next call tries again.
 func (self *urTunDarwinInterface) SetCarved(addresses []netip.Addr) error {
 	self.stateLock.Lock()
@@ -935,7 +972,7 @@ func (self *urTunDarwinInterface) SetCarved(addresses []netip.Addr) error {
 	}
 	carvedAddrs := urTunCarvedHostAddrs(addresses)
 	self.carvedAddrs = carvedAddrs
-	ipv4, ipv6 := self.halvesWithLock(true), self.halvesWithLock(false)
+	ipv4, ipv6 := self.partsWithLock(true), self.partsWithLock(false)
 	if !ipv4 && !ipv6 {
 		return self.setHostRoutesWithLock(nil, nil)
 	}
@@ -980,49 +1017,49 @@ func (self *urTunDarwinInterface) setHostRoutesWithLock(wanted []urTunHostRoute,
 	return err
 }
 
-// Takes off what the exits put on, the halves first, IPv4's then IPv6's, keeping account of what would not come off,
-// so a later call tries it again; a family's carved addresses' host routes go once no half of that family is left,
-// since until then a lookup of one still needs its own, and the binding goes once no half of either family is, since a
-// half without it would take the daemon's own transport.
+// Takes off what the exits put on, the parts first, IPv4's then IPv6's, keeping account of what would not come off,
+// so a later call tries it again; a family's carved addresses' host routes go once no part of that family is left,
+// since until then a lookup of one still needs its own, and the binding goes once no part of either family is, since a
+// part without it would take the daemon's own transport.
 func (self *urTunDarwinInterface) clearExitsWithLock() error {
-	clearErr := self.clearHalvesWithLock(self.exitsHalves)
+	clearErr := self.clearPartsWithLock(self.exitsParts)
 	clearErr = errors.Join(clearErr, self.setHostRoutesWithLock(urTunStandingHostRoutes(self.hostRoutes,
-		self.halvesWithLock(true), self.halvesWithLock(false)), nil))
-	if self.exitsBound && len(self.exitsHalves) == 0 {
+		self.partsWithLock(true), self.partsWithLock(false)), nil))
+	if self.exitsBound && len(self.exitsParts) == 0 {
 		self.system.setEgressInterface(0, 0)
 		self.exitsBound, self.boundIndex4, self.boundIndex6 = false, 0, 0
 	}
 	return clearErr
 }
 
-// Takes off those of halves the exits put on, in their order, keeping those that would not come off, which a later
+// Takes off those of parts the exits put on, in their order, keeping those that would not come off, which a later
 // call tries again.
-func (self *urTunDarwinInterface) clearHalvesWithLock(halves []netip.Prefix) error {
+func (self *urTunDarwinInterface) clearPartsWithLock(parts []netip.Prefix) error {
 	var clearErr error
 	kept := []netip.Prefix{}
-	for _, half := range slices.Clone(self.exitsHalves) {
-		if !slices.Contains(halves, half) {
-			kept = append(kept, half)
+	for _, part := range slices.Clone(self.exitsParts) {
+		if !slices.Contains(parts, part) {
+			kept = append(kept, part)
 			continue
 		}
-		if err := self.system.kernel.DeleteRoute(self.index, half); err != nil && !errors.Is(err, unix.ESRCH) {
+		if err := self.system.kernel.DeleteRoute(self.index, part); err != nil && !errors.Is(err, unix.ESRCH) {
 			clearErr = errors.Join(clearErr, fmt.Errorf("the default route did not come off (%v)", err))
-			kept = append(kept, half)
+			kept = append(kept, part)
 		}
 	}
-	self.exitsHalves = kept
+	self.exitsParts = kept
 	return clearErr
 }
 
-// Whether a half of a family is on, IPv4's where ipv4 and IPv6's otherwise, which that family's carved addresses' host
+// Whether a part of a family is on, IPv4's where ipv4 and IPv6's otherwise, which that family's carved addresses' host
 // routes stand by.
-func (self *urTunDarwinInterface) halvesWithLock(ipv4 bool) bool {
-	return slices.ContainsFunc(self.exitsHalves, func(half netip.Prefix) bool { return half.Addr().Is4() == ipv4 })
+func (self *urTunDarwinInterface) partsWithLock(ipv4 bool) bool {
+	return slices.ContainsFunc(self.exitsParts, func(part netip.Prefix) bool { return part.Addr().Is4() == ipv4 })
 }
 
 // Takes the exits off, the carved addresses' host routes with them, reverts the resolver, removes the routes and
-// addresses it added, and closes the device, which the kernel destroys with whatever is left on it, a half that would
-// not come off among them; a host route that waited on such a half leaves by another interface, which the kernel
+// addresses it added, and closes the device, which the kernel destroys with whatever is left on it, a part that would
+// not come off among them; a host route that waited on such a part leaves by another interface, which the kernel
 // keeps, so it is taken off once the device is closed. Waits for the device's event listener to end.
 func (self *urTunDarwinInterface) Close() error {
 	var closeErr error
@@ -1052,8 +1089,8 @@ func (self *urTunDarwinInterface) Close() error {
 		}
 		self.addresses = nil
 		closeErr = errors.Join(closeErr, self.device.Close())
-		// no half outlives the device, so none of these is needed after it
-		self.exitsHalves = nil
+		// no part outlives the device, so none of these is needed after it
+		self.exitsParts = nil
 		closeErr = errors.Join(closeErr, self.setHostRoutesWithLock(nil, nil))
 	}()
 	<-self.eventsDone

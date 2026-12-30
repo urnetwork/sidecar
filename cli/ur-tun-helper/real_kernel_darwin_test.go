@@ -3,6 +3,11 @@
 //
 // It says each answer, with yes where that is what the helper is built on and NO where it isn't, and takes everything off
 // again, whatever fails.
+//
+//	TakesWhatTheTunnelNeeds      each address and route of the helper's by itself
+//	LetsBoundSocketsGoRound      whether ur's own sockets, bound to the computer's interface, reach the internet while
+//	                             everything else goes into the tunnel: with the default route in halves, in our parts, and,
+//	                             where those don't do it, with a default route of that interface's own
 
 package main
 
@@ -12,18 +17,19 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 
+	routing "golang.org/x/net/route"
 	"golang.org/x/sys/unix"
 )
 
-func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("only root may open a tunnel: try-on-a-mac.sh runs this")
-	}
-	kernel := &darwinKernel{}
-	say := func(what string, err error, want error) {
+// Says what macOS answered, and fails t where that isn't want.
+func sayer(t *testing.T) func(what string, err error, want error) {
+	return func(what string, err error, want error) {
 		answer := "ok"
 		if err != nil {
 			answer = err.Error()
@@ -35,6 +41,134 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 		}
 		fmt.Printf("  %s %s: %s\n", mark, what, answer)
 	}
+}
+
+// The interface by which the system would send to host now, by itself or for a socket that is bound to link.
+func systemsWay(host string, link string) string {
+	args := []string{"-n", "get"}
+	if link != "" {
+		args = append(args, "-ifscope", link)
+	}
+	if strings.Contains(host, ":") {
+		args = append(args, "-inet6")
+	}
+	output, _ := exec.Command("/sbin/route", append(args, host)...).CombinedOutput()
+	for _, line := range strings.Split(string(output), "\n") {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "interface: "); ok {
+			return name
+		}
+	}
+	return "nothing"
+}
+
+// Gives a socket that is bound to the interface at index the host to send to, which looks its way up and sends nothing.
+func aimBound(host string, index int) error {
+	dialer := &net.Dialer{Control: func(network string, address string, conn syscall.RawConn) error {
+		var bindErr error
+		err := conn.Control(func(fd uintptr) {
+			if strings.Contains(host, ":") {
+				bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, index)
+			} else {
+				bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, index)
+			}
+		})
+		return errors.Join(err, bindErr)
+	}}
+	conn, err := dialer.Dial("udp", net.JoinHostPort(host, "53"))
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+func TestRealKernelLetsBoundSocketsGoRound(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root may open a tunnel: try-on-a-mac.sh runs this")
+	}
+	kernel, say := &darwinKernel{}, sayer(t)
+	device, name, index, err := kernel.open()
+	if err != nil {
+		say("a tunnel", err, nil)
+		return
+	}
+	defer device.Close()
+	for _, address := range []string{"100.127.255.1", "fd12:3456:789a::1"} {
+		if err := kernel.address(name, netip.MustParseAddr(address), true); err != nil {
+			say("an address of the tunnel's", err, nil)
+		}
+	}
+	held, err := kernel.table()
+	if err != nil {
+		say("the routes", err, nil)
+		return
+	}
+	own4, own6 := (&tunnel{index: index}).ownDefaults(held)
+	for _, c := range []struct {
+		family        string
+		own           heldRoute
+		host          string
+		halves, parts []netip.Prefix
+		// what a socket hears that finds no way
+		none error
+	}{
+		{"IPv4", own4, "8.8.8.8", prefixes("0.0.0.0/1", "128.0.0.0/1"), parts4, unix.ENETUNREACH},
+		{"IPv6", own6, "2001:4860:4860::8888", prefixes("::/1", "8000::/1"), parts6, unix.EHOSTUNREACH},
+	} {
+		link, err := net.InterfaceByIndex(c.own.Index)
+		if err != nil {
+			fmt.Printf("       %s: this Mac has no way out by it, so there is nothing to try\n", c.family)
+			continue
+		}
+		// puts routes on, sees where a program and a bound socket go, and takes them off
+		see := func(when string, want error, prefixes []netip.Prefix, more ...*routing.RouteMessage) {
+			on := []route{}
+			for _, to := range prefixes {
+				into := route{To: to, Index: index}
+				if err := kernel.route(into, true); err != nil {
+					say(when+", the route "+to.String(), err, nil)
+					continue
+				}
+				on = append(on, into)
+			}
+			for _, message := range more {
+				message.Type = unix.RTM_ADD
+				say(when+", the route by "+link.Name+" itself", kernel.send(message), nil)
+			}
+			program, bound := systemsWay(c.host, ""), aimBound(c.host, link.Index)
+			said := fmt.Sprintf("%s: a program's way is %s, a bound socket's %s", when, program, systemsWay(c.host, link.Name))
+			if want := map[bool]string{true: link.Name, false: name}[len(prefixes) == 0]; program != want {
+				say(said, fmt.Errorf("a program's should be %s", want), nil)
+			}
+			say(said+", and one is", bound, want)
+			for _, message := range more {
+				message.Type = unix.RTM_DELETE
+				say(when+", the route by "+link.Name+" itself off again", kernel.send(message), nil)
+			}
+			for _, into := range slices.Backward(on) {
+				if err := kernel.route(into, false); err != nil {
+					say(when+", the route "+into.To.String()+" off again", err, nil)
+				}
+			}
+		}
+		see(c.family+" with no tunnel", nil, nil)
+		see(c.family+" in halves, which hide its way from a bound socket", c.none, c.halves)
+		failed := t.Failed()
+		see(c.family+" in our parts", nil, c.parts)
+		if t.Failed() && !failed {
+			// the other way: it would outlive the tunnel, and has to follow the network, so ur has not taken it
+			scoped := routeMessage(route{To: netip.PrefixFrom(c.halves[0].Addr(), 0), Gateway: c.own.Gateway, Index: link.Index}, true, os.Getpid())
+			scoped.Flags |= unix.RTF_IFSCOPE
+			see(c.family+" the other way, in halves with a default route of "+link.Name+"'s own", nil, c.halves, scoped)
+		}
+		see(c.family+" with no tunnel again", nil, nil)
+	}
+}
+
+func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root may open a tunnel: try-on-a-mac.sh runs this")
+	}
+	kernel, say := &darwinKernel{}, sayer(t)
 	device, name, index, err := kernel.open()
 	if err != nil {
 		say("a tunnel", err, nil)
@@ -46,12 +180,19 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 
 	// puts each route on, and off again at once
 	try := func(when string, want error, routes ...route) {
+		wrong := false
 		for _, route := range routes {
 			err := kernel.route(route, true)
-			say(when+", "+route.To.String(), err, want)
 			if err == nil {
-				say(when+", "+route.To.String()+" off again", kernel.route(route, false), nil)
+				err = errors.Join(err, kernel.route(route, false))
 			}
+			if !errors.Is(err, want) {
+				say(when+", "+route.To.String(), err, want)
+				wrong = true
+			}
+		}
+		if !wrong {
+			say(fmt.Sprintf("%s, %d routes, each on and off again", when, len(routes)), want, want)
 		}
 	}
 	into := func(prefixes ...netip.Prefix) []route {
@@ -64,16 +205,16 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	subnet := netip.MustParsePrefix("100.127.255.0/24")
 	own4, next4, own6 := netip.MustParseAddr("100.127.255.1"), netip.MustParseAddr("100.127.255.3"), netip.MustParseAddr("fd12:3456:789a::1")
 
-	try("into a tunnel with no address", unix.ENETUNREACH, into(append(slices.Clone(halves4), subnet)...)...)
+	try("into a tunnel with no address", unix.ENETUNREACH, into(append(slices.Clone(parts4), subnet)...)...)
 	say("an IPv4 address", kernel.address(name, own4, true), nil)
-	try("with that address", nil, into(append(slices.Clone(halves4), subnet)...)...)
-	try("with that address alone", unix.ENETUNREACH, into(halves6...)...)
+	try("with that address", nil, into(append(slices.Clone(parts4), subnet)...)...)
+	try("with that address alone", unix.ENETUNREACH, into(parts6...)...)
 	say("an IPv6 address", kernel.address(name, own6, true), nil)
 	say("the same again", kernel.address(name, own6, true), nil)
-	try("with both", nil, into(halves6...)...)
+	try("with both", nil, into(parts6...)...)
 	if t.Failed() {
 		// the other way to keep IPv6 in: a route that refuses it at once. It would outlast a crash, so ur has not taken it
-		for _, half := range halves6 {
+		for _, half := range parts6 {
 			message := routeMessage(route{To: half, Index: 1}, true, os.Getpid())
 			message.Flags |= unix.RTF_REJECT
 			message.Addrs[unix.RTAX_GATEWAY] = routeAddr(netip.IPv6Loopback())

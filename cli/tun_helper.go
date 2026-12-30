@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/urnetwork/sidecar/tunhelper"
@@ -183,6 +184,18 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 	}
 	select {
 	case done := <-self.dones:
+		for _, refusal := range done.Refused {
+			// another account's tunnel may have taken the tunnel's own address since this one chose it: the next ask, which
+			// the tun's next sync brings, has another
+			if refusal.What == tunhelper.ChangeAddress && syscall.Errno(refusal.Errno) == syscall.EADDRINUSE {
+				ownIpv4, ownIpv6 := self.host.ownAddresses()
+				if refusal.Ipv6 {
+					self.ownIpv6 = ownIpv6
+				} else {
+					self.ownIpv4 = ownIpv4
+				}
+			}
+		}
 		if 0 < done.FailedCount {
 			return done, fmt.Errorf("%s refused %s", self.host.name, done.Why())
 		}
@@ -256,7 +269,7 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 			self.wanted.DefaultTraffic = false
 			done, err := self.askWithLock()
 			if done != nil && 0 < done.FailedCount {
-				// a half may still be on, and the daemon's own sockets must go round it
+				// a part may still be on, and the daemon's own sockets must go round it
 				self.wanted.DefaultTraffic = wasOn
 				return false, false, errors.Join(reason, err)
 			}

@@ -36,7 +36,7 @@
 // addresses. The bridge's own carve, this host's interface, gateway and resolver addresses (§17.4), takes a throw route
 // each in that table, which each sync keeps in step through urTunCarvedInterface, so the host reaches them by today's
 // route too, an off-link resolver among them, rather than through a tun that could only drop them (QD-808). On macOS
-// and Windows it goes on as IPv4's two halves (urTunExitsHalves), and connect's sockets are bound to the interface of
+// and Windows it goes on in parts (urTunDarwinExitsParts, urTunExitsHalves), and connect's sockets are bound to the interface of
 // the host's own default route instead (tun_darwin.go, tun_windows.go); there each carved address the host reaches
 // only by its default route, which a half would take into the tun, gets a host route by that route's gateway, kept
 // in step through urTunCarvedInterface as well (tun_host_routes.go; QD-869). Where the platform cannot put it on, or
@@ -45,7 +45,7 @@
 // go.
 //
 // IPv6's default route rides the tun beside IPv4's under exits (QD-881): on Linux ::/0 in the same table with IPv6's
-// copies of the two rules, on macOS and Windows IPv6's two halves (urTunExitsIpv6Halves). Under auto it goes to the
+// copies of the two rules, on macOS and Windows IPv6's parts (urTunDarwinExitsIpv6Parts, urTunExitsIpv6Halves). Under auto it goes to the
 // destination as IPv4's does, and under none the bridge rejects it with the rest. No exit carries IPv6 (§17.4), so
 // under the egress mode exits the bridge answers what reaches it through its rejects, a TCP reset or an ICMPv6
 // administratively prohibited written back into the device within the source's bucket, past which a packet is
@@ -161,14 +161,14 @@ func (self *urTunPrivilegeError) Unwrap() error {
 	return self.err
 }
 
-// The two halves of IPv4's space, which macOS and Windows put the default route on as under exits (tun_darwin.go,
+// The two halves of IPv4's space, which Windows puts the default route on as under exits (macOS' parts are tun_darwin.go's;
 // tun_windows.go): each more specific than the host's own default route, which stays, so the transport's interface
 // keeps a way out and the halves come off without touching it.
 func urTunExitsHalves() []netip.Prefix {
 	return []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1")}
 }
 
-// The two halves of IPv6's space, which macOS and Windows put IPv6's default route on as under exits, after IPv4's
+// The two halves of IPv6's space, which Windows puts IPv6's default route on as under exits, after IPv4's
 // halves (QD-881): each more specific than the host's own IPv6 default route, which stays, as urTunExitsHalves IPv4's.
 // The bridge rejects what they carry, since no exit carries IPv6 (QD-970).
 func urTunExitsIpv6Halves() []netip.Prefix {

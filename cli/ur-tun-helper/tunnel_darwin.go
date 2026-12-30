@@ -14,11 +14,22 @@ import (
 	"github.com/urnetwork/sidecar/tunhelper"
 )
 
-// A default route in two halves, IPv4's and then IPv6's: each wins over the computer's own default route, which stays.
+// A default route in parts, IPv4's and then IPv6's: each wins over the computer's own default route, which stays. All but
+// 0.0.0.0/8 and ::/10, in which no host of the internet is: xnu finds the default route for a socket that is bound to an
+// interface by looking up 0.0.0.0 or :: (route.c's node_lookup_default). A part that holds it, as the half 0.0.0.0/1
+// does, hides the default route from ur's own sockets, which are bound so that they go round the tunnel.
 var (
-	halves4 = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1")}
-	halves6 = []netip.Prefix{netip.MustParsePrefix("::/1"), netip.MustParsePrefix("8000::/1")}
+	parts4 = prefixes("1.0.0.0/8", "2.0.0.0/7", "4.0.0.0/6", "8.0.0.0/5", "16.0.0.0/4", "32.0.0.0/3", "64.0.0.0/2", "128.0.0.0/1")
+	parts6 = prefixes("40::/10", "80::/9", "100::/8", "200::/7", "400::/6", "800::/5", "1000::/4", "2000::/3", "4000::/2", "8000::/1")
 )
+
+func prefixes(texts ...string) []netip.Prefix {
+	prefixes := []netip.Prefix{}
+	for _, text := range texts {
+		prefixes = append(prefixes, netip.MustParsePrefix(text))
+	}
+	return prefixes
+}
 
 // The range in which a carrier's or another overlay's wide route may lie around the network's own (§17.4).
 var sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
@@ -132,26 +143,28 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 // Puts routes on, and with them everything else of the computer's traffic, or none of that and why.
 func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelper.Set, done *tunhelper.Done) {
 	default4, default6 := self.ownDefaults(held)
-	halves := []route{}
-	for _, half := range slices.Concat(halves4, halves6) {
+	parts := []route{}
+	for _, part := range slices.Concat(parts4, parts6) {
 		if slices.ContainsFunc(held, func(other heldRoute) bool {
-			return other.usable() && other.To == half && other.Index != self.index
+			// another VPN's half, or any other that has the part or more
+			return other.usable() && other.Index != self.index && 0 < other.To.Bits() && other.To.Bits() <= part.Bits() &&
+				other.To.Contains(part.Addr())
 		}) {
 			done.DefaultTraffic = tunhelper.DefaultHalfInUse
 		}
-		halves = append(halves, route{To: half, Index: self.index})
+		parts = append(parts, route{To: part, Index: self.index})
 	}
 	if default4.Index == 0 {
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 	}
 	if done.DefaultTraffic == "" {
-		// the ways round the tunnel go on before the halves, so nothing meets a half that should not
+		// the ways round the tunnel go on before the parts, so nothing meets a part that should not
 		tried := &tunhelper.Done{}
-		tried.LeftCount = self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), halves), held, tried)
-		// IPv4's halves and IPv6's, or nothing: the traffic of a family that stays out would leave beside the tunnel. A
+		tried.LeftCount = self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), parts), held, tried)
+		// IPv4's parts and IPv6's, or nothing: the traffic of a family that stays out would leave beside the tunnel. A
 		// computer with no IPv6 of its own may refuse IPv6's, and loses nothing by it
-		off := slices.DeleteFunc(halves, func(half route) bool { return slices.Contains(self.routes, half) })
-		if !slices.ContainsFunc(off, func(half route) bool { return half.To.Addr().Is4() || default6.Index != 0 }) {
+		off := slices.DeleteFunc(parts, func(part route) bool { return slices.Contains(self.routes, part) })
+		if !slices.ContainsFunc(off, func(part route) bool { return part.To.Addr().Is4() || default6.Index != 0 }) {
 			done.LeftCount += tried.LeftCount
 			done.FailedCount += tried.FailedCount - len(off)
 			done.Refused = append(done.Refused, tried.Refused...)
@@ -243,7 +256,7 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		what := tunhelper.ChangeRoute
 		if route.Index != self.index {
 			what = tunhelper.ChangeWayRound
-		} else if slices.Contains(halves4, route.To) || slices.Contains(halves6, route.To) {
+		} else if slices.Contains(parts4, route.To) || slices.Contains(parts6, route.To) {
 			what = tunhelper.ChangeDefault
 		}
 		done.FailedCount += 1
@@ -269,13 +282,13 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		case ours && (err == nil || errors.Is(err, unix.EEXIST)):
 		case err == nil:
 			on = append(on, route)
-		case errors.Is(err, unix.EEXIST) && !slices.Contains(halves4, route.To) && !slices.Contains(halves6, route.To):
+		case errors.Is(err, unix.EEXIST) && !slices.Contains(parts4, route.To) && !slices.Contains(parts6, route.To):
 			leftCount += 1
 		default:
 			refuse(route, err)
 		}
 	}
-	// in wanted's order, whenever each went on, so that a half always comes off before the ways round it
+	// in wanted's order, whenever each went on, so that a part always comes off before the ways round it
 	self.routes = []route{}
 	for _, route := range slices.Concat(wanted, on) {
 		if slices.Contains(on, route) && !slices.Contains(self.routes, route) {

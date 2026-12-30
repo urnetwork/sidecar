@@ -17,6 +17,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -41,8 +42,8 @@ const ownBuild = "own-build"
 var errNotOurs = errors.New("a program that URnetwork didn't sign called")
 
 func main() {
-	log.SetFlags(log.LstdFlags | log.LUTC)
-	log.SetPrefix("[" + strconv.Itoa(os.Getpid()) + "] ")
+	log.SetFlags(0)
+	log.SetOutput(&dated{to: os.Stderr})
 	if err := run(os.Args[1:]); err != nil {
 		log.Fatalf("ended: %v", err)
 	}
@@ -50,6 +51,16 @@ func main() {
 }
 
 // Serves the connection launchd passed, for the person whose number root wrote into the plist.
+// Puts the computer's time, with its offset, and the run's number before each line of the log, for a person to read.
+type dated struct {
+	to io.Writer
+}
+
+func (self *dated) Write(line []byte) (int, error) {
+	_, err := fmt.Fprintf(self.to, "%s [%d] %s", time.Now().Format("2006-01-02 15:04:05 -07:00"), os.Getpid(), line)
+	return len(line), err
+}
+
 func run(args []string) error {
 	if len(args) != 1 && (len(args) != 2 || args[1] != ownBuild) {
 		return errors.New("launchd starts this program, with a person's number")
