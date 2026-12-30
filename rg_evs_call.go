@@ -21,6 +21,9 @@ type RgArgs struct {
 	Args []string `json:"args"`
 	// The words are GNU grep's: its options, its patterns and its output (DESIGN-COMPUTE §32.4).
 	Grep bool `json:"grep,omitempty"`
+	// A model or a person at a terminal reads the answer, so that a search that finds nothing says what is near. No word of
+	// the caller's sets it.
+	Near bool `json:"-"`
 }
 
 // The output includes any omission notices and the command's trusted status.
@@ -44,7 +47,7 @@ func (self *RgAccess) Search(ctx context.Context, in *RgArgs) (*RgResult, error)
 		read.NoSession = true
 	}
 	ctx = WithEvsReadContext(ctx, &read)
-	tool := &harnessRgTool{settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings(), access: self, apart: self.Apart}
+	tool := &harnessRgTool{settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings(), access: self, apart: self.Apart, near: in.Near}
 	return tool.searchArgs(ctx, in)
 }
 
@@ -193,7 +196,7 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 		return output.result(self.settings.OutputByteCount)
 	}
 	tool := *self
-	tool.search.readByteCount = budget
+	tool.search.readByteCount, tool.nearAccess = budget, access
 	out, err := tool.walk(ctx, plan, workspace, options, args, compiled, output)
 	if err != nil {
 		return nil, err

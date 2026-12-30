@@ -96,6 +96,52 @@ Only names were looked at. To look inside the files: grep -rilE 'lamp|loan' /evs
 	}
 }
 
+// A search by name in vain looks inside those files, where its caller reads them, and says which hold the words.
+func TestNearLooksInsideTheNamedFiles(t *testing.T) {
+	for _, one := range []struct {
+		pattern string
+		unread  int
+		want    string
+	}{
+		{"*blue lamps*", 0, `No name fits "*blue lamps*". Nor is there a word like it in 4 names.
+What the files hold, of 4 files read:
+  /evs/shed/list.md:2  2 of 2 words: blue, lamps   "- one lamp, blue, for the porch"
+  /evs/shed/paint.md:1  1 of 2 words: blue   "blue paint"
+Files that hold each word: blue 2, lamps 1`},
+		{"*loan from orin*", 0, `No name fits "*loan from orin*". The nearest of 4 names:
+  /evs/shed/loans.csv  1 of 3 words: loan
+Names that hold each word: loan 1, from 0, orin 0
+What the files hold, of 4 files read:
+  /evs/shed/list.md:3  2 of 3 words: from, orin   "- ladder from Orin"
+  /evs/shed/paint.md:2  2 of 3 words: from, orin   "brushes from Orin"
+  /evs/shed/loans.csv:2  1 of 3 words: orin   "Orin,Lampe bleue,12"
+Files that hold each word: loan 0, from 2, orin 3`},
+		{"*zeppelin*", 0, `No name fits "*zeppelin*". Nor is there a word like it in 4 names.
+There are 4 files: /evs/shed/list.md, /evs/shed/paint.md, /evs/shed/loans.csv, /evs/shed/rest.md
+None of the files holds a word like it either.`},
+		// one that couldn't be read may have it
+		{"*zeppelin*", 1, `No name fits "*zeppelin*". Nor is there a word like it in 4 names.
+There are 4 files: /evs/shed/list.md, /evs/shed/paint.md, /evs/shed/loans.csv, /evs/shed/rest.md
+Only names were looked at. To look inside the files: grep -ril zeppelin /evs/shed`},
+	} {
+		near := newHarnessNearSearch(&HarnessScriptSearch{Patterns: []string{one.pattern}, Names: true, Places: []string{"/evs/shed"}}, DefaultHarnessNearSettings(), testUnchecked, nil)
+		for _, file := range testNearFiles {
+			near.File(file[0])
+		}
+		inside := near.lookInside()
+		near.unreadCount = one.unread
+		for _, file := range testNearFiles[one.unread:] {
+			inside.File(file[0])
+			for i, line := range strings.Split(file[1], "\n") {
+				inside.Line(i+1, []byte(line))
+			}
+		}
+		if got := near.text(DefaultHarnessNoteSettings(), nil); got != one.want {
+			t.Errorf("%s: got\n%s\nwant\n%s", one.pattern, got, one.want)
+		}
+	}
+}
+
 // Where nothing is near, what is there: a few files by their names, many by their endings where an ending was looked for, by
 // their folders otherwise.
 func TestNearSaysWhatIsThere(t *testing.T) {

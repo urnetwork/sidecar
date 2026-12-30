@@ -320,7 +320,11 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	} else if missing != "" {
 		coverage = append(coverage, missing)
 	}
+	if args.Near && len(out.Files) == 0 && len(out.Deleted) == 0 {
+		out.Near = nearFileNames(ctx, args, settings, now, sets)
+	}
 	if list := self.historyList(); list != nil {
+		out.Near = scrubHistory{RedactionList: list}.historyName(out.Near)
 		// a file keeps a name that holds a redacted value (§39.18), and no line about it says the value again
 		projection := scrubHistory{RedactionList: list}
 		for _, match := range slices.Concat(out.Files, out.Deleted) {

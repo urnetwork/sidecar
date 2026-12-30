@@ -32,6 +32,8 @@ type rgIndexCandidates struct {
 	// The head searched, under which the client keeps each file's checked version for its next search; nil where this
 	// device's pin does not name it.
 	head *evsFileVersionHead
+	// The keys of each word that a search in vain says what is near to, nil where it says nothing (harness_rg_near.go).
+	nearKeys []indexKeySet
 }
 
 // Whether a file's own rows at the held pin rule it out, then its size and mode, and its origin where the caller asked
@@ -41,6 +43,8 @@ type rgIndexVerdict struct {
 	byteCount uint64
 	mode      uint32
 	info      *EvsFileInfo
+	// How much of each word's keys the file has, from 0 to 1.
+	nearShares []float64
 }
 
 // A ref may have an independent index on ur/index. The content version
@@ -318,7 +322,11 @@ func (self *rgIndexCandidates) versionOf(ctx context.Context, result *evsReadRes
 
 // One file's verdict from its verified version at the pin.
 func (self *rgIndexCandidates) verdict(name string, version *evsFileVersion, needsTrust bool) rgIndexVerdict {
-	if !version.file || version.byteCount < 0 || !self.excludesVersion(name, version.version, uint64(version.byteCount)) {
+	if !version.file || version.byteCount < 0 {
+		return rgIndexVerdict{}
+	}
+	keys, ok := self.keysOfVersion(name, version.version, uint64(version.byteCount))
+	if !ok || rgIndexMayMatch(self.query, keys) {
 		return rgIndexVerdict{}
 	}
 	if self.oids != nil {
@@ -327,7 +335,7 @@ func (self *rgIndexCandidates) verdict(name string, version *evsFileVersion, nee
 		}
 	}
 	if !needsTrust {
-		return rgIndexVerdict{excluded: true, byteCount: uint64(version.byteCount), mode: version.mode}
+		return rgIndexVerdict{excluded: true, byteCount: uint64(version.byteCount), mode: version.mode, nearShares: self.nearSharesOf(keys)}
 	}
 	// A negative match can itself expose a path. Check the original push
 	// before disclosing it, exactly as for a positive match.
@@ -339,11 +347,37 @@ func (self *rgIndexCandidates) verdict(name string, version *evsFileVersion, nee
 	}}
 }
 
+func (self *rgIndexCandidates) excludesVersion(name string, version, size uint64) bool {
+	keys, ok := self.keysOfVersion(name, version, size)
+	return ok && !rgIndexMayMatch(self.query, keys)
+}
+
+func (self *rgIndexCandidates) nearSharesOf(keys indexKeySet) []float64 {
+	if len(self.nearKeys) == 0 {
+		return nil
+	}
+	shares := make([]float64, len(self.nearKeys))
+	for i, wordKeys := range self.nearKeys {
+		count := 0
+		for _, key := range wordKeys {
+			if _, ok := slices.BinarySearch(keys, key); ok {
+				count += 1
+			}
+		}
+		if count != 0 {
+			shares[i] = float64(count) / float64(len(wordKeys))
+		}
+	}
+	return shares
+}
+
+// The keys of a version of a file, false where the index doesn't have all of them.
+//
 // A utf-16 stream can expand to three bytes per two input bytes. Requiring
 // the upper bound on decoded chunks is conservative for an unknown encoding.
-func (self *rgIndexCandidates) excludesVersion(name string, version, size uint64) bool {
+func (self *rgIndexCandidates) keysOfVersion(name string, version, size uint64) (indexKeySet, bool) {
 	if self.chunkBytes == 0 || size > math.MaxUint64/3 || version == 0 {
-		return false
+		return nil, false
 	}
 	maximum := 3 * ((size + 1) / 2)
 	count := max(1, maximum/self.chunkBytes)
@@ -351,26 +385,26 @@ func (self *rgIndexCandidates) excludesVersion(name string, version, size uint64
 		count++
 	}
 	if count > math.MaxUint32 || count > uint64(len(self.winners.documents)) {
-		return false
+		return nil, false
 	}
 	keys := indexKeySet{}
 	for chunk := range count {
 		key, err := indexDocKey(self.refKey, self.refId, []byte(name), uint32(chunk))
 		if err != nil {
-			return false
+			return nil, false
 		}
 		winner := self.winners.documents[key]
 		if winner == nil || winner.kind != indexEntryFull || winner.version != version || winner.row == nil {
-			return false
+			return nil, false
 		}
 		row := winner.row
 		if row.docKind != indexDocFile || row.flags&indexRowInexact != 0 || row.locator != name || row.byteCount != size ||
 			row.chunk != chunk || row.trigramCount != uint64(len(winner.keys)) {
-			return false
+			return nil, false
 		}
 		keys = keys.with(winner.keys)
 	}
-	return !rgIndexMayMatch(self.query, keys)
+	return keys, true
 }
 
 // Each group must have at least one alternative with every required key.
