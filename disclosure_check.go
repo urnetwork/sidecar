@@ -426,10 +426,17 @@ func (self *Sidecar) OpenedComputeDisclosure(ctx context.Context, id string, ver
 // The disclosure fields of list, whose views are disclosures', index for index: each view's acknowledged version, whose,
 // whether it is covered now and whether its lines are marked changed, and the network's acknowledgment where its block
 // holds one. Acknowledgments that do not read leave each view unacknowledged and, where it asks, not covered, the
-// closed reading; a network state that does not read names no network acknowledgment.
+// closed reading, and the list says where the device's start is, if they did not read for it; a network state that does
+// not read names no network acknowledgment.
 func (self *computeDisclosureComponent) withAcks(ctx context.Context, list *ComputeDisclosureList, disclosures []*ComputeDisclosure) *ComputeDisclosureList {
+	start := self.sidecar.StartOf()
 	scope, versions, err := self.check.covering(ctx)
 	if err != nil {
+		if starting := (*SidecarStartingError)(nil); errors.As(start.Failure(err), &starting) {
+			if list.Start = DaemonStartRuns; starting.Waits {
+				list.Start = DaemonStartWaits
+			}
+		}
 		if self.sidecar.log.V(1).Enabled() {
 			self.sidecar.log.Infof("[disclosure]the acknowledgments do not read: %s", err)
 		}
