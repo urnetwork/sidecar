@@ -8,7 +8,7 @@
 //	                        ipv6, the network has to have it
 //	try hold                takes it and waits to be killed, or for the helper to be
 //	try other <SID>         as another account: that person's pipe doesn't open
-//	try again <seconds>     takes it, waits as long, and takes it again on the network that is there then
+//	try again <file>        takes it, waits until file is there, and takes it again on the network that is there then
 //	try speed               measures how fast packets go through
 //	try left                sees that nothing of a tunnel is on
 
@@ -26,7 +26,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -59,6 +58,8 @@ const (
 	timeout = 40 * time.Second
 	// how long the internet traffic is taken at most, whatever happens
 	internetTimeout = 40 * time.Second
+	// How long the internet traffic stays in the tunnel at most, while something is to happen.
+	holdTimeout = 3 * time.Minute
 
 	pipePrefix    = `\\.\pipe\ProtectedPrefix\Administrators\ur-tun-helper\`
 	servicePrefix = "ur-tun-helper-"
@@ -712,6 +713,11 @@ func tryHold([]string) error {
 		return err
 	}
 	fmt.Println("holding")
+	// whatever becomes of who started this, the computer gets its internet back
+	time.AfterFunc(holdTimeout, func() {
+		fmt.Println("  NO   nobody ended it in time")
+		os.Exit(1)
+	})
 	if err := <-opened.ended; err != io.EOF {
 		return fmt.Errorf("the helper's end came as %v", err)
 	}
@@ -728,8 +734,17 @@ func tryAgain(args []string) error {
 		return fmt.Errorf("the helper could not take the internet traffic: %+v, %v", done, err)
 	}
 	fmt.Println("holding")
-	seconds, _ := strconv.Atoi(slices.Concat(args, []string{"0"})[0])
-	time.Sleep(time.Duration(min(max(seconds, 1), 120)) * time.Second)
+	if len(args) != 1 {
+		return errors.New("which file says that the network is back?")
+	}
+	for deadline := time.Now().Add(holdTimeout); ; time.Sleep(200 * time.Millisecond) {
+		if _, err := os.Stat(args[0]); err == nil {
+			break
+		}
+		if deadline.Before(time.Now()) {
+			return errors.New("the network wasn't back in time")
+		}
+	}
 	fmt.Printf("       the way round is by %q now, before ur asks again\n", wayTo(kept))
 	// a network that comes back takes a while to have its default route
 	for deadline := time.Now().Add(internetTimeout); ; time.Sleep(time.Second) {
