@@ -205,6 +205,8 @@ func (self *harnessAgent) toolsLoadBase(ctx context.Context, toolSet *harnessToo
 	if err != nil {
 		return nil, err
 	}
+	// as the run's first section says it, which the load is held against
+	coreSkill = toolSet.ownText(coreSkill)
 	settings := self.harness.settings.parallelFor(self.controls)
 	return toolSet.prepareLoad(ctx, settings, self.harness.tools, self.profile, slices.Clone(self.spec.Tools), nil, coreSkill,
 		harnessToolBudget(settings, selection.Entry))

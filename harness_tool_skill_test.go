@@ -180,7 +180,8 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 		tools[HarnessToolSkillRead] = HarnessSkillReadSpec()
 		return tools
 	}
-	systemOf := func(t *testing.T, world *harnessTestWorld, spec *HarnessAgentSpec) string {
+	// the agent's system text, and what its core and the limits say to an agent with its tools
+	systemOf := func(t *testing.T, world *harnessTestWorld, spec *HarnessAgentSpec) (string, string) {
 		t.Helper()
 		world.router.script(harnessTextCall("hello"))
 		agent := world.agent(t, spec)
@@ -189,7 +190,7 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 		log.until(t, HarnessEventAgentSettled)
 		requests := world.router.made()
 		_, system := InferCacheSaltCut(requests[len(requests)-1].Messages[0].Text())
-		return system
+		return system, agent.(*harnessAgent).toolSet.ownText(world.skill.text + "\n\n" + harnessStrongLimits)
 	}
 	support := newTestSupportWorld(t)
 	supportOn := func() (*SupportClient, error) { return support.client, nil }
@@ -209,8 +210,8 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 	}
 
 	world := newHarnessTestWorld(t, nil, specs(), &HarnessArgs{Support: supportOn})
-	system := systemOf(t, world, &HarnessAgentSpec{Name: "lister"})
-	if !strings.HasPrefix(system, world.skill.text+"\n\n"+harnessStrongLimits+"\n\n"+list.Text) || strings.Count(system, list.Text) != 1 {
+	system, core := systemOf(t, world, &HarnessAgentSpec{Name: "lister"})
+	if !strings.HasPrefix(system, core+"\n\n"+list.Text) || strings.Count(system, list.Text) != 1 {
 		t.Fatalf("the system message does not hold the core and then the list once: %q", system)
 	}
 	if strings.Contains(system, SupportSkillText()) {
@@ -226,7 +227,7 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 	entry.ContextWindow = 2048
 	entry.MaxOutput = 1024
 	small := newHarnessTestWorld(t, newHarnessScriptedRouter(t, entry), specs(), &HarnessArgs{Support: supportOn})
-	smallSystem := systemOf(t, small, &HarnessAgentSpec{Name: "small"})
+	smallSystem, _ := systemOf(t, small, &HarnessAgentSpec{Name: "small"})
 	if smallSystem != system {
 		t.Fatalf("the small set's system message differs: %q", smallSystem)
 	}
@@ -236,14 +237,14 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 	}
 
 	off := newHarnessTestWorld(t, nil, specs(), nil)
-	offSystem := systemOf(t, off, &HarnessAgentSpec{Name: "switched-off"})
+	offSystem, _ := systemOf(t, off, &HarnessAgentSpec{Name: "switched-off"})
 	if strings.Contains(offSystem, SupportSkillName) || !strings.Contains(offSystem, "\n- "+SkillMailName+": ") {
 		t.Fatalf("with the switch off the list names support or misses mail: %q", offSystem)
 	}
 
 	named := newHarnessTestWorld(t, nil, specs(), &HarnessArgs{Support: supportOn})
-	namedSystem := systemOf(t, named, &HarnessAgentSpec{Name: "named", Tools: []string{HarnessToolSupportList}})
-	if namedSystem != named.skill.text+"\n\n"+harnessStrongLimits {
+	namedSystem, namedCore := systemOf(t, named, &HarnessAgentSpec{Name: "named", Tools: []string{HarnessToolSupportList}})
+	if namedSystem != namedCore {
 		t.Fatalf("an agent without skill_read got more than the core: %q", namedSystem)
 	}
 }

@@ -28,20 +28,22 @@ func testHarnessNamedTools(t *testing.T, names ...string) *harnessToolSet {
 
 // A sentence about a tool is said only to an agent that has it, and a paragraph that is about nothing else goes whole.
 func TestOwnTextNamesOnlyToolsTheAgentHas(t *testing.T) {
+	const wrapped = "- Ask with ask_person\n  only for the harbor."
 	const text = "Look at the oars first. File a torn sail with thread_file. Then row (**slowly.**) A note to `reply_to. Now` stays.\n\n" +
 		"A mate starts with agent_launch. Tell them the course.\n\n" +
-		"- Ask with ask_person\n  only for the harbor. Keep the log.\n- agent_list shows who rows; agent_send writes to one.\n- Change a chart with the tool `git`: then edit it. Bail.\n\n" +
+		wrapped + " Keep the log.\n- agent_list shows who rows; agent_send writes to one.\n- Change a chart with the tool `git`: then edit it. Bail.\n\n" +
 		"| To | Use |\n|---|---|\n| haul | thread_file |\n| rest | nothing |\n\nThe end."
+	whole := strings.Replace(text, wrapped, "- Ask with ask_person only for the harbor.", 1)
 	for _, row := range []struct {
 		names []string
 		want  string
 	}{
 		{want: "Look at the oars first. Then row (**slowly.**) A note to `reply_to. Now` stays.\n\n| To | Use |\n|---|---|\n| rest | nothing |\n\nThe end."},
 		{names: []string{HarnessToolGit, HarnessToolAskPerson}, want: "Look at the oars first. Then row (**slowly.**) A note to `reply_to. Now` stays.\n\n" +
-			"- Ask with ask_person\n  only for the harbor. Keep the log.\n- Change a chart with the tool `git`: then edit it. Bail.\n\n" +
+			"- Ask with ask_person only for the harbor. Keep the log.\n- Change a chart with the tool `git`: then edit it. Bail.\n\n" +
 			"| To | Use |\n|---|---|\n| rest | nothing |\n\nThe end."},
-		{names: []string{HarnessToolThreadFile, HarnessToolAgentLaunch, HarnessToolAskPerson, AgentToolList, AgentToolSend, HarnessToolGit}, want: text},
-		{names: []string{harnessToolToolsLoad}, want: text},
+		{names: []string{HarnessToolThreadFile, HarnessToolAgentLaunch, HarnessToolAskPerson, AgentToolList, AgentToolSend, HarnessToolGit}, want: whole},
+		{names: []string{harnessToolToolsLoad}, want: whole},
 	} {
 		if said := testHarnessNamedTools(t, row.names...).ownText(text); said != row.want {
 			t.Errorf("with %v:\n%s\nwant\n%s", row.names, said, row.want)
@@ -50,6 +52,37 @@ func TestOwnTextNamesOnlyToolsTheAgentHas(t *testing.T) {
 	// the first sentence goes alone where another is about a tool that the agent has
 	if said := testHarnessNamedTools(t, AgentToolSend).ownText("- agent_list shows them. agent_send writes to one.\n"); said != "- agent_send writes to one.\n" {
 		t.Errorf("a list item keeps %q", said)
+	}
+}
+
+// A model reads a sentence in one line, however its source is wrapped. The breaks that say something stay.
+func TestOwnTextIsNotWrapped(t *testing.T) {
+	const front = "---\nname: boat\nabout: >-\n  Read first\n---\n"
+	const rest = "1. Reef.\n2. Haul.\n\n```\nrow\n  slowly\n\nrest\n```\n\n| a |\n|---|\n| b |\n\n# Tides\nHigh\n"
+	for _, set := range []*harnessToolSet{nil, testHarnessNamedTools(t), testHarnessNamedTools(t, harnessToolToolsLoad)} {
+		text := front + "- Look at\n  the oars. Then\n  row.\n  - Slowly\n- Rest.\n\nThe tide\nturns. Go\nhome.\n\n" + rest
+		if said := set.ownText(text); said != front+"- Look at the oars. Then row.\n  - Slowly\n- Rest.\n\nThe tide turns. Go home.\n\n"+rest {
+			t.Errorf("with %v:\n%s", set, said)
+		}
+	}
+	for _, profile := range []SkillProfile{SkillProfileLocal, SkillProfileEnclave, SkillProfileManaging} {
+		skill, err := SkillText(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, strength := range []HarnessStrength{HarnessStrengthStrong, HarnessStrengthWeak} {
+			text := (*harnessToolSet)(nil).ownText(harnessThreadsTaught + "\n\n" + harnessStrengthSkillText(strength, skill))
+			before, rest, _ := strings.Cut(text, "---\n")
+			_, after, hasFront := strings.Cut(rest, "\n---\n")
+			if !hasFront {
+				t.Fatalf("%s, %s: no front matter in\n%s", profile, strength, text)
+			}
+			for _, line := range strings.Split(before+after, "\n") {
+				if line != "" && !strings.ContainsAny(line[len(line)-1:], ".:)`|") && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "- ") {
+					t.Errorf("%s, %s: a line ends inside a sentence: %q", profile, strength, line)
+				}
+			}
+		}
 	}
 }
 
@@ -109,8 +142,9 @@ func TestOpeningOfAFewTools(t *testing.T) {
 			t.Errorf("the opening says %q", unsaid)
 		}
 	}
-	if with := opening(append(few, HarnessToolThreadFile, AgentToolWorkPlan, HarnessToolAgentLaunch, HarnessToolReportProblem)...); !strings.Contains(with, harnessThreadsTaught) ||
-		!strings.Contains(with, harnessStrongLimits) || !strings.Contains(with, "call `work_plan` once with") {
+	var whole *harnessToolSet
+	if with := opening(append(few, HarnessToolThreadFile, AgentToolWorkPlan, HarnessToolAgentLaunch, HarnessToolReportProblem)...); !strings.Contains(with, whole.ownText(harnessThreadsTaught)) ||
+		!strings.Contains(with, whole.ownText(harnessStrongLimits)) || !strings.Contains(with, "call `work_plan` once with") {
 		t.Errorf("with their tools, the paragraphs are not whole:\n%s", with)
 	}
 }
