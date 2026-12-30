@@ -102,7 +102,7 @@ func TestProgramStorePutLandedIsReadAtOnce(t *testing.T) {
 	device, other := world.device(true), world.device(true)
 	store, reader := testOpenProgramStore(t, device.open()), testOpenProgramStore(t, other.open())
 	args := &sidecar.ProgramPutArgs{Program: testVaultProgram(), Source: sidecar.RecordSourceApprover, Confirmed: true}
-	if err := store.PutLanded(t.Context(), args); err != nil {
+	if err := store.PutLanded(t.Context(), args.DeclaredForTest()); err != nil {
 		t.Fatal(err)
 	}
 	version, err := reader.Get(t.Context(), args.Program.Id)
@@ -116,7 +116,8 @@ func TestProgramStorePutLandedIsReadAtOnce(t *testing.T) {
 	renamed := *args.Program
 	renamed.Name = "Renamed"
 	device.tap.setDown(true)
-	err = store.PutLanded(t.Context(), &sidecar.ProgramPutArgs{Program: &renamed, Replaces: &version.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true})
+	err = store.PutLanded(t.Context(), (&sidecar.ProgramPutArgs{Program: &renamed, Replaces: &version.EntryId,
+		Source: sidecar.RecordSourceApprover, Confirmed: true}).DeclaredForTest())
 	if !errors.Is(err, sidecar.ErrRecordNotLanded) {
 		t.Fatalf("a version the vault did not take: %v", err)
 	}
