@@ -108,9 +108,11 @@ func TestRealKernelLetsBoundSocketsGoRound(t *testing.T) {
 		own           heldRoute
 		host          string
 		halves, parts []netip.Prefix
+		// what a socket hears that finds no way
+		none error
 	}{
-		{"IPv4", own4, "8.8.8.8", prefixes("0.0.0.0/1", "128.0.0.0/1"), parts4},
-		{"IPv6", own6, "2001:4860:4860::8888", prefixes("::/1", "8000::/1"), parts6},
+		{"IPv4", own4, "8.8.8.8", prefixes("0.0.0.0/1", "128.0.0.0/1"), parts4, unix.ENETUNREACH},
+		{"IPv6", own6, "2001:4860:4860::8888", prefixes("::/1", "8000::/1"), parts6, unix.EHOSTUNREACH},
 	} {
 		link, err := net.InterfaceByIndex(c.own.Index)
 		if err != nil {
@@ -149,7 +151,7 @@ func TestRealKernelLetsBoundSocketsGoRound(t *testing.T) {
 			}
 		}
 		see(c.family+" with no tunnel", nil, nil)
-		see(c.family+" in halves, as on the third run", unix.ENETUNREACH, c.halves)
+		see(c.family+" in halves, which hide its way from a bound socket", c.none, c.halves)
 		failed := t.Failed()
 		see(c.family+" in our parts", nil, c.parts)
 		if t.Failed() && !failed {

@@ -209,11 +209,11 @@ func (self *testDarwinKernel) AddRoute(index int, prefix netip.Prefix) error {
 	return nil
 }
 
-// The interface by which a program reaches address, or a socket that is bound to the interface bound where that isn't 0;
-// 0 where the network is unreachable. As xnu's own (route.c's rt_lookup_common): a bound socket takes the best route of
+// The interface by which a program reaches address, or a socket that is bound to the interface bound where that isn't 0,
+// or the error that it hears, for which IPv6 has another than IPv4 (in6_src.c's selectroute). As xnu's own (route.c's rt_lookup_common): a bound socket takes the best route of
 // all if that leaves by its interface, else the default route by its interface, for which xnu looks up 0.0.0.0 or ::, and
 // takes the best route it meets.
-func (self *testDarwinKernel) way(address netip.Addr, bound int) int {
+func (self *testDarwinKernel) way(address netip.Addr, bound int) (int, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	best := func(address netip.Addr) int {
@@ -231,17 +231,17 @@ func (self *testDarwinKernel) way(address netip.Addr, bound int) int {
 		return index
 	}
 	way := best(address)
-	if bound == 0 || way == bound {
-		return way
+	if 0 < way && (bound == 0 || way == bound) {
+		return way, nil
 	}
-	unspecified := netip.IPv6Unspecified()
+	unspecified, none := netip.IPv6Unspecified(), unix.EHOSTUNREACH
 	if address.Is4() {
-		unspecified = netip.IPv4Unspecified()
+		unspecified, none = netip.IPv4Unspecified(), unix.ENETUNREACH
 	}
-	if best(unspecified) == bound {
-		return bound
+	if 0 < bound && best(unspecified) == bound {
+		return bound, nil
 	}
-	return 0
+	return 0, none
 }
 
 func (self *testDarwinKernel) LeanRoute(index int, prefix netip.Prefix, address netip.Addr) error {
@@ -558,11 +558,11 @@ func TestTunDarwinBoundSocketsKeepTheHostsRoute(t *testing.T) {
 	for _, text := range []string{"1.0.0.0", "8.8.8.8", "126.255.255.255", "128.0.0.0", "255.255.255.254", "40::", "64:ff9b::1",
 		"2001:4860:4860::8888", "ffff::"} {
 		address := netip.MustParseAddr(text)
-		if way := world.kernel.way(address, 0); way != 99 {
-			t.Errorf("a program reaches %s by %d", text, way)
+		if way, err := world.kernel.way(address, 0); way != 99 {
+			t.Errorf("a program reaches %s by %d, %v", text, way, err)
 		}
-		if way := world.kernel.way(address, 4); way != 4 {
-			t.Errorf("a socket bound to 4 reaches %s by %d", text, way)
+		if way, err := world.kernel.way(address, 4); way != 4 {
+			t.Errorf("a socket bound to 4 reaches %s by %d, %v", text, way, err)
 		}
 	}
 }

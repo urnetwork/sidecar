@@ -54,12 +54,12 @@ func (self *testKernel) open() (*os.File, string, int, error) {
 	return device, "utun9", testTunnelIndex, err
 }
 
-// The interface by which a program reaches address, or a socket that is bound to the interface bound where that isn't 0;
-// 0 where the network is unreachable. This is xnu's own way (route.c's rt_lookup_common), whose code gave the same for
+// The interface by which a program reaches address, or a socket that is bound to the interface bound where that isn't 0,
+// or the error that it hears, for which IPv6 has another than IPv4 (in6_src.c's selectroute). This is xnu's own way (route.c's rt_lookup_common), whose code gave the same for
 // each of this file's addresses, run as a program over the same tables. A bound socket takes the best route of all if that
 // leaves by its interface, else the best one of its interface's own, which none of these tables has, else the default
 // route by its interface. For that one xnu looks up 0.0.0.0 or ::, and takes the best route it meets.
-func (self *testKernel) way(address netip.Addr, bound int) int {
+func (self *testKernel) way(address netip.Addr, bound int) (int, error) {
 	best := func(address netip.Addr) int {
 		best := heldRoute{}
 		for _, held := range self.held {
@@ -70,17 +70,17 @@ func (self *testKernel) way(address netip.Addr, bound int) int {
 		return best.Index
 	}
 	way := best(address)
-	if bound == 0 || way == bound {
-		return way
+	if 0 < way && (bound == 0 || way == bound) {
+		return way, nil
 	}
-	unspecified := netip.IPv6Unspecified()
+	unspecified, none := netip.IPv6Unspecified(), unix.EHOSTUNREACH
 	if address.Is4() {
-		unspecified = netip.IPv4Unspecified()
+		unspecified, none = netip.IPv4Unspecified(), unix.ENETUNREACH
 	}
-	if best(unspecified) == bound {
-		return bound
+	if 0 < bound && best(unspecified) == bound {
+		return bound, nil
 	}
-	return 0
+	return 0, none
 }
 
 func (self *testKernel) address(name string, address netip.Addr, on bool) error {
@@ -729,16 +729,16 @@ func TestBoundSocketsGoRoundTheTunnel(t *testing.T) {
 	}
 	for _, text := range inside {
 		address := netip.MustParseAddr(text)
-		if way := kernel.way(address, 0); way != testTunnelIndex {
-			t.Errorf("a program reaches %s by %d", text, way)
+		if way, err := kernel.way(address, 0); way != testTunnelIndex {
+			t.Errorf("a program reaches %s by %d, %v", text, way, err)
 		}
-		if way := kernel.way(address, 4); way != 4 {
-			t.Errorf("a socket bound to 4 reaches %s by %d", text, way)
+		if way, err := kernel.way(address, 4); way != 4 {
+			t.Errorf("a socket bound to 4 reaches %s by %d, %v", text, way, err)
 		}
 	}
 	for _, text := range []string{"0.255.255.255", "::1:0:0:1", "3f:ffff::"} {
-		if way := kernel.way(netip.MustParseAddr(text), 0); way != 4 {
-			t.Errorf("a program reaches %s by %d", text, way)
+		if way, err := kernel.way(netip.MustParseAddr(text), 0); way != 4 {
+			t.Errorf("a program reaches %s by %d, %v", text, way, err)
 		}
 	}
 }
