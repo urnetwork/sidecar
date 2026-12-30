@@ -5,7 +5,7 @@
 // resolver takes one by the default route's gateway and an on-link one none, a carve that changes adds and removes
 // them, a default route that moves takes them with it, and leaving exits and closing remove them all; an off-link IPv6
 // resolver takes one by the IPv6 default route's link-local gateway the same way, beside IPv4's, which stand by IPv4's
-// halves as IPv6's stand by IPv6's (QD-971). IPv6's halves go on after IPv4's and come off after them (QD-881), a
+// parts as IPv6's stand by IPv6's (QD-971). IPv6's parts go on after IPv4's and come off after them (QD-881), a
 // refusal of them holding the exits where the host has an IPv6 default route and leaving IPv4's standing where it has
 // none. The rest run on
 // this machine's own kernel where no root is needed: a daemon that runs as the person is refused a utun with words
@@ -102,7 +102,7 @@ func TestTunDarwinReadsAnInterfacesFlags(t *testing.T) {
 }
 
 // A route's message, of either family: a whole address a host route with no mask, a wider prefix with its mask, IPv6's
-// halves among them, each through the link address of the interface, and the dump's parse reads them back.
+// parts among them, each through the link address of the interface, and the dump's parse reads them back.
 func TestTunDarwinRouteMessagesReadBack(t *testing.T) {
 	for _, prefix := range []netip.Prefix{netip.MustParsePrefix("100.70.1.2/32"), netip.MustParsePrefix("10.20.0.0/16"),
 		netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("::/1"), netip.MustParsePrefix("8000::/1"),
@@ -207,6 +207,41 @@ func (self *testDarwinKernel) AddRoute(index int, prefix netip.Prefix) error {
 	self.leans[prefix] = self.addresses[lean]
 	self.calls = append(self.calls, "add route "+prefix.String())
 	return nil
+}
+
+// The interface by which a program reaches address, or a socket that is bound to the interface bound where that isn't 0;
+// 0 where the network is unreachable. As xnu's own (route.c's rt_lookup_common): a bound socket takes the best route of
+// all if that leaves by its interface, else the default route by its interface, for which xnu looks up 0.0.0.0 or ::, and
+// takes the best route it meets.
+func (self *testDarwinKernel) way(address netip.Addr, bound int) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	best := func(address netip.Addr) int {
+		index, bits := 0, -1
+		for _, held := range self.table {
+			if held.flags&unix.RTF_IFSCOPE == 0 && held.dst.Contains(address) && bits < held.dst.Bits() {
+				index, bits = held.index, held.dst.Bits()
+			}
+		}
+		for prefix := range self.leans {
+			if prefix.Contains(address) && bits < prefix.Bits() {
+				index, bits = 99, prefix.Bits()
+			}
+		}
+		return index
+	}
+	way := best(address)
+	if bound == 0 || way == bound {
+		return way
+	}
+	unspecified := netip.IPv6Unspecified()
+	if address.Is4() {
+		unspecified = netip.IPv4Unspecified()
+	}
+	if best(unspecified) == bound {
+		return bound
+	}
+	return 0
 }
 
 func (self *testDarwinKernel) LeanRoute(index int, prefix netip.Prefix, address netip.Addr) error {
@@ -417,11 +452,13 @@ func (self *testDarwinWorld) open(t *testing.T) *urTunDarwinInterface {
 	return opened.(*urTunDarwinInterface)
 }
 
-// The calls that put each of the halves on, or take each off, in their order: IPv4's, then IPv6's (QD-881).
-func testDarwinHalvesCalls(verb string) []string {
+var testDarwinIpv4PartCount = len(urTunDarwinExitsParts())
+
+// The calls that put each of the parts on, or take each off, in their order: IPv4's, then IPv6's (QD-881).
+func testDarwinPartsCalls(verb string) []string {
 	calls := []string{}
-	for _, half := range append(urTunExitsHalves(), urTunExitsIpv6Halves()...) {
-		calls = append(calls, verb+" route "+half.String())
+	for _, part := range append(urTunDarwinExitsParts(), urTunDarwinExitsIpv6Parts()...) {
+		calls = append(calls, verb+" route "+part.String())
 	}
 	return calls
 }
@@ -464,8 +501,8 @@ func TestTunDarwinSetsWhatTheBridgeHolds(t *testing.T) {
 	}
 }
 
-// Under exits the binding goes on first, to the unscoped default route's interface, then IPv4's halves and IPv6's, then
-// the kick; a sync with nothing moved changes nothing, a default route that moved binds again, and off exits the halves
+// Under exits the binding goes on first, to the unscoped default route's interface, then IPv4's parts and IPv6's, then
+// the kick; a sync with nothing moved changes nothing, a default route that moved binds again, and off exits the parts
 // come off, IPv4's first, before the binding.
 func TestTunDarwinExitsBindTheTransportFirst(t *testing.T) {
 	world := newTestDarwinWorld(t)
@@ -479,8 +516,8 @@ func TestTunDarwinExitsBindTheTransportFirst(t *testing.T) {
 		t.Fatalf("bound to %v", binding)
 	}
 	<-world.kicks
-	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinHalvesCalls("add")) {
-		t.Fatalf("halves: %v", calls)
+	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinPartsCalls("add")) {
+		t.Fatalf("parts: %v", calls)
 	}
 	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute || 0 < len(world.kernel.take()) ||
 		0 < len(world.bindings) || 0 < len(world.kicks) {
@@ -501,7 +538,7 @@ func TestTunDarwinExitsBindTheTransportFirst(t *testing.T) {
 	if err != nil || defaultRoute {
 		t.Fatalf("off: %v %v", defaultRoute, err)
 	}
-	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinHalvesCalls("delete")) {
+	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinPartsCalls("delete")) {
 		t.Fatalf("off: %v", calls)
 	}
 	if binding := <-world.bindings; binding != [2]uint32{0, 0} {
@@ -509,7 +546,41 @@ func TestTunDarwinExitsBindTheTransportFirst(t *testing.T) {
 	}
 }
 
-// No default route outside the tun, or a half another program holds, holds the exits and leaves nothing on: no half,
+// The root cause of the owner's third try, 2026-12-29, where the daemon has the right itself: connect's sockets are bound
+// to the host's interface, to go round the tun, and with the default route in halves they reached nothing. xnu looks for
+// a bound socket's default route at 0.0.0.0, and the half 0.0.0.0/1 is there (testDarwinKernel's way).
+func TestTunDarwinBoundSocketsKeepTheHostsRoute(t *testing.T) {
+	world := newTestDarwinDualWorld(t)
+	iface := world.open(t)
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("%v, %v", on, err)
+	}
+	for _, text := range []string{"1.0.0.0", "8.8.8.8", "126.255.255.255", "128.0.0.0", "255.255.255.254", "40::", "64:ff9b::1",
+		"2001:4860:4860::8888", "ffff::"} {
+		address := netip.MustParseAddr(text)
+		if way := world.kernel.way(address, 0); way != 99 {
+			t.Errorf("a program reaches %s by %d", text, way)
+		}
+		if way := world.kernel.way(address, 4); way != 4 {
+			t.Errorf("a socket bound to 4 reaches %s by %d", text, way)
+		}
+	}
+}
+
+// Another VPN's half holds the exits before anything goes on, also the first one, which none of the parts equals.
+func TestTunDarwinExitsHoldBesideAnotherVpnsHalf(t *testing.T) {
+	for _, half := range []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "2000::/3"} {
+		world := newTestDarwinDualWorld(t)
+		world.kernel.table = append(world.kernel.table, urTunDarwinRoute{dst: netip.MustParsePrefix(half), index: 8, flags: unix.RTF_UP})
+		iface := world.open(t)
+		world.kernel.take()
+		if on, err := iface.SetExits(true); on || !errors.Is(err, errUrTunExitsHalfInUse) || 0 < len(world.kernel.take()) {
+			t.Errorf("%s: %v, %v", half, on, err)
+		}
+	}
+}
+
+// No default route outside the tun, or a part another program holds, holds the exits and leaves nothing on: no part,
 // no binding.
 func TestTunDarwinExitsHoldWhatTheHostRefuses(t *testing.T) {
 	world := newTestDarwinWorld(t)
@@ -524,62 +595,62 @@ func TestTunDarwinExitsHoldWhatTheHostRefuses(t *testing.T) {
 		t.Fatal("something went on")
 	}
 	world.kernel.table = table
-	halves := urTunExitsHalves()
-	world.kernel.addErrs[halves[1]] = unix.EEXIST
+	parts := urTunDarwinExitsParts()
+	world.kernel.addErrs[parts[1]] = unix.EEXIST
 	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
-		t.Fatalf("a held half: %v %v", defaultRoute, err)
+		t.Fatalf("a held part: %v %v", defaultRoute, err)
 	}
-	if calls := world.kernel.take(); !slices.Equal(calls, []string{"add route " + halves[0].String(), "delete route " + halves[0].String()}) {
-		t.Fatalf("a held half: %v", calls)
+	if calls := world.kernel.take(); !slices.Equal(calls, []string{"add route " + parts[0].String(), "delete route " + parts[0].String()}) {
+		t.Fatalf("a held part: %v", calls)
 	}
 	if bound, unbound := <-world.bindings, <-world.bindings; bound != [2]uint32{4, 4} || unbound != [2]uint32{0, 0} {
 		t.Fatalf("bindings %v %v", bound, unbound)
 	}
 }
 
-// IPv6's halves under exits (QD-881). Where the host has an IPv6 default route, the binding takes its interface for IPv6
-// and a refusal of an IPv6 half holds the exits, nothing left on, the error saying IPv6 would leave outside them; where
-// it has none, the refusal holds nothing: IPv4's halves stand, kicked once, what of IPv6's went on comes off, and the
-// next SetExits tries IPv6's again with no kick, putting them on once the kernel takes them. A half of IPv6's another
+// IPv6's parts under exits (QD-881). Where the host has an IPv6 default route, the binding takes its interface for IPv6
+// and a refusal of an IPv6 part holds the exits, nothing left on, the error saying IPv6 would leave outside them; where
+// it has none, the refusal holds nothing: IPv4's parts stand, kicked once, what of IPv6's went on comes off, and the
+// next SetExits tries IPv6's again with no kick, putting them on once the kernel takes them. A part of IPv6's another
 // program holds holds the exits on either host.
-func TestTunDarwinExitsTakeIpv6sHalves(t *testing.T) {
-	ipv6Halves := urTunExitsIpv6Halves()
+func TestTunDarwinExitsTakeIpv6sParts(t *testing.T) {
+	ipv6Parts := urTunDarwinExitsIpv6Parts()
 	ipv6DefaultRoute := urTunDarwinRoute{dst: netip.MustParsePrefix("::/0"), index: 6,
 		gateway: netip.MustParseAddr("fe80::1"), flags: unix.RTF_UP | unix.RTF_GATEWAY}
 
-	// a host with IPv6 of its own: the refusal of the second IPv6 half holds the exits
+	// a host with IPv6 of its own: the refusal of the second IPv6 part holds the exits
 	world := newTestDarwinWorld(t)
 	world.kernel.table = append(world.kernel.table, ipv6DefaultRoute)
 	iface := world.open(t)
 	world.kernel.take()
-	world.kernel.addErrs[ipv6Halves[1]] = unix.ENETUNREACH
+	world.kernel.addErrs[ipv6Parts[1]] = unix.ENETUNREACH
 	defaultRoute, err := iface.SetExits(true)
 	if defaultRoute || err == nil || !strings.Contains(err.Error(), "IPv6 would leave outside the exits") ||
 		errors.Is(err, errUrTunExitsHalfInUse) {
 		t.Fatalf("a host with IPv6: %v %v", defaultRoute, err)
 	}
-	want := append(testDarwinHalvesCalls("add")[:3], testDarwinHalvesCalls("delete")[:3]...)
+	want := append(testDarwinPartsCalls("add")[:testDarwinIpv4PartCount+1], testDarwinPartsCalls("delete")[:testDarwinIpv4PartCount+1]...)
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("a host with IPv6: %v", calls)
 	}
 	if bound, unbound := <-world.bindings, <-world.bindings; bound != [2]uint32{4, 6} || unbound != [2]uint32{0, 0} {
 		t.Fatalf("a host with IPv6: bindings %v %v", bound, unbound)
 	}
-	if 0 < len(world.kicks) || 0 < len(iface.exitsHalves) {
-		t.Fatalf("a host with IPv6: kicked, or halves %v left", iface.exitsHalves)
+	if 0 < len(world.kicks) || 0 < len(iface.exitsParts) {
+		t.Fatalf("a host with IPv6: kicked, or parts %v left", iface.exitsParts)
 	}
 
-	// a host with none: IPv4's halves stand, and IPv6's that went on comes back off
+	// a host with none: IPv4's parts stand, and IPv6's that went on comes back off
 	world = newTestDarwinWorld(t)
 	iface = world.open(t)
 	world.kernel.take()
-	world.kernel.addErrs[ipv6Halves[1]] = unix.ENETUNREACH
+	world.kernel.addErrs[ipv6Parts[1]] = unix.ENETUNREACH
 	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
 		t.Fatalf("a host with no IPv6: %v %v", defaultRoute, err)
 	}
-	want = append(testDarwinHalvesCalls("add")[:3], "delete route "+ipv6Halves[0].String())
-	if calls := world.kernel.take(); !slices.Equal(calls, want) || !slices.Equal(iface.exitsHalves, urTunExitsHalves()) {
-		t.Fatalf("a host with no IPv6: %v, halves %v", calls, iface.exitsHalves)
+	want = append(testDarwinPartsCalls("add")[:testDarwinIpv4PartCount+1], "delete route "+ipv6Parts[0].String())
+	if calls := world.kernel.take(); !slices.Equal(calls, want) || !slices.Equal(iface.exitsParts, urTunDarwinExitsParts()) {
+		t.Fatalf("a host with no IPv6: %v, parts %v", calls, iface.exitsParts)
 	}
 	if binding := <-world.bindings; binding != [2]uint32{4, 4} {
 		t.Fatalf("a host with no IPv6: bound to %v", binding)
@@ -589,41 +660,41 @@ func TestTunDarwinExitsTakeIpv6sHalves(t *testing.T) {
 	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute || 0 < len(world.kicks) {
 		t.Fatalf("again: %v %v", defaultRoute, err)
 	}
-	want = []string{"add route " + ipv6Halves[0].String(), "delete route " + ipv6Halves[0].String()}
+	want = []string{"add route " + ipv6Parts[0].String(), "delete route " + ipv6Parts[0].String()}
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("again: %v", calls)
 	}
 	// once the kernel takes them they go on
-	delete(world.kernel.addErrs, ipv6Halves[1])
+	delete(world.kernel.addErrs, ipv6Parts[1])
 	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
 		t.Fatalf("taken: %v %v", defaultRoute, err)
 	}
-	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinHalvesCalls("add")[2:]) {
+	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinPartsCalls("add")[testDarwinIpv4PartCount:]) {
 		t.Fatalf("taken: %v", calls)
 	}
 	<-world.kicks
 	if defaultRoute, err := iface.SetExits(false); err != nil || defaultRoute {
 		t.Fatalf("off: %v %v", defaultRoute, err)
 	}
-	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinHalvesCalls("delete")) {
+	if calls := world.kernel.take(); !slices.Equal(calls, testDarwinPartsCalls("delete")) {
 		t.Fatalf("off: %v", calls)
 	}
 
-	// another program holds an IPv6 half: held on a host with no IPv6 too
+	// another program holds an IPv6 part: held on a host with no IPv6 too
 	world = newTestDarwinWorld(t)
 	iface = world.open(t)
 	world.kernel.take()
-	world.kernel.addErrs[ipv6Halves[0]] = unix.EEXIST
+	world.kernel.addErrs[ipv6Parts[0]] = unix.EEXIST
 	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
-		t.Fatalf("a held IPv6 half: %v %v", defaultRoute, err)
+		t.Fatalf("a held IPv6 part: %v %v", defaultRoute, err)
 	}
-	want = append(testDarwinHalvesCalls("add")[:2], testDarwinHalvesCalls("delete")[:2]...)
+	want = append(testDarwinPartsCalls("add")[:testDarwinIpv4PartCount], testDarwinPartsCalls("delete")[:testDarwinIpv4PartCount]...)
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
-		t.Fatalf("a held IPv6 half: %v", calls)
+		t.Fatalf("a held IPv6 part: %v", calls)
 	}
 }
 
-// Close takes the exits, IPv6's halves among them, the resolver files, the routes and the addresses off, and closes the
+// Close takes the exits, IPv6's parts among them, the resolver files, the routes and the addresses off, and closes the
 // device.
 func TestTunDarwinCloseRemovesEverything(t *testing.T) {
 	world := newTestDarwinWorld(t)
@@ -639,7 +710,7 @@ func TestTunDarwinCloseRemovesEverything(t *testing.T) {
 	if err := iface.Close(); err != nil {
 		t.Fatal(err)
 	}
-	want := append(testDarwinHalvesCalls("delete"), "delete route 100.70.1.2/32", "delete address 100.70.9.9")
+	want := append(testDarwinPartsCalls("delete"), "delete route 100.70.1.2/32", "delete address 100.70.9.9")
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("close: %v", calls)
 	}
@@ -679,10 +750,10 @@ func testDarwinCarve(offLink ...string) []netip.Addr {
 }
 
 // Under exits a carved address the host reaches only by its default route, an off-link resolver, takes a host route
-// by that route's gateway and interface, before the halves go on; the host's own address, its gateway, an on-link
+// by that route's gateway and interface, before the parts go on; the host's own address, its gateway, an on-link
 // resolver, loopback and an IPv6 address, on a host with no IPv6 default route, take none. Off exits the carve waits. A
 // sync that changed nothing writes nothing, though the host route now reads in the table; a carve that changes adds
-// and removes them; and leaving exits takes them off after the halves and before the binding.
+// and removes them; and leaving exits takes them off after the parts and before the binding.
 func TestTunDarwinCarvedHostRoutesFollowTheCarve(t *testing.T) {
 	world := newTestDarwinWorld(t)
 	world.kernel.table = append(world.kernel.table, testDarwinHostTable()...)
@@ -697,15 +768,16 @@ func TestTunDarwinCarvedHostRoutesFollowTheCarve(t *testing.T) {
 	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
 		t.Fatalf("exits: %v %v", defaultRoute, err)
 	}
-	halves := urTunExitsHalves()
-	want := append([]string{"add host route 203.0.113.53 by 192.0.2.1 on 4"}, testDarwinHalvesCalls("add")...)
+	want := append([]string{"add host route 203.0.113.53 by 192.0.2.1 on 4"}, testDarwinPartsCalls("add")...)
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("exits: %v", calls)
 	}
-	// the halves read in the table from here, through the tun
-	world.kernel.replaceRoutes(func(held urTunDarwinRoute) bool { return false },
-		urTunDarwinRoute{dst: halves[0], index: 99, flags: unix.RTF_UP | unix.RTF_STATIC},
-		urTunDarwinRoute{dst: halves[1], index: 99, flags: unix.RTF_UP | unix.RTF_STATIC})
+	// the parts read in the table from here, through the tun
+	parts := []urTunDarwinRoute{}
+	for _, part := range urTunDarwinExitsParts() {
+		parts = append(parts, urTunDarwinRoute{dst: part, index: 99, flags: unix.RTF_UP | unix.RTF_STATIC})
+	}
+	world.kernel.replaceRoutes(func(held urTunDarwinRoute) bool { return false }, parts...)
 	// a sync with nothing changed
 	if _, err := iface.SetExits(true); err != nil {
 		t.Fatal(err)
@@ -739,7 +811,7 @@ func TestTunDarwinCarvedHostRoutesFollowTheCarve(t *testing.T) {
 	if err != nil || defaultRoute {
 		t.Fatalf("off: %v %v", defaultRoute, err)
 	}
-	want = append(testDarwinHalvesCalls("delete"), "delete host route 198.51.100.53 by 192.0.2.1 on 4")
+	want = append(testDarwinPartsCalls("delete"), "delete host route 198.51.100.53 by 192.0.2.1 on 4")
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("off: %v", calls)
 	}
@@ -858,7 +930,7 @@ func TestTunDarwinNetworkThatCameBackGetsItsHostRouteAgain(t *testing.T) {
 
 // What the host refuses of a host route: one whose address another route holds by the time it is written is left to
 // that route and never removed; one the kernel refuses is counted, with no address in the words, and tried again at
-// the next SetCarved; one that will not come off is kept and tried again; and exits another program's half holds
+// the next SetCarved; one that will not come off is kept and tried again; and exits another program's part holds
 // leave no host route on.
 func TestTunDarwinCarvedHostRoutesHoldWhatTheHostRefuses(t *testing.T) {
 	world := newTestDarwinWorld(t)
@@ -912,24 +984,24 @@ func TestTunDarwinCarvedHostRoutesHoldWhatTheHostRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.kernel.take()
-	// a half another program holds: the host routes that went on before the halves come off with the partial set
+	// a part another program holds: the host routes that went on before the parts come off with the partial set
 	delete(world.kernel.hostAddErrs, first)
-	halves := urTunExitsHalves()
-	world.kernel.addErrs[halves[1]] = unix.EEXIST
+	parts := urTunDarwinExitsParts()
+	world.kernel.addErrs[parts[1]] = unix.EEXIST
 	if err := iface.SetCarved(testDarwinCarve(first.String())); err != nil {
 		t.Fatal(err)
 	}
 	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
-		t.Fatalf("a held half: %v %v", defaultRoute, err)
+		t.Fatalf("a held part: %v %v", defaultRoute, err)
 	}
-	want := []string{"add host route 203.0.113.53 by 192.0.2.1 on 4", "add route " + halves[0].String(),
-		"delete route " + halves[0].String(), "delete host route 203.0.113.53 by 192.0.2.1 on 4"}
+	want := []string{"add host route 203.0.113.53 by 192.0.2.1 on 4", "add route " + parts[0].String(),
+		"delete route " + parts[0].String(), "delete host route 203.0.113.53 by 192.0.2.1 on 4"}
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
-		t.Fatalf("a held half: %v", calls)
+		t.Fatalf("a held part: %v", calls)
 	}
 }
 
-// Close takes the carved addresses' host routes off with the exits, after the halves, and a closed interface takes
+// Close takes the carved addresses' host routes off with the exits, after the parts, and a closed interface takes
 // no carve.
 func TestTunDarwinCloseRemovesTheCarvedHostRoutes(t *testing.T) {
 	world := newTestDarwinWorld(t)
@@ -946,7 +1018,7 @@ func TestTunDarwinCloseRemovesTheCarvedHostRoutes(t *testing.T) {
 	if err := iface.Close(); err != nil {
 		t.Fatal(err)
 	}
-	want := append(testDarwinHalvesCalls("delete"), "delete host route 198.51.100.53 by 192.0.2.1 on 4",
+	want := append(testDarwinPartsCalls("delete"), "delete host route 198.51.100.53 by 192.0.2.1 on 4",
 		"delete host route 203.0.113.53 by 192.0.2.1 on 4", "delete route 100.70.1.2/32")
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("close: %v", calls)
@@ -961,9 +1033,9 @@ func TestTunDarwinCloseRemovesTheCarvedHostRoutes(t *testing.T) {
 	}
 }
 
-// A half that will not come off at close goes with the device, so the host routes that waited on it come off once the
+// A part that will not come off at close goes with the device, so the host routes that waited on it come off once the
 // device is closed: none outlives the tun.
-func TestTunDarwinCloseRemovesTheCarvedHostRoutesOfAHeldHalf(t *testing.T) {
+func TestTunDarwinCloseRemovesTheCarvedHostRoutesOfAHeldPart(t *testing.T) {
 	world := newTestDarwinWorld(t)
 	world.kernel.table = append(world.kernel.table, testDarwinHostTable()...)
 	iface := world.open(t)
@@ -973,22 +1045,19 @@ func TestTunDarwinCloseRemovesTheCarvedHostRoutesOfAHeldHalf(t *testing.T) {
 	if err := iface.SetCarved(testDarwinCarve("203.0.113.53")); err != nil {
 		t.Fatal(err)
 	}
-	halves := urTunExitsHalves()
-	world.kernel.deleteErrs = map[netip.Prefix]error{halves[1]: unix.ENOBUFS}
-	// leaving exits keeps the host route while an IPv4 half is still on
+	parts := urTunDarwinExitsParts()
+	world.kernel.deleteErrs = map[netip.Prefix]error{parts[1]: unix.ENOBUFS}
+	// leaving exits keeps the host route while an IPv4 part is still on
 	world.kernel.take()
 	if defaultRoute, err := iface.SetExits(false); err == nil || !defaultRoute {
-		t.Fatalf("a half that stays: %v %v", defaultRoute, err)
+		t.Fatalf("a part that stays: %v %v", defaultRoute, err)
 	}
-	want := []string{"delete route " + halves[0].String()}
-	for _, half := range urTunExitsIpv6Halves() {
-		want = append(want, "delete route "+half.String())
-	}
+	want := slices.Delete(testDarwinPartsCalls("delete"), 1, 2)
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
-		t.Fatalf("a half that stays: %v", calls)
+		t.Fatalf("a part that stays: %v", calls)
 	}
 	if err := iface.Close(); err == nil {
-		t.Fatal("close answered nothing of the half that would not come off")
+		t.Fatal("close answered nothing of the part that would not come off")
 	}
 	if calls := world.kernel.take(); !slices.Equal(calls, []string{"delete host route 203.0.113.53 by 192.0.2.1 on 4"}) {
 		t.Fatalf("close: %v", calls)
@@ -1122,11 +1191,11 @@ func testDarwinDualCarve(ipv4OffLink string, ipv6OffLink ...string) []netip.Addr
 }
 
 // Under exits an IPv6 address of the carve the host reaches only by its IPv6 default route, an off-link resolver,
-// takes a host route by that route's link-local gateway and interface beside IPv4's, before the halves go on (QD-971);
+// takes a host route by that route's link-local gateway and interface beside IPv4's, before the parts go on (QD-971);
 // the host's own IPv6 address, its router, a resolver on its prefix and loopback take none. Off exits the carve waits.
 // A sync that changed nothing writes nothing; a carve that changes adds and removes them, IPv4's left as they are; a
 // route of the host's own that comes to hold one takes its host route off; and leaving exits takes both families' off
-// after the halves and before the binding.
+// after the parts and before the binding.
 func TestTunDarwinCarvedIpv6HostRoutesFollowTheCarve(t *testing.T) {
 	world := newTestDarwinDualWorld(t)
 	iface := world.open(t)
@@ -1141,7 +1210,7 @@ func TestTunDarwinCarvedIpv6HostRoutesFollowTheCarve(t *testing.T) {
 		t.Fatalf("exits: %v %v", defaultRoute, err)
 	}
 	want := append([]string{"add host route 203.0.113.53 by 192.0.2.1 on 4", "add host route 2001:db8:ffff::53 by fe80::1 on 4"},
-		testDarwinHalvesCalls("add")...)
+		testDarwinPartsCalls("add")...)
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("exits: %v", calls)
 	}
@@ -1149,12 +1218,12 @@ func TestTunDarwinCarvedIpv6HostRoutesFollowTheCarve(t *testing.T) {
 		t.Fatalf("bound to %v", binding)
 	}
 	<-world.kicks
-	// the halves of both families read in the table from here, through the tun
-	halves := []urTunDarwinRoute{}
-	for _, half := range append(urTunExitsHalves(), urTunExitsIpv6Halves()...) {
-		halves = append(halves, urTunDarwinRoute{dst: half, index: 99, flags: unix.RTF_UP | unix.RTF_STATIC})
+	// the parts of both families read in the table from here, through the tun
+	parts := []urTunDarwinRoute{}
+	for _, part := range append(urTunDarwinExitsParts(), urTunDarwinExitsIpv6Parts()...) {
+		parts = append(parts, urTunDarwinRoute{dst: part, index: 99, flags: unix.RTF_UP | unix.RTF_STATIC})
 	}
-	world.kernel.replaceRoutes(func(held urTunDarwinRoute) bool { return false }, halves...)
+	world.kernel.replaceRoutes(func(held urTunDarwinRoute) bool { return false }, parts...)
 	// a sync with nothing changed
 	if _, err := iface.SetExits(true); err != nil {
 		t.Fatal(err)
@@ -1187,7 +1256,7 @@ func TestTunDarwinCarvedIpv6HostRoutesFollowTheCarve(t *testing.T) {
 	if err != nil || defaultRoute {
 		t.Fatalf("off: %v %v", defaultRoute, err)
 	}
-	want = append(testDarwinHalvesCalls("delete"), "delete host route 203.0.113.53 by 192.0.2.1 on 4",
+	want = append(testDarwinPartsCalls("delete"), "delete host route 203.0.113.53 by 192.0.2.1 on 4",
 		"delete host route 2001:db8:fffe::53 by fe80::1 on 4")
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("off: %v", calls)
@@ -1291,11 +1360,11 @@ func TestTunDarwinCarvedIpv6HostRoutesFollowTheIpv6DefaultRoute(t *testing.T) {
 	}
 }
 
-// Each family's host routes stand by that family's halves (QD-971): an IPv6 half that will not come off keeps IPv6's
-// host routes on, still following the carve, while IPv4's come off with IPv4's halves; an IPv6 one the kernel refuses
-// is counted with no address in the words and tried again; and once the device is closed, which takes the stuck half
+// Each family's host routes stand by that family's parts (QD-971): an IPv6 part that will not come off keeps IPv6's
+// host routes on, still following the carve, while IPv4's come off with IPv4's parts; an IPv6 one the kernel refuses
+// is counted with no address in the words and tried again; and once the device is closed, which takes the stuck part
 // with it, they come off: none outlives the tun.
-func TestTunDarwinCarvedIpv6HostRoutesStandByIpv6sHalves(t *testing.T) {
+func TestTunDarwinCarvedIpv6HostRoutesStandByIpv6sParts(t *testing.T) {
 	world := newTestDarwinDualWorld(t)
 	iface := world.open(t)
 	if err := iface.SetCarved(testDarwinDualCarve("203.0.113.53", "2001:db8:ffff::53")); err != nil {
@@ -1304,16 +1373,17 @@ func TestTunDarwinCarvedIpv6HostRoutesStandByIpv6sHalves(t *testing.T) {
 	if _, err := iface.SetExits(true); err != nil {
 		t.Fatal(err)
 	}
-	world.kernel.deleteErrs = map[netip.Prefix]error{urTunExitsIpv6Halves()[1]: unix.ENOBUFS}
+	world.kernel.deleteErrs = map[netip.Prefix]error{urTunDarwinExitsIpv6Parts()[1]: unix.ENOBUFS}
 	world.kernel.take()
 	if defaultRoute, err := iface.SetExits(false); err == nil || !defaultRoute {
-		t.Fatalf("an IPv6 half that stays: %v %v", defaultRoute, err)
+		t.Fatalf("an IPv6 part that stays: %v %v", defaultRoute, err)
 	}
-	want := append(testDarwinHalvesCalls("delete")[:3], "delete host route 203.0.113.53 by 192.0.2.1 on 4")
+	want := append(slices.Delete(testDarwinPartsCalls("delete"), testDarwinIpv4PartCount+1, testDarwinIpv4PartCount+2),
+		"delete host route 203.0.113.53 by 192.0.2.1 on 4")
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
-		t.Fatalf("an IPv6 half that stays: %v", calls)
+		t.Fatalf("an IPv6 part that stays: %v", calls)
 	}
-	// IPv6's follow the carve while its half stands, IPv4's waiting; one the kernel refuses is counted and tried again
+	// IPv6's follow the carve while its part stands, IPv4's waiting; one the kernel refuses is counted and tried again
 	moved := netip.MustParseAddr("2001:db8:ffff::54")
 	world.kernel.hostAddErrs[moved] = unix.ENETUNREACH
 	err := iface.SetCarved(testDarwinDualCarve("203.0.113.53", moved.String()))
@@ -1322,7 +1392,7 @@ func TestTunDarwinCarvedIpv6HostRoutesStandByIpv6sHalves(t *testing.T) {
 		t.Fatalf("a refused IPv6 host route: %v", err)
 	}
 	if calls := world.kernel.take(); !slices.Equal(calls, []string{"delete host route 2001:db8:ffff::53 by fe80::1 on 4"}) {
-		t.Fatalf("the carve with IPv6's half alone: %v", calls)
+		t.Fatalf("the carve with IPv6's part alone: %v", calls)
 	}
 	delete(world.kernel.hostAddErrs, moved)
 	if err := iface.SetCarved(testDarwinDualCarve("203.0.113.53", moved.String())); err != nil {
@@ -1331,9 +1401,9 @@ func TestTunDarwinCarvedIpv6HostRoutesStandByIpv6sHalves(t *testing.T) {
 	if calls := world.kernel.take(); !slices.Equal(calls, []string{"add host route 2001:db8:ffff::54 by fe80::1 on 4"}) {
 		t.Fatalf("tried again: %v", calls)
 	}
-	// the close takes the device and the stuck half with it, then IPv6's host route
+	// the close takes the device and the stuck part with it, then IPv6's host route
 	if err := iface.Close(); err == nil {
-		t.Fatal("close answered nothing of the half that would not come off")
+		t.Fatal("close answered nothing of the part that would not come off")
 	}
 	if calls := world.kernel.take(); !slices.Equal(calls, []string{"delete host route 2001:db8:ffff::54 by fe80::1 on 4"}) {
 		t.Fatalf("close: %v", calls)
@@ -1345,7 +1415,7 @@ func TestTunDarwinCarvedIpv6HostRoutesStandByIpv6sHalves(t *testing.T) {
 	}
 }
 
-// Close takes both families' host routes off with the exits, after the halves.
+// Close takes both families' host routes off with the exits, after the parts.
 func TestTunDarwinCloseRemovesTheCarvedIpv6HostRoutes(t *testing.T) {
 	world := newTestDarwinDualWorld(t)
 	iface := world.open(t)
@@ -1359,7 +1429,7 @@ func TestTunDarwinCloseRemovesTheCarvedIpv6HostRoutes(t *testing.T) {
 	if err := iface.Close(); err != nil {
 		t.Fatal(err)
 	}
-	want := append(testDarwinHalvesCalls("delete"), "delete host route 203.0.113.53 by 192.0.2.1 on 4",
+	want := append(testDarwinPartsCalls("delete"), "delete host route 203.0.113.53 by 192.0.2.1 on 4",
 		"delete host route 2001:db8:fffe::53 by fe80::1 on 4", "delete host route 2001:db8:ffff::53 by fe80::1 on 4")
 	if calls := world.kernel.take(); !slices.Equal(calls, want) {
 		t.Fatalf("close: %v", calls)
@@ -1877,36 +1947,36 @@ func TestTunDarwinIoctlStructsFitTheirRequests(t *testing.T) {
 	}
 }
 
-// Whether iface holds every half, IPv4's and IPv6's, the default routes the plan takes; a test fails on a partial set.
-func testDarwinHalvesHeld(t *testing.T, iface *urTunDarwinInterface) bool {
+// Whether iface holds every part, IPv4's and IPv6's, the default routes the plan takes; a test fails on a partial set.
+func testDarwinPartsHeld(t *testing.T, iface *urTunDarwinInterface) bool {
 	t.Helper()
 	iface.stateLock.Lock()
-	halves := slices.Clone(iface.exitsHalves)
+	parts := slices.Clone(iface.exitsParts)
 	iface.stateLock.Unlock()
-	all := append(urTunExitsHalves(), urTunExitsIpv6Halves()...)
-	if 0 < len(halves) && len(halves) != len(all) {
-		t.Errorf("a partial set of halves %v", halves)
+	all := append(urTunDarwinExitsParts(), urTunDarwinExitsIpv6Parts()...)
+	if 0 < len(parts) && len(parts) != len(all) {
+		t.Errorf("a partial set of parts %v", parts)
 	}
-	return len(halves) == len(all)
+	return len(parts) == len(all)
 }
 
 // Every combination of the plan for default traffic (QD-1052) over macOS's interface on its recorder, through the tun's
-// own sync: the halves of both families and the binding go on exactly where the plan takes the default route, and none
+// own sync: the parts of both families and the binding go on exactly where the plan takes the default route, and none
 // outlives the tun.
 func TestTunDarwinPlansDefaultTrafficForEveryCombination(t *testing.T) {
 	testTunDefaultCasesOnPlatform(t, func(t *testing.T) (urTunInterface, func() bool) {
 		world := newTestDarwinWorld(t)
 		iface := world.open(t)
-		return iface, func() bool { return testDarwinHalvesHeld(t, iface) }
+		return iface, func() bool { return testDarwinPartsHeld(t, iface) }
 	})
 }
 
-// Over macOS's interface on its recorder: default egress off takes the halves off at once and on puts them back, as do
+// Over macOS's interface on its recorder: default egress off takes the parts off at once and on puts them back, as do
 // route local traffic and an exit that comes and goes, with the one utun up throughout (QD-1052).
 func TestTunDarwinSwitchesDefaultEgressWithNoRestart(t *testing.T) {
 	world := newTestDarwinWorld(t)
 	iface := world.open(t)
-	testTunDefaultSwitchOnPlatform(t, iface, func() bool { return testDarwinHalvesHeld(t, iface) })
+	testTunDefaultSwitchOnPlatform(t, iface, func() bool { return testDarwinPartsHeld(t, iface) })
 	upCount := 0
 	for _, call := range world.kernel.take() {
 		if call == "up utun99" {
@@ -1918,7 +1988,7 @@ func TestTunDarwinSwitchesDefaultEgressWithNoRestart(t *testing.T) {
 	}
 }
 
-// On this machine's kernel, as root: a real utun under exits with an exit takes IPv4's halves through it, default egress
+// On this machine's kernel, as root: a real utun under exits with an exit takes IPv4's parts through it, default egress
 // off takes them off with the utun up, on puts them back, and the close leaves none. The root this needs is the
 // person's to give: UR_TUN_TEST_DEVICE=darwin and sudo, as TestTunDarwinDeviceCarriesTheBridge runs.
 func TestTunDarwinDeviceSwitchesDefaultEgress(t *testing.T) {
@@ -1948,27 +2018,27 @@ func TestTunDarwinDeviceSwitchesDefaultEgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	halvesHeld := func() int {
+	partsHeld := func() int {
 		routes, err := system.kernel.Routes()
 		if err != nil {
 			t.Fatal(err)
 		}
 		count := 0
-		for _, half := range urTunExitsHalves() {
-			if slices.ContainsFunc(routes, func(held urTunDarwinRoute) bool { return held.dst == half && held.index == link.Index }) {
+		for _, part := range urTunDarwinExitsParts() {
+			if slices.ContainsFunc(routes, func(held urTunDarwinRoute) bool { return held.dst == part && held.index == link.Index }) {
 				count += 1
 			}
 		}
 		return count
 	}
-	if count := halvesHeld(); count != 2 || !tun.status().DefaultRoute {
-		t.Fatalf("up: %d halves, %+v", count, tun.status())
+	if count := partsHeld(); count != testDarwinIpv4PartCount || !tun.status().DefaultRoute {
+		t.Fatalf("up: %d parts, %+v", count, tun.status())
 	}
-	if status := tun.setChoices(urTunChoices{DefaultEgress: false, RouteLocal: true}); status.DefaultRoute || halvesHeld() != 0 {
-		t.Fatalf("off: %d halves, %+v", halvesHeld(), status)
+	if status := tun.setChoices(urTunChoices{DefaultEgress: false, RouteLocal: true}); status.DefaultRoute || partsHeld() != 0 {
+		t.Fatalf("off: %d parts, %+v", partsHeld(), status)
 	}
-	if status := tun.setChoices(urTunChoices{DefaultEgress: true, RouteLocal: true}); !status.DefaultRoute || halvesHeld() != 2 {
-		t.Fatalf("on: %d halves, %+v", halvesHeld(), status)
+	if status := tun.setChoices(urTunChoices{DefaultEgress: true, RouteLocal: true}); !status.DefaultRoute || partsHeld() != testDarwinIpv4PartCount {
+		t.Fatalf("on: %d parts, %+v", partsHeld(), status)
 	}
 	if _, err := net.InterfaceByName(name); err != nil {
 		t.Fatalf("%s went with a change: %v", name, err)

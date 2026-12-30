@@ -84,8 +84,8 @@ func TestTunDarwinHoldsDefaultTrafficWithoutAnIpv6Address(t *testing.T) {
 	if on || err == nil || !strings.Contains(err.Error(), "the utun took no IPv6 address: "+unix.EPERM.Error()) {
 		t.Fatalf("%v, %v", on, err)
 	}
-	if 0 < len(iface.exitsHalves) {
-		t.Fatalf("on: %v", iface.exitsHalves)
+	if 0 < len(iface.exitsParts) {
+		t.Fatalf("on: %v", iface.exitsParts)
 	}
 }
 

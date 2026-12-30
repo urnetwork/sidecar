@@ -365,7 +365,7 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 			self.wanted.DefaultTraffic = false
 			done, err := self.askWithLock()
 			if done != nil && 0 < done.FailedCount {
-				// a half may still be on, and the daemon's own sockets must go round it
+				// a part may still be on, and the daemon's own sockets must go round it
 				self.wanted.DefaultTraffic = wasOn
 				return false, false, errors.Join(reason, err)
 			}

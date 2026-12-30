@@ -54,6 +54,35 @@ func (self *testKernel) open() (*os.File, string, int, error) {
 	return device, "utun9", testTunnelIndex, err
 }
 
+// The interface by which a program reaches address, or a socket that is bound to the interface bound where that isn't 0;
+// 0 where the network is unreachable. This is xnu's own way (route.c's rt_lookup_common), whose code gave the same for
+// each of this file's addresses, run as a program over the same tables. A bound socket takes the best route of all if that
+// leaves by its interface, else the best one of its interface's own, which none of these tables has, else the default
+// route by its interface. For that one xnu looks up 0.0.0.0 or ::, and takes the best route it meets.
+func (self *testKernel) way(address netip.Addr, bound int) int {
+	best := func(address netip.Addr) int {
+		best := heldRoute{}
+		for _, held := range self.held {
+			if held.usable() && held.To.Contains(address) && (best.Index == 0 || best.To.Bits() < held.To.Bits()) {
+				best = held
+			}
+		}
+		return best.Index
+	}
+	way := best(address)
+	if bound == 0 || way == bound {
+		return way
+	}
+	unspecified := netip.IPv6Unspecified()
+	if address.Is4() {
+		unspecified = netip.IPv4Unspecified()
+	}
+	if best(unspecified) == bound {
+		return bound
+	}
+	return 0
+}
+
 func (self *testKernel) address(name string, address netip.Addr, on bool) error {
 	at := slices.Index(self.addresses, address)
 	switch {
@@ -600,7 +629,9 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 		t.Fatalf("done %+v", done)
 	}
 	if !slices.Equal(kernel.asked, []string{
-		"+100.72.0.0/16", "+198.51.100.53/32", "+2001:db8::53/128", "+0.0.0.0/1", "+128.0.0.0/1", "+::/1", "+8000::/1",
+		"+100.72.0.0/16", "+198.51.100.53/32", "+2001:db8::53/128",
+		"+1.0.0.0/8", "+2.0.0.0/7", "+4.0.0.0/6", "+8.0.0.0/5", "+16.0.0.0/4", "+32.0.0.0/3", "+64.0.0.0/2", "+128.0.0.0/1",
+		"+40::/10", "+80::/9", "+100::/8", "+200::/7", "+400::/6", "+800::/5", "+1000::/4", "+2000::/3", "+4000::/2", "+8000::/1",
 	}) {
 		t.Fatalf("asked %v", kernel.asked)
 	}
@@ -624,14 +655,16 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 		t.Fatalf("the table is %v", kernel.held)
 	}
 
-	// off again, with the halves before the ways round
+	// off again, with the parts before the ways round
 	kernel.asked = nil
 	wanted.DefaultTraffic = false
 	if done := caller.set(wanted); done.DefaultTraffic != "" {
 		t.Fatalf("done %+v", done)
 	}
 	if !slices.Equal(kernel.asked, []string{
-		"-8000::/1", "-::/1", "-128.0.0.0/1", "-0.0.0.0/1", "-2001:db8::53/128", "-198.51.100.53/32",
+		"-8000::/1", "-4000::/2", "-2000::/3", "-1000::/4", "-800::/5", "-400::/6", "-200::/7", "-100::/8", "-80::/9", "-40::/10",
+		"-128.0.0.0/1", "-64.0.0.0/2", "-32.0.0.0/3", "-16.0.0.0/4", "-8.0.0.0/5", "-4.0.0.0/6", "-2.0.0.0/7", "-1.0.0.0/8",
+		"-2001:db8::53/128", "-198.51.100.53/32",
 	}) {
 		t.Fatalf("asked %v", kernel.asked)
 	}
@@ -671,6 +704,43 @@ func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireNothingLeft(t, helper, before)
+}
+
+// The root cause of the owner's third try, 2026-12-29: ur's own sockets are bound to the computer's interface, to go round
+// the tunnel, and with the default route in halves they reached nothing. xnu looks for a bound socket's default route at
+// 0.0.0.0, and the half 0.0.0.0/1 is there (testKernel's way). So no part of ours holds it. All but 0.0.0.0/8 and ::/10
+// goes into the tunnel, among it 64:ff9b::/96, by which a network with IPv6 alone reaches IPv4's hosts.
+func TestBoundSocketsGoRoundTheTunnel(t *testing.T) {
+	kernel := newTestKernel(testHeld("::/0", "fe80::1", 4, 0))
+	caller := callTestHelper(t, newTestHelper(t, kernel))
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic = true
+	if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+	inside := []string{"64:ff9b::1", "64:ff9b:1::1", "2001:db8::1", "255.255.255.254", "198.51.100.1"}
+	for bit := 0; bit < 8; bit++ {
+		// the first and the last of each range of 0.0.0.0/0 that begins with a set bit
+		inside = append(inside, fmt.Sprintf("%d.0.0.0", 1<<bit), fmt.Sprintf("%d.255.255.255", 2<<bit-1))
+	}
+	for bit := 6; bit < 16; bit++ {
+		inside = append(inside, fmt.Sprintf("%x::", 1<<bit), fmt.Sprintf("%x:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 2<<bit-1))
+	}
+	for _, text := range inside {
+		address := netip.MustParseAddr(text)
+		if way := kernel.way(address, 0); way != testTunnelIndex {
+			t.Errorf("a program reaches %s by %d", text, way)
+		}
+		if way := kernel.way(address, 4); way != 4 {
+			t.Errorf("a socket bound to 4 reaches %s by %d", text, way)
+		}
+	}
+	for _, text := range []string{"0.255.255.255", "::1:0:0:1", "3f:ffff::"} {
+		if way := kernel.way(netip.MustParseAddr(text), 0); way != 4 {
+			t.Errorf("a program reaches %s by %d", text, way)
+		}
+	}
 }
 
 // The root cause of a resolver that nobody would reach on another network whose gateway has the same address, as many
@@ -716,11 +786,11 @@ func TestDefaultTrafficNeedsAnAddressOfEachFamily(t *testing.T) {
 		defaultTraffic string
 		why            string
 	}{
-		{addresses: both[:1], defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's default route, 2: network is unreachable"},
+		{addresses: both[:1], defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's default route, 10: network is unreachable"},
 		{addresses: both, defaultTraffic: tunhelper.DefaultOn},
 		{
 			addresses: both[1:], defaultTraffic: tunhelper.DefaultRefused,
-			why: "IPv4's default route, 2: network is unreachable; IPv4's route, 1: network is unreachable",
+			why: "IPv4's default route, 8: network is unreachable; IPv4's route, 1: network is unreachable",
 		},
 	} {
 		// each from nothing: a route that is on stays on when its address goes
@@ -732,7 +802,7 @@ func TestDefaultTrafficNeedsAnAddressOfEachFamily(t *testing.T) {
 		if done.DefaultTraffic != c.defaultTraffic || done.Why() != c.why {
 			t.Errorf("%v: %s, %q", c.addresses, done.DefaultTraffic, done.Why())
 		}
-		on := slices.ContainsFunc(kernel.held, func(held heldRoute) bool { return held.To.Bits() == 1 })
+		on := slices.ContainsFunc(kernel.held, func(held heldRoute) bool { return held.To.String() == "128.0.0.0/1" })
 		if on != (c.defaultTraffic == tunhelper.DefaultOn) {
 			t.Errorf("%v: the table is %v", c.addresses, kernel.held)
 		}
@@ -781,9 +851,11 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		// what a person reads of it
 		why string
 	}{
-		"no way out":              {noDefault: true, defaultTraffic: tunhelper.DefaultNoDefaultRoute},
-		"another VPN's half":      {more: []heldRoute{testHeld("128.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
-		"another VPN's IPv6 half": {more: []heldRoute{testHeld("::/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"no way out":               {noDefault: true, defaultTraffic: tunhelper.DefaultNoDefaultRoute},
+		"another VPN's half":       {more: []heldRoute{testHeld("128.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"another VPN's IPv6 half":  {more: []heldRoute{testHeld("::/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"another VPN's first half": {more: []heldRoute{testHeld("0.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"a VPN of private IPv6":    {more: []heldRoute{testHeld("fc00::/7", "", 9, 0)}, defaultTraffic: tunhelper.DefaultOn},
 		"a refused half": {
 			refuse: refuse("128.0.0.0/1"), defaultTraffic: tunhelper.DefaultRefused,
 			why: "IPv4's default route, 1: operation not permitted",
@@ -793,7 +865,7 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 			why: "IPv6's default route, 1: operation not permitted",
 		},
 		"no IPv6 to lose": {
-			refuse: refuse("::/1", "8000::/1"), defaultTraffic: tunhelper.DefaultOn,
+			refuse: refuse("40::/10", "8000::/1"), defaultTraffic: tunhelper.DefaultOn,
 			why: "IPv6's default route, 2: operation not permitted",
 		},
 	} {
@@ -815,7 +887,7 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		}
 		on := c.defaultTraffic == tunhelper.DefaultOn
 		if kernel.has("198.51.100.53/32") != on || !kernel.has("100.72.0.0/16") || slices.ContainsFunc(kernel.held, func(held heldRoute) bool {
-			return held.Index == testTunnelIndex && held.To.Bits() == 1
+			return held.Index == testTunnelIndex && held.To.String() == "128.0.0.0/1"
 		}) != on {
 			t.Errorf("%s: the table is %v", name, kernel.held)
 		}
