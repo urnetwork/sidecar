@@ -50,6 +50,8 @@ type ScriptCopyReply struct {
 	Directory string `json:"directory,omitempty"`
 	// Nothing is there yet: git.run's clone makes it, in the folder's parent under the folder's name.
 	Clone bool `json:"clone,omitempty"`
+	// Where what stood there before is now, for a repository of files that git writes since.
+	Kept string `json:"kept,omitempty"`
 	// It is a repo's history, which git only reads. Its files aren't written out yet where Reset says so.
 	History bool `json:"history,omitempty"`
 	Reset   bool `json:"reset,omitempty"`

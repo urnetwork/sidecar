@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -207,7 +208,7 @@ func TestScriptKnowsAGitRepoByItsClone(t *testing.T) {
 		network := newHarnessTestNetwork()
 		repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 		repo.put("a.txt", "on main\n", NewId(), &EvsPushProvenance{})
-		files := &scriptFiles{network: &scriptGitNetwork{harnessDesignNetwork: network, unset: map[Id]bool{repoId: true}}, clock: RealClock{}, settings: DefaultScriptSettings(), copies: t.TempDir()}
+		files := &scriptFiles{network: &scriptGitNetwork{harnessDesignNetwork: network, unset: map[Id]bool{repoId: true}}, clock: RealClock{}, settings: DefaultScriptSettings(), copies: t.TempDir(), kept: t.TempDir()}
 		for path, content := range one.stands {
 			held := filepath.Join(files.copies, repoId.String(), filepath.FromSlash(path))
 			if err := os.MkdirAll(filepath.Dir(held), 0o700); err != nil {
@@ -228,6 +229,55 @@ func TestScriptKnowsAGitRepoByItsClone(t *testing.T) {
 		if err != nil || saved.Refusal != nil || saved.Copied != one.isClone || (len(repo.written()) == 0) != one.isClone {
 			t.Errorf("%s: a save: %+v, %d pushes, %v", name, saved, len(repo.written()), err)
 		}
+	}
+}
+
+// SHL-14. A folder of files that git writes since makes room for the clone, and nothing of it is lost: a commit, a branch and
+// a file that only it holds are where the answer says, also after old copies were let go.
+func TestScriptSetsAsideWhatStoodInAGitReposFolder(t *testing.T) {
+	network := newHarnessTestNetwork()
+	repoId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	base := t.TempDir()
+	files := &scriptFiles{network: &scriptGitNetwork{harnessDesignNetwork: network, gitId: repoId}, clock: RealClock{}, settings: DefaultScriptSettings(), copies: filepath.Join(base, "scripts", "person")}
+	held := map[string]string{
+		".git/HEAD": "ref: refs/heads/main\n", ".git/" + scriptHistoryName: "1", "a.txt": "changed and not saved\n", "new.txt": "only here\n",
+		".git/refs/heads/mine": strings.Repeat("ab", 20) + "\n", ".git/objects/ab/" + strings.Repeat("ab", 19): "a commit",
+	}
+	for name, content := range held {
+		held := filepath.Join(files.copies, repoId.String(), filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(held), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(held, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stands := func(directory string) {
+		t.Helper()
+		for name, content := range held {
+			if got, err := os.ReadFile(filepath.Join(directory, filepath.FromSlash(name))); err != nil || string(got) != content {
+				t.Errorf("%s holds %q, %v", name, got, err)
+			}
+		}
+	}
+	params := &ScriptCopyParams{RepoId: repoId, Git: true}
+	// with no place to move it to, all stays where it is
+	if way, err := files.copy(t.Context(), params); err == nil {
+		t.Errorf("without a place for it: %+v", way)
+	}
+	stands(filepath.Join(files.copies, repoId.String()))
+	files.kept = filepath.Join(base, "scripts-kept", "person")
+	way, err := files.copy(t.Context(), params)
+	if err != nil || !way.Clone || way.History || way.Kept == "" {
+		t.Fatalf("the way for a clone: %+v, %v", way, err)
+	}
+	if _, err := os.Lstat(way.Directory); !os.IsNotExist(err) {
+		t.Errorf("the clone's place isn't free: %v", err)
+	}
+	pruneScriptCopies(t.Context(), filepath.Dir(files.copies), time.Now().Add(time.Hour), func(string) bool { return true })
+	stands(way.Kept)
+	if again, err := files.copy(t.Context(), params); err != nil || !again.Clone || again.Kept != "" {
+		t.Errorf("the way once more: %+v, %v", again, err)
 	}
 }
 

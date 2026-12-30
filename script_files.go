@@ -202,6 +202,8 @@ type scriptFiles struct {
 	maker RepoMaker
 	// Where the caller's working copies are (daemon_script_copy.go), "" for a device that keeps none.
 	copies string
+	// Where what stood in the place of one is moved to, which nothing removes.
+	kept string
 	// Notes what an agent's script read and changed, nil for a caller that asks for no such notes.
 	seen *harnessShellSeen
 	// In place of copies for an agent of the Harness, whose working copies are in its workspace (harness_copies.go): opens a

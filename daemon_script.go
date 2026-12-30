@@ -41,7 +41,8 @@ func DaemonScriptMethods(settings *ScriptSettings) []*DaemonMethod {
 			if call.Agent != nil {
 				files.agentId = call.Agent.Id
 			}
-			files.copies = scriptCopiesDirectory(call.Sidecar, call.NetworkId, scriptCallerName(ctx, call, files.agent))
+			caller := scriptCallerName(ctx, call, files.agent)
+			files.copies, files.kept = scriptCopiesDirectory(call.Sidecar, call.NetworkId, caller), scriptDirectory(call.Sidecar, "scripts-kept", call.NetworkId, caller)
 			return scriptServeGuarded(call.Sidecar.log, func() (any, error) { return serve(ctx, files, call.Params) })
 		}}
 	}
@@ -123,11 +124,29 @@ func scriptCallerName(ctx context.Context, call *DaemonCall, agent bool) string 
 
 // Where a caller's copies are, "" for a device whose state is on no disk.
 func scriptCopiesDirectory(sidecar *Sidecar, networkId Id, caller string) string {
+	return scriptDirectory(sidecar, "scripts", networkId, caller)
+}
+
+// A caller's folder in the device's own state, "" where it keeps none.
+func scriptDirectory(sidecar *Sidecar, name string, networkId Id, caller string) string {
 	directory := sidecar.instance.stateDirectory()
 	if directory == "" {
 		return ""
 	}
-	return filepath.Join(directory, "scripts", networkId.String(), caller)
+	return filepath.Join(directory, name, networkId.String(), caller)
+}
+
+// Moves what stands in a repository's folder out of git's way, to where nothing takes it away, and answers where that is.
+// Nobody looks whether evs has all of it: a commit, a branch or a file that is only there may be among it.
+func (self *scriptFiles) setAside(directory string) (kept string, err error) {
+	if self.kept == "" {
+		return "", errScriptNoCopy
+	}
+	if err := os.MkdirAll(self.kept, 0o700); err != nil {
+		return "", err
+	}
+	kept = filepath.Join(self.kept, filepath.Base(directory)+"-"+strconv.FormatInt(self.clock.Now().UnixMilli(), 10))
+	return kept, os.Rename(directory, kept)
 }
 
 // Makes the way for git in a repo's folder: for a git repo the folder its clone goes in, and for any other the export of
@@ -154,8 +173,8 @@ func (self *scriptFiles) copy(ctx context.Context, params *ScriptCopyParams) (*S
 			if self.hasClone(ctx, params.RepoId) {
 				return reply, nil
 			}
-			// the history of when it was one of files, all of it evs's
-			if err := os.RemoveAll(reply.Directory); err != nil {
+			// the history of when it was one of files
+			if reply.Kept, err = self.setAside(reply.Directory); err != nil {
 				return nil, err
 			}
 		}
