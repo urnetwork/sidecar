@@ -41,6 +41,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -91,6 +92,7 @@ type inferEngineLiteRtApi struct {
 	thinkingConfigDelete          func(config uintptr)
 	conversationConfigCreate      func(out *uintptr) int32
 	conversationConfigSetSession  func(config uintptr, sessionConfig uintptr) int32
+	conversationConfigSetTemplate func(config uintptr, template string) int32
 	conversationConfigSetSystem   func(config uintptr, contentJson string) int32
 	conversationConfigSetMessages func(config uintptr, messagesJson string) int32
 	conversationConfigSetTools    func(config uintptr, toolsJson string) int32
@@ -109,6 +111,7 @@ type inferEngineLiteRtApi struct {
 	optionalArgsSetMaxOutput      func(args uintptr, maxOutputTokens int32) int32
 	optionalArgsSetToolChoice     func(args uintptr, toolChoiceJson string) int32
 	optionalArgsSetConstraint     func(args uintptr, constraintType int32, constraint string) int32
+	optionalArgsSetPending        func(args uintptr, pending bool) int32
 	optionalArgsDelete            func(args uintptr)
 	chunkGetText                  func(chunk uintptr, out **byte) int32
 	chunkIsFinal                  func(chunk uintptr, out *bool) int32
@@ -148,6 +151,7 @@ func (self *inferEngineLiteRtApi) symbols() []inferEngineLiteRtSymbolOf {
 		{name: "litert_lm_thinking_config_delete", function: &self.thinkingConfigDelete},
 		{name: "litert_lm_conversation_config_create", function: &self.conversationConfigCreate},
 		{name: "litert_lm_conversation_config_set_session_config", function: &self.conversationConfigSetSession},
+		{name: "litert_lm_conversation_config_set_prompt_template", function: &self.conversationConfigSetTemplate},
 		{name: "litert_lm_conversation_config_set_system_message", function: &self.conversationConfigSetSystem},
 		{name: "litert_lm_conversation_config_set_messages", function: &self.conversationConfigSetMessages},
 		{name: "litert_lm_conversation_config_set_tools", function: &self.conversationConfigSetTools},
@@ -166,6 +170,7 @@ func (self *inferEngineLiteRtApi) symbols() []inferEngineLiteRtSymbolOf {
 		{name: "litert_lm_conversation_optional_args_set_max_output_tokens", function: &self.optionalArgsSetMaxOutput},
 		{name: "litert_lm_conversation_optional_args_set_tool_choice", function: &self.optionalArgsSetToolChoice},
 		{name: "litert_lm_conversation_optional_args_set_constraint", function: &self.optionalArgsSetConstraint},
+		{name: "litert_lm_conversation_optional_args_set_has_pending_message", function: &self.optionalArgsSetPending},
 		{name: "litert_lm_conversation_optional_args_delete", function: &self.optionalArgsDelete},
 		{name: "litert_lm_stream_chunk_get_text", function: &self.chunkGetText},
 		{name: "litert_lm_stream_chunk_is_final", function: &self.chunkIsFinal},
@@ -417,6 +422,13 @@ func (self *inferEngineLiteRtModel) create(config *inferEngineConversationConfig
 	}); err != nil {
 		return nil, err
 	}
+	if config.Template != "" {
+		if err := api.do("litert_lm_conversation_config_set_prompt_template", func() int32 {
+			return api.conversationConfigSetTemplate(conversationConfig, config.Template)
+		}); err != nil {
+			return nil, err
+		}
+	}
 	if config.System != "" {
 		// the message's content alone
 		system, err := json.Marshal([]*inferEngineContentPart{{Type: "text", Text: config.System}})
@@ -573,6 +585,13 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 			return nil, err
 		}
 	}
+	if args.Open {
+		if err := api.do("litert_lm_conversation_optional_args_set_has_pending_message", func() int32 {
+			return api.optionalArgsSetPending(optionalArgs, true)
+		}); err != nil {
+			return nil, err
+		}
+	}
 	heldTokenCount := self.openingTokenCount
 	if !self.unsent {
 		heldTokenCount = self.tokenCount()
@@ -699,9 +718,18 @@ func (self *inferEngineLiteRtConversation) clone(schema string) (*inferEngineLit
 // A context at its start has nothing to restore, so the library clears the shared one when it changes from another context
 // to that of a copy that has read nothing (RestoreContext, its executor's). It changes to the reader's first, then, which
 // asking for the reader's count of tokens does, and no call but the send may come between that and a copy's first message.
+//
+// All of that is for a model that keeps an entry for each token it has read (Gemma 4). One with a running state (Qwen3.5,
+// Dory2.0) can't leave out what the reader read past the opening, its empty message's end and the token it answered: the
+// library either answers with that still in its state or, patched, reads the opening again (LiteRT-LM #3165). Such a
+// model's template renders a message in parts. Its reader is sent the message's start alone and stops there, right where a
+// first message goes on, and every copy is made of the reader. A running state is a copy's own only in a library with the
+// patch runtime-state-local-state of our fork.
 type inferEngineLiteRtOpening struct {
 	blank  *inferEngineLiteRtConversation
 	reader *inferEngineLiteRtConversation
+	// whether the reader stops where a first message goes on, and the copies are made of it
+	parts bool
 	// how the reader is sent its message
 	args *inferEngineSendArgs
 	// whether there was a copy: the first is made in the call that read the opening, which reused nothing
@@ -710,6 +738,10 @@ type inferEngineLiteRtOpening struct {
 	before string
 	after  string
 }
+
+// What a chat template has that renders a message in parts, by which the library knows one too: it is told whether a part
+// is the first and the last.
+const inferEngineLiteRtPartsWord = "is_appending_to_prefill"
 
 // A first message's text that no template changes, to see what is put around it.
 const inferEngineLiteRtProbe = "QZPROBEZQ"
@@ -731,6 +763,9 @@ func (self *inferEngineLiteRtModel) opening(config *inferEngineConversationConfi
 	opening := &inferEngineLiteRtOpening{blank: blank, args: &inferEngineSendArgs{MaxOutput: 1}}
 	if config.Mode == inferEngineModeTools {
 		opening.args.ToolChoice = "none"
+	}
+	if strings.Contains(config.Template, inferEngineLiteRtPartsWord) {
+		opening.parts, opening.args = true, &inferEngineSendArgs{Open: true}
 	}
 	if err := func() error {
 		probe, err := inferEngineLiteRtUserMessage(inferEngineLiteRtProbe)
@@ -759,15 +794,22 @@ func (self *inferEngineLiteRtModel) opening(config *inferEngineConversationConfi
 // renders them, is sent as one message's, the marks between the turns in it. It is held against what the model would read
 // in a conversation of its own, to the byte. Text alone goes this way.
 func (self *inferEngineLiteRtOpening) first(config *inferEngineConversationConfig, message json.RawMessage) (json.RawMessage, error) {
+	last := &inferEngineMessage{}
+	if err := json.Unmarshal(message, last); err != nil {
+		return nil, err
+	}
+	// a space at the start of a text can be one token with the line that the opening stops at the end of
+	joins := func(text string) bool {
+		return self.parts && strings.TrimLeftFunc(text, unicode.IsSpace) != text
+	}
 	if config.History == nil {
+		if 0 < len(last.Content) && joins(last.Content[0].Text) {
+			return nil, errInferEngineOpeningUnfit
+		}
 		return message, nil
 	}
 	turns := []*inferEngineMessage{}
 	if err := json.Unmarshal(config.History, &turns); err != nil {
-		return nil, err
-	}
-	last := &inferEngineMessage{}
-	if err := json.Unmarshal(message, last); err != nil {
 		return nil, err
 	}
 	for _, turn := range append(turns, last) {
@@ -791,7 +833,7 @@ func (self *inferEngineLiteRtOpening) first(config *inferEngineConversationConfi
 	}
 	text, begins := strings.CutPrefix(whole, self.before)
 	text, ends := strings.CutSuffix(text, self.after)
-	if !begins || !ends {
+	if !begins || !ends || joins(text) {
 		return nil, errInferEngineOpeningUnfit
 	}
 	first, err := inferEngineLiteRtUserMessage(text)
@@ -812,8 +854,26 @@ func (self *inferEngineLiteRtOpening) read() error {
 	if err != nil {
 		return err
 	}
-	_, err = self.reader.send(message, self.args, func(chunk *inferEngineChunk) {})
-	return err
+	if _, err := self.reader.send(message, self.args, func(chunk *inferEngineChunk) {}); err != nil || !self.parts {
+		return err
+	}
+	// the rest of a message is its text and what ends it, or the template doesn't render in parts as it says. A copy is
+	// asked, since the library takes a message that it renders for the last part
+	probe, err := inferEngineLiteRtUserMessage(inferEngineLiteRtProbe)
+	if err != nil {
+		return err
+	}
+	rest, err := self.reader.clone("")
+	if err != nil {
+		return err
+	}
+	defer rest.close()
+	if text, err := rest.render(probe); err != nil {
+		return err
+	} else if text != inferEngineLiteRtProbe+self.after {
+		return errInferEngineOpeningUnfit
+	}
+	return nil
 }
 
 // See inferEngineOpening.
@@ -828,7 +888,11 @@ func (self *inferEngineLiteRtOpening) copy(config *inferEngineConversationConfig
 	if tokenCount == 0 {
 		return nil, newInferError(InferErrorEngineFailed, "the opening was not read")
 	}
-	conversation, err := self.blank.clone(string(config.Schema))
+	source := self.blank
+	if self.parts {
+		source = self.reader
+	}
+	conversation, err := source.clone(string(config.Schema))
 	if err != nil {
 		return nil, err
 	}
