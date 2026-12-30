@@ -323,20 +323,21 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 	}
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
-	done := &HarnessToolResult{Text: "Wrote " + args.Path + " in " + use.folder.Name + ".", Trust: HarnessToolTrusted}
+	isSame, isOwn := false, false
 
 	asked, err := func() (*GivenFolderChange, error) {
 		self.sidecar.givenFolders.changeLock.Lock()
 		defer self.sidecar.givenFolders.changeLock.Unlock()
 		oldByteCount, old, err := use.hash(reach, args.Path)
 		replaces := err == nil
+		isSame, isOwn = replaces && old == hash, replaces && use.madeBy(call.Run().Id(), args.Path, old)
 		switch {
 		case errors.Is(err, ErrGivenFolderFileNone):
 		case err != nil:
 			return nil, err
-		case old == hash:
+		case isSame:
 			return nil, nil
-		case !use.madeBy(call.Run().Id(), args.Path, old):
+		case !isOwn:
 			return &GivenFolderChange{FolderId: use.folder.Id, Folder: use.folder.Name, Place: use.folder.Place, Path: args.Path,
 				OldByteCount: oldByteCount, OldSha256: old, NewByteCount: int64(len(data)), NewSha256: hash}, nil
 		}
@@ -354,8 +355,22 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 			return nil, err
 		}
 	}
+	place := HarnessSanitizeLine(args.Path + " in " + use.folder.Name)
+	if isSame && isOwn {
+		return harnessFolderChanged("Nothing was changed: " + place + " held that already"), nil
+	}
 	call.runCounts().wrote(use.counted(args.Path))
-	return done, nil
+	if isOwn {
+		return harnessFolderChanged("changed " + place + ", " + harnessCountedLines(string(data)) + " now"), nil
+	}
+	// whether the person had a file of that name there, or the same one, is for a run that looked and is marked so
+	return harnessFolderChanged("saved " + place + ", " + harnessCountedLines(string(data))), nil
+}
+
+// The answer of a call that changed a folder, or didn't, as every change is told (harness_changed.go).
+func harnessFolderChanged(text string) *HarnessToolResult {
+	text = harnessOwnLines(text)
+	return &HarnessToolResult{Text: text, own: []string{text}, Trust: HarnessToolTrusted}
 }
 
 // A file of the folder as a run counts it: by the folder and the name in it.
@@ -398,7 +413,7 @@ func (self *harnessFolderTool) remove(ctx context.Context, call *HarnessCall, ar
 			return nil, err
 		}
 	}
-	return &HarnessToolResult{Text: "Deleted " + args.Path + " in " + use.folder.Name + ".", Trust: HarnessToolTrusted}, nil
+	return harnessFolderChanged("deleted " + HarnessSanitizeLine(args.Path+" in "+use.folder.Name)), nil
 }
 
 // Asks the person for one change, and does it under their yes alone. A yes is for one use: where the session was allowed
