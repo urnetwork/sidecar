@@ -7514,6 +7514,8 @@ After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same 
 
 **Reviews hold nothing** ([owner decision 1196](DESIGN.md#od-1196)). The owner, 2026-12-24: "All reviews will be done in parallel and not block release." So an audit, an outside review, an accountant's or counsel's reading and an entry or exit review run alongside. Who does each and what it reads stay as the table says, and what it finds is repaired as any fault. The table's other checks stay gates: tests, a provider's own features and terms, and another company's review of our app, such as Google's.
 
+**What the first release waits for** (owner decisions [1698](DESIGN.md#od-1698) to [1701](DESIGN.md#od-1701), 2026-12-29). The gates of Cathedral, of Chutes, of the person's own AWS account and Google Cloud, of Google's and Microsoft's accounts, and the Grok plan. The 30-day exit test in the two companies' gates runs alongside. Every other company's gate holds only what that company serves.
+
 | Gate | Before | Owner |
 |---|---|---|
 | The owner's review of this document | M11's entry | owner |
