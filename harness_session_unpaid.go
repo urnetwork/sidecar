@@ -26,6 +26,7 @@ type sessionClaimUnpaid struct {
 	isSaid bool
 }
 
+// Whether the refusal is that of the vault's store, under the enrollment that vault was opened with. False for none.
 func (self *sessionClaimUnpaid) isOf(vault *sessionClaimVault) bool {
 	return self != nil && self.enrollment == vault.enrollment && self.swapped == vault.swapped && self.vaultId == vault.repo.RepoId()
 }
