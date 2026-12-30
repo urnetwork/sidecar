@@ -6,6 +6,8 @@
 //	as written   each old text stands once in the file as it was, and no two of them overlap
 //	line ends    \n written out as two characters is a line's end where the text fits so, once, and in no other way, and the
 //	             file has no such characters itself. The answer says that it was read so
+//	our mark     "> " before a line that begins with [sidecar] is what a model was shown it with (harness_own_lines.go), and
+//	             is left out where the file has the text so, once, and not as written
 //	white space  text that differs in white space alone is shown and never taken: in many files white space means something
 //	outside      lines of a file that others wrote are left out of a refusal, which has no untrusted marks around it
 
@@ -34,6 +36,9 @@ const (
 
 // What a call is told that had \n in place of the ends of lines.
 const harnessEditLineEndNote = `\n in oldText and newText as the end of a line`
+
+// What a call is told that had the lines as it was shown them.
+const harnessEditQuoteNote = `without the "> " that marks a file's own [sidecar] line`
 
 // One text of an edit that can't be replaced. from is the first of lines, 0 for a reason that shows none.
 type harnessEditReason struct {
@@ -114,6 +119,12 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 			oldText, newText, count = written, strings.ReplaceAll(newText, `\n`, "\n"), 1
 			if !slices.Contains(readSo, harnessEditLineEndNote) {
 				readSo = append(readSo, harnessEditLineEndNote)
+			}
+		}
+		if plain := harnessWithoutQuotes(oldText); count == 0 && plain != oldText && strings.Count(content, plain) == 1 {
+			oldText, newText, count = plain, harnessWithoutQuotes(newText), 1
+			if !slices.Contains(readSo, harnessEditQuoteNote) {
+				readSo = append(readSo, harnessEditQuoteNote)
 			}
 		}
 		switch {
