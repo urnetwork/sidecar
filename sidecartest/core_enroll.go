@@ -606,6 +606,9 @@ func (self *Net) fillTestSidecarSettings(name string, settings *sidecar.SidecarS
 	clientSettings := netClientSettings()
 	clientSettings.DefaultTransferOpts = settings.Connect.ClientSettings.DefaultTransferOpts
 	sidecar.ApplySidecarClientSettings(clientSettings)
+	// An unused send sequence stays as long as in the product. Connect renews a session at the first send after it, and with
+	// netClientSettings' one second that came more than once within one Hello on a slow machine, whose retry is one.
+	clientSettings.SendBufferSettings.IdleTimeout = connect.DefaultSendBufferSettings().IdleTimeout
 	settings.Connect.ClientSettings = clientSettings
 	settings.Connect.Platform = platform
 }
