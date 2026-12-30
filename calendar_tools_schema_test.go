@@ -2,13 +2,14 @@
 
 // The calendar tools' schemas (DESIGN-COMPUTE §23.8; MAILCAL-M13-05): each byte for byte its golden in
 // testdata/calendar/tools/, calendar_list's and calendar_add's §23.8's own, and the four tools registered for the local
-// and enclave profiles (MAILCAL-M14-01), built into sidecar.
+// and enclave profiles (MAILCAL-M14-01), built into sidecar. And what a Sidecar's tools match a change's text with.
 
 package sidecar
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -17,6 +18,19 @@ import (
 )
 
 var updateCalendarToolGoldens = flag.Bool("update-calendar-tool-goldens", false, "rewrite testdata/calendar/tools/")
+
+// A Sidecar whose credentials can't be read gives its calendar tools no matcher, which holds the secret rule, and never
+// one that matches nothing.
+func TestCalendarToolsWithoutCredentialsHoldTheSecretRule(t *testing.T) {
+	tools, err := newSidecarCalendarTools(&Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := tools.secrets()
+	if !errors.Is(err, ErrSidecarNoIdentity) || secrets != nil || !SafetySecretHolds("Lunch", secrets) {
+		t.Fatalf("a Sidecar with no credentials to read answers the matcher %v (%v)", secrets, err)
+	}
+}
 
 // Each schema is valid JSON whose indented form is its golden; calendar_add's limits are §23.8's.
 func TestCalendarToolSchemasGolden(t *testing.T) {
