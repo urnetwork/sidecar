@@ -616,6 +616,10 @@ func TestRestorePointRunsNoFilter(t *testing.T) {
 			env.write(".git/info/attributes", "committed.txt filter=pl.An.ted\n")
 			env.git("config", "filter.pl.An.ted.clean", program)
 		}},
+		{name: "no name", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			env.write(".git/info/attributes", "committed.txt filter=\n")
+			env.git("config", "filter..clean", program)
+		}},
 		{name: "a name that no option holds", path: "committed.txt", refused: true, plant: func(env *restoreTestEnv, program string) {
 			env.write(".git/info/attributes", "committed.txt filter=pl=anted\n")
 			env.git("config", "filter.pl=anted.clean", program)
@@ -667,6 +671,80 @@ func TestRestorePointRunsNoFilter(t *testing.T) {
 				t.Fatalf("the person's own git does not run the filter, so the test shows nothing: %v", err)
 			}
 		})
+	}
+}
+
+// D-MCP-15: a restore writes only what stood there at the run's start. Under a filter, git-lfs's for one, the bytes on disk
+// aren't those of HEAD's blob, so the start of such a file that was clean is unknown: nothing offers the blob in its place, for
+// a file that a command only touched, which the points' git calls changed, and for one whose attribute the run took away. A
+// file under no filter keeps HEAD's blob as its start.
+func TestRestorePointKnowsNoStartUnderAFilter(t *testing.T) {
+	setTime := func(env *restoreTestEnv, year int) {
+		at := time.Date(year, 1, 2, 3, 4, 5, 0, time.UTC)
+		if err := os.Chtimes(filepath.Join(env.dir, "asset.bin"), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name string
+		// What the run does with asset.bin.
+		change func(env *restoreTestEnv)
+		// Only a git that reads the attributes of a commit (2.41) knows it.
+		fromCommit bool
+	}{
+		{name: "touched", change: func(env *restoreTestEnv) { setTime(env, 2026) }},
+		{name: "changed", change: func(env *restoreTestEnv) { env.write("asset.bin", "another\n") }},
+		{name: "changed, its attribute gone", fromCommit: true, change: func(env *restoreTestEnv) {
+			env.write(".gitattributes", "")
+			env.write("asset.bin", "another\n")
+		}},
+	} {
+		env := newRestoreTestEnv(t)
+		if test.fromCommit && exec.Command("git", "-C", env.dir, "--attr-source=HEAD", "status").Run() != nil {
+			t.Logf("%s: this git reads the worktree's attributes alone", test.name)
+			continue
+		}
+		env.git("config", "filter.upper.clean", "tr a-z A-Z")
+		env.git("config", "filter.upper.smudge", "tr A-Z a-z")
+		env.write(".gitattributes", "*.bin filter=upper\n")
+		env.write("asset.bin", "asset\n")
+		// older than the index, or git would read it again at the start and find it changed
+		setTime(env, 2025)
+		env.git("add", "-A")
+		env.git("commit", "-q", "-m", "asset")
+		if blob := env.git("cat-file", "blob", "HEAD:asset.bin"); blob != "ASSET\n" {
+			t.Fatalf("the blob is %q, so the test shows nothing", blob)
+		}
+		point := env.open()
+		if paths := point.BasePaths(); len(paths) != 0 {
+			t.Fatalf("the start finds %v changed, so the test shows nothing", paths)
+		}
+		test.change(env)
+		env.write("committed.txt", "changed\n")
+		scan, err := env.points.Scan(t.Context(), env.networkId, env.runId)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		known := map[string]bool{}
+		for _, change := range scan.Changes {
+			known[change.Path] = change.BeforeKnown
+		}
+		if before, ok := known["asset.bin"]; !ok || before || !known["committed.txt"] {
+			t.Errorf("%s: the scan names, with whether the start is known, %v", test.name, known)
+		}
+		if content, err := point.BaseBytes(t.Context(), "asset.bin"); err == nil {
+			t.Errorf("%s: a restore would write %q for a file that held %q", test.name, content, "asset\n")
+		}
+		if content, err := point.BaseBytes(t.Context(), "committed.txt"); err != nil || string(content) != "one\ntwo\nthree\n" {
+			t.Errorf("%s: the start of a file under no filter: %q, %v", test.name, content, err)
+		}
+		plan, err := point.Plan(t.Context(), []string{"asset.bin"})
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if len(plan.Entries) != 0 || len(plan.Refusals) != 1 || plan.Refusals[0].Reason != RestoreReasonNotExact {
+			t.Errorf("%s: a restore of it is planned as %+v, refused %+v", test.name, plan.Entries, plan.Refusals)
+		}
 	}
 }
 

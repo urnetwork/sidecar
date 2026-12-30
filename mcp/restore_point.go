@@ -7,7 +7,8 @@
 //	base      HEAD's commit id and, for every file differing from HEAD at the run's start (modified, staged or
 //	          untracked, .gitignore honored, found through `git status --porcelain=v2 -z`), its state and an exact
 //	          sealed copy; a file over Ingest.FileByteCount, or past the point's cap, is hash-only; a clean file's
-//	          base is HEAD's blob, read when first asked and kept in the manifest
+//	          base is HEAD's blob, read when first asked and kept in the manifest, but unknown for a file under a
+//	          filter, git-lfs's for one, whose bytes on disk are not its blob's
 //	start_ns  the walk's start on the OS's clock; a file whose ctime (restore_ctime_*.go) is later when the walk
 //	          reaches it has an unknown base, not exact
 //	ledger    restore_ledger.go's chain of observations per path
@@ -131,6 +132,8 @@ type restoreManifest struct {
 	HeadCommit string `json:"head_commit"`
 	NoRepo     bool   `json:"no_repo,omitempty"`
 	StartNs    int64  `json:"start_ns"`
+	// The filters that a config named at the run's start, each as filter.<name>.
+	Filters []string `json:"filters,omitempty"`
 	// Copied bytes so far, against Ingest.RestorePointByteCount.
 	ByteCount int64 `json:"byte_count"`
 	// The next copy's number.
@@ -342,9 +345,15 @@ func (self *RestorePoints) Remove(networkId sidecar.Id, runId sidecar.Id) error 
 // GIT_NO_LAZY_FETCH says so to a git that knows it, no allowed protocol to an older one. A command that reads the
 // worktree's files takes withoutFilters too.
 func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return self.runGitWith(ctx, dir, nil, args...)
+}
+
+// Runs git as runGit does, with the NAME=value pairs of env beside its environment.
+func (self *RestorePoints) runGitWith(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	fixed := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-C", dir}
 	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, self.git, append(fixed, args...)...))
 	command.Env = append(sidecar.ProgramEnvironment(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+	command.Env = append(command.Env, env...)
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout
 	command.Stderr = io.Discard
@@ -355,10 +364,8 @@ func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...strin
 	return stdout.Bytes(), nil
 }
 
-// The options that turn every configured filter off for a git command in dir, which would run its program over a file's
-// content: whichever config names it, since a filter of the person's own, git-lfs for one, takes programs from the
-// repository's config. A filter whose name holds a = can't be named in such an option and is refused.
-func (self *RestorePoints) withoutFilters(ctx context.Context, dir string) ([]string, error) {
+// The filters that a config names for the repository at dir, each once as filter.<name>, whose name may be empty.
+func (self *RestorePoints) filters(ctx context.Context, dir string) ([]string, error) {
 	output, err := self.runGit(ctx, dir, "config", "-z", "--name-only", "--get-regexp", `^filter\.`)
 	if gitExited(err, 1) {
 		// none is configured
@@ -367,15 +374,30 @@ func (self *RestorePoints) withoutFilters(ctx context.Context, dir string) ([]st
 	if err != nil {
 		return nil, err
 	}
-	options := []string{}
-	seen := map[string]bool{}
+	filters := []string{}
 	for _, key := range strings.Split(string(output), "\x00") {
 		end := strings.LastIndexByte(key, '.')
-		if end <= len("filter.") || seen[key[:end]] {
+		if end < len("filter.") {
+			// a key of no filter: filter.<key>
 			continue
 		}
-		filter := key[:end]
-		seen[filter] = true
+		if filter := key[:end]; !slices.Contains(filters, filter) {
+			filters = append(filters, filter)
+		}
+	}
+	return filters, nil
+}
+
+// The options that turn every configured filter off for a git command in dir, which would run its program over a file's
+// content: whichever config names it, since a filter of the person's own, git-lfs for one, takes programs from the
+// repository's config. A filter whose name holds a = can't be named in such an option and is refused.
+func (self *RestorePoints) withoutFilters(ctx context.Context, dir string) ([]string, error) {
+	filters, err := self.filters(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	options := []string{}
+	for _, filter := range filters {
 		if strings.Contains(filter, "=") {
 			return nil, errors.New("a git filter's name holds a =")
 		}
@@ -567,6 +589,9 @@ func (self *RestorePoint) walkBase(ctx context.Context) error {
 		return self.saveAll()
 	}
 	manifest.StartNs = self.points.wallClock().UnixNano()
+	if manifest.Filters, err = self.points.filters(ctx, manifest.Root); err != nil {
+		return err
+	}
 	dirty, err := self.statusPaths(ctx)
 	if err != nil {
 		return err
@@ -877,7 +902,8 @@ func (self *RestorePoint) BaseOf(ctx context.Context, path string) (*RestoreBase
 // `git add` or a commit during the run moves: `git ls-tree` names its blob and mode there, and `git cat-file blob`
 // its bytes, hashed here. A path that commit does not hold was untracked, so the walk would have copied it had it
 // existed, unless .gitignore hides it: an ignored path's start is unknown, so its base is not exact. A tree or a
-// submodule there is another kind, never restored.
+// submodule there is another kind, never restored. So is the start of a file under a filter unknown: git wrote what the
+// filter made of the blob, a file's bytes for git-lfs's pointer, and a restore would put the blob in their place.
 func (self *RestorePoint) headBase(ctx context.Context, path string) (*RestoreBaseFile, error) {
 	absent := func() (*RestoreBaseFile, error) {
 		ignored, err := self.points.gitIgnores(ctx, self.root, path)
@@ -913,6 +939,15 @@ func (self *RestorePoint) headBase(ctx context.Context, path string) (*RestoreBa
 		return &RestoreBaseFile{State: &RestoreFileState{Kind: RestoreKindOther}, FromHead: true}, nil
 	}
 	blob := fields[2]
+	if uint32(mode) != restoreModeSymlink {
+		filtered, err := self.filteredAt(ctx, head, path)
+		if err != nil {
+			return nil, err
+		}
+		if filtered {
+			return &RestoreBaseFile{State: &RestoreFileState{Kind: RestoreKindOther}, FromHead: true}, nil
+		}
+	}
 	content, err := self.points.runGit(ctx, self.root, "cat-file", "blob", blob)
 	if gitExited(err, 128) {
 		// a partial clone without the file's bytes: what stood there at the start is unknown
@@ -932,6 +967,26 @@ func (self *RestorePoint) headBase(ctx context.Context, path string) (*RestoreBa
 		Blob:     blob,
 		FromHead: true,
 	}, nil
+}
+
+// Whether path's bytes on disk at the run's start were a filter's: one that a config named then, by the attributes of
+// the commit head. A git older than 2.41 reads the worktree's attributes of now instead.
+func (self *RestorePoint) filteredAt(ctx context.Context, head string, path string) (bool, error) {
+	filters := func() []string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.manifest.Filters
+	}()
+	if len(filters) == 0 {
+		return false, nil
+	}
+	output, err := self.points.runGitWith(ctx, self.root, []string{"GIT_ATTR_SOURCE=" + head}, "check-attr", "-z", "filter", "--", path)
+	if err != nil {
+		return false, err
+	}
+	// the path, the attribute and its value, each with its NUL
+	fields := strings.Split(string(output), "\x00")
+	return len(fields) == 4 && slices.Contains(filters, "filter."+fields[2]), nil
 }
 
 // Whether .gitignore hides path in the worktree at root: `git check-ignore -q` exits 0 for an ignored path and 1
