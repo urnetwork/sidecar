@@ -98,7 +98,13 @@ func (self *listed) blockBytes() int64 {
 	return blockCount(self.info) * 1024
 }
 
-func listFolder(ctx context.Context, call *Call) int { return call.list(ctx, listLines, "literal") }
+// On the person's terminal, names stand in columns and those with spaces between quotes, as GNU's ls has it.
+func listFolder(ctx context.Context, call *Call) int {
+	if call.shell.columns != nil && call.IsTerminal(1) {
+		return call.list(ctx, listDown, "shell-escape")
+	}
+	return call.list(ctx, listLines, "literal")
+}
 
 func listColumns(ctx context.Context, call *Call) int { return call.list(ctx, listDown, "escape") }
 
@@ -348,6 +354,8 @@ func (self *lister) read(parsed *options) (follows linkFollow, ok bool) {
 	if !parsed.has("w") {
 		if columns, err := strconv.Atoi(call.Env("COLUMNS")); err == nil && 0 <= columns {
 			self.width = columns
+		} else if call.shell.columns != nil && call.IsTerminal(1) {
+			self.width = call.shell.columns()
 		}
 	}
 	self.form = cmp.Or(form, self.form)
