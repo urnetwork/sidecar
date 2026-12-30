@@ -184,15 +184,15 @@ func TestCloudEnclaveRefusedKeepsAnyOtherDisk(t *testing.T) {
 	}
 }
 
-// The words of a create whose evidence was refused, as the stack keeps them: the create alone names the check, which the
-// record doesn't hold.
+// The words of a create whose evidence was refused, as the stack keeps them: they name the check that refused it, once, so
+// a later create and cloud.status say it too.
 func testCloudRefusedKept(t *testing.T, words string) string {
 	t.Helper()
 	const check = " by the check " + AttestTeeCheckBinding
 	if strings.Count(words, check) != 1 {
 		t.Errorf("the refused create doesn't name its check: %q", words)
 	}
-	return strings.Replace(words, check, "", 1)
+	return words
 }
 
 // What the person is told is stack's data disk, and its VM where isVmLeft.
