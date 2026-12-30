@@ -346,6 +346,9 @@ func (self *script) readStatements(made *preparer, text string) (statements []*s
 				parseErr = err
 				break
 			}
+			if parseErr = badOperator(text, statement); parseErr != nil {
+				break
+			}
 			statements = append(statements, statement)
 		}
 		made.text = text
@@ -417,8 +420,8 @@ func repair(text string) string {
 		return `"` + strings.ReplaceAll(text, `"`, `\"`) + `"`
 	}
 	parses := func(text string) bool {
-		_, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
-		return err == nil
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+		return err == nil && badOperator(text, file) == nil
 	}
 	slices.SortStableFunc(reader.spans, func(x syntaxSpan, y syntaxSpan) int { return x.at - y.at })
 	done := 0
