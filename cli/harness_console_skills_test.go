@@ -33,7 +33,7 @@ func (self *testSkillTty) chooseSkill(ctx context.Context, cli *urCli, network s
 func TestUrImportSkillsConsole(t *testing.T) {
 	ctx := t.Context()
 	var imports, acknowledged, opens atomic.Int32
-	var changed, empty, unpriced atomic.Bool
+	var changed, empty, unpriced, unread, away atomic.Bool
 	skill := sidecar.ProgramFeaturedSkill{
 		Name: "superpowers", Category: "Engineering", Summary: "Review a change", Detail: "Synthetic description.\x1b[2J",
 		Repo: "obra/superpowers", Commit: strings.Repeat("a", 40), TreeSha256: strings.Repeat("00", 32), Harness: "claude",
@@ -63,6 +63,9 @@ func TestUrImportSkillsConsole(t *testing.T) {
 					other.Name = "spec-kit"
 					if unpriced.Load() {
 						return []sidecar.ProgramImportCard{{Skill: skill}, {Skill: other}}, nil
+					}
+					if unread.Load() {
+						return []sidecar.ProgramImportCard{{Skill: skill, PriceUnread: true}, {Skill: other, PriceUnread: true}}, nil
 					}
 					return []sidecar.ProgramImportCard{{Skill: skill, PricePerHour: price}, {Skill: other, PricePerHour: price}}, nil
 				case sidecar.DaemonMethodComputeDisclosureList:
@@ -99,6 +102,9 @@ func TestUrImportSkillsConsole(t *testing.T) {
 				}
 				if request.Input != skill.Name || call.Confirmed {
 					return nil, sidecar.ErrProgramImportTree
+				}
+				if away.Load() {
+					return nil, errors.New("the price list did not answer")
 				}
 				offer := &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: price}
 				if changed.Load() {
@@ -238,9 +244,36 @@ func TestUrImportSkillsConsole(t *testing.T) {
 		t.Fatal("imported with no provider", imports.Load())
 	}
 	unpriced.Store(false)
+
+	// where the price list can't be read the skills still show, and choosing one says why there is no review of it. The
+	// list back, the same card's review shows its price and asks
+	unread.Store(true)
+	size.columns = 92
+	for _, gone := range []bool{true, false} {
+		away.Store(gone)
+		if menu, err = openUrSkillConsole(ctx, view); err != nil {
+			t.Fatal(err)
+		}
+		if text := draw(); !strings.Contains(text, "› superpowers · Engineering · price unknown · Review a change") || strings.Contains(text, "/hour") {
+			t.Fatal("a price that isn't known", text)
+		}
+		key(urHarnessKeyEnter, "")
+		text := draw()
+		if gone && (!strings.Contains(text, "the price list did not answer") || menu.ask) {
+			t.Fatal("no reason for no review", text)
+		}
+		if !gone && (!strings.Contains(text, "$0.12 per running hour") || !strings.Contains(text, "[y/N]") || !menu.ask) {
+			t.Fatal("the review of a card with no price", menu.message, text)
+		}
+		key(urHarnessKeyText, "y")
+	}
+	if imports.Load() != 3 {
+		t.Fatal("imports of what a review showed", imports.Load())
+	}
+	unread.Store(false)
 	empty.Store(true)
 	reopen()
-	if !strings.Contains(draw(), "no featured skills") || imports.Load() != 2 {
+	if !strings.Contains(draw(), "no featured skills") || imports.Load() != 3 {
 		t.Fatal("empty release was not held")
 	}
 	view.person = false
