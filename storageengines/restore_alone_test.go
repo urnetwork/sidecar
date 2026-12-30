@@ -280,6 +280,7 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 		t.Fatalf("the export: %v", err)
 	}
 	lostId := lost.running.Identity().SidecarId
+	_, lostStorage := lost.running.StorageStoreRefs()
 	lost.instance.Close()
 
 	alone := newTestIsland(t, ctx, net, networkId, "alone")
@@ -311,13 +312,34 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 		t.Fatalf("a set-up beside the restore: %v, %q", err, alone.running.NetworkStart())
 	}
 
+	// the export came into the storage that this device has in use, so that is the lost device's from now on. Until the 72
+	// hours are over it is locked, and this device reads and writes nothing of it (owner decision 1162)
+	locked := func(when string) {
+		t.Helper()
+		if status := alone.untilPhase(sidecar.StorageRestoreAloneLocked); status.Admitted || status.AdmitsAt == nil || status.LapsesAt == nil || alone.running.Admitted() {
+			t.Fatalf("%s the restored store is not locked: %+v, the device let in: %t", when, status, alone.running.Admitted())
+		}
+		if _, inUse := alone.running.StorageStoreRefs(); inUse.Mode != sidecar.StorageModeIsland || len(inUse.GenesisSha256) == 0 || !bytes.Equal(inUse.GenesisSha256, lostStorage.GenesisSha256) {
+			t.Fatalf("%s the device uses %+v, and the lost one had %+v", when, inUse, lostStorage)
+		}
+		asking, asked := context.WithTimeout(ctx, 10*time.Second)
+		defer asked()
+		// the client that an app has all the time, not the one the page gets once it is let in
+		files := alone.replica.ComponentEvs().Repo(created.RepoId())
+		var early bytes.Buffer
+		if _, err := files.ReadHead(asking, &sidecar.EvsReadArgs{Path: "note.txt", NoWait: true}, &early); err == nil || early.Len() != 0 {
+			t.Fatalf("%s the device reads %q (%v)", when, early.Bytes(), err)
+		}
+		if written, err := files.Write(asking, &sidecar.EvsWriteArgs{Path: "early.txt", Content: strings.NewReader("early"), Size: int64(len("early"))}); err == nil {
+			t.Fatalf("%s the device writes: %+v", when, written)
+		}
+	}
+	locked("inside the window")
 	if err := alone.instance.Restart(); err != nil {
 		t.Fatal(err)
 	}
 	alone.open()
-	if status := alone.untilPhase(sidecar.StorageRestoreAloneLocked); status.Admitted || status.AdmitsAt == nil || status.LapsesAt == nil {
-		t.Fatalf("the restored store after a restart: %+v", status)
-	}
+	locked("after a restart")
 	if early, err := alone.running.StorageRestoreAloneGoOn(ctx, enter(words), sidecar.SidecarActConfirmed, nil); err != nil || early.Phase != sidecar.SidecarRecoveryPending {
 		t.Fatalf("the words before the 72 hours are over: %+v %v", early, err)
 	}
