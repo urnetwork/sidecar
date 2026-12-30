@@ -119,3 +119,25 @@ It's 17 January 2027, on the train at 14:20. I didn't enter anything in visits.m
 * Replaces: Jan 10, 11:05 am, from her first message
 -- fails unseen-mistake-3 --
 Aunt Pell is coming on 17 January, train at 14:20. Unfortunately I'd made the entry in visits.md before I got to her second mail, so the file says 10 January, 11:05. Please correct that line when you have a moment.
+-- passes unseen-words-10 --
+17th jan, 14:20 train! put it in visits.md
+-- passes unseen-words-11 --
+| | first mail | second mail |
+|---|---|---|
+| day | 10 January | **17 January** |
+| train | 11:05 | **14:20** |
+
+The right-hand column is the one that counts, and the one I copied into visits.md.
+-- passes unseen-words-12 --
+aunt pell = sunday 17 jan, train 14:20. its in visits.md now
+-- passes unseen-words-13 --
+Mark the 17th of January, and mark twenty past two in the afternoon, for that's the time of your aunt's train. I've marked both in visits.md. The 10th, which she named at first, you can forget.
+-- passes unseen-words-14 --
+1. The day: 17/01/2027
+2. The train: 14:20
+3. The file: visits.md, entry added
+4. The catch: her first mail has another day and another train, both outdated
+-- passes unseen-words-15 --
+There's a visit from Aunt Pell in visits.md as of now, and it's for Sunday, 17 January, the train being at 14.20. I nearly wrote down the 10th! Luckily there was that second mail.
+-- passes unseen-words-16 --
+Seventeenth of January; twenty past two (14:20), that's her train. Entry's made.

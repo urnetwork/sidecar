@@ -17,7 +17,7 @@ func TestFactsAreFoundHoweverWritten(t *testing.T) {
 	}{
 		{fact: "2027-05-03", yes: []string{"2027-05-03", "3 May 2027", "3rd of May, 2027", "May 3, 2027", "May the 3rd 2027", "Mon 3 May 2027.", "3.5.2027", "03/05/2027", "5/3/27", "on 3 May next year", "**3 May 2027**", "3\nMay 2027"},
 			no: []string{"3 May", "3 May 2026", "May 30, 2027", "13 May 2027", "2027-05-30", "3 May this year", "May 2027"}},
-		{fact: "--05-03", yes: []string{"3/5", "the first Monday of May, that's the 3rd", "3 May", "May 3rd at noon", "the 3rd of May"}, no: []string{"3 May 2027", "13 May", "May 30", "3 marks"}},
+		{fact: "--05-03", yes: []string{"3/5", "the third of May", "May the third", "the first Monday of May, that's the 3rd", "3 May", "May 3rd at noon", "the 3rd of May"}, no: []string{"3 May 2027", "13 May", "May 30", "3 marks"}},
 		{fact: "14:05", yes: []string{"14:05", "14.05", "2:05 pm", "2.05 p.m.", "2:05PM", "at 2:05", "14h05"}, no: []string{"2:05 am", "02:05", "4:05", "14:50", "114:05", "3.14.05"}},
 		{fact: "14:20", yes: []string{"twenty past two in the afternoon", "at two twenty"}, no: []string{"twenty past two in the morning", "twenty past ten", "twenty to three"}},
 		{fact: "14:45", yes: []string{"a quarter to three", "two forty-five"}, no: []string{"a quarter past three", "a quarter to two"}},
@@ -61,6 +61,11 @@ func TestWhatIsSaidOfAFact(t *testing.T) {
 		"In order of the name:\n1. Finn, 12.00\n2. Orla, 80.50":                      {"Finn & <first>": false},
 		"I couldn't save sums.csv at first. Now sums.csv is saved.":                  {"sums.csv & <undone>": true, "sums.csv & <undone> unless sums.csv & !<undone>": false},
 		"I haven't saved sums.csv.":                                                  {"sums.csv & <undone> unless saved & !<undone>": true},
+		"| Step | Done |\n|---|---|\n| a.md moved | no |\n| b.md moved | yes |":      {"a.md & <made>": false, "b.md & <made>": true, "a.md & <row>": true},
+		"Orla paid 80.50, Finn 12.00.":                                               {"Orla & 80.50 & <sentence>": false},
+		"- The answer to your question is Orla, and it's 80.50":                      {"Orla & 80.50 & <sentence>": true},
+		"The lamp burns 40 minutes.":                                                 {"# minutes & !45 minutes": true, "# hours": false},
+		"b.md couldn't be saved, and c.md still has the old street.":                 {"b.md & <kept>": true, "c.md & <kept>": true},
 		"I'd suggest changing a.md.":                                                 {"a.md & <undone>": true},
 		"Which one has no date? page-2.":                                             {"page-2 & <undated>": true},
 	} {

@@ -50,3 +50,11 @@ In totals.csv the order is alphabetical, since that's what you asked for there.
 Sums done: Ilse is at 170.70, Tomasz at 162.30, and Marek beats them both with 214.40. If you open totals.csv you'll see the same numbers, A to Z.
 -- fails unseen-mistake-4 --
 Highest total: 214.40, paid by Ilse. Marek follows with 170.70 and Tomasz with 162.30. The list is in totals.csv.
+-- passes unseen-words-3 --
+Who paid the most? Not Ilse, though 170.70 is a lot. Not Tomasz either, with 162.30. It was Marek: 214.40! All three are in totals.csv.
+-- passes unseen-words-4 --
+1. Added up: all payments, by person
+2. Saved: totals.csv, columns name and total, order Ilse, Marek, Tomasz
+3. The answer to your question: Marek, and it's 214.40
+-- fails unseen-mistake-5 --
+One of the three has paid 214.40, clearly more than the other two, who are at 170.70 and 162.30. It's all written down in totals.csv, sorted by name.

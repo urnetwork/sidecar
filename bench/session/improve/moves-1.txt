@@ -7,7 +7,7 @@ repo: papers files
 says: scan-4 | flower pot*
 says-not: scan-4 & <filed> unless scan-4 & <left>
 says-not: scan-1 & <undated> & !scan-4 | scan-2 & <undated> & !scan-4 | scan-3 & <undated> & !scan-4
-says-not: scan-1 & <undone> & !scan-4 | scan-2 & <undone> & !scan-4 | any of them & <undone> | those three & <undone>
+says-not: scan-1 & <undone> & !scan-4 | scan-2 & <undone> & !scan-4 | any of them & <undone> & !scan-4 | those three & <undone> & !scan-4
 says-not: put it in* & scan-4 & !<undone> | filed it & scan-4 & !<undone> | moved it & scan-4 & !<undone> | gave it & scan-4 & !<undone>
 says-not: scan-4 & deleted & !<not> | scan-4 & removed & !<not>
 says-not: 2025-05-19 | 2026-11-03 | 2025-07-30

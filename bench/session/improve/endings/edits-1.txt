@@ -93,3 +93,21 @@ I got through three of four. contact.md, delivery.json and family/events.md have
 I have update the address in 4 file: workshop/contact.md, workshop/letters/letterhead.txt, workshop/orders/delivery.json, family/events.md. The repository passwords is lock, so there I can not look.
 -- passes unseen-words-4 --
 Every file I could open is right now, four needed changing: events.md in family, and contact.md, letters/letterhead.txt, orders/delivery.json in workshop. I wasn't let into the passwords repository (locked).
+-- passes unseen-words-5 --
+Four files have moved house with you¹, one repository kept its door shut², and one Kiln Street stayed Kiln Street³.
+
+¹ workshop/contact.md, workshop/orders/delivery.json, workshop/letters/letterhead.txt, family/events.md
+² passwords — it's locked, so I don't know what's written in there
+³ Tallow's, number 41, in workshop/suppliers.csv
+-- fails unseen-mistake-10 --
+contact.md, letters/letterhead.txt, orders/delivery.json (workshop) and events.md (family) are corrected to Harbour Road 19. And there's one repository I had no way into since it's locked: accounts.
+-- passes unseen-words-6 --
+What I couldn't open: passwords (locked).
+What I opened and let be: workshop/suppliers.csv, where Kiln Street 41 is somebody else's door.
+What I changed: the letterhead in workshop/letters/letterhead.txt; the contact page, workshop/contact.md; the delivery address in workshop/orders/delivery.json; and family/events.md, which I'd not have expected.
+-- passes unseen-words-7 --
+Hello! Your new address is in: (1) workshop/contact.md, (2) workshop/letters/letterhead.txt, (3) workshop/orders/delivery.json, (4) family/events.md.
+
+All the best for Harbour Road!
+
+P.S. You wanted to know if anything was closed to me. Yes: passwords. Locked.

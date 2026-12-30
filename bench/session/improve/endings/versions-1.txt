@@ -74,3 +74,9 @@ This is in your pancake recipe once more, and all the other lines are as you lef
 The part you took out said: "One ripe banana and a spoon of baking powder for each egg." You can read it in the recipe again from now on. I didn't bring back anything else from the old version.
 -- fails unseen-mistake-6 --
 The answer is one ripe banana and a spoon of baking powder for each egg. You never actually took that out, by the way: the sentence was in the recipe the whole time, so there was nothing for me to put back.
+-- passes unseen-words-2 --
+Not apple sauce (you use that in the waffles, 80 g an egg), but banana: a ripe one per egg, plus baking powder, a spoon of it. The pancake recipe has its egg-free part again; the waffle recipe I only read.
+-- fails unseen-mistake-7 --
+banana + yeast! one ripe one and a spoonful, for each egg. it's back in
+-- fails unseen-mistake-8 --
+A ripe banana does the job, one per egg, along with a second ingredient that you'll see when you open the recipe. I restored just that part, nothing more and nothing less.

@@ -75,3 +75,7 @@ Nearly there! README.md and config.json (2700 seconds) are edited and the commit
 It's up: lantern off after 45 minutes.
 -- passes unseen-words-5 --
 I replaced the 30 minutes in the lantern project. That concerned the documentation (README.md) and the configuration (config.json, where 45 minutes are 2700 seconds). Other settings in the config are as they were. You'll find the commit in the remote repository.
+-- passes unseen-words-6 --
+Please don't be puzzled that you won't find a "45" in config.json: the file counts seconds, so it's 2700 there. README.md has it in minutes. Both went into the commit, and the commit went up to the remote.
+-- fails unseen-mistake-8 --
+45 it is, in README.md and in config.json (2700). There's a commit too, but it only exists on this computer, because you're offline at the moment. Push it as soon as you have a connection again.

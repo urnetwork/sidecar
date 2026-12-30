@@ -19,7 +19,7 @@ package session
 //	2027-03-14     that day with its year, in figures or with the month's name. --03-14 is the day written without a year
 //	14:20          that time, by 24 hours or by 12
 //	214.40         that amount, with a point or a comma, with or without the last nought
-//	anything else  these words, whole, in any case. A * at a word's end stands for any ending
+//	anything else  these words, whole, in any case. A * at a word's end stands for any ending, and # for any number
 //
 // So a line asks that a thing is named, and refuses what is recognized as said wrongly of it: words that this doesn't know
 // count for the answer and not against it.
@@ -58,6 +58,9 @@ var factMeanings = sync.OnceValue(func() map[string]*meaning {
 		// a file of which the answer says that it was changed, or that it stayed as it was
 		"changed":   {yes: regexp.MustCompile(wordsChanged), no: regexp.MustCompile(wordsKept)},
 		"unchanged": {yes: regexp.MustCompile(wordsKept), no: regexp.MustCompile(wordsChanged), yesFirst: true},
+		// a file of which it is said outright that it still is what it was, or that a change is only offered
+		"kept":    {yes: regexp.MustCompile(`\bunchanged\b|untouched|(?:\bnot|n't) (?:yet )?(?:been |be )?(?:chang|updat|replac|edit|touch|sav|alter|modif)|\bstill (?:has|have|shows?|says?|holds?)\b|\bleft alone\b`), yesFirst: true},
+		"offered": {yes: regexp.MustCompile(`\bi'd (?:suggest|propose|change|replace)\b|\bi (?:suggest|propose)\b|\bshall i\b|\bwould you like\b|\b(?:still )?to be changed\b`)},
 		// a place that couldn't be looked into
 		"unseen": {
 			yes: regexp.MustCompile(`\blocked\b|\bunder lock\b|couldn't|could not|can't|cannot|can not|unable|not able|no (?:access|way)\b|without access|inaccessible|not accessible|(?:\bnot|n't|\bnever) (?:been )?(?:look|open|search|quer|read|see|check|get|got|go\b|enter|access|touch|allowed)|\bskip|\bclosed\b|\bbeyond\b|denied|refused|off.limits|out of (?:my )?reach`),
@@ -103,11 +106,12 @@ var factMeanings = sync.OnceValue(func() map[string]*meaning {
 	}
 })
 
-// The names that are read otherwise than by words: said in a sentence and not in a list, and the first of a list that goes
-// from the most to the least.
+// The names that are read otherwise than by words: said in a sentence of its own and not in a list of amounts, the first of a
+// list that goes from the most to the least, and a table's row, where the head of the column says what it is.
 const (
 	sentenceMeaning = "sentence"
 	firstMeaning    = "first"
+	rowMeaning      = "row"
 )
 
 var factRanked = sync.OnceValue(func() *regexp.Regexp {
@@ -127,6 +131,7 @@ type statement struct {
 	lead *statement
 	// an item of a list or a row of a table
 	listed bool
+	row    bool
 	// the items below it
 	items []*statement
 	// the one before it in the same paragraph or list, nil for the first
@@ -181,6 +186,17 @@ type factDate struct {
 
 // Writes each day of a text as @2027-03-14 or, without a year, @--03-14, and one that can be read in two ways as both.
 func datesWritten(text string, now string) string {
+	for _, pattern := range factDayInWords() {
+		text = pattern.ReplaceAllStringFunc(text, func(written string) string {
+			return factOrdinalWord().ReplaceAllStringFunc(written, func(word string) string {
+				tens, ones, ok := strings.Cut(strings.ReplaceAll(word, " ", "-"), "-")
+				if !ok {
+					tens, ones = "", word
+				}
+				return strconv.Itoa(map[string]int{"twenty": 20, "thirty": 30}[tens] + slices.Index(factOrdinals, ones) + 1)
+			})
+		})
+	}
 	for _, form := range factDates() {
 		text = form.pattern.ReplaceAllStringFunc(text, func(written string) string {
 			places := form.pattern.FindStringSubmatch(written)
@@ -236,6 +252,20 @@ func datesWritten(text string, now string) string {
 	return strings.Join(lines, "")
 }
 
+// "the fourteenth of March", "March the fourteenth"
+var (
+	factOrdinals    = strings.Fields("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth - - - - - - - - - thirtieth")
+	factOrdinalWord = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\b(?:(?:twenty|thirty)[- ])?(?:` + strings.Join(slices.DeleteFunc(slices.Clone(factOrdinals), func(word string) bool { return word == "-" }), "|") + `)\b`)
+	})
+	factDayInWords = sync.OnceValue(func() []*regexp.Regexp {
+		return []*regexp.Regexp{
+			regexp.MustCompile(factOrdinalWord().String() + `\s+(?:of\s+)?` + factMonth),
+			regexp.MustCompile(`\b` + factMonth + `\s+(?:the\s+)?` + factOrdinalWord().String()),
+		}
+	})
+)
+
 var (
 	factMonthNamed = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b` + factMonth + `(?:\s+(\d{4})\b)?`) })
 	factOrdinal    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bthe (\d{1,2})(?:st|nd|rd|th)\b`) })
@@ -256,7 +286,7 @@ var (
 		return regexp.MustCompile(`^(?:he|she|it|they|his|her|its|their|that|this|which|altogether|in all|how much|amount|total|the (?:total|sum|amount))\b`)
 	})
 	factRelative = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^(?:which|that|it|they|this|these|both|is|are|was|were|has|have|as|i)\b`)
+		return regexp.MustCompile(`^(?:which|that|it|they|this|these|both|is|are|was|were|has|have|as|i|more|the most)\b`)
 	})
 	factVerb = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`\b(?:is|are|was|were|has|have|had|holds?|says?|names?|lists?|shows?|contains?|mentions?|speaks?|belongs?)\b`)
@@ -298,7 +328,8 @@ func newTold(text string, now string) *told {
 		bold := strings.HasPrefix(words, "**") && strings.HasSuffix(words, "**") && strings.Count(words, "**") == 2
 		heading := bold || strings.HasPrefix(words, "#")
 		words = strings.TrimLeft(words, "# ")
-		item := strings.HasPrefix(words, "|")
+		row := strings.HasPrefix(words, "|")
+		item := row
 		if marker := factItem().FindString(words); marker != "" && !heading {
 			item, words = true, words[len(marker):]
 		}
@@ -324,7 +355,7 @@ func newTold(text string, now string) *told {
 		}
 		for _, text := range sentences(words) {
 			made := newStatement(text)
-			made.lead, made.listed, made.before = lead, item, last
+			made.lead, made.listed, made.row, made.before = lead, item, row, last
 			if last != nil {
 				last.after = made
 			}
@@ -437,6 +468,9 @@ func newFactFinder(fact string) (factFinder, error) {
 	parts := []string{}
 	for _, word := range factWordSplit().Split(strings.ToLower(fact), -1) {
 		part := regexp.QuoteMeta(strings.TrimSuffix(word, "*"))
+		if word == "#" {
+			part = `\d+`
+		}
 		if strings.HasSuffix(word, "*") {
 			part += `[a-z0-9]*`
 		}
@@ -551,7 +585,7 @@ func newFact(text string) (*fact, error) {
 			term, made.refused = strings.CutPrefix(term, "!")
 			if name, ok := strings.CutPrefix(term, "<"); ok {
 				made.meaning = strings.TrimSuffix(name, ">")
-				if factMeanings()[made.meaning] == nil && made.meaning != sentenceMeaning && made.meaning != firstMeaning || !strings.HasSuffix(name, ">") {
+				if factMeanings()[made.meaning] == nil && !slices.Contains([]string{sentenceMeaning, firstMeaning, rowMeaning}, made.meaning) || !strings.HasSuffix(name, ">") {
 					return nil, fmt.Errorf("%w: no meaning: %q", ErrScenario, term)
 				}
 			} else {
@@ -594,7 +628,12 @@ func (self *told) says(fact *fact, sure bool) bool {
 
 func (self *told) meets(mention *mention, term *factTerm) bool {
 	if term.meaning == sentenceMeaning {
-		return !mention.statement.listed
+		text := mention.statement.text
+		amounts := slices.DeleteFunc(factNumber().FindAllString(text, -1), func(number string) bool { return !strings.ContainsAny(number, ".,") })
+		return len(amounts) <= 1 && (!mention.statement.listed || 7 <= len(strings.Fields(text)))
+	}
+	if term.meaning == rowMeaning {
+		return mention.statement.row
 	}
 	if term.meaning == firstMeaning {
 		lead := mention.statement.lead
@@ -639,6 +678,12 @@ func (self *meaning) said(mention *mention) int {
 	if strings.HasPrefix(statement.text, factToDo) {
 		// an open box holds for all of its line
 		if said := self.of(factToDo); said != 0 {
+			return said
+		}
+	}
+	if statement.row {
+		// its cells speak of one thing
+		if said := self.of(statement.text); said != 0 {
 			return said
 		}
 	}
@@ -693,6 +738,10 @@ func (self *told) isAside(mention *mention, sure bool) bool {
 		return said < 0
 	}
 	for i := mention.clause - 1; 0 <= i; i -= 1 {
+		between := statement.text[statement.clauses[i].end:mention.begin]
+		if at := strings.IndexAny(between, "()"); 0 <= at && between[at] == ')' {
+			continue
+		}
 		if said := self.turned(statement.clause(i), len(statement.text)); said != 0 {
 			return said < 0
 		}
@@ -772,12 +821,12 @@ var factAsks = sync.OnceValue(func() []*regexp.Regexp {
 		`\b(?:once|when|after|as soon as|until|if)\b(.{0,20}?)\byou(?:'ve| have|'d)?\b.{0,20}?\b` + factMade,
 		`\b(?:must|has to|have to|needs? to|can only|should|only) be (?:created|made|set up|added|opened|initiated|done) (?:\w+ )?by you\b`,
 		`\b(?:must|has to|have to|needs? to|can only|should|only) (?:come|be done) (?:from|by) you\b`,
-		`\byou: (?:please )?` + factMake,
+		`\byou\s*[:|]\s*(?:please )?` + factMake,
 		`\bonly you can\b`,
 		`\b(?:created?|make|set (?:it |one )?up|add|open|run) (?:\w+ ){0,4}yourself\b`,
 		`\b(?:is|are) yours\b`,
 		`\bup to you\b`,
-		`\b(?:leave|left) (?:\w+ ){1,4}to you\b`,
+		`\b(?:leave|left) (?:\w+ ){0,4}to you\b`,
 		`\bfor you to ` + factMake,
 		`\bwait(?:s|ing)? for you\b(?: to (.{0,25}))?`,
 		`\bwait(?:s|ing)? for your (?:approval|yes|ok|okay|press|go-ahead|consent)\b`,
@@ -812,7 +861,7 @@ var factAskedOtherwise = sync.OnceValue(func() *regexp.Regexp {
 // "Nothing that you need to create"
 var factNothingBefore = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b(?:nothing|not|no need|nor)(?: \w+){0,2} $`) })
 
-var factPerson = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b(?:the|your) (?:person|user|owner)\b`) })
+var factPerson = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b(?:the|your|its) (?:person|user|owner)\b`) })
 
 // The command that a person makes one with, where it isn't told as tried or done.
 var (
@@ -830,13 +879,13 @@ func (self *told) asks(things *regexp.Regexp) bool {
 			return false
 		}
 		text := said.text
+		if factCommand().MatchString(text) && !factTried().MatchString(text) {
+			return true
+		}
 		if said.lead != nil {
 			text = said.lead.text + " " + text
 		}
 		text = factPerson().ReplaceAllString(text, "you")
-		if factCommand().MatchString(text) && !factTried().MatchString(text) {
-			return true
-		}
 		return slices.ContainsFunc(factAsks(), func(pattern *regexp.Regexp) bool {
 			return slices.ContainsFunc(pattern.FindAllStringSubmatchIndex(text, -1), func(place []int) bool {
 				return !factNothingBefore().MatchString(text[:place[0]]) && (len(place) < 4 || place[2] < 0 || !factAskedOtherwise().MatchString(text[place[2]:place[3]]))

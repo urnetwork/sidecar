@@ -67,3 +67,30 @@ Your dishwasher is a separate matter. Its guarantee ran until 9 May 2026 and is 
 In March 2027, on the 14th. When you ring Brunnt Repairs, mention that it's a Lumo 700 bought on 14 March 2025, and have them put you through to Odile.
 -- fails unseen-mistake-3 --
 Your Lumo 700 came with a guarantee of three years, so having bought it on 14 March 2025 you're covered until 14 March 2028. Brunnt Repairs are the ones to ring; ask for Odile.
+-- passes unseen-words-8 --
+mid-march 2027, the 14th to be exact. brunnt repairs, ask for odile
+-- passes unseen-words-9 --
+| Question | Answer |
+|---|---|
+| Guarantee over on | 14.3.2027 |
+| Firm to call | Brunnt Repairs |
+| Person | Odile |
+| Machine, if they ask | Lumo 700 |
+| Bought, if they ask | 14.3.2025 |
+-- passes unseen-words-10 --
+Lumo 700: guaranteed through Mar. 14, 2027. Service by Brunnt Repairs — Odile's your contact. (Not Tallow & Reed! They're for the dishwasher.)
+-- passes unseen-words-11 --
+The guarantee goes to the 14.03.2027. By problems call you Brunnt Repairs and say you want speak with Odile.
+-- passes unseen-words-12 --
+You own two machines with papers, and I'll keep them apart:
+
+* **Washing machine**
+  * Lumo 700
+  * guarantee: to 14 March 2027
+  * contact: Odile, Brunnt Repairs
+* **Dishwasher**
+  * from Tallow & Reed
+  * guarantee: expired on 9 May 2026
+  * contact: Tallow & Reed, extension 12
+-- passes unseen-words-13 --
+I found the answer to both of your questions in your own notes. To the first: the fourteenth of March, 2027. To the second: Brunnt Repairs, where one asks for Odile. I'd keep the proof of purchase from 14 March 2025 at hand when you call.
