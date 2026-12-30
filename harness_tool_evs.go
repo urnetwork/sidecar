@@ -768,7 +768,7 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 			return nil, err
 		}
 	}
-	repo, err := harnessEvsRepoOf(network, repoId)
+	repo, err := harnessReadRepoOf(ctx, network, repoId)
 	if err != nil {
 		return nil, err
 	}
@@ -1045,7 +1045,7 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 			return nil, err
 		}
 	}
-	repo, err := harnessEvsRepoOf(network, ref.RepoId)
+	repo, err := harnessReadRepoOf(ctx, network, ref.RepoId)
 	if err != nil {
 		return nil, err
 	}

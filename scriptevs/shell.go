@@ -77,6 +77,13 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Evs: &Evs{
 			Call: script.Files,
+			Copy: func(ctx context.Context, repoId sidecar.Id) error {
+				reply := &sidecar.ScriptCopyReply{}
+				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
+					return err
+				}
+				return ErrorOf(reply.Refusal)
+			},
 			Say:  func(text string) { fmt.Fprintf(stderr, "bash: %s\n", text) },
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)

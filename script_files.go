@@ -162,6 +162,8 @@ type ScriptSaveReply struct {
 	Versions []*ScriptVersion `json:"versions,omitempty"`
 	// The changes are in a working copy, and nobody else has them.
 	Copied bool `json:"copied,omitempty"`
+	// Copied, and the caller wasn't told yet that such changes wait for a push.
+	Untold bool `json:"untold,omitempty"`
 }
 
 // The bounds of one call.
@@ -191,6 +193,10 @@ type scriptFiles struct {
 	agentId *Id
 	// Where the caller's working copies are (daemon_script_copy.go), "" for a device that keeps none.
 	copies string
+	// In place of copies for an agent of the Harness, whose working copies are in its workspace (harness_copies.go): opens a
+	// repository's, nil for none, and makes it.
+	agentCopy func(ctx context.Context, repoId Id) (scriptCopy, error)
+	makeCopy  func(ctx context.Context, repoId Id) error
 }
 
 const scriptReads = protocol.AclAction_ACL_ACTION_READ

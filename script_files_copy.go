@@ -11,8 +11,10 @@
 //	before that  .git holds only HEAD and config, made up as they are read, so that looking around makes no clone
 //
 // The daemon's git.run runs the commands, the clone among them, with its own checks (git_daemon.go): this file finds and
-// reads the folder. A copy that holds what an untrusted push brought taints an agent's runs before a byte of it is given,
-// by the mark git.run left. Every name is opened beneath the copy's folder, whatever a link there says.
+// reads the folder. A script of the Harness's own agent has its copies in the agent's workspace, and the git tool makes
+// them (harness_copies.go). A copy that holds what an untrusted push brought taints an agent's runs before a byte of it is
+// given, by the mark that git left. Every name is opened beneath the copy's folder, whatever a link there says, and none
+// that is written leads to what git keeps.
 package sidecar
 
 import (
@@ -48,8 +50,119 @@ var (
 	errScriptGit    = errors.New("only git changes its own files")
 )
 
+// The folder of a working copy. Names are from it, with / between their parts and "" for the folder itself. A link is
+// followed, but for Lstat, and never out of the folder.
+type scriptCopy interface {
+	Lstat(name string) (fs.FileInfo, error)
+	Stat(name string) (fs.FileInfo, error)
+	// By name. syscall.ENOTDIR for a file.
+	ReadDir(name string) ([]fs.DirEntry, error)
+	Open(name string) (scriptCopyFile, error)
+	// Writes a file whole, and makes the folders on its way.
+	WriteFile(name string, content []byte) error
+	// Takes away a file, a link or an empty folder.
+	Remove(name string) error
+	Close() error
+}
+
+type scriptCopyFile interface {
+	io.ReaderAt
+	io.Closer
+}
+
+// The most links on the way to one file.
+const scriptCopyLinkCount = 40
+
+// Where name leads in a copy, its links followed, the last one's too. A part that isn't there yet stays as it is named. An
+// error for a name that leads out of the copy.
+func scriptCopyFollow(name string, lstat func(name string) (fs.FileInfo, error), readlink func(name string) (string, error)) (string, error) {
+	at, rest := "", strings.Split(name, "/")
+	for links := 0; len(rest) != 0; {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if at == "" {
+				return "", fs.ErrPermission
+			}
+			if at = path.Dir(at); at == "." {
+				at = ""
+			}
+			continue
+		}
+		next := path.Join(at, part)
+		info, err := lstat(next)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			at = next
+			continue
+		}
+		links += 1
+		target, err := readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if scriptCopyLinkCount < links || path.IsAbs(target) {
+			return "", fs.ErrPermission
+		}
+		rest = append(strings.Split(filepath.ToSlash(target), "/"), rest...)
+	}
+	return at, nil
+}
+
+// The terminal's copy, a folder on this computer.
+type scriptRootCopy struct {
+	root *os.Root
+}
+
+func (self *scriptRootCopy) Lstat(name string) (fs.FileInfo, error) {
+	return self.root.Lstat(scriptCopyName(name))
+}
+
+func (self *scriptRootCopy) Stat(name string) (fs.FileInfo, error) {
+	return self.root.Stat(scriptCopyName(name))
+}
+
+func (self *scriptRootCopy) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(self.root.FS(), path.Clean("./"+name))
+}
+
+func (self *scriptRootCopy) Open(name string) (scriptCopyFile, error) {
+	return self.root.Open(scriptCopyName(name))
+}
+
+func (self *scriptRootCopy) WriteFile(name string, content []byte) error {
+	held, err := scriptCopyFollow(name, self.Lstat, func(name string) (string, error) { return self.root.Readlink(scriptCopyName(name)) })
+	if err != nil {
+		return err
+	}
+	if scriptInGit(held) {
+		return errScriptGit
+	}
+	if err := self.root.MkdirAll(scriptCopyName(path.Dir(held)), 0o755); err != nil {
+		return err
+	}
+	return self.root.WriteFile(scriptCopyName(held), content, 0o644)
+}
+
+func (self *scriptRootCopy) Remove(name string) error { return self.root.Remove(scriptCopyName(name)) }
+
+func (self *scriptRootCopy) Close() error { return self.root.Close() }
+
+// Whether any part of a path is .git, in any spelling that a disk may open as it.
+func scriptInGit(name string) bool {
+	return slices.ContainsFunc(strings.Split(name, "/"), harnessGitPathComponent)
+}
+
 // A repo's copy where there is one, opened so that no name leads out of it. nil for none.
-func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (*os.Root, error) {
+func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (scriptCopy, error) {
+	if self.agentCopy != nil {
+		return self.agentCopy(ctx, repoId)
+	}
 	if self.copies == "" {
 		return nil, nil
 	}
@@ -72,7 +185,7 @@ func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (*os.Root, err
 			}
 		}
 	}
-	return root, nil
+	return &scriptRootCopy{root: root}, nil
 }
 
 func (self *scriptFiles) isGit(repoId Id) bool {
@@ -87,11 +200,16 @@ func scriptIsGitPath(name string) bool {
 
 // The copy a place is read from: a git repo's for all of its files, and any repo's for what is in .git. nil where evs
 // itself is read.
-func (self *scriptFiles) copyFor(ctx context.Context, place *ScriptPlace) (*os.Root, error) {
+func (self *scriptFiles) copyFor(ctx context.Context, place *ScriptPlace) (scriptCopy, error) {
 	if place.Ref != "" || !scriptIsGitPath(place.Path) && !self.isGit(place.RepoId) {
 		return nil, nil
 	}
 	return self.openCopy(ctx, place.RepoId)
+}
+
+// What the first change in a repository's working copy is answered with.
+func ScriptUnpushedText(folder string) string {
+	return folder + " is a Git repository, so its changes stay on this device until git commit and git push"
 }
 
 // The made up files of .git before there is a copy, nil for another name.
@@ -119,6 +237,8 @@ func scriptGeneratedEntries(name string) []*ScriptEntry {
 
 func scriptCopyRefusal(err error) *ScriptRefusal {
 	switch {
+	case errors.Is(err, errScriptGit):
+		return &ScriptRefusal{Kind: ScriptDenied, Text: errScriptGit.Error()}
 	case errors.Is(err, fs.ErrNotExist), strings.Contains(err.Error(), "not a directory"):
 		return &ScriptRefusal{Kind: ScriptAbsent}
 	case errors.Is(err, fs.ErrPermission), strings.Contains(err.Error(), "path escapes from parent"):
@@ -135,8 +255,8 @@ func scriptCopyName(name string) string {
 	return filepath.FromSlash(name)
 }
 
-func scriptCopyList(copied *os.Root, name string) (*ScriptListReply, error) {
-	entries, err := fs.ReadDir(copied.FS(), path.Clean("./"+name))
+func scriptCopyList(copied scriptCopy, name string) (*ScriptListReply, error) {
+	entries, err := copied.ReadDir(name)
 	if errors.Is(err, syscall.ENOTDIR) {
 		return &ScriptListReply{Refusal: &ScriptRefusal{Kind: ScriptNotFolder}}, nil
 	}
@@ -158,8 +278,8 @@ func scriptCopyVersion(info fs.FileInfo) *ScriptVersion {
 	return &ScriptVersion{Version: uint64(info.ModTime().UnixNano()), ByteCount: info.Size(), TimeMillis: info.ModTime().UnixMilli()}
 }
 
-func scriptCopyStat(copied *os.Root, name string) (*ScriptStatReply, error) {
-	info, err := copied.Stat(scriptCopyName(name))
+func scriptCopyStat(copied scriptCopy, name string) (*ScriptStatReply, error) {
+	info, err := copied.Stat(name)
 	if err == nil && info.IsDir() {
 		err = fs.ErrNotExist
 	}
@@ -172,7 +292,7 @@ func scriptCopyStat(copied *os.Root, name string) (*ScriptStatReply, error) {
 	return &ScriptStatReply{Version: scriptCopyVersion(info)}, nil
 }
 
-func (self *scriptFiles) copyRead(copied *os.Root, params *ScriptReadParams) (*ScriptReadReply, error) {
+func (self *scriptFiles) copyRead(copied scriptCopy, params *ScriptReadParams) (*ScriptReadReply, error) {
 	stat, err := scriptCopyStat(copied, params.Path)
 	if err != nil {
 		return nil, err
@@ -183,7 +303,7 @@ func (self *scriptFiles) copyRead(copied *os.Root, params *ScriptReadParams) (*S
 	if 0 < params.Offset && params.Version != stat.Version.Version {
 		return &ScriptReadReply{Refusal: &ScriptRefusal{Kind: ScriptChanged}}, nil
 	}
-	file, err := copied.Open(scriptCopyName(params.Path))
+	file, err := copied.Open(params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +316,7 @@ func (self *scriptFiles) copyRead(copied *os.Root, params *ScriptReadParams) (*S
 }
 
 // Changes a working copy, whose git tells what was changed. Nothing of it reaches evs before a push.
-func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply, error) {
+func scriptCopySave(copied scriptCopy, changes []*ScriptChange) (*ScriptSaveReply, error) {
 	refuse := func(kind string, name string) *ScriptSaveReply {
 		return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: kind, Path: name}}
 	}
@@ -221,7 +341,7 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 	}
 	reply, folders := &ScriptSaveReply{Copied: true}, []string{}
 	for _, change := range changes {
-		name := scriptCopyName(change.Path)
+		name := change.Path
 		if change.Folder {
 			folders = append(folders, name)
 			reply.Versions = append(reply.Versions, &ScriptVersion{})
@@ -235,10 +355,7 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 			reply.Versions = append(reply.Versions, &ScriptVersion{})
 			continue
 		}
-		if err := copied.MkdirAll(scriptCopyName(path.Dir(change.Path)), 0o755); err != nil {
-			return nil, err
-		}
-		if err := copied.WriteFile(name, change.Content, 0o644); err != nil {
+		if err := copied.WriteFile(name, change.Content); err != nil {
 			if refusal := scriptCopyRefusal(err); refusal != nil {
 				refusal.Path = change.Path
 				return &ScriptSaveReply{Refusal: refusal}, nil
@@ -262,9 +379,9 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 }
 
 // A folder whose last file went goes too, as git has it.
-func removeEmptyFolders(copied *os.Root, name string) {
+func removeEmptyFolders(copied scriptCopy, name string) {
 	for name != "." && name != "/" {
-		if copied.Remove(scriptCopyName(name)) != nil {
+		if copied.Remove(name) != nil {
 			return
 		}
 		name = path.Dir(name)

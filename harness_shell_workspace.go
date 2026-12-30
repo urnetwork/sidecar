@@ -46,6 +46,11 @@ func harnessShellHolds(workspace *harnessWorkspace) bool {
 	return workspace != nil && !workspace.inContainer() && workspace.HostPath() != ""
 }
 
+// Whether a name in the folder is that of the working copies of /evs (harness_copies.go) or is in it.
+func (*HarnessScriptWorkspace) IsCopies(name string) bool {
+	return harnessInCopies(name)
+}
+
 // Whether a name in the folder is git's own, in any spelling that a disk opens as .git.
 func (*HarnessScriptWorkspace) IsGit(name string) bool {
 	for component := range strings.SplitSeq(name, "/") {

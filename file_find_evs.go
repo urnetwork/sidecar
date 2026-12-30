@@ -622,13 +622,12 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 	}
 	repos := []*FileFindRepo{}
 	for id, remote := range network.EvsRepoRemotes(kinds) {
-		reader, ok := network.EvsRepo(id).(interface {
-			FileNames(context.Context, []byte, bool) (*FileNames, error)
-		})
-		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
+		repo, err := harnessReadRepoOf(ctx, network, id)
+		reader, ok := repo.(fileNamesSource)
+		if err != nil || !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 			continue
 		}
-		repo := &FileFindRepo{RepoId: id, Remote: remote, IdUrl: EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool {
+		found := &FileFindRepo{RepoId: id, Remote: remote, IdUrl: EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool {
 			if name != "" {
 				// the grant is of the whole repo, so it is asked once a reading and not once a name
 				return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, harnessRepoRead, name)}) == nil
@@ -636,9 +635,9 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 			return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, harnessRepoName, name)}) == nil && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil
 		}}
 		if held, ok := reader.(fileNamesHolder); ok {
-			repo.Away, repo.Searched, repo.Held = held.NamesAway, held.NamesSearched, held.HeldFileNames
+			found.Away, found.Searched, found.Held = held.NamesAway, held.NamesSearched, held.HeldFileNames
 		}
-		repos = append(repos, repo)
+		repos = append(repos, found)
 	}
 	return repos
 }

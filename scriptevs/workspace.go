@@ -13,8 +13,9 @@ import (
 	"github.com/urnetwork/sidecar/bash"
 )
 
-// An agent's workspace as the /tmp of its scripts: the folder on the disk, but for what git keeps there. The shell gives
-// each name with its links followed, so a link into .git is no way round.
+// An agent's workspace as the /tmp of its scripts: the folder on the disk, but for what git keeps there, and without the
+// working copies of /evs, which are in it under a name that no script has. The shell gives each name with its links
+// followed, so a link into .git is no way round.
 type workspaceFiles struct {
 	*bash.LocalFiles
 	workspace *sidecar.HarnessScriptWorkspace
@@ -33,6 +34,9 @@ func openWorkspaceFiles(workspace *sidecar.HarnessScriptWorkspace) (*workspaceFi
 // Why name can't be changed, nil where it can.
 func (self *workspaceFiles) change(name string) error {
 	name = strings.TrimPrefix(name, "/")
+	if self.workspace.IsCopies(name) {
+		return &bash.Refusal{Text: "that name is taken"}
+	}
 	if self.workspace.IsGit(name) {
 		return &bash.Refusal{Text: "only git changes its own files"}
 	}
@@ -40,7 +44,28 @@ func (self *workspaceFiles) change(name string) error {
 	return nil
 }
 
+func (self *workspaceFiles) isAway(name string) bool {
+	return self.workspace.IsCopies(strings.TrimPrefix(name, "/"))
+}
+
+func (self *workspaceFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
+	if self.isAway(name) {
+		return nil, fs.ErrNotExist
+	}
+	return self.LocalFiles.Stat(ctx, name)
+}
+
+func (self *workspaceFiles) Lstat(ctx context.Context, name string) (fs.FileInfo, error) {
+	if self.isAway(name) {
+		return nil, fs.ErrNotExist
+	}
+	return self.LocalFiles.Lstat(ctx, name)
+}
+
 func (self *workspaceFiles) Open(ctx context.Context, name string, flag int) (bash.File, error) {
+	if self.isAway(name) && flag&os.O_CREATE == 0 {
+		return nil, fs.ErrNotExist
+	}
 	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC|os.O_APPEND) == 0 {
 		return self.LocalFiles.Open(ctx, name, flag)
 	}
@@ -56,7 +81,11 @@ func (self *workspaceFiles) Open(ctx context.Context, name string, flag int) (ba
 
 // A clone's .git comes last, and the mark on what it brought last of all, so that rm -r reaches them once the rest is gone.
 func (self *workspaceFiles) ReadDir(ctx context.Context, name string) ([]fs.DirEntry, error) {
+	if self.isAway(name) {
+		return nil, fs.ErrNotExist
+	}
 	entries, err := self.LocalFiles.ReadDir(ctx, name)
+	entries = slices.DeleteFunc(entries, func(entry fs.DirEntry) bool { return self.isAway(path.Join(name, entry.Name())) })
 	slices.SortStableFunc(entries, func(a fs.DirEntry, b fs.DirEntry) int {
 		return self.last(name, a.Name()) - self.last(name, b.Name())
 	})
@@ -74,7 +103,7 @@ func (self *workspaceFiles) last(folder string, entry string) int {
 // Git's files go with their clone: once nothing else is left in its folder.
 func (self *workspaceFiles) Remove(ctx context.Context, name string) error {
 	if refusal := self.change(name); refusal != nil {
-		if !self.isLeft(ctx, strings.TrimPrefix(name, "/")) {
+		if self.isAway(name) || !self.isLeft(ctx, strings.TrimPrefix(name, "/")) {
 			return refusal
 		}
 		self.workspace.Changing(strings.TrimPrefix(name, "/"))
