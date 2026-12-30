@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Records sidecar's mode and holder, as a join or a removal leaves them.
@@ -94,6 +96,58 @@ func TestStorageComponentKeepsTheIslandItLeftAsTheMovesSource(t *testing.T) {
 	if component.Service() != nil || component.sourceService(source) != nil {
 		t.Fatal("Close left a store open")
 	}
+}
+
+// A device that joined another's store keeps the island it left open as its move's source, now and after a restart. A sign-out
+// reads that island as it did while the island was in use, says that nobody else has what it holds, and leaves it open.
+func TestASignOutReadsTheIslandThatAMoveKeepsOpen(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	sidecar, networkId, thisId, holderId := loss.lost.sidecar, loss.net.networkId, loss.net.owner.sidecarId, NewId()
+	genesisChain := bridge.GenesisChain(loss.net.signedGenesis)
+	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: genesisChain[:]}
+	open := func() *storageComponent {
+		component := newTestStorageComponent(t, sidecar, false)
+		component.fs = &testListedStore{StorageFs: loss.disk, t: t, name: func() string { return storePlaceName(networkId, component.storePlaceId(networkId)) }}
+		component.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: sidecar.log})
+		return component
+	}
+	component := open()
+	if component.Service() == nil {
+		t.Fatal("the island did not open")
+	}
+	inUse, err := component.logoutStorage(t.Context(), networkId)
+	if err != nil || inUse.State != SidecarLogoutStorageOwn {
+		t.Fatalf("the island in use: %+v, %v", inUse, err)
+	}
+	setTestStorageMode(t, sidecar, StorageModeNetwork, holderId)
+	if _, err := sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Source: source,
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component.reconcile()
+	for _, when := range []string{"after the join", "after a restart"} {
+		opened := component.sourceService(source)
+		if opened == nil || component.Service() != nil {
+			t.Fatalf("%s: the island is not open as the move's source alone", when)
+		}
+		left, err := component.logoutStorage(t.Context(), networkId)
+		if err != nil || left.State != SidecarLogoutStorageOwn || left.FolderCount != inUse.FolderCount || left.MailboxCount != inUse.MailboxCount ||
+			left.VaultCount != inUse.VaultCount || left.StoreByteCount == 0 || left.Moving {
+			t.Fatalf("%s: a sign-out reads %+v, %v, and in use it read %+v", when, left, err, inUse)
+		}
+		if err := left.refusal(&SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageOwn) {
+			t.Errorf("%s: without the person's yes to the loss: %v", when, err)
+		}
+		if component.sourceService(source) != opened || opened.Context().Err() != nil {
+			t.Fatalf("%s: the reading closed the move's source", when)
+		}
+		component.Close()
+		component = open()
+	}
+	component.Close()
 }
 
 // The device that held the network's store until another took it, and that the log then let go, opens the store it gave

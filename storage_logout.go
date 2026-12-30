@@ -271,8 +271,18 @@ func (self *storageComponent) readHeldStore(ctx context.Context, networkId Id) (
 	return self.readStoreAt(ctx, networkId, self.storePlaceId(networkId))
 }
 
-// Reads the store at placeId's place, which no component has open, by its own log.
+// Reads the store at placeId's place, which isn't the one this component serves, by its own log. The one it keeps open as a
+// move's source (storage_component_source.go) is read there, since its lock refuses a second opening; the source's openLock
+// keeps that one from opening or closing meanwhile.
 func (self *storageComponent) readStoreAt(ctx context.Context, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
+	self.source.openLock.Lock()
+	defer self.source.openLock.Unlock()
+	self.stateLock.Lock()
+	source := self.source.service
+	self.stateLock.Unlock()
+	if source != nil && source.Directory() == storePlaceName(networkId, placeId) {
+		return self.readStoreOf(ctx, networkId, source)
+	}
 	service, err := self.openStoreToRead(ctx, networkId, placeId)
 	if err != nil {
 		return nil, err
