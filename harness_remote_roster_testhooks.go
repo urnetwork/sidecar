@@ -24,6 +24,40 @@ func (self *Sidecar) UseEnclaveSshDialForTest(t testing.TB, dial SshDeviceDial) 
 	self.useSshDialsForTest(t, func(context.Context, Id, Id) (net.Conn, error) { return nil, ErrRemoteHarnessUnavailable }, dial)
 }
 
+// Gives a computer that runs ur daemon an app's member replica, over the daemon's own follower and files, until end is called
+// or the test ends. What an app that runs its own core is refused is then refused for what the other side allows, and not
+// for want of a replica.
+func (self *Sidecar) UseMemberReplicaForTest(t testing.TB) (end func()) {
+	t.Helper()
+	if !testing.Testing() {
+		panic("a test's own replica stands only in a test binary")
+	}
+	identity, follower, evs := self.Identity(), self.ConfigFollower(), self.EvsClient()
+	if identity == nil || follower == nil || self.MemberReplica() != nil {
+		t.Fatal("this is no computer that follows its network without an app's replica")
+	}
+	ctx, cancel := context.WithCancel(self.ctx)
+	replica := &MemberReplica{running: self, identity: *identity, ctx: ctx, hostCtx: ctx, cancel: cancel, evs: evs, follower: follower}
+	func() {
+		self.memberReplicaLock.Lock()
+		defer self.memberReplicaLock.Unlock()
+		self.memberReplica = replica
+		self.notifyMemberReplicaWithLock()
+	}()
+	// never its Close, which would end the daemon's own follower
+	end = func() {
+		defer cancel()
+		self.memberReplicaLock.Lock()
+		defer self.memberReplicaLock.Unlock()
+		if self.memberReplica == replica {
+			self.memberReplica = nil
+			self.notifyMemberReplicaWithLock()
+		}
+	}
+	t.Cleanup(end)
+	return end
+}
+
 // Puts both dials in place of the member's own, until the test ends.
 func (self *Sidecar) useSshDialsForTest(t testing.TB, dial, dialEnclave SshDeviceDial) {
 	t.Helper()
