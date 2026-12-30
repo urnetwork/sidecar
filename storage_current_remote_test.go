@@ -525,6 +525,46 @@ func TestStorageHolderAnsweringAgainFollowsTheConfig(t *testing.T) {
 	}
 }
 
+// A move that waits for the device that holds the store looks again as that device answers, and one that waits for nothing of
+// the kind is left alone.
+func TestStorageHolderAnsweringAgainWakesTheMoveThatWaitsForIt(t *testing.T) {
+	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	if handle := device.RefreshCurrentStore(); handle.Mode != StorageModeNetwork {
+		t.Fatalf("the store in use: %+v", handle)
+	}
+	store := device.storageRemoteInUse()
+	if store == nil {
+		t.Fatal("the store in use is not dialed")
+	}
+	moves := device.StorageMoves()
+	job := &storageMoveJob{migrationId: NewId(), ctx: t.Context(), cancel: func() {}, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	moves.stateLock.Lock()
+	moves.job = job
+	moves.stateLock.Unlock()
+	for _, wait := range []StorageMoveWait{StorageMoveWaitDevice, StorageMoveWaitConnection, StorageMoveWaitServer} {
+		moves.stateLock.Lock()
+		job.view.WaitsFor = wait
+		moves.stateLock.Unlock()
+		store.noteFailed(ErrStorageHolderOffline)
+		store.noteAnswered()
+		select {
+		case <-job.wake:
+		case <-time.After(testSocketAwaitTimeout):
+			t.Fatalf("a move that waits for %q hears nothing of the holder's answer", wait)
+		}
+	}
+	for _, wait := range []StorageMoveWait{StorageMoveWaitNone, StorageMoveWaitPayment, StorageMoveWaitRoom} {
+		moves.stateLock.Lock()
+		job.view.WaitsFor = wait
+		moves.stateLock.Unlock()
+		moves.holderAnswers()
+		if len(job.wake) != 0 {
+			t.Fatalf("a move that waits for %q was woken", wait)
+		}
+	}
+}
+
 // A typed refusal through either facade can move the selection only where the tier permits it.
 func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
 	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{
