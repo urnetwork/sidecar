@@ -137,9 +137,9 @@ func (self *Sidecar) SetTimeZone(ctx context.Context, name string, origin Sideca
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
-	resolved, ok := timezone.Resolve(name)
-	if !ok {
-		return timeZoneUnknown(name)
+	resolved, err := ParseTimeZone(name)
+	if err != nil {
+		return err
 	}
 	status, err := self.TimeZoneStatus()
 	if err != nil {
@@ -154,7 +154,14 @@ func (self *Sidecar) SetTimeZone(ctx context.Context, name string, origin Sideca
 	return err
 }
 
-// The refusal of a name, with those that it may have meant.
+// A zone's name in its own spelling. ErrTimeZoneUnknown, with the names that are near, for one that is no zone's.
+func ParseTimeZone(name string) (string, error) {
+	if resolved, ok := timezone.Resolve(name); ok {
+		return resolved, nil
+	}
+	return "", timeZoneUnknown(name)
+}
+
 func timeZoneUnknown(name string) error {
 	near := timezone.Near(name)
 	if len(near) == 0 {

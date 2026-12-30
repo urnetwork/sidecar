@@ -51,6 +51,7 @@ import (
 	"github.com/urnetwork/sidecar/filedoc"
 	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/storageengines"
+	"github.com/urnetwork/sidecar/timezone"
 	"github.com/urnetwork/sidecar/tlsacme"
 	"github.com/urnetwork/sidecar/tuning"
 )
@@ -1425,6 +1426,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.FileDocuments = filedoc.NewTools(nil)
+	settings.DeviceTimeZone = timezone.Device
 	settings.Ingest.Scrub.Environment = urEnviron
 	// a Community network's held store runs evs and gkm in this process (storageengines)
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)

@@ -1154,6 +1154,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"threads.revoke":                          methodContent | methodAsksAncestry | methodConfirm,
 	"threads.watch":                           methodContent | methodAsksAncestry,
 	"threads.weekly":                          methodContent | methodAsksAncestry | methodConfirm,
+	"timezone.set":                            methodAsksAncestry | methodConfirm,
+	"timezone.show":                           methodPlain,
 	"tls.account.create":                      methodConfirm,
 	"tls.account.roll":                        methodConfirm,
 	"tls.account.status":                      methodPlain,

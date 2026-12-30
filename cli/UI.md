@@ -930,6 +930,24 @@ ur admin settings --feature=<feature> [--network=<name>]
   ServiceSettings. Tags that changed since they were shown are refused. The seal is for those tags alone, so the
   command asks again where the feature is on.
 
+## ur timezone (DESIGN-COMPUTE §31.5; CO-265)
+
+The one zone that a network's times are shown in, on all of its devices, in its enclaves and for a whole Team.
+
+```text
+ur timezone [--network=<name>]          which one it is, whose, and since when
+ur timezone <name> [--network=<name>]   set it, after a yes on /dev/tty
+```
+
+- A name is taken in any letters and with a space for its `_`: `ur timezone america/new york`. One that is no zone's asks
+  nothing and names the near ones: `there is no such time zone: "Chicago". Did you mean America/Chicago?`
+- An Owner or Admin sets it, on a device of their own. The question says what time it is there now. The daemon refuses a call
+  that a person did not confirm, and one with a harness among its caller's ancestors.
+- Where the network has none, or one that this version of `ur` doesn't know, it says so beside the device's own, which stands
+  in.
+- `ur bash` and `ur calc` at a terminal have the same zone. They ask the daemon only for a script or a formula that shows a
+  time, and take the device's own where it doesn't answer within 10 seconds.
+
 ## ur admin scopes (§7.9, §12.5, §13.8)
 
 A Team scope's first binding, signed by an Owner's or Admin's device into ServiceSettings.team_scopes (QD-1163). §7.9
