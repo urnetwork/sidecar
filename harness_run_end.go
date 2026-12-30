@@ -7,7 +7,8 @@
 //	          in it; a change that was refused, that failed or that fitted nothing, with that file as it was
 //	          (harness_open_facts.go); work that isn't pushed; and a file for the person that stands in the agent's own
 //	          folder alone. A change that the person was asked about is no such fact: their no stands. A run with nothing
-//	          open pays nothing
+//	          open pays nothing. One that was told in the middle of its work, since its message had no word in it, is told
+//	          once more at its end, of what is new since
 //	guard     a run that a guard ends, its turn cap, a loop or turns that brought nothing, gets one more message to say where
 //	          it stands. None of the calls in it runs. A template's program reports by itself and gets none
 //	person    agent_end names the files that the prompt changed, so its person sees them whatever the model says, and says
@@ -126,12 +127,34 @@ func (self *harnessAgent) tellRunEnd(ctx context.Context, facts []string, named 
 		return false
 	}
 	self.threadCheck.factsCount += 1
+	if self.threadCheck.told == nil {
+		self.threadCheck.told = map[string]bool{}
+	}
+	for _, fact := range facts {
+		self.threadCheck.told[harnessTurnless(fact)] = true
+		self.threadCheck.isEmptyTold = self.threadCheck.isEmptyTold || strings.HasPrefix(fact, harnessEmptyFact)
+	}
 	return true
+}
+
+const harnessEmptyFact = "your last message is empty, and it is all that "
+
+// A fact without the turn that it is of.
+func harnessTurnless(fact string) string {
+	if turn, rest, ok := strings.Cut(fact, ": "); ok && strings.HasPrefix(turn, "turn ") {
+		return rest
+	}
+	return fact
 }
 
 // What is open now by the record of the prompt's calls and by the files as they are, the nearest to what was asked first.
 func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMessage) []string {
-	if self.harness.settings.EndFactsCount <= self.threadCheck.factsCount || self.template.isMeasured() || self.stoppedAtDeadline() {
+	count := self.harness.settings.EndFactsCount
+	if count != 0 && self.threadCheck.isEmptyTold {
+		// a run that was told so in the middle of its work has its end before it
+		count += 1
+	}
+	if count <= self.threadCheck.factsCount || self.template.isMeasured() || self.stoppedAtDeadline() {
 		return nil
 	}
 	if turnCap := self.turnCap(); 0 < turnCap && turnCap <= self.lastTurn {
@@ -148,18 +171,19 @@ func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMes
 		if self.parent != nil {
 			reader = "the agent that asked you gets"
 		}
-		facts = append(facts, "your last message is empty, and it is all that "+reader)
+		facts = append(facts, harnessEmptyFact+reader)
 	}
-	failed, standing := self.openFacts(ctx)
-	facts = append(facts, failed...)
+	open := self.openFacts(ctx)
+	facts = append(append(facts, open.wrong...), open.failed...)
 	if unpushed := self.unpushed(ctx); len(unpushed) != 0 {
 		facts = append(facts, unpushed...)
 		self.run.copiesTold.told()
 	}
-	facts = append(facts, standing...)
+	facts = append(facts, open.left...)
 	if names := self.keptToItself(answer); len(names) != 0 {
 		facts = append(facts, "your last message names "+harnessNoteNames(names, DefaultHarnessNoteSettings())+", which stands in your own folder. Your person never sees that one, and nothing of theirs was changed")
 	}
+	facts = slices.DeleteFunc(append(facts, open.missed...), func(fact string) bool { return self.threadCheck.told[harnessTurnless(fact)] })
 	if harnessEndFactCount < len(facts) {
 		facts = append(facts[:harnessEndFactCount:harnessEndFactCount], fmt.Sprintf("and %d more", len(facts)-harnessEndFactCount))
 	}
@@ -172,6 +196,15 @@ const harnessEndFactCount = 5
 // The person's own words that the run answers now, cut in the middle where they are many. "" for a run that another agent
 // began.
 func (self *harnessAgent) askedNow() string {
+	words := []rune(self.askedWhole())
+	if most := self.harness.settings.EndAskedCharCount; most < len(words) {
+		words = slices.Concat(words[:most*2/3], []rune(" … "), words[len(words)-most/3:])
+	}
+	return string(words)
+}
+
+// The person's own words that the run answers now, in one line, "" for a run that another agent began.
+func (self *harnessAgent) askedWhole() string {
 	if self.parent != nil {
 		return ""
 	}
@@ -181,11 +214,7 @@ func (self *harnessAgent) askedNow() string {
 		text = self.personMessages[count-1].text
 	}
 	self.stateLock.Unlock()
-	words := []rune(strings.TrimSpace(HarnessSanitizeLine(self.run.checkedText(text))))
-	if most := self.harness.settings.EndAskedCharCount; most < len(words) {
-		words = slices.Concat(words[:most*2/3], []rune(" … "), words[len(words)-most/3:])
-	}
-	return string(words)
+	return strings.TrimSpace(HarnessSanitizeLine(self.run.checkedText(text)))
 }
 
 // Where the last of items that is one is, -1 for none.
@@ -213,7 +242,7 @@ func harnessRunEndText(asked string, facts []string, named []string) string {
 		text = "[sidecar] Before you end. Your person asked: \"" + asked + "\""
 	}
 	text += "\n- " + strings.Join(facts, "\n- ") +
-		"\nDo now what is still to be done of it. Don't work round a refusal. What can't be done goes in your last message, with the reason."
+		"\nDo now what is still to be done of it, and put right what went wrong. Don't work round a refusal. What can't be done goes in your last message, with the reason."
 	if threads != "" {
 		text += "\n" + threads
 	}

@@ -8,6 +8,11 @@
 //	           network, in its working copy or in a clone of its repository; for a file that was to move or go, by its being
 //	           gone from there; for one that was to be made, by its being there. A person's no is no such one
 //	standing   what a call left in the files that it changed, looked up as they are now
+//	flaws      what the answers said of a file that the prompt wrote and what is still so: a row of names among a table's
+//	           values, no header where the table that it was made from has one, a line that is now there twice (flawsLeft)
+//	order      what was done and nobody meant, since that is worse than nothing done; then what is to be done; then a sed
+//	           that fitted nothing, which is told only where the file has something near to it, or where the prompt changed
+//	           nothing at all. One whose text it took out of another file at the same time left nothing open
 //	said       in words of the Harness's own, by turns, plain names, lines and versions. No line of a file and no word that
 //	           was searched for stands in one, since it is said outside the marks of what a stranger wrote
 //
@@ -43,18 +48,34 @@ type harnessOpenChange struct {
 	// "edit", "mv", and why in the tool's words, "" for a reason that isn't said again.
 	how, why string
 	until    harnessOpenUntil
+	// Nothing in the file is near to what sed looked for.
+	isFar bool
 }
 
 // Something that a call left in the files. now is what stands so still, "" for nothing.
 type harnessOpenStanding struct {
 	key string
-	now func(ctx context.Context, look *harnessOpenLook) string
+	// The call did it, and nobody meant it. Else it is left to do.
+	isWrong bool
+	now     func(ctx context.Context, look *harnessOpenLook) string
 }
 
 // What an end looks things up with.
 type harnessOpenLook struct {
 	look   *harnessQuietLook
 	places *EvsPlaces
+	// The person's words that the run answers, whole, "" for a run that another agent began.
+	asked string
+}
+
+// What is open, in the order in which it is told.
+type harnessOpenFacts struct {
+	// Done, not meant, and still so.
+	wrong []string
+	// Not done: what failed, and what others left standing.
+	failed, left []string
+	// A sed that fitted nothing in a file.
+	missed []string
 }
 
 // How many of each are kept.
@@ -78,7 +99,7 @@ func (self *harnessRunMemory) failed(change *harnessOpenChange) {
 }
 
 // Keeps what a call left in the files, in place of what had the same key.
-func (self *harnessRunMemory) stands(key string, now func(ctx context.Context, look *harnessOpenLook) string) {
+func (self *harnessRunMemory) stands(key string, isWrong bool, now func(ctx context.Context, look *harnessOpenLook) string) {
 	if self == nil {
 		return
 	}
@@ -86,7 +107,7 @@ func (self *harnessRunMemory) stands(key string, now func(ctx context.Context, l
 	defer self.stateLock.Unlock()
 	self.standing = slices.DeleteFunc(self.standing, func(held *harnessOpenStanding) bool { return held.key == key })
 	if len(self.standing) < harnessOpenCount {
-		self.standing = append(self.standing, &harnessOpenStanding{key: key, now: now})
+		self.standing = append(self.standing, &harnessOpenStanding{key: key, isWrong: isWrong, now: now})
 	}
 }
 
@@ -112,7 +133,7 @@ func (self *harnessRunMemory) startPrompt() {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.open, self.standing, self.isTried, self.isPlaceChanged, self.looked = nil, nil, false, false, nil
+	self.open, self.standing, self.isTried, self.isPlaceChanged, self.looked, self.written = nil, nil, false, false, nil, nil
 }
 
 // Closes what was open of a file that is another one now.
@@ -179,8 +200,22 @@ func harnessPathInClone(workspace *harnessWorkspace, held string) string {
 	}
 }
 
+// Whether a pattern that fitted nothing in one file took its text out of another in the same script: then the first had
+// nothing of it.
+func (self *harnessShellNoter) hitElsewhere(patterns []string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		return slices.ContainsFunc(self.seen.replaced, func(replaced *harnessShellReplaced) bool {
+			if replaced.text == pattern {
+				return true
+			}
+			expression, err := regexp.Compile("^(?:" + pattern + ")$")
+			return err == nil && expression.MatchString(replaced.text)
+		})
+	})
+}
+
 // What a script's commands couldn't do to files of the network, and what sed fitted nowhere in.
-func (self *harnessShellNoter) failed() {
+func (self *harnessShellNoter) failed(ctx context.Context) {
 	for _, one := range self.seen.failed {
 		name := one.names[0]
 		until := harnessOpenUntilChanged
@@ -208,8 +243,8 @@ func (self *harnessShellNoter) failed() {
 		self.memory.failed(&harnessOpenChange{file: name, how: how, why: one.reason, until: until})
 	}
 	for _, one := range self.seen.unchanged {
-		if isEvsPlaceText(one[0]) {
-			self.memory.failed(&harnessOpenChange{file: one[0], how: harnessOpenSed})
+		if isEvsPlaceText(one.name) && !self.hitElsewhere(one.patterns) {
+			self.memory.failed(&harnessOpenChange{file: one.name, how: harnessOpenSed, isFar: self.missedIn(ctx, one) == ""})
 		}
 	}
 }
@@ -235,19 +270,20 @@ func (self *harnessAgent) openReason(why string) string {
 
 const harnessOpenReasonLength = 200
 
-// What the calls of the prompt left open by the files as they are now: the changes that weren't made, those of one kind and
-// one turn together, and what others left standing.
-func (self *harnessAgent) openFacts(ctx context.Context) (failed []string, left []string) {
-	memory := self.runMemory(self.run.runId)
+// What the calls of the prompt left open by the files as they are now: what they did that nobody meant, the changes that
+// weren't made, those of one kind and one turn together, and what others left standing.
+func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
+	facts, memory := &harnessOpenFacts{}, self.runMemory(self.run.runId)
 	memory.stateLock.Lock()
-	changes, standing := slices.Clone(memory.open), slices.Clone(memory.standing)
+	changes, standing, written := slices.Clone(memory.open), slices.Clone(memory.standing), len(memory.written)
 	memory.stateLock.Unlock()
-	if len(changes) == 0 && len(standing) == 0 {
-		return nil, nil
+	if len(changes) == 0 && len(standing) == 0 && written == 0 {
+		return facts
 	}
+	isInVain := memory.isInVain()
 	ctx, cancel := context.WithTimeout(ctx, DefaultHarnessShellNoteSettings().Time)
 	defer cancel()
-	look := &harnessOpenLook{}
+	look := &harnessOpenLook{asked: self.askedWhole()}
 	if network := self.harness.network; network != nil {
 		call := self.newLoopCall(self.run, &HarnessPiToolCall{Name: "read"})
 		ctx = harnessCallContext(ctx, call)
@@ -260,6 +296,10 @@ func (self *harnessAgent) openFacts(ctx context.Context) (failed []string, left 
 	}
 	groups := []*group{}
 	for _, change := range changes {
+		if change.isFar && !isInVain {
+			// it had nothing of what was looked for, and others were changed
+			continue
+		}
 		// a file that a change in it was meant for and that isn't there was a wrong name
 		if wants := change.until == harnessOpenUntilThere; change.how != "write" && change.how != HarnessToolEvsWrite {
 			if isThere, isKnown := look.isThere(ctx, change.file); isKnown && isThere == wants {
@@ -283,7 +323,7 @@ func (self *harnessAgent) openFacts(ctx context.Context) (failed []string, left 
 	for _, one := range groups {
 		names := harnessNoteNames(one.names, DefaultHarnessNoteSettings())
 		if one.how == harnessOpenSed {
-			failed = append(failed, fmt.Sprintf("turn %d: sed changed nothing in %s, and nothing was changed there since", one.turn, names))
+			facts.missed = append(facts.missed, fmt.Sprintf("turn %d: sed changed nothing in %s, and nothing was changed there since", one.turn, names))
 			continue
 		}
 		fact := fmt.Sprintf("turn %d: %s of %s failed", one.turn, one.how, names)
@@ -293,14 +333,19 @@ func (self *harnessAgent) openFacts(ctx context.Context) (failed []string, left 
 		if one.until == harnessOpenUntilGone {
 			fact += map[bool]string{true: ". The file is where it was", false: ". The files are where they were"}[len(one.names) == 1]
 		}
-		failed = append(failed, fact)
+		facts.failed = append(facts.failed, fact)
 	}
 	for _, one := range standing {
-		if fact := one.now(ctx, look); fact != "" {
-			left = append(left, fact)
+		if fact := one.now(ctx, look); fact == "" {
+			continue
+		} else if one.isWrong {
+			facts.wrong = append(facts.wrong, fact)
+		} else {
+			facts.left = append(facts.left, fact)
 		}
 	}
-	return failed, left
+	facts.wrong = append(facts.wrong, memory.flawsLeft(ctx, look, self.run.plainName)...)
+	return facts
 }
 
 // A file as it is now, nil for one that isn't there or isn't to be read here.

@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestAReplacementSaysWhereItsTextStands(t *testing.T) {
 		notes := testRunEndNotes(made[len(made)-1])
 		return notes[len(notes)-1]
 	}
-	if got := ends(); !strings.Contains(got, "/evs/shed/list.csv:2 held a longer number or word than the one that you replaced, and still stands as you left it\n") ||
+	if got := ends(); !strings.Contains(got, `- turn 1: /evs/shed/list.csv:2 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now. Your person didn't name that one. This puts it back: sed -i '2s/Dock 93/Pier 63/' /evs/shed/list.csv`+"\n") ||
 		!strings.Contains(got, "\n- the text that you replaced at turn 1 still stands in /evs/attic/log/keys.md:2\n") {
 		t.Errorf("the end says\n%s", got)
 	}
@@ -99,6 +100,44 @@ func TestAReplacementSaysWhereItsTextStands(t *testing.T) {
 	if _, result := world.answer(t, "the other file", runs[2]); !strings.Contains(result.Changed, `"Pier 6" stands in none of the 4 files that you can read now. Not searched: /evs/bank (locked), 1 file that can't be shown here`) {
 		t.Errorf("once all are replaced: %s", result.Changed)
 	}
+}
+
+// HSTR-3. A place that a replacement hit by accident is told with what it held, unless the person's own words name it. Words
+// that could say something there are not, nor a command that would change another place of the line.
+func TestAnOddPlaceIsToldWithTheWayBack(t *testing.T) {
+	const plain = "turn 1: /evs/shed/a.md:1 held a longer number or word than the one that you replaced, and still stands as you left it"
+	for _, one := range []struct{ asked, line, text, held, after, want string }{
+		{"Move Pier 6 to Dock 9.", "at Pier 63", "Pier 6", "Pier 63", "at Dock 93",
+			`turn 1: /evs/shed/a.md:1 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now. Your person didn't name that one. This puts it back: sed -i '1s/Dock 93/Pier 63/' /evs/shed/a.md`},
+		{"", "v 1.25 of it", "1.2", "1.25", "v 2.05 of it",
+			`turn 1: /evs/shed/a.md:1 held "1.25", another number than the "1.2" that you replaced, and says "2.05" now. This puts it back: sed -i '1s/2\.05/1.25/' /evs/shed/a.md`},
+		{"Move Pier 6 and Pier 63.", "at Pier 63", "Pier 6", "Pier 63", "at Dock 93", ""},
+		{"Move it.", "Dock 93, was Pier 63", "Pier 6", "Pier 63", "Dock 93, was Dock 93", plain},
+		{"Move it.", "at a/b63", "a/b6", "a/b63", "at c93", plain},
+	} {
+		world := newTestNoteWorld(t)
+		world.repo.put("a.md", one.after+"\n", world.network.identity.SidecarId, &EvsPushProvenance{})
+		from := strings.LastIndex(one.line, one.held)
+		odd := &harnessOddPlace{name: "/evs/shed/a.md", number: 1, line: one.line, from: from, to: from + len(one.held), isNumber: true}
+		if got := testOpenLook(t, world, one.asked, harnessOddStands(odd, one.text, one.after, 1)); got != one.want {
+			t.Errorf("%q: got\n%s\nwant\n%s", one.line, got, one.want)
+		}
+	}
+}
+
+// What a look at a run's end says of the files as they are.
+func testOpenLook(t *testing.T, world *testNoteWorld, asked string, now func(ctx context.Context, look *harnessOpenLook) string) string {
+	t.Helper()
+	got := ""
+	world.answer(t, "a look", func(script *testNoteScript) {
+		agent := world.agent
+		ctx := harnessCallContext(t.Context(), agent.newLoopCall(agent.run, &HarnessPiToolCall{Name: "read"}))
+		call, _ := HarnessCallFromContext(ctx)
+		network := agent.harness.network
+		got = now(ctx, &harnessOpenLook{asked: asked, places: harnessPlacesOf(ctx, network, agent.harness.clock.Now()),
+			look: newHarnessQuietLook(network, agent.harness.clock, &harnessShellGuard{network: network, call: call})})
+	})
+	return got
 }
 
 // What one change of a file replaced is known by what differs in its lines.

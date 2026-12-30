@@ -37,6 +37,8 @@ type harnessRunMemory struct {
 	standing       []*harnessOpenStanding
 	isTried        bool
 	isPlaceChanged bool
+	// The files that the prompt wrote.
+	written map[string]bool
 	// Where the prompt has looked: each repository by its folder, and the person's mail (harness_unsearched.go).
 	looked map[string]bool
 	// What the run read of files, mail and pages, each as far as it was shown it (harness_held_deletion.go).
@@ -156,6 +158,12 @@ func (self *harnessRunMemory) changed(changes []*harnessChange) {
 		}
 		file.isGone, file.movedTo = change.removed, change.movedTo
 		file.isEdited = file.isEdited || !change.removed
+		if !change.removed {
+			if self.written == nil {
+				self.written = map[string]bool{}
+			}
+			self.written[change.path] = true
+		}
 		if change.movedTo != "" && !change.isOutside {
 			target := self.fileWithLock(change.movedTo)
 			if target == nil {

@@ -44,7 +44,10 @@ type harnessThreadCheck struct {
 	followUpSent bool
 	// how often the end of this prompt was told what is open (harness_run_end.go)
 	factsCount int
-	asks       []AgentWorkAsk
+	// what it was told, each without its turn, and whether its last message was empty then
+	told        map[string]bool
+	isEmptyTold bool
+	asks        []AgentWorkAsk
 	// the marks the mentor found wrong, by harnessAskKey: the same mark again answers nothing (harness_ask_check.go)
 	refuted map[string]string
 	// the marks the mentor read against a result and let stand, by harnessAskKey
@@ -91,7 +94,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if !self.threadCheck.followUpSent && self.threadCheck.factsCount == 0 {
+	if !self.threadCheck.followUpSent && (self.threadCheck.factsCount == 0 || len(facts) != 0) {
 		var named []string
 		if self.controls.RequireAsks.enabled(!self.weakHarness()) && self.filesThreads() {
 			named = self.threadsUnfiled(checkCtx, gathered)

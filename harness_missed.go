@@ -25,19 +25,11 @@ var harnessPatternLineEnd = sync.OnceValue(func() *regexp.Regexp { return regexp
 
 // Adds to what the lines say of a file that sed left as it was what it looked for and nearly found.
 func (self *harnessShellNoter) withMissed(ctx context.Context, lines []string) []string {
-	if len(lines) == 0 || len(self.seen.unchanged) == 0 || len(self.seen.missed) == 0 || !strings.HasPrefix(lines[len(lines)-1], "Nothing was changed: ") {
+	if len(lines) == 0 || len(self.seen.unchanged) == 0 || !strings.HasPrefix(lines[len(lines)-1], "Nothing was changed: ") {
 		return lines
 	}
-	name := self.seen.unchanged[0][0]
-	place := self.placeOf(name)
-	if place == nil {
-		return lines
-	}
-	text := self.text(self.read(ctx, *place, 0))
-	if text == nil {
-		return lines
-	}
-	said := self.missed(*text)
+	name := self.seen.unchanged[0].name
+	said := self.missedIn(ctx, self.seen.unchanged[0])
 	if said == "" {
 		return lines
 	}
@@ -49,11 +41,23 @@ func (self *harnessShellNoter) withMissed(ctx context.Context, lines []string) [
 	return lines
 }
 
-// What is near in a text to the patterns that didn't fit, "" for nothing.
-func (self *harnessShellNoter) missed(text string) string {
+// What is near in a file to the patterns that didn't fit in it, "" for nothing.
+func (self *harnessShellNoter) missedIn(ctx context.Context, one *harnessShellUnchanged) string {
+	place := self.placeOf(one.name)
+	if place == nil || len(one.patterns) == 0 {
+		return ""
+	}
+	text := self.text(self.read(ctx, *place, 0))
+	if text == nil {
+		return ""
+	}
+	return self.missed(one.patterns, *text)
+}
+
+func (self *harnessShellNoter) missed(patterns []string, text string) string {
 	settings, lines := self.seen.settings, harnessTextLines(text)
 	quoted := func(line string) string { return strconv.Quote(harnessNoteLine(line, 0, settings.HarnessNoteSettings)) }
-	for _, pattern := range self.seen.missed {
+	for _, pattern := range patterns {
 		parts := []string{}
 		for _, part := range harnessPatternLineEnd().Split(pattern, -1) {
 			parts = append(parts, strings.Join(strings.Fields(harnessPatternText(part, &HarnessScriptSearch{})), " "))
@@ -81,7 +85,7 @@ func (self *harnessShellNoter) missed(text string) string {
 		}
 		return first
 	}
-	search := newHarnessNearSearch(&HarnessScriptSearch{Patterns: self.seen.missed}, settings.Near, func(text string) string { return text }, nil)
+	search := newHarnessNearSearch(&HarnessScriptSearch{Patterns: patterns}, settings.Near, func(text string) string { return text }, nil)
 	search.File("")
 	for i, line := range lines {
 		search.Line(i+1, []byte(line))

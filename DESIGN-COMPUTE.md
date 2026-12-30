@@ -15722,14 +15722,21 @@ facts     at both strengths, and for an agent without `thread_file`, the one fol
             [sidecar] Before you end. Your person asked: "Move both lists to attic, and take the oars out of c.md."
             - turn 5: mv of /evs/boat/a.md failed: there is no repository "attic". The file is where it was
             - turn 7: sed changed nothing in /evs/boat/c.md, and nothing was changed there since
-            Do now what is still to be done of it. Don't work round a refusal. What can't be done goes in your
-            last message, with the reason.
+            Do now what is still to be done of it, and put right what went wrong. Don't work round a refusal.
+            What can't be done goes in your last message, with the reason.
+          What was done and nobody meant comes first, since it is worse than nothing done: a longer number that a
+          replacement went into, with what it held and the command that puts it back; half of a part that came
+          back; a row of names among a table's values, a table without a header, or a line that is there twice
+          since. Then what is left to do, and last a sed that fitted nothing: only where the file has something
+          near to it or where nothing was changed at all, and never where it took its text out of another file
           A fact is a change that was refused, that a command of a script couldn't make or that fitted nothing,
           by its file, until that same file is another one, in the network, in its working copy or in a clone; a
           last message that is empty; work that isn't pushed; and a file for the person that stands in the
           agent's own folder alone. Each is certain and is one for any task: what a program can't know, such as
           whether the message names every file, is no fact here, and neither is a change the person said no to. It
-          names turns, plain names and versions, never a line of a file. With nothing open there is no message.
+          names turns, plain names, versions and the few plain words of a replacement, never a line of a file.
+          With nothing open there is no message. An empty message in the middle of the work doesn't use it up:
+          the end is then told what is new since.
           `EndFactsCount`, 1, turns it off at zero. The person reads "Nothing was changed in this run." where a
           change was tried and none stands
 guard     a run that its turn cap, a loop or turns without progress ended gets one more message, for its report

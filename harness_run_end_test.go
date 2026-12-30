@@ -27,7 +27,7 @@ func TestHarnessTellsOnceWhatIsOpenAtTheEnd(t *testing.T) {
 	const (
 		first = "[sidecar] Before you end. Your person asked: \"Correct the tides.\""
 		empty = "\n- your last message is empty, and it is all that your person gets"
-		last  = "\nDo now what is still to be done of it. Don't work round a refusal. What can't be done goes in your last message, with the reason."
+		last  = "\nDo now what is still to be done of it, and put right what went wrong. Don't work round a refusal. What can't be done goes in your last message, with the reason."
 	)
 	for _, test := range []struct {
 		name  string

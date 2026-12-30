@@ -180,7 +180,7 @@ func (self *harnessShellNoter) oddReplacements(ctx context.Context) []string {
 					head += ". It says " + strconv.Quote(harnessNoteLine(now, 0, settings)) + " now"
 				}
 				places = append(places, fmt.Sprintf("  %d + %s", one.number, strconv.Quote(harnessNoteLine(after, one.from, settings))))
-				self.memory.stands("odd\x00"+one.name+"\x00"+after, harnessOddStands(one.name, after, self.memory.atTurn()))
+				self.memory.stands("odd\x00"+one.name+"\x00"+after, true, harnessOddStands(one, replaced.text, after, self.memory.atTurn()))
 			}
 			if !slices.Contains(files, one.name) {
 				files = append(files, one.name)
@@ -256,19 +256,39 @@ func (self *harnessShellNoter) wayBack(ctx context.Context, name string) string 
 	return "to put the file back: " + read + " > " + word
 }
 
-// A look at whether a line still stands as an odd replacement left it.
-func harnessOddStands(name string, line string, turn int) func(ctx context.Context, look *harnessOpenLook) string {
+// A look at whether a line still stands as an odd replacement left it: what it held, what it says now, and the command that
+// puts it back. The words are shown where they are a few plain ones. A place that the person's own words name was meant.
+func harnessOddStands(odd *harnessOddPlace, text string, line string, turn int) func(ctx context.Context, look *harnessOpenLook) string {
+	held, now := odd.longer(), line[odd.from:len(line)-(len(odd.line)-odd.to)]
 	return func(ctx context.Context, look *harnessOpenLook) string {
-		read := look.read(ctx, name)
-		if read == nil {
+		read := look.read(ctx, odd.name)
+		if read == nil || !harnessPlainName(odd.name) || 0 <= harnessWholeIndex(look.asked, held) {
 			return ""
 		}
-		number := slices.Index(harnessTextLines(string(read.content)), line)
-		if number < 0 || !harnessPlainName(name) {
-			return ""
+		lines, number := harnessTextLines(string(read.content)), odd.number
+		if len(lines) < number || lines[number-1] != line {
+			if number = slices.Index(lines, line) + 1; number == 0 {
+				return ""
+			}
 		}
-		return fmt.Sprintf("turn %d: %s:%d held a longer number or word than the one that you replaced, and still stands as you left it", turn, name, number+1)
+		place := fmt.Sprintf("turn %d: %s:%d", turn, odd.name, number)
+		if !harnessIsPlainWords(held) || !harnessIsPlainWords(text) || !harnessIsPlainWords(now) || strings.Index(line, now) != odd.from {
+			return place + " held a longer number or word than the one that you replaced, and still stands as you left it"
+		}
+		said := fmt.Sprintf("%s held %q, another %s than the %q that you replaced, and says %q now", place, held, map[bool]string{true: "number", false: "word"}[odd.isNumber], text, now)
+		if look.asked != "" {
+			said += ". Your person didn't name that one"
+		}
+		return said + fmt.Sprintf(". This puts it back: sed -i '%ds/%s/%s/' %s", number, strings.ReplaceAll(now, ".", `\.`), held, odd.name)
 	}
+}
+
+// Whether a text is a few words that a line of the Harness's own may show and that sed takes as they are but for a dot.
+func harnessIsPlainWords(text string) bool {
+	return text != "" && utf8.RuneCountInString(text) <= harnessPlainNameCharCount/2 && utf8.ValidString(text) && HarnessSanitizeLine(text) == text &&
+		!strings.ContainsFunc(text, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" .,:-+#%_", r)
+		})
 }
 
 // A text of two words, or of a word and a number: what stands in a file by itself seldom means something else.
@@ -474,7 +494,7 @@ func (self *harnessShellNoter) stillStands(ctx context.Context) []string {
 		if text := look.said(replaced.text, self.seen.check, self.seen.settings.HarnessNoteSettings); text != "" {
 			lines = append(lines, text)
 		}
-		self.memory.stands("still\x00"+replaced.text, harnessStillStands(replaced.text, self.memory.atTurn(), self.seen.settings))
+		self.memory.stands("still\x00"+replaced.text, false, harnessStillStands(replaced.text, self.memory.atTurn(), self.seen.settings))
 	}
 	return lines
 }

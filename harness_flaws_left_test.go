@@ -1,0 +1,170 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The looks that a run with these scripts had before its end, each as its facts.
+func testLastLooks(t *testing.T, world *testNoteWorld, calls []*harnessScriptedCall, runs ...func(script *testNoteScript)) []string {
+	t.Helper()
+	world.agent.harness.settings.EndFactsCount = 1
+	at := 0
+	world.shell.run = func(script *testNoteScript) {
+		runs[at](script)
+		at += 1
+	}
+	world.router.script(calls...)
+	harnessPromptIdle(t, world.agent, "Tidy the shed.")
+	harnessAwaitIdle(t, world.agent)
+	world.router.leave()
+	made, looks := world.router.made(), []string{}
+	for _, note := range testRunEndNotes(made[len(made)-1]) {
+		if _, facts, ok := strings.Cut(note, "Your person asked: \"Tidy the shed.\"\n"); ok {
+			facts, _, _ = strings.Cut(facts, "\nDo now ")
+			looks = append(looks, facts)
+		}
+	}
+	return looks
+}
+
+// HSTR-3. What an answer said is wrong with a file that the run wrote is told once more at its end while it is so: a row of
+// names among a table's values, a table without the names that the others have, a line that is there twice now. What was so
+// before the run isn't.
+func TestAFlawThatIsLeftIsToldAtTheEnd(t *testing.T) {
+	const (
+		counted = "- line 1 of /evs/shed/sums.csv is the header of a file that you read, counted as a row, and it has no header of its own"
+		twice   = "- lines 2 and 3 of /evs/shed/list.md are the same now, and weren't before this run"
+	)
+	write := func(world *testNoteWorld, name string, base uint64, text string) func(script *testNoteScript) {
+		return func(script *testNoteScript) {
+			if name == "sums.csv" {
+				script.read(world.repoId, "paid.csv")
+			}
+			script.save(world.repoId, &ScriptChange{Path: name, BaseVersion: base, Content: []byte(text)})
+		}
+	}
+	for name, trial := range map[string]struct {
+		file  string
+		texts []string
+		want  []string
+	}{
+		"a header among the values": {file: "sums.csv", texts: []string{"who,0\nOrin,5\nWren,4\n"}, want: []string{counted}},
+		"mended since":              {file: "sums.csv", texts: []string{"who,0\nOrin,5\nWren,4\n", "who,sum\nOrin,5\nWren,4\n"}, want: []string{}},
+		"no header":                 {file: "sums.csv", texts: []string{"Orin,5\nWren,4\n"}, want: []string{"- /evs/shed/sums.csv has no header: its line 1 is a row already"}},
+		"its own header twice":      {file: "sums.csv", texts: []string{"who,sum\nOrin,5\nwho,sum\nWren,4\n"}, want: []string{"- line 3 of /evs/shed/sums.csv is its header once more, counted as a row"}},
+		"a line twice":              {file: "list.md", texts: []string{"# Shed\n- rope\n- rope\n- tar\n- tar\n"}, want: []string{twice}},
+		"a line twice before":       {file: "list.md", texts: []string{"# Shed\n- lamp, new\n- rope\n- tar\n- tar\n"}, want: []string{}},
+	} {
+		world := newTestNoteWorld(t)
+		own := world.network.identity.SidecarId
+		world.repo.put("paid.csv", "day,who,sum\n2025-05-04,Orin,5\n2025-05-09,Wren,4\n", own, &EvsPushProvenance{})
+		base := uint64(0)
+		if trial.file == "list.md" {
+			world.repo.put("list.md", "# Shed\n- lamp\n- rope\n- tar\n- tar\n", own, &EvsPushProvenance{})
+			base = 3
+		}
+		calls, runs := []*harnessScriptedCall{}, []func(script *testNoteScript){}
+		for i, text := range trial.texts {
+			calls = append(calls, harnessToolsCall(shellCall(strings.Repeat("s", i+1), "a script")))
+			runs = append(runs, write(world, trial.file, base, text))
+			if base += 1; base < 3 {
+				base = 4
+			}
+		}
+		if got := testLastLooks(t, world, append(calls, harnessTextCall("Done."), harnessTextCall("Done.")), runs...); !slices.Equal(got, trial.want) {
+			t.Errorf("%s: %q, want %q", name, got, trial.want)
+		}
+	}
+}
+
+// HSTR-3. What was done and nobody meant comes before what is left to do, and a sed that fitted nothing comes last. That one
+// is told where the file has something near to it, or where nothing was changed at all, and never where it took the same text
+// out of another file.
+func TestWhatIsWrongComesFirstAtTheEnd(t *testing.T) {
+	replace := func(world *testNoteWorld) func(script *testNoteScript) {
+		return func(script *testNoteScript) {
+			line := "rope at Pier 63"
+			start := strings.Index(line, "Pier 6")
+			script.script.Watch.Replaced("/evs/shed/a.md", 1, []byte(line), start, start+len("Pier 6"))
+			script.save(world.repoId, &ScriptChange{Path: "a.md", BaseVersion: 3, Content: []byte("rope at Dock 93\n")})
+			script.script.Watch.Unchanged("/evs/shed/b.md", "s/Pier 6/Dock 9/", []string{"Pier 6"})
+			script.script.Watch.Failed("mv", []string{"/evs/shed/c.md", "/evs/attic"}, `there is no repository "attic"`)
+		}
+	}
+	miss := func(pattern string) func(script *testNoteScript) {
+		return func(script *testNoteScript) {
+			script.script.Watch.Unchanged("/evs/shed/b.md", "s/"+pattern+"/new/", []string{pattern})
+		}
+	}
+	const (
+		wrong  = `- turn 1: /evs/shed/a.md:1 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now. Your person didn't name that one. This puts it back: sed -i '1s/Dock 93/Pier 63/' /evs/shed/a.md`
+		failed = `- turn 1: mv of /evs/shed/c.md failed: there is no repository "attic". The file is where it was`
+		missed = "- turn 1: sed changed nothing in /evs/shed/b.md, and nothing was changed there since"
+	)
+	for name, trial := range map[string]struct {
+		runs func(world *testNoteWorld) []func(script *testNoteScript)
+		want []string
+	}{
+		"its text was in another file": {want: []string{wrong + "\n" + failed}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
+			return []func(script *testNoteScript){replace(world)}
+		}},
+		"something near": {want: []string{wrong + "\n" + failed + "\n- turn 2: sed changed nothing in /evs/shed/b.md, and nothing was changed there since"}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
+			return []func(script *testNoteScript){replace(world), miss("buy new tar")}
+		}},
+		"nothing near": {want: []string{wrong + "\n" + failed}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
+			return []func(script *testNoteScript){replace(world), miss("ladder")}
+		}},
+		"all in vain": {want: []string{missed}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
+			return []func(script *testNoteScript){miss("ladder")}
+		}},
+	} {
+		world := newTestNoteWorld(t)
+		for name, text := range map[string]string{"a.md": "rope at Pier 63\n", "b.md": "- Buy a new tar\n", "c.md": "oars\n"} {
+			world.repo.put(name, text, world.network.identity.SidecarId, &EvsPushProvenance{})
+		}
+		runs, calls := trial.runs(world), []*harnessScriptedCall{}
+		for i := range runs {
+			calls = append(calls, harnessToolsCall(shellCall(strings.Repeat("s", i+1), "a script")))
+		}
+		if got := testLastLooks(t, world, append(calls, harnessTextCall("Done."), harnessTextCall("Done.")), runs...); !slices.Equal(got, trial.want) {
+			t.Errorf("%s: got\n%s\nwant\n%s", name, strings.Join(got, "\n\n"), strings.Join(trial.want, "\n\n"))
+		}
+	}
+}
+
+// HSTR-3. A message with no word in it in the middle of the work doesn't use up the look at the end: what is new since is
+// told there, and what was told isn't.
+func TestAnEmptyMessageLeavesTheLookAtTheEnd(t *testing.T) {
+	const empty = "- your last message is empty, and it is all that your person gets"
+	fail := func(script *testNoteScript) {
+		script.script.Watch.Failed("mv", []string{"/evs/shed/c.md", "/evs/attic"}, `there is no repository "attic"`)
+	}
+	for name, trial := range map[string]struct {
+		isWritten bool
+		want      []string
+	}{
+		"nothing new": {want: []string{empty + "\n- turn 1: mv of /evs/shed/c.md failed: there is no repository \"attic\". The file is where it was"}},
+		"a line twice since": {isWritten: true, want: []string{empty + "\n- turn 1: mv of /evs/shed/c.md failed: there is no repository \"attic\". The file is where it was",
+			"- lines 1 and 2 of /evs/shed/a.md are the same now, and weren't before this run"}},
+	} {
+		world := newTestNoteWorld(t)
+		for name, text := range map[string]string{"a.md": "- lamp\n- rope\n", "c.md": "oars\n"} {
+			world.repo.put(name, text, world.network.identity.SidecarId, &EvsPushProvenance{})
+		}
+		second := func(script *testNoteScript) {
+			fail(script)
+			if trial.isWritten {
+				script.save(world.repoId, &ScriptChange{Path: "a.md", BaseVersion: 3, Content: []byte("- rope\n- rope\n")})
+			}
+		}
+		got := testLastLooks(t, world, []*harnessScriptedCall{harnessToolsCall(shellCall("s", "a script")), harnessTextCall(" "), harnessToolsCall(shellCall("ss", "a script")),
+			harnessTextCall("Done."), harnessTextCall("Done.")}, fail, second)
+		if !slices.Equal(got, trial.want) {
+			t.Errorf("%s: %q, want %q", name, got, trial.want)
+		}
+	}
+}

@@ -198,7 +198,7 @@ func (self *harnessQuietLook) stillStands(ctx context.Context, change *harnessCh
 			return nil
 		}, isReplaced: func(name string, number int) bool { return name == change.path && changed[number] }}
 	look.search(ctx, text)
-	memory.stands("still\x00"+text, harnessStillStands(text, memory.atTurn(), settings))
+	memory.stands("still\x00"+text, false, harnessStillStands(text, memory.atTurn(), settings))
 	return look.said(text, check, settings.HarnessNoteSettings)
 }
 
