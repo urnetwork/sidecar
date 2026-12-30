@@ -23920,7 +23920,7 @@ model that caches by itself.
 
 **It holds when** — A command of ours that panics ends its own script with status 70 and one line, alone, in a pipe, in a background job, in `$( )` and in a function too. The script after it runs in the same process: in the daemon, in our Harness and at the terminal. The log has the place of the fault and no word of the script
 
-*In* bash/crash_test.go: `TestAPanicEndsItsScriptAlone`. *In* scriptevs/shell_test.go: `TestShellOutlivesAPanic`. *In* harness_shell_test.go: `TestShellCrashIsLogged`. *In* daemon_script_test.go: `TestScriptFaultEndsItsCallAlone`. *In* cli/cmd_bash_here_test.go: `TestUrBashOutlivesAPanic`.
+*In* bash/crash_test.go: `TestAPanicEndsItsScriptAlone`. *In* bash/fuzz_test.go: `FuzzScript`, `FuzzSplicedScript`. *In* scriptevs/shell_test.go: `TestShellOutlivesAPanic`. *In* harness_shell_test.go: `TestShellCrashIsLogged`. *In* daemon_script_test.go: `TestScriptFaultEndsItsCallAlone`. *In* cli/cmd_bash_here_test.go: `TestUrBashOutlivesAPanic`.
 
 #### TUNE. Tuning in the app
 
