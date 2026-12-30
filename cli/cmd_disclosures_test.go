@@ -190,12 +190,16 @@ func (self *testUrDisclosureStand) methods() []*sidecar.DaemonMethod {
 	}
 }
 
-// The list, or the one disclosure params names, as the daemon answers both.
+// The list, or the one disclosure params names, as the daemon answers both: an empty list for an id it has no text for
+// (the core's TestDaemonComputeDisclosureListNamesOne).
 func (self *testUrDisclosureStand) list(params *sidecar.DaemonComputeDisclosureListParams) (*sidecar.ComputeDisclosureList, error) {
 	if params.Id == "" {
 		return self.registry.List(params.Locale)
 	}
 	view, err := self.registry.View(params.Id, params.Locale)
+	if errors.Is(err, sidecar.ErrComputeDisclosureNotCarried) {
+		return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{}}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

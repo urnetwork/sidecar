@@ -667,8 +667,6 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
-		// a run's plan, which a browser keeps with no program: nobody is asked for it while the run goes on
-		"program_kept_work.go": {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
 		"program_import.go":                {"HarnessSaveProgram"},
@@ -676,6 +674,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"program_import_record.go":         {"HarnessSaveProgram"},
 		"program_import_versions.go":       {"HarnessSaveProgram"},
 		"program_instructions.go":          {"HarnessSaveProgram"},
+		"program_kept_work.go":             {"HarnessSaveProgram"},
 		"program_list.go":                  {"HarnessSaveProgram", "HarnessSaveProgram"},
 		"program_pick.go":                  {"HarnessSaveProgram"},
 		"program_session.go":               {"harnessSaveRunPrompt"},
