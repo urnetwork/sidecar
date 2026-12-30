@@ -53,8 +53,6 @@ func NewCalendarYesWorldForTest(t *testing.T, links CalendarToolLinks, transport
 		// a device with no credentials, as a daemon's matcher reads one
 		Secrets:   func() (SafetySecretMatcher, error) { return NewSecretMatcher(nil, nil), nil },
 		Component: func() (*CalendarComponent, error) { return component, nil },
-		// the daemon's credentials, none of which an event here holds: unread, they would add §27.7's secret to every card
-		Secrets: func() (SafetySecretMatcher, error) { return &testSafetySecrets{}, nil },
 		SessionYeses: func() (*CalendarSessionYeses, error) {
 			return &CalendarSessionYeses{Inbox: world.approval.inbox, Runs: world.approval.runs}, nil
 		}})
