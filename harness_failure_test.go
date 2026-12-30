@@ -557,24 +557,36 @@ func TestHarnessLimitedUseAskedOnceInASession(t *testing.T) {
 	}
 }
 
-// Nobody watches the run, so the yes waits for the person, who gives it from any of their devices.
+// Nobody watches the run, so the yes, or the page of the privacy tiers, waits a day for the person, who answers it from any
+// of their devices.
 func TestHarnessLimitedUseWaitsUnwatched(t *testing.T) {
-	router := newHarnessScriptedRouter(t)
-	acks := newHarnessTestAcks()
-	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Acks: acks})
-	agent := world.agent(t, nil)
-	log := harnessCollect(t, agent)
-	id := limitedUseYesId(ProviderKeyAnthropic, agent.Run().Id())
-	router.script(testHarnessLimitedUseCall(id), harnessTextCall("answered"))
-	agent.Prompt(context.Background(), "go", nil)
-	events := log.until(t, HarnessEventUiRequest)
-	if request := events[len(events)-1].UiRequest(); request.Method != HarnessUiDisclosure || request.DisclosureId != id || !request.Unattended {
-		t.Fatalf("the request: %+v", request)
-	}
-	acks.acknowledge(id, 1)
-	events = log.until(t, HarnessEventAgentSettled)
-	if harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
-		t.Fatalf("after the yes: %q", harnessStopReason(events[len(events)-1]))
+	for name, idOf := range map[string]func(runId Id) string{
+		"the yes":        func(runId Id) string { return limitedUseYesId(ProviderKeyAnthropic, runId) },
+		"the tiers page": func(Id) string { return ComputeDisclosureIdModelTiers },
+	} {
+		router := newHarnessScriptedRouter(t)
+		acks := newHarnessTestAcks()
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Acks: acks})
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		id := idOf(agent.Run().Id())
+		router.script(testHarnessLimitedUseCall(id), harnessTextCall("answered"))
+		agent.Prompt(context.Background(), "go", nil)
+		events := log.until(t, HarnessEventUiRequest)
+		if request := events[len(events)-1].UiRequest(); request.Method != HarnessUiDisclosure || request.DisclosureId != id || !request.Unattended {
+			t.Fatalf("%s, the request: %+v", name, request)
+		}
+		// it waits before they answered
+		events = log.until(t, HarnessEventWait)
+		if wait := events[len(events)-1].Wait(); wait == nil || wait.Row != "K-1" || wait.Phase != HarnessWaitPhaseStart ||
+			!wait.Deadline.Equal(world.clock.Now().Add(world.harness.settings.ParkedCallTimeout)) {
+			t.Fatalf("%s, the wait: %+v", name, wait)
+		}
+		acks.acknowledge(id, 1)
+		events = log.until(t, HarnessEventAgentSettled)
+		if harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+			t.Fatalf("%s, after it: %q", name, harnessStopReason(events[len(events)-1]))
+		}
 	}
 }
 
