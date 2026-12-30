@@ -122,7 +122,7 @@ func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 	for id, want := range map[string]string{
 		"git":    "/evs/lantern/config.json is in a Git repository, whose files are changed in a clone: git clone lantern, then edit config.json in its folder, git commit and git push",
 		"gone":   `the nearest is "/evs/workshop/contact.md"`,
-		"other":  "Could not find the exact text in /evs/workshop/contact.md.",
+		"other":  "Nothing was changed: /evs/workshop/contact.md has no text like oldText",
 		"folder": "the path is a folder",
 		"branch": "a file is written on its repository's main version",
 		"binary": "is saved as text",

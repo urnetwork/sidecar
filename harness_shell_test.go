@@ -221,6 +221,35 @@ func TestShellGitFailsAsGitDoes(t *testing.T) {
 	}
 }
 
+// What git says of a clone in a script stands beside the script's output as ours, wherever its standard error went, and a
+// line of its output that looks the same is quoted.
+func TestShellTellsWhatACloneMade(t *testing.T) {
+	writer, network := newGitTestFolderNetwork(t)
+	shell := &testHarnessShell{}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), HarnessToolGit: testGitFolderSpec(writer)}, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil)
+	world.router.script(harnessToolsCall(shellCall("c", "git clone lantern; git clone lantern; git clone lantern")), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "look")
+	harnessAwaitIdle(t, agent)
+	made := world.router.made()
+	text := testHarnessAskToolText(t, made[len(made)-1], "c")
+	if want := "[sidecar] lantern is your clone of /evs/lantern, branch main, which has no commit yet\n" +
+		"[sidecar] lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there"; !strings.Contains(text, "exists and is not an empty directory.\n"+want) || strings.Count(text, "is already your clone") != 1 {
+		t.Errorf("the clones are answered with\n%s\nand not with\n%s", text, want)
+	}
+}
+
+// A script's commands say no more than a few notes, and how many were left out.
+func TestShellNotesOfCommandsAreBounded(t *testing.T) {
+	seen := &harnessShellSeen{settings: &HarnessShellNoteSettings{SaidCount: 2}, check: func(text string) string { return strings.ReplaceAll(text, "hidden", "***") }}
+	for _, text := range []string{"", "[sidecar] a hidden one\n", "[sidecar] a hidden one\n", "one\n[sidecar] two\n", "three\n", "four\n"} {
+		seen.noteSaid(text)
+	}
+	if text := (&harnessShellResult{Said: seen.saidText()}).text(); text != "[sidecar] exit 0, nothing was printed\n[sidecar] a *** one\n[sidecar] one\n[sidecar] two\n[sidecar] 2 more notes on the script's commands were left out" {
+		t.Errorf("%s", text)
+	}
+}
+
 // SKL-19. What scripts call /tmp is the agent's workspace for each of its tools: a path that a script printed names the same
 // file to read, write, edit and ls, and a clone that git made there is the folder that a script goes to. The answers say
 // how the path was read, and the record keeps the model's own words.

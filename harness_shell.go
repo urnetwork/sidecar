@@ -74,6 +74,8 @@ type HarnessScriptAnswer struct {
 	Stdout string
 	Stderr string
 	Status int
+	// What the Harness says of the command, which the script doesn't see.
+	said string
 }
 
 type HarnessScriptEnd struct {
@@ -128,7 +130,8 @@ type harnessShellResult struct {
 	TimedOut bool   `json:"timed_out,omitempty"`
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr,omitempty"`
-	// What the shell says beside them (harness_shell_notes.go).
+	// What the shell says beside them (harness_shell_notes.go), the first of the commands themselves.
+	Said    string `json:"said,omitempty"`
 	Changed string `json:"changed,omitempty"`
 	Near    string `json:"near,omitempty"`
 	Files   string `json:"files,omitempty"`
@@ -195,6 +198,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 			if untrusted {
 				guard.noteTaint()
 			}
+			if answer != nil {
+				seen.noteSaid(answer.said)
+			}
 			return answer, err
 		},
 	})
@@ -211,7 +217,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		noter := &harnessShellNoter{look: newHarnessQuietLook(self.harness.network, self.harness.clock, guard), places: harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()), seen: seen, script: in.Command, stdout: end.Stdout,
 			stderr: end.Stderr, status: end.Status, agentId: agentId, memory: call.agent.runMemory(call.run.runId), workspace: workspace}
 		notes := noter.notes(ctx)
-		result.Changed, result.Near, result.Files = notes.changed, notes.near, notes.files
+		result.Said, result.Changed, result.Near, result.Files = seen.saidText(), notes.changed, notes.near, notes.files
 	}
 	text, err := self.text(result, guard)
 	if err != nil {
@@ -242,7 +248,7 @@ func (self *harnessShellTool) text(result *harnessShellResult, guard *harnessShe
 	if err != nil {
 		return "", errHarnessDesignMatcher
 	}
-	for _, note := range []*string{&result.Changed, &result.Near, &result.Files} {
+	for _, note := range []*string{&result.Said, &result.Changed, &result.Near, &result.Files} {
 		if matcher([]byte(*note)) {
 			// what the script did stands, and is answered without it
 			*note = ""
@@ -539,7 +545,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		answer := &HarnessScriptAnswer{Stdout: text}
+		answer := &HarnessScriptAnswer{Stdout: text, Stderr: ran.result.diagnostics, said: ran.result.said}
 		if command.tool == HarnessToolEvsRead {
 			// the file itself, so that a script can keep it
 			if content, guidance, ok := harnessScriptFile(ran.result); ok {

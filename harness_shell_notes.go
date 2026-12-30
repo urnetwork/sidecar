@@ -59,12 +59,14 @@ type HarnessShellNoteSettings struct {
 	HoldsCount int
 	// How many versions of a file's history are listed.
 	HistoryCount int
+	// How many of its commands' own notes are told.
+	SaidCount int
 }
 
 func DefaultHarnessShellNoteSettings() *HarnessShellNoteSettings {
 	return &HarnessShellNoteSettings{HarnessNoteSettings: DefaultHarnessNoteSettings(), Near: DefaultHarnessNearSettings(),
 		VainCount: 2, SearchCount: 20, ReadCount: 3, AlikeCount: 6, ListedCount: 5000, FolderCount: 3, Time: 2 * time.Second,
-		InsideCount: 200, InsideTime: time.Second, OlderCount: 4, GoneCount: 3, HoldsCount: 5, HistoryCount: 20}
+		InsideCount: 200, InsideTime: time.Second, OlderCount: 4, GoneCount: 3, HoldsCount: 5, HistoryCount: 20, SaidCount: 10}
 }
 
 // A file of a repo's ref, as a key.
@@ -136,6 +138,9 @@ type harnessShellSeen struct {
 	searchCount   int
 	hasFound      bool
 	keptByteCount int64
+	// What was said of its commands, each once, and how much more there was.
+	said          []string
+	moreSaidCount int
 }
 
 var _ HarnessScriptWatch = (*harnessShellSeen)(nil)
@@ -166,6 +171,42 @@ func (self *harnessShellSeen) noteList(in *ScriptPlace, reply *ScriptListReply) 
 			}
 		}
 	}
+}
+
+// text is what the Harness says of one of the script's commands, "" for nothing.
+func (self *harnessShellSeen) noteSaid(text string) {
+	text = strings.TrimSpace(text)
+	if self == nil || text == "" {
+		return
+	}
+	if self.check != nil {
+		text = self.check(text)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch {
+	case slices.Contains(self.said, text):
+	case len(self.said) < self.settings.SaidCount:
+		self.said = append(self.said, text)
+	default:
+		self.moreSaidCount += 1
+	}
+}
+
+// What was said of its commands, in their order, for harnessOwnLines to mark.
+func (self *harnessShellSeen) saidText() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	lines := []string{}
+	for _, text := range self.said {
+		for line := range strings.SplitSeq(text, "\n") {
+			lines = append(lines, strings.TrimPrefix(line, harnessOwnLinePrefix+" "))
+		}
+	}
+	if 0 < self.moreSaidCount {
+		lines = append(lines, fmt.Sprintf("%d more notes on the script's commands were left out", self.moreSaidCount))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (self *harnessShellSeen) noteFolderWithLock(place harnessShellPlace) {

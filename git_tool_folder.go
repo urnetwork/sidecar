@@ -168,22 +168,13 @@ func (self *GitTool) remoteOf(workspace *harnessWorkspace, name string) *GitRemo
 	return remote
 }
 
-// What a clone or an init is answered with beside git's own words: where a clone is for a script that ran it from another
-// folder, and that a history begun in the workspace is no repository of the person's.
-func (self *GitTool) placeNote(ctx context.Context, workspace *harnessWorkspace, parsed *GitParsedArgs, worktree string) string {
-	if self.harness == nil || self.harness.network == nil || parsed.jj {
+// What an init is answered with beside git's own words: that a history begun in the workspace is no repository of the
+// person's. A clone's is git_clone_note.go's.
+func (self *GitTool) placeNote(parsed *GitParsedArgs) string {
+	if self.harness == nil || self.harness.network == nil || parsed.jj || parsed.Command != "init" || len(gitPositionals(parsed.Args)) != 0 {
 		return ""
 	}
-	folder := HarnessScriptFolder(ctx)
-	switch {
-	case parsed.Command == "clone" && folder != "" && !harnessShellHolds(workspace):
-		return worktree + " is in your workspace, which a script sees through git alone: git -C " + worktree + " <command>\n"
-	case parsed.Command == "clone" && folder != "" && !harnessInShellFolder(folder):
-		return "The clone is at " + harnessScriptPath(worktree) + "\n"
-	case parsed.Command == "init" && len(gitPositionals(parsed.Args)) == 0:
-		return gitInitNote
-	}
-	return ""
+	return gitInitNote
 }
 
 // A history begun in the workspace isn't what a person means by a new repository.

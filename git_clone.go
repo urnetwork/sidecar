@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"sync"
@@ -33,6 +34,37 @@ import (
 
 // A clone's target that holds something already.
 var ErrGitCloneTargetNotEmpty = errors.New("git: the clone's directory is not empty")
+
+// One that another clone is at work in.
+var errGitCloneBusy = fmt.Errorf("%w: another clone is at work in it", ErrGitCloneTargetNotEmpty)
+
+// What a clone made, or what it found in its place, for whoever tells of it beside git's own words (git_clone_note.go).
+type gitCloned struct {
+	// The remote's address.
+	url    string
+	branch string
+	// The files that it checked out.
+	names []string
+	// The branch has a commit.
+	isBorn bool
+	// Nothing was cloned, since the folder holds something.
+	isTaken bool
+	// It holds what another clone is at work on.
+	isBusy bool
+}
+
+// What a clone made, with the files of its checkout.
+func gitClonedOf(repository *GitRepository, clone *GitCloneResult) *gitCloned {
+	cloned := &gitCloned{url: repository.Remote(), branch: clone.Branch, isBorn: clone.Tip != nil}
+	if clone.Checkout != nil && clone.Checkout.Index != nil {
+		for _, entry := range clone.Checkout.Index.Entries {
+			if !entry.Unwritten {
+				cloned.names = append(cloned.names, entry.Path)
+			}
+		}
+	}
+	return cloned
+}
 
 // The directories that clones of this process are at work in, by their absolute paths. No other process works in an
 // agent's workspace (harness_workspace_folder.go).
@@ -113,7 +145,7 @@ func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitClon
 	}
 	release, claimed := gitClaimClone(directory)
 	if !claimed {
-		return nil, nil, ErrGitCloneTargetNotEmpty
+		return nil, nil, errGitCloneBusy
 	}
 	defer release()
 	entries, err := args.FileSystem.ReadDir(".")

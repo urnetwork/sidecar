@@ -95,5 +95,5 @@ func (self *harnessShellResult) text() string {
 		end += ", stopped at its time limit"
 	}
 	return (&harnessPrintedText{Stdout: self.Stdout, Stderr: self.Stderr, End: end, IsEndTold: self.ExitCode != 0 || self.TimedOut,
-		Notes: []string{self.Changed, self.Near, self.Files}}).text()
+		Notes: []string{self.Said, self.Changed, self.Near, self.Files}}).text()
 }
