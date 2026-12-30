@@ -87,16 +87,18 @@ func (self *Subprotocol) ownHelloFields(peerId connect.Id) *helloFields {
 
 // Whether this side's own session with clientId has left epoch, the one a failed Hello's proof was over, so that the
 // Hello may run again (see the file header). While connect renews a session with clientId, this waits for the end of
-// that, until deadline at most.
+// that, until deadline at most. connect tells of an epoch that establishes always, and of an attempt that fails at most
+// once in a while, so the failure of one it keeps silent about is waited for until deadline.
 func (self *Subprotocol) ownSessionMoved(ctx context.Context, clientId connect.Id, epoch connect.Id, deadline time.Time) bool {
 	changed := make(chan struct{}, 1)
-	remove := self.subscribeMoved(func() {
+	wake := func() {
 		select {
 		case changed <- struct{}{}:
 		default:
 		}
-	})
-	defer remove()
+	}
+	defer self.subscribeMoved(wake)()
+	defer self.client.EncryptionSessionManager().AddEncryptionEventCallback(func(event *connect.EncryptionEvent) { wake() })()
 	var expired <-chan time.Time
 	for {
 		// read ahead of the epoch, so that a renewal which ends between the two shows in the epoch
