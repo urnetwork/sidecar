@@ -131,7 +131,7 @@ func TestHarnessFileToolsMatchPiArguments(t *testing.T) {
 	for _, one := range [][2]string{
 		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "[sidecar] changed src/app.txt: 1 line taken out\n  3 - \"GAMMA\""},
 		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "[sidecar] Nothing was changed: src/app.txt was saved again as it was"},
-		{`{"path":"other/sums.csv","content":"who,sum\nOrin,1\nwho,sum\nPell,2\n"}`, "[sidecar] new other/sums.csv, 4 lines\n  line 3 is the header once more, counted as a row: \"who,sum\""},
+		{`{"path":"other/sums.csv","content":"who,sum\nOrin,1\nwho,sum\nPell,2\n"}`, "[sidecar] new other/sums.csv, 4 lines (columns who,sum)\n  line 3 is the header once more, counted as a row: \"who,sum\""},
 	} {
 		if got := run("write", one[0]); got != one[1] {
 			t.Errorf("%s: %q", one[0], got)

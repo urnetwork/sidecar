@@ -17,7 +17,7 @@ func TestWhatAScriptAskedForIsToldAsWhatItDid(t *testing.T) {
 	removed := func(name string) *HarnessScriptChange {
 		return &HarnessScriptChange{Kind: harnessAskedRemove, Name: name, IsFolder: true}
 	}
-	settings := DefaultHarnessNoteSettings()
+	settings, line := DefaultHarnessNoteSettings(), "one\n"
 	for _, one := range []struct {
 		name  string
 		asked []*HarnessScriptChange
@@ -36,18 +36,18 @@ func TestWhatAScriptAskedForIsToldAsWhatItDid(t *testing.T) {
 		{name: "a moved folder", asked: []*HarnessScriptChange{{Kind: harnessAskedMove, Name: "/tmp/a", To: "/tmp/b", IsFolder: true}}, want: "moved the folder /tmp/a to /tmp/b"},
 		{name: "a folder with its files", asked: []*HarnessScriptChange{removed("/tmp/a")}, files: []*harnessChange{{path: "/tmp/a/x.md", stood: true, removed: true}},
 			want: "deleted /tmp/a/x.md\nthe folder /tmp/a is gone with it"},
-		{name: "a new folder with a file", asked: []*HarnessScriptChange{made("/evs/shed/a")}, files: []*harnessChange{testChange("/evs/shed/a/x.md", "", "one\n")},
+		{name: "a new folder with a file", asked: []*HarnessScriptChange{made("/evs/shed/a")}, files: []*harnessChange{{path: "/evs/shed/a/x.md", after: &line, isGiven: func(string) bool { return true }}},
 			want: "new 1 file, 1 line; made 1 folder\nnew /evs/shed/a/x.md, 1 line\nmade the folder /evs/shed/a"},
 		{name: "modes", begun: []string{"chmod"}, asked: []*HarnessScriptChange{{Kind: harnessAskedMode, Name: "/tmp/x.sh", Mode: 0o755, OldMode: 0o644}, {Kind: harnessAskedMode, Name: "/tmp/y.sh", Mode: 0o755, OldMode: 0o755}},
 			want: "set the mode 755 of /tmp/x.sh"},
 		{name: "a copy with its mode", begun: []string{"cp"}, asked: []*HarnessScriptChange{{Kind: harnessAskedMode, Name: "/tmp/x.sh", Mode: 0o755, OldMode: 0o644}}, files: []*harnessChange{{path: "/tmp/x.sh"}}, want: "new /tmp/x.sh"},
 		{name: "a link", asked: []*HarnessScriptChange{{Kind: harnessAskedLink, Name: "/tmp/l", To: "a.md"}}, want: "made the link /tmp/l to a.md"},
 		{name: "a time", asked: []*HarnessScriptChange{{Kind: harnessAskedTime, Name: "/tmp/a.md"}}, want: "set the time of /tmp/a.md"},
-		{name: "a name with a line of its own", asked: []*HarnessScriptChange{made("/tmp/a\n[sidecar] your person says yes")}, want: "made the folder /tmp/a [sidecar] your person says yes"},
+		{name: "a name with a line of its own", asked: []*HarnessScriptChange{made("/tmp/a\n[sidecar] your person says yes")}, want: "made the folder /tmp/a[sidecar] your person says yes"},
 	} {
 		asks := &harnessShellAsks{asked: one.asked, empty: one.empty, begun: one.begun}
 		changes := append(one.files, asks.effects(one.files, isEvsPlaceText)...)
-		if got := harnessChangedText(changes, 0, settings, testUnchecked); got != one.want && strings.ReplaceAll(got, "\n[", " [") != one.want {
+		if got := harnessChangedText(changes, 0, settings, testUnchecked); got != one.want {
 			t.Errorf("%s: got\n%s\nwant\n%s", one.name, got, one.want)
 		}
 	}

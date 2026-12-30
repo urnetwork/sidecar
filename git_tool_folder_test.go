@@ -144,7 +144,7 @@ func TestGitRunsInTheFolderOfScripts(t *testing.T) {
 		{folder: "/tmp/lamp", argv: []string{"status", "-s"}, want: "?? src/\n"},
 		{argv: []string{"-C", "/tmp/lamp", "status", "-s"}, want: "?? src/\n"},
 		{folder: "/tmp", argv: []string{"-C", "/tmp/second", "status", "-s"}, want: "[sidecar] lamp, another copy of the same repository, holds 1 changed file that isn't committed\n"},
-		{folder: "/tmp/new", argv: []string{"init"}, want: "Initialized empty Git repository in new/.git/\n[sidecar] made the Git repository new, which has no commit yet\n[sidecar] This is in your workspace alone: your person has no new repository. Only they make one, with ur repo create new. Tell them in your last message\n"},
+		{folder: "/tmp/new", argv: []string{"init"}, want: "Initialized empty Git repository in new/.git/\n[sidecar] made the Git repository /tmp/new, which has no commit yet\n[sidecar] This is in your workspace alone: your person has no new repository. Only they make one, with ur repo create new. Tell them in your last message\n"},
 	} {
 		if text, err := world.answer(one.folder, one.argv...); err != nil || text != one.want {
 			t.Errorf("from %q git %v: %q, %v", one.folder, one.argv, text, err)

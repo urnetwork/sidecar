@@ -175,7 +175,7 @@ func TestAgentChangesAGitRepositoryInItsFolder(t *testing.T) {
 		t.Errorf("the first change is answered with %q", edited)
 	}
 	written := first.call("write", map[string]any{"path": "/evs/boat/src/new.txt", "content": "glass\n"})
-	if written != "[sidecar] saved /evs/boat/src/new.txt in your copy of the repository, and not pushed yet" {
+	if written != "[sidecar] new /evs/boat/src/new.txt, 1 line\n[sidecar] /evs/boat/src now holds 2 files: lamp.txt, new.txt\n[sidecar] it is in your copy of the repository, and not pushed yet" {
 		t.Errorf("the second change is answered with %q", written)
 	}
 	for tool, want := range map[string][2]string{
@@ -213,7 +213,7 @@ func TestAgentChangesAGitRepositoryInItsFolder(t *testing.T) {
 	if answer := second.call("read", map[string]any{"path": "/evs/boat/src/new.txt"}); !strings.Contains(answer, "glass") {
 		t.Errorf("another agent after the push: %q", answer)
 	}
-	if again := first.git("-C", "/evs/boat", "init"); again != "Reinitialized existing Git repository in /evs/boat/.git/\n" {
+	if again := first.git("-C", "/evs/boat", "init"); again != "Reinitialized existing Git repository in /evs/boat/.git/\n[sidecar] Nothing was changed: /evs/boat is a Git repository already\n" {
 		t.Errorf("init there: %q", again)
 	}
 }

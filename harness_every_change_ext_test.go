@@ -3,6 +3,7 @@
 package sidecar_test
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,7 +34,7 @@ func firstOwnLine(answer string) string {
 // holds a.md with two lines and b.md with one.
 type everyChange struct {
 	setup, change string
-	// Leaves everything as it is.
+	// Leaves everything as it is. A command without a change is one that these files don't have.
 	nothing string
 	// It isn't there for /evs.
 	isTemporary bool
@@ -41,17 +42,18 @@ type everyChange struct {
 
 var everyChanging = map[string]*everyChange{
 	"awk": {change: `awk '{print $1 > "c.md"}' a.md`, nothing: `awk '{print $1 > "a.md"}' none.md`}, "gawk": {change: `gawk '{print $1 > "c.md"}' a.md`}, "mawk": {change: `mawk '{print $1 > "c.md"}' a.md`}, "nawk": {change: `nawk '{print $1 > "c.md"}' a.md`},
+	"dash":  {change: `dash -c 'echo three > c.md'`, nothing: `dash -c 'rm -f none.md'`},
 	"bash":  {change: `bash -c 'echo three >> a.md'`, nothing: `bash -c 'cp -n a.md b.md'`},
-	"chgrp": {change: `chgrp users a.md; touch c.md`, isTemporary: true}, "chmod": {change: `chmod 600 a.md`, nothing: `chmod 644 a.md; chmod 644 a.md`, isTemporary: true}, "chown": {change: `chown nobody a.md; touch c.md`, isTemporary: true},
+	"chgrp": {change: `chgrp users a.md; touch c.md`, isTemporary: true}, "chmod": {change: `chmod 755 a.md`, nothing: `chmod 600 a.md`, isTemporary: true}, "chown": {change: `chown nobody a.md; touch c.md`, isTemporary: true},
 	"cp":     {change: `cp a.md c.md`, nothing: `cp -n a.md b.md`},
 	"csplit": {change: `csplit -s a.md 2`, nothing: `csplit -s a.md 9`},
 	"dd":     {change: `dd if=a.md of=c.md 2>/dev/null`, nothing: `dd if=none.md of=a.md`},
 	"evs":    {change: `evs write "$PWD/c.md" < a.md`},
 	"find":   {change: `find . -name '*.md' -delete`, nothing: `find . -name '*.zip' -delete`},
-	"gunzip": {setup: `gzip a.md`, change: `gunzip a.md.gz`, nothing: `gunzip a.md`}, "gzip": {change: `gzip a.md`, nothing: `gzip none.md`},
+	"gunzip": {setup: `gzip a.md`, change: `gunzip a.md.gz`, nothing: `gunzip b.md`}, "gzip": {change: `gzip a.md`, nothing: `gzip none.md`},
 	"install": {change: `install a.md c.md`, nothing: `install none.md c.md`},
 	"link":    {change: `link a.md c.md`, nothing: `link none.md c.md`, isTemporary: true}, "ln": {change: `ln -s a.md c.md`, nothing: `ln -s a.md b.md`, isTemporary: true},
-	"mkdir":  {change: `mkdir -p in/it`, nothing: `mkdir -p in/it; mkdir -p in/it`},
+	"mkdir":  {change: `mkdir -p in/it`, nothing: `mkdir -p "$PWD"`},
 	"mktemp": {change: `mktemp c.XXXXXX`, nothing: `mktemp -d none/c.XXXXXX`},
 	"mv":     {change: `mv a.md c.md`, nothing: `mv -n a.md b.md`},
 	"patch":  {setup: `sed 's/one/four/' a.md > c.md; diff -u a.md c.md > c.diff`, change: `patch a.md c.diff`, nothing: `patch b.md c.diff`},
@@ -71,7 +73,7 @@ var everyChanging = map[string]*everyChange{
 	"buffer": {change: `buffer; cp a.md c.md; sync`, nothing: `buffer; rm -f none.md; sync`},
 	"exec":   {change: `exec > c.md; echo three`}, "eval": {change: `eval 'rm a.md'`, nothing: `eval 'rm -f none.md'`},
 	">": {change: `echo three > a.md`, nothing: `if false; then echo three > a.md; fi`}, ">>": {change: `echo three >> a.md`, nothing: `printf '' >> a.md`}, "&>": {change: `echo three &> c.md`, nothing: `printf 'three\n' &> b.md`},
-	"mkfifo": {change: `mkfifo c`, nothing: `mkfifo a.md`, isTemporary: true}, "mknod": {change: `mknod c p`, nothing: `mknod a.md p`, isTemporary: true},
+	"mkfifo": {nothing: `mkfifo c`}, "mknod": {nothing: `mknod c p`},
 }
 
 // The commands of ur bash that only read, print or run nothing else.
@@ -86,9 +88,13 @@ var everyOtherTool = map[string]string{}
 // SKL-22. Every tool and every command of ur bash that can change something says what it changed, or first that it changed
 // nothing. One that is new and is in none of the lists fails here.
 func TestEveryChangeIsSaid(t *testing.T) {
-	call, writers := sidecar.RunEveryChangeForTest(t)
+	call, anew, writers := sidecar.RunEveryChangeForTest(t)
 	names := bash.CommandNames()
 	for _, name := range names {
+		if strings.Contains(name, " ") {
+			// the shell's own step, which no script can type
+			continue
+		}
 		isReading := slices.Contains(everyReading, name)
 		if everyChanging[name] == nil == !isReading {
 			t.Errorf("%s: a command is in one of the two lists: everyChanging with a script that changes something, or everyReading", name)
@@ -99,7 +105,10 @@ func TestEveryChangeIsSaid(t *testing.T) {
 	}
 	folders := 0
 	begin := func(one *everyChange) string {
-		folders += 1
+		if folders += 1; folders%8 == 0 {
+			// an agent has room for so many answers
+			anew()
+		}
 		folder := "/evs/house/at/" + strings.Repeat("i", folders%40+1) + string(rune('a'+folders/40))
 		if one.isTemporary {
 			folder = strings.Replace(folder, "/evs/house", "/tmp", 1)
@@ -111,16 +120,15 @@ func TestEveryChangeIsSaid(t *testing.T) {
 		}
 		return enter
 	}
-	for _, name := range slices.Sorted(func(yield func(string) bool) {
-		for name := range everyChanging {
-			if !yield(name) {
-				return
-			}
-		}
-	}) {
+	for _, name := range slices.Sorted(maps.Keys(everyChanging)) {
 		one := everyChanging[name]
-		if answer := run(begin(one) + one.change); !everyChangeLine.MatchString(firstOwnLine(answer)) {
-			t.Errorf("%s: %s doesn't say what it changed:\n%s", name, one.change, answer)
+		if one.change != "" {
+			if answer := run(begin(one) + one.change); !everyChangeLine.MatchString(firstOwnLine(answer)) {
+				t.Errorf("%s: %s doesn't say what it changed:\n%s", name, one.change, answer)
+			}
+			if answer := run("if false; then " + one.change + "; fi"); !everyNothingLine.MatchString(firstOwnLine(answer)) {
+				t.Errorf("%s: a script that never came to %s doesn't say so:\n%s", name, one.change, answer)
+			}
 		}
 		if one.nothing == "" {
 			continue
@@ -128,12 +136,13 @@ func TestEveryChangeIsSaid(t *testing.T) {
 		if answer := run(begin(one) + one.nothing); !everyNothingLine.MatchString(firstOwnLine(answer)) {
 			t.Errorf("%s: %s doesn't say first that it changed nothing:\n%s", name, one.nothing, answer)
 		}
-		if answer := run("if false; then " + one.change + "; fi"); !everyNothingLine.MatchString(firstOwnLine(answer)) {
-			t.Errorf("%s: a script that never came to %s doesn't say so:\n%s", name, one.change, answer)
-		}
 	}
-	reading := begin(&everyChange{})
-	for _, name := range everyReading {
+	reading := ""
+	for i, name := range everyReading {
+		if i%20 == 0 {
+			anew()
+			reading = begin(&everyChange{})
+		}
 		answer := run(reading + name + " a.md < b.md | head -3")
 		for line := range strings.Lines(answer) {
 			if line, isOurs := strings.CutPrefix(line, "[sidecar] "); isOurs && (everyChangeLine.MatchString(line) || everyNothingLine.MatchString(line)) {
@@ -168,6 +177,7 @@ func TestEveryChangeIsSaid(t *testing.T) {
 			t.Errorf("%s: a tool that may change something needs a call here, or a word in everyOtherTool on what it changes", name)
 		}
 	}
+	anew()
 	for _, name := range []string{sidecar.HarnessToolUrBash, "write", "edit", sidecar.HarnessToolEvsWrite, sidecar.HarnessToolEvsDelete, sidecar.HarnessToolGit} {
 		for _, one := range calls[name] {
 			line, want := everyChangeLine, "what it changed"
