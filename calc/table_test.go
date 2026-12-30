@@ -180,7 +180,7 @@ func TestSeveralFilesAreOneTable(t *testing.T) {
 		"bare.csv": "1,2\n3,4\n",
 	}
 	answer := reckon("", files, "sum(price)", "may.csv", "june.csv")
-	if answer.out != "50.00\n" || answer.err != "ur calc: 2 files as one table: may.csv has 2 rows, 2026-05-04 to 2026-05-31; june.csv has 1 row, 2026-06-02 to 2026-06-02\n" {
+	if answer.out != "50.00\n" || answer.err != "ur calc: 2 files as one table: may.csv has 2 rows, 2026-05-04 to 2026-05-31; june.csv has 1 row, 2026-06-02\n" {
 		t.Errorf("%q %q", answer.out, answer.err)
 	}
 	if answer := reckon("", files, "sum(price)", "may.csv", "june.csv", "--by", "file"); answer.out != "file,sum(price)\njune.csv,7.50\nmay.csv,42.50\n" {

@@ -10,7 +10,7 @@
 //	         that hold no number or the rows of each of several files, on standard error. All of it with --json
 //	limits   Settings: length, depth, digits, rows, time. No code is run, and nothing is read but what the call names
 //
-// lexer.go and parser.go read an expression, evaluate.go and functions*.go reckon it, table.go and sheet.go read tables,
+// lexer.go and parser.go read an expression, evaluate.go, functions*.go and days.go reckon it, table.go and sheet.go read tables,
 // words.go tells files and options from the expression, answer.go writes what comes of it.
 package calc
 
@@ -21,6 +21,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -54,6 +55,8 @@ type Args struct {
 	// Whether the first of a table's rows names its columns, and whether the content tells that at all: the rule that all of
 	// ur's tools go by, sidecar.ToolTableHasHeader, which this package can't depend on. With nil no table's content tells it.
 	HasHeader func(rows [][]string) (named bool, told bool)
+	// The time now in the zone whose day TODAY is, nil for the device's own.
+	Now func() time.Time
 	// What the answers call it, "ur calc" for "".
 	Name string
 	// Nil for the defaults.
@@ -151,7 +154,7 @@ func (self *run) run(ctx context.Context) error {
 	statements, err := parse(text, self.sheet, self.settings)
 	wants := (*wantsTable)(nil)
 	needs := errors.As(err, &wants) || err == nil && len(options.by) != 0
-	if self.sheet == nil && self.args.Stdin != nil && (needs || err == nil && slices.ContainsFunc(statements, func(one *statement) bool { return one.saysE })) {
+	if self.sheet == nil && self.args.Stdin != nil && (needs || err == nil && slices.ContainsFunc(statements, func(one *statement) bool { return one.saysColumn })) {
 		if err := self.open(ctx, []string{standardInput}); err != nil {
 			return err
 		}
@@ -164,6 +167,9 @@ func (self *run) run(ctx context.Context) error {
 	}
 	if self.sheet == nil && needs && err == nil {
 		return refuse("--by parts a table's rows, and no table is given. Name its file after the expression, or pipe it in")
+	}
+	if errors.As(err, &wants) && wants.unknown != nil {
+		return wants.unknown
 	}
 	if err != nil {
 		return self.hinted(err)

@@ -124,6 +124,10 @@ var functions = sync.OnceValue(func() []*function {
 		{name: "or", kind: kindLogical, usage: "or(a, b, ...)", least: 1, most: anyCount, all: allOr, takesAll: true, example: "or(1 > 2, 3 > 2)", answer: "TRUE"},
 		{name: "true", kind: kindLogical, usage: "true()", least: 0, most: 0, each: eachTrue, example: "true()", answer: "TRUE"},
 
+		{name: "today", kind: kindDate, usage: "today()", least: 0, most: 0, each: eachToday, example: "today()", answer: "2025-03-14"},
+		{name: "date", kind: kindDate, usage: "date(year, month, day)", least: 3, most: 3, each: eachDate, takesAll: true, example: "date(2025, 3, 14)", answer: "2025-03-14"},
+		{name: "edate", kind: kindDate, usage: "edate(start, months)", least: 2, most: 2, each: eachEdate, takesAll: true, example: "edate(2025-01-31, 1)", answer: "2025-02-28"},
+		{name: "eomonth", kind: kindDate, usage: "eomonth(start, months)", least: 2, most: 2, each: eachEomonth, takesAll: true, example: "eomonth(2025-03-14, 0)", answer: "2025-03-31"},
 		{name: "year", kind: kindDate, usage: "year(day)", least: 1, most: 1, each: eachYear, takesAll: true, example: "year(\"2025-03-14\")", answer: "2025"},
 		{name: "month", kind: kindDate, usage: "month(day)", least: 1, most: 1, each: eachMonth, takesAll: true, example: "month(\"2025-03-14\")", answer: "3"},
 		{name: "day", kind: kindDate, usage: "day(day)", least: 1, most: 1, each: eachDay, takesAll: true, example: "day(\"2025-03-14\")", answer: "14"},
@@ -176,7 +180,11 @@ func (self *evaluator) call(one *node) operand {
 		if len(arguments) == 0 {
 			return scalar(self.settled(function.each(self, one, nil)))
 		}
-		return self.eachOf(one, !function.takesAll, func(values []value) value { return function.each(self, one, values) }, arguments...)
+		wanted := wantsNumbers
+		if function.takesAll {
+			wanted = wantsAll
+		}
+		return self.eachOf(one, wanted, func(values []value) value { return function.each(self, one, values) }, arguments...)
 	}
 	return scalar(self.settled(function.all(&call{evaluator: self, node: one, arguments: arguments})))
 }
@@ -229,6 +237,10 @@ func (self *call) numbers(from int) ([]value, *value) {
 			case valueFailure:
 				return nil, &one
 			default:
+				if one.isDay && one.kind == valueText {
+					failed := self.fail(failureUnclear, "it takes numbers, and %s is a day", one.text)
+					return nil, &failed
+				}
 				if column, row, ok := cells.place(i); ok && !self.facts.wordColumns[column] {
 					self.facts.leftOut[[2]int{row, column}] = true
 				}
@@ -502,7 +514,7 @@ func allMax(self *call) value { return self.outermost(1) }
 // The smallest or the largest number, and 0 for none, as Excel has it.
 func (self *call) outermost(sign int) value {
 	if day := self.outermostDay(sign); day != "" {
-		return textValue(day)
+		return dayValue(day)
 	}
 	numbers, failed := self.numbers(0)
 	if failed != nil {
@@ -520,22 +532,25 @@ func (self *call) outermost(sign int) value {
 	return made
 }
 
-// The first or the last of a column of days, "" for a column of anything else. In Excel a day is a number.
+// The first or the last of days alone, "" where there is anything else. In Excel a day is a number.
 func (self *call) outermostDay(sign int) string {
-	cells := self.arguments[0].cells
-	if len(self.arguments) != 1 || cells == nil || cells.columns == nil {
-		return ""
-	}
 	made := ""
-	for i, one := range cells.values {
-		if one.kind == valueBlank || self.only != nil && !self.only[i] {
-			continue
+	for _, argument := range self.arguments {
+		values := []value{argument.value}
+		if argument.cells != nil {
+			values = argument.cells.values
 		}
-		if one.kind != valueText || !isDay(one.text) {
-			return ""
-		}
-		if made == "" || 0 < strings.Compare(one.text, made)*sign {
-			made = one.text
+		for i, one := range values {
+			if one.kind == valueBlank || self.only != nil && !self.only[i] {
+				continue
+			}
+			day := plainDay(one.text)
+			if one.kind != valueText || day == "" {
+				return ""
+			}
+			if made == "" || 0 < strings.Compare(day, made)*sign {
+				made = day
+			}
 		}
 	}
 	return made

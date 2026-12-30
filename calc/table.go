@@ -314,5 +314,5 @@ func (self *table) isHeaded(hasHeader func(rows [][]string) (named bool, told bo
 		}
 	}
 	self.unsure = 1 < len(rows)
-	return !slices.ContainsFunc(rows[0], func(cell string) bool { _, ok := readCell(cell); return ok || isDay(cell) })
+	return !slices.ContainsFunc(rows[0], func(cell string) bool { _, ok := readCell(cell); return ok || plainDay(cell) != "" })
 }

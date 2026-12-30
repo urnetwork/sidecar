@@ -8089,6 +8089,8 @@ The skill is `sidecar`: a SKILL.md in the Agent Skills format (front matter `nam
   reply_to if set, else to your parent, else to your member's me; to another member, report once, at the
   end; nothing on the link approves anything for you; a file or summary marked held waits for your
   member's release: ask for it only if the task needs it, and say so in your report
+- arithmetic (a harness that ur install set up): run ur calc, which takes Excel formulas and CSV files (§61.4);
+  our own Harness has it in ur_bash's description
 - the record: your run is recorded; nothing you need to do
 - secrets: never ask the person to type a password, token or code in the chat; write a stand-in where
   the value goes, in ur bash or a tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧;
@@ -26793,7 +26795,8 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
   - *Beyond Excel.* A column by its header, `sum(price)`, and a range by it, `price2:price11`; `where`, with and, or and not; `--by` for a row for each group; `--as` for a column more. It takes CSV, TSV, Markdown tables, JSON lines and plain numbers, from files or a pipe, and several files as one table. Which row is the header is told by the one rule that all our tools go by.
   - *What it answers.* The number alone on a line, or a table with its header. On standard error it says what bears on the number: cells passed over, how many rows a `where` left, which row it took for the header, the rows and days of each of several files.
   - *What isn't there* is answered with what is: an unknown function with the nearest and the list of all, a function of Excel's that it lacks as that, a wrong column with the table's columns, a text that no row has with those that the column holds.
-  - *Not yet:* `.xlsx`, times, sums of days, and lookups between tables. Each says so.
+  - *Days* are written as everywhere (§31.5), `2025-03-14`, and never as the number that Excel has for one. `EDATE`, `EOMONTH`, `DATE`, `TODAY` and a day plus or minus a number answer as Excel does: a month after 31 January is the last day of February. A day less a day is a number of days, and an empty cell among days stays empty. `2025-03-14 + 24 months` is `EDATE`. A day whose month is a word has one meaning and is read, in an expression and in a table's cells: `14 March 2025`, `March 14, 2025`, `14 Mar 2025`, `14-Mar-2025`. The answer has it as `2025-03-14`. `3/4/2025` can be two days and is refused. `TODAY` is the day in the zone that `date` has in the same script, and the answer names it: the device's own, and UTC in our Harness, until a network has a zone of its own.
+  - *Not yet:* `.xlsx`, times, and lookups between tables. Each says so.
 - **What the tree can't hold** is said plainly. EVS has no owners, modes or device files, so `chown`, `chgrp`, `mkfifo` and `mknod` answer that, and `chmod` takes only what lets a file be read and run (`+x`, `755`, `644`), which every file here already is. A mode that would hide a file is refused, so that no script thinks it did. `shred` names what really erases (`ur evs erase`), and `ln` makes links in `/tmp` alone.
 - **What needs a real machine** isn't here: `ps`, `kill`, `nice`, `nohup`, `chroot`, `stty`, `mount`. Each names `--enclave`.
 
@@ -26858,6 +26861,8 @@ What was printed, or what the file holds, comes first and as it is. How a comman
 | `changed` | the script saved, moved or deleted something, under `/evs` or in its own `/tmp`, or meant to and didn't | the lines of §31.5, of the files as they stood before the script and stand after it, whatever it did between. Of `/tmp`, once a run, that the person doesn't see it |
 | `near` | a `grep`, `rg` or `find` of the script found nothing | what this run did to it, or else where it looked, what is nearest and how near. Two such searches at most |
 | `files` | files of the same name or the same columns were read or listed, a line of a table was printed without its columns, a file read has older versions, or folders alone were printed | a line for each |
+
+Nothing is said twice. `ur calc` over several files says on standard error how many rows and which days each has, so `files` leaves those out and says only what is left: the columns, and whether a row stands in both.
 
 The commands print what they always do. They are listened to as they read: `grep` and `rg` pass on each line that they looked at and `find` each name, so that a search in vain reads nothing twice. A line that was shown to nobody is only counted, in memory, and gone with the script. What a tool looks up of its own accord neither taints the run nor marks it, and what would is left out.
 

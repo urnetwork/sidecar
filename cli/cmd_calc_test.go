@@ -24,6 +24,8 @@ func TestUrCalcHere(t *testing.T) {
 		{args: []string{"sum(B)", "./sales.csv", "--by", "who"}, stdout: "who,sum(B)\nIlse,40.00\nOda,2.50\n"},
 		{args: []string{"max(n)"}, stdin: "n\n4\n7\n", stdout: "7\n"},
 		{args: []string{"sum(B)", "sale.csv"}, says: "there is no file sale.csv. In its folder: sales.csv", code: urExitUsage},
+		{args: []string{"edate(2025-01-31, 1)"}, stdout: "2025-02-28\n"},
+		{args: []string{"today() - today()"}, stdout: "0\n", says: " by this device's clock"},
 		{args: []string{"avrage(1)"}, says: "Nearest: average", code: urExitUsage},
 	} {
 		cli, _, _ := newTestUrCli("")

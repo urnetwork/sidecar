@@ -1053,8 +1053,8 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	for _, file := range alike {
 		said := []string{}
 		for i, fact := range file.facts {
-			// what all of them share sets none apart
-			if fact != "" && slices.ContainsFunc(alike, func(other *toldFile) bool { return other.facts[i] != fact }) {
+			// what all of them share sets none apart, and what the script printed of one, as ur calc does, is known
+			if fact != "" && !self.isPrinted(file.name, fact) && slices.ContainsFunc(alike, func(other *toldFile) bool { return other.facts[i] != fact }) {
 				said = append(said, fact)
 			}
 		}
@@ -1091,7 +1091,13 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 		}
 	}
 	if shared != "" {
-		blocks, counts = append(blocks, []string{"  " + shared}), append(counts, 0)
+		if slices.ContainsFunc(alike, func(file *toldFile) bool { return file.said != "" }) {
+			shared = "  " + shared
+		} else {
+			// no line above names them
+			shared = fmt.Sprintf("The %d tables have %s", len(alike), shared)
+		}
+		blocks, counts = append(blocks, []string{shared}), append(counts, 0)
 	}
 	for _, file := range files[:readCount] {
 		lines := []string{}
@@ -1117,6 +1123,18 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 		}
 	}
 	return harnessNoteText(blocks, counts, settings.HarnessNoteSettings)
+}
+
+// Whether the script's messages say a fact of a file by its name already: "/evs/notes/a.csv has 2 rows, 2025-03-14".
+func (self *harnessShellNoter) isPrinted(name string, fact string) bool {
+	for line := range strings.Lines(self.stderr) {
+		for part := range strings.SplitSeq(line, "; ") {
+			if _, said, ok := strings.Cut(part, name+" has "); ok && strings.Contains(" "+strings.TrimSpace(said)+",", " "+fact+",") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // What a line has to hold for a phrase to be in it, large and small letters aside, "" for one that is too short.
