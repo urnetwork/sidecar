@@ -32,7 +32,9 @@ func (self *programScheduleCatalog) overtakenChanges(deviceId Id, heads map[Id]*
 	// as they were written: the line's own copies stand after what a runner wrote
 	entries := map[Id]*programScheduleVersion{}
 	for _, version := range self.versions {
-		entries[version.entryId] = version
+		if held := entries[version.entryId]; held == nil || held.unchecked {
+			entries[version.entryId] = version
+		}
 	}
 	changed := func(version *programScheduleVersion) bool {
 		previous := entries[recordIdOf(version.body.GetReplaces())]
@@ -52,6 +54,7 @@ func (self *programScheduleCatalog) overtakenChanges(deviceId Id, heads map[Id]*
 		// the version that both devices had read
 		read := recordIdOf(change.body.GetReplaces())
 		for left[read] {
+			left[read] = false
 			read = recordIdOf(entries[read].body.GetReplaces())
 		}
 		var stands *programScheduleVersion
