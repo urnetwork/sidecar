@@ -604,8 +604,8 @@ func TestSocketSaysWhoseItIs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		uid, err := personOf(accepted)
-		if (err == nil) != (want != "") || err == nil && fmt.Sprint(uid) != want {
+		uid, folder, err := personOf(accepted)
+		if (err == nil) != (want != "") || err == nil && (fmt.Sprint(uid) != want || folder != filepath.Dir(listener.Addr().String())+"/") {
 			t.Errorf("%s: %d, %v", name, uid, err)
 		}
 		conn.Close()

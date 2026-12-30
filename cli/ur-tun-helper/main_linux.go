@@ -56,7 +56,7 @@ func run() error {
 		return errors.New("systemd passed another kind of connection")
 	}
 	defer conn.Close()
-	uid, err := personOf(conn)
+	uid, folder, err := personOf(conn)
 	if err != nil {
 		return err
 	}
@@ -67,17 +67,19 @@ func run() error {
 		<-terminate
 		conn.Close()
 	}()
-	return (&helper{uid: uid, kernel: &linuxKernel{busPath: "/run/dbus/system_bus_socket"}, runDirectory: "/run/ur-tun-helper"}).serve(conn)
+	return (&helper{uid: uid, kernel: &linuxKernel{busPath: "/run/dbus/system_bus_socket"}, runDirectory: folder}).serve(conn)
 }
 
-// Whose socket the connection came by: the number in its name.
-func personOf(conn *net.UnixConn) (uint32, error) {
-	name := filepath.Base(conn.LocalAddr().String())
+// Whose socket the connection came by, the number in its name, and the folder that every person's socket is in, which only
+// root can write to.
+func personOf(conn *net.UnixConn) (uint32, string, error) {
+	path := conn.LocalAddr().String()
+	folder, name := filepath.Split(path)
 	uid, err := strconv.ParseUint(strings.TrimSuffix(name, ".sock"), 10, 32)
-	if err != nil || name != fmt.Sprintf("%d.sock", uid) {
-		return 0, errors.New("a socket with no person's number")
+	if err != nil || name != fmt.Sprintf("%d.sock", uid) || !filepath.IsAbs(folder) {
+		return 0, "", errors.New("a socket with no person's number")
 	}
-	return uint32(uid), nil
+	return uint32(uid), folder, nil
 }
 
 // One run of the program. A test gives it a folder of its own and a kernel that only writes down what it is asked.

@@ -301,7 +301,7 @@ func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Don
 }
 
 // Puts exactly wanted on the tunnel, but an address that lies where another interface reaches, which would take that
-// host's place.
+// host's place, or that is this computer's own already.
 func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tunhelper.Done) {
 	refuse := func(address netip.Addr, err error) {
 		done.FailedCount += 1
@@ -323,7 +323,10 @@ func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tu
 			continue
 		}
 		err := error(unix.EADDRINUSE)
-		if !self.takenByOther(held, netip.PrefixFrom(address, address.BitLen())) {
+		whole := netip.PrefixFrom(address, address.BitLen())
+		if !self.takenByOther(held, whole) && !slices.ContainsFunc(held, func(other heldRoute) bool {
+			return other.Table == unix.RT_TABLE_LOCAL && other.kind == unix.RTN_LOCAL && other.To == whole && other.Index != self.index
+		}) {
 			err = self.helper.kernel.address(self.index, address, true)
 		}
 		if err != nil {

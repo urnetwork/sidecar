@@ -1,6 +1,6 @@
 // What outlives a tunnel if this program dies: the rules and the throws of default traffic, which name no interface. An
 // interface takes everything else along. One tunnel of all carries default traffic at a time, and holds the lock of a
-// file in /run/ur-tun-helper meanwhile, which goes with its program. Whoever gets the lock takes off what is there: a
+// file beside the sockets meanwhile, which goes with its program. Whoever gets the lock takes off what is there: a
 // run that died left it.
 
 package main
