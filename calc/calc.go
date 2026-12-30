@@ -10,7 +10,7 @@
 //	         that hold no number or the rows of each of several files, on standard error. All of it with --json
 //	limits   Settings: length, depth, digits, rows, time. No code is run, and nothing is read but what the call names
 //
-// lexer.go and parser.go read an expression, evaluate.go and functions*.go reckon it, table.go and sheet.go read tables,
+// lexer.go and parser.go read an expression, evaluate.go, functions*.go and days.go reckon it, table.go and sheet.go read tables,
 // words.go tells files and options from the expression, answer.go writes what comes of it.
 package calc
 

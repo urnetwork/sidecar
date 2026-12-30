@@ -273,7 +273,7 @@ func (self *evaluator) eachOf(one *node, wanted wanted, reckon func(values []val
 				if isPlaced {
 					return fail(failureValue, "%s holds %q, which is %s", self.sheet.cellName(column, row), shorten(values[j].text, self.settings), kind)
 				}
-				return fail(failureValue, "%q is %s%s", shorten(values[j].text, self.settings), kind, hintOf(values[j]))
+				return fail(failureValue, "%q is %s%s", shorten(values[j].text, self.settings), kind, self.hintOf(one, values[j]))
 			}
 			values[j] = number
 		}

@@ -93,9 +93,9 @@ func (self *evaluator) operateDays(one *node, left value, right value) value {
 	case isDays(left) && isDays(right) && isTaken:
 		return self.daysBetween(one, left, right)
 	case isDays(left) && isDays(right):
-		return fail(failureUnclear, "%s adds two days. A day less a day is how many days lie between them%s", self.source(one), hintOf(left, right))
+		return fail(failureUnclear, "%s adds two days. A day less a day is how many days lie between them%s", self.source(one), self.hintOf(one, left, right))
 	case isDays(right) && isTaken:
-		return fail(failureUnclear, "%s takes a day from a number%s", self.source(one), hintOf(right))
+		return fail(failureUnclear, "%s takes a day from a number%s", self.source(one), self.hintOf(one, right))
 	case isDays(right):
 		left, right = right, left
 	}
@@ -130,9 +130,11 @@ func (self *evaluator) daysBetween(one *node, end value, start value) value {
 	return eachDays(self, one, []value{end, start})
 }
 
-// What is said where a day of the expression stands for a number: 2025-10-14 is 2001 to one who takes away.
-func hintOf(values ...value) string {
-	if at := slices.IndexFunc(values, func(one value) bool { return one.isDay && one.kind == valueText }); 0 <= at {
+// What is said where a day that the expression names stands for a number: 2025-10-14 is 2001 to one who takes away.
+func (self *evaluator) hintOf(one *node, values ...value) string {
+	if at := slices.IndexFunc(values, func(value value) bool {
+		return value.isDay && value.kind == valueText && strings.Contains(self.source(one), value.text)
+	}); 0 <= at {
 		return ". " + values[at].text + " is read as a day. To take one number from another, put spaces around the sign"
 	}
 	return ""

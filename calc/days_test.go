@@ -42,7 +42,7 @@ func TestDaysAreAddedToAsInExcel(t *testing.T) {
 		{"2025-02-30 + 1", "there is no day 2025-02-30 (#VALUE!)"}, {"2025-03-14 * 2", "2025-03-14 is read as a day"}, {"\"soon\" + 1", "\"soon\" is neither a number nor a day"},
 		{"2025-03-14 + 1/0", "(#DIV/0!)"}, {"NOW()", "Nearest: today"}, {"datedif(2025-03-14, 2025-06-01, \"d\")", "Nearest: days"},
 		{"DATE_ADD(2025-03-14, 24)", "Nearest: edate(start, months), or a day + a number of days"}, {"5 + 24 months", "\"5\" isn't written as a day is"}, {"5 + 3 days", "\"5\" isn't written as a day is"},
-		{"24 months", "nothing stands between 24 and months"},
+		{"100 - today()", "100 - today() takes a day from a number\n"}, {"24 months", "nothing stands between 24 and months"},
 	} {
 		if answer := reckon("", nil, one[0]); answer.status == 0 || answer.out != "" || !strings.Contains(answer.err, one[1]) {
 			t.Errorf("%s = %q %q (%d), expected %s", one[0], answer.out, answer.err, answer.status, one[1])

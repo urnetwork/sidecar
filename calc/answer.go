@@ -405,7 +405,9 @@ func (self *run) tell(made *answerJson, facts *facts) []string {
 		made.Files = append(made.Files, fileJson{Path: one.name, ReadAs: one.format, Header: one.header != nil, Rows: len(one.rows), FirstDay: first, LastDay: last})
 		text := fmt.Sprintf("%s has %s", one.name, counted(len(one.rows), "row"))
 		if first != "" {
-			text += ", " + first + " to " + last
+			if text += ", " + first; last != first {
+				text += " to " + last
+			}
 		}
 		parts = append(parts, text)
 		notes = append(notes, one.notes...)
