@@ -173,6 +173,15 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		tool, spec, args = resolved.tool, resolved.spec, resolved.args
 		result.commandTool = spec.Name
 	}
+	placed, err := self.placeWrite(ctx, run, toolCall, tool, args)
+	if err != nil {
+		result.text = harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount)
+		result.isError = true
+		return result
+	}
+	if placed != nil {
+		tool, spec, args = placed.tool, placed.spec, placed.args
+	}
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments, resolvedCall.reading = spec.Name, args, nil
 	call := self.newLoopCall(run, &resolvedCall)
@@ -263,6 +272,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.files = ran.files
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
+	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
 	result.text = ran.result.Text

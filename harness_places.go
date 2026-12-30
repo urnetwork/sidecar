@@ -2,8 +2,8 @@
 
 // How the Harness's tools read and write places in the network's files (evs_repo_named.go), and what of the workspace's
 // own tools reaches them: read, ls, find and grep take a path of /evs or an address and go the way of evs_read, evs_list,
-// the file finder and rg, with their guard, grant, private mark, taint and receipts. Every other tool of the workspace
-// refuses such a path (harness_workspace_path.go).
+// the file finder and rg, with their guard, grant, private mark, taint and receipts, and write and edit that of evs_write
+// (harness_places_write.go). Every other tool of the workspace refuses such a path (harness_workspace_path.go).
 
 package sidecar
 
@@ -91,7 +91,7 @@ func harnessReadPlace(ctx context.Context, read *harnessReadArgs, documents File
 	if err != nil {
 		return nil, err
 	}
-	in := &harnessEvsReadIn{Path: read.Path, lines: &harnessReadLines{args: read, settings: call.agent.harness.settings, documents: documents}}
+	in := &harnessEvsReadIn{Path: read.Path, lines: (&harnessReadLines{args: read, settings: call.agent.harness.settings, documents: documents}).of}
 	return in.read(ctx, tool, call, network)
 }
 

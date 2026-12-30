@@ -606,6 +606,61 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 	return edit.execute(ctx, callId)
 }
 
+// The bytes of the file named so with the edits applied, and its text before and after them, as the edit's diff has both.
+func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte) (content []byte, before string, after string, err error) {
+	lines, isDocument, err := harnessDocumentLines(self.documents, name, data)
+	if err != nil {
+		return nil, "", "", err
+	}
+	raw := string(data)
+	if isDocument {
+		raw = lines
+	}
+	bom := ""
+	if strings.HasPrefix(raw, "\uFEFF") {
+		bom = "\uFEFF"
+		raw = strings.TrimPrefix(raw, bom)
+	}
+	crlf := false
+	if lf := strings.Index(raw, "\n"); 0 <= lf && 0 < lf && raw[lf-1] == '\r' {
+		crlf = true
+	}
+	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+	original := normalized
+	appendNewline := self.patch && !strings.HasSuffix(normalized, "\n")
+	if appendNewline {
+		original += "\n"
+	}
+	if self.patch {
+		for _, block := range self.Edits {
+			if at := strings.Index(original, block.OldText); at > 0 && original[at-1] != '\n' {
+				return nil, "", "", errors.New("patch context must match complete lines")
+			}
+		}
+	}
+	edited, err := harnessApplyEdits(original, self.Edits, name)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if appendNewline {
+		edited = strings.TrimSuffix(edited, "\n")
+	}
+	written := edited
+	if crlf {
+		written = strings.ReplaceAll(edited, "\n", "\r\n")
+	}
+	if err := harnessFileSyntax(ctx, name, bom+written); err != nil {
+		return nil, "", "", err
+	}
+	content = []byte(bom + written)
+	if isDocument {
+		if content, err = harnessDocumentWith(self.documents, name, data, written); err != nil {
+			return nil, "", "", err
+		}
+	}
+	return content, normalized, edited, nil
+}
+
 // Applies one validated edit in the workspace's mutation queue.
 func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*HarnessToolResult, error) {
 	edit := self
@@ -628,62 +683,16 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		if err != nil {
 			return fmt.Errorf("Could not edit file: %s. %v.", edit.Path, harnessMissingFile(ctx, workspace, held, err))
 		}
-		lines, isDocument, err := harnessDocumentLines(edit.documents, held, data)
+		content, before, after, err := edit.apply(ctx, held, data)
 		if err != nil {
 			return err
-		}
-		raw := string(data)
-		if isDocument {
-			raw = lines
-		}
-		bom := ""
-		if strings.HasPrefix(raw, "\uFEFF") {
-			bom = "\uFEFF"
-			raw = strings.TrimPrefix(raw, bom)
-		}
-		crlf := false
-		if lf := strings.Index(raw, "\n"); 0 <= lf && 0 < lf && raw[lf-1] == '\r' {
-			crlf = true
-		}
-		normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
-		original := normalized
-		appendNewline := edit.patch && !strings.HasSuffix(normalized, "\n")
-		if appendNewline {
-			original += "\n"
-		}
-		if edit.patch {
-			for _, block := range edit.Edits {
-				if at := strings.Index(original, block.OldText); at > 0 && original[at-1] != '\n' {
-					return errors.New("patch context must match complete lines")
-				}
-			}
-		}
-		edited, err := harnessApplyEdits(original, edit.Edits, edit.Path)
-		if err != nil {
-			return err
-		}
-		if appendNewline {
-			edited = strings.TrimSuffix(edited, "\n")
-		}
-		written := edited
-		if crlf {
-			written = strings.ReplaceAll(edited, "\n", "\r\n")
-		}
-		if err := harnessFileSyntax(ctx, edit.Path, bom+written); err != nil {
-			return err
-		}
-		content := []byte(bom + written)
-		if isDocument {
-			if content, err = harnessDocumentWith(edit.documents, held, data, written); err != nil {
-				return err
-			}
 		}
 		harnessKeepReviewBase(ctx, workspace, held)
 		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
 			return err
 		}
 		workspace.names.localActivity(ctx, callId, held, 3)
-		diff, firstChangedLine := harnessEditDiff(normalized, edited)
+		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
 		return nil
 	})

@@ -491,8 +491,8 @@ type harnessEvsReadIn struct {
 	Path    string `json:"path,omitempty"`
 	Version uint64 `json:"version,omitempty"`
 	Hit     string `json:"hit,omitempty"`
-	// read's call on a path of /evs, whose lines alone are returned; nil for the whole file
-	lines *harnessReadLines
+	// what a tool of the workspace takes of the file's bytes, whose answer is returned in their place; nil for all of them
+	lines func(name string, content []byte) (string, error)
 }
 
 // The lines that a read wants of a file.
@@ -502,7 +502,7 @@ type harnessReadLines struct {
 	documents FileDocuments
 }
 
-// The lines wanted of a file of this name, and of a document that holds none its text's.
+// The lines wanted of a file of this name, and of a document that holds none its text's (harnessEvsReadIn.lines).
 func (self *harnessReadLines) of(name string, content []byte) (string, error) {
 	lines, note, err := harnessReadableFile(self.documents, name, bytes.NewReader(content))
 	if err != nil {
@@ -1139,7 +1139,7 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 	}
 	text := content.buffer.String()
 	if self.lines != nil {
-		if text, err = self.lines.of(ref.Path, content.buffer.Bytes()); err != nil {
+		if text, err = self.lines(ref.Path, content.buffer.Bytes()); err != nil {
 			return nil, err
 		}
 	}

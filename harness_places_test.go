@@ -192,6 +192,7 @@ func TestHarnessReadAndLsTakeThePathsOfTheNetwork(t *testing.T) {
 			t.Errorf("%s reached the network's files for an agent that isn't given evs_read", name)
 		}
 	}
+	// outside a turn there is no evs_write for them to become (harness_places_write.go)
 	for _, one := range [][2]string{{"write", `{"path":"/evs/family/visits.md","content":"x"}`}, {"edit", `{"path":"/evs/family/visits.md","edits":[{"oldText":"one","newText":"x"}]}`}} {
 		if _, err := world.agentCall(t, append(held, one[0], HarnessToolEvsWrite), one[0], one[1]); err == nil || !strings.Contains(err.Error(), "evs_write") {
 			t.Errorf("%s: %v", one[0], err)

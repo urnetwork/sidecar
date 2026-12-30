@@ -27,6 +27,8 @@ type harnessTestEvsFile struct {
 
 // A repo as the evs tools' tests script it: files by path, and each write it took.
 type harnessTestEvsRepo struct {
+	// whose pushes this device's writes are
+	signer Id
 	repoId Id
 
 	stateLock sync.Mutex
@@ -154,7 +156,9 @@ func (self *harnessTestEvsRepo) WritePaths(ctx context.Context, args *EvsWritePa
 			delete(self.files, write.Path)
 		} else {
 			content, _ := io.ReadAll(io.NewSectionReader(write.Content, 0, write.Content.Size()))
-			self.files[write.Path] = &harnessTestEvsFile{content: content, info: &EvsFileInfo{Path: write.Path, Version: 4}}
+			// this sidecar's own push, with what the run was as it wrote
+			self.files[write.Path] = &harnessTestEvsFile{content: content, info: &EvsFileInfo{Path: write.Path, Version: 4, PushId: result.PushId, SignerSidecarId: self.signer,
+				Time: testHarnessTime, Size: uint64(len(content)), Provenance: &EvsPushProvenance{Tainted: args.Tainted}}}
 		}
 		result.PathVersions = append(result.PathVersions, 4)
 	}
@@ -263,6 +267,7 @@ func (self *harnessTestNetwork) addRepo(kind protocol.RepoKind) (Id, *harnessTes
 	defer self.stateLock.Unlock()
 	repoId := NewId()
 	repo := newHarnessTestEvsRepo(repoId)
+	repo.signer = self.identity.SidecarId
 	self.repoKinds[repoId] = kind
 	self.repos[repoId] = repo
 	return repoId, repo
