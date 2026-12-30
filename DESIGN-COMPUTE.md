@@ -26782,6 +26782,8 @@ What was printed, or what the file holds, comes first and as it is. How a comman
 | `near` | a `grep`, `rg` or `find` of the script found nothing | what this run did to it, or else where it looked, what is nearest and how near. Two such searches at most |
 | `files` | files of the same name or the same columns were read or listed, a line of a table was printed without its columns, a file read has older versions, or folders alone were printed | a line for each |
 
+Nothing is said twice. `ur calc` over several files says on standard error how many rows and which days each has, so `files` leaves those out and says only what is left: the columns, and whether a row stands in both.
+
 The commands print what they always do. They are listened to as they read: `grep` and `rg` pass on each line that they looked at and `find` each name, so that a search in vain reads nothing twice. A line that was shown to nobody is only counted, in memory, and gone with the script. What a tool looks up of its own accord neither taints the run nor marks it, and what would is left out.
 
 **When a command needs the person** (found while building). It waits by itself, the script ends there, and what it had printed is kept. A yes runs that one command and not the rest of the script, which nobody was shown.
