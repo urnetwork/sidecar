@@ -185,10 +185,9 @@ func TestInAppDaemonsGitReachesNoNetworkOutsideTheVpn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()", "GitLocalOnly: settings.Evs.GitLocalOnly})"} {
-		if strings.Count(string(source), line) != 1 {
-			t.Errorf("the daemon is without %q", line)
-		}
+	// the restore points' git reaches no network in any daemon (mcp's TestRestorePointReachesNoRemote)
+	if line := "settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()"; strings.Count(string(source), line) != 1 {
+		t.Errorf("the daemon is without %q", line)
 	}
 }
 
