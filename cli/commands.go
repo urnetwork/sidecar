@@ -512,6 +512,7 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 		self.printHelp(self.stdout)
 		return urExitOk
 	}
+	rest = urCommandFirst(rest)
 	if command, asked := self.helpAsked(rest); asked {
 		return self.commandHelp(ctx, command)
 	}

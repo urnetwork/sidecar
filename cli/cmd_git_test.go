@@ -35,8 +35,8 @@ func (self *testUrGitDaemon) register(daemon *sidecar.Daemon) {
 			self.stateLock.Lock()
 			self.params = append(self.params, params)
 			self.stateLock.Unlock()
-			if params.Args[0] == "rebase" {
-				return &sidecar.DaemonGitRunResult{Stderr: "git: 'rebase' is not supported by ur git; supported: add\n", ExitCode: 1}, nil
+			if name := params.Args[0]; name == "rebase" || name == "psuh" {
+				return &sidecar.DaemonGitRunResult{Stderr: "git: '" + name + "' is not supported by ur git; supported: add\n", ExitCode: 1}, nil
 			}
 			return &sidecar.DaemonGitRunResult{Stdout: "On branch main\n", Stderr: "a warning\n", ExitCode: 0}, nil
 		}},
@@ -73,6 +73,11 @@ func TestUrGitPassesArgvAndExitStatus(t *testing.T) {
 	if !strings.Contains(stderr.String(), "not supported by ur git") || fake.params[1].Network != "home" || strings.Join(fake.params[1].Args, "|") != "rebase|-i|HEAD~2" {
 		t.Fatalf("ur git --network: %+v, %q", fake.params[1], stderr.String())
 	}
+	stderr.Reset()
+	if code := testUrRun(cli, "git", "psuh"); code != 1 || !strings.HasSuffix(stderr.String(), "\nhint: did you mean ur git push?\n") {
+		t.Fatalf("ur git psuh: %d, %q", code, stderr.String())
+	}
+	fake.params = fake.params[:2]
 	// a flag of git's own before any command is git's to answer; help is ur's (help_test.go)
 	if code := testUrRun(cli, "git", "--version"); code != 0 || len(fake.params) != 3 || strings.Join(fake.params[2].Args, "|") != "--version" {
 		t.Fatalf("ur git --version: %d, %+v", code, fake.params)
@@ -134,7 +139,7 @@ func TestUrGitRecordsAnUnavailableWorktreeNetworkInProcessRing(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli(started.socketPath)
 	cli.cwd = func() (string, error) { return dir, nil }
 	if code := testUrRun(cli, "git", "fetch", "origin", "CANARY-retired-ref"); code != 128 ||
-		stdout.Len() != 0 || !strings.Contains(stderr.String(), "no network: enroll one with ur login") {
+		stdout.Len() != 0 || !strings.Contains(stderr.String(), "nobody is signed in on this computer yet: run ur login") {
 		t.Fatalf("the stale worktree answered %d, %q and %q", code, stdout.String(), stderr.String())
 	}
 	log, ok := settings.SupportLog.(*sidecar.SupportLog)

@@ -32,6 +32,8 @@ const urHelpSignIn = "You aren't signed in on this computer yet: ur login does t
 var (
 	urHelpValue  = regexp.MustCompile(`(--[a-z-]+) (<[^>]+>)`)
 	urHelpChoice = regexp.MustCompile(`<[^<>]*\|[^<>]*>`)
+	// Arguments that the word help can't be: ids, numbers, addresses, and names from a list of ours.
+	urHelpNoWord = regexp.MustCompile(`^<(?:(?:[a-z]+[_-])*id|usd|count|n|seats|port|ip|email|url|harness|provider|program)>$`)
 )
 
 // Every command of ur, by its first word: those registered, and the ones that agents have in a run, which a terminal
@@ -112,11 +114,12 @@ func (self *urCli) helpAsked(args []string) (command []string, ok bool) {
 	if len(args) == 0 {
 		return nil, false
 	}
-	if args[0] == "help" {
-		return urPlainWords(args[1:]), true
-	}
-	if urhelp.Asked(args[:1]) {
-		return urPlainWords(args), true
+	if args[0] == "help" || urhelp.Asked(args[:1]) {
+		words := urPlainWords(args)
+		for 0 < len(words) && words[0] == "help" {
+			words = words[1:]
+		}
+		return words, true
 	}
 	registered, name := urCommands[args[0]], args[0]
 	if registered != nil && registered.raw != nil {
@@ -153,10 +156,25 @@ func urHelpWord(args []string) (command []string, ok bool) {
 	}
 	// ur harness takes any prompt, but not the one word help, nor that with one of its commands
 	isHarnessHelp := args[0] == "harness" && at == 1 && (len(args) == 2 || len(args) == 3 && urHarnessSubcommands[args[2]] != nil)
-	if before, rest := root.Match(args[:at]); 0 < len(rest) || before.Takes("help") && !isHarnessHelp {
+	before, rest := root.Match(args[:at])
+	if 0 < len(rest) {
 		return nil, false
 	}
-	return urHelpPath(slices.Delete(slices.Clone(args), at, at+1)), true
+	without := slices.Delete(slices.Clone(args), at, at+1)
+	if urHelpIsArgument(before) && !isHarnessHelp {
+		// as in ur run help, which lacks what a run has to have
+		if _, rest := root.Match(without); 0 < len(rest) || urParses(args) == nil {
+			return nil, false
+		}
+	}
+	return urHelpPath(without), true
+}
+
+// Whether help may stand as the first word past command's own.
+func urHelpIsArgument(command *urhelp.Command) bool {
+	return slices.ContainsFunc(command.Forms, func(form *urhelp.Form) bool {
+		return slices.Contains(form.Words, "help") || 0 < len(form.Arguments) && !urHelpNoWord.MatchString(form.Arguments[0])
+	})
 }
 
 // words without options.
@@ -176,6 +194,9 @@ func urRawHelpAsked(name string, args []string) (command []string, ok bool) {
 		// anything after the first word may be Claude Code's
 		return whole, urhelp.Asked(args[:1])
 	case "ls", "cat", "grep":
+		if _, args = takeUrNetwork(args); len(args) == 0 {
+			return nil, false
+		}
 		// -h with more is ls's sizes, and grep's names left out
 		asks := func(word string) bool { return urhelp.Asked([]string{word}) && (word != "-h" || len(args) == 1) }
 		return whole, asks(args[0]) || asks(last) && !slices.Contains(args, "--") || name != "grep" && len(args) == 1 && last == "help"
@@ -189,6 +210,12 @@ func urRawHelpAsked(name string, args []string) (command []string, ok bool) {
 		}
 		if name == "jj" && (args[0] == "setup" || args[0] == "agents") {
 			return append(whole, args[0]), urhelp.Asked(args)
+		}
+		if last == "help" && !strings.HasPrefix(args[len(args)-2], "-") {
+			// ur git stash help: a command that has others below it takes no such word, but as an option's value
+			if group, rest := urHelpCommand(name).Match(append(whole, args[:len(args)-1]...)); len(rest) == 0 && 1 < len(group.Path) && 0 < len(group.Commands) {
+				return group.Path, true
+			}
 		}
 		inner, asked, _ := sidecar.GitCommandHelp(name == "jj", args)
 		if !asked {
@@ -243,6 +270,9 @@ func (self *urCli) commandHelp(ctx context.Context, words []string) int {
 		inner, asked, err := sidecar.GitCommandHelp(words[0] == "jj", append(slices.Clone(words[1:]), "--help"))
 		if !asked && err != nil {
 			fmt.Fprintln(self.stderr, err)
+			if near := command.Nearest(rest[0]); near != "" {
+				fmt.Fprintf(self.stderr, "hint: did you mean %s?\n", near)
+			}
 			return urExitUsage
 		}
 		command, rest = root.Match(append([]string{words[0]}, inner...))
@@ -266,7 +296,12 @@ func (self *urCli) wrongUse(args []string) int {
 		return self.unknownCommand(args)
 	}
 	command, _ := root.Match(args)
-	fmt.Fprintf(self.stderr, "%s\n\nUsage:\n%s\n%s -h tells more\n", urTerminalText(urhelp.Problem(root, command, args)), command.Usage(), command.Name())
+	return self.refuse(command, urhelp.Problem(root, command, args))
+}
+
+// said is what is wrong, in one line.
+func (self *urCli) refuse(command *urhelp.Command, said string) int {
+	fmt.Fprintf(self.stderr, "%s\n\nUsage:\n%s\n%s -h tells more\n", urTerminalText(said), command.Usage(), command.Name())
 	return urExitUsage
 }
 
@@ -282,8 +317,14 @@ func (self *urCli) unknownCommand(words []string) int {
 	}
 	slices.Sort(names)
 	said := fmt.Sprintf("ur has no command %q", words[0])
-	if near := urhelp.Nearest(words[0], names); near != "" {
+	near, inner := urhelp.Nearest(words[0], names), strings.Fields(words[0])
+	switch {
+	case strings.HasPrefix(words[0], "-"):
+		said = fmt.Sprintf("ur has no option %s: a command's own options come after it", words[0])
+	case near != "":
 		said += ": did you mean ur " + near + "?"
+	case 1 < len(inner) && slices.Contains(names, inner[0]):
+		said += ": did you mean ur " + strings.Join(inner, " ") + ", without the quotes?"
 	}
 	fmt.Fprintf(self.stderr, "%s\n\nur -h lists every command\n", urTerminalText(said))
 	return urExitUsage
@@ -292,7 +333,7 @@ func (self *urCli) unknownCommand(words []string) int {
 // Every command, by what a person wants to do.
 func (self *urCli) printHelp(out io.Writer) {
 	notice := ""
-	if !urSetupHasState(self) {
+	if !self.container && !urSetupHasNetwork(self) {
 		// known by the instance's own file alone, so that help asks no daemon
 		notice = urHelpSignIn
 	}

@@ -98,6 +98,9 @@ func (self *urCli) runHarnessCommand(ctx context.Context, args []string, usage s
 	}
 	reply := &sidecar.HarnessCommandReply{}
 	if err := self.callDaemon(ctx, sidecar.HarnessDaemonMethodCommand, params, false, reply); err != nil {
+		if refused, ok := errors.AsType[*sidecar.DaemonRpcError](err); ok && strings.HasPrefix(refused.Message, "Usage: ") {
+			return self.wrongUse(args)
+		}
 		return self.commandExit(args[0], err)
 	}
 	if err := urPrintHarnessCommand(self.stdout, reply, wantJson); err != nil {

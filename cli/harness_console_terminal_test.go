@@ -60,7 +60,7 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		{name: "redirected output prints help", stdinTty: true, code: urExitOk, out: "Start here:"},
 		{name: "two terminals print help", stdinTty: true, stdoutTty: true, code: urExitOk, out: "Start here:"},
 		{name: "ur mcp uses MCP", args: []string{"mcp"}, mode: sidecar.DaemonModeMcp, code: urExitFailed},
-		{name: "plain by itself is nothing", args: []string{"--plain"}, stdinTty: true, stdoutTty: true, code: urExitUsage, diagnosis: "ur has no command \"--plain\""},
+		{name: "plain by itself is nothing", args: []string{"--plain"}, stdinTty: true, stdoutTty: true, code: urExitUsage, diagnosis: "ur has no option --plain: "},
 		{name: "plain of an instance", args: []string{"harness", "--plain", "--instance", "console-fixture"}, stdinTty: true, stdoutTty: true,
 			mode: sidecar.DaemonModeControl, vault: true, instance: "console-fixture", code: urExitFailed},
 		{name: "explicit plain", args: []string{"harness", "--plain"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},

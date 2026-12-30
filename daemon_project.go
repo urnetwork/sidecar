@@ -471,7 +471,7 @@ type DaemonNetworkError struct {
 func (self *DaemonNetworkError) Error() string {
 	switch self.Reason {
 	case "none":
-		return "no network: enroll one with ur login"
+		return "nobody is signed in on this computer yet: run ur login"
 	case "project":
 		return "the project's .ur does not parse: fix it, or name the network"
 	case "unknown":

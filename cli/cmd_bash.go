@@ -16,29 +16,6 @@ import (
 // serves it (sidecar.Daemon.HumanBashMethod) and binds it to its caller.
 const urBashMethod = sidecar.HumanBashMethod
 
-const urBashUsage = `Usage:
-  ur bash [--network=<net>]
-  ur bash [--network=<net>] <script> [<argument>...]
-  ur bash [--network=<net>] -c <script> [<name> [<argument>...]]
-  ur bash [--network=<net>] <file> [<argument>...]
-  ur bash [--network=<net>] < <file>
-  ur bash --enclave[=<name>] [--network=<net>] [--] <command>
-  ur bash --missing[=(on|off)] [--network=<net>]
-
-Runs a bash script inside ur. Its files are the network's: /evs/<name> is a repository, and /tmp is this computer's
-own /tmp. It has the Unix commands and every command of ur by its plain name, and starts no program.
-
-Without a script, in a terminal, it is a shell to type in: help lists what is there, and exit leaves.
-
-  buffer ... sync   hold the changes between them, and save them together
-
-With --enclave it runs one command with real bash in your enclave, which a script that asks you for a value has to.
-
---missing=on tells URnetwork which commands your scripts asked for that ur bash doesn't have, once a day: public names
-like ffmpeg and how often, never an argument, a script or who you are. It is off until you turn it on, for the session
-you are in or else for new ones. --missing alone shows what waits and what was sent.
-`
-
 // Registers the same caller and daemon path on every desktop.
 func init() {
 	registerUrCommand(&urCommand{
@@ -120,20 +97,17 @@ func parseUrBash(args []string) (*urBashArgs, error) {
 func runUrBash(ctx context.Context, cli *urCli, args []string) int {
 	parsed, err := parseUrBash(args)
 	if err != nil {
-		fmt.Fprintf(cli.stderr, "ur bash: %s\n\n%s", err, urBashUsage)
-		return urExitUsage
+		return cli.refuse(urHelpCommand("bash"), "ur bash: "+err.Error())
 	}
 	if parsed.help {
-		fmt.Fprint(cli.stdout, urBashUsage)
-		return urExitOk
+		return cli.commandHelp(ctx, []string{"bash"})
 	}
 	if parsed.missing {
 		return cli.commandExit("bash", runUrBashMissing(ctx, cli, parsed))
 	}
 	if parsed.enclave {
 		if !parsed.hasScript || 0 < len(parsed.words) {
-			fmt.Fprint(cli.stderr, urBashUsage)
-			return urExitUsage
+			return cli.refuse(urHelpCommand("bash"), "ur bash --enclave takes one command, in quotes")
 		}
 		return cli.commandExit("bash", runUrBashInEnclave(ctx, cli, &sidecar.HumanBashParams{Network: parsed.network, Enclave: parsed.place, Command: parsed.script}))
 	}

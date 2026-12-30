@@ -142,7 +142,7 @@ func TestUrProgramListsSavedFavorites(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	if code := cli.main(world.ctx, []string{"ur", "program", "ls", "--favorites"}); code == urExitOk || stdout.Len() != 0 ||
-		!strings.Contains(stderr.String(), "no network") {
+		!strings.Contains(stderr.String(), "nobody is signed in") {
 		t.Fatalf("unhosted favorites exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }

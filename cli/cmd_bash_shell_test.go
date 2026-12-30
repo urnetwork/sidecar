@@ -81,7 +81,7 @@ func TestUrShellKeepsWhatALineDoes(t *testing.T) {
 		{"f there; alias ll='ls -1'", "hi there\n/evs/notes $"},
 		{"ll", "2026\ntodo.md\n/evs/notes $"},
 		{"ls", "2026  todo.md\n/evs/notes $"},
-		{"echo new > made; ur share", "ur share: daemon rpc -32002: shares were asked for\n/evs/notes $"},
+		{"echo new > made; ur share", "ur share: shares were asked for\n/evs/notes $"},
 		{"nosuch", "bash: nosuch: command not found\n/evs/notes $"},
 		{"echo $?; cd 2026", "127\n/evs/notes/2026 $"},
 		{"fi", "bash: syntax error near unexpected token `fi'\n/evs/notes/2026 $"},
@@ -381,6 +381,11 @@ func TestUrShellEndsFromOutside(t *testing.T) {
 	}
 }
 
+// What a wrong use of ur bash ends with.
+func testUrBashUsage() string {
+	return "\n\nUsage:\n" + urHelpCommand("bash").Usage() + "\nur bash -h tells more\n"
+}
+
 // ur bash without a script is the shell only where a person has a terminal at both ends. An empty input is an empty
 // script, as bash has it.
 func TestUrBashWithoutAScript(t *testing.T) {
@@ -391,7 +396,7 @@ func TestUrBashWithoutAScript(t *testing.T) {
 	}{
 		{code: urExitOk},
 		{stdout: true, code: urExitOk},
-		{stdin: true, says: urBashUsage, code: urExitUsage},
+		{stdin: true, says: "ur bash is a shell to type in only where its output is the terminal too: give it a script" + testUrBashUsage(), code: urExitUsage},
 		{stdin: true, stdout: true, says: "ur bash: no terminal in this test\n", code: urExitFailed},
 	} {
 		_, socketPath := startTestScriptDaemon(t)

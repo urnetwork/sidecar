@@ -72,6 +72,10 @@ func runUrGitFront(ctx context.Context, cli *urCli, named string, args []string,
 			network, args = args[1], args[2:]
 		}
 	}
+	if len(args) == 0 {
+		fmt.Fprintf(cli.stderr, "%s needs one of its commands, such as status, commit or log\n\n%s -h lists them\n", named, named)
+		return urExitUsage
+	}
 	dir, err := cli.cwd()
 	if err != nil {
 		fmt.Fprintf(cli.stderr, "%s: the working directory does not read: %s\n", named, err)
@@ -80,10 +84,26 @@ func runUrGitFront(ctx context.Context, cli *urCli, named string, args []string,
 	reply := &sidecar.DaemonGitRunResult{}
 	params := &sidecar.DaemonGitRunParams{Args: append([]string{}, args...), Jj: jj, Dir: dir, Network: network}
 	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodGitRun, params, false, reply); err != nil {
-		fmt.Fprintf(cli.stderr, "%s: %s\n", named, urTerminalText(sidecar.RedactCredentials(err.Error())))
+		fmt.Fprintf(cli.stderr, "%s: %s\n", named, urTerminalText(urPlainReason(sidecar.RedactCredentials(err.Error()))))
 		return urExitFailed
 	}
 	io.WriteString(cli.stdout, reply.Stdout)
 	io.WriteString(cli.stderr, reply.Stderr)
+	if near := urNearGitCommand(args, jj); near != "" && reply.ExitCode != urExitOk {
+		fmt.Fprintf(cli.stderr, "hint: did you mean %s?\n", near)
+	}
 	return reply.ExitCode
+}
+
+// The command that args' first word that is none is a slip of, as ur git push for psuh. "" for none.
+func urNearGitCommand(args []string, jj bool) string {
+	name := "git"
+	if jj {
+		name = "jj"
+	}
+	command, rest := urHelpCommand(name).Match(append([]string{name}, args...))
+	if len(rest) == 0 || len(command.Commands) == 0 {
+		return ""
+	}
+	return command.Nearest(rest[0])
 }

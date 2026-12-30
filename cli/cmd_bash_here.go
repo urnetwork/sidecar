@@ -68,8 +68,7 @@ func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
 	isTyped := !parsed.hasScript && cli.stdinIsTerminal != nil && cli.stdinIsTerminal()
 	if isTyped && !cli.stdoutIsTerminal() {
 		// a script typed blind is nobody's wish
-		fmt.Fprint(cli.stderr, urBashUsage)
-		return urExitUsage
+		return cli.refuse(urHelpCommand("bash"), "ur bash is a shell to type in only where its output is the terminal too: give it a script")
 	}
 	if script == "" && !parsed.hasScript && !isTyped {
 		return urExitOk
@@ -136,7 +135,7 @@ func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
 	evs := &scriptevs.Evs{
 		Network: place.network, Ask: self.confirmScriptChanges, Say: func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) },
 		Call: func(ctx context.Context, method string, params any, result any) error {
-			return self.callDaemon(ctx, method, params, false, result)
+			return self.callForScript(ctx, method, params, result)
 		},
 		Copy: func(ctx context.Context, repoId sidecar.Id) error {
 			_, err := session.copyOf(ctx, repoId)
@@ -154,6 +153,14 @@ func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
 		Commands: session.commands(), Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
 		Name: place.name, Words: place.words, IsFile: place.isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}
+}
+
+// Asks the daemon for a command of the script, which prints an error as it is, beside a file's name.
+func (self *urCli) callForScript(ctx context.Context, method string, params any, result any) error {
+	if err := self.callDaemon(ctx, method, params, false, result); err != nil {
+		return &urPlainError{err: err}
+	}
+	return nil
 }
 
 // The script's text and the name its messages begin with: the word itself, the file it
@@ -260,12 +267,7 @@ func (self *urScript) missing(name string) string {
 // The tunnel as the daemon shows it to whoever runs the script.
 func (self *urScript) interfaces(ctx context.Context) ([]*bash.Interface, error) {
 	view := &sidecar.TunnelView{}
-	err := self.cli.callDaemon(ctx, urMethodTunStatus, &urTunParams{Network: self.network}, false, view)
-	if refused, ok := errors.AsType[*sidecar.DaemonRpcError](err); ok {
-		// the reason alone, as that this device is in no network
-		return nil, errors.New(refused.Message)
-	}
-	if err != nil {
+	if err := self.cli.callForScript(ctx, urMethodTunStatus, &urTunParams{Network: self.network}, view); err != nil {
 		return nil, err
 	}
 	return scriptevs.Interfaces(view), nil
