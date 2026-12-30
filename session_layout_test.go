@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -138,6 +139,19 @@ func (self *testSessionWriter) pump() {
 	if err := self.writer.pump(self.t.Context(), false); err != nil {
 		self.t.Fatal(err)
 	}
+}
+
+// The bytes of a held body that its document holds, which a listing leaves there: listed has their size alone.
+func (self *testSessionWriter) heldBody(listed *recordHeldBody) []byte {
+	self.t.Helper()
+	held, err := self.writer.readHeldBody(self.logId, listed.Counter)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if len(listed.SealedBody) != 0 || len(held.SealedBody) == 0 || listed.byteCount() != int64(len(held.SealedBody)) {
+		self.t.Fatalf("body %d is listed with %d bytes and a size of %d, and holds %d", listed.Counter, len(listed.SealedBody), listed.byteCount(), len(held.SealedBody))
+	}
+	return held.SealedBody
 }
 
 // A root session node of text.
@@ -311,6 +325,7 @@ func TestSessionHeldBodyLeavesItsHeaderToGo(t *testing.T) {
 	if err != nil || len(held) != 1 || held[0].Seq != 1 || held[0].Counter != 1 {
 		t.Fatalf("held %v: %v", held, err)
 	}
+	body := session.heldBody(held[0])
 	session.writer.holdBodies = nil
 	session.append(RecordKindModelCall, &protocol.ModelCallBody{Model: "local-gemma-3n-e4b-low"})
 	if err := session.writer.Flush(t.Context()); err != nil {
@@ -321,7 +336,7 @@ func TestSessionHeldBodyLeavesItsHeaderToGo(t *testing.T) {
 	if len(pushes) == 2 && len(pushes[1].Bodies) == 1 {
 		carried, _ = RecordStreamBytes(pushes[1].Bodies[0].Body)
 	}
-	if len(pushes) != 2 || len(pushes[1].Bodies) != 1 || pushes[1].Bodies[0].Path != "s/0/0/1" || !bytes.Equal(carried, held[0].SealedBody) {
+	if len(pushes) != 2 || len(pushes[1].Bodies) != 1 || pushes[1].Bodies[0].Path != "s/0/0/1" || !bytes.Equal(carried, body) {
 		t.Fatalf("the held body did not ride the next push: %d pushes", len(pushes))
 	}
 	if held, err := session.writer.heldBodies(session.logId); err != nil || len(held) != 0 {
@@ -354,6 +369,7 @@ func TestSessionReleasedBodiesLeaveAlone(t *testing.T) {
 	if err != nil || len(bodies) != 2 {
 		t.Fatalf("held %v: %v", bodies, err)
 	}
+	wholes := [][]byte{session.heldBody(bodies[0]), session.heldBody(bodies[1])}
 	session.writer.releaseBodies(session.logId)
 	if pushes := flush(); pushes != 1 {
 		t.Fatalf("a release under a hold made %d pushes", pushes-1)
@@ -386,7 +402,7 @@ func TestSessionReleasedBodiesLeaveAlone(t *testing.T) {
 	}
 	for i, body := range push.Bodies {
 		carried, err := RecordStreamBytes(body.Body)
-		if want, _ := RecordBodyPath(bodies[i].Counter); err != nil || body.Path != want || !bytes.Equal(carried, bodies[i].SealedBody) {
+		if want, _ := RecordBodyPath(bodies[i].Counter); err != nil || body.Path != want || !bytes.Equal(carried, wholes[i]) {
 			t.Fatalf("body %d left at %s: %v", i, body.Path, err)
 		}
 	}
@@ -427,5 +443,44 @@ func TestSessionComponentRegistered(t *testing.T) {
 	journal, err := (&Sidecar{}).SessionJournal()
 	if journal != nil || !errors.Is(err, ErrComputeComponentUnavailable) {
 		t.Errorf("a Sidecar not started gave %v, %v", journal, err)
+	}
+}
+
+// What waits here may be all of the spool's budget, 1 GiB by default. A listing of it, and a plan of its oldest, hold one
+// body at a time (owner decision 815).
+func TestSessionHeldBodiesListWorkingSet(t *testing.T) {
+	if evsHeapProbeInChild(t) {
+		return
+	}
+	session := newTestSessionWriter(t)
+	const count, byteCount = 64, 256 * 1024
+	for i := range count {
+		content, err := json.Marshal(&recordHeldBody{Version: recordHeldBodyVersion, LogId: session.logId, Seq: uint64(i + 1), Counter: uint64(i + 1),
+			SealedBody: bytes.Repeat([]byte{byte(i + 1)}, byteCount)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.writer.chain.writeFile(recordHeldBodyName(session.logId, uint64(i+1)), content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var held []*recordHeldBody
+	plan := &recordPushPlan{LogId: session.logId}
+	var planned bool
+	var err, planErr error
+	growth := evsHeapGrowthHeld(t, func() {
+		held, err = session.writer.heldBodies(session.logId)
+		planned, planErr = session.writer.planHeldBodies(plan)
+	})
+	if err != nil || len(held) != count || planErr != nil || !planned || len(plan.Bodies) == 0 {
+		t.Fatalf("%d bodies listed, %d planned: %v, %v", len(held), len(plan.Bodies), err, planErr)
+	}
+	for i, body := range held {
+		if body.Counter != uint64(i+1) || body.byteCount() != byteCount {
+			t.Fatalf("row %d is of body %d with a size of %d", i, body.Counter, body.byteCount())
+		}
+	}
+	if evsTestWorkingSetByteCount <= growth {
+		t.Fatalf("a listing of %d bytes grew the live heap by %d bytes", count*byteCount, growth)
 	}
 }

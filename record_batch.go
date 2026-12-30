@@ -1542,6 +1542,8 @@ type recordHeldBody struct {
 	// a sealed body in its held file in place of SealedBody, which is then empty: its size and SHA-256
 	SealedBodyByteCount int64  `json:"sealed_body_byte_count,omitempty"`
 	SealedBodySha256    []byte `json:"sealed_body_sha256,omitempty"`
+	// The size of a sealed body its document holds, in a listing's row, which leaves the bytes there.
+	listedByteCount int64
 }
 
 // A held body's file name, beside its document's.
@@ -1562,7 +1564,7 @@ func (self *recordHeldBody) byteCount() int64 {
 	if self.SealedBodyByteCount != 0 {
 		return self.SealedBodyByteCount
 	}
-	return int64(len(self.SealedBody))
+	return max(self.listedByteCount, int64(len(self.SealedBody)))
 }
 
 // A held body's file name: its counter in 20 decimal digits, so a listing sorts by counter.
@@ -1623,26 +1625,37 @@ func (self *recordWriter) unsentBodyCount() (int, error) {
 	return count, nil
 }
 
-// Every body of logId the writer holds, by counter.
+// Every body of logId the writer holds, by counter, none with its bytes: what waits may be all of a spool's budget
+// (SidecarIngestSettings.SpoolByteCount), so one body is read at a time. readHeldBody reads one whole.
 func (self *recordWriter) heldBodies(logId Id) ([]*recordHeldBody, error) {
+	return self.oldestHeldBodies(logId, math.MaxInt)
+}
+
+// heldBodies' first count.
+func (self *recordWriter) oldestHeldBodies(logId Id, count int) ([]*recordHeldBody, error) {
 	entries, err := self.store.List(recordHeldBodyDirectory + "/" + recordChainIdText(logId) + "/")
 	if err != nil {
 		return nil, err
 	}
-	held := []*recordHeldBody{}
+	counters := []uint64{}
 	for _, entry := range entries {
 		name := entry.Name[strings.LastIndexByte(entry.Name, '/')+1:]
 		counter, err := strconv.ParseUint(name, 10, 64)
 		if err != nil || recordHeldBodyName(logId, counter) != entry.Name {
 			return nil, fmt.Errorf("%w: a held body named %q", ErrRecordChainCorrupt, entry.Name)
 		}
+		counters = append(counters, counter)
+	}
+	slices.Sort(counters)
+	held := []*recordHeldBody{}
+	for _, counter := range counters[:min(len(counters), count)] {
 		body, err := self.readHeldBody(logId, counter)
 		if err != nil {
 			return nil, err
 		}
+		body.listedByteCount, body.SealedBody = int64(len(body.SealedBody)), nil
 		held = append(held, body)
 	}
-	slices.SortFunc(held, func(a *recordHeldBody, b *recordHeldBody) int { return cmp.Compare(a.Counter, b.Counter) })
 	return held, nil
 }
 
@@ -1730,14 +1743,14 @@ func (self *recordWriter) bodiesStay(logId Id, own bool) bool {
 // Adds to plan, a stream push, the oldest bodies the writer holds for its log that fit it and the store's room: their
 // headers went before. The answer is whether any are held at all.
 func (self *recordWriter) planHeldBodies(plan *recordPushPlan) (bool, error) {
-	held, err := self.heldBodies(plan.LogId)
+	held, err := self.oldestHeldBodies(plan.LogId, recordPushEntryCount(self.settings))
 	if err != nil || len(held) == 0 {
 		return false, err
 	}
 	// Only the oldest fitting prefix can join a new plan. The writer's own
 	// entries already count in the journal. These bodies no longer do.
 	room := plan.afterIngested(self.historyBytesLeft(plan.LogId))
-	for _, body := range held[:min(len(held), recordPushEntryCount(self.settings))] {
+	for _, body := range held {
 		if room >= 0 {
 			if body.byteCount() >= room {
 				break
