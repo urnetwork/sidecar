@@ -17,7 +17,8 @@
 // before its first byte or in its middle (sendRead), after ReadRetryWait, so a clone or a fetch goes on over a network
 // that drops, a read of long ranges from where its answer was cut (evs_read_resume.go); a store it never reached it
 // reports at once, and what a holder's link lost is the link's to tell (storage_current_remote.go), a read on a stream
-// from before the holder restarted going once more on a new one (askStoreAgain).
+// from before the holder restarted going once more on a new one (askStoreAgain), as one does whose answer the link lost
+// in its middle, which net/http sends no second time (asksAgain).
 // Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
 // each with its same bytes (§11.8's retry id row).
 //
@@ -1052,9 +1053,17 @@ func (self *evsHttp) sendReadCounted(ctx context.Context, call *evsCall, attempt
 	}
 }
 
-// Whether a read's answer was lost with its connection to hosted evs, and may be asked for once more.
+// Whether a read's answer was lost with its connection, and may be asked for once more. Of a store that another device
+// holds only one that had begun is, since the link and net/http ask for the others: the holder may have restarted, and the
+// next dial says so of one that is away.
 func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
-	return call.retry && self.answerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
+	if !call.retry || !self.answerLost(err) {
+		return false
+	}
+	if self.currentEndpoint().peerAuthenticated {
+		return errors.Is(err, ErrEvsReplyCut) && attempt < self.settings.HolderReadRetryCount
+	}
+	return attempt < self.settings.ReadRetryCount
 }
 
 // Whether api answered a read's token exchange with a 429 or a 5xx, which refuse nothing, as an api that has just started
