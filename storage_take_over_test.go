@@ -752,6 +752,47 @@ func TestStorageTakeEntries(t *testing.T) {
 	}
 }
 
+// The device that took the storage over starts again, and its keychain isn't read yet or stays locked: the taking over it still holds waits
+// until the device knows who it is, and nothing is judged as somebody else's meanwhile.
+func TestAnOpenTakingOverWaitsWhileTheDeviceKnowsNoIdentity(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	sidecar := take.device.sidecar
+	// the storage went on to another device long ago, so the first look that this device makes as itself ends the record
+	if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Take = &storageTake{
+			Ask: take.ask(), AskerId: take.world.net.owner.sidecarId, Directory: bytes.Clone(record.Own.Directory), Stage: storageTakeOpen,
+			Head: newStorageStatePin(take.world.net.log.Pin()), OpenedMs: sidecar.clock.Now().Add(-storageTakeDoneTime).UnixMilli(),
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setIdentity := func(identity *SidecarIdentity) {
+		sidecar.stateLock.Lock()
+		defer sidecar.stateLock.Unlock()
+		sidecar.identity = identity
+	}
+	identity := sidecar.currentIdentity()
+	setIdentity(nil)
+	if wait, busy := sidecar.storageTakeOverPass(t.Context()); wait != sidecar.storageCopies().settings.LookInterval || !busy {
+		t.Errorf("a pass with no identity: the next in %s, busy %t", wait, busy)
+	}
+	// signed out between the pass's own look and its step
+	if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil {
+		t.Errorf("a step with no identity: %v", err)
+	}
+	if answer := sidecar.takePartAnswer(); answer.TakeOverId != nil {
+		t.Errorf("a device that doesn't know who it is says that it took the storage over: %+v", answer)
+	}
+	if take.record().Take == nil {
+		t.Fatal("the taking over was judged by nobody")
+	}
+	setIdentity(identity)
+	if sidecar.storageTakeOverPass(t.Context()); take.record().Take != nil {
+		t.Error("the first look as itself didn't end the taking over")
+	}
+}
+
 // Who may ask a copy's device what: an Owner's device all of it, another member's only where the taking over stands, without the
 // repositories that came short, and nobody else anything.
 func TestWhoAsksAFullCopy(t *testing.T) {

@@ -615,6 +615,10 @@ func (self *Sidecar) storageTakeOverPass(ctx context.Context) (wait time.Duratio
 	copies := self.storageCopies()
 	settings := copies.settings
 	wait = settings.LookInterval
+	if self.currentIdentity() == nil {
+		// the keychain isn't read yet at a start, or stays locked: who this device is decides each step, so all of it waits
+		return wait, true
+	}
 	record, err := self.storageCopiesRecord()
 	if err != nil {
 		return wait, true
@@ -645,8 +649,12 @@ func (self *Sidecar) storageTakeOverPass(ctx context.Context) (wait time.Duratio
 
 // The next step on the copy's own device.
 func (self *Sidecar) stepStorageTake(ctx context.Context, take *storageTake) (time.Duration, error) {
-	copies := self.storageCopies()
+	copies, identity := self.storageCopies(), self.currentIdentity()
 	settings := copies.settings
+	if identity == nil {
+		// signed out since the pass began
+		return settings.LookInterval, nil
+	}
 	if !copies.directoryLock.TryLock() {
 		return settings.TakeInterval, nil
 	}
@@ -694,14 +702,14 @@ func (self *Sidecar) stepStorageTake(ctx context.Context, take *storageTake) (ti
 			}
 		}
 		self.log.Infof("[storage]the network's storage goes on at this device")
-		thisId, nowMs := self.currentIdentity().SidecarId, self.clock.Now().UnixMilli()
+		thisId, nowMs := identity.SidecarId, self.clock.Now().UnixMilli()
 		return 0, self.changeStorageTake(take, func(record *storageCopiesRecord) {
 			record.Take.Stage, record.Take.OpenedMs = storageTakeOpen, nowMs
 			// this device read more than its copy had, as the others did
 			record.Part = &storageTakePart{GenesisSha256: bytes.Clone(take.Ask.GenesisSha256), HolderId: thisId, AtMs: nowMs}
 		})
 	}
-	return settings.LookInterval, self.keepStorageTakeOpen(ctx, take)
+	return settings.LookInterval, self.keepStorageTakeOpen(ctx, identity.SidecarId, take)
 }
 
 // Changes the record while take is still the taking over it holds.
@@ -791,10 +799,14 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 
 // What this device and the asking one read after the end of sequencer's log, verified as going on from it; nil for nothing.
 func (self *Sidecar) storageTakeRun(ctx context.Context, sequencer *ConfigSequencer, networkId Id, take *storageTake) (*ConfigAdoptedRun, error) {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
 	entries, rows, pushes := [][]byte(nil), slices.Clone(take.Ask.Rows), [][]byte(nil)
 	if follower := self.ConfigFollower(); follower != nil && follower.Client() != nil {
 		client := follower.Client()
-		upload, err := client.ReseedUpload(self.currentIdentity().SidecarId, nil)
+		upload, err := client.ReseedUpload(identity.SidecarId, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -957,11 +969,11 @@ func (self *Sidecar) storageTakenDirectory(take *storageTake) *StorageService {
 }
 
 // While the devices bring what the copy lacks, the store takes it (§11.13's re-seed row). It ends once each has and what came
-// short is signed, or after BringTime, or once the storage went on to another device.
-func (self *Sidecar) keepStorageTakeOpen(ctx context.Context, take *storageTake) error {
+// short is signed, or after BringTime, or once the storage went on to another device than this one, thisId.
+func (self *Sidecar) keepStorageTakeOpen(ctx context.Context, thisId Id, take *storageTake) error {
 	state, err := self.verifiedConfigState()
 	inUse, network := self.storageCopiesOf()
-	gone := network && (*inUse.HolderId != self.currentIdentity().SidecarId || !bytes.Equal(inUse.GenesisSha256, take.Ask.GenesisSha256))
+	gone := network && (*inUse.HolderId != thisId || !bytes.Equal(inUse.GenesisSha256, take.Ask.GenesisSha256))
 	over := self.storageTakeTimedOut(take)
 	if err == nil && self.storageTakenOver(take) != nil && len(self.storageTakeAwaited(state, take)) == 0 && len(take.LowerRepoIds) == 0 {
 		over = true
@@ -1012,7 +1024,7 @@ func (self *Sidecar) takePartAnswer() *storageCopyAnswer {
 		return answer
 	}
 	take := record.Take
-	if take.Stage == storageTakeOpen && answer.StoreHolderId != nil && *answer.StoreHolderId != self.currentIdentity().SidecarId {
+	if identity := self.currentIdentity(); take.Stage == storageTakeOpen && answer.StoreHolderId != nil && (identity == nil || *answer.StoreHolderId != identity.SidecarId) {
 		// the storage went on to another device since
 		return answer
 	}
