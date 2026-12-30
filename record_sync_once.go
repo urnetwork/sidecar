@@ -49,6 +49,16 @@ func (self *recordSyncOnce) has(log *recordReadLog) bool {
 	return !self.ended && self.logs[log]
 }
 
+// The check begins again: its next look at each log reads the store anew.
+func (self *recordSyncOnce) again() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.logs)
+}
+
 // Tells the check that log was read to its end.
 func (self *recordSyncOnce) read(log *recordReadLog) {
 	if self == nil {

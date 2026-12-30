@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"strings"
 	"testing"
 
@@ -220,7 +221,8 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	// an ordinary stop closes no run: the registry names it still, as it was, and nothing here puts it back
-	// (DESIGN-COMPUTE 20.7)
+	// (DESIGN-COMPUTE 20.7). Only its workspace, which nothing was put into, went with the stop, and the entry says so
+	// (DESIGN-COMPUTE 7.5, owner decision 1168)
 	marker, err = store.Open(name)
 	if err != nil {
 		t.Fatalf("the restarted writer no longer holds its open run: %v", err)
@@ -229,8 +231,17 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	if err := errors.Join(err, marker.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(kept, saved) {
-		t.Fatalf("the restart changed the open run's entry: %d bytes, %d before", len(kept), len(saved))
+	keptRun, savedRun := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if err := errors.Join(json.Unmarshal(kept, &keptRun), json.Unmarshal(saved, &savedRun)); err != nil {
+		t.Fatal(err)
+	}
+	const leftEmpty = `"empty"`
+	if workspace := string(savedRun["workspace"]); len(workspace) <= len(leftEmpty) {
+		t.Fatalf("the open run's entry names no workspace of its own: %s", workspace)
+	}
+	savedRun["workspace"] = json.RawMessage(leftEmpty)
+	if !maps.EqualFunc(keptRun, savedRun, func(value json.RawMessage, before json.RawMessage) bool { return bytes.Equal(value, before) }) {
+		t.Fatalf("the restart changed more of the open run's entry than its empty workspace: %d bytes, %d before", len(kept), len(saved))
 	}
 	harness, err = restarted.Harness()
 	if err != nil {
