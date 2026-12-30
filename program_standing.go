@@ -1120,6 +1120,8 @@ type programScheduleVersion struct {
 	body     *protocol.ProgramScheduleBody
 	leaf     [sha256.Size]byte
 	actionId []byte
+	// The log holds its own approval, asked only where versions replace the same one (programScheduleApprovals).
+	approved bool
 }
 
 // Whether only an act of the person's own starts the schedule again (§29.10): they turned it off or narrowed it, or it
