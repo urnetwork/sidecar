@@ -37,7 +37,9 @@
 //	               queue's status's git updates (evs_queue.go)
 //	moved          an update that is on its way as the device goes over to another store, nothing of it taken by the one it was
 //	               for, which may answer no more by then, is taken again for the store now in use, by the row that applies there: git hears `ok` where that
-//	               one is another device's and away, and never that the store changed (§11.13)
+//	               one is another device's and away, and never that the store changed (§11.13). One that the store took
+//	               before it went over is read back at its next holder, whether git still waits or an answer was lost, and
+//	               what an owned ref queued while this device or our servers held the store waits for that holder
 //	removed        a device that knows it is out of the network can deliver nothing it queues, so no row above takes a push
 //	               there, and one that its own removal cut off as it was sent is refused, in the words of the device's next
 //	               push: `this computer is no longer one of the network's devices` (§11.11's queue row). The store that the
@@ -611,7 +613,7 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		if reason != "" {
 			return nil
 		}
-		journal.Source = source
+		self.client.setJournalStore(ctx, journal, source)
 		journal.RefName = refName
 		update = journal.add(command.old, command.new, EvsJournalReceived, EvsJournalKindReceive, self.clock.Now())
 		update.Tainted = command.runTainted
@@ -731,6 +733,10 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	// committed: applied through replay, which settles; ok once the history holds it and the local ref moved
 	deadline := self.clock.Now().Add(self.settings.ReceiveWaitTimeout)
 	for {
+		if self.client.http.queueEndpointLeft(ctx) {
+			// the store took it and has gone to another device since, with all that it held: it is read back there
+			ctx = self.client.http.rebindQueueEndpoint(ctx)
+		}
 		var replayErr error
 		if update.Queue != nil {
 			replayErr = self.resolve(ctx, refId)
@@ -949,7 +955,7 @@ func (self *EvsGitReceiver) journalPrefix(ctx context.Context, refId Id, attempt
 				update.Kind = EvsJournalKindQueue
 			}
 		}
-		journal.Source = source
+		self.client.setJournalStore(ctx, journal, source)
 		journal.addAttempt(&EvsJournalAttempt{
 			Through: through,
 			PushId:  attempt.PushId, StatementSha256: evsStatementHashText(attempt.StatementSha256),
@@ -1019,7 +1025,7 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 				}
 			}
 		}
-		journal.Source = source
+		self.client.setJournalStore(ctx, journal, source)
 		journal.RefName = refName
 		update := journal.add(command.old, command.new, EvsJournalReceived, EvsJournalKindReceive, self.clock.Now())
 		update.Tainted = command.runTainted
@@ -2189,7 +2195,7 @@ func (self *EvsGitReceiver) journalImportAttempt(ctx context.Context, refId Id, 
 		if err := journal.checkSource(source); err != nil {
 			return err
 		}
-		journal.Source = source
+		self.client.setJournalStore(ctx, journal, source)
 		journal.RefName = refName
 		open := false
 		for _, update := range journal.Updates {

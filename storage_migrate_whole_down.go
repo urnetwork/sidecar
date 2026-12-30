@@ -64,15 +64,16 @@ type storageWholeDown struct {
 // Opens both stores of a whole move down into access, which has the switch.
 func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, access *StorageMigrationWholeAccess) (*StorageMigrationWholeAccess, error) {
 	whole := &storageWholeDown{sidecar: sidecar, source: source, destination: destination}
-	identity, follower, component := sidecar.currentIdentity(), sidecar.ConfigFollower(), sidecar.storageComponent()
+	identity, component := sidecar.currentIdentity(), sidecar.storageComponent()
 	if identity == nil || storageMigrateHolder(destination) != identity.SidecarId {
 		return nil, errStorageWholeNotHolder
 	}
 	if component == nil || sidecar.sidecarApi == nil {
 		return nil, ErrStorageStoreUnreachable
 	}
-	if follower == nil || follower.Client() == nil {
-		return nil, ErrStorageRefused
+	client, err := sidecar.storageMoveFollows()
+	if err != nil {
+		return nil, err
 	}
 	if arriving, err := sidecar.storageArriving(destination); err != nil {
 		return nil, err
@@ -84,13 +85,12 @@ func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageS
 	if whole.service = component.Service(); whole.service == nil || whole.service.networkId != identity.NetworkId {
 		return nil, ErrStorageStoreUnreachable
 	}
-	if err := follower.Client().CatchUp(ctx); err != nil {
+	if err := client.CatchUp(ctx); err != nil {
 		return nil, errors.Join(errStorageMigrateRetryPending, err)
 	}
 	if _, err := sidecar.storageWholeSourceState(source); err != nil {
 		return nil, err
 	}
-	var err error
 	if whole.from, err = sidecar.storageMigrationClient(ctx, source); err != nil {
 		return nil, err
 	}

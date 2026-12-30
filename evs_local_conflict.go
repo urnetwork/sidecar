@@ -105,7 +105,7 @@ func (self *EvsGitSyncEngine) gitConflictWithLock(
 		if journal.Conflict != nil {
 			return nil, fmt.Errorf("%w: a conflict branch handoff is already pending", ErrEvsJournalInvalid)
 		}
-		journal.Source = source
+		self.client.setJournalStore(ctx, journal, source)
 		journal.Conflict = &evsGitConflictIntent{RefName: name, Commit: commit, Previous: *local, Through: journal.NextSeq}
 		if prefixSeq != 0 {
 			journal.Conflict.PrefixOnly = true
@@ -215,7 +215,7 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 				return nil
 			}
 		}
-		journal.Source = source
+		self.client.setJournalStore(ctx, journal, source)
 		journal.Remade = journal.Remade || transfer != nil && transfer.Remade
 		journal.RefName = settled.conflictRef
 		update := journal.add(nil, settled.conflictCommit, EvsJournalLocal, EvsJournalKindConflict, self.clock.Now())
