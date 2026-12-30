@@ -1451,9 +1451,9 @@ func (self *urTunLinuxSystem) strictReversePath(defaultIndexes []int) error {
 		if err != nil {
 			return fmt.Errorf("the reverse path filter did not read (%v)", err)
 		}
-		// the kernel filters by the stricter of all's and the interface's, 1 being strict and 2 loose
-		if all == 1 || value == 1 {
-			return fmt.Errorf("%w on %s: set its rp_filter and all's to 2, loose", errUrTunExitsStrictReversePath, name)
+		// the kernel filters by the larger of all's and the interface's (IN_DEV_RPFILTER), 1 being strict and 2 loose
+		if max(all, value) == 1 {
+			return fmt.Errorf("%w on %s: set its rp_filter to 2, loose", errUrTunExitsStrictReversePath, name)
 		}
 	}
 	return nil

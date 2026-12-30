@@ -1059,7 +1059,8 @@ linux    the daemon's own transport stays off the tun by fwmark policy routing: 
          addresses; SO_MARK needs CAP_NET_ADMIN, and a daemon that has the tun from 17.11.1's helper binds its
          sockets to the default route's interface instead; until connect's mark lands,
          ur tun installs no default route under exits and says so
-strict   where rp_filter is strict (1) on all or on the interface of the main table's default route, ur tun
+strict   where rp_filter is strict on the interface of the main table's default route, its own and all's, of
+         which Linux takes the larger, being 1 (2 is loose), ur tun
          holds the exits, putting nothing on, and says so with the fix (rp_filter 2, systemd's default),
          trying again at each sync; ur changes no host security setting, firewall rule or global sysctl a
          person did not choose, and wg-quick's src_valid_mark and connmark recipe is a later task of its own

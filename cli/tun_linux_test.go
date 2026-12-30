@@ -1216,8 +1216,8 @@ func TestTunLinuxExitsKeepTheMarkWhileTheirRuleStays(t *testing.T) {
 }
 
 // The exits refuse, putting nothing on, a table another program's routes hold, a mark or table another program's rule
-// of either family uses, and a strict reverse path filter, all's or the default route's interface's; a loose or absent
-// filter, ur's own leftover rule of either family, and a multicast routing family's rule, which no lookup of the
+// of either family uses, and a strict reverse path filter, all's or the default route's interface's where the other isn't
+// loose; a loose or absent filter, ur's own leftover rule of either family, and a multicast routing family's rule, which no lookup of the
 // exits meets, do not refuse.
 func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 	cases := []struct {
@@ -1306,9 +1306,22 @@ func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 		{
 			name: "all's filter strict",
 			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
-				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 1, "eth0": 2})
+				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 1, "eth0": 0})
 			},
 			refusal: errUrTunExitsStrictReversePath,
+		},
+		// the root cause of exits held for nothing: Linux takes the larger of the two numbers, and 2 is loose
+		{
+			name: "all's filter strict and the interface's loose",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 1, "eth0": 2})
+			},
+		},
+		{
+			name: "all's filter loose and the interface's strict",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 2, "eth0": 1})
+			},
 		},
 		{
 			name: "a filter that does not read",
