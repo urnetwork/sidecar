@@ -258,7 +258,7 @@ func TestHarnessConfigHeldServesARestoreWhileTheStoreIsAway(t *testing.T) {
 	for _, test := range []struct {
 		refused  error
 		isServed bool
-	}{{&EvsError{Status: 503}, true}, {&EvsError{Status: 403}, false}} {
+	}{{refused: &EvsError{Status: 503}, isServed: true}, {refused: &EvsError{Status: 403}}} {
 		world.vault.refused = test.refused
 		store := world.process(t, world.phone)
 		served := make(chan bool, 1)
