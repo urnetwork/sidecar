@@ -546,16 +546,18 @@ func TestSupportLogReadsWhatItWroteAfterTheDiskWasFull(t *testing.T) {
 func TestSupportLogHoldsItsEventsWhileTheDiskIsFull(t *testing.T) {
 	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
 	log.flush()
-	log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease("1.0"))
 	func() {
-		log.stateLock.Lock()
-		defer log.stateLock.Unlock()
-		log.droppedCount, log.refusedCount = 1, 1
-	}()
-	for _, release := range []string{"2.0", "3.0"} {
+		// The disk stays full from the first failed write to the last: the ring's own loop, whose flush at the start can
+		// still be due where one thread runs everything, gets no write in between.
+		log.fileLock.Lock()
+		defer log.fileLock.Unlock()
+		log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease("1.0"))
 		func() {
-			log.fileLock.Lock()
-			defer log.fileLock.Unlock()
+			log.stateLock.Lock()
+			defer log.stateLock.Unlock()
+			log.droppedCount, log.refusedCount = 1, 1
+		}()
+		for _, release := range []string{"2.0", "3.0"} {
 			newest := log.segments[len(log.segments)-1]
 			file, err := os.OpenFile(log.path(newest.name), os.O_WRONLY|os.O_APPEND, 0o600)
 			if err != nil {
@@ -566,9 +568,9 @@ func TestSupportLogHoldsItsEventsWhileTheDiskIsFull(t *testing.T) {
 			}
 			log.current = &testSupportLogFullDisk{supportLogFile: file, truncates: true}
 			log.flushWithFileLock()
-		}()
-		log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease(release))
-	}
+			log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease(release))
+		}
+	}()
 	document := testSupportLogBundle(t, log, nil).Document
 	got := []any{}
 	for _, event := range testSupportLogEvents(document, "app.started") {
