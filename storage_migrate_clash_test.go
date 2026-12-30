@@ -1068,7 +1068,7 @@ func TestStorageMigrateWholeAsksTheOldStoreAgainAfterEveryStop(t *testing.T) {
 		Repos:       []*SidecarMigrationRepo{unplaced},
 	}
 	engine := test.engine()
-	switched, paused, over := 0, false, false
+	switched, paused, over, left := 0, false, false, []Id{}
 	var gone error
 	engine.args.Barrier = func(at StorageMigrateBarrier, migrationId Id, repoId Id) error {
 		if at == StorageMigrateBarrierSwitch && paused {
@@ -1079,6 +1079,9 @@ func TestStorageMigrateWholeAsksTheOldStoreAgainAfterEveryStop(t *testing.T) {
 	engine.args.WholeAccess = func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
 		access := &StorageMigrationWholeAccess{SourceOver: over, Switch: func(ctx context.Context) error {
 			switched += 1
+			return nil
+		}, Leaves: func(ctx context.Context, unplaced []Id) error {
+			left = append(left, unplaced...)
 			return nil
 		}}
 		if !sourceNeeded {
@@ -1141,6 +1144,9 @@ func TestStorageMigrateWholeAsksTheOldStoreAgainAfterEveryStop(t *testing.T) {
 	gone, over = errors.New("the store closed as the clients left it"), true
 	if err := drive(); err != nil || migration.State != SidecarMigrationDone || switched != 2 {
 		t.Fatalf("cut off after the switch: %+v, %v", migration, err)
+	}
+	if !slices.Equal(left, []Id{unplaced.RepoId, unplaced.RepoId}) {
+		t.Fatalf("the two ends of the move told %v as never held by the old store, not the listeners each time", left)
 	}
 }
 

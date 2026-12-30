@@ -26,9 +26,10 @@
 //	          copied byte for byte and the destination bound to them, as a move up's are
 //	switch    this device's clients take the store it holds, under the same Genesis; the hosted copy of each repo was
 //	          freed as it arrived
-//	left      a later device whose store was named for its move up, and that had given nothing over yet, stands in the log
-//	          as on its way to our servers. Its store merges into this one now, and the log says so no more, or the
-//	          storage could go to no other device, and that one couldn't be removed
+//	left      the log goes on naming a device whose storage was on its way to our servers, and the storage could go to no
+//	          other device, nor that one be removed. So this device ends the name of each that gave nothing over: a later
+//	          one's store merges into this one now, and the first one only cleans up what is left of it, where all of it
+//	          had come. A repo that our servers never held may be on the first one alone, whose name then stays
 //	again     a store that moved up from this device and comes back continues the log it stopped at (TakeRunBack), and
 //	          its moved repos arrive again (QD-1559)
 //
@@ -206,10 +207,10 @@ func (self *storageWholeDown) arriving(ctx context.Context) error {
 	return self.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreArriving = &kept })
 }
 
-// Ends every hosted designation of a device that gave nothing over (the file header's left row), once this device's clients
-// use the store here, whose log it is. Safe to run again: it ends what stands. A log that doesn't answer is asked again, and
-// one that refuses keeps nobody from the storage, which is home.
-func (self *Sidecar) endHostedDesignationsLeft(ctx context.Context) error {
+// Ends the hosted designations of the devices that gave nothing over (the file header's left row), once this device's clients
+// use the store here, whose log it is. unplaced are the repos that our servers never held. Safe to run again: it ends what
+// stands. A log that doesn't answer is asked again, and one that refuses keeps nobody from the storage, which is home.
+func (self *Sidecar) endHostedDesignationsLeft(ctx context.Context, unplaced []Id) error {
 	if follower := self.ConfigFollower(); follower != nil && follower.Client() != nil {
 		if err := follower.Client().CatchUp(ctx); err != nil {
 			return errors.Join(errStorageMigrateRetryPending, err)
@@ -219,9 +220,14 @@ func (self *Sidecar) endHostedDesignationsLeft(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
+	acl, err := state.Acl()
+	if err != nil {
+		return err
+	}
+	kept := slices.ContainsFunc(unplaced, func(repoId Id) bool { return !storageSecondDeleted(acl.Repo(repoId)) })
 	left := []Id{}
-	for _, designation := range slices.Backward(state.HostedStorageSources()) {
-		if _, given := state.HostedStoreMerge(designation.SidecarId); !given {
+	for index, designation := range slices.Backward(state.HostedStorageSources()) {
+		if _, given := state.HostedStoreMerge(designation.SidecarId); !given && !(index == 0 && kept) {
 			left = append(left, designation.SidecarId)
 		}
 	}

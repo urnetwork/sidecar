@@ -93,6 +93,9 @@ type StorageMigrationWholeAccess struct {
 	StillFrees func(ctx context.Context, repoId Id) (bool, error)
 	// Has this device's clients use the destination, idempotently.
 	Switch func(ctx context.Context) error
+	// Ends what the network's log says of other devices on their way to the source, idempotently, once the clients use the
+	// destination. unplaced are the repos that the source never held. nil for nothing.
+	Leaves func(ctx context.Context, unplaced []Id) error
 	// Whether the source has nothing left to say before the switch: this device's clients use the destination already,
 	// after a run cut off between its switch and its end, or the source is gone.
 	SourceOver bool
@@ -413,6 +416,17 @@ func (self *storageMigrationRun) switchStores(ctx context.Context) error {
 	}
 	if err := self.whole.Switch(ctx); err != nil {
 		return err
+	}
+	if self.whole.Leaves != nil {
+		unplaced := []Id{}
+		for _, repo := range self.migration.Repos {
+			if repo.Unplaced {
+				unplaced = append(unplaced, repo.RepoId)
+			}
+		}
+		if err := self.whole.Leaves(ctx, unplaced); err != nil {
+			return err
+		}
 	}
 	if self.migration.removesStore() {
 		if err := self.keepRemoval(ctx); err != nil {

@@ -4896,7 +4896,9 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           yet moved alike: it asks for the yes on that device, which names it in the log, waits for the devices
           named before it, and the island stays open beside the hosted store until then. Where the storage goes
           home before anything was entered, the merge waits for the store at home again, and the move home takes the
-          device's name off the log, or the storage could go to no other place and that device couldn't be removed
+          device's name off the log, or the storage could go to no other place and that device couldn't be removed.
+          So it does with the first device, which only cleans up by then, but not where our servers never held one of
+          the network's folders: it may be on that device alone, whose name then stays
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.
