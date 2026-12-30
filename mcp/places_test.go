@@ -75,8 +75,8 @@ func TestEvsWritesNameOnePlace(t *testing.T) {
 		{tool: "evs_write", want: "ends with / is a folder", arguments: map[string]any{"path": "/evs/family/drafts/", "content": "x", "base_version": 0}},
 		{tool: "evs_delete", want: "never the start of one", arguments: map[string]any{"path": "/evs/" + start + "/new.md", "base_version": 1}},
 		{tool: "evs_delete", want: "ends with / is a folder", arguments: map[string]any{"path": "/evs/family/2026/", "base_version": 1}},
-		{tool: "evs_delete", want: "a deletion takes one file", arguments: map[string]any{"path": "/evs/family/2026", "base_version": 1}},
-		{tool: "evs_delete", want: "a deletion takes one file", arguments: map[string]any{"path": "/evs/family/.ur", "base_version": 1}},
+		{tool: "evs_delete", want: "a deletion is of one file", arguments: map[string]any{"path": "/evs/family/2026", "base_version": 1}},
+		{tool: "evs_delete", want: "a deletion is of one file", arguments: map[string]any{"path": "/evs/family/.ur", "base_version": 1}},
 	} {
 		wantMcpError(t, env.callTool(conn, "2025-11-25", one.tool, one.arguments), McpCodeInvalidArguments, one.want)
 	}

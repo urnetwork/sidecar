@@ -28,6 +28,9 @@ type harnessOutcome struct {
 	other string
 	// Why the test never ran, "go is not installed", empty where it did.
 	missing string
+	// Of a failure, what the report claims and the run doesn't show, in the Harness's own words, and what else was found. The
+	// detail above holds both.
+	claims, found string
 }
 
 // Match an explicit command claim only when the report quotes its command.
@@ -142,6 +145,9 @@ type harnessCheckFinding struct {
 	parsed   string
 	checked  []string
 	failures []string
+	// What the report claims and the run doesn't show. Nothing in it comes from a file or a program's output, and it quotes
+	// the name of a file alone.
+	claims []string
 	// The test's command and output, for the delivery reviewer.
 	test harnessReviewEvidence
 	// See harnessOutcome.
@@ -214,14 +220,14 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	// each check ends with ctx, and none may read a workspace its agent has reclaimed
 	checks.Wait()
 
-	var checked, failures, parsed []string
+	var checked, failures, claims, parsed []string
 	for _, finding := range parses {
 		if finding.parsed != "" {
 			parsed = append(parsed, finding.parsed)
 		}
 		failures = append(failures, finding.failures...)
 	}
-	checked, failures = append(checked, reported.checked...), append(failures, reported.failures...)
+	checked, failures, claims = append(checked, reported.checked...), append(failures, reported.failures...), append(reported.claims, tested.claims...)
 	// what the delivery reviewer reads beside the test's own output
 	other := slices.Clone(checked)
 	checked, failures = append(checked, tested.checked...), append(failures, tested.failures...)
@@ -236,11 +242,12 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	if guard.readback.different > 0 {
 		failures = append(failures, guard.readback.differenceText())
 	}
-	if guard.readback.unknown > 0 && len(failures) == 0 {
+	if guard.readback.unknown > 0 && len(failures)+len(claims) == 0 {
 		return harnessOutcome{status: "none", detail: "A write could not be read back.", test: tested.test, other: "A write could not be read back."}
 	}
-	if len(failures) > 0 {
-		return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, strings.Join(failures, "\n"))}
+	if len(failures)+len(claims) > 0 {
+		return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, strings.Join(append(slices.Clone(claims), failures...), "\n")),
+			claims: harnessEvidence(self.harness.settings, strings.Join(claims, "\n")), found: harnessEvidence(self.harness.settings, strings.Join(failures, "\n"))}
 	}
 	if tested.missing != "" {
 		// the work may be right, but nothing has shown it, whatever else was checked
@@ -298,12 +305,12 @@ func (self *harnessAgent) reportFinding(ctx context.Context, workspace *harnessW
 			if self.checkoutClaim(ctx, name, claim[2]) {
 				finding.checked = append(finding.checked, "confirmed "+name)
 			} else {
-				finding.failures = append(finding.failures, "no verified write to "+name)
+				finding.claims = append(finding.claims, "no verified write to "+name)
 			}
 			continue
 		}
 		if isKnown, failure := self.fileClaim(workspace, name, claim[2]); failure != "" {
-			finding.failures = append(finding.failures, failure)
+			finding.claims = append(finding.claims, failure)
 		} else if isKnown {
 			finding.checked = append(finding.checked, "confirmed "+name)
 		}
@@ -331,7 +338,7 @@ func (self *harnessAgent) testFinding(ctx context.Context, test, report string) 
 		return finding
 	}
 	if harnessTestClaim.MatchString(report) {
-		finding.failures = append(finding.failures, "the report claims the failing tests passed")
+		finding.claims = append(finding.claims, "the report claims the failing tests passed")
 	}
 	finding.failures = append(finding.failures, result.detail)
 	return finding
@@ -366,6 +373,9 @@ func (self *harnessAgent) withoutReview(checks harnessOutcome, err error) harnes
 		return checks
 	}
 	checks.detail = strings.TrimSuffix(checks.detail, ".") + ". " + harnessReviewMissing
+	if checks.claims != "" {
+		checks.claims += "\n" + harnessReviewMissing
+	}
 	return checks
 }
 
@@ -461,7 +471,16 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 	if guard.readback.different > 0 {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
 	}
-	text := "Check failed. Repair the result before delivering it." + refused + "\n" + HarnessUntrustedText("check evidence", guard.checks.detail)
+	text := "Check failed. Repair the result before delivering it." + refused
+	found := guard.checks.detail
+	if guard.checks.claims != "" {
+		// the Harness's own words are no text of a stranger's, which the model is told not to act on
+		text += "\n" + guard.checks.claims
+		found = guard.checks.found
+	}
+	if found != "" {
+		text += "\n" + HarnessUntrustedText("check evidence", found)
+	}
 	var point *harnessTurnPoint
 	if !guard.repairing {
 		guard.repairing = true

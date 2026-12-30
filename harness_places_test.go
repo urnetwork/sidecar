@@ -246,6 +246,8 @@ func TestGitCloneTakesARepositorysNameOrId(t *testing.T) {
 		{argv: []string{"clone", "/evs/family"}, want: []string{"clone", address, "family"}},
 		{argv: []string{"clone", "id:" + strings.ReplaceAll(family, "-", "")}, want: []string{"clone", address, "family"}},
 		{argv: []string{"-C", "src", "clone", "family"}, want: []string{"-C", "src", "clone", address, "family"}},
+		{argv: []string{"clone", "ur://<net>/id:" + family}, want: []string{"clone", address, "family"}},
+		{argv: []string{"clone", "ur://<net>/id:family"}, want: []string{"clone", address, "family"}},
 		{argv: []string{"init", "family"}, want: []string{"-C", "family", "init"}},
 		// what stays as it is: an address, an outside host's and every other command
 		{argv: []string{"clone", address}, want: []string{"clone", address}},

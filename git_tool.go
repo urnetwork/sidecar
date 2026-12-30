@@ -542,9 +542,14 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
 		fileSystem = activity
 	}
+	cloned := (*gitCloned)(nil)
 	result := GitRun(ctx, &GitRunArgs{
-		observedBranch: call.run.noteProgramGit,
-		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
+		cloned: func(made *gitCloned) { cloned = made },
+		observedBranch: func(repository *GitRepository, commit *GitCommitResult, push *GitPushResult) {
+			call.run.noteProgramGit(repository, commit, push)
+			call.wrotePushed(ctx, repository, push)
+		},
+		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
 		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
@@ -560,14 +565,13 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		call.wroteUnnamed()
 	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, run.checkedText)
-	text := stdout + stderr
-	if result.ExitCode != 0 {
-		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
-	} else {
-		text += self.placeNote(ctx, workspace, parsed, worktree)
+	// ours, after all that is git's
+	notes := self.cloneNote(ctx, workspace, worktree, cloned)
+	if result.ExitCode == 0 {
+		notes += self.placeNote(parsed)
 	}
 	if personWanted {
-		text += gitHostPersonWantedText
+		notes += gitHostPersonWantedText
 	}
 	held := gitToolDetailsOf(parsed.Command, result, cut)
 	trust := HarnessToolTrusted
@@ -598,10 +602,17 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 				return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
 			}
 			trust = HarnessToolUntrusted
-			text += "\n" + name + "\n" + string(data)
+			notes += "\n" + name + "\n" + string(data)
 			break
 		}
 	}
 	succeeded = result.ExitCode == 0
-	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
+	if HarnessScriptFolder(ctx) != "" {
+		// a script reads git's output as a program's: its errors and what is ours apart, and its end as its status
+		return &HarnessToolResult{Text: stdout, diagnostics: stderr + notes, Details: details, Trust: trust}, nil
+	}
+	if result.ExitCode != 0 {
+		stderr += fmt.Sprintf("exit status %d\n", result.ExitCode)
+	}
+	return &HarnessToolResult{Text: stdout + stderr + notes, Details: details, Trust: trust}, nil
 }

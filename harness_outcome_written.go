@@ -3,7 +3,8 @@
 // What a session's own calls wrote, for the check of what a report claims (harness_outcome.go, §31.7). A claim is held to
 // this record, and not to the workspace alone: most of what an agent writes for its person is a file of the network.
 //
-//	network    each save that evs took of evs_write, of write and edit on a path of /evs, and of a script, with its size
+//	network    each save that evs took of evs_write, of write and edit on a path of /evs, and of a script, with its size,
+//	           and the files of the commits that a push brought there
 //	workspace  what write and edit answer with, and what a script changed (harness_shell_workspace.go)
 //	unnamed    a tool may have written files without saying which: another agent, a command of bash or ssh, a git that brought
 //	           work back, a tool that isn't sidecar's. No claim is false then for having no record
@@ -44,6 +45,9 @@ var harnessWritesNamed = map[string]bool{
 	HarnessToolAgentStop: true, CalendarToolAdd: true, CalendarToolUpdate: true, CalendarToolDelete: true,
 }
 
+// A push of more commits than this is recorded as work that nothing names.
+const harnessPushedCommitCount = 64
+
 // The commands of git that may bring work back into the workspace's files. A clone's files are nobody's work here.
 var harnessGitBringsFiles = map[string]bool{"merge": true, "pull": true, "checkout": true, "switch": true, "restore": true, "reset": true, "stash": true, "mv": true}
 
@@ -63,6 +67,75 @@ func (self *HarnessCall) wrotePlace(place EvsPlace, byteCount int64, removed boo
 		written.places = map[EvsPlace]int64{}
 	}
 	written.places[place] = byteCount
+}
+
+// The files that the commits of a push changed, as its branch has them now. Nothing for a push that moved nothing.
+func (self *HarnessCall) wrotePushed(ctx context.Context, repository *GitRepository, push *GitPushResult) {
+	if self == nil || self.agent == nil || repository == nil || push == nil || push.UpToDate || push.NewTip == nil {
+		return
+	}
+	remote, err := ParseGitRemoteUrl(repository.Remote())
+	if err != nil {
+		return
+	}
+	pushed, err := repository.pushedFiles(ctx, push)
+	if err != nil || pushed == nil {
+		self.wroteUnnamed()
+		return
+	}
+	for name, byteCount := range pushed {
+		self.wrotePlace(EvsPlace{RepoId: remote.RepoId, Path: name}, max(byteCount, 0), byteCount < 0)
+	}
+}
+
+// Each file that a commit of a push changed, with its size at the branch's new tip, -1 for one that is gone. A merge's own
+// changes are its branches'. Nil for a push of too many commits.
+func (self *GitRepository) pushedFiles(ctx context.Context, push *GitPushResult) (map[string]int64, error) {
+	if harnessPushedCommitCount < len(push.Commits) {
+		return nil, nil
+	}
+	files := map[string]int64{}
+	for _, oid := range push.Commits {
+		commit, err := self.objects.ReadCommit(ctx, oid)
+		if err != nil {
+			return nil, err
+		}
+		if 1 < len(commit.ParentOids) {
+			continue
+		}
+		var from *EvsGitOid
+		if len(commit.ParentOids) == 1 {
+			if from, err = self.treeOfCommit(ctx, commit.ParentOids[0]); err != nil {
+				return nil, err
+			}
+		}
+		changes, err := self.diffPairsAt(ctx, from, &commit.TreeOid, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, change := range changes {
+			files[change.OldPath], files[change.NewPath] = -1, -1
+		}
+	}
+	delete(files, "")
+	tree, err := self.treeOfCommit(ctx, *push.NewTip)
+	if err != nil {
+		return nil, err
+	}
+	sides, err := self.diffTreeSides(ctx, tree)
+	if err != nil {
+		return nil, err
+	}
+	for name := range files {
+		if side := sides[name]; side != nil {
+			content, err := self.diffBlob(ctx, side.oid)
+			if err != nil {
+				return nil, err
+			}
+			files[name] = int64(len(content))
+		}
+	}
+	return files, nil
 }
 
 // A file or a folder of the workspace that a script is about to change.

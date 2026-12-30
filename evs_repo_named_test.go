@@ -106,6 +106,30 @@ func TestAnAddressOfAnotherNetworkIsRefused(t *testing.T) {
 			t.Errorf("%s: %v", text, err)
 		}
 	}
+	// the repository here that it may have meant is said, and not taken
+	for text, want := range map[string]string{
+		"ur://net/notes": "/evs/notes", "ur://net/id:notes": "/evs/notes", "ur://notes/a.md": "/evs/notes", "ur://zebra/zebra": "", "ur://" + NewId().String() + "/notes": "",
+	} {
+		_, err := world.places(world.kinds()).Place("", text)
+		if network := (*EvsPlaceNetworkError)(nil); !errors.As(err, &network) || network.Here != want || want != "" && !strings.Contains(err.Error(), want+" is a repository of it") {
+			t.Errorf("%s: %v; want %q", text, err, want)
+		}
+	}
+	// a usage line's own words mean the session's network, and a name behind id: the repository
+	for _, text := range []string{"ur://<net>/id:notes/a.md", "ur://<net>/notes/a.md", "ur://plum-home/id:notes/a.md", "/evs/id:notes/a.md"} {
+		if place, err := world.places(world.kinds()).Place("", text); err != nil || *place != (EvsPlace{RepoId: world.notes, Path: "a.md"}) {
+			t.Errorf("%s: %+v, %v", text, place, err)
+		}
+	}
+	for _, text := range []string{"ur://<net>/id:<repo>", "ur://<net>/id:zebra", "ur://<net>/id:710cf990", "ur://<net>/id:plum"} {
+		if place, err := world.places(world.kinds()).Place("", text); err == nil {
+			t.Errorf("%s: %+v", text, place)
+		}
+	}
+	network := (*EvsPlaceNetworkError)(nil)
+	if _, err := world.places(nil).Place("", "ur://net/notes"); !errors.As(err, &network) || network.Here != "" {
+		t.Errorf("a repository that the caller can't read is told of: %v", err)
+	}
 }
 
 func TestAFileIsMeantByOneTextOrTwo(t *testing.T) {

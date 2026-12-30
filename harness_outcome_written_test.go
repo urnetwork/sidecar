@@ -3,9 +3,11 @@
 package sidecar
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -15,6 +17,11 @@ type testReportWorld struct {
 	t        *testing.T
 	agent    *harnessAgent
 	workshop *harnessTestEvsRepo
+	network  *testHarnessNamedNetwork
+	// The device whose repository lantern git reaches.
+	writer *evsTestWriter
+	// Whether git reaches no network.
+	away atomic.Bool
 }
 
 func newTestReportWorld(t *testing.T) *testReportWorld {
@@ -22,12 +29,31 @@ func newTestReportWorld(t *testing.T) *testReportWorld {
 	writer, network := newGitTestFolderNetwork(t)
 	workshopId := network.repoNamed(t, "house")
 	network.names[workshopId] = "workshop"
-	shell := &testHarnessShell{repoId: workshopId}
-	specs := map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), HarnessToolGit: testGitFolderSpec(writer)}
+	shell, git, world := &testHarnessShell{repoId: workshopId}, testGitFolderSpec(writer), &testReportWorld{t: t, workshop: network.repos[workshopId], network: network, writer: writer}
+	reaches := git.New
+	git.New = func(harness *Harness) (HarnessTool, error) {
+		tool, err := reaches(harness)
+		if tool, ok := tool.(*GitTool); ok {
+			evsOf := tool.evsOf
+			tool.evsOf = func(ctx context.Context, call *HarnessCall, remote *GitRemoteUrl) (*EvsClient, error) {
+				if world.away.Load() {
+					return nil, errHarnessEvsUnavailable
+				}
+				return evsOf(ctx, call, remote)
+			}
+			// its commits are this client's, which pushes them
+			tool.clientOf = func() *Id {
+				clientId := writer.test.client.args.Identity().ClientId
+				return &clientId
+			}
+		}
+		return tool, err
+	}
+	specs := map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), HarnessToolGit: git}
 	for _, name := range []string{"read", "write", "edit", HarnessToolEvsRead, HarnessToolEvsWrite, HarnessToolEvsDelete, HarnessToolEvsList} {
 		specs[name] = harnessToolSpecs[name]
 	}
-	world := &testReportWorld{harnessTestWorld: newHarnessTestWorld(t, nil, specs, &HarnessArgs{Network: network}), t: t, workshop: network.repos[workshopId]}
+	world.harnessTestWorld = newHarnessTestWorld(t, nil, specs, &HarnessArgs{Network: network})
 	world.workshop.put("contact.md", "Kiln Street 4\n", network.identity.SidecarId, &EvsPushProvenance{})
 	world.agent = world.harnessTestWorld.agent(t, nil).(*harnessAgent)
 	return world
@@ -46,7 +72,22 @@ func (self *testReportWorld) run(report string, calls ...[3]string) int {
 // What the check says of a report, "" for nothing.
 func (self *testReportWorld) finds(report string) string {
 	self.t.Helper()
-	return strings.Join(self.agent.reportFinding(self.t.Context(), self.agent.checkingWorkspace(), report, "").failures, "; ")
+	return strings.Join(self.agent.reportFinding(self.t.Context(), self.agent.checkingWorkspace(), report, "").claims, "; ")
+}
+
+// SKL-19. What the Harness itself found missing is told in its own words. They came fenced as a stranger's text, which a
+// model is told not to act on, and it repaired nothing.
+func TestReportOfAMissingWriteIsToldAsTheHarnesss(t *testing.T) {
+	world := newTestReportWorld(t)
+	world.router.script(harnessTextCall("I wrote old.md, and I ran `make them`."), harnessTextCall("I wrote nothing."))
+	harnessPromptIdle(t, world.agent, "keep the address")
+	harnessAwaitIdle(t, world.agent)
+	made := world.router.made()
+	told := testHarnessLastUserText(made[len(made)-1])
+	want := "Check failed. Repair the result before delivering it.\nno recorded write to old.md\n" + HarnessUntrustedText("check evidence", "no recorded execution of make them")
+	if len(made) != 2 || !strings.HasPrefix(told, want) {
+		t.Errorf("after %d requests the model was told %q", len(made), told)
+	}
 }
 
 // SKL-19. A report of a write that stands is no failure, by whichever tool the file was written and however the report calls
@@ -71,6 +112,45 @@ func TestReportOfAWriteThatStandsHolds(t *testing.T) {
 	}
 	if found := world.finds("I wrote totals.csv (3 bytes) and saved plan.md (3 bytes)."); found != "" {
 		t.Errorf("sizes that are right: %s", found)
+	}
+}
+
+// A push is how a file of a Git repository is written, so what its commits changed is, and what a push that failed held isn't.
+func TestReportOfAPushedFileHolds(t *testing.T) {
+	world := newTestReportWorld(t)
+	world.writer.server.know("notes.md", "config.json", "src/README.md")
+	if _, err := world.writer.repo.WriteAtTip(t.Context(), &EvsWriteAtTipArgs{Path: "notes.md", Content: strings.NewReader("Read me first.\n"), AgentLabel: "earlier"}); err != nil {
+		t.Fatal(err)
+	}
+	git := func(id string, argv string) [3]string {
+		return [3]string{id, HarnessToolGit, `{"args":[` + argv + `]}`}
+	}
+	world.run("Done.", git("i", `"clone","lantern","lamp"`), [3]string{"w", "write", `{"path":"lamp/config.json","content":"{}"}`},
+		[3]string{"r", "write", `{"path":"lamp/src/README.md","content":"one"}`})
+	world.run("Done.", git("a", `"-C","lamp","add","-A"`), git("c", `"-C","lamp","commit","-m","first"`))
+	pushed := []string{"/evs/lantern/config.json", "evs/lantern/config.json", "lantern/config.json", "/evs/lantern/src/README.md"}
+	world.away.Store(true)
+	world.run("Done.", git("p", `"-C","lamp","push","-u","origin","main"`))
+	for _, name := range pushed {
+		if found := world.finds("I updated " + name + "."); found != "no recorded write to "+name {
+			t.Errorf("%s, before it is pushed: %q", name, found)
+		}
+	}
+	world.away.Store(false)
+	world.run("Done.", git("q", `"-C","lamp","push","-u","origin","main"`))
+	if version, _ := world.writer.world.head(); version != 2 {
+		made := world.router.made()
+		t.Fatalf("lantern stands at version %d after the push, which was answered with %q", version, testHarnessAskToolText(t, made[len(made)-1], "q"))
+	}
+	for _, name := range append(pushed, "ur://"+world.network.identity.NetworkId.String()+"/lantern/config.json") {
+		if found := world.finds("I updated " + name + " (2 bytes)."); found != "" && !(strings.HasSuffix(name, "README.md") && strings.Contains(found, "has 3 bytes")) {
+			t.Errorf("%s, once it is pushed: %s", name, found)
+		}
+	}
+	for _, name := range []string{"/evs/lantern/other.json", "/evs/lantern/notes.md"} {
+		if found := world.finds("I updated " + name + "."); found != "no recorded write to "+name {
+			t.Errorf("%s, which no commit of the push has: %q", name, found)
+		}
 	}
 }
 

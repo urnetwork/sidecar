@@ -39,3 +39,22 @@ func TestHarnessGitPathEverySpellingRefused(t *testing.T) {
 		}
 	}
 }
+
+// Where a name lands is worked out as the folder's own opening does it, and what leads out of the folder keeps its name.
+func TestHarnessLinkedName(t *testing.T) {
+	links := map[string]string{"g": ".git", "c": "g/config", "sub/up": "../.git", "sub/self": ".", "out": "../elsewhere", "host": "/etc", "round": "round", "deep": "sub/up/../a.txt"}
+	readlink := func(name string) (string, error) {
+		if target, ok := links[name]; ok {
+			return target, nil
+		}
+		return "", errors.New("no link")
+	}
+	for name, want := range map[string]string{
+		"a.txt": "a.txt", "g": ".git", "g/hooks/x": ".git/hooks/x", "c": ".git/config", "sub/up/config": ".git/config", "sub/self/self/up": ".git", "deep": "a.txt",
+		"out/x": "out/x", "host/x": "host/x", "round": "round", ".": "", "none/x": "none/x",
+	} {
+		if landed := harnessLinkedName(name, readlink); landed != want {
+			t.Errorf("%s lands at %s, not %s", name, landed, want)
+		}
+	}
+}

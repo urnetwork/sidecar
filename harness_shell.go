@@ -532,7 +532,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		answer := &HarnessScriptAnswer{Stdout: text}
+		answer := &HarnessScriptAnswer{Stdout: text, Stderr: ran.result.diagnostics}
 		if command.tool == HarnessToolEvsRead {
 			// the file itself, so that a script can keep it
 			if content, guidance, ok := harnessScriptFile(ran.result); ok {

@@ -13,8 +13,8 @@ import (
 	"github.com/urnetwork/sidecar/bash"
 )
 
-// An agent's workspace as the /tmp of its scripts: the folder on the disk, but for what git keeps there. The shell gives
-// each name with its links followed, so a link into .git is no way round.
+// An agent's workspace as the /tmp of its scripts: the folder on the disk, but for what git keeps there, by whatever link a
+// name leads to it. Safe for concurrent use.
 type workspaceFiles struct {
 	*bash.LocalFiles
 	workspace *sidecar.HarnessScriptWorkspace
@@ -30,28 +30,61 @@ func openWorkspaceFiles(workspace *sidecar.HarnessScriptWorkspace) (*workspaceFi
 	return &workspaceFiles{LocalFiles: files, workspace: workspace}, nil
 }
 
-// Why name can't be changed, nil where it can.
-func (self *workspaceFiles) change(name string) error {
+// The entry that name is, without its first slash: the links on the way followed, and the last one not.
+func (self *workspaceFiles) entry(ctx context.Context, name string) string {
 	name = strings.TrimPrefix(name, "/")
-	if self.workspace.IsGit(name) {
-		return &bash.Refusal{Text: "only git changes its own files"}
+	return path.Join(self.landed(ctx, path.Dir(name)), path.Base(name))
+}
+
+// The file that name leads to.
+func (self *workspaceFiles) landed(ctx context.Context, name string) string {
+	return self.workspace.Landed(strings.TrimPrefix(name, "/"), func(name string) (string, error) { return self.LocalFiles.Readlink(ctx, "/"+name) })
+}
+
+// Makes a change of the files that where names, unless one is git's: act runs while their links stay as they were looked at.
+func (self *workspaceFiles) change(ctx context.Context, where func() []string, act func() error) error {
+	return self.changeBut(ctx, where, func(string) bool { return false }, act)
+}
+
+// As change, but for git's files that isFree lets go.
+func (self *workspaceFiles) changeBut(ctx context.Context, where func() []string, isFree func(held string) bool, act func() error) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		held := where()
+		for _, name := range held {
+			if self.workspace.IsGit(name) && !isFree(name) {
+				return &bash.Refusal{Text: "only git changes its own files"}
+			}
+			self.workspace.Changing(name)
+		}
+		isTurned := false
+		err := self.workspace.HoldLinks(func() error {
+			if isTurned = !slices.Equal(where(), held); isTurned {
+				return nil
+			}
+			return act()
+		})
+		if !isTurned {
+			return err
+		}
 	}
-	self.workspace.Changing(name)
-	return nil
 }
 
 func (self *workspaceFiles) Open(ctx context.Context, name string, flag int) (bash.File, error) {
 	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC|os.O_APPEND) == 0 {
 		return self.LocalFiles.Open(ctx, name, flag)
 	}
-	if err := self.change(name); err != nil {
-		return nil, err
-	}
-	file, err := self.LocalFiles.Open(ctx, name, flag)
+	opened := &workspaceFile{workspace: self.workspace}
+	err := self.change(ctx, func() []string { return []string{self.landed(ctx, name)} }, func() (err error) {
+		opened.File, err = self.LocalFiles.Open(ctx, name, flag)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &workspaceFile{File: file, workspace: self.workspace}, nil
+	return opened, nil
 }
 
 // A clone's .git comes last, and the mark on what it brought last of all, so that rm -r reaches them once the rest is gone.
@@ -73,13 +106,8 @@ func (self *workspaceFiles) last(folder string, entry string) int {
 
 // Git's files go with their clone: once nothing else is left in its folder.
 func (self *workspaceFiles) Remove(ctx context.Context, name string) error {
-	if refusal := self.change(name); refusal != nil {
-		if !self.isLeft(ctx, strings.TrimPrefix(name, "/")) {
-			return refusal
-		}
-		self.workspace.Changing(strings.TrimPrefix(name, "/"))
-	}
-	return self.LocalFiles.Remove(ctx, name)
+	return self.changeBut(ctx, func() []string { return []string{self.entry(ctx, name)} }, func(held string) bool { return self.isLeft(ctx, held) },
+		func() error { return self.LocalFiles.Remove(ctx, name) })
 }
 
 // Whether git's file name may go: its clone's folder holds nothing but .git, and the mark, if it is that, is the last there.
@@ -106,57 +134,35 @@ func (self *workspaceFiles) isLeft(ctx context.Context, name string) bool {
 }
 
 func (self *workspaceFiles) Mkdir(ctx context.Context, name string) error {
-	if err := self.change(name); err != nil {
-		return err
-	}
-	return self.LocalFiles.Mkdir(ctx, name)
+	return self.change(ctx, func() []string { return []string{self.entry(ctx, name)} }, func() error { return self.LocalFiles.Mkdir(ctx, name) })
 }
 
 func (self *workspaceFiles) Rename(ctx context.Context, from string, to string) error {
-	for _, name := range []string{from, to} {
-		if err := self.change(name); err != nil {
-			return err
-		}
-	}
-	return self.LocalFiles.Rename(ctx, from, to)
+	return self.change(ctx, func() []string { return []string{self.entry(ctx, from), self.entry(ctx, to)} },
+		func() error { return self.LocalFiles.Rename(ctx, from, to) })
 }
 
 func (self *workspaceFiles) Symlink(ctx context.Context, target string, name string) error {
-	if err := self.change(name); err != nil {
-		return err
-	}
-	return self.LocalFiles.Symlink(ctx, target, name)
+	return self.change(ctx, func() []string { return []string{self.entry(ctx, name)} }, func() error { return self.LocalFiles.Symlink(ctx, target, name) })
 }
 
 func (self *workspaceFiles) SetTime(ctx context.Context, name string, changed time.Time) error {
-	if err := self.change(name); err != nil {
-		return err
-	}
-	return self.LocalFiles.SetTime(ctx, name, changed)
+	return self.change(ctx, func() []string { return []string{self.landed(ctx, name)} }, func() error { return self.LocalFiles.SetTime(ctx, name, changed) })
 }
 
 func (self *workspaceFiles) SetMode(ctx context.Context, name string, mode fs.FileMode) error {
-	if err := self.change(name); err != nil {
-		return err
-	}
-	return self.LocalFiles.SetMode(ctx, name, mode)
+	return self.change(ctx, func() []string { return []string{self.landed(ctx, name)} }, func() error { return self.LocalFiles.SetMode(ctx, name, mode) })
 }
 
-// Two names of one file, so neither may be git's: what is written by the one is in the other.
+// Two names of one file, so neither may be git's: what is written by the one is in the other. A link is followed for the
+// check, since not every system gives the link itself its second name.
 func (self *workspaceFiles) Link(ctx context.Context, from string, to string) error {
-	for _, name := range []string{from, to} {
-		if err := self.change(name); err != nil {
-			return err
-		}
-	}
-	return self.LocalFiles.Link(ctx, from, to)
+	return self.change(ctx, func() []string { return []string{self.landed(ctx, from), self.entry(ctx, to)} },
+		func() error { return self.LocalFiles.Link(ctx, from, to) })
 }
 
 func (self *workspaceFiles) SetLinkTime(ctx context.Context, name string, changed time.Time) error {
-	if err := self.change(name); err != nil {
-		return err
-	}
-	return self.LocalFiles.SetLinkTime(ctx, name, changed)
+	return self.change(ctx, func() []string { return []string{self.entry(ctx, name)} }, func() error { return self.LocalFiles.SetLinkTime(ctx, name, changed) })
 }
 
 // An open file whose bytes count against the workspace's limit before they are written.
