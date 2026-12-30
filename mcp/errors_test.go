@@ -140,7 +140,7 @@ func TestToolRefusalNamesTheArgument(t *testing.T) {
 			return err
 		}(),
 		"untrusted takes include, or is left out": func() error { _, err := mcpDirectoryInclude(given); return err }(),
-		"repos: no repository has this name or id": func() error {
+		"repos: no repository has the name or id \"" + given + `"`: func() error {
 			_, err := mcpSearchAccess(&McpCall{}, []string{given})
 			return err
 		}(),

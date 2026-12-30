@@ -837,6 +837,58 @@ var sedOptions = optionSpec{short: "bnrEe:f:i::sul:z", long: map[string]string{"
 	"in-place?": "i", "separate": "s", "unbuffered": "u", "line-length=": "l", "null-data": "z", "zero-terminated": "z", "posix": "posix", "sandbox": "sandbox", "debug": "debug", "follow-symlinks": "links",
 	"help": "help", "version": "version"}}
 
+// The suffix of -i. A Mac's sed takes the word after -i for it. For GNU's, which this is, that word is a file or the script,
+// unless it is joined to -i. Where GNU's could only fail it is taken as a Mac's, and goes from the operands: an empty name
+// beside other files; and in the script's place an empty word, or one that is no script, before a word that is one and that no
+// file is called.
+func (self *options) sedSuffix(ctx context.Context, call *Call) string {
+	suffix := self.value("i", "")
+	at := slices.IndexFunc(self.given, func(given option) bool { return given.name == "i" })
+	if suffix != "" || at < 0 || self.given[at].joined {
+		return suffix
+	}
+	next := self.given[at].word + 1
+	before, err := parseOptions(call.Args[:next], sedOptions)
+	if err != nil || len(call.Args) == next {
+		return ""
+	}
+	place := len(before.operands)
+	if len(self.operands) <= place || self.operands[place] != call.Args[next] {
+		// an option comes next, or --
+		return ""
+	}
+	word, files := self.operands[place], len(self.operands)
+	hasScript := self.has("e", "f")
+	if !hasScript {
+		files -= 1
+	}
+	if hasScript || 0 < place {
+		if word != "" || files < 2 {
+			return ""
+		}
+	} else {
+		if files < 2 || strings.ContainsAny(word, "/ \t\n") || word != "" && self.isSedScript(ctx, call, word) || !self.isSedScript(ctx, call, self.operands[1]) {
+			return ""
+		}
+		if _, err := call.Files.Stat(ctx, call.Path(self.operands[1])); err == nil {
+			return ""
+		}
+	}
+	self.operands = slices.Delete(slices.Clone(self.operands), place, place+1)
+	return word
+}
+
+// Whether text is a whole script by itself.
+func (self *options) isSedScript(ctx context.Context, call *Call, text string) bool {
+	parser := newSedParser(ctx, call, self)
+	parser.first, parser.text = true, text
+	return parser.parse() == nil && parser.finish() == nil
+}
+
+func newSedParser(ctx context.Context, call *Call, parsed *options) *sedParser {
+	return &sedParser{call: call, ctx: ctx, extended: parsed.has("E", "r"), posix: parsed.has("posix"), sandbox: parsed.has("sandbox"), zero: parsed.has("z"), quiet: parsed.has("n"), labels: map[string]int{}}
+}
+
 func sed(ctx context.Context, call *Call) int {
 	parsed, err := parseOptions(call.Args, sedOptions)
 	if err != nil {
@@ -851,6 +903,7 @@ func sed(ctx context.Context, call *Call) int {
 	if parsed.has("version") {
 		return call.about(parsed, sedOptions, "", sedRelease)
 	}
+	suffix := parsed.sedSuffix(ctx, call)
 	files := parsed.operands
 	scripts := slices.DeleteFunc(slices.Clone(parsed.given), func(given option) bool { return given.name != "e" && given.name != "f" })
 	if len(scripts) == 0 {
@@ -865,7 +918,7 @@ func sed(ctx context.Context, call *Call) int {
 		digits := parsed.value("l", "")
 		width, _ = strconv.Atoi(digits[:len(digits)-len(strings.TrimLeft(digits, "0123456789"))])
 	}
-	parser := &sedParser{call: call, ctx: ctx, extended: parsed.has("E", "r"), posix: parsed.has("posix"), sandbox: parsed.has("sandbox"), zero: parsed.has("z"), quiet: parsed.has("n"), labels: map[string]int{}}
+	parser := newSedParser(ctx, call, parsed)
 	expressions := 0
 	for i, given := range scripts {
 		parser.at, parser.first, parser.file, parser.text = 0, i == 0, given.name == "f", given.value
@@ -902,7 +955,7 @@ func sed(ctx context.Context, call *Call) int {
 		files = []string{"-"}
 	}
 	run := &sedRun{call: call, commands: parser.commands, quiet: parser.quiet, posix: parser.posix, width: width, end: '\n', inputs: files, separate: parsed.has("s", "i"),
-		inPlace: parsed.has("i"), suffix: parsed.value("i", ""), nameOutputs: map[string]*sedOutput{}}
+		inPlace: parsed.has("i"), suffix: suffix, nameOutputs: map[string]*sedOutput{}}
 	if parsed.has("z") {
 		run.end = 0
 	}

@@ -126,7 +126,7 @@ func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 		"folder": "the path is a folder",
 		"branch": "a file is written on its repository's main version",
 		"binary": "is saved as text",
-		"none":   "no repository has this name or id",
+		"none":   `no repository has the name or id "zebra"`,
 		"slash":  "a path that ends with / is a folder",
 	} {
 		if !strings.Contains(answers[id], want) {
@@ -215,7 +215,7 @@ func TestHarnessPathOfTheNetworkWithoutItsFirstSlash(t *testing.T) {
 		[3]string{"none", "write", `{"path":"evs/zebra/a.md","content":"b"}`},
 		[3]string{"unread", "read", `{"path":"evs/zebra/a.md"}`})
 	for id, want := range map[string]string{"mail": "/evs/mail is your person's mail", "new": "[sidecar] new /evs/workshop/totals.csv", "dotted": "[sidecar] changed /evs/workshop/contact.md", "read": "Kiln Street 4",
-		"space": "[sidecar] new /evs/workshop/lead.md", "back": "[sidecar] new /evs/workshop/back.md", "none": "no repository has this name or id", "unread": "no repository has this name or id"} {
+		"space": "[sidecar] new /evs/workshop/lead.md", "back": "[sidecar] new /evs/workshop/back.md", "none": `no repository has the name or id "zebra"`, "unread": `no repository has the name or id "zebra"`} {
 		if !strings.Contains(answers[id], want) {
 			t.Errorf("%s answered %q, not %q", id, answers[id], want)
 		}

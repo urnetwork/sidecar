@@ -425,7 +425,7 @@ func TestDirectoryRequestAnswersPendingOrApprovalPending(t *testing.T) {
 	} {
 		wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_request", bad), McpCodeInvalidArguments, "target is repo")
 	}
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_request", map[string]any{"target": "repo:nothing", "access": "reader"}), McpCodeInvalidArguments, "no repository has this name or id")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_request", map[string]any{"target": "repo:nothing", "access": "reader"}), McpCodeInvalidArguments, `no repository has the name or id "nothing"`)
 	if len(env.directory.asks) != asked {
 		t.Error("a bad target reached the directory")
 	}

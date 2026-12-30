@@ -32,7 +32,7 @@ func TestNearestNames(t *testing.T) {
 	}
 }
 
-// Each refusal of an argument names it and what it takes, and never the value it had.
+// Each refusal of an argument names it and what it takes, and never the value it had, but for the name of a repository.
 func TestRefusedArgumentsNameTheMember(t *testing.T) {
 	const given = "tomorrow-at-noon"
 	network := newHarnessTestNetwork()
@@ -52,12 +52,12 @@ func TestRefusedArgumentsNameTheMember(t *testing.T) {
 	}
 	reader := &SearchTrustReader{}
 	for want, args := range map[string]*SearchToolArgs{
-		"filters.since: a time is like 2026-12-29T15:12:00Z": {Query: "x", Filters: &SearchToolFilters{Since: given}},
-		"repos: no repository has this name or id":           {Query: "x", Repos: []string{given}},
-		"filters.member takes an id as a tool wrote it":      {Query: "x", Filters: &SearchToolFilters{Member: given}},
-		"search needs a query, or filters":                   {},
-		"scope repo and ref need repos":                      {Query: "x", Scope: "repo"},
-		"include takes spam and trash":                       {Query: "x", Include: []string{given}},
+		"filters.since: a time is like 2026-12-29T15:12:00Z":       {Query: "x", Filters: &SearchToolFilters{Since: given}},
+		"repos: no repository has the name or id \"" + given + `"`: {Query: "x", Repos: []string{given}},
+		"filters.member takes an id as a tool wrote it":            {Query: "x", Filters: &SearchToolFilters{Member: given}},
+		"search needs a query, or filters":                         {},
+		"scope repo and ref need repos":                            {Query: "x", Scope: "repo"},
+		"include takes spam and trash":                             {Query: "x", Include: []string{given}},
 	} {
 		if _, err := searchToolRequest(args, reader, 10, NewEvsPlaces(&EvsPlacesArgs{})); !errors.Is(err, ErrSearchToolArguments) || err.Error() != want ||
 			harnessSearchError(err).Error() != want || !errors.Is(harnessSearchError(err), errHarnessSearchArguments) {
