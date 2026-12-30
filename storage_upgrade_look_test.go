@@ -8,6 +8,8 @@ package sidecar
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -293,5 +295,120 @@ func TestStorageUpgradeGoesOnPastAMembersDeletedFolder(t *testing.T) {
 		if empty, err := run.homeEmpty(ctx); empty || err != nil {
 			t.Errorf("%s: the store here is empty: %t, %v", look.when, empty, err)
 		}
+	}
+}
+
+// The last looks of a move run beside a network that goes on: another device makes a folder with the hosted store, and the
+// store here reads that far in the log only a while later, after a restart of this device seconds later. It gives this
+// device no right to a folder that its log doesn't know, nor to a teammate's own. Neither is a reason to end the move: the
+// first is nothing that this store has, and the second stays here until its member's device brings it (owner decision 1619).
+func TestStorageUpgradeLooksPastWhatItsOwnLogGivesNoRightTo(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	net := world.home
+	phone := net.device("the person's phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	teammateId, theirs := net.consentedMember("a teammate")
+	create := func(device testConfigDevice, label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	vaultId := create(theirs, "the teammate's vault", protocol.RepoKind_REPO_KIND_VAULT)
+
+	home := world.atHome()
+	t.Cleanup(home.sidecar.InstallAuthority(&testEnclaveLogAuthority{testActAuthority: newTestActAuthority(), log: net.log}))
+	service := home.service()
+	cluster, err := service.Backend().BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	object := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "")
+	object.RepoId, object.NetworkId, object.Kind, object.StateMs = vaultId.Bytes(), net.networkId.Bytes(), protocol.RepoKind_REPO_KIND_VAULT, 5
+	content, err := MarshalEvsRepoObject(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cluster.PutIfNoneMatch(t.Context(), EvsRepoObjectKey(vaultId), content, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// the store's evs answers for a repo as its guard does: by the scopes that the store's own log gives the caller
+	// (StorageAuthenticator)
+	refused, laterId := map[string]int{}, testConfigId("a folder made with our servers")
+	source := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		state, err := service.ConfigSequencer().State(request.Context(), net.networkId)
+		if err != nil {
+			t.Errorf("the store's own log: %v", err)
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			t.Error(err)
+		}
+		scopes, err := StorageExchangeScopes(&AclGateSnapshot{Pin: state.Pin(), Config: state, Acl: acl}, net.owner.sidecarId, AclTokenAudienceEvs, home.sidecar.clock.Now())
+		if err != nil {
+			t.Errorf("the store gives its own device no scopes: %v", err)
+		}
+		code := protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND
+		repo := strings.TrimPrefix(request.URL.Path, "/evs/v1/repos/")
+		if !slices.ContainsFunc([]Id{vaultId, laterId}, func(repoId Id) bool {
+			return repo == evsUrlId(repoId) && slices.Contains(scopes, evsRepoScope(repoId, evsScopeRead))
+		}) {
+			code = protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE
+			refused[repo] += 1
+		}
+		status, _ := EvsRefusalStatus(code)
+		body, err := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
+		if err != nil {
+			t.Error(err)
+		}
+		writer.Header().Set("Content-Type", evsHttpContentType)
+		writer.WriteHeader(status)
+		writer.Write(body)
+	})
+	engine := home.sidecar.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the migration engine did not open")
+	}
+	if _, err := engine.List(); err != nil {
+		t.Fatal(err)
+	}
+	migration := testStorageMove(StorageMoveStageCleaning)
+	migration.Repos, migration.ByteCount = nil, 0
+	migration.Source = StorageStoreRef{Mode: StorageModeNetwork, HolderId: &net.owner.sidecarId, GenesisSha256: net.chain0()}
+	migration.Upgrade = &SidecarMigrationToHosted{LogMoveId: NewId(), Closed: true}
+	if err := engine.save(migration); err != nil {
+		t.Fatal(err)
+	}
+	run := &storageUpgradeRun{
+		mover: &storageTeamMover{sidecar: home.sidecar}, engine: engine, migration: migration,
+		held: &storageUpgradeSource{
+			service: service, ref: migration.Source, state: net.log.State(),
+			identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()},
+		},
+		source: evsTestPipeClient(t, source, evsTestDiskStore(t), nil),
+	}
+
+	create(phone, "a folder made with our servers", protocol.RepoKind_REPO_KIND_GENERAL)
+	if state, _, err := run.heldRights(t.Context()); err != nil || state.Pin().GetVersion() != net.n-1 {
+		t.Fatalf("the store's log is at %d, not one entry behind the network's %d: %v", state.Pin().GetVersion(), net.n, err)
+	}
+	if err := run.takeRepos(t.Context()); err != nil {
+		t.Fatalf("the move ends at its look: %v", err)
+	}
+	for what, repoId := range map[string]Id{"the folder made with our servers": laterId, "the teammate's vault": vaultId} {
+		if refused[evsUrlId(repoId)] == 0 {
+			t.Errorf("the store gives its device a right to %s, so this look proves nothing", what)
+		}
+	}
+	if migration.repo(laterId) != nil {
+		t.Error("the move takes a folder that was never here")
+	}
+	if vault := migration.repo(vaultId); vault == nil || vault.Finished() || vault.Stays == nil || *vault.Stays != teammateId {
+		t.Errorf("the teammate's vault, in use here until their device brings it, stands as %+v", vault)
+	}
+	if empty, err := run.homeEmpty(t.Context()); err != nil || empty {
+		t.Errorf("the store that holds the teammate's vault may go: %t, %v", empty, err)
 	}
 }
