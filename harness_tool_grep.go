@@ -243,6 +243,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	matchCount := 0
 	limitReached := false
 	linesTruncated := false
+	near := newHarnessNearSearch(&HarnessScriptSearch{Patterns: []string{grep.Pattern}, Fixed: grep.Literal}, DefaultHarnessNearSettings(), harnessRunOf(ctx).checkedText, nil)
 	searchFile := func(name string, display string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -261,8 +262,12 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 			return nil
 		}
 		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		near.File(display)
 		for i, line := range lines {
 			if !matcher.MatchString(line) {
+				if matchCount == 0 {
+					near.Line(i+1, []byte(line))
+				}
 				continue
 			}
 			if limit <= matchCount {
@@ -301,7 +306,11 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	}
 	if matchCount == 0 {
 		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: held}
-		return &HarnessToolResult{Text: strings.Join(append([]string{"No matches found"}, nothing.lines(ctx)...), "\n"), Trust: HarnessToolTrusted}, nil
+		lines := append([]string{"No matches found"}, nothing.lines(ctx)...)
+		if near.hasNear() {
+			lines = append(lines, near.text(DefaultHarnessNoteSettings(), nil))
+		}
+		return &HarnessToolResult{Text: strings.Join(lines, "\n"), Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(outputLines, len(outputLines), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")
