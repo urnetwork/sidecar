@@ -26,9 +26,14 @@ func supported() error {
 	return nil
 }
 
-// Keeps room on the disk for the first byteCount bytes of a file and leaves the file empty.
+// Keeps room on the disk for the first byteCount bytes of a file and leaves the file empty. A signal, as Go's own
+// scheduler sends them, can interrupt the call, which is then made again.
 func reserve(file *os.File, byteCount int64) error {
-	return syscall.Fallocate(int(file.Fd()), unix.FALLOC_FL_KEEP_SIZE, 0, byteCount)
+	for {
+		if err := syscall.Fallocate(int(file.Fd()), unix.FALLOC_FL_KEEP_SIZE, 0, byteCount); err != syscall.EINTR {
+			return err
+		}
+	}
 }
 
 // The system calls the supervisor answers or changes. The rest go to the kernel untouched, at full speed.
