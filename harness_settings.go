@@ -807,6 +807,25 @@ type HarnessSituationSettings struct {
 	RepoFilesTimeout   time.Duration `settings:"zero"`
 }
 
+// Copies the caller's tighter bounds. Raising a setting cannot relax the design's limits.
+func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
+	limits := *DefaultHarnessSituationSettings()
+	if self != nil {
+		limits.TokenCount = min(limits.TokenCount, self.TokenCount)
+		limits.ByteCount = min(limits.ByteCount, self.ByteCount)
+		limits.ProgramByteCount = min(limits.ProgramByteCount, self.ProgramByteCount)
+		limits.DeviceLabelByteCount = min(limits.DeviceLabelByteCount, self.DeviceLabelByteCount)
+		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
+		limits.RepoCount = min(limits.RepoCount, self.RepoCount)
+		limits.RepoByteCount = min(limits.RepoByteCount, self.RepoByteCount)
+		limits.RepoFilesCount = min(limits.RepoFilesCount, self.RepoFilesCount)
+		limits.RepoFilesNameCount = min(limits.RepoFilesNameCount, self.RepoFilesNameCount)
+		limits.RepoFilesByteCount = min(limits.RepoFilesByteCount, self.RepoFilesByteCount)
+		limits.RepoFilesTimeout = self.RepoFilesTimeout
+	}
+	return limits
+}
+
 // The note's defaults, which are also its ceilings.
 func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 	return &HarnessSituationSettings{
