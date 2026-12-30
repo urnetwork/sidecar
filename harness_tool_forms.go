@@ -257,25 +257,10 @@ func harnessCalendarAttendees(reader *harnessToolReader, path string, event map[
 	}
 }
 
-// git, jj and ur: a command line in one text is its words, since no command of theirs has a space in its name; and the
-// program's own name before them is no word of it.
+// git, jj and ur: a whole command line is its words (harness_tool_line.go), and the program's own name before them is no word of
+// it.
 func harnessGitForms(reader *harnessToolReader, object map[string]any) {
-	line, isText := object["args"].(string)
-	if isText {
-		if _, isJson := harnessToolJsonText(line); isJson {
-			return
-		}
-		words, err := harnessUrWords(line)
-		if err != nil {
-			return
-		}
-		list := make([]any, len(words))
-		for i, word := range words {
-			list[i] = word
-		}
-		object["args"] = list
-		reader.note(`"args" as the words of its line`)
-	}
+	harnessCommandLine(reader, object)
 	if words, ok := object["args"].([]any); ok && 1 < len(words) && words[0] == reader.tool.name {
 		object["args"] = slices.Delete(words, 0, 1)
 		reader.note(`"args" without the program's name`)
@@ -288,38 +273,18 @@ func harnessGitForms(reader *harnessToolReader, object map[string]any) {
 		if !both || !isEvsPlaceText(address) {
 			continue
 		}
-		split, err := harnessUrWords("--" + flags)
-		if err != nil {
+		read := harnessLineOf("--" + strings.TrimSpace(flags))
+		if read.stop != "" {
 			return
 		}
 		list := []any{strings.TrimSpace(address)}
-		for _, word := range split {
+		for _, word := range read.words {
 			list = append(list, word)
 		}
 		object["args"] = slices.Concat(words[:at], list, words[at+1:])
 		reader.note(`the address and its flags as words of their own`)
 		return
 	}
-}
-
-// rg and grep: a text that begins with a dash is a command line and no pattern, which rg would take for an option. Any other
-// text may be a pattern with a space in it, and stays one, and so does one with a backslash, which a pattern and a shell
-// each have their own meaning for.
-func harnessLineForms(reader *harnessToolReader, object map[string]any) {
-	line, _ := object["args"].(string)
-	if !strings.HasPrefix(strings.TrimSpace(line), "-") || strings.Contains(line, "\\") {
-		return
-	}
-	words, err := harnessUrWords(line)
-	if err != nil {
-		return
-	}
-	list := make([]any, len(words))
-	for i, word := range words {
-		list[i] = word
-	}
-	object["args"] = list
-	reader.note(`"args" as the words of its line`)
 }
 
 // A file by the name that other harnesses give its member, and without the description of the call that they ask for.
