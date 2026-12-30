@@ -23955,7 +23955,7 @@ model that caches by itself.
 
 **It holds when** — The helper takes `hello` and then `set`, as often as the tunnel changes, in that form alone. An unknown field, a message too long, cut short or with more behind it, a wrong type or a number out of range ends the connection, and the tunnel with it. Fuzzed bytes never stop the reader
 
-*In* tunhelper/tunhelper_test.go: `TestMessageGoesThere`, `TestReadRefusesWhatIsNoMessage`, `TestReadStopsAtTheMostBytes`, `TestReadTellsAnEndFromACut`, `FuzzRead`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestOutOfBoundsEndsTheTunnel`.
+*In* tunhelper/tunhelper_test.go: `TestMessageGoesThere`, `TestReadRefusesWhatIsNoMessage`, `TestReadStopsAtTheMostBytes`, `TestReadTellsAnEndFromACut`, `FuzzRead`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestOutOfBoundsEndsTheTunnel`. Windows' packets, *in* tunhelper/packets_test.go, `FuzzReadFrame` among them, and cli/tun_helper_packets_test.go. *In* cli/ur-tun-helper/windows/helper_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestHelloAloneHasADeadline`, `TestNoAdapterSaysWhy`, `TestOutOfBoundsEndsTheTunnel`.
 
 <a id="tun-2"></a>
 
@@ -23965,7 +23965,7 @@ model that caches by itself.
 
 **It holds when** — Each row of the bounds holds at its edge and one past it, whatever `ur` asks: counts, addresses, routes, zones. A route that another interface already covers is left to it and counted, an address there stays off, and another program's file for a name stays. A link where the helper writes or reads leads it nowhere. Setting the same again changes nothing, and another address takes the tunnel's routes along, so that no program calls from one that is gone
 
-*In* tunhelper/tunhelper_test.go: `TestAddressBounds`, `TestRouteBounds`, `TestZoneBounds`, `TestCheckCounts`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestFilesFollowNoLink`, `TestSetChangesOnlyTheDifference`, `TestRoutesLeanOnAnAddressThatStays`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLeavesOutWhatItWouldRefuse`.
+*In* tunhelper/tunhelper_test.go: `TestAddressBounds`, `TestRouteBounds`, `TestZoneBounds`, `TestCheckCounts`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestFilesFollowNoLink`, `TestSetChangesOnlyTheDifference`, `TestRoutesLeanOnAnAddressThatStays`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLeavesOutWhatItWouldRefuse`. *In* cli/ur-tun-helper/windows/helper_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestSetChangesOnlyTheDifference`.
 
 <a id="tun-3"></a>
 
@@ -23975,7 +23975,7 @@ model that caches by itself.
 
 **It holds when** — Another account can't open the socket, and is refused by the kernel's word for it where it could. On macOS a program that URnetwork didn't sign as `ur` is told so at its first message and gets nothing, whichever part of the signature is missing, and one whose message came from another program is judged by that one. One's own build is heard only where root's plist says so, which its own `ur tun helper install` writes after saying what that means, and a release's takes out again. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
 
-*In* cli/ur-tun-helper/helper_darwin_test.go: `TestAnotherAccountIsNotHeard`, `TestOnlyOurUrIsHeard`, `TestOurSignatureIsAllOfIt`, `TestKernelNamesTheOneWhoWroteLast`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperTakesNoUrThatIsNotOurs`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperForOnesOwnBuild`, `TestTunHelperIsNoAgentsToInstall`.
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestAnotherAccountIsNotHeard`, `TestOnlyOurUrIsHeard`, `TestOurSignatureIsAllOfIt`, `TestKernelNamesTheOneWhoWroteLast`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperTakesNoUrThatIsNotOurs`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperForOnesOwnBuild`, `TestTunHelperIsNoAgentsToInstall`. On Windows, *in* cli/tun_helper_windows_test.go: `TestTunHelperWindowsAsksWindowsOnce`, `TestTunHelperWindowsOpensNoWindowForNobody`, `TestTunHelperWindowsIsAdministratorsAlone`.
 
 <a id="tun-4"></a>
 
@@ -23985,7 +23985,7 @@ model that caches by itself.
 
 **It holds when** — With default traffic on, the ways round go on before the halves and come off after them, and follow the computer to another network, also one whose gateway has the same address, or back to the same one. With no default route, another VPN's half or a refused half, none of it is on, the network's own addresses work, and `ur tun` and the helper's log say which route it was and the kernel's reason. On a computer with IPv6 that holds for IPv6's halves too, so no IPv6 leaves beside the tunnel. A kernel that takes no route into a tunnel without an address of its family, as macOS' does, takes them all, for a device that has claimed no address too. The daemon's own sockets are bound before it is on and let go after it is off. No second question comes
 
-*In* cli/ur-tun-helper/helper_darwin_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestNetworkThatCameBackGetsItsWaysRoundAgain`, `TestNetworkWithTheSameGatewayGetsNewWaysRound`, `TestDefaultTrafficNeedsAnAddressOfEachFamily`, `TestDefaultTrafficIsAllOrNothing`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperBindsBeforeDefaultTraffic`, `TestTunHelperHoldsDefaultTraffic`. *In* cli/tun_own_address_darwin_test.go: `TestTunDarwinGivesTheUtunAnAddressOfEachFamily`, `TestTunDarwinHoldsDefaultTrafficWithoutAnIpv6Address`, `TestTunDarwinNetworkWithTheSameGatewayGetsNewHostRoutes`, `TestTunHelperGivesTheTunnelAnAddressOfEachFamily`, `TestTunHelperSaysWhatMacosRefused`.
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestNetworkThatCameBackGetsItsWaysRoundAgain`, `TestNetworkWithTheSameGatewayGetsNewWaysRound`, `TestDefaultTrafficNeedsAnAddressOfEachFamily`, `TestDefaultTrafficIsAllOrNothing`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperBindsBeforeDefaultTraffic`, `TestTunHelperHoldsDefaultTraffic`. *In* cli/tun_own_address_darwin_test.go: `TestTunDarwinGivesTheUtunAnAddressOfEachFamily`, `TestTunDarwinHoldsDefaultTrafficWithoutAnIpv6Address`, `TestTunDarwinNetworkWithTheSameGatewayGetsNewHostRoutes`, `TestTunHelperGivesTheTunnelAnAddressOfEachFamily`, `TestTunHelperSaysWhatMacosRefused`. *In* cli/ur-tun-helper/windows/helper_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestNetworkThatCameBackGetsItsWaysRoundAgain`, `TestDefaultTrafficIsAllOrNothing`.
 
 <a id="tun-5"></a>
 
@@ -23995,7 +23995,7 @@ model that caches by itself.
 
 **It holds when** — `ur tun down`, a dead daemon and a dead helper each leave no route, rule, address, name or device of ours. After a dead helper the tunnel comes back by itself, with nobody asked. What it left is off once the next one starts, and a living one's things stay. Two people's tunnels don't touch each other
 
-*In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestNextRunTakesOffWhatACrashLeft`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLostEndsTheTunnel`, `TestLostTunComesBack`.
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestNextRunTakesOffWhatACrashLeft`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLostEndsTheTunnel`, `TestLostTunComesBack`. *In* cli/ur-tun-helper/windows/helper_test.go: `TestTwoTunnelsLeaveEachOtherAlone`, `TestNextStartTakesOffWhatACrashLeft`, `TestServiceEndsWhenNobodyIsLeft`, `TestStopTakesEverythingOff`.
 
 <a id="tun-6"></a>
 
@@ -24045,7 +24045,7 @@ model that caches by itself.
 
 **It holds when** — The helper's imports are on the list, and nothing in it dials, listens on a network or starts a program. Its log holds no address, range, name or interface, also of a request that it refused
 
-*In* cli/ur-tun-helper/helper_darwin_test.go: `TestImportsAreTheListed`, `TestLogNamesNothingOfTheNetwork`.
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestImportsAreTheListed`, `TestLogNamesNothingOfTheNetwork`. *In* cli/ur-tun-helper/windows/helper_test.go: the two of the same names. *In* cli/tun_wintun_test.go: `TestTunHelperHoldsWintunToTheSamePins`.
 
 <a id="tun-11"></a>
 
@@ -24071,7 +24071,7 @@ model that caches by itself.
 
 *P0 · this release, on M6 · by hand, on Windows 11, x64 and arm64 · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
 
-**It holds when** — As TUN-11, from the zip and winget, with Windows' own question for an administrator, for a standard user and with Administrator protection on, over ssh, and with the URnetwork app's service beside it. The packets a second through the pipe are measured against an elevated daemon's own Wintun
+**It holds when** — `cli/ur-tun-helper/windows/try-on-windows.ps1` passes, with `-Network ipv4` on a network that gives no IPv6 and with `-Network ipv6` on one that does: Windows answers each of the helper's calls as the tests' stand-in does (`TestRealWindowsTakesEachChange` and those beside it, which an administrator runs); the installer refuses a file that came into its place; a program without an administrator's rights opens a tunnel and reads and writes its packets; it can't change the service, nor answer in its place; another account can't open the pipe; the computer's internet traffic goes into the tunnel, IPv6 too, and comes back, while an address that keeps its way and sockets bound as `ur`'s own are, over TCP and UDP and both families, go round; either side killed leaves nothing; a network that goes and comes back; Windows' DNS client never finds the rule for names half written (its event 1023). Then `ur`'s own Windows tests, `TunWindows|TunHelper|Wintun` in package `cli`, and `TestRealTunHelperWindowsCarriesPackets`, on that computer. Then, as TUN-11, from the zip and winget, with Windows' own question for an administrator, for a standard user and with Administrator protection on, over ssh, and with the URnetwork app's service beside it. The packets a second through the pipe are measured against an administrator's own Wintun (`TestRealWindowsSpeedWithoutThePipe`)
 
 #### TUNE. Tuning in the app
 
