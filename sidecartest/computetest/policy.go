@@ -333,7 +333,7 @@ func (self *FakeComputePolicy) Disclosure(id string, version uint32, since time.
 //	roots        a synthetic SHA-256 for Intel's SGX root, each AMD family's ARK, NVIDIA's device root and NRAS's
 //	tcb          TDX UpToDate alone and a least TCB evaluation data number; SNP's least firmware per family (0x1F,
 //	             0x1E, 0x08, §5.3's) with DEBUG and MIGRATE_MA to be clear; 7 days of collateral per vendor
-//	providers    chutes (AP, TDX, chutes-e2e-v1, testmodel's chute_id and its one GPU, a GPU profile), and hippius
+//	providers    chutes (AP, TDX, chutes-e2e-v1, testmodel's chute_id and its one GPU, a profile of a B200 with its floors), and hippius
 //	             (AP, TDX and SNP, the three ur-enclave schemes, a TDX profile replaying RTMR3 to a payload root hash,
 //	             listed, and an SNP profile)
 //	direct       engy (api.engy.example, zero retention) and saygm (api.saygm.example, an upstream, an alias), each
@@ -356,8 +356,10 @@ func (self *FakeComputePolicy) NewPolicy(version uint64) *sidecar.ComputePolicy 
 		Models:  []*sidecar.ComputePolicyModel{{Model: "testmodel", ProviderModelId: self.uuid("chutes testmodel"), GpuCount: 1}},
 	}
 	chutesProfile := self.TdxProfile("chutes-tdx-computetest-1")
-	chutesProfile.GpuModel = "testgpu"
-	chutesProfile.GpuCount = 1
+	evidence := DefaultFakeTeeEvidenceSettings()
+	chutesProfile.GpuModel, chutesProfile.GpuCount, chutesProfile.GpuTopology = "b200", 1, "single"
+	chutesProfile.GpuDriverMin = evidence.GpuDriverVersion
+	chutesProfile.GpuVbiosReleases = []*sidecar.ComputePolicyGpuVbiosRelease{{Version: evidence.GpuVbiosVersion, Release: "1.2.1"}}
 	chutes.Profiles = []*sidecar.ComputePolicyProfile{chutesProfile}
 	hippiusTdx := self.TdxProfile("hippius-tdx-computetest-1")
 	hippiusTdx.Rtmr3 = ""

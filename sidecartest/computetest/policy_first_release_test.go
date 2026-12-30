@@ -135,7 +135,7 @@ func TestFirstReleaseReadsEveryFieldThePipelineSigns(t *testing.T) {
 	base := fake.NewPolicy(1)
 	seller := func(id string) *sidecar.ComputePolicyProvider {
 		return &sidecar.ComputePolicyProvider{
-			Id: id, Cpus: []string{sidecar.ComputePolicyCpuTdx, sidecar.ComputePolicyCpuSnp}, Schemes: []string{sidecar.ComputePolicySchemeChutesE2e},
+			Id: id, Cpus: []string{sidecar.ComputePolicyCpuTdx}, Schemes: []string{sidecar.ComputePolicySchemeChutesE2e},
 			Label:    sidecar.ComputeLabelAp,
 			Models:   []*sidecar.ComputePolicyModel{{Model: "test-model-27b", ProviderModelId: id + "-0001"}},
 			Profiles: []*sidecar.ComputePolicyProfile{fake.TdxProfile(id + "-1")},
