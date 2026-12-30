@@ -32,8 +32,8 @@ func (self *testWatch) Moved(from string, to string) { self.hear("moved %s to %s
 func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
 	self.hear("replaced %s:%d %s[%s]%s", name, number, line[:start], line[start:end], line[end:])
 }
-func (self *testWatch) Unchanged(name string, commands string) {
-	self.hear("unchanged %s by %q", name, commands)
+func (self *testWatch) Unchanged(name string, commands string, patterns []string) {
+	self.hear("unchanged %s by %q of %q", name, commands, patterns)
 }
 func (self *testWatch) Skipped(ranCount int, count int) {
 	self.hear("%d of %d ran", ranCount, count)
@@ -116,19 +116,19 @@ func TestWatchHearsASearch(t *testing.T) {
 // What sed -i leaves as it was is heard, and which commands of a list didn't run, or that none did.
 func TestWatchHearsWhatDidNotHappen(t *testing.T) {
 	for script, want := range map[string][]string{
-		"sed -i 's/oak/ash/g; s/Elm/yew/I' a.md":            {`unchanged /shed/a.md by "s/oak/ash/g; s/Elm/yew/I"`},
-		"sed -i '2s/a lamp/x/' a.md old/b.md":               {`unchanged /shed/a.md by ""`, `unchanged /shed/old/b.md by ""`},
-		"sed -i '1d' a.md; sed s/oak/ash/ a.md":             {},
-		"mv nowhere.md x.md && mv a.md y.md && ls":          {"5 of 7 ran"},
-		"cat nowhere.md && ls\necho on":                     {"6 of 7 ran"},
-		"cat a.md && ls; cat a.md | sort":                   {},
-		"cat nowhere.md || ls":                              {},
-		"if cat nowhere.md; then ls; fi; cat nowhere && ls": {},
-		"cat $(ls nowhere) && ls":                           {},
-		"false && ls":                                       {"5 of 6 ran"},
-		"f() { cat nowhere.md && ls; }; f":                  {},
-		"cat nowhere.md > out && ls":                        {"5 of 6 ran"},
-		"[ -f nowhere.md ] && ls":                           {"5 of 6 ran"},
+		"sed -i 's/oak/ash/g; s/Elm/yew/I' a.md":             {`unchanged /shed/a.md by "s/oak/ash/g; s/Elm/yew/I" of ["oak" "Elm"]`},
+		"sed -i '2s/a lamp/x/; /oak/I,/elm/d' a.md old/b.md": {`unchanged /shed/a.md by "" of ["a lamp" "oak" "elm"]`, `unchanged /shed/old/b.md by "" of ["a lamp" "oak" "elm"]`},
+		"sed -i '1d' a.md; sed s/oak/ash/ a.md":              {},
+		"mv nowhere.md x.md && mv a.md y.md && ls":           {"5 of 7 ran"},
+		"cat nowhere.md && ls\necho on":                      {"6 of 7 ran"},
+		"cat a.md && ls; cat a.md | sort":                    {},
+		"cat nowhere.md || ls":                               {},
+		"if cat nowhere.md; then ls; fi; cat nowhere && ls":  {},
+		"cat $(ls nowhere) && ls":                            {},
+		"false && ls":                                        {"5 of 6 ran"},
+		"f() { cat nowhere.md && ls; }; f":                   {},
+		"cat nowhere.md > out && ls":                         {"5 of 6 ran"},
+		"[ -f nowhere.md ] && ls":                            {"5 of 6 ran"},
 	} {
 		watch := &testWatch{heard: []string{}}
 		testWatched(t, script, watch)

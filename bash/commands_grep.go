@@ -257,6 +257,12 @@ func (self *grepper) run(ctx context.Context, matcher string) int {
 			return fail("%s", errorText(err))
 		}
 	}
+	if matcher != "F" && matcher != "P" && slices.ContainsFunc(patterns, hasDigitLetter) {
+		call.hint(`\d is a digit only with grep -P: it stood for the letter d here. Write [0-9]`)
+	}
+	if (matcher == "" || matcher == "G") && !self.matched && slices.ContainsFunc(patterns, plainCount().MatchString) {
+		call.hint("Without -E, grep looks for the { itself. With -E it is a count")
+	}
 	switch {
 	case self.matched && (self.quiet || !self.failed):
 		return 0

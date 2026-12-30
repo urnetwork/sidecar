@@ -515,11 +515,11 @@ func TestLaterItemChangesTheRunsCopy(t *testing.T) {
 }
 
 // A run that ends with changes which nobody else has is told so in the one look before its end, with the command that is
-// missing. Left there all the
-// same, they are named in what the person reads of the check.
+// missing. Left there all the same, they are named in what the person reads of the check.
 func TestRunEndsWithWhatIsNotPushed(t *testing.T) {
 	world := newTestCopiesWorld(t, false)
 	agent := world.worker("first")
+	agent.HarnessAgent.(*harnessAgent).harness.settings.EndFactsCount = 1
 	world.router.script(harnessToolsCall([3]string{"c", "write", `{"path":"/evs/boat/config.json","content":"{}\n"}`}), harnessTextCall("Done."), harnessTextCall("It isn't pushed yet."), harnessTextCall("No more."))
 	harnessPromptIdle(t, agent, "Add the config.")
 	harnessAwaitIdle(t, agent)

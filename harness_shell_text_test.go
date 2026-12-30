@@ -14,6 +14,8 @@ func TestShellAnswerIsText(t *testing.T) {
 		want   string
 	}{
 		{&harnessShellResult{}, "[sidecar] exit 0, nothing was printed"},
+		// that nothing was printed is no news beside what is said, and stands before a "Nothing was changed" that it made look done
+		{&harnessShellResult{Changed: "Nothing was changed: no line of /evs/shed/a.md fits s/oak/ash/"}, "[sidecar] Nothing was changed: no line of /evs/shed/a.md fits s/oak/ash/"},
 		{&harnessShellResult{ExitCode: 1, Near: "Nothing holds \"lamp\". The nearest of 4 files searched:\n  /evs/shed/a.md:2  1 of 1 words"},
 			"[sidecar] exit 1, nothing was printed\n[sidecar] Nothing holds \"lamp\". The nearest of 4 files searched:\n  /evs/shed/a.md:2  1 of 1 words"},
 		{&harnessShellResult{Stdout: "<a href=\"x\">\t'b' & \\c</a>\n"}, "<a href=\"x\">\t'b' & \\c</a>\n"},

@@ -85,7 +85,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	}
 	var watch bash.Watch
 	if script.Watch != nil {
-		watch = scriptWatch{watch: script.Watch}
+		watch = scriptWatch{watch: script.Watch, say: script.Say}
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Watch: watch, Say: script.Say, Folders: folders,
@@ -128,6 +128,13 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 // Tells the Harness what a script's commands look for and move.
 type scriptWatch struct {
 	watch sidecar.HarnessScriptWatch
+	say   func(text string)
+}
+
+func (self scriptWatch) Hint(text string) {
+	if self.say != nil {
+		self.say(text)
+	}
 }
 
 func (self scriptWatch) Search(search *bash.Search) bash.SearchWatch {
@@ -144,7 +151,9 @@ func (self scriptWatch) Replaced(name string, number int, line []byte, start int
 	self.watch.Replaced(name, number, line, start, end)
 }
 
-func (self scriptWatch) Unchanged(name string, commands string) { self.watch.Unchanged(name, commands) }
+func (self scriptWatch) Unchanged(name string, commands string, patterns []string) {
+	self.watch.Unchanged(name, commands, patterns)
+}
 
 func (self scriptWatch) Skipped(ranCount int, count int) { self.watch.Skipped(ranCount, count) }
 
