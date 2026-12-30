@@ -169,6 +169,9 @@ type InferSettings struct {
 	// §6.5's app host (INFER-M11-06's inferHostEngine). The models the app's engine holds loaded at once: 1, a phone's
 	// memory holding one model, so a second model's call unloads the first once it is idle.
 	HostLoadedModelMaxCount int
+	// How long ur.io's engine Worker may say nothing while it generates before it counts as hung and is ended
+	// (infer_host_worker.go): 30 seconds, §6.5's bound. Non-positive waits for as long as the call does.
+	HostWorkerSilenceTimeout time.Duration
 
 	// §6.5's phones in the background (INFER-M11-06's InferRouter.Background). How long a call in flight may run on
 	// once an iOS app leaves the foreground, where the app names no grant of its own: 30 seconds, a background task's
@@ -453,6 +456,7 @@ func DefaultInferSettings() *InferSettings {
 		EngineDownloadRedirectMaxCount:     3,
 		EngineDownloadRedirectHostSuffixes: []string{"github.com", "githubusercontent.com"},
 		HostLoadedModelMaxCount:            1,
+		HostWorkerSilenceTimeout:           30 * time.Second,
 		BackgroundIosGrant:                 30 * time.Second,
 		BackgroundAndroidGrant:             3 * time.Minute,
 		BackgroundLocalGrant:               3 * time.Second,
