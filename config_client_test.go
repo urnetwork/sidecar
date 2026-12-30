@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -696,7 +697,9 @@ func TestEntriesAreStoredBeforeTheirCallbacks(t *testing.T) {
 }
 
 // A write to authlog/ that fails holds no callback back, so the running judge hears of every entry, and the follow
-// answers the store's error; the next follow writes the log again, with nothing new to apply, and answers nil.
+// answers the store's error, as does each one after it while the store takes nothing; the next follow then writes the log
+// again, with nothing new to apply, and answers nil. The client's own follower runs beside the test's calls, so the store
+// refuses every write from before the entry is served until the test lets them through, whichever follow makes them.
 func TestConfigClientKeepsTheLogAgainAfterAFailedWrite(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	net := world.net
@@ -717,15 +720,20 @@ func TestConfigClientKeepsTheLogAgainAfterAFailedWrite(t *testing.T) {
 		seen = append(seen, entry.Pin.GetVersion())
 	})
 	defer remove()
+	failCommits := func(count int) {
+		world.store.stateLock.Lock()
+		defer world.store.stateLock.Unlock()
+		world.store.failCommitCount = count
+	}
+	failCommits(math.MaxInt)
 	net.admitMember(net.owner, testConfigId("b"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	world.publish()
-	world.store.stateLock.Lock()
-	world.store.failCommitCount = 1
-	world.store.stateLock.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
-	if err := client.CatchUp(ctx); err == nil {
-		t.Error("a follow whose store write failed answered no error")
+	for i := range 2 {
+		if err := client.CatchUp(ctx); err == nil {
+			t.Errorf("follow %d, whose store write failed, answered no error", i)
+		}
 	}
 	if got := client.Pin().GetVersion(); got != net.n {
 		t.Fatalf("the log stands at %d, not %d", got, net.n)
@@ -739,6 +747,7 @@ func TestConfigClientKeepsTheLogAgainAfterAFailedWrite(t *testing.T) {
 		t.Fatalf("the store holds pin %d after a failed write, not %d", pin, keptAt)
 	}
 
+	failCommits(0)
 	if err := client.CatchUp(ctx); err != nil {
 		t.Fatalf("the next follow: %v", err)
 	}
