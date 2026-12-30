@@ -56,9 +56,10 @@ type testSystem struct {
 	// what stands under each number, as a crash would leave it
 	zones  map[int][]string
 	routes map[int][]route
-	// why no name goes on
-	namesErr error
-	openErr  error
+	// why no name goes on, no adapter opens and the table doesn't read, nil where they do
+	namesErr   error
+	openErr    error
+	unreadable error
 }
 
 type testAdapter struct {
@@ -185,7 +186,7 @@ func (self *testSystem) noted(way route) bool {
 func (self *testSystem) table() ([]heldRoute, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.Clone(self.held), nil
+	return slices.Clone(self.held), self.unreadable
 }
 
 func (self *testSystem) names(number int, zones []string, resolver netip.Addr) error {
@@ -681,6 +682,72 @@ func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 	}
 	if asked := system.take(); !slices.Equal(asked, []string{"+198.51.100.53/32"}) {
 		t.Fatalf("asked %v", asked)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, system, before)
+}
+
+// The root cause of traffic beside the tunnel each time a computer changes its network: between the two it has no default
+// route, the helper took that for a reason to let default traffic go, and the next network carried it until ur's next set.
+func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
+	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid))
+	caller := callTestHelper(t, &helper{system: system})
+	caller.open()
+	wanted := testDefaultSet("198.51.100.53")
+	// the interface by which a program reaches an address: the longest route's, and none here is there twice
+	way := func(text string) uint64 {
+		system.stateLock.Lock()
+		defer system.stateLock.Unlock()
+		best := heldRoute{}
+		for _, held := range system.held {
+			if held.To.Contains(netip.MustParseAddr(text)) && (best.Luid == 0 || best.To.Bits() < held.To.Bits()) {
+				best = held
+			}
+		}
+		return best.Luid
+	}
+	requireInside := func(when string) {
+		t.Helper()
+		for _, text := range []string{"203.0.113.9", "2001:db8::1"} {
+			if luid := way(text); luid != testLuid(0) {
+				t.Errorf("%s, a program reaches %s by %x", when, text, luid)
+			}
+		}
+	}
+	set := func(when string, failedCount int) {
+		t.Helper()
+		if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != failedCount {
+			t.Fatalf("%s: done %+v", when, done)
+		}
+		requireInside(when)
+	}
+	change := func(change func()) {
+		system.stateLock.Lock()
+		defer system.stateLock.Unlock()
+		change()
+	}
+	set("on the first network", 0)
+	change(func() {
+		system.held = slices.DeleteFunc(system.held, func(held heldRoute) bool { return held.Luid == testWifiLuid })
+	})
+	requireInside("with no network")
+	set("after a set with no network", 0)
+	before := []heldRoute{testHeld("0.0.0.0/0", "192.0.2.1", testCableLuid), testHeld("::/0", "fe80::1", testCableLuid)}
+	change(func() { system.held = append(system.held, before...) })
+	requireInside("with the next network, before ur hears of it")
+	set("after ur's next set", 0)
+	if luid := way("198.51.100.53"); luid != testCableLuid {
+		t.Errorf("the kept address goes by %x", luid)
+	}
+	change(func() { system.unreadable = testAccessDenied })
+	set("with a table that doesn't read", 1)
+	change(func() { system.unreadable = nil })
+	wanted.DefaultTraffic = false
+	caller.set(wanted)
+	if luid := way("203.0.113.9"); luid != testCableLuid {
+		t.Errorf("with default traffic off, a program goes by %x", luid)
 	}
 	if err := caller.end(); err != nil {
 		t.Fatal(err)

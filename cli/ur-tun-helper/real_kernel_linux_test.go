@@ -81,24 +81,32 @@ func testNetwork(t *testing.T, kernel *linuxKernel) int {
 			t.Fatal(err)
 		}
 	}
-	for _, c := range []struct{ address, link, gateway string }{
-		{"192.0.2.9", "192.0.2.0/24", "192.0.2.1"}, {"2001:db8:1::9", "2001:db8:1::/64", "2001:db8:1::1"},
-	} {
+	for _, c := range []struct{ address, link string }{{"192.0.2.9", "192.0.2.0/24"}, {"2001:db8:1::9", "2001:db8:1::/64"}} {
 		if err := kernel.address(index, netip.MustParseAddr(c.address), true); err != nil {
 			t.Fatal(err)
 		}
 		if err := kernel.route(route{Table: unix.RT_TABLE_MAIN, To: netip.MustParsePrefix(c.link), Index: index}, true); err != nil {
 			t.Fatal(err)
 		}
-		gateway := netip.MustParseAddr(c.gateway)
-		body := routeBody(route{Table: unix.RT_TABLE_MAIN, To: netip.PrefixFrom(gateway, 0).Masked(), Index: index}, true)
-		// another program's, by a gateway
-		body[5], body[6] = unix.RTPROT_BOOT, unix.RT_SCOPE_UNIVERSE
-		if err := kernel.ask(unix.RTM_NEWROUTE, unix.NLM_F_CREATE|unix.NLM_F_EXCL, append(body, attribute(unix.RTA_GATEWAY, gateway.AsSlice())...)); err != nil {
+	}
+	defaultRoutes(t, kernel, index, true)
+	return index
+}
+
+// Puts that network's default routes on, by its gateways, as another program does, or takes them off.
+func defaultRoutes(t *testing.T, kernel *linuxKernel, index int, on bool) {
+	t.Helper()
+	for _, text := range []string{"192.0.2.1", "2001:db8:1::1"} {
+		gateway := netip.MustParseAddr(text)
+		body := routeBody(route{Table: unix.RT_TABLE_MAIN, To: netip.PrefixFrom(gateway, 0).Masked(), Index: index}, on)
+		body[5] = unix.RTPROT_BOOT
+		if on {
+			body[6] = unix.RT_SCOPE_UNIVERSE
+		}
+		if err := kernel.change(unix.RTM_NEWROUTE, unix.RTM_DELROUTE, on, append(body, attribute(unix.RTA_GATEWAY, gateway.AsSlice())...)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return index
 }
 
 // The interface by which a socket reaches host now, bound to the one at index where that isn't 0, or what it hears.
@@ -206,7 +214,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	check("each route reads back as it was written", err)
 	held, err := kernel.rules()
 	for _, want := range tunnel.rules {
-		if !slices.Contains(held, heldRule{rule: want, protocol: protocol}) {
+		if !slices.Contains(held, heldRule{rule: want, protocol: ruleProtocol}) {
 			err = errors.Join(err, fmt.Errorf("%v isn't there", want))
 		}
 	}
@@ -217,6 +225,12 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 		"198.51.100.53": {"net0", "net0"}, "2001:db8:2::53": {"net0", "net0"}, "192.0.2.77": {"net0", "net0"}, "2001:db8:1::77": {"net0", "net0"},
 	})
 	set("the same again", true)
+	defaultRoutes(t, kernel, network, false)
+	set("default traffic stays on while the computer has no network", true)
+	defaultRoutes(t, kernel, network, true)
+	ways("with a network again, before the helper hears of it", map[string][2]string{
+		"198.51.100.7": {tunnel.name, "net0"}, "2001:db8:2::7": {tunnel.name, "net0"},
+	})
 	kernel.rule(tunnel.rules[1], false)
 	kernel.route(tunnel.routes[len(tunnel.routes)-1], false)
 	set("what another program took off goes on again", true)

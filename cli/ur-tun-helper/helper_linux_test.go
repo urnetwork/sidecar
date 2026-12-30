@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"go/parser"
@@ -42,8 +43,55 @@ type testKernel struct {
 	asked     []string
 	zones     []string
 	// what it refuses to put on or take off, nil for nothing
-	refuse  func(what string) bool
-	packets *os.File
+	refuse func(what string) bool
+	// why its tables don't read, nil where they do
+	unreadable error
+	packets    *os.File
+}
+
+// The interface by which a program's packet to an address leaves, or a socket's that is bound to the interface bound
+// where that isn't 0, as Linux finds it (fib_rules_lookup, fib_table_lookup): rule by rule in their order, the main
+// table's own last. A bound socket passes over the routes of other interfaces. 0 is no way at all.
+func (self *testKernel) way(to string, bound int) int {
+	address := netip.MustParseAddr(to)
+	rules := append(slices.Clone(self.heldRules), heldRule{rule: rule{Ipv6: address.Is6(), Priority: 32766, Table: unix.RT_TABLE_MAIN}})
+	slices.SortStableFunc(rules, func(a, b heldRule) int { return cmp.Compare(a.Priority, b.Priority) })
+	for _, rule := range rules {
+		if rule.Ipv6 != address.Is6() {
+			continue
+		}
+		var best *heldRoute
+		for i := range self.held {
+			held := &self.held[i]
+			if held.Table == rule.Table && held.To.Contains(address) && (bound == 0 || held.Index == bound || held.kind == unix.RTN_THROW) &&
+				(best == nil || best.To.Bits() < held.To.Bits()) {
+				best = held
+			}
+		}
+		if best != nil && best.kind != unix.RTN_THROW && !(rule.Priority == mainFirst && best.To.Bits() == 0) {
+			return best.Index
+		}
+	}
+	return 0
+}
+
+// What systemd-networkd does each time it sets an interface up, which it does when it starts, by its own source
+// (manager_drop_routing_policy_rules_internal and manager_drop_routes_internal of version 249, link_drop_routing_policy_rules
+// and link_drop_routes of 259): every rule and every route without an interface goes that isn't its own, but the kernel's.
+func (self *testKernel) networkdStarts() {
+	self.heldRules = slices.DeleteFunc(self.heldRules, func(held heldRule) bool { return held.protocol != unix.RTPROT_KERNEL })
+	self.held = slices.DeleteFunc(self.held, func(held heldRoute) bool {
+		return held.kind == unix.RTN_THROW && held.protocol != unix.RTPROT_KERNEL
+	})
+}
+
+func (self *testKernel) requireWays(t *testing.T, when string, wants map[string]int) {
+	t.Helper()
+	for to, want := range wants {
+		if way := self.way(to, 0); way != want {
+			t.Errorf("%s, a program reaches %s by interface %d, not %d", when, to, way, want)
+		}
+	}
 }
 
 func (self *testKernel) ask(on bool, what string) error {
@@ -111,7 +159,7 @@ func (self *testKernel) rule(rule rule, on bool) error {
 	if err := self.ask(on, fmt.Sprintf("rule %d ipv6 %v", rule.Priority, rule.Ipv6)); err != nil {
 		return err
 	}
-	ours := heldRule{rule: rule, protocol: protocol}
+	ours := heldRule{rule: rule, protocol: ruleProtocol}
 	at := slices.Index(self.heldRules, ours)
 	switch {
 	case on && 0 <= at:
@@ -126,8 +174,12 @@ func (self *testKernel) rule(rule rule, on bool) error {
 	return nil
 }
 
-func (self *testKernel) routes() ([]heldRoute, error) { return slices.Clone(self.held), nil }
-func (self *testKernel) rules() ([]heldRule, error)   { return slices.Clone(self.heldRules), nil }
+func (self *testKernel) routes() ([]heldRoute, error) {
+	return slices.Clone(self.held), self.unreadable
+}
+func (self *testKernel) rules() ([]heldRule, error) {
+	return slices.Clone(self.heldRules), self.unreadable
+}
 
 func (self *testKernel) names(index int, zones []string, resolver netip.Addr, mdns bool) error {
 	self.zones = zones
@@ -301,7 +353,7 @@ func TestDefaultTrafficGoesOnWholeAndComesOffWhole(t *testing.T) {
 	}
 	if !slices.Equal(kernel.asked, []string{
 		"+main 100.72.0.0/16", "+own 0.0.0.0/0", "+own ::/0", "+own throw 198.51.100.53/32", "+own throw 2001:db8::53/128",
-		"+rule 32760 ipv6 false", "+rule 32761 ipv6 false", "+rule 32760 ipv6 true", "+rule 32761 ipv6 true",
+		"+rule 32762 ipv6 false", "+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true",
 	}) {
 		t.Fatalf("asked %q", kernel.asked)
 	}
@@ -314,7 +366,7 @@ func TestDefaultTrafficGoesOnWholeAndComesOffWhole(t *testing.T) {
 		t.Fatalf("done %+v", done)
 	}
 	if !slices.Equal(kernel.asked, []string{
-		"-rule 32761 ipv6 true", "-rule 32760 ipv6 true", "-rule 32761 ipv6 false", "-rule 32760 ipv6 false",
+		"-rule 32763 ipv6 true", "-rule 32762 ipv6 true", "-rule 32763 ipv6 false", "-rule 32762 ipv6 false",
 		"-own throw 2001:db8::53/128", "-own throw 198.51.100.53/32", "-own ::/0", "-own 0.0.0.0/0",
 	}) {
 		t.Fatalf("asked %q", kernel.asked)
@@ -336,8 +388,8 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 	}{
 		"no way out":             {noDefault: true, defaultTraffic: tunhelper.DefaultNoDefaultRoute},
 		"an ur as root has it":   {more: []heldRoute{testHeld(ownTable, "0.0.0.0/0", 9)}, defaultTraffic: tunhelper.DefaultHalfInUse},
-		"IPv4's rule refused":    {refuse: refuse("+rule 32761 ipv6 false"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv4's rule, 1: operation not permitted"},
-		"IPv6's rule refused":    {refuse: refuse("+rule 32761 ipv6 true"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's rule, 1: operation not permitted"},
+		"IPv4's rule refused":    {refuse: refuse("+rule 32763 ipv6 false"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv4's rule, 1: operation not permitted"},
+		"IPv6's rule refused":    {refuse: refuse("+rule 32763 ipv6 true"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's rule, 1: operation not permitted"},
 		"IPv6's default refused": {refuse: refuse("+own ::/0"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's default route, 1: operation not permitted"},
 		"no IPv6 to lose":        {noIpv6: true, refuse: refuse("+own ::/0"), defaultTraffic: tunhelper.DefaultOn, why: "IPv6's default route, 1: operation not permitted"},
 	} {
@@ -388,11 +440,16 @@ func TestOneTunnelCarriesDefaultTraffic(t *testing.T) {
 	}
 }
 
-// A run that was killed leaves its rules and throws, which name no interface. The next run's hello takes them off, and an
-// ur's that runs as root stay.
+// A run that was killed leaves its rules and throws, which name no interface. The next run's hello takes them off, and
+// those of an ur that runs as root stay.
 func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
 	helper, kernel := newTestHelper(t, true, testHeld(ownTable, "203.0.113.0/24", 9))
 	before := slices.Clone(kernel.held)
+	rootsRules := []heldRule{
+		{rule: rule{Priority: 32760, Table: unix.RT_TABLE_MAIN}, protocol: unix.RTPROT_KERNEL},
+		{rule: rule{Priority: 32761, Table: ownTable}, protocol: unix.RTPROT_KERNEL},
+	}
+	kernel.heldRules = slices.Clone(rootsRules)
 	kernel.route(route{Table: ownTable, To: netip.MustParsePrefix("198.51.100.53/32")}, true)
 	kernel.rule(rule{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, true)
 	kernel.rule(rule{Priority: ownTableAfter, Table: ownTable}, true)
@@ -401,12 +458,91 @@ func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
 	if err := caller.wait(); err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Equal(kernel.heldRules, rootsRules) {
+		t.Fatalf("rules %v", kernel.heldRules)
+	}
+	kernel.heldRules = nil
 	requireNothingLeft(t, kernel, before)
 }
 
-// The root cause of traffic beside the tunnel once systemd-networkd has restarted: it takes off every rule that isn't its
-// own, and the helper compared what is wanted with its own memory alone. What the kernel no longer has goes on again.
-func TestRulesThatTheSystemTookOffGoOnAgain(t *testing.T) {
+// The root cause of traffic beside the tunnel while systemd-networkd starts: it takes off every rule that isn't its own or
+// the kernel's. Nobody has to hear of it, and no moment passes: the rules stay. The throws go, and what kept its own way
+// goes into the tunnel, not beside it, until ur's next set.
+func TestNothingLeavesBesideTheTunnelWhenNetworkdStarts(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet(true))
+	const out, in = 4, testTunnelIndex
+	kernel.requireWays(t, "with default traffic", map[string]int{
+		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": out, "2001:db8::53": out, "192.0.2.77": out,
+	})
+	kernel.networkdStarts()
+	kernel.requireWays(t, "after networkd's start", map[string]int{
+		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": in, "2001:db8::53": in, "192.0.2.77": out,
+	})
+	if way := kernel.way("203.0.113.9", out); way != out {
+		t.Errorf("ur's own socket goes by interface %d", way)
+	}
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 0 {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "after ur's next set", map[string]int{"203.0.113.9": in, "198.51.100.53": out, "2001:db8::53": out})
+}
+
+// The root cause of traffic beside the tunnel each time a computer changes its network: between the two it has no default
+// route, the helper took that for a reason to let default traffic go, and the next network carried it until ur's next set.
+func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet(true))
+	const next, in = 5, testTunnelIndex
+	wants := map[string]int{"203.0.113.9": in, "2001:db8:9::9": in}
+	kernel.held = slices.DeleteFunc(kernel.held, func(held heldRoute) bool { return held.Index == 4 })
+	kernel.requireWays(t, "with no network", wants)
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "after a set with no network", wants)
+	before := []heldRoute{testHeld(unix.RT_TABLE_MAIN, "0.0.0.0/0", next), testHeld(unix.RT_TABLE_MAIN, "::/0", next)}
+	kernel.held = append(kernel.held, before...)
+	kernel.requireWays(t, "with the next network, before ur hears of it", wants)
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+	wants["198.51.100.53"], wants["2001:db8::53"] = next, next
+	kernel.requireWays(t, "after ur's next set", wants)
+	if done := caller.set(testSet(false)); done.DefaultTraffic != "" {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "with default traffic off", map[string]int{"203.0.113.9": next, "2001:db8:9::9": next})
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+func TestTablesThatDoNotReadLeaveTheTunnelAsItIs(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	kernel.unreadable = unix.ENOBUFS
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultRefused || done.FailedCount != 1 {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.unreadable = nil
+	caller.set(testSet(true))
+	kernel.unreadable = unix.ENOBUFS
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 1 {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "after it", map[string]int{"203.0.113.9": testTunnelIndex, "2001:db8:9::9": testTunnelIndex})
+}
+
+// An administrator or another program may take a rule off. The helper compared what is wanted with its own memory alone;
+// what the kernel no longer has goes on again.
+func TestRulesThatAreGoneGoOnAgain(t *testing.T) {
 	helper, kernel := newTestHelper(t, true)
 	caller := callTestHelper(t, helper)
 	defer caller.open().Close()
@@ -417,7 +553,7 @@ func TestRulesThatTheSystemTookOffGoOnAgain(t *testing.T) {
 		t.Fatalf("done %+v", done)
 	}
 	if !slices.Equal(kernel.asked, []string{"+own throw 198.51.100.53/32", "+own throw 2001:db8::53/128",
-		"+rule 32761 ipv6 false", "+rule 32760 ipv6 true", "+rule 32761 ipv6 true"}) {
+		"+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true"}) {
 		t.Fatalf("asked %q", kernel.asked)
 	}
 }
@@ -482,7 +618,7 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 	log.SetOutput(written)
 	defer log.SetOutput(io.Discard)
 	helper, kernel := newTestHelper(t, true)
-	kernel.refuse = func(what string) bool { return what == "+rule 32761 ipv6 true" }
+	kernel.refuse = func(what string) bool { return what == "+rule 32763 ipv6 true" }
 	caller := callTestHelper(t, helper)
 	defer caller.open().Close()
 	caller.set(testSet(true))

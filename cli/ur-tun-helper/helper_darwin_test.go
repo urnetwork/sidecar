@@ -44,6 +44,8 @@ type testKernel struct {
 	asked     []string
 	// what it refuses to put on or take off, nil for nothing
 	refuse func(route route, on bool) bool
+	// why its table doesn't read, nil where it does
+	unreadable error
 	// the end of the tunnel's pipe the test keeps
 	packets *os.File
 }
@@ -150,7 +152,7 @@ func (self *testKernel) stale() []route {
 }
 
 func (self *testKernel) table() ([]heldRoute, error) {
-	return slices.Clone(self.held), nil
+	return slices.Clone(self.held), self.unreadable
 }
 
 func (self *testKernel) has(to string) bool {
@@ -836,6 +838,56 @@ func TestRoutesLeanOnAnAddressThatStays(t *testing.T) {
 	if stale := kernel.stale(); 0 < len(stale) || 0 < len(kernel.asked) {
 		t.Fatalf("stale: %v, asked %q", stale, kernel.asked)
 	}
+}
+
+// The root cause of traffic beside the tunnel each time a computer changes its network: between the two it has no default
+// route, the helper took that for a reason to let default traffic go, and the next network carried it until ur's next set.
+func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
+	kernel := newTestKernel(testHeld("::/0", "fe80::1", 4, 0))
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic, wanted.Keep = true, []netip.Addr{netip.MustParseAddr("198.51.100.53")}
+	requireInside := func(when string) {
+		t.Helper()
+		for _, text := range []string{"203.0.113.9", "2001:db8::1"} {
+			if way, err := kernel.way(netip.MustParseAddr(text), 0); way != testTunnelIndex {
+				t.Errorf("%s, a program reaches %s by %d, %v", when, text, way, err)
+			}
+		}
+	}
+	set := func(when string, failedCount int) {
+		t.Helper()
+		if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != failedCount {
+			t.Fatalf("%s: done %+v", when, done)
+		}
+		requireInside(when)
+	}
+	set("on the first network", 0)
+	// an interface that goes down takes every route by it along (xnu's rip_ctlinput, PRC_IFDOWN)
+	kernel.held = slices.DeleteFunc(kernel.held, func(held heldRoute) bool { return held.Index == 4 })
+	requireInside("with no network")
+	set("after a set with no network", 0)
+	before := []heldRoute{testHeld("0.0.0.0/0", "192.0.2.1", 5, 0), testHeld("::/0", "fe80::1", 5, 0)}
+	kernel.held = append(kernel.held, before...)
+	requireInside("with the next network, before ur hears of it")
+	set("after ur's next set", 0)
+	if way, err := kernel.way(wanted.Keep[0], 0); way != 5 {
+		t.Errorf("the kept address goes by %d, %v", way, err)
+	}
+	kernel.unreadable = unix.ENOBUFS
+	set("with a table that doesn't read", 1)
+	kernel.unreadable = nil
+	wanted.DefaultTraffic = false
+	caller.set(wanted)
+	if way, err := kernel.way(netip.MustParseAddr("203.0.113.9"), 0); way != 5 {
+		t.Errorf("with default traffic off, a program goes by %d, %v", way, err)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, helper, before)
 }
 
 func TestDefaultTrafficIsAllOrNothing(t *testing.T) {

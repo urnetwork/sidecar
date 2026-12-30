@@ -132,7 +132,7 @@ func ruleBody(rule rule) []byte {
 	if rule.Table == unix.RT_TABLE_MAIN {
 		body = append(body, attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(0))...)
 	}
-	return append(body, attribute(unix.FRA_PROTOCOL, []byte{protocol})...)
+	return append(body, attribute(unix.FRA_PROTOCOL, []byte{ruleProtocol})...)
 }
 
 func (self *linuxKernel) routes() ([]heldRoute, error) {

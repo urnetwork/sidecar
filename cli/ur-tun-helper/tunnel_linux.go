@@ -22,12 +22,17 @@ import (
 )
 
 const (
-	// ur's table and rules, as an ur that runs as root has them, but for the mark ("ur" in its bytes)
+	// ur's table, as an ur that runs as root has it ("ur" in its bytes), and the places of this program's two rules, which
+	// come after the two of such an ur (32760 and 32761)
 	ownTable      = 0x7572
-	mainFirst     = 32760
+	mainFirst     = 32762
 	ownTableAfter = mainFirst + 1
-	// Who put a route or a rule on, for the kernel to keep beside it: this program, and neither ur nor another
+	// Who put a route on, for the kernel to keep beside it: this program, and neither ur nor another
 	protocol = 0x76
+	// Who put a rule on: the kernel, it says. systemd-networkd takes off, each time it sets an interface up, every rule
+	// that isn't its own, "except for rules with protocol kernel" (networkd.conf, ManageForeignRoutingPolicyRules). With
+	// another word here the computer's traffic would leave beside the tunnel until ur puts the rule on again
+	ruleProtocol = unix.RTPROT_KERNEL
 )
 
 var (
@@ -64,6 +69,12 @@ type rule struct {
 type heldRule struct {
 	rule
 	protocol uint8
+}
+
+// Whether this program put the rule on, which its place says.
+func (self *heldRule) ours() bool {
+	return self.protocol == ruleProtocol &&
+		(self.Priority == mainFirst && self.Table == unix.RT_TABLE_MAIN || self.Priority == ownTableAfter && self.Table == ownTable)
 }
 
 // What this program asks of the system.
@@ -113,11 +124,17 @@ func (self *helper) open() (*tunnel, *os.File, error) {
 func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	done := &tunhelper.Done{}
 	held, err := self.helper.kernel.routes()
+	heldRules := []heldRule{}
+	if err == nil {
+		heldRules, err = self.helper.kernel.rules()
+	}
 	if err != nil {
-		// without the table nothing can be compared: what is on stays, and ur asks again
+		// without the tables nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
 		done.Refuse(tunhelper.ChangeTable, false, err)
-		if wanted.DefaultTraffic {
+		if self.carrying != nil {
+			done.DefaultTraffic = tunhelper.DefaultOn
+		} else if wanted.DefaultTraffic {
 			done.DefaultTraffic = tunhelper.DefaultRefused
 		}
 		return done
@@ -131,7 +148,7 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		}
 		routes = append(routes, route{Table: unix.RT_TABLE_MAIN, To: to, Index: self.index})
 	}
-	if !wanted.DefaultTraffic || !self.setDefault(routes, held, wanted, done) {
+	if !wanted.DefaultTraffic || !self.setDefault(routes, held, heldRules, wanted, done) {
 		self.setRules(nil, nil, done)
 		done.LeftCount += self.setRoutes(routes, held, done)
 		self.letGo()
@@ -141,24 +158,20 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 }
 
 // Puts routes on, and with them everything else of the computer's traffic, or answers false and says in done why not.
-func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelper.Set, done *tunhelper.Done) bool {
+func (self *tunnel) setDefault(routes []route, held []heldRoute, heldRules []heldRule, wanted *tunhelper.Set, done *tunhelper.Done) bool {
 	has := func(to netip.Prefix) bool {
 		return slices.ContainsFunc(held, func(other heldRoute) bool {
 			return other.Table == unix.RT_TABLE_MAIN && other.kind == unix.RTN_UNICAST && other.To == to && other.Index != self.index
 		})
 	}
-	if !has(default4) {
+	// A tunnel that carries goes on without one: a computer between two networks has none for a while, and its traffic
+	// would leave beside the tunnel as soon as the next network is there
+	if !has(default4) && self.carrying == nil {
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 		return false
 	}
 	if !self.carry() {
 		done.DefaultTraffic = tunhelper.DefaultHalfInUse
-		return false
-	}
-	heldRules, err := self.helper.kernel.rules()
-	if err != nil {
-		done.Refuse(tunhelper.ChangeTable, false, err)
-		done.DefaultTraffic = tunhelper.DefaultRefused
 		return false
 	}
 	tried := &tunhelper.Done{}
@@ -268,7 +281,7 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 }
 
 // Puts exactly wanted on, and takes off first what isn't wanted, the last to go on the first. Of what is on already, it
-// puts on again what held no longer has: systemd-networkd takes off, when it starts, every rule that isn't its own.
+// puts on again what held no longer has: an administrator or another program may have taken it off.
 func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Done) {
 	on := []rule{}
 	for _, held := range slices.Backward(self.rules) {
@@ -284,7 +297,7 @@ func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Don
 	}
 	for _, rule := range wanted {
 		ours := slices.Contains(on, rule)
-		if ours && slices.Contains(held, heldRule{rule: rule, protocol: protocol}) {
+		if ours && slices.Contains(held, heldRule{rule: rule, protocol: ruleProtocol}) {
 			continue
 		}
 		err := self.helper.kernel.rule(rule, true)

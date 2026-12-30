@@ -113,7 +113,9 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		// without the table nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
 		done.Refuse(tunhelper.ChangeTable, false, err)
-		if wanted.DefaultTraffic {
+		if self.carries() {
+			done.DefaultTraffic = tunhelper.DefaultOn
+		} else if wanted.DefaultTraffic {
 			done.DefaultTraffic = tunhelper.DefaultRefused
 		}
 		return done
@@ -136,6 +138,11 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	return done
 }
 
+// Whether the computer's default traffic goes into the tunnel now.
+func (self *tunnel) carries() bool {
+	return slices.Contains(self.routes, route{To: halves4[0], Luid: self.luid})
+}
+
 // Puts routes on, and with them everything else of the computer's traffic, or none of that and why.
 func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelper.Set, done *tunhelper.Done) {
 	default4, default6 := self.ownDefault(held, true), self.ownDefault(held, false)
@@ -144,7 +151,9 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 		halves = append(halves, route{To: half, Luid: self.luid})
 	}
 	switch {
-	case default4.Luid == 0:
+	// a tunnel that carries goes on without one: a computer between two networks has none for a while, and its traffic
+	// would leave beside the tunnel as soon as the next network is there
+	case default4.Luid == 0 && !self.carries():
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 	case slices.ContainsFunc(held, self.partOfOthersDefault):
 		done.DefaultTraffic = tunhelper.DefaultHalfInUse

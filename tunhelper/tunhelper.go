@@ -44,7 +44,8 @@ const (
 	keepMaxCount    = 256
 )
 
-// Why default traffic is not on the tunnel, in Done.
+// Why default traffic is not on the tunnel, in Done. Once it is on, a default route that goes away is no reason: a computer
+// between two networks has none, and what it sends then waits in the tunnel for the next one.
 const (
 	DefaultOn             = "on"
 	DefaultNoDefaultRoute = "no_default_route"

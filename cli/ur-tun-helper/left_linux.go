@@ -68,7 +68,7 @@ func (self *helper) lock() (*os.File, error) {
 func (self *helper) clearTable() {
 	rules, _ := self.kernel.rules()
 	for _, held := range rules {
-		if held.protocol == protocol {
+		if held.ours() {
 			self.kernel.rule(held.rule, false)
 		}
 	}
