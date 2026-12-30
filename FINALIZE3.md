@@ -175,7 +175,7 @@ Group [compatible checks](handoff/fm1/README.md#batch-ready-checks-qd-2248) per 
 From this checkout, read the [execution guide](handoff/fm1/README.md) and check the current receipts.
 
 ```sh
-F=../.stack/scratch/lanes/fm1
+F=<fm1 folder>
 "$F/board-progress" --bar --verification
 "$F/board-progress" --open
 "$F/tip-red"
@@ -192,9 +192,9 @@ transition. Check all five shards at the final revisions, then run the full `tip
 - Keep Partner P deferred. Hardware, live provider, signing and release checks require their own evidence.
   Local fixtures cannot qualify an account, enroll a host or authorize spending.
 - The owner and counsel still control the legal copy, effective date and publication. Review the remaining
-  amendment items in `../.stack/scratch/amendments-audit-1217/AUDIT.md`.
+  amendment items in `AUDIT.md`.
 - All 16 beta tracks reached local branches. The owner still has to assign Apple Burner and Bot work. Review
-  `../.stack/scratch/beta-1216/OWNER-ITEMS.md` in order, including the QD-2212 retention update in the
+  `OWNER-ITEMS.md` in order, including the QD-2212 retention update in the
   [compute design](DESIGN-COMPUTE.md). Keep the linked device tests, browser flow, reviewer admission,
   decision thresholds, guardrail sign-off and dry runs open until verified. Only the owner can authorize launch.
 - Leave the branches local. A checkpoint requires explicit approval for this run.
