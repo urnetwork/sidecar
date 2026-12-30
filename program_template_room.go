@@ -518,7 +518,7 @@ func (self *templateRoomInstall) Receipt(ctx context.Context) (*ProgramTemplateR
 		}
 		return &receipt.Result, nil
 	}
-	receipt, text, err := self.branchReceipt(ctx, host, runner)
+	receipt, text, err := self.branchReceipt(ctx, repo, runner)
 	if err != nil || receipt == nil {
 		return nil, err
 	}
@@ -529,7 +529,7 @@ func (self *templateRoomInstall) Receipt(ctx context.Context) (*ProgramTemplateR
 }
 
 // The receipt that the pushed branch's one commit carries, nil where there is no such branch or it is another's.
-func (self *templateRoomInstall) branchReceipt(ctx context.Context, host *templateRoomProvider, runner *templateRunner) (*templateReceipt, string, error) {
+func (self *templateRoomInstall) branchReceipt(ctx context.Context, repo *EvsRepo, runner *templateRunner) (*templateReceipt, string, error) {
 	repoId, err := templateRepositoryId(self.target.Scope.Repository)
 	if err != nil {
 		return nil, "", err
@@ -552,7 +552,7 @@ func (self *templateRoomInstall) branchReceipt(ctx context.Context, host *templa
 		return nil, "", nil
 	}
 	// anyone may write such a message, so the push has to be this enclave's
-	_, signerId, err := templateBranchFile(ctx, host.device.EvsClient().Repo(repoId), branch, templateBaselinePath(self.target.Template), int64(self.room.device.settings.Program.TemplateOutputMaxByteCount))
+	_, signerId, err := templateBranchFile(ctx, repo, branch, templateBaselinePath(self.target.Template), int64(self.room.device.settings.Program.TemplateOutputMaxByteCount))
 	if err != nil {
 		return nil, "", err
 	}

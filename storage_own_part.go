@@ -177,6 +177,11 @@ func (self *Sidecar) settlePart(ctx context.Context, engine *StorageMigrationEng
 	if storageSameStore(inUse, *part.Destination) && goesOn {
 		return nil
 	}
+	// one client for the whole part: a device that is removed meanwhile answers none
+	evs := self.EvsClient()
+	if evs == nil {
+		return ErrEvsNoConfig
+	}
 	stores := &StoragePartStores{}
 	for _, each := range []struct {
 		client **EvsClient
@@ -196,7 +201,7 @@ func (self *Sidecar) settlePart(ctx context.Context, engine *StorageMigrationEng
 	if err != nil {
 		return err
 	}
-	return engine.SettlePart(ctx, self.EvsClient().args.Store, part.MigrationId, stores, func(repoId Id) bool {
+	return engine.SettlePart(ctx, evs.args.Store, part.MigrationId, stores, func(repoId Id) bool {
 		row := acl.Repo(repoId)
 		return row != nil && aclRepoRowStands(row)
 	})
