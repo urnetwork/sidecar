@@ -269,6 +269,8 @@ func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
 	expose := proto.Clone(testBuildableActions()["bridge_expose"]).(*protocol.CanonicalAction)
 	expose.TargetSidecarId, expose.ExpiresMillis = world.spend.laptop.Bytes(), world.clock.Now().Add(24*time.Hour).UnixMilli()
 	stored := buildTestAction(t, expose)
+	// as the bridge registers one for the ports it lets in
+	world.lookups[SidecarActionExpose] = world.effect.lookup
 	own := func() *SidecarAction {
 		action := world.action(stored)
 		action.RunId, action.AgentId = nil, nil
