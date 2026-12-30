@@ -2235,6 +2235,9 @@ func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 		if err := sidecar.islandPairingAllowed(); !errors.Is(err, ErrIslandPairingRefused) {
 			t.Fatalf("pairing on a browser's Community island: %v", err)
 		}
+		if _, err := sidecar.IslandPairings(context.Background()); !errors.Is(err, ErrIslandPairingRefused) {
+			t.Fatalf("the list on a browser's Community island: %v", err)
+		}
 		return
 	}
 	if err := sidecar.islandPairingAllowed(); err != nil {
