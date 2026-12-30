@@ -82,3 +82,29 @@ func TestShellLeavesOutWhatCalcSaid(t *testing.T) {
 		}
 	}
 }
+
+// The files of a call of ur calc by their names.
+type testNoteCalcTexts map[string]string
+
+func (self testNoteCalcTexts) Find(_ context.Context, word string) (*calc.File, error) {
+	_, isThere := self[word]
+	found := &calc.File{Name: word, IsThere: isThere}
+	for name := range self {
+		if strings.HasPrefix(word, "/evs/") && !isThere {
+			found.Neighbours = append(found.Neighbours, name)
+		}
+	}
+	return found, nil
+}
+
+func (self testNoteCalcTexts) Open(_ context.Context, name string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(self[name])), nil
+}
+
+// What a call of ur calc says beside its answer.
+func testCalcSays(t *testing.T, files map[string]string, words ...string) string {
+	t.Helper()
+	stderr := &strings.Builder{}
+	calc.Run(t.Context(), &calc.Args{Words: words, Files: testNoteCalcTexts(files), Stdout: io.Discard, Stderr: stderr, HasHeader: ToolTableHasHeader})
+	return stderr.String()
+}

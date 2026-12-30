@@ -160,7 +160,7 @@ func (self *GitTool) whichWorktree(ctx context.Context, call *HarnessCall, args 
 			which.command = rest[0]
 			words := []string{}
 			for _, word := range rest {
-				words = append(words, gitWord(word))
+				words = append(words, harnessNoteWord(word))
 			}
 			if whole := strings.Join(words, " "); len(whole) <= gitWhichCallLength && !strings.Contains(whole, "\n") {
 				which.command = whole

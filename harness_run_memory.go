@@ -227,17 +227,16 @@ func (self *harnessRunMemory) goneText(name string) string {
 	if file == nil || !file.isGone {
 		return ""
 	}
-	file.name, file.movedTo, file.origin = HarnessSanitizeLine(file.name), HarnessSanitizeLine(file.movedTo), HarnessSanitizeLine(file.origin)
-	switch {
+	switch name = harnessShownName(file.name); {
 	case file.movedTo != "":
-		return file.name + " was moved by this run to " + file.movedTo
+		return name + " was moved by this run to " + harnessShownName(file.movedTo)
 	case file.isMade || file.version == 0:
-		return file.name + " was deleted by this run"
+		return name + " was deleted by this run"
 	case file.origin != "":
-		return fmt.Sprintf("%s was deleted by this run. It was %s before, and version %d of that is kept: ur evs read %s --version %d", file.name, file.origin, file.version,
+		return fmt.Sprintf("%s was deleted by this run. It was %s before, and version %d of that is kept: ur evs read %s --version %d", name, harnessShownName(file.origin), file.version,
 			harnessNoteWord(file.origin), file.version)
 	}
-	return fmt.Sprintf("%s was deleted by this run. Version %d of it is kept: ur evs read %s --version %d", file.name, file.version, harnessNoteWord(file.name), file.version)
+	return fmt.Sprintf("%s was deleted by this run. Version %d of it is kept: ur evs read %s --version %d", name, file.version, harnessNoteWord(file.name), file.version)
 }
 
 // How many files of the person's the run moved and how many it deleted, as they stand now.
@@ -310,5 +309,5 @@ func (self *harnessRunMemory) emptiedText(folder string) string {
 	if len(said) == 0 {
 		return ""
 	}
-	return HarnessSanitizeLine(folder) + " is empty. This run " + strings.Join(said, " and ")
+	return harnessShownName(folder) + " is empty. This run " + strings.Join(said, " and ")
 }

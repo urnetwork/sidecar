@@ -42,7 +42,7 @@ func undoCommand(files *EvsFiles) bash.Command {
 			if inner := (*fs.PathError)(nil); errors.As(err, &inner) {
 				err = inner.Err
 			}
-			fmt.Fprintf(call.Stderr, "ur evs undo: %s: nothing was changed: %s\n", undo.name, err)
+			fmt.Fprintf(call.Stderr, "ur evs undo: %s: nothing was changed: %s\n", bash.ShownName(undo.name), err)
 			return 1
 		}
 		return 0
@@ -74,7 +74,7 @@ func withUndo(name string, inner bash.Command, undo bash.Command) bash.Command {
 		}
 		version, file := "<n>", asked.name
 		if 0 < asked.version {
-			version, file = strconv.FormatUint(asked.version, 10), shellWord(asked.name)
+			version, file = strconv.FormatUint(asked.version, 10), bash.ShownName(asked.name)
 		}
 		fmt.Fprintf(call.Stderr, "ur evs %s: nothing was changed, since it can mean two things.\n"+
 			"To undo what version %s did and keep all that came since: ur evs undo %s --version %s\n"+
@@ -154,7 +154,7 @@ func readUndo(words []string) (*undoArgs, error) {
 	case undo.name == "":
 		return nil, errors.New(undoUsage)
 	case undo.version == 0:
-		return nil, fmt.Errorf("which version's change? ur evs history %s says what each one changed. Then: ur evs undo %s --version <n>", shellWord(undo.name), shellWord(undo.name))
+		return nil, fmt.Errorf("which version's change? ur evs history %s says what each one changed. Then: ur evs undo %s --version <n>", bash.ShownName(undo.name), bash.ShownName(undo.name))
 	}
 	return undo, nil
 }
@@ -162,7 +162,7 @@ func readUndo(words []string) (*undoArgs, error) {
 func (self *undoArgs) run(ctx context.Context, call *bash.Call, files *EvsFiles) error {
 	name := call.Path(evsName(self.name))
 	self.name = name
-	history := "ur evs history " + shellWord(name)
+	history := "ur evs history " + bash.ShownName(name)
 	place, kind, err := files.findAt(ctx, name)
 	switch {
 	case err != nil:
@@ -172,7 +172,7 @@ func (self *undoArgs) run(ctx context.Context, call *bash.Call, files *EvsFiles)
 	case kind == kindNone:
 		return fmt.Errorf("it isn't there now. What each version of it was: %s", history)
 	case place.Repo.Git:
-		return fmt.Errorf("it is in a Git repository, whose versions are git's: git -C %s log -- %s", shellWord("/evs/"+place.Repo.Name), shellWord(place.Path))
+		return fmt.Errorf("it is in a Git repository, whose versions are git's: git -C %s log -- %s", bash.ShownName("/evs/"+place.Repo.Name), bash.ShownName(place.Path))
 	}
 	now, err := files.content(ctx, place)
 	if err != nil {
@@ -188,12 +188,12 @@ func (self *undoArgs) run(ctx context.Context, call *bash.Call, files *EvsFiles)
 	}
 	for _, content := range [][]byte{now, after, before} {
 		if bytes.IndexByte(content, 0) != -1 || !utf8.Valid(content) {
-			return fmt.Errorf("it isn't text. To have the whole file as it was at version %d again: ur evs read %s --version %d > %s", self.version-1, shellWord(name), self.version-1, shellWord(name))
+			return fmt.Errorf("it isn't text. To have the whole file as it was at version %d again: ur evs read %s --version %d > %s", self.version-1, bash.ShownName(name), self.version-1, bash.ShownName(name))
 		}
 	}
 	text, err := undone(ctx, string(before), string(after), string(now), self.version, self.lines)
 	if err != nil {
-		return fmt.Errorf("%w\nThe file as it was before version %d: ur evs read %s --version %d", err, self.version, shellWord(name), self.version-1)
+		return fmt.Errorf("%w\nThe file as it was before version %d: ur evs read %s --version %d", err, self.version, bash.ShownName(name), self.version-1)
 	}
 	file, err := call.Files.Open(ctx, name, os.O_WRONLY|os.O_TRUNC)
 	if err != nil {
@@ -209,17 +209,6 @@ func evsName(name string) string {
 		return "/evs/" + rest
 	}
 	return name
-}
-
-// A name as a script has to write it.
-func shellWord(name string) string {
-	isPlain := name != "" && !strings.ContainsFunc(name, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-+:@%,", r)
-	})
-	if isPlain {
-		return name
-	}
-	return "'" + strings.ReplaceAll(name, "'", `'\''`) + "'"
 }
 
 // The file's name with what stands there, the whole name being under the root's /evs.

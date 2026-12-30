@@ -273,7 +273,7 @@ func (self *GitRepository) Restore(ctx context.Context, paths []string, staged b
 			}
 		}
 		if !matched {
-			return 0, fmt.Errorf("%w: '%s'", ErrGitPathspecUnmatched, spec)
+			return 0, fmt.Errorf("%w: %s", ErrGitPathspecUnmatched, gitQuotedName(spec))
 		}
 	}
 	if err := lock.Commit(index); err != nil {

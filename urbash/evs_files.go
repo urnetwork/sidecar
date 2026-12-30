@@ -204,7 +204,7 @@ func (self *evsState) place(ctx context.Context, name string) (*Place, error) {
 		}
 		if 0 < len(same) {
 			slices.Sort(same)
-			return nil, fmt.Errorf("there are %d of this name: %s", len(same), strings.Join(same, ", "))
+			return nil, fmt.Errorf("there are %d of this name: %s", len(same), shownList(same))
 		}
 		return nil, fs.ErrNotExist
 	}
@@ -351,6 +351,15 @@ func (self *EvsFiles) findNew(ctx context.Context, operation string, name string
 		err = pathError(operation, name, self.noRepository(ctx, name))
 	}
 	return place, kind, err
+}
+
+// Names in a sentence of ours, each on its line whatever it holds.
+func shownList(names []string) string {
+	shown := []string{}
+	for _, name := range names {
+		shown = append(shown, bash.ShownName(name))
+	}
+	return strings.Join(shown, ", ")
 }
 
 // Why nothing is made at a name whose repository isn't there: that it isn't and, where evs tells it, which ones are.

@@ -53,6 +53,9 @@ func RepoAbsentText(name string, repos []string) string {
 	if count == 0 {
 		return text
 	}
+	for i, repo := range ordered {
+		ordered[i] = harnessShownName(repo)
+	}
 	listed := strings.Join(ordered[:min(count, repoAbsentNameCount)], ", ")
 	switch {
 	case count == 1:

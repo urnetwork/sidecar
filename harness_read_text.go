@@ -145,7 +145,7 @@ func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out 
 
 // What a write or an edit did, "" where that isn't known.
 func (self *harnessEvsWriteOut) changeText() string {
-	switch name := HarnessSanitizeLine(self.Path); {
+	switch name := harnessShownName(self.Path); {
 	case name == "":
 		return ""
 	case self.QueueId != "":
@@ -209,7 +209,7 @@ func (self *harnessBashResult) text() string {
 func (self *harnessEvsListOut) names() string {
 	lines := []string{}
 	for _, entry := range self.Entries {
-		line := HarnessSanitizeLine(entry.Name)
+		line := harnessShownName(entry.Name)
 		switch entry.Kind {
 		case "file":
 		case "directory", "repo":
@@ -226,7 +226,7 @@ func (self *harnessEvsListOut) names() string {
 }
 
 func (self *harnessEvsListOut) holds() string {
-	name, what := HarnessSanitizeLine(self.Path), ""
+	name, what := harnessShownName(self.Path), ""
 	switch {
 	case self.Path == evsPlaceRoot:
 		what = name + " holds " + harnessCounted(len(self.Entries)+self.More, "repository", "repositories")

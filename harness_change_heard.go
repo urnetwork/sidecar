@@ -135,7 +135,7 @@ func (self *harnessShellAsks) effects(files []*harnessChange, isKnown func(name 
 			}
 			change.isEmpty = slices.Contains(self.empty, asked.Name)
 		case harnessAskedLink:
-			change.how = " to " + asked.To
+			change.how = " to " + harnessShownName(asked.To)
 		case harnessAskedWrite:
 			if isKnown(asked.Name) || 0 <= indexOf(asked.Name, isMade) {
 				continue
@@ -223,17 +223,17 @@ func (self *harnessShellNoter) whyNothing() string {
 		case change.Kind == harnessAskedFolder && errors.Is(change.Err, fs.ErrExist) && !slices.Contains(there, change.Name):
 			there = append(there, change.Name)
 		case change.Err != nil && change.Kind == harnessAskedTime:
-			reasons = append(reasons, HarnessSanitizeLine(change.Name)+" is there already, and only a change of what it holds gives it a new time")
+			reasons = append(reasons, harnessShownName(change.Name)+" is there already, and only a change of what it holds gives it a new time")
 		}
 	}
 	for _, one := range asks.kept {
-		reasons = append(reasons, HarnessSanitizeLine(one[0])+" "+HarnessSanitizeLine(one[1]))
+		reasons = append(reasons, harnessShownName(one[0])+" "+HarnessSanitizeLine(one[1]))
 	}
 	switch {
 	case self.stderr != "" || self.status != 0:
 		return ""
 	case len(written) == 1:
-		return HarnessSanitizeLine(written[0]) + " held that already"
+		return harnessShownName(written[0]) + " held that already"
 	case len(written) != 0:
 		return harnessCounted(len(written), "file", "files") + " held that already: " + harnessNoteNames(written, settings)
 	case taken:
@@ -246,7 +246,7 @@ func (self *harnessShellNoter) whyNothing() string {
 		return reasons[0] + more
 	case len(there) != 0:
 		// the last is the one that was asked for, and the others stand on its way
-		return "the folder " + HarnessSanitizeLine(there[len(there)-1]) + " is there already"
+		return "the folder " + harnessShownName(there[len(there)-1]) + " is there already"
 	}
 	unbegun := slices.DeleteFunc(slices.Clone(asks.meant), func(command string) bool {
 		name, isRedirection := strings.CutPrefix(command, "> ")

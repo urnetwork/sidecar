@@ -50,7 +50,7 @@ func (self *GitRepository) ResolveRev(ctx context.Context, rev string) (EvsGitOi
 		if 0 < digits {
 			parsed, err := strconv.Atoi(suffix[:digits])
 			if err != nil {
-				return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, rev)
+				return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, harnessShownName(rev))
 			}
 			count = parsed
 		}
@@ -63,7 +63,7 @@ func (self *GitRepository) ResolveRev(ctx context.Context, rev string) (EvsGitOi
 					return EvsGitOid{}, err
 				}
 				if len(view.ParentOids) == 0 {
-					return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, rev)
+					return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, harnessShownName(rev))
 				}
 				commit = view.ParentOids[0]
 			}
@@ -76,11 +76,11 @@ func (self *GitRepository) ResolveRev(ctx context.Context, rev string) (EvsGitOi
 				return EvsGitOid{}, err
 			}
 			if len(view.ParentOids) < count {
-				return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, rev)
+				return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, harnessShownName(rev))
 			}
 			commit = view.ParentOids[count-1]
 		default:
-			return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, rev)
+			return EvsGitOid{}, fmt.Errorf("%w: %s", ErrGitRevUnknown, harnessShownName(rev))
 		}
 	}
 	return commit, nil
@@ -124,7 +124,7 @@ func (self *GitRepository) resolveName(ctx context.Context, name string) (EvsGit
 // worktree's refs do not reach taints the run before it is answered (git_admission.go); where a prefix names several,
 // the one they reach is meant.
 func (self *GitRepository) resolveHex(ctx context.Context, name string) (EvsGitOid, error) {
-	unknown := fmt.Errorf("%w: %s", ErrGitRevUnknown, name)
+	unknown := fmt.Errorf("%w: %s", ErrGitRevUnknown, harnessShownName(name))
 	if len(name) < self.settings.Diff.ShortOidLength || 2*len(EvsGitOid{}) < len(name) {
 		return EvsGitOid{}, unknown
 	}
@@ -151,7 +151,7 @@ func (self *GitRepository) resolveHex(ctx context.Context, name string) (EvsGitO
 			}
 		}
 		if len(reached) != 1 {
-			return EvsGitOid{}, fmt.Errorf("%w: short object id %s is ambiguous", ErrGitRevUnknown, name)
+			return EvsGitOid{}, fmt.Errorf("%w: short object id %s is ambiguous", ErrGitRevUnknown, harnessShownName(name))
 		}
 		oids = reached
 	}

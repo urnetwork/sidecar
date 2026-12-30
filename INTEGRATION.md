@@ -23332,6 +23332,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 *In* timezone: all. *In* config_time_zone_test.go, config_time_zone_follow_test.go, harness_time_zone_test.go: all. *In* tool_forms_test.go: `TestATimeIsWrittenOneWayAndReadInEach`. *In* calendar_tools_test.go: `TestCalendarListDayIsTheCalendars`. *In* mcp/time_zone_test.go: `TestAToolReadsAndWritesTheNetworksTimes`. *In* scriptevs/shell_test.go: `TestShellHasTheNetworksZone`. *In* urbash/zone_test.go: all. *In* cli/cmd_timezone_test.go: all.
 
+*In* own_line_name_test.go, ownline/ownline_test.go, urbash/shown_names_test.go: all.
+
 <a id="shl-1"></a>
 
 ##### SHL-1. No program, no disk

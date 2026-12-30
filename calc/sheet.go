@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 // The tables of a call as one: their rows one after the other, their columns put together by name. Not safe for concurrent
@@ -53,7 +55,7 @@ func (self *sheet) join() error {
 			if one.header == nil {
 				with, without = without, with
 			}
-			return refuse("%s has a header and %s has none. Reckon with each by itself, or say which with --header or --no-header", with.name, without.name)
+			return refuse("%s has a header and %s has none. Reckon with each by itself, or say which with --header or --no-header", with.shownName(), without.shownName())
 		}
 		cells := one.header
 		if cells == nil && 0 < len(one.rows) {
@@ -125,7 +127,7 @@ func (self *sheet) named(name string) (int, error) {
 		if 1 < len(found) {
 			letters := []string{}
 			for _, at := range found {
-				letters = append(letters, fmt.Sprintf("%s (%s)", letterOf(at), self.columns[at].name))
+				letters = append(letters, fmt.Sprintf("%s (%s)", letterOf(at), ownline.Name(self.columns[at].name)))
 			}
 			return -1, refuse("%d columns are called %s: %s. Write the letter of the one you mean", len(found), name, strings.Join(letters, ", "))
 		}
@@ -176,10 +178,10 @@ func (self *sheet) lettered(letters string) (int, error) {
 				if i < 0 {
 					return "nothing"
 				}
-				return self.columns[i].name
+				return self.title(i)
 			}
-			return -1, refuse("column %s is %s in %s and %s in %s. Write a column's name, which is the same in each", strings.ToUpper(letters), title(found), self.tables[0].name,
-				title(other), one.name)
+			return -1, refuse("column %s is %s in %s and %s in %s. Write a column's name, which is the same in each", strings.ToUpper(letters), title(found), self.tables[0].shownName(),
+				title(other), one.shownName())
 		}
 	}
 	return found, nil
@@ -190,7 +192,7 @@ func (self *sheet) describe(at int) string {
 	column := self.columns[at]
 	text := letterOf(at)
 	if column.name != "" {
-		text += " " + column.name
+		text += " " + ownline.Name(column.name)
 	}
 	for _, row := range self.rows {
 		if cell := self.cell(column, row); cell != "" {
@@ -235,7 +237,7 @@ func (self *sheet) cellName(at int, row int) string {
 				letter = letterOf(self.columns[at].places[i])
 			}
 		}
-		return fmt.Sprintf("%s%d of %s", letter, one.number, one.table.name)
+		return fmt.Sprintf("%s%d of %s", letter, one.number, one.table.shownName())
 	}
 	return fmt.Sprintf("%s%d", letter, one.number)
 }

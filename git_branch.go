@@ -49,7 +49,7 @@ var (
 
 // The refusal of a branch that stands already, in git's words.
 func gitBranchTaken(name string) error {
-	return refusalSaying(ErrGitBranchExists, "a branch named '"+name+"' already exists")
+	return refusalSaying(ErrGitBranchExists, "a branch named "+gitQuotedName(name)+" already exists")
 }
 
 // One branch as branch lists it.

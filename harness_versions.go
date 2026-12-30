@@ -54,11 +54,11 @@ func harnessHistoryText(name string, versions []*harnessFileVersion, olderCount 
 	if len(versions) == 0 {
 		return ""
 	}
-	name = HarnessSanitizeLine(name)
+	shownName := harnessShownName(name)
 	if len(versions) == 1 && olderCount == 0 {
-		return fmt.Sprintf("%s has 1 version, %d of %s. No older one is kept", name, versions[0].version, versions[0].time)
+		return fmt.Sprintf("%s has 1 version, %d of %s. No older one is kept", shownName, versions[0].version, versions[0].time)
 	}
-	lines := []string{fmt.Sprintf("%s has %s, the newest first:", name, harnessCounted(len(versions)+olderCount, "version", "versions"))}
+	lines := []string{fmt.Sprintf("%s has %s, the newest first:", shownName, harnessCounted(len(versions)+olderCount, "version", "versions"))}
 	lost := harnessLostVersion(versions)
 	for i, version := range versions {
 		what, shown := "", []string{}
@@ -214,7 +214,7 @@ func harnessOlderText(name string, versions []*harnessFileVersion, settings *Har
 			standing[strings.TrimSpace(line)] = true
 		}
 	}
-	history := "ur evs history " + harnessNoteWord(HarnessSanitizeLine(name))
+	history := "ur evs history " + harnessNoteWord(name)
 	first := harnessVersionText(name, newest)
 	for i, before := range versions[1:] {
 		version := versions[i]
@@ -253,7 +253,7 @@ func harnessOlderText(name string, versions []*harnessFileVersion, settings *Har
 
 // A file at one version: /evs/shed/list.md, 31 lines, version 5 of 2026-11-12.
 func harnessVersionText(name string, version *harnessFileVersion) string {
-	text := HarnessSanitizeLine(name)
+	text := harnessShownName(name)
 	if version.text != nil {
 		text += ", " + harnessCountedLines(*version.text)
 	}

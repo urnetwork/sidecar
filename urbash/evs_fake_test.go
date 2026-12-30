@@ -69,7 +69,7 @@ func newFakeEvs() *fakeEvs {
 
 // See AbsentTeller.
 func (self *fakeEvs) RepoAbsent(name string, repos []string) string {
-	return "no repository " + name + " beside " + strings.Join(repos, ", ")
+	return "no repository " + name + " beside " + shownList(repos)
 }
 
 // Somebody else's push of one file.

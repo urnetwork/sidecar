@@ -305,7 +305,7 @@ func (self *RepositoryCreate) refusedText() string {
 
 // The command by which the person makes the repository themselves.
 func (self *RepositoryCreate) command() string {
-	words := []string{"ur", "repo", "create", gitWord(self.Name)}
+	words := []string{"ur", "repo", "create", harnessNoteWord(self.Name)}
 	if self.Git {
 		words = append(words, "--git")
 	}

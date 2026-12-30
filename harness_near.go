@@ -496,9 +496,9 @@ func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(n
 	for _, pattern := range self.search.Patterns {
 		given = append(given, strconv.Quote(harnessNoteLine(pattern, 0, settings)))
 	}
-	first := "Nothing holds " + harnessNoteNames(given, settings) + "."
+	first := "Nothing holds " + harnessNoteFirst(given, settings) + "."
 	if self.search.Names {
-		first = "No name fits " + harnessNoteNames(given, settings) + "."
+		first = "No name fits " + harnessNoteFirst(given, settings) + "."
 	}
 	files, tokens := self.nearest(), self.nearestTokens()
 	searched := harnessCounted(self.fileCount, "file", "files") + " searched"
@@ -566,7 +566,7 @@ func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(n
 	default:
 		words := []string{}
 		for _, word := range append([]string{strings.Join(self.words, "|")}, self.search.Places...) {
-			words = append(words, harnessNoteWord(HarnessSanitizeLine(word)))
+			words = append(words, harnessNoteWord(word))
 		}
 		command := "grep -ril "
 		if 1 < len(self.words) {
@@ -596,7 +596,7 @@ func (self *harnessNearSearch) nearLines(files []*harnessNearFile, tokens []*har
 	}
 	if len(files) == 0 {
 		for _, token := range tokens {
-			lines = append(lines, fmt.Sprintf("  %s  in %s, as %s%s", HarnessSanitizeLine(token.text), harnessCounted(token.fileCount, one, many), self.place(token.name, token.line),
+			lines = append(lines, fmt.Sprintf("  %s  in %s, as %s%s", harnessShownName(token.text), harnessCounted(token.fileCount, one, many), self.place(token.name, token.line),
 				self.shown(token.name, token.line, token.shown, named, settings, header)))
 		}
 	}
@@ -677,16 +677,16 @@ func (self *harnessNearSearch) there(settings *HarnessNoteSettings) string {
 		return cmp.Or(cmp.Compare(kindCounts[b], kindCounts[a]), strings.Compare(a, b))
 	})
 	for i, kind := range kinds {
-		kinds[i] = fmt.Sprintf("%s %d", kind, kindCounts[kind])
+		kinds[i] = fmt.Sprintf("%s %d", harnessShownName(kind), kindCounts[kind])
 	}
-	return first + harnessNoteNames(kinds, settings)
+	return first + harnessNoteFirst(kinds, settings)
 }
 
 func (self *harnessNearSearch) place(name string, line int) string {
 	if name == "-" {
 		name = "standard input"
 	}
-	name = HarnessSanitizeLine(name)
+	name = harnessShownName(name)
 	if 0 < line {
 		name += ":" + strconv.Itoa(line)
 	}

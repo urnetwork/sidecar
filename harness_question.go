@@ -719,9 +719,18 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 	if answer.Source == HarnessQuestionWithdrawn {
 		return
 	}
+	text := answer.deliveredText(wait.request.Questions)
+	if err := agent.deliverLater(ctx, text, answer.Source == HarnessQuestionPerson, answer.Unanswered...); err != nil && ctx.Err() == nil {
+		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
+	}
+}
+
+// What the agent reads of an answer, or of none that came in time. The person may have written more than one line, and none of
+// them reads as ours.
+func (self *HarnessQuestionResolution) deliveredText(questions []HarnessQuestion) string {
 	var lines []string
-	for _, selection := range answer.Answers {
-		question := wait.request.Questions[selection.Question]
+	for _, selection := range self.Answers {
+		question := questions[selection.Question]
 		var labels []string
 		if selection.Other != nil {
 			labels = append(labels, *selection.Other)
@@ -731,17 +740,14 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 		}
 		lines = append(lines, question.Question+": "+strings.Join(labels, ", "))
 	}
-	text := "[sidecar] The person answered: " + strings.Join(lines, "\n")
-	if answer.Source == HarnessQuestionTimeout {
+	if self.Source == HarnessQuestionTimeout {
 		lines = nil
-		for _, question := range wait.request.Questions {
+		for _, question := range questions {
 			lines = append(lines, question.Question)
 		}
-		text = "[sidecar] No answer came in time to: " + strings.Join(lines, "\n") + "\n" + harnessQuestionNoAnswer
+		return "[sidecar] No answer came in time to: " + harnessQuoteOwnLines(strings.Join(lines, "\n")) + "\n" + harnessQuestionNoAnswer
 	}
-	if err := agent.deliverLater(ctx, text, answer.Source == HarnessQuestionPerson, answer.Unanswered...); err != nil && ctx.Err() == nil {
-		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
-	}
+	return "[sidecar] The person answered: " + harnessQuoteOwnLines(strings.Join(lines, "\n"))
 }
 
 // Keeps the original deadline until a durable winner is known. A failed timeout commit leaves the question open. Where

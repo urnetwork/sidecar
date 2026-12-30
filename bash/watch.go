@@ -7,11 +7,12 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 // A search that a command of a script begins: grep, rg or find by a name.
@@ -97,13 +98,7 @@ func (self *Call) watchFailed(text string) {
 
 // A name as a line of ours shows it: as it is typed in bash, so that one with a line break or an escape in it stays on its
 // line and says nothing by itself.
-func ShownName(name string) string {
-	quoted, err := syntax.Quote(name, syntax.LangBash)
-	if err != nil {
-		return strconv.Quote(name)
-	}
-	return quoted
-}
+func ShownName(name string) string { return ownline.Word(name) }
 
 // Says of a command what its own words leave out, to the caller alone.
 func (self *Call) say(format string, values ...any) {
