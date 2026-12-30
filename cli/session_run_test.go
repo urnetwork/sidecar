@@ -15,6 +15,8 @@ package cli
 //	UR_SESSION_TEXT       a file with the starting text, in place of the release's. An empty file is no text
 //	UR_SESSION_NAME       the model's name in the release's list, gemma-4-e4b without it
 //	UR_SESSION_ONLY       ids of scenarios, with commas between them, in place of all
+//	UR_SESSION_TOOLS      the agent's tools, with commas between them, in place of the release's
+//	UR_SESSION_HIDE_REPOS 1 for an agent that isn't shown the person's repositories
 //
 // A run that is in the results already isn't made again, so the same command goes on after a stop. A broken one is, and so
 // is every run of another build of this program or of ur-engine, whose tools and prompt may be others.
@@ -54,6 +56,8 @@ const (
 	testSessionTextVariable      = "UR_SESSION_TEXT"
 	testSessionNameVariable      = "UR_SESSION_NAME"
 	testSessionOnlyVariable      = "UR_SESSION_ONLY"
+	testSessionToolsVariable     = "UR_SESSION_TOOLS"
+	testSessionHideVariable      = "UR_SESSION_HIDE_REPOS"
 )
 
 // A token's bytes, as the Harness estimates them.
@@ -73,6 +77,21 @@ type testSessionSettings struct {
 	// How long a loaded Mac may take to read a model of 3.5 GB, and how long it stays loaded between two runs.
 	LoadTimeout time.Duration
 	IdleTimeout time.Duration
+	// The agent's tools where they aren't the release's (LocalOnlyToolNames), and whether it isn't shown the repositories.
+	OnlyToolNames []string
+	HideRepos     bool
+}
+
+// What was changed of the release for the runs, "" for nothing.
+func (self *testSessionSettings) given() string {
+	given := []string{}
+	if len(self.OnlyToolNames) != 0 {
+		given = append(given, "tools "+strings.Join(self.OnlyToolNames, " "))
+	}
+	if self.HideRepos {
+		given = append(given, "no repositories shown")
+	}
+	return strings.Join(given, ", ")
 }
 
 func defaultTestSessionSettings() *testSessionSettings {
@@ -329,7 +348,7 @@ type testSessionRun struct {
 func runTestSession(t *testing.T, scenario *session.Scenario, engine sidecar.InferLocalEngine, model string, text string, settings *testSessionSettings) *testSessionRun {
 	t.Helper()
 	begin := time.Now()
-	world := newTestSessionWorld(t, scenario, engine, text, settings.WorldTimeout)
+	world := newTestSessionWorld(t, scenario, engine, text, settings)
 	harness, err := world.running.Harness()
 	if err != nil {
 		t.Fatal(err)
@@ -512,13 +531,15 @@ func TestSessionRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settings.OnlyToolNames = strings.FieldsFunc(os.Getenv(testSessionToolsVariable), func(c rune) bool { return c == ',' })
+	settings.HideRepos = os.Getenv(testSessionHideVariable) == "1"
 	model := newTestSessionModel(t, folder, name, settings)
 	build := testSessionBuildSha256(t, model.helper)
 	// one of each scenario before the second of any, so that a stop leaves as many of each
 	for iteration := 1; iteration <= count; iteration += 1 {
 		for _, scenario := range scenarios {
 			trial := session.Result{Scenario: scenario.Id, ScenarioSha256: scenario.Sha256, TextSha256: testSessionSha256([]byte(text)),
-				ModelSha256: model.modelSha256, EngineSha256: model.engineSha256, BuildSha256: build, Model: name, Iteration: iteration}
+				ModelSha256: model.modelSha256, EngineSha256: model.engineSha256, BuildSha256: build, Given: settings.given(), Model: name, Iteration: iteration}
 			if session.Made(results, &trial) {
 				continue
 			}
@@ -785,7 +806,7 @@ func TestSessionPagesStayOnTheComputer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := newTestSessionWorld(t, scenario[0], &testSessionScript{}, "", defaultTestSessionSettings().WorldTimeout)
+	world := newTestSessionWorld(t, scenario[0], &testSessionScript{}, "", defaultTestSessionSettings())
 	for {
 		_, err := world.running.FetchPage(world.ctx, "https://lamp.invalid/")
 		if refused := (*sidecar.FetchError)(nil); errors.As(err, &refused) && refused.Code == sidecar.FetchCodeOff {

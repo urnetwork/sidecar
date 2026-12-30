@@ -192,9 +192,11 @@ type harnessAgent struct {
 	// /tmp of its scripts, as its shell keeps it (harness_shell.go), nil before the first.
 	shellFiles any
 	// Whether it started on a model that runs on this device (harness_local_text.go).
-	onDevice   bool
-	cacheBurst *harnessCacheBurst
-	lease      *harnessSessionLease
+	onDevice bool
+	// Whether its changes wait for no plan, since that model is given none to make.
+	withoutPlan bool
+	cacheBurst  *harnessCacheBurst
+	lease       *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
 	warmHead *harnessCacheHead
 	// Open while an answer still comes, closed once the head its call leaves is kept or given up.
@@ -863,7 +865,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
 	agent.template = start.template
-	agent.onDevice = resolution.Entry.Kind == InferCatalogKindLocal
+	agent.onDevice, agent.withoutPlan = resolution.Entry.Kind == InferCatalogKindLocal, self.settings.localWithoutPlan(resolution.Entry)
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)

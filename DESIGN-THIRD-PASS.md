@@ -54,7 +54,7 @@ The other answers are the recommended ones.
 
 **Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
 
-**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text), CO-249 to CO-253. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246 and CO-248 (its commands against the real ones). The next free numbers are §62 and CO-254.
+**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text), CO-249 to CO-253, CO-255. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246 and CO-248 (its commands against the real ones). The next free numbers are §62 and CO-256.
 
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
@@ -635,6 +635,8 @@ DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is
 > CO-252: "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29)
 
 > CO-253: "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29)
+
+> CO-255: "let's start a session optimization run for the qwen models in parallel to the gemma models. I think we should plan to have an optimized session context per model"; "i also think perhaps qwen should be our default local model" (2026-12-29)
 
 **Status.** Drafted 2026-12-28. No code is changed and nothing paid has run. The owner has decided every question (CO-220), six of them against the recommendation: Q-SKL-1, 2, 3, 5, 7 and 8. All three parts are in sidecar's first release.
 

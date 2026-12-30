@@ -267,6 +267,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-251 | "the user time is much more valuable" (2026-12-29, next to the cost of `ur` commands) | §33.5, §60.7a; SKL-18 |
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
+| CO-255 | "let's start a session optimization run for the qwen models in parallel to the gemma models. I think we should plan to have an optimized session context per model"; "i also think perhaps qwen should be our default local model" (2026-12-29, after "Can we evaluate adding Qwen3.5-4B/2B as a local model option?") | §6.5, §60.7a; SKL-21 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -2463,6 +2464,14 @@ type SidecarLocalInferenceListener interface {
 | desktops with 48 GiB+ unified memory | `local-gemma-4-26b-a4b-off` | ~16 GB | — |
 
 Other `litert-community` packages (Qwen 3.5, Phi-4-mini and others) enter the manifest when tested; gated Gemma 3 and 3n do not.
+
+**Qwen3.5 beside Gemma 4** (CO-255, being measured, 2026-12-29). Qwen3.5-4B is held against Gemma 4 E4B for laptops, and Qwen3.5-2B against E2B for phones, on the scenarios of `bench/session`. The owner leans to Qwen as the default. It becomes one only where all of this holds:
+
+- **It does more of the work:** it passes more scenarios than the Gemma it replaces, by more than chance explains, with its own tuned start.
+- **It fits the device:** its memory and speed on a laptop with 16 GB and a phone with 6 GB are no worse than what the Gemma needs there, or the gain is worth it.
+- **Our engine runs it.** On 2026-12-29 two things stood in the way. The published files hold 4,096 tokens, where a session here needs 16,384 or more. And LiteRT-LM v0.21.0 answers wrongly after a conversation of such a model is cloned (its issue 3165), which is how a session's opening is read once. No model ships by another engine for this.
+
+Whoever has a local model keeps it until they change it: a new default is for new devices.
 
 **Model downloads** (CO-49). Every platform takes a model file from the api in chunks it checks one by one, so a dropped connection, a crash or a reload costs at most the chunks in flight:
 
@@ -26471,6 +26480,7 @@ A model has to choose to open a skill, and often doesn't: with our skills instal
 - **`ur` is assumed to be the cheapest option** (CO-250). The text tells every model to assume that `ur` is the cheapest and fastest way to do anything it can do, and to use it before any other way and before a question to the person. It says why: `ur` is signed in already, and one call does what a clone, a download or another service takes many steps for. `ur_bash`'s own description says it too, where a model chooses its tool. The line came after the measurement below.
 - **The person's time is worth far more than any command** (CO-251). So a model looks things up, and asks only what it can't find. The text says it, and so does `ask_person`'s description, which a model reads as it is about to ask. In its first three runs the shipped local model went to the person each time before it had looked at a single file.
 - **The tool comes first** (CO-249). Where a tool can take what a model gives it, that beats a line of text (§31.5). Found by watching models: the `evs_*` tools refused a repository's name, and take it now; `ask_person` refused a long title, and fits it now; `tls_publish` didn't say which audiences it knows, and its schema does now.
+- **Each local model has its own** (CO-255). Small models differ in what helps them, so one may have a text and tools of its own, by its name in the release's list (`LocalStarts`). A model without one starts with the text that every local model gets (`skill_standing_local.md`). Each is tuned on its model alone, over the same scenarios, and judged on the same unseen half. The premises are the same in all of them: `ur` is the cheapest way, and the person's time is worth more than any command.
 - **It is measured** on tasks its writer hasn't seen, for passes, calls, tokens and time, and on ordinary work that doesn't need `ur`, where it must do no harm. It ships for a model only where it helps (§42.9).
 - **Where it goes:** Claude Code and Codex get it from sidecar's hook as a session starts, before the folder's open threads (`skill_standing.md`). It is the release's own text and taints nothing. Our own Harness doesn't have it yet, since only Codex was measured.
 
@@ -29324,6 +29334,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-251 | an agent spends commands rather than the person's time; e.g. it reads ten of Dana's files before it asks Dana one question | §33.5, §60.7a; SKL-18 | supported |
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | being built, 2026-12-29 |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | being built, 2026-12-29 |
+| CO-255 | each local model starts with what was tuned on it; e.g. Dana's laptop changes from Gemma to Qwen, and the next agent there starts with Qwen's own text and tools | §6.5, §60.7a; SKL-21 | the choice by model is built; both tunings and the comparison are running, 2026-12-29 |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

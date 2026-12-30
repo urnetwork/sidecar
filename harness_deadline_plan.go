@@ -356,7 +356,7 @@ type harnessFetchingTool interface {
 // Resolve capability from the original authenticated profile (QD-2024).
 // A smaller tool set selected by an agent cannot turn the gate off.
 func (self *harnessAgent) needsFirstPlan() bool {
-	if self.restrictedProgram || self.weakHarness() && !self.controls.RequirePasses.enabled(false) {
+	if self.restrictedProgram || self.withoutPlan || self.weakHarness() && !self.controls.RequirePasses.enabled(false) {
 		return false
 	}
 	_, _, present := self.harness.tools.Tool(AgentToolWorkPlan, self.profile)

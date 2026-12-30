@@ -67,6 +67,14 @@ func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 	}
 }
 
+// The start of an agent on one model of this device (HarnessSettings.LocalStarts).
+type HarnessLocalStart struct {
+	// LocalStandingText for this model. Empty leaves it.
+	Text string
+	// LocalOnlyToolNames for this model. Empty leaves them.
+	ToolNames []string
+}
+
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
 	// Limits shared with a device rendering a failed delivery.
@@ -244,9 +252,15 @@ type HarnessSettings struct {
 	// What the small set gains where the agent's model runs on this device (harness_local_text.go): ur_bash, the network's
 	// files as bash knows them, and evs_repos, which alone gives the address that git clones. Empty adds nothing.
 	LocalToolNames []string
+	// Where it names any, all the tools of an agent on a model of this device: a small model takes the first tool that
+	// sounds right, so it is given few that don't overlap. Without work_plan among them its changes wait for no plan.
+	LocalOnlyToolNames []string
 	// The text on ur in the system text of an agent on a model of this device that has ur_bash: skill_standing_local.md.
 	// Empty leaves it out.
 	LocalStandingText string
+	// What an agent on one model of this device starts with instead, by the model's name in the release's list, such as
+	// gemma-4-e4b: each is tuned on its own model (bench/session). A model that isn't here has what every other has.
+	LocalStarts map[string]*HarnessLocalStart
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), and in a message with sections no more
 	// than they leave of the item, so a message journals within it (harnessPiSystemToolRuns). A run's start or a historical strength change that declares more journals the rest in system messages that
@@ -774,6 +788,10 @@ type HarnessSituationSettings struct {
 	DeviceLabelByteCount int `settings:"zero"`
 	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
 	CommitCount int `settings:"zero"`
+	// The person's repositories that the note names to an agent on a model of this device: 30, and as many bytes of them as
+	// RepoByteCount. Zero leaves them out.
+	RepoCount     int `settings:"zero"`
+	RepoByteCount int `settings:"zero"`
 }
 
 // The note's defaults, which are also its ceilings.
@@ -784,6 +802,8 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
+		RepoCount:            30,
+		RepoByteCount:        1200,
 	}
 }
 

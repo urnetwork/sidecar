@@ -837,7 +837,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		cutOff:  open.Working && !open.Stopped,
 		stopped: open.Stopped,
 	}
-	agent.onDevice = resolution.Entry.Kind == InferCatalogKindLocal
+	agent.onDevice, agent.withoutPlan = resolution.Entry.Kind == InferCatalogKindLocal, self.settings.localWithoutPlan(resolution.Entry)
 	if !workspace.shared {
 		agent.workspaceRef.finish = agent.closeThreadWorkspace
 		agent.nameWorkspace()

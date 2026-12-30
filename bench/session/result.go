@@ -26,7 +26,9 @@ type Result struct {
 	EngineSha256   string `json:"engine_sha256"`
 	// Of the test program and ur-engine together. A tool that changed makes earlier results another build's.
 	BuildSha256 string `json:"build_sha256"`
-	Model       string `json:"model"`
+	// What was changed of the release for the run, such as the agent's tools; "" for nothing.
+	Given string `json:"given,omitempty"`
+	Model string `json:"model"`
 	// From 1.
 	Iteration int  `json:"iteration"`
 	Passed    bool `json:"passed"`
@@ -63,7 +65,7 @@ type Result struct {
 
 // What makes two runs the same trial.
 func (self *Result) key() string {
-	return strings.Join([]string{self.Scenario, self.ScenarioSha256, self.TextSha256, self.ModelSha256, self.EngineSha256, self.BuildSha256, fmt.Sprint(self.Iteration)}, " ")
+	return strings.Join([]string{self.Scenario, self.ScenarioSha256, self.TextSha256, self.ModelSha256, self.EngineSha256, self.BuildSha256, self.Given, fmt.Sprint(self.Iteration)}, " ")
 }
 
 // Whether results hold a run of wanted's trial that wasn't broken.
@@ -141,6 +143,9 @@ func Summarize(results []*Result, out io.Writer) {
 	order := []string{}
 	for _, result := range results {
 		name := fmt.Sprintf("%s, text %.12s, build %.12s", result.Model, result.TextSha256, result.BuildSha256)
+		if result.Given != "" {
+			name += ", " + result.Given
+		}
 		if groups[name] == nil {
 			order = append(order, name)
 		}

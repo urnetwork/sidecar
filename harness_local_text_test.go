@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const testHarnessLocalModel = "local-gemma-4-e4b-off"
@@ -112,6 +114,99 @@ func TestContinuedRunLeavesTheLocalText(t *testing.T) {
 	}
 	if cleared([]*HarnessPiEntry{entry(other)}, other) != 0 || cleared([]*HarnessPiEntry{entry(local), entry(&HarnessPiSection{Name: harnessLocalTextSection})}, other) != 0 {
 		t.Error("a run that has no text to leave empties one")
+	}
+}
+
+// An agent on a model of this device reads where the person's files are before their first word, with the paths that every
+// tool takes. One on any other model asks for them as before.
+func TestLocalModelIsShownTheRepositories(t *testing.T) {
+	_, network, _ := newTestHarnessShell()
+	network.names = map[Id]string{}
+	for name, kind := range map[string]protocol.RepoKind{"plum": protocol.RepoKind_REPO_KIND_GENERAL, "lantern": protocol.RepoKind_REPO_KIND_GENERAL,
+		"keys": protocol.RepoKind_REPO_KIND_SECRET, "settings": protocol.RepoKind_REPO_KIND_CONFIG, "out\nof line": protocol.RepoKind_REPO_KIND_GENERAL} {
+		repoId, _ := network.addRepo(kind)
+		network.names[repoId] = name
+	}
+	network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+		remotes := map[Id]EvsRepoRemote{}
+		for repoId := range kinds {
+			if network.names[repoId] == "lantern" {
+				remotes[repoId] = EvsRepoRemote{Url: "ur://orchard/lantern", RefMode: "git"}
+			}
+		}
+		return remotes
+	}
+	note := func(model string, change func(settings *HarnessSettings)) string {
+		t.Helper()
+		settings := DefaultHarnessSettings()
+		change(settings)
+		router := testHarnessLocalRouter(t)
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Network: network, Settings: settings})
+		agent := world.agent(t, &HarnessAgentSpec{Model: model})
+		router.script(harnessTextCall("Done."))
+		harnessSituationTestPromptAs(t, agent, HarnessPersonOrigin(), "add up the bills")
+		for _, message := range router.made()[0].Messages {
+			if harnessSituationTestIsNote(message) {
+				return message.Text()
+			}
+		}
+		t.Fatal("the prompt has no note")
+		return ""
+	}
+	shown := note(testHarnessLocalModel, func(*HarnessSettings) {})
+	if !strings.Contains(shown, "Your person's files are in ") || !strings.Contains(shown, "/evs/keys (locked), /evs/lantern (Git), /evs/plum") ||
+		strings.Contains(shown, "settings") || strings.Contains(shown, "of line\n") {
+		t.Errorf("the note is %q", shown)
+	}
+	few := note(testHarnessLocalModel, func(settings *HarnessSettings) { settings.Situation.RepoCount = 1 })
+	if strings.Count(few, "/evs/") != 1 || !strings.Contains(few, " more that ls /evs lists") {
+		t.Errorf("a note with room for one is %q", few)
+	}
+	for _, without := range []string{note(harnessTestModel, func(*HarnessSettings) {}), note(testHarnessLocalModel, func(settings *HarnessSettings) { settings.Situation.RepoCount = 0 })} {
+		if strings.Contains(without, "/evs/") {
+			t.Errorf("a note that shows none is %q", without)
+		}
+	}
+}
+
+// A model of this device can be given a few tools that don't overlap, and without a plan among them no change waits for one.
+func TestLocalModelCanHaveAFewToolsAlone(t *testing.T) {
+	only := func(settings *HarnessSettings) { settings.LocalOnlyToolNames = []string{HarnessToolUrBash} }
+	request := testHarnessFirstRequest(t, testHarnessLocalModel, nil, only)
+	if len(request.Tools) != 1 || request.Tools[0].Name != HarnessToolUrBash {
+		t.Errorf("the tools are %+v", request.Tools)
+	}
+	if other := testHarnessFirstRequest(t, harnessTestModel, nil, only); len(other.Tools) != 1 || other.Tools[0].Name != "read" {
+		t.Errorf("a model of a provider has %+v", other.Tools)
+	}
+	for _, names := range [][]string{nil, {HarnessToolUrBash}, {HarnessToolUrBash, AgentToolWorkPlan}} {
+		settings := DefaultHarnessSettings()
+		settings.LocalOnlyToolNames = names
+		world := newHarnessTestWorld(t, testHarnessLocalRouter(t), map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, &HarnessArgs{Settings: settings})
+		if needs := world.agent(t, &HarnessAgentSpec{Model: testHarnessLocalModel}).(*harnessAgent).needsFirstPlan(); needs != (len(names) != 1) {
+			t.Errorf("with %v a change waits for a plan: %v", names, needs)
+		}
+	}
+}
+
+// A model of this device can have a start of its own, text and tools, and the others keep theirs.
+func TestLocalModelCanHaveAStartOfItsOwn(t *testing.T) {
+	entry := &InferCatalogEntry{Kind: InferCatalogKindLocal, Model: "gemma-4-e4b"}
+	start := &HarnessLocalStart{Text: "Its own text.", ToolNames: []string{HarnessToolUrBash}}
+	first := func(model string) (string, int) {
+		request := testHarnessFirstRequest(t, testHarnessLocalModel, nil, func(settings *HarnessSettings) { settings.LocalStarts = map[string]*HarnessLocalStart{model: start} })
+		return request.Messages[0].Text(), len(request.Tools)
+	}
+	if text, count := first(entry.Model); !strings.Contains(text, start.Text) || strings.Contains(text, SkillStandingLocalText()) || count != 1 {
+		t.Errorf("a model with its own start has %d tools and reads %q", count, text)
+	}
+	if text, count := first("another-model"); strings.Contains(text, start.Text) || !strings.Contains(text, SkillStandingLocalText()) || count != 2 {
+		t.Errorf("a model beside one with its own start has %d tools and reads %q", count, text)
+	}
+	settings := DefaultHarnessSettings()
+	settings.LocalStarts = map[string]*HarnessLocalStart{entry.Model: start}
+	if !settings.localWithoutPlan(entry) || DefaultHarnessSettings().localWithoutPlan(entry) {
+		t.Error("only a model without work_plan goes without a plan")
 	}
 }
 
