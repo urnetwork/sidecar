@@ -239,7 +239,8 @@ func (self *programScheduleVersion) asked(request *StoredApprovalRequest) bool {
 }
 
 // Whether answer is the signed yes to request of the member whose device asked, by a device that is that member's or was: one
-// that is taken out later takes back no yes, whatever auth still keeps of the time before.
+// that is taken out later takes back no yes, whatever auth still keeps of the time before. It takes the channels that a
+// start takes (approvalVerifyDecision), each by its signer, and a presence key by its row, removed or expired since or not.
 func programScheduleYes(auth RecordAuthView, request *StoredApprovalRequest, answer *RecordReadEntry) bool {
 	config, ok := auth.(*configRecordAuth)
 	if !ok {
@@ -259,15 +260,23 @@ func programScheduleYes(auth RecordAuthView, request *StoredApprovalRequest, ans
 		recordIdOf(decision.Decision.GetRequesterSidecarId()) != requester || recordIdOf(decision.Decision.GetApproverMemberId()) != member {
 		return false
 	}
-	// the channel's signer, as approvalVerifyDecision has it
 	own := bytes.Equal(decision.Signed.GetSignerId(), requester[:])
 	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 		ok = !own
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, ApprovalChannelUnlock:
 		ok = own
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+		ok = false
+		if key := config.state.RegisteredKey(decision.Signed.GetWebauthn().GetKeyId()); key != nil && bytes.Equal(key.GetMemberId(), member[:]) {
+			// the key as it was registered: PresenceKeyAlg refuses one that is revoked since
+			registered := proto.Clone(key).(*bridge.KeyRow)
+			registered.RevokedAt = 0
+			browser := config.state.browser(recordIdOf(decision.Signed.GetSignerId()))
+			ok = verifyPresenceCountersignatureOf(browser, decision.Signed, ApprovalPurpose, registered) == nil
+		}
 	default:
+		// a classifier approves no schedule (§27.9), and neither does the standing yes of a run
 		ok = false
 	}
 	return ok && approvalByFormerDevice(decision.Signed, bridge.SignedType_SIGNED_APPROVAL_DECISION, member, states)

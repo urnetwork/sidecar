@@ -269,3 +269,131 @@ func TestProgramScheduleChangeBesideAnotherNeedsItsOwnApproval(t *testing.T) {
 		}
 	}
 }
+
+// Each kind of yes that a device gives, over each channel: a change beside another stands by the kinds that a start takes, and
+// by no other. What only time takes away, a key that is revoked since, takes no yes away here. A channel that has no row fails.
+func TestProgramScheduleChangeBesideAnotherByEachKindOfYes(t *testing.T) {
+	const device, presence, harness = protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS
+	asker := func(fixture *testTemplateHistory) testConfigDevice { return fixture.sponsor }
+	phone := func(fixture *testTemplateHistory) testConfigDevice { return fixture.phone }
+	channels := map[protocol.ApprovalChannel]bool{}
+	for _, yes := range []struct {
+		name    string
+		channel protocol.ApprovalChannel
+		signer  func(fixture *testTemplateHistory) testConfigDevice
+		// whose presence key countersigns it, none where empty, and whether that key is revoked since
+		key     string
+		revoked bool
+		counts  bool
+	}{
+		{name: "no channel", signer: phone},
+		{name: "another device of the person's", channel: device, signer: phone, counts: true},
+		{name: "the asking device as another", channel: device, signer: asker},
+		{name: "a colleague's device", channel: device, signer: func(fixture *testTemplateHistory) testConfigDevice {
+			_, colleague := fixture.net.consentedMember("a colleague")
+			return colleague
+		}},
+		{name: "the enclave that runs it", channel: device, signer: func(fixture *testTemplateHistory) testConfigDevice { return fixture.runner }},
+		{name: "a server of the person's", channel: device, signer: func(fixture *testTemplateHistory) testConfigDevice { return fixture.depositor }},
+		{name: "the asking device with the person's key", channel: presence, signer: asker, key: "own", counts: true},
+		{name: "another device with the person's key", channel: presence, signer: phone, key: "own", counts: true},
+		{name: "with the person's key, revoked since", channel: presence, signer: asker, key: "own", revoked: true, counts: true},
+		{name: "with a colleague's key", channel: presence, signer: asker, key: "a colleague's"},
+		{name: "a key that signed nothing", channel: presence, signer: asker},
+		{name: "the asking device's harness", channel: harness, signer: asker, counts: true},
+		{name: "another device's harness", channel: harness, signer: phone},
+		{name: "the asking computer's unlock", channel: ApprovalChannelUnlock, signer: asker, counts: true},
+		{name: "another computer's unlock", channel: ApprovalChannelUnlock, signer: phone},
+		{name: "the classifier", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO, signer: asker},
+		{name: "a run's standing yes", channel: ApprovalChannelStanding, signer: asker},
+		{name: "a run's standing yes by its enclave", channel: ApprovalChannelStanding, signer: func(fixture *testTemplateHistory) testConfigDevice { return fixture.runner }},
+	} {
+		channels[yes.channel] = true
+		fixture := newTestTemplateHistory(t)
+		net := fixture.net
+		signer := yes.signer(fixture)
+		own := newTestPresenceKey(t, "the person's key", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+		net.registerPresenceKey(fixture.phone, own)
+		_, colleague := net.consentedMember("a colleague with a key")
+		others := newTestPresenceKey(t, "a colleague's key", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+		net.registerPresenceKey(colleague, others)
+		fixture.auth = newConfigRecordAuth(net.log.State(), fixture.at)
+		add := func(replaces []byte, request *StoredApprovalRequest) *RecordReadEntry {
+			selected := fixture.version.Program.Template.Selection
+			return fixture.add(fixture.sponsor, NewId(), RecordKindProgramSchedule, RecordSourceApprover, testConfigMarshal(t, &protocol.ProgramScheduleBody{
+				ProgramId: fixture.version.Program.Id.Bytes(), ScheduleId: selected.ScheduleId.Bytes(), Replaces: replaces,
+				ManifestSha256: bytes.Clone(fixture.terms.Schedule.ManifestSha256[:]), ApprovalId: request.ApprovalId().Bytes(), State: programScheduleStateActive,
+				RunnerSidecarId: fixture.runner.sidecarId.Bytes(), Trigger: selected.Schedule, Zone: selected.Zone, CatchUpMinutes: 30, PauseLimitMinutes: 60,
+			}), request.Request.GetActionId())
+		}
+		approved := func() *StoredApprovalRequest {
+			request := fixture.ask(net.member, fixture.sponsor, fixture.terms)
+			fixture.decide(request, net.member, fixture.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+			return request
+		}
+		base := add(nil, approved())
+		request := fixture.ask(net.member, fixture.sponsor, fixture.terms)
+		body := testSpendDecisionBody(request.Action, request.ApprovalId(), net.member, yes.channel, fixture.sponsor.sidecarId, fixture.auth.Pin(), request.Request.NotAfterMillis)
+		digest := request.Sha256()
+		body.RequestSha256 = digest[:]
+		switch yes.channel {
+		case protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
+			testAutoDecisionFill(body)
+		case ApprovalChannelStanding:
+			body.Version, body.Basis = approvalDecisionVersionStanding, &protocol.StandingBasis{ApprovalId: request.ApprovalId().Bytes(), PayloadSha256: bytes.Clone(body.PayloadSha256)}
+		}
+		signed := testSpendSignedBy(t, signer.sidecarId, signer.key, body)
+		switch yes.key {
+		case "own":
+			signed = testSpendSignedByPresence(t, signer, own, body)
+		case "a colleague's":
+			signed = testSpendSignedByPresence(t, signer, others, body)
+		}
+		// in a stream of the person's own, since some of these signers write none here: only the signature says whose yes it is
+		answer := fixture.add(fixture.phone, NewId(), RecordKindApprovalDecision, RecordSourceApprover, testConfigMarshal(t, signed), request.Request.GetActionId())
+		first := add(base.EntryId.Bytes(), request)
+		second := add(base.EntryId.Bytes(), approved())
+
+		// a start's own check of the signer, before anything is revoked. The classifier's yes passes it and ends at the action's rules
+		states, err := NewConfigApprovalStates(net.log.State(), false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision, err := ParseStoredApprovalDecision(answer.Body)
+		starts := err == nil && approvalVerifyDecision(decision, states, fixture.sponsor.sidecarId) == nil && !approvalChannelAuto(decision)
+		if starts != yes.counts || (err != nil) != (yes.channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED) {
+			t.Fatalf("%q: a start takes it %t: %v", yes.name, starts, err)
+		}
+
+		if yes.revoked {
+			net.mustPost(fixture.sponsor, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: own.keyId})
+			fixture.auth = newConfigRecordAuth(net.log.State(), fixture.at)
+			if states, err = NewConfigApprovalStates(net.log.State(), false, nil); err != nil || states.PresenceKey(own.keyId, net.member) != nil {
+				t.Fatalf("%q: the key is live still: %v", yes.name, err)
+			}
+		}
+		catalog := &programScheduleCatalog{complete: true}
+		for _, entry := range fixture.log.ordered {
+			if entry.Kind() == RecordKindProgramSchedule {
+				catalog.versions = append(catalog.versions, programThreadScheduleEntry(entry))
+			}
+		}
+		programScheduleApprovals(fixture.auth, fixture.log, catalog.versions)
+		heads, err := catalog.heads()
+		if err != nil {
+			t.Fatalf("%q: %v", yes.name, err)
+		}
+		want := second
+		if yes.counts {
+			want = first
+		}
+		if head := heads[fixture.version.Program.Template.Selection.ScheduleId]; head == nil || head.entryId != want.EntryId {
+			t.Errorf("%q: another change stands", yes.name)
+		}
+	}
+	for value, name := range protocol.ApprovalChannel_name {
+		if !channels[protocol.ApprovalChannel(value)] {
+			t.Errorf("%s has no row", name)
+		}
+	}
+}
