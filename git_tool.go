@@ -615,10 +615,15 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		fileSystem = activity
 	}
 	cloned, unsaid := (*gitCloned)(nil), &gitUnsaid{folder: gitNoteName(cmp.Or(root, dir)), unmade: func(repository *GitRepository) string { return call.unmadeIn(ctx, repository) }}
+	changed := (*gitChanged)(nil)
+	if !parsed.Reads && !parsed.jj {
+		changed = &gitChanged{command: parsed.Command, folder: cmp.Or(root, dir), check: run.checkedText}
+	}
 	result := GitRun(ctx, &GitRunArgs{
-		cloned: func(made *gitCloned) { cloned = made },
-		added:  func(repository *GitRepository, paths []string) { unsaid.added(ctx, repository, paths) },
-		idle:   unsaid.idle,
+		changed: changed,
+		cloned:  func(made *gitCloned) { cloned = made },
+		added:   func(repository *GitRepository, paths []string) { unsaid.added(ctx, repository, paths) },
+		idle:    unsaid.idle,
 		removes: func(repository *GitRepository, paths []string) error {
 			return call.heldGitDeletion(ctx, repository, paths)
 		},
@@ -626,6 +631,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			call.run.noteProgramGit(repository, commit, push)
 			call.wrotePushed(ctx, repository, push)
 			unsaid.published(ctx, repository, commit, push)
+			if changed != nil {
+				changed.commit, changed.push = cmp.Or(commit, changed.commit), cmp.Or(push, changed.push)
+			}
 		},
 		FileSystem: fileSystem, Dir: dir, Prefix: prefix, Root: root, Settings: self.settings, Args: parsed.Args, Quiet: parsed.Quiet, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
@@ -648,7 +656,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if isTaken {
 		notes = "[sidecar] in " + gitNoteName(cmp.Or(root, dir)) + "\n"
 	}
-	notes += self.cloneNote(ctx, workspace, worktree, cloned)
+	cloneNote := self.cloneNote(ctx, workspace, worktree, cloned)
+	if changed != nil && cloneNote == "" {
+		notes += changed.text(result, unsaid.line)
+	}
+	notes += cloneNote
 	if !parsed.jj {
 		notes += unsaid.line
 	}

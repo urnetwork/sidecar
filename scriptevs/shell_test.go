@@ -252,6 +252,13 @@ func (self *testWatch) Skipped(ranCount int, count int) {
 func (self *testWatch) Failed(command string, names []string, reason string) {
 	self.heard = append(self.heard, fmt.Sprintf("%s of %q failed: %s", command, names, reason))
 }
+func (self *testWatch) Changing(string)                    {}
+func (self *testWatch) Asked(*sidecar.HarnessScriptChange) {}
+func (self *testWatch) Kept(string, string)                {}
+func (self *testWatch) Changes([]string)                   {}
+func (self *testWatch) Empty(names []string) {
+	self.heard = append(self.heard, fmt.Sprintf("%q are empty", names))
+}
 func (self *testWatch) Unclosed(mark string, line int, text string) {
 	self.heard = append(self.heard, fmt.Sprintf("%s unclosed on line %d before %q", mark, line, text))
 }

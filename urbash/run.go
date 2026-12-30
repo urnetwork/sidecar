@@ -80,8 +80,15 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		_, _ = io.WriteString(bashArgs.Stderr, calcHint(script))
 	}
 	status = max(status, args.drop(evsFiles, bashArgs.Stderr, "script"))
-	if args.Say != nil && err == nil {
-		if text := emptyFoldersText(evsFiles.emptyFolders(ctx, emptyFolderCount), args.Folders != nil); text != "" {
+	if (args.Watch != nil || args.Say != nil) && err == nil {
+		names := []string{}
+		for _, name := range evsFiles.emptyFolders(ctx, emptyFolderCount) {
+			names = append(names, "/evs"+name)
+		}
+		if text := emptyFoldersText(names, args.Folders != nil); args.Watch != nil && len(names) != 0 {
+			// it says itself what the script changed
+			args.Watch.Empty(names)
+		} else if text != "" {
 			args.Say(text)
 		}
 	}
@@ -204,7 +211,7 @@ func emptyFoldersText(names []string, hasSession bool) string {
 	}
 	shownNames := []string{}
 	for _, name := range names {
-		shownNames = append(shownNames, bash.ShownName("/evs"+name))
+		shownNames = append(shownNames, bash.ShownName(name))
 	}
 	switch {
 	case len(names) == 0:

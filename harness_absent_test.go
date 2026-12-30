@@ -40,7 +40,7 @@ func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 	if got := try(func(script *testNoteScript) {
 		script.script.Watch.Failed("mkdir", []string{"/evs/loft"}, strings.Replace(missing, "attic", "loft", 1))
 	}); got !=
-		"Nothing under /evs was changed"+strings.Replace(rest, "attic", "loft", 1) {
+		"Nothing was changed"+strings.Replace(rest, "attic", "loft", 1) {
 		t.Errorf("another one: %q", got)
 	}
 	// a name that the person never said is none to ask them for: it is nearly that of one that there is, or made up
@@ -50,7 +50,7 @@ func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 	} {
 		if got := try(func(script *testNoteScript) {
 			script.script.Watch.Failed("mkdir", []string{"/evs/" + name}, strings.Replace(missing, "attic", name, 1))
-		}); got != "Nothing under /evs was changed\n"+want {
+		}); got != "Nothing was changed\n"+want {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
@@ -62,13 +62,13 @@ func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 		harnessAwaitIdle(t, world.agent)
 		if got := try(func(script *testNoteScript) {
 			script.script.Watch.Failed("mkdir", []string{"/evs/" + name}, strings.Replace(missing, "attic", name, 1))
-		}); got != "Nothing under /evs was changed"+strings.Replace(rest, "attic", name, 1) {
+		}); got != "Nothing was changed"+strings.Replace(rest, "attic", name, 1) {
 			t.Errorf("%q: %q", asked, got)
 		}
 	}
 	if got := try(func(script *testNoteScript) {
 		script.script.Watch.Failed("cp", []string{"/evs/shed/none/a.md"}, "No such file or directory")
-	}); got != "Nothing under /evs was changed" {
+	}); got != "Nothing was changed" {
 		t.Errorf("a folder that isn't there: %q", got)
 	}
 	// one that changed something says what it changed
@@ -80,7 +80,7 @@ func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 	}
 	if got := try(func(script *testNoteScript) {
 		script.script.Watch.Failed("mkdir", []string{"/evs/shed/in"}, "File exists")
-	}); got != "" {
+	}); got != "Nothing was changed" {
 		t.Errorf("a folder that is there: %q", got)
 	}
 }

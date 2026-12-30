@@ -235,7 +235,7 @@ func TestHarnessPathOfTheNetworkWithoutItsFirstSlash(t *testing.T) {
 	}
 	// a folder of the workspace's own is said to be one, and from then on the path means it
 	for _, path := range []string{"./evs/zebra/a.md", "evs/zebra/b.md"} {
-		if answer := world.calls(t, [3]string{path, "write", `{"path":"` + path + `","content":"b"}`})[path]; !strings.HasPrefix(answer, "Successfully wrote to evs/zebra/") {
+		if answer := world.calls(t, [3]string{path, "write", `{"path":"` + path + `","content":"b"}`})[path]; !strings.HasPrefix(answer, "[sidecar] new evs/zebra/") {
 			t.Errorf("%s answered %q", path, answer)
 		}
 	}
@@ -251,8 +251,8 @@ func TestHarnessPathOfTheNetworkWithoutItsFirstSlash(t *testing.T) {
 func TestHarnessWriteSaysThatAFolderIsNoRepository(t *testing.T) {
 	world := newHarnessPlaceWriteTestWorld(t)
 	for _, one := range [][2]string{
-		{"workshop/totals.csv", "Successfully wrote to workshop/totals.csv. workshop is a new folder of your workspace, and not your person's /evs/workshop"},
-		{"workshop/more.csv", "Successfully wrote to workshop/more.csv"}, {"plans/a.md", "Successfully wrote to plans/a.md"}, {"choir", "Successfully wrote to choir"},
+		{"workshop/totals.csv", "[sidecar] new workshop/totals.csv, 1 line\n[sidecar] workshop is a new folder of your workspace, and not your person's /evs/workshop"},
+		{"workshop/more.csv", "[sidecar] new workshop/more.csv, 1 line"}, {"plans/a.md", "[sidecar] new plans/a.md, 1 line"}, {"choir", "[sidecar] new choir, 1 line"},
 	} {
 		if answer := world.calls(t, [3]string{one[0], "write", `{"path":"` + one[0] + `","content":"b"}`})[one[0]]; answer != one[1] && !strings.HasPrefix(answer, one[1]+"\n") {
 			t.Errorf("%s answered %q, not %q", one[0], answer, one[1])

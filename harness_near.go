@@ -78,6 +78,16 @@ type HarnessScriptWatch interface {
 	// What a command that changes files couldn't do, by whole names, the file's and where it should have gone, and why. The
 	// command is "" for a redirection.
 	Failed(command string, names []string, reason string)
+	// A command that is there to change files begins, by its name.
+	Changing(command string)
+	// What a command asked of the script's files, and what came of it (harness_change_heard.go).
+	Asked(change *HarnessScriptChange)
+	// A file that a command left as it is where it was called to change it, and why.
+	Kept(name string, reason string)
+	// What the script's words are there to change, whether it ran or not: commands' names, and "> a.md".
+	Changes(commands []string)
+	// The folders that the script made and left empty.
+	Empty(names []string)
 }
 
 type HarnessNearSettings struct {

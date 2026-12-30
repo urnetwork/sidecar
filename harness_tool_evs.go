@@ -1225,6 +1225,8 @@ type harnessEvsWritePlan struct {
 	versioning string
 	// a shared repo's agent-config file: O, through HarnessRun.Authorize (§16.5)
 	outward bool
+	// what stood in the run's working copy before the write, set where it went there
+	standing *harnessCopyStanding
 }
 
 // The call's plan: its arguments read, the guard and §8's write allow passed, versioning off refused where §11.7
@@ -1500,6 +1502,10 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			if pushId, pathVersion, err := ParseEvsEffectRef(outcome.EffectRef); err == nil {
 				out.Version, out.PushId = pathVersion, pushId.String()
 				result.Meter(int64(len(plan.content)))
+				if pathVersion == plan.base+1 {
+					// else the person approved it over a newer version than the call read
+					out.Changed = harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)
+				}
 			}
 			written, err := result.toolResult(network, out, nil)
 			if copied, copyErr := harnessCopyOf(ctx, network, plan.repoId); err == nil && copyErr == nil && copied != nil {
@@ -1518,12 +1524,13 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			return nil, err
 		}
 	}
-	if copied, err = plan.intoCopy(ctx, tool, network); err != nil {
+	look := newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call})
+	if copied, err = plan.intoCopy(ctx, tool, network, look); err != nil {
 		return nil, err
 	}
 	if copied {
-		call.agent.runMemory(call.Run().runId).changed([]*harnessChange{{path: plan.file, stood: plan.base != 0, removed: plan.remove}})
-		written, err := result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsUnpushedState, Repo: plan.repo, Path: plan.file}, nil)
+		written, err := result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsUnpushedState, Repo: plan.repo, Path: plan.file,
+			Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 		if err == nil && call.Run().copiesTold.first(plan.repoId) {
 			written.note = ScriptUnpushedText(strings.TrimSuffix(plan.file, "/"+plan.path))
 		}
@@ -1547,7 +1554,8 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if err == nil {
 		if queued := written.Queued; queued != nil {
 			// nothing has reached the store's holder, so nothing is metered and no version is there to link
-			return result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsQueuedState, Repo: plan.repo, Path: plan.file, QueueId: queued.QueueId.String(), QueueCount: queued.Count}, nil)
+			return result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsQueuedState, Repo: plan.repo, Path: plan.file, QueueId: queued.QueueId.String(), QueueCount: queued.Count,
+				Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 		}
 		if !plan.remove {
 			kind := uint32(3)
@@ -1558,7 +1566,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		}
 		result.Meter(int64(len(plan.content)))
 		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: written.PathVersion, PushId: written.PushId.String(),
-			Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
+			Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 	}
 	if !errors.Is(err, ErrEvsGitRef) {
 		return nil, harnessEvsError(err)
@@ -1587,5 +1595,5 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	}
 	result.Meter(int64(len(plan.content)))
 	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: committed.PathVersion, PushId: committed.PushId.String(),
-		Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
+		Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 }

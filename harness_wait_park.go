@@ -831,6 +831,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			result.files = ran.files
 			// what the run's check reads of the write, as of one that never waited
 			result.readback, result.writtenPath, result.executed = call.readback, ran.result.writtenPath, entry.toolCall
+			ran.result.tellChange(entry.toolCall.Name)
 			result.text = entry.agent.answerText(ctx, call, ran.result)
 			result.note = ran.result.note
 			result.keep = ran.keep

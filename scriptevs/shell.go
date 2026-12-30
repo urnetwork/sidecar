@@ -179,6 +179,22 @@ func (self scriptWatch) Failed(command string, names []string, reason string) {
 	self.watch.Failed(command, names, reason)
 }
 
+func (self scriptWatch) Changing(command string) { self.watch.Changing(command) }
+
+func (self scriptWatch) Asked(change *bash.Change) {
+	heard := &sidecar.HarnessScriptChange{Kind: string(change.Kind), Name: change.Name, To: change.To, Mode: change.Mode, Err: change.Err}
+	if change.Stood != nil {
+		heard.IsFolder, heard.OldMode = change.Stood.IsDir(), change.Stood.Mode()
+	}
+	self.watch.Asked(heard)
+}
+
+func (self scriptWatch) Kept(name string, reason string) { self.watch.Kept(name, reason) }
+
+func (self scriptWatch) Changes(commands []string) { self.watch.Changes(commands) }
+
+func (self scriptWatch) Empty(names []string) { self.watch.Empty(names) }
+
 func contains(names []string, name string) bool {
 	for _, one := range names {
 		if one == name {

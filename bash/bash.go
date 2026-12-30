@@ -137,7 +137,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 func newShell(args *Args) *shell {
 	made := &shell{
 		settings:   args.Settings,
-		files:      newDeviceFiles(args.Files),
+		files:      newDeviceFiles(args.Files, args.Watch),
 		commands:   commandsWith(args.Commands),
 		missing:    args.Missing,
 		watch:      args.Watch,

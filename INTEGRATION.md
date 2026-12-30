@@ -528,7 +528,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) and the help of
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22 and SKL-24, and `ur bash` (§61) and the help of
 every command (§7.11) SHL-1 to SHL-22. All are the
 repository's own Go tests too.
 
@@ -1619,7 +1619,8 @@ parentheses.
 | [SKL-19](#skl-19) | A tool does what it can | P1 | third pass, on M13a | package tests |
 | [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
 | [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
-| [SKL-22](#skl-22) | The network's time zone | P1 | third pass, on M13a | package tests |
+| [SKL-22](#skl-22) | Every change is said, and that there was none | P1 | third pass, on M13a | package tests |
+| [SKL-24](#skl-24) | The network's time zone | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
 | [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
 | [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
@@ -2048,9 +2049,10 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-258 | A root helper opens the tunnel, and `ur setup` installs it | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 | CO-267 | A tool shows what it changed, and a search in vain what is near | [SKL-21](#skl-21) |
 | CO-269 | A line of a table has its columns, and files that look alike say what sets them apart | [SKL-21](#skl-21) |
-| CO-265 | Times are in the network's time zone, never in UTC | [SKL-22](#skl-22) |
+| CO-265 | Times are in the network's time zone, never in UTC | [SKL-24](#skl-24) |
 | CO-273 | Git finds a repository by its folder's own `.git/config` | [SHL-14](#shl-14) |
 | CO-276 | An agent asks for a new repository, and the person makes it | [SHL-21](#shl-21) |
+| CO-280 | Every change of an agent is said, and that there was none | [SKL-22](#skl-22) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3087,7 +3089,7 @@ version 0's.
 - TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SKL-1 to SKL-20 and SHL-1 to SHL-22 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+- SKL-1 to SKL-22, SKL-24 and SHL-1 to SHL-22 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
@@ -23312,7 +23314,17 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 <a id="skl-22"></a>
 
-##### SKL-22. The network's time zone
+##### SKL-22. Every change is said, and that there was none
+
+*P1 · third pass, on M13a · package tests · from CO-280; §31.5, §61.7*
+
+**It holds when** — Every tool of the Harness that can change something, and every command of `ur bash`, begins what we say of a call with what it changed, counted, or with that nothing was changed. It holds for files, folders, links, modes and times, under `/evs` and in the run's own `/tmp`, for redirections, for commands behind `find`, `xargs`, `env` or a `sh -c`, for `ur evs write` in a script, and for each command of git that writes. A script that never came to its change says so. A command that only reads says nothing of changes. What waited for the person, or was refused, isn't told as done. A file in a folder that the person gave is told in the same words, and that one of theirs stood there isn't. A new tool or command that is on no list of the test fails it. A person's own `ur bash` prints what the real commands print, to the byte
+
+*In* harness_every_change_ext_test.go: `TestEveryChangeIsSaid`. *In* harness_change_heard_test.go, git_changed_test.go, bash/changes_test.go: all. *In* harness_own_lines_ext_test.go: `TestEachLineOfOursIsOurs`. *In* harness_tool_folder_test.go: `TestGivenFolderChangesAreTold`.
+
+<a id="skl-24"></a>
+
+##### SKL-24. The network's time zone
 
 *P1 · third pass, on M13a · package tests · from CO-265; §31.5, §33.8, §61.4*
 
