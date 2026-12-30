@@ -107,9 +107,10 @@ func TestStorageCacheChoiceHoldsTheEvsCache(t *testing.T) {
 	settings.Storage.CacheByteCount = 1 << 20
 	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
 	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
-	asked := make(chan struct{}, 1)
-	newClient := func() *EvsClient {
+	// the client, and what holds one after it asked for the cap in force
+	newClient := func() (*EvsClient, chan struct{}) {
 		t.Helper()
+		asked := make(chan struct{}, 1)
 		args, err := running.EvsClientArgs(&evsTestGkm{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -128,7 +129,7 @@ func TestStorageCacheChoiceHoldsTheEvsCache(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(client.Close)
-		return client
+		return client, asked
 	}
 	usageOf := func(client *EvsClient) *EvsCacheUsage {
 		t.Helper()
@@ -145,7 +146,7 @@ func TestStorageCacheChoiceHoldsTheEvsCache(t *testing.T) {
 		}
 	}
 
-	client := newClient()
+	client, _ := newClient()
 	if usage := usageOf(client); usage.CapByteCount != 1<<20 {
 		t.Fatalf("with no choice the cap is %d, not the storage settings' own", usage.CapByteCount)
 	}
@@ -179,12 +180,13 @@ func TestStorageCacheChoiceHoldsTheEvsCache(t *testing.T) {
 	// a client made after a choice starts at it
 	choose(StorageCacheBytes, 1100)
 	remove()
-	next := newClient()
+	next, asked := newClient()
 	if next.cacheCapByteCount != 1100 || usageOf(next).CapByteCount != 1100 {
 		t.Fatalf("the next client starts at %d", next.cacheCapByteCount)
 	}
 
-	// a choice made between the client and its component is taken as the component starts
+	// a choice made between the client and its component is taken as the component starts. The first client's component may
+	// ask for the cap as late as here, for its own client
 	choose(StorageCacheBytes, 1200)
 	if usage := usageOf(next); usage.CapByteCount != 1100 {
 		t.Fatalf("a client no component runs heard the choice: %d", usage.CapByteCount)
