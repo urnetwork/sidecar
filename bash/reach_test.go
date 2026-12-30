@@ -255,6 +255,49 @@ func TestLinksLeadThroughTheTree(t *testing.T) {
 	}
 }
 
+// Files that refuse each change in words of their own.
+type adaFiles struct {
+	*MemoryFiles
+}
+
+func (self *adaFiles) Open(ctx context.Context, name string, flag int) (File, error) {
+	if flag != os.O_RDONLY {
+		return nil, &Refusal{Text: "Ada alone changes it"}
+	}
+	return self.MemoryFiles.Open(ctx, name, flag)
+}
+
+func (*adaFiles) Remove(context.Context, string) error {
+	return &Refusal{Text: "Ada alone changes it"}
+}
+
+// A change that is refused where a link leads fails as it does by the whole name, and in the same words.
+func TestARefusalBehindALinkIsOne(t *testing.T) {
+	files, folder := reachFiles(t)
+	kept := &adaFiles{NewMemoryFiles(DefaultSettings(), time.Now)}
+	if err := kept.Mkdir(t.Context(), "/plum"); err != nil {
+		t.Fatal(err)
+	}
+	files = NewTreeFiles(DefaultSettings(), map[string]Files{"tmp": files.(*TreeFiles).nameFiles["tmp"], "evs": kept}, time.Now)
+	if err := os.Symlink("../evs/plum", filepath.Join(folder, "far")); err != nil {
+		t.Fatal(err)
+	}
+	for _, script := range []string{"echo one > %s/x", "cp a/f %s/x", "tee %s/x < a/f"} {
+		by := func(name string) (string, string) {
+			stdout, stderr, _, err := reachRun(t, files, nil, "mkdir -p a; echo hi > a/f; "+strings.ReplaceAll(script, "%s", name)+"; echo $?")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return stdout, strings.ReplaceAll(stderr, name, "there")
+		}
+		wholeOut, wholeErr := by("/evs/plum")
+		linkOut, linkErr := by("far")
+		if linkOut != wholeOut || linkErr != wholeErr || strings.HasSuffix(linkOut, "0\n") || !strings.Contains(linkErr, "Ada alone changes it") {
+			t.Errorf("%s: by the link %q %q, by the whole name %q %q", script, linkOut, linkErr, wholeOut, wholeErr)
+		}
+	}
+}
+
 // The folder may be one that others of the computer read, so what a script makes there is the person's alone. A link has
 // the mode that Linux gives each, which a Mac doesn't.
 func TestWhatAScriptMakesInALocalFolderIsPrivate(t *testing.T) {
