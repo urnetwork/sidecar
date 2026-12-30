@@ -1601,6 +1601,21 @@ func TestCaseCloseTimesNothingMadeOffItsClock(t *testing.T) {
 			})
 		})
 	}
+	// a case that ends while something of it is still being made waits for no dump
+	synctest.Test(t, func(t *testing.T) {
+		settings := caseTestSettings()
+		settings.Bound = bound
+		making, made := make(chan struct{}), make(chan struct{})
+		requireCaseErrors(t, "a build the case left", caseCloseOf(t, settings, CaseCheckBounds, func(caseClose *CaseClose) {
+			caseClose.TurnOn(CaseCheckBounds)
+			go func() {
+				defer close(made)
+				caseClose.Untimed("ur", func() { close(making); time.Sleep(time.Hour) })
+			}()
+			<-making
+		}))
+		<-made
+	})
 }
 
 func TestCaseCloseReplayNeedsEveryFactItNames(t *testing.T) {

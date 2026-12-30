@@ -275,10 +275,12 @@ type CaseClose struct {
 	worldRead  bool
 	finished   bool
 	stalled    bool
-	// what was made off the case's clock (Untimed), how long that took in all, and whether some is under way
+	// what was made off the case's clock (Untimed), how long that took in all, whether some is under way, and whether the
+	// stall's timer waits for it
 	untimed         []string
 	untimedDuration time.Duration
 	untiming        bool
+	stallHeld       bool
 }
 
 // caseId's close, which must be the first thing the case makes: what stands now is not the case's, and what the case
@@ -521,46 +523,55 @@ func (self *CaseClose) OnStall(dump func() string) {
 	self.dumps = append(self.dumps, dump)
 }
 
-// Runs work off the case's clock, and names it with the time it took in the bounds' receipt: a tool of the test's own that
-// a worker may as well be handed ready, as a program built from the source beside it. Nothing the product does goes in
-// here. It is called from the case's own goroutine; one within another is part of the outer.
+// Runs work off the case's clock, and names it with the time it took in the bounds' receipt: a tool or a store of the
+// test's own that a worker may as well be handed ready, as a program built from the source beside it. Nothing the product
+// does goes in here. One within another is part of the outer.
 func (self *CaseClose) Untimed(what string, work func()) {
 	outer := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		outer := !self.untiming
-		self.untiming = true
-		return outer
+		if self.untiming {
+			return false
+		}
+		// not held once the bound has passed, which nothing after it undoes
+		self.untiming, self.stallHeld = true, self.stallTimer.Stop()
+		return true
 	}()
 	if !outer {
 		work()
 		return
 	}
-	// false once the bound has passed, which nothing after it undoes
-	waits := self.stallTimer.Stop()
 	start := time.Now()
 	// a work that ends the test ends here too
 	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
 		duration := time.Since(start)
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.untiming = false
-			self.untimedDuration += duration
-			self.untimed = append(self.untimed, fmt.Sprintf("%s: %s", what, duration.Round(time.Millisecond)))
-		}()
-		if waits {
-			self.stallTimer.Reset(max(self.settings.Bound-self.elapsed(), 0))
+		self.untiming = false
+		self.untimedDuration += duration
+		self.untimed = append(self.untimed, fmt.Sprintf("%s: %s", what, duration.Round(time.Millisecond)))
+		if self.stallHeld {
+			self.stallHeld = false
+			self.stallTimer.Reset(max(self.settings.Bound-self.elapsedWithLock(), 0))
 		}
 	}()
 	work()
 }
 
 // How long the case has run, without what it made off its clock.
-func (self *CaseClose) elapsed() time.Duration {
+func (self *CaseClose) elapsedWithLock() time.Duration {
+	return time.Since(self.start) - self.untimedDuration
+}
+
+// Whether the bound's dump will not run any more, nor has.
+func (self *CaseClose) stopStall() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return time.Since(self.start) - self.untimedDuration
+	if self.stallHeld {
+		self.stallHeld = false
+		return true
+	}
+	return self.stallTimer.Stop()
 }
 
 func (self *CaseClose) stall() {
@@ -667,7 +678,7 @@ func (self *CaseClose) receiptWithLock(check CaseCheck) *CaseCheckReceipt {
 // The last reading, in the reporter's cleanup: everything else the case opened has closed by now.
 func (self *CaseClose) finish() {
 	self.reporter.Helper()
-	if !self.stallTimer.Stop() {
+	if !self.stopStall() {
 		// the dump is being written: the test may not end under it
 		<-self.stallDone
 	}
@@ -809,14 +820,13 @@ func (self *CaseClose) readLeftovers(ctx context.Context) (*CaseReading, error) 
 func (self *CaseClose) readBounds(ctx context.Context) (*CaseReading, error) {
 	reading := NewCaseReading()
 	reading.Looked("cases timed", 1)
-	elapsed := self.elapsed()
-	reading.Note("elapsed", elapsed.Round(time.Millisecond).String())
-	reading.Note("bound", self.settings.Bound.String())
-	stalled, untimed := func() (bool, []string) {
+	elapsed, stalled, untimed := func() (time.Duration, bool, []string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.stalled, slices.Clone(self.untimed)
+		return self.elapsedWithLock(), self.stalled, slices.Clone(self.untimed)
 	}()
+	reading.Note("elapsed", elapsed.Round(time.Millisecond).String())
+	reading.Note("bound", self.settings.Bound.String())
 	if 0 < len(untimed) {
 		reading.Note("off the clock", strings.Join(untimed, "; "))
 	}
