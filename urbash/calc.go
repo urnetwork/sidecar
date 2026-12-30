@@ -21,7 +21,7 @@ import (
 // calc and as ur calc.
 func calcCommand(hasHeader func(rows [][]string) (named bool, told bool)) bash.Command {
 	return func(ctx context.Context, call *bash.Call) int {
-		args := &calc.Args{Words: call.Args, Files: &CalcFiles{Files: call.Files, Path: call.Path}, Stdout: call.Stdout, Stderr: call.Stderr, HasHeader: hasHeader}
+		args := &calc.Args{Words: call.Args, Files: &CalcFiles{Files: call.Files, Path: call.Path}, Stdout: call.Stdout, Stderr: call.Stderr, HasHeader: hasHeader, Now: call.Now}
 		if call.HasInput() {
 			args.Stdin = call.Stdin
 		}

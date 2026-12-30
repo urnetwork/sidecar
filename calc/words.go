@@ -247,9 +247,9 @@ func expressionOf(words []string) string {
 	return strings.Join(words, " ")
 }
 
-// Whether a word can only be an argument: a number, or a name or a range that is no word of an expression's own.
+// Whether a word can only be an argument: a number, a day, or a name or a range that is no word of an expression's own.
 func isArgument(word string) bool {
-	if _, ok := readCell(word); ok {
+	if _, ok := readCell(word); ok || isDay(word) {
 		return true
 	}
 	return !slices.Contains([]string{"x", "of", "by", "as", "where"}, strings.ToLower(word)) && functionNamed(word) == nil &&

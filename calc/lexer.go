@@ -200,7 +200,11 @@ func (self *lexer) quoted(first rune, size int, spaced bool) error {
 	if !ok {
 		return refuse("%s opens and nothing closes it", string(first))
 	}
-	self.add(kind, strings.TrimSpace(inner), size+len(inner)+len(closes), spaced)
+	text := inner
+	if kind == tokenBracketed {
+		text = strings.TrimSpace(inner)
+	}
+	self.add(kind, text, size+len(inner)+len(closes), spaced)
 	return self.row()
 }
 

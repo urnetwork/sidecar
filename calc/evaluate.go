@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/decimal"
 )
@@ -31,7 +32,7 @@ type cells struct {
 
 // The column and the row of the sheet that a value is from.
 func (self *cells) place(at int) (column int, row int, ok bool) {
-	if self.columns == nil {
+	if self.columns == nil || len(self.rows) <= at/self.width {
 		return 0, 0, false
 	}
 	return self.columns[at%self.width], self.rows[at/self.width], true
@@ -49,6 +50,8 @@ type evaluator struct {
 	scale     int
 	variables map[string]operand
 	facts     *facts
+	// The time now, in the zone whose day it is.
+	now func() time.Time
 	// It asks which rows count.
 	inWhere bool
 }
@@ -202,12 +205,23 @@ func (self *evaluator) cell(one *node) operand {
 	return found
 }
 
-// Reckons one value of each value of the operands, a cell at a time. A function that wants numbers never sees a text.
+// What a function of one value of each operand takes.
+type wanted uint8
+
+const (
+	wantsAll wanted = iota
+	// It never sees a text, and an empty cell is 0.
+	wantsNumbers
+	// Days too, as they are written, and empty cells.
+	wantsNumbersAndDays
+)
+
+// Reckons one value of each value of the operands, a cell at a time.
 func (self *evaluator) each(one *node, reckon func(values []value) value, operands ...operand) operand {
-	return self.eachOf(one, true, reckon, operands...)
+	return self.eachOf(one, wantsNumbers, reckon, operands...)
 }
 
-func (self *evaluator) eachOf(one *node, wantsNumbers bool, reckon func(values []value) value, operands ...operand) operand {
+func (self *evaluator) eachOf(one *node, wanted wanted, reckon func(values []value) value, operands ...operand) operand {
 	var widest *cells
 	for _, operand := range operands {
 		if operand.cells == nil || operand.cells.isCell {
@@ -230,20 +244,36 @@ func (self *evaluator) eachOf(one *node, wantsNumbers bool, reckon func(values [
 					values[j] = from.values[place]
 				}
 			}
-			if !wantsNumbers {
+			if wanted == wantsAll {
 				continue
 			}
 			if values[j].kind == valueFailure {
 				return values[j]
 			}
+			column, row, isPlaced := 0, 0, false
+			if from != nil {
+				column, row, isPlaced = from.place(place)
+			}
+			if wanted == wantsNumbersAndDays {
+				if values[j].kind == valueBlank {
+					// also of a cell that isn't among a group's rows
+					values[j].isDay = values[j].isDay || from != nil && from.columns != nil && self.sheet.load(from.columns[place%from.width]).hasDays
+					continue
+				}
+				if _, _, ok := partDay(values[j].text); ok {
+					continue
+				}
+			}
 			number, ok := values[j].asNumber()
 			if !ok {
-				if from != nil {
-					if column, row, ok := from.place(place); ok {
-						return fail(failureValue, "%s holds %q, which is no number", self.sheet.cellName(column, row), shorten(values[j].text, self.settings))
-					}
+				kind := "no number"
+				if wanted == wantsNumbersAndDays {
+					kind = "neither a number nor a day"
 				}
-				return fail(failureValue, "%q is no number", shorten(values[j].text, self.settings))
+				if isPlaced {
+					return fail(failureValue, "%s holds %q, which is %s", self.sheet.cellName(column, row), shorten(values[j].text, self.settings), kind)
+				}
+				return fail(failureValue, "%q is %s%s", shorten(values[j].text, self.settings), kind, hintOf(values[j]))
 			}
 			values[j] = number
 		}
@@ -298,7 +328,7 @@ func (self *evaluator) binary(one *node) operand {
 	case "and", "or":
 		return scalar(fail(failureUnclear, "%s stands only in a where", one.operator))
 	case "&":
-		return self.eachOf(one, false, func(values []value) value {
+		return self.eachOf(one, wantsAll, func(values []value) value {
 			text := ""
 			for _, one := range values {
 				if one.kind == valueFailure {
@@ -311,7 +341,7 @@ func (self *evaluator) binary(one *node) operand {
 			return textValue(text)
 		}, left, right)
 	case "like":
-		return self.eachOf(one, false, func(values []value) value {
+		return self.eachOf(one, wantsAll, func(values []value) value {
 			if values[0].kind == valueFailure {
 				return values[0]
 			}
@@ -319,10 +349,13 @@ func (self *evaluator) binary(one *node) operand {
 			return truthValue(matches(strings.ReplaceAll(values[1].text, "%", "*"), values[0].show(self.settings)))
 		}, left, right)
 	case "=", "<>", "<", "<=", ">", ">=":
-		return self.eachOf(one, false, func(values []value) value { return self.compare(one, values[0], values[1]) }, left, right)
+		return self.eachOf(one, wantsAll, func(values []value) value { return self.compare(one, values[0], values[1]) }, left, right)
 	}
 	if (one.operator == "+" || one.operator == "-") && one.parts[1].kind == nodePercent && !one.parts[1].inBrackets && one.parts[0].kind != nodePercent {
 		return self.each(one, func(values []value) value { return self.withPercent(one, values[0], values[1]) }, left, right)
+	}
+	if one.operator == "+" || one.operator == "-" {
+		return self.eachOf(one, wantsNumbersAndDays, func(values []value) value { return self.operateDays(one, values[0], values[1]) }, left, right)
 	}
 	return self.each(one, func(values []value) value { return self.operate(one, one.operator, values[0], values[1]) }, left, right)
 }

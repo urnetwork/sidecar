@@ -23932,9 +23932,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-270; §61.4*
 
-**It holds when** — Every example of Microsoft's pages on the functions that `ur calc` has gives the answer of the page. A column is the same by its header, its letter and its range, from a file and from a pipe. What has two readings is refused with how each is written, and an unknown function, column or text is answered with what there is. Cells without a number are named beside the answer
+**It holds when** — Every example of Microsoft's pages on the functions that `ur calc` has gives the answer of the page. A column is the same by its header, its letter and its range, from a file and from a pipe. What has two readings is refused with how each is written, and an unknown function, column or text is answered with what there is. Cells without a number are named beside the answer. A month after 31 January is the last day of February, an empty cell among days is no day of 1900, and today is the day that `date` has there
 
-*In* calc: `TestTheAnswersAreThoseOfMicrosoftsPages`, `TestAColumnByItsNameOrItsLetter`, `TestWhatIsUnclearIsAsked`, `TestOnlyTheRowsThatAWhereHoldsForCount`, `TestWhatIsLeftOutIsSaid`, `TestHostileExpressions`. *In* urbash/calc_test.go: `TestCalcInAScript`. *In* harness_ur_paths_test.go: `TestHarnessUrCalcIsAScript`. *In* cli/cmd_calc_test.go: `TestUrCalcHere`.
+*In* calc: `TestTheAnswersAreThoseOfMicrosoftsPages`, `TestDaysAreAddedToAsInExcel`, `TestDaysOfATableAreAddedTo`, `TestTodayIsTheDayOfAZone`, `TestAColumnByItsNameOrItsLetter`, `TestWhatIsUnclearIsAsked`, `TestOnlyTheRowsThatAWhereHoldsForCount`, `TestWhatIsLeftOutIsSaid`, `TestHostileExpressions`. *In* urbash/calc_test.go: `TestCalcInAScript`. *In* harness_ur_paths_test.go: `TestHarnessUrCalcIsAScript`. *In* cli/cmd_calc_test.go: `TestUrCalcHere`.
 
 #### TUNE. Tuning in the app
 

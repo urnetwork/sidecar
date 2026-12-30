@@ -31,11 +31,13 @@ type node struct {
 	to   int
 	// It stands between brackets of its own.
 	inBrackets bool
-	value      value
-	region     *region
-	operator   string
-	function   *function
-	parts      []*node
+	// It is days added to a day, so that nothing else may stand before them.
+	wantsDay bool
+	value    value
+	region   *region
+	operator string
+	function *function
+	parts    []*node
 }
 
 // Cells of the table: a column, a range or one cell.
@@ -57,8 +59,8 @@ type statement struct {
 	// Which of the rows count, nil for all of them, and the words in it that are taken for texts since nothing has their name.
 	where *node
 	words []string
-	// As parser.saysE, of this statement or one before it.
-	saysE bool
+	// As parser.saysColumn, of this statement or one before it.
+	saysColumn bool
 }
 
 // What groups are made by: a column, -1 for the file, or what is reckoned for each row.
@@ -78,15 +80,19 @@ type parser struct {
 	sheet *sheet
 	// The names that the statements before have set.
 	names map[string]bool
-	// An e stands by itself, which is a number here and would be a column of a table.
-	saysE bool
+	// An e or a today stands by itself, which is a function here and would be a column of a table that has one.
+	saysColumn bool
 	// Inside of a where, and the words found there that name nothing.
 	inWhere bool
 	words   []string
 }
 
 // The expression names something that only a table has, and none is given.
-type wantsTable struct{ name string }
+type wantsTable struct {
+	name string
+	// What is said instead where no table comes: the word is nearly a function's name.
+	unknown *problem
+}
 
 func (self *wantsTable) Error() string {
 	return fmt.Sprintf("%s is a table's, and none is given. Name its file after the expression, or pipe it in", self.name)
@@ -137,7 +143,7 @@ func parse(text string, sheet *sheet, settings *Settings) ([]*statement, error) 
 		if err != nil {
 			return nil, err
 		}
-		one.saysE = self.saysE
+		one.saysColumn = self.saysColumn
 		statements = append(statements, one)
 		if next := self.peek(); next.kind != tokenEnd && !(next.kind == tokenSign && next.text == ";") {
 			return nil, self.unexpected()
@@ -459,10 +465,36 @@ func (self *parser) sum() (*node, error) {
 		self.at += 1
 		var right *node
 		if right, err = self.product(); err == nil {
-			left = self.binary(operator, left, right)
+			left = self.inUnit(self.binary(operator, left, right))
 		}
 	}
 	return left, err
+}
+
+// The units that a number added to a day may have after it: how many days or months each is.
+var dayUnits = map[string]struct{ days, months int64 }{
+	"day": {days: 1}, "days": {days: 1}, "week": {days: 7}, "weeks": {days: 7}, "month": {months: 1}, "months": {months: 1}, "year": {months: 12}, "years": {months: 12},
+}
+
+// 2025-03-14 + 24 months is EDATE(2025-03-14, 24), and + 2 weeks is + 14. Anything without a unit stays as it is.
+func (self *parser) inUnit(made *node) *node {
+	one := self.peek()
+	unit, ok := dayUnits[strings.ToLower(one.text)]
+	if !ok || one.kind != tokenName || one.isLetters {
+		return made
+	}
+	self.at += 1
+	left, right := made.parts[0], made.parts[1]
+	count := &node{value: wholeValue(max(unit.days, unit.months)), from: right.from, to: right.to}
+	right = self.binary("*", right, count)
+	if made.to = one.to; unit.days != 0 {
+		made.parts, made.wantsDay = []*node{left, right}, true
+		return made
+	}
+	if made.operator == "-" {
+		right = &node{kind: nodeNegate, parts: []*node{right}, from: right.from, to: right.to}
+	}
+	return &node{kind: nodeCall, function: functionNamed("edate"), parts: []*node{left, right}, from: made.from, to: made.to}
 }
 
 func (self *parser) product() (*node, error) {
@@ -609,15 +641,15 @@ func (self *parser) primary() (*node, error) {
 		made.value = numberValue(one.number.number, one.number.places)
 		return made, nil
 	case tokenDay:
-		if self.isCompared() {
-			if !isDay(one.text) {
-				return nil, refuse("%s can be two days. Write the year first, as in 2025-03-14", one.text)
-			}
-			self.at += 1
-			made.value = value{kind: valueText, text: one.text, isDay: true}
-			return made, nil
+		if !isDay(one.text) {
+			return nil, refuse("%s can be two days. Write the year first, as in 2025-03-14, or spaces around the signs to divide", one.text)
 		}
-		return nil, refuse("%s reads as a date, which ur calc compares and takes in year, month, day and days(end, start), but doesn't add to yet. For a number, put spaces around its signs", one.text)
+		if self.at == 0 && self.tokens[1].kind == tokenEnd {
+			return nil, refuse("%s is a day. %s + 30 is 30 days on, edate(%s, 1) a month. To take one number from another, put spaces around the sign", one.text, one.text, one.text)
+		}
+		self.at += 1
+		made.value = dayValue(one.text)
+		return made, nil
 	case tokenSign:
 		if one.text != "(" {
 			return nil, self.unexpected()
@@ -784,10 +816,6 @@ func (self *parser) call(one token) (*node, error) {
 
 // One argument. SUMIF's condition is a text in Excel, ">100", and can mean nothing else without its quotes.
 func (self *parser) argument(function *function) (*node, error) {
-	if one := self.peek(); function.kind == kindDate && one.kind == tokenDay && isDay(one.text) {
-		self.at += 1
-		return &node{value: textValue(one.text), from: one.from, to: one.to}, nil
-	}
 	if one := self.peek(); function.hasCriteria && self.isSign("=", "<>", "<", "<=", ">", ">=") {
 		next := self.tokens[self.at+1]
 		if next.kind == tokenNumber || next.kind == tokenName || next.kind == tokenQuoted || next.kind == tokenDay {
@@ -875,7 +903,7 @@ func (self *sheet) unknown(name string) error {
 	return &problem{text: text, listsColumns: true}
 }
 
-var constantNames = map[string]bool{"pi": true, "e": true, "true": true, "false": true}
+var constantNames = map[string]bool{"pi": true, "e": true, "true": true, "false": true, "today": true}
 
 // A name alone: one that the expression set, a column or a cell, a constant, or a function of the whole table.
 func (self *parser) name(one token) (*node, error) {
@@ -897,8 +925,8 @@ func (self *parser) name(one token) (*node, error) {
 	if constantNames[name] && !one.isLetters && !(name == "e" && self.sheet != nil) {
 		self.at += 1
 		made.kind, made.function = nodeCall, functionNamed(name)
+		self.saysColumn = self.saysColumn || name == "e" || name == "today"
 		if name == "e" {
-			self.saysE = true
 			made.parts = []*node{{value: wholeValue(1), from: one.from, to: one.to}}
 		}
 		return made, nil
@@ -909,13 +937,14 @@ func (self *parser) name(one token) (*node, error) {
 		return made, self.complete(made)
 	}
 	if self.sheet == nil {
-		if near, _, _ := strings.Cut(nearestFunction(name), " "); 3 < len(name) && editDistance(name, near) == 1 {
-			return nil, unknownFunction(one.text)
-		}
 		if ending := path.Ext(name); slices.Contains(tableEndings, ending) {
 			return nil, refuse("%s is a file, which stands after the expression, as in: ur calc 'sum(price)' %s", one.text, one.text)
 		}
-		return nil, &wantsTable{name: one.text}
+		wants := &wantsTable{name: one.text}
+		if near, _, _ := strings.Cut(nearestFunction(name), " "); 3 < len(name) && editDistance(name, near) == 1 {
+			wants.unknown = unknownFunction(one.text)
+		}
+		return nil, wants
 	}
 	if self.inWhere && self.isCompared() && 1 < len(name) {
 		// where city = Port Ellery: nothing here is called so, which leaves a text

@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -122,7 +123,10 @@ type cellJson struct {
 
 func (self *run) answer(ctx context.Context, text string, statements []*statement) error {
 	facts := newFacts()
-	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts}
+	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts, now: self.args.Now}
+	if evaluator.now == nil {
+		evaluator.now = time.Now
+	}
 	if self.sheet != nil {
 		for at := range self.sheet.rows {
 			evaluator.rows = append(evaluator.rows, at)
@@ -391,6 +395,7 @@ func tableText(header []string, rows [][]string) string {
 // the number means.
 func (self *run) tell(made *answerJson, facts *facts) []string {
 	if self.sheet == nil {
+		made.Notes = append(slices.Clone(facts.told), made.Notes...)
 		return made.Notes
 	}
 	sheet, notes := self.sheet, []string{}
