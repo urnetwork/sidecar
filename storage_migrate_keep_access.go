@@ -304,16 +304,29 @@ func (self *StorageMigrationEngine) changeRemoval(migrationId Id, change func(mi
 	return false, self.save(migration)
 }
 
+// The client by which this device follows the network's log, for a step of a move. A follower that doesn't stand yet, as on
+// a device that has just started and still reads the log, is waited for as a store that doesn't answer is: a move that the
+// restart cut off goes on by itself once it stands, and no act of a person's is missing.
+func (self *Sidecar) storageMoveFollows() (*ConfigClient, error) {
+	if follower := self.ConfigFollower(); follower != nil {
+		if client := follower.Client(); client != nil {
+			return client, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: this device does not follow the network's log yet", errStorageMigrateRetryPending)
+}
+
 // This device's follower, its client caught up with the log's holder, and the state it verified there.
 func (self *Sidecar) storageRemovalState(ctx context.Context, destination StorageStoreRef) (*SidecarIdentity, *ConfigState, error) {
-	identity, follower := self.currentIdentity(), self.ConfigFollower()
+	identity := self.currentIdentity()
 	if identity == nil || storageMigrateHolder(destination) != identity.SidecarId {
 		return nil, nil, errStorageWholeNotHolder
 	}
-	if follower == nil || follower.Client() == nil {
-		return nil, nil, ErrStorageRefused
+	client, err := self.storageMoveFollows()
+	if err != nil {
+		return nil, nil, err
 	}
-	if err := follower.Client().CatchUp(ctx); err != nil {
+	if err := client.CatchUp(ctx); err != nil {
 		return nil, nil, errors.Join(errStorageMigrateRetryPending, err)
 	}
 	state, err := self.verifiedConfigState()

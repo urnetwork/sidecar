@@ -60,15 +60,16 @@ func storageWholeAcrossStores(source StorageStoreRef, destination StorageStoreRe
 // Opens both stores of a whole move between two devices into access, which has the switch.
 func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, access *StorageMigrationWholeAccess) (*StorageMigrationWholeAccess, error) {
 	whole := &storageWholeAcross{storageWholeDown: storageWholeDown{sidecar: sidecar, source: source, destination: destination}}
-	identity, follower, component := sidecar.currentIdentity(), sidecar.ConfigFollower(), sidecar.storageComponent()
+	identity, component := sidecar.currentIdentity(), sidecar.storageComponent()
 	if identity == nil || storageMigrateHolder(destination) != identity.SidecarId {
 		return nil, errStorageWholeNotHolder
 	}
 	if component == nil || !component.holdsStores() {
 		return nil, ErrStorageStoreUnreachable
 	}
-	if follower == nil || follower.Client() == nil {
-		return nil, ErrStorageRefused
+	client, err := sidecar.storageMoveFollows()
+	if err != nil {
+		return nil, err
 	}
 	handle := sidecar.StoreHandle(sidecar.storageRefNow(source))
 	if err := handle.Err(); err != nil {
@@ -79,7 +80,7 @@ func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source Storag
 		return nil, ErrStorageStoreUnreachable
 	}
 	whole.log = log
-	if err := follower.Client().CatchUp(ctx); err != nil {
+	if err := client.CatchUp(ctx); err != nil {
 		return nil, errors.Join(errStorageMigrateRetryPending, err)
 	}
 	state, err := sidecar.storageWholeSourceState(source)

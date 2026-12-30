@@ -102,7 +102,8 @@ func (self *EvsClient) queueWaitsHere() (bool, error) {
 	return err == nil && queue.waitsForStore(source.GenesisSha256), err
 }
 
-// Whether any change waits. A queue that does not load yet tells of none.
+// Whether any change waits, one whose caller still waits for its answer among them. A queue that does not load yet tells of
+// none.
 func (self *evsQueue) waits() bool {
 	if !self.loadedOnce.Load() {
 		self.lock.Lock()
@@ -112,7 +113,17 @@ func (self *evsQueue) waits() bool {
 			return false
 		}
 	}
-	return 0 < self.waitingCount.Load()
+	if 0 < self.waitingCount.Load() {
+		return true
+	}
+	if sources := self.waitingBySource.Load(); sources != nil {
+		for _, count := range *sources {
+			if 0 < count {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Whether a change waits for the store with genesis, once the queue has loaded.

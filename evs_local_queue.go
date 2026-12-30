@@ -33,7 +33,7 @@ func (self *EvsGitReceiver) reserveGit(ctx context.Context, refId Id, journal *E
 	if source == nil && len(journal.Updates) == 1 && update.State == EvsJournalReceived {
 		// the last change that waited for this device's own store went in since the receive asked: with none left to go
 		// behind, this one goes to the store at once
-		journal.Source = nil
+		self.client.setJournalStore(ctx, journal, nil)
 	}
 	if err := journal.checkSource(source); err != nil {
 		return err
@@ -672,8 +672,10 @@ func (self *EvsGitReceiver) resolveLinked(ctx context.Context, refId Id, source 
 
 // Adopt only proven LOCAL edits from a pre-slot journal. Their relative order is known on this ref.
 // Admission starts at the present tail of the source queue. No timestamp reconstructs historic cross-kind order.
+// Edits accepted while this device held the store itself, or our servers did, are adopted the same way once another device
+// holds it: they wait for that one like any other from then on.
 func (self *EvsGitReceiver) admitLegacy(ctx context.Context, refId Id, journal *EvsJournalRef) error {
-	if journal.Source == nil || journal.Conflict != nil || len(journal.Attempts) != 0 || journal.HoldCode != "" || journal.Remade {
+	if journal.Source == nil && journal.Genesis == nil || journal.Conflict != nil || len(journal.Attempts) != 0 || journal.HoldCode != "" || journal.Remade {
 		return nil
 	}
 	needed := false
@@ -685,6 +687,16 @@ func (self *EvsGitReceiver) admitLegacy(ctx context.Context, refId Id, journal *
 	}
 	if !needed {
 		return nil
+	}
+	if journal.Source == nil {
+		source, err := self.client.gitJournalSource(ctx)
+		if err != nil || source == nil {
+			return err
+		}
+		if err := journal.checkSource(source); err != nil {
+			return err
+		}
+		self.client.setJournalStore(ctx, journal, source)
 	}
 	tip, err := self.mount.localRef(ctx, EvsGitRefOfName(journal.RefName))
 	if err != nil {

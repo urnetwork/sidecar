@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -274,6 +275,201 @@ func TestEvsLocalReceiveGoesOnAtTheNextStore(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The network's config as evsTestConfig has it, of the log with genesis.
+type evsTestLogConfig struct {
+	*evsTestConfig
+	genesis [32]byte
+}
+
+func (self *evsTestLogConfig) GenesisSha256() []byte {
+	return self.genesis[:]
+}
+
+// A mount whose device goes from one store to the next, each of the one log with a Genesis of its own.
+type evsGoesOverTest struct {
+	publisher *evsTestPublisher
+	receiver  *evsTestReceiver
+	writer    *evsQueueTestWriter
+	client    *EvsClient
+}
+
+func newEvsGoesOverTest(t *testing.T) *evsGoesOverTest {
+	t.Helper()
+	publisher := newEvsTestPublisher(t)
+	test := &evsGoesOverTest{publisher: publisher, receiver: newEvsTestReceiver(t, publisher), client: publisher.writer.test.client}
+	test.writer = &evsQueueTestWriter{evsTestWriter: publisher.writer, holder: &evsQueueTestHolder{
+		next: &evsTestTransport{handler: publisher.writer.server}, holderId: evsTestId("the store's holder"), genesis: [32]byte{1},
+	}}
+	config := &evsTestLogConfig{evsTestConfig: test.writer.world.config, genesis: test.writer.holder.genesis}
+	test.client.args.Config = func() GkmAuthView { return config }
+	test.client.settings.PushRetryCount = 0
+	return test
+}
+
+// Has the device use the store at "own", which it holds itself, at "servers", ours, or at the other device of that name.
+// The holder answers for it, nil for our servers.
+func (self *evsGoesOverTest) use(t *testing.T, at string) *evsQueueTestHolder {
+	t.Helper()
+	client := self.client
+	switch at {
+	case "own":
+		return self.writer.takeOver(t, self.writer.holder.genesis)
+	case "servers":
+		if err := client.SetStoreEndpoint(StorageEndpoint{
+			Url: client.args.EvsUrl, Transport: client.args.Transport, Token: client.args.ServiceToken, ForgetToken: client.args.ForgetServiceToken,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	self.writer.holder = &evsQueueTestHolder{next: self.writer.holder.next, holderId: evsTestId(at), genesis: self.writer.holder.genesis}
+	self.writer.hold(t)
+	return self.writer.holder
+}
+
+// That name is at version and at tip in the store, at tip here, and that nothing of it waits.
+func (self *evsGoesOverTest) stands(t *testing.T, when string, name string, tip EvsGitOid, version uint64) {
+	t.Helper()
+	if head := self.receiver.headVersion(name); head != version || !evsOidEqual(self.receiver.local("refs/heads/"+name), &tip) {
+		t.Errorf("%s: %s is at version %d in the store, not %d, and at %v here", when, name, head, version, self.receiver.local("refs/heads/"+name))
+	}
+	if statuses, err := self.receiver.mount.receiver.JournalStatus(); err != nil || len(statuses) != 0 || self.client.QueueCount() != 0 {
+		t.Errorf("%s: the journal holds %+v, %v, and %d changes wait", when, statuses, err, self.client.QueueCount())
+	}
+}
+
+// A git push that the store took just as it went over to another device, or to this one, is read back there: git hears ok,
+// not that the push waits here, and the repo is served as before.
+func TestEvsLocalReceiveReadsATakenPushAtTheNextStore(t *testing.T) {
+	for _, way := range []struct {
+		from string
+		to   string
+	}{
+		{from: "own", to: "the next holder"}, {from: "servers", to: "the next holder"}, {from: "the last holder", to: "the next holder"},
+		{from: "the last holder", to: "own"},
+	} {
+		func() {
+			when := fmt.Sprintf("from %s to %s", way.from, way.to)
+			test := newEvsGoesOverTest(t)
+			test.publisher.ref("main")
+			test.use(t, way.from)
+			took := atomic.Int32{}
+			evsLocalReceiveKillHook = func(point string) error {
+				if point == "publish.answer" && took.Add(1) == 1 {
+					test.use(t, way.to)
+					// what the push then finds at its first look back is what git hears
+					test.client.settings.ReceiveWaitTimeout = 0
+				}
+				return nil
+			}
+			defer func() { evsLocalReceiveKillHook = nil }()
+			dir := test.receiver.clone()
+			tip := test.receiver.commit(dir, map[string]string{"a.txt": "as the store goes over\n"})
+			out, ok := test.receiver.push(dir, "origin", "HEAD:refs/heads/main")
+			if took.Load() == 0 {
+				t.Fatalf("%s: the store never took the push: %s", when, out)
+			}
+			if !ok {
+				t.Errorf("%s: a push that the store took: %s", when, out)
+			}
+			if err := test.receiver.mount.sync.replayForGit(t.Context()); err != nil {
+				t.Errorf("%s: git is served nothing afterwards: %v", when, err)
+			}
+			if err := test.client.DeliverQueue(t.Context()); err != nil {
+				t.Errorf("%s: a round at the next holder: %v", when, err)
+			}
+			test.stands(t, when, "main", tip, 1)
+		}()
+	}
+}
+
+// A git push whose answer was lost stands open in the journal as the store goes over to another device. What became of it is
+// read there: git is served, and the next push lands, behind the one that the store had taken or alone.
+func TestEvsLocalGitIsServedWhereAnOpenPushsStoreWentOver(t *testing.T) {
+	for _, from := range []string{"own", "servers"} {
+		for _, landed := range []bool{true, false} {
+			when := fmt.Sprintf("from %s, landed %t", from, landed)
+			test := newEvsGoesOverTest(t)
+			client, engine := test.client, test.receiver.mount.sync
+			refId := test.publisher.ref("main").refId
+			lost := atomic.Int32{}
+			loses := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") || lost.Add(1) != 1 {
+					return client.args.Transport.RoundTrip(request)
+				}
+				if landed {
+					if response, err := client.args.Transport.RoundTrip(request); err != nil || response.StatusCode != http.StatusOK {
+						t.Errorf("%s: the store did not take the push: %v", when, err)
+					}
+				} else if request.Body != nil {
+					request.Body.Close()
+				}
+				return nil, errEvsQueueTestLost
+			})
+			endpoint := StorageEndpoint{Url: client.args.EvsUrl, Transport: loses, Token: client.args.ServiceToken, ForgetToken: client.args.ForgetServiceToken}
+			if from == "own" {
+				endpoint = StorageEndpoint{Url: client.args.EvsUrl, PeerAuthenticated: true, Transport: &evsQueueTestHolder{
+					next: loses, holderId: client.args.Identity().SidecarId, genesis: test.writer.holder.genesis,
+				}}
+			}
+			if err := client.SetStoreEndpoint(endpoint); err != nil {
+				t.Fatal(err)
+			}
+			dir := test.receiver.clone()
+			tip := test.receiver.commit(dir, map[string]string{"a.txt": "its answer is lost\n"})
+			if out, ok := test.receiver.push(dir, "origin", "HEAD:refs/heads/main"); ok || lost.Load() == 0 {
+				t.Fatalf("%s: a push whose answer is lost: %s", when, out)
+			}
+			if journal, err := engine.state.journal(refId); err != nil || journal.Source != nil || len(journal.Attempts) != 1 {
+				t.Fatalf("%s: the open push is %+v, %v", when, journal, err)
+			}
+
+			test.use(t, "the next holder")
+			if err := engine.replayForGit(t.Context()); err != nil {
+				t.Errorf("%s: git is served nothing at the next holder: %v", when, err)
+			}
+			if !landed {
+				// its statement can land until its time is over, there as before
+				test.writer.test.clock.advance(evsStatementPostBound + client.settings.JournalResolveMargin + time.Second)
+				if out, ok := test.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+					t.Errorf("%s: the push made again: %s", when, out)
+				}
+			}
+			test.stands(t, when, "main", tip, 1)
+			tip = test.receiver.commit(dir, map[string]string{"a.txt": "at the next holder\n"})
+			if out, ok := test.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+				t.Errorf("%s: the next push: %s", when, out)
+			}
+			test.stands(t, when+", after the next push", "main", tip, 2)
+		}
+	}
+}
+
+// What a branch of the device's own queued while the device held the store, or our servers did, goes to the store's next
+// holder: git was told ok for it.
+func TestEvsLocalQueueGoesOnWhereItsStoreWentOver(t *testing.T) {
+	for _, from := range []string{"own", "servers"} {
+		test := newEvsGoesOverTest(t)
+		client, git := test.client, test.receiver.mount.receiver
+		name := string(EvsOwnedRefName(client.args.Identity().SidecarId, "work"))
+		refId := test.publisher.ref(name).refId
+		test.use(t, from)
+		dir := test.receiver.clone()
+		tip := test.receiver.commit(dir, map[string]string{"a.txt": "queued before the store went over\n"})
+		if out, ok := test.receiver.push(dir, "origin", "HEAD:refs/heads/"+name); !ok || test.receiver.headVersion(name) != 0 {
+			t.Fatalf("from %s: a push that the device queues: %s", from, out)
+		}
+		test.use(t, "the next holder")
+		if err := git.publishQueued(t.Context(), refId); err != nil {
+			t.Errorf("from %s: the branch's own round at the next holder: %v", from, err)
+		}
+		if err := client.DeliverQueue(t.Context()); err != nil {
+			t.Errorf("from %s: a round at the next holder: %v", from, err)
+		}
+		test.stands(t, "from "+from, name, tip, 1)
 	}
 }
 

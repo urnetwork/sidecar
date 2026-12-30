@@ -244,3 +244,76 @@ func TestARemovalsRunnerLeavesTheNamingToItsRun(t *testing.T) {
 		t.Errorf("a removal given up for another device goes on as %v", err)
 	}
 }
+
+// A device that goes down with the store on its way back to it goes on by itself once it is up. It takes the move up before
+// it follows the network's log again, and waits for that as for a store that doesn't answer: the move doesn't end over an
+// act of the person's that nobody lacks. So does a move of the other kinds, whose stores open after the same look.
+func TestARemovalThatARestartCutOffWaitsForTheLog(t *testing.T) {
+	log := newStoreDesignationLogTest(t)
+	log.bringsFiles(t)
+	engine := log.sidecar.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the device has no engine")
+	}
+	engine.args.Removal = storageMigrationRemovalOf(func() (*Sidecar, error) { return log.sidecar, nil })
+	engine.args.WholeAccess = func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
+		return openStorageWholeAccess(ctx, log.sidecar, source, destination, sourceNeeded)
+	}
+	follow := func(state SidecarConfigFollowerState) {
+		log.sidecar.configFollower.Store(&SidecarConfigFollower{sidecar: log.sidecar, state: NewMonitorValue(state)})
+	}
+	t.Cleanup(func() { log.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+	genesis := bytes.Repeat([]byte{3}, 32)
+	removal := newStorageRemovalTest(log.holder.sidecarId, log.signer.sidecarId)
+	removal.State, removal.StoreNamedAt = SidecarMigrationRunning, 0
+	removal.Source.GenesisSha256, removal.Destination.GenesisSha256, removal.Destinations[0].GenesisSha256 = genesis, genesis, genesis
+	removal.beginHome()
+	if err := engine.save(removal); err != nil {
+		t.Fatal(err)
+	}
+	mover := &storageHomeMover{sidecar: log.sidecar}
+	waits := func(when string) {
+		t.Helper()
+		err := mover.GoOn(t.Context(), removal.MigrationId)
+		after, getErr := engine.Get(removal.MigrationId)
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		if !errors.Is(err, errStorageHomeAgain) || after.State != SidecarMigrationRunning || after.Error != "" {
+			t.Fatalf("%s the move back is %s, %q: %v", when, after.State, after.Error, err)
+		}
+	}
+	log.sidecar.configFollower.Store((*SidecarConfigFollower)(nil))
+	waits("before the log is asked for")
+	follow(SidecarConfigFollowerCatchingUp)
+	waits("while the device reads the log")
+
+	component := newTestStorageComponent(t, log.sidecar, false)
+	leg := log.sidecar.leg
+	log.sidecar.leg = &sidecarConnectLeg{sidecar: log.sidecar, components: []SidecarComponent{component}}
+	for name, source := range map[string]StorageStoreRef{
+		"from another device": removal.Source.clone(), "from our servers": {Mode: StorageModeHosted, GenesisSha256: genesis},
+	} {
+		_, err := openStorageWholeAccess(t.Context(), log.sidecar, source, removal.Destination.clone(), true)
+		if !storageMigrateWholeRetryable(err) || errors.Is(err, ErrStorageRefused) {
+			t.Errorf("%s, a store that opens while the device reads the log: %v", name, err)
+		}
+	}
+	log.sidecar.leg = leg
+
+	// the log stands, and its naming is the next step of the same run
+	namings := 0
+	errStop := errors.New("the test ends the run here")
+	engine.args.Removal = &StorageMigrationRemoval{
+		Name: func(context.Context, StorageStoreRef, StorageRemovalNaming, func(nonce []byte) error) (uint64, error) {
+			namings += 1
+			return 9, nil
+		},
+	}
+	engine.args.WholeAccess = func(context.Context, StorageStoreRef, StorageStoreRef, bool) (*StorageMigrationWholeAccess, error) {
+		return nil, errStop
+	}
+	if err := mover.GoOn(t.Context(), removal.MigrationId); !errors.Is(err, errStop) || namings != 1 {
+		t.Fatalf("once the device follows the log the move back names it %d times: %v", namings, err)
+	}
+}
