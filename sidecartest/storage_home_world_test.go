@@ -1,7 +1,6 @@
 package sidecartest
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/evsservice"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -93,19 +91,10 @@ func (self *homeWorld) checkSourceKept(engine *sidecar.StorageMigrationEngine) *
 
 // Has the store here free the copy that arrived under arrivalId and was given up.
 func (self *homeWorld) freeCopy(arrivalId sidecar.Id) {
-	t := self.t
-	t.Helper()
+	self.t.Helper()
 	// past the requests that began before the copy was given up
 	self.clock.Advance(time.Minute)
-	outcome, err := evsservice.RunShred(self.ctx, self.destination.host.ServiceHost(), &evsservice.EvsShredDeps{
-		// the world's one gkm keeps its groups on this cluster for both stores
-		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
-			return nil
-		},
-	}, evsservice.EvsShredArgs(self.repoId, arrivalId, false))
-	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
-		t.Fatalf("the given up copy's frees: %v, %v", outcome, err)
-	}
+	self.freeLeft(self.destination, arrivalId)
 	self.freed += 1
 }
 

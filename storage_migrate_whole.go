@@ -462,7 +462,11 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 			return SidecarMigrationStepPlaced, err
 		}
 		migrationId := self.migration.MigrationId
-		return SidecarMigrationStepPlaced, self.homeStillFrees(self.whole.Arrive(ctx, migrationId, repo.arrivesUnder(migrationId), repo.RepoId))
+		err := self.whole.Arrive(ctx, migrationId, repo.arrivesUnder(migrationId), repo.RepoId)
+		if self.home().part() && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
+			return SidecarMigrationStepVerified, self.partOpened(ctx, repo, err)
+		}
+		return SidecarMigrationStepPlaced, self.homeStillFrees(err)
 	case SidecarMigrationStepPlaced:
 		return SidecarMigrationStepFinal, self.copyRound(ctx, repo)
 	case SidecarMigrationStepFinal:

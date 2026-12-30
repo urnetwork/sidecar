@@ -346,8 +346,9 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			}
 			continue
 		}
-		if verified.Drop != nil && verified.Drop.Withheld {
-			// evs withheld a dropped version's entry, and with it the version it replaces: below it by number alone
+		if verified.Drop != nil && verified.Drop.Withheld || verified.Lacking != nil && verified.Lacking.Withheld {
+			// evs withheld the entry of a version that a DROP took or that came back as zeros, and with it the version it
+			// replaces: below it by number alone
 			version = entry.GetVersion() - 1
 			expectPushId, expectCommit = nil, 0
 			below, belowCommit, impliedRemoval = true, verified.CommitVersion, 0

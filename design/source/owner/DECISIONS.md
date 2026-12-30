@@ -9575,9 +9575,17 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: The device that put it away, alone. If it doesn't come back within 7 days, the vault goes. A rare case of seconds.
     - Taken by the lead, 2026-12-29.
 
+1695. **Do the tests of the second and the third pass hold the first release?**
+    - Answer: Yes, since the first launch shows every finished feature (1588). “Version 0's own” tests are only a count. The skills' opening check holds nothing back. Changes 1303 and 1353 where they say that a feature doesn't hold the release.
+    - Taken by the lead, 2026-12-29.
+
 1696. **Does a chat that began without a network go on without one after the phone closed its app?**
     - Answer: “In this release”. The app reads the chat back from what the device still has to send. Only a chat that the network's store was told nothing of goes on so, and any other asks first who has it, as before.
     - Statement: the owner's own answer, 2026-12-29.
+
+1697. **What does a device do that is asked to approve something whose card opens with a provider's text that it lacks?**
+    - Answer: It fetches the newest signed list itself and shows the card again, also where it uses no remote model, plan or support of its own. Before, such a phone could only refuse. In the first release.
+    - Taken by the lead, 2026-12-29.
 
 1698. **Is Cathedral part of the first release?**
     - Answer: “Cathedral is part of the first” release: it stands in the first signed list, and the release waits until its enclaves have passed their gate. Changes 1303 and 1353.
@@ -9625,4 +9633,8 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 
 1709. **Does an agent ask before it changes a Google calendar?**
     - Answer: “Once per session (Recommended)”: the first time in a session the person is asked, and after that the session goes on as before (CO-40). Google's calendars alone, whose policy asks for such a confirmation. Microsoft's stay as they are.
+    - Statement: the owner's own answer, 2026-12-30.
+
+1710. **May a network's API key change its plan from monthly to yearly?**
+    - Answer: “Yes, leave it as it is”: `POST /subscription/stripe/plan-change` takes a key with full access, as before. A Team's seats stay closed to API keys.
     - Statement: the owner's own answer, 2026-12-30.
