@@ -16,6 +16,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -29,11 +30,13 @@ import (
 	"time"
 )
 
-// The keys the tests type. Each is a canary: none may stand in the clear anywhere.
+// The keys the tests type. Each is a canary: none may stand in the clear anywhere. No part of one that
+// testProviderKeyShows looks for reads as a number, since fmt writes a pointer as its address, in decimal or hex, and one
+// of those has any six digits now and then (TestProviderKeyCanariesHoldNoNumber).
 const (
-	testProviderKeyCanary      = "sk-ant-api03-canary-own-key-0123456789abcdefABCDEF-WXYZ"
-	testProviderKeyCanaryNext  = "sk-ant-api03-second-own-key-9876543210fedcbaFEDCBA-QRST"
-	testProviderKeyCanaryThief = "sk-ant-api03-thieves-own-key-5555555555aaaaaBBBBB-MNOP"
+	testProviderKeyCanary      = "sk-ant-api03-canary-own-key-01gh23jk45mn67pq89rsTU-WXYZ"
+	testProviderKeyCanaryNext  = "sk-ant-api03-second-own-key-98zy76wv54ut32sr10qpNM-QRST"
+	testProviderKeyCanaryThief = "sk-ant-api03-thieves-own-key-55gg55hh55jj55kkLLMM-MNOP"
 	testProviderKeyCanaryWork  = "canary-4f7Qm2Zr9Kx8Lb3Vt6Np5Hd1"
 	testProviderKeyCanaryWork2 = "canary-8s3Wc6Yj1Gu7Ee4Rt9Mv2Xk5"
 )
@@ -535,10 +538,16 @@ func testProviderKeyShare(t testing.TB, repoId Id, from *testProviderKeyDevice, 
 
 // Whether text holds any run of the key that says something of it.
 func testProviderKeyShows(text string, key string) bool {
-	for start := 0; start+providerKeySharedByteCount <= len(key); start += 1 {
-		if strings.Contains(text, key[start:start+providerKeySharedByteCount]) {
-			return true
+	return testProviderKeyShown(text, key, providerKeySharedByteCount) != ""
+}
+
+// The first run of byteCount of the key's bytes that text holds, with what stands around it there; "" for none.
+func testProviderKeyShown(text string, key string, byteCount int) string {
+	for start := 0; start+byteCount <= len(key); start += 1 {
+		run := key[start : start+byteCount]
+		if at := strings.Index(text, run); 0 <= at {
+			return fmt.Sprintf("%q in %q", run, text[max(0, at-24):min(len(text), at+byteCount+24)])
 		}
 	}
-	return false
+	return ""
 }
