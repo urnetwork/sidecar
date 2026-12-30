@@ -178,7 +178,7 @@ func TestShellAnswersWithWhatWasPrinted(t *testing.T) {
 	world.router.script(harnessToolsCall(shellCall("s", "cat sign.html")), harnessTextCall("Done."))
 	harnessPromptIdle(t, agent, "read the sign")
 	harnessAwaitIdle(t, agent)
-	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); !strings.Contains(answer, `"stdout":"<b>Potter & Daughter</b>"`) {
+	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); !strings.HasPrefix(answer, "<b>Potter & Daughter</b>\n") {
 		t.Errorf("the script's answer is %s", answer)
 	}
 }

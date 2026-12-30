@@ -321,4 +321,11 @@ func TestHarnessMeterNamesWhatTheRunChanged(t *testing.T) {
 	if named, _ := wrote(); named == "" {
 		t.Error("a context that begins again isn't told")
 	}
+	agent.written = harnessWritten{}
+	if named, more := wrote("a.md", "b.md"); named != "" || more != 0 {
+		t.Errorf("two files of one turn, which its own results name: %q and %d", named, more)
+	}
+	if named, more := wrote("c.md"); named != place+"/a.md "+place+"/b.md "+place+"/c.md" || more != 0 {
+		t.Errorf("one more in a later turn: %q and %d", named, more)
+	}
 }

@@ -42,8 +42,9 @@ type harnessWritten struct {
 	isChanged map[harnessWrittenChange]bool
 	// How many changes there were, of one file too.
 	changeCount uint64
-	// How many of changed the model was told of by the status line.
+	// How many of changed the model was told of by the status line, and how many there were at the last line.
 	toldCount int
+	lineCount int
 	// The session goes on from its journal, which says nothing of what it changed before.
 	reopened bool
 	// The files that the prompt changed, for its end (harness_run_end.go), and the last change that was refused.
@@ -101,21 +102,23 @@ func (self *harnessWritten) changes() (count uint64, isKnown bool) {
 func (self *harnessWritten) tellAgain() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.toldCount = 0
+	self.toldCount, self.lineCount = 0, len(self.changed)
 }
 
 // The files that the session changed so far, for the status line of the turn that changed one more: the last of them by
-// name and how many others there are. Nothing for a turn that changed no other file, and for one file alone, which the
-// turn's own result names. A name that isn't plain is counted.
+// name and how many others there are. Nothing for a turn that changed no other file, and nothing where all of them are the
+// turn's own, which its results name. A name that isn't plain is counted.
 func (self *harnessAgent) changedSoFar(ctx context.Context) (names []string, more int, reopened bool) {
 	written := &self.written
 	changed, reopened := func() ([]harnessWrittenChange, bool) {
 		written.stateLock.Lock()
 		defer written.stateLock.Unlock()
-		if len(written.changed) < 2 || len(written.changed) <= written.toldCount {
+		count, before := len(written.changed), written.lineCount
+		written.lineCount = count
+		if count < 2 || count <= written.toldCount || before == 0 {
 			return nil, false
 		}
-		written.toldCount = len(written.changed)
+		written.toldCount = count
 		return written.changed[:len(written.changed):len(written.changed)], written.reopened
 	}()
 	if len(changed) == 0 {
