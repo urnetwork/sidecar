@@ -729,6 +729,12 @@ func (self *evsHttp) queueEndpointLeft(ctx context.Context) bool {
 	return ok && selected.owner == self && selected.configured != self.endpoint.Load()
 }
 
+// ctx bound to the store in use now, for an operation that goes on there after the one it was bound to was left.
+func (self *evsHttp) rebindQueueEndpoint(ctx context.Context) context.Context {
+	ctx, _ = self.withQueueEndpoint(context.WithValue(ctx, evsHttpQueueEndpointKey{}, nil))
+	return ctx
+}
+
 // A successful response and the endpoint that sent its request, including after a retry.
 type evsHttpResponse struct {
 	*http.Response

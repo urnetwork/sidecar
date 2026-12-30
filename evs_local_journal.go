@@ -69,6 +69,10 @@ type EvsJournalRef struct {
 	RefName []byte `json:"ref_name,omitempty"`
 	// The authenticated Community store for all active updates and attempts.
 	Source *evsCacheStoreRef `json:"source,omitempty"`
+	// With no Source, the Genesis of the store that the work was made for: our servers', or one this device held itself, which
+	// keeps no queue. Another device can hold that store by now, and the work is settled there (checkSource). Nil for work
+	// from before it was noted.
+	Genesis *[sha256.Size]byte `json:"genesis,omitempty"`
 	// A Git ref transaction moving this journal's work to an owned conflict branch.
 	Conflict *evsGitConflictIntent `json:"conflict,omitempty"`
 	// A linked conflict target remains fenced until the source handoff is complete.
@@ -201,12 +205,37 @@ func (self *EvsClient) gitJournalSource(ctx context.Context) (*evsCacheStoreRef,
 	return &source, nil
 }
 
-// Requires the original store, whichever device holds it, for any pending work, hold or conflict in the journal.
+// Notes which store journal's work is for from now on: source, or with nil the store that ctx is bound to, which keeps no
+// queue.
+func (self *EvsClient) setJournalStore(ctx context.Context, journal *EvsJournalRef, source *evsCacheStoreRef) {
+	journal.Source, journal.Genesis = source, nil
+	if source != nil {
+		return
+	}
+	if endpoint, err := self.http.endpointFor(ctx); err == nil {
+		if own, err := self.queueSource(endpoint); err == nil {
+			journal.Genesis = &own.GenesisSha256
+			return
+		}
+	}
+	// our servers name no log themselves: it is the network's, which this device follows there
+	state, err := self.verifier.config()
+	if log, ok := state.(interface{ GenesisSha256() []byte }); err == nil && ok {
+		if genesis := log.GenesisSha256(); len(genesis) == sha256.Size {
+			journal.Genesis = (*[sha256.Size]byte)(genesis)
+		}
+	}
+}
+
+// Requires the original store, whichever device holds it, for any pending work, hold or conflict in the journal. Work with
+// no Source was made for a store that keeps no queue, and goes on at the device that the same store has moved to.
 func (self *EvsJournalRef) checkSource(source *evsCacheStoreRef) error {
 	if len(self.Updates) == 0 && len(self.Attempts) == 0 && self.HoldCode == "" && self.Conflict == nil {
 		return nil
 	}
-	if self.Source == nil && source == nil || self.Source != nil && source != nil && self.Source.sameStore(*source) {
+	switch {
+	case self.Source == nil && source == nil, self.Source != nil && source != nil && self.Source.sameStore(*source),
+		self.Source == nil && self.Genesis != nil && source != nil && *self.Genesis == source.GenesisSha256:
 		return nil
 	}
 	return errEvsQueueStoreChanged
