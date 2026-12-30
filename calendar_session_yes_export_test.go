@@ -51,6 +51,8 @@ func NewCalendarYesWorldForTest(t *testing.T, links CalendarToolLinks, transport
 		Policy:    func(context.Context) (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: true}, nil },
 		Clock:     world.approval.clock,
 		Component: func() (*CalendarComponent, error) { return component, nil },
+		// the daemon's credentials, none of which an event here holds: unread, they would add §27.7's secret to every card
+		Secrets: func() (SafetySecretMatcher, error) { return &testSafetySecrets{}, nil },
 		SessionYeses: func() (*CalendarSessionYeses, error) {
 			return &CalendarSessionYeses{Inbox: world.approval.inbox, Runs: world.approval.runs}, nil
 		}})
