@@ -267,6 +267,8 @@ func TestGoAppRunsLeasesEndWithIt(t *testing.T) {
 // for a client that is gone. Once every gate must know the run, the same answer ends the run's sidecar. On the code before,
 // the first file that a run asked for failed now and then.
 func TestGoAppRunWaitsForTheGateThatDoesNotKnowItYet(t *testing.T) {
+	net := newTestConfigNet(t)
+	run := &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()}
 	synctest.Test(t, func(t *testing.T) {
 		refusalCount := 3
 		api := newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
@@ -277,10 +279,23 @@ func TestGoAppRunWaitsForTheGateThatDoesNotKnowItYet(t *testing.T) {
 			return syntheticResponse(request, http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Synthetic."}`, nil), nil
 		}})
 		installTestDpopSigner(t, api)
-		member := &goAppSidecarMember{network: &goAppSidecarNetwork{sidecar: &Sidecar{clock: RealClock{}, settings: DefaultSidecarSettings()}}, api: api}
+		// the log as this device has it admits the run
+		client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+		client.configLog.Store(net.log)
+		device := &Sidecar{clock: RealClock{}, settings: DefaultSidecarSettings(), identity: run}
+		device.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+		network := &goAppSidecarNetwork{sidecar: device, delegations: &goAppDelegations{sidecar: device}}
+		member := &goAppSidecarMember{network: network, identity: run, api: api}
 		member.lag()
 		if token, err := member.token(t.Context(), "https://gkm.example", nil); err != nil || token != "synthetic-service-token" || member.lapsed.Load() {
 			t.Fatalf("right after it joined: %q %v, lapsed %t", token, err, member.lapsed.Load())
+		}
+		// a run that the log doesn't admit has no such wait
+		gone := &goAppSidecarMember{network: network, identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: NewId()}, api: api}
+		gone.lag()
+		refusalCount = 1
+		if token, err := gone.token(t.Context(), "https://gkm.example", nil); err == nil || !gone.lapsed.Load() {
+			t.Errorf("a run that the log doesn't admit: %q %v, lapsed %t", token, err, gone.lapsed.Load())
 		}
 		// the bubble's time, which goes on by itself
 		lag, cancel := context.WithTimeout(t.Context(), goAppGateLag)
