@@ -1178,7 +1178,10 @@ offer   ur login, nothing set up here, and a signed-in app read this daemon's st
                     counted it as a gap of its run (§16.7), or for 30 days where no network here takes it
   lock, log/ (size-bounded: ur.log and three older files, 4 MiB each, 0600; what the daemon says to stderr, with the
              time, since nobody reads the stderr of one that ur, launchd or Windows started, and last why it ended, so
-             a log without that is one of a daemon that crashed or was killed; opaque ids alone, I-13)
+             a log without that is one of a daemon that crashed or was killed; opaque ids alone, I-13; and
+             ur-crash.txt, what the Go runtime says as the daemon's process dies of a panic or a fatal error, 0600,
+             an ephemeral daemon's too, which has no log: empty while the daemon runs and gone at an orderly end, the
+             last three crashes kept, each cut to 1 MiB by the next daemon, and named by ur doctor)
 socket   $XDG_RUNTIME_DIR/ur/<i>.sock; macOS DARWIN_USER_TEMP_DIR (104-byte sun_path), plus, for a
          sandboxed desktop app, a short-named socket in its app-group container, a group the ur
          bundle also claims (§4.10): ~/Library/Group Containers/6BGU69Q742.group.network.ur/
