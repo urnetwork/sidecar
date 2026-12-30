@@ -287,7 +287,7 @@ func TestQuotaUsageBatcherSaysWhatItsEndLoses(t *testing.T) {
 		want := []string{}
 		if answers {
 			fixture.faults.Clear()
-			fixture.step(t, fixture.at(5*time.Second), fixture.at(65*time.Second))
+			fixture.step(t, fixture.at(5*time.Second), fixture.at(60*time.Second))
 			if got := fixture.quota.TransferUsed(networkId, sidecar.QuotaMeterEvs); got != 100 {
 				t.Errorf("transfer %d after the drain", got)
 			}
