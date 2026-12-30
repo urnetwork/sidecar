@@ -107,7 +107,7 @@ func TestHarnessIntentGatePlanContent(t *testing.T) {
 		}},
 	}
 	for _, test := range cases {
-		missing := harnessFirstPlanMissing(&AgentWorkPlan{Goal: test.goal}, test.intent, HarnessDeadline{})
+		missing := harnessFirstPlanMissing(&AgentWorkPlan{Goal: test.goal}, test.intent)
 		if got := !slices.Contains(missing, "goal") && !slices.Contains(missing, "done"); got != test.want {
 			t.Errorf("%s lacks %q, want them given: %t", test.name, missing, test.want)
 		}

@@ -87,7 +87,7 @@ func harnessCorrectedMinutes(minutes, percent int) time.Duration {
 
 // No model text can move a bound by restating it in work_plan. errors.Is finds it in every refusal of a write before the
 // first plan (harnessFirstPlanRefusal), whose words name what that plan lacks.
-var errHarnessFirstPass = errors.New("write what you understood first: work_plan's goal, done, first_pass and deadline")
+var errHarnessFirstPass = errors.New("write what you understood first: work_plan's goal, done and first_pass")
 
 // What an agent may do before its first plan, as the refusal of anything else says it.
 const harnessBeforeFirstPlan = ". Reading, git clone and git fetch need no plan"
@@ -109,8 +109,10 @@ func (self *harnessFirstPlanError) Error() string {
 
 func (self *harnessFirstPlanError) Is(target error) bool { return target == errHarnessFirstPass }
 
-// The members of the private declaration that a plan lacks, in the order its text names them, none once it is whole.
-func harnessFirstPlanMissing(plan *AgentWorkPlan, intent *agentWorkIntent, reading HarnessDeadline) []string {
+// The members of the private declaration that a plan lacks, in the order its text names them, none once it is whole. A
+// deadline is none of them: every run that has one has it before its plan does (harness_deadline.go), so a plan that names
+// none is due when the run is, and work_plan's answer says so.
+func harnessFirstPlanMissing(plan *AgentWorkPlan, intent *agentWorkIntent) []string {
 	if intent == nil {
 		intent = &agentWorkIntent{}
 	}
@@ -124,36 +126,38 @@ func harnessFirstPlanMissing(plan *AgentWorkPlan, intent *agentWorkIntent, readi
 	if len(intent.FirstPass) == 0 {
 		missing = append(missing, "first_pass")
 	}
-	if !reading.Due.IsZero() && strings.TrimSpace(intent.Deadline) == "" {
-		missing = append(missing, "deadline")
-	}
 	return missing
 }
 
 // Whether the checked plan contains the minimum private declaration.
-func harnessDeadlineIntent(plan *AgentWorkPlan, intent *agentWorkIntent, reading HarnessDeadline) bool {
-	return len(harnessFirstPlanMissing(plan, intent, reading)) == 0
+func harnessDeadlineIntent(plan *AgentWorkPlan, intent *agentWorkIntent) bool {
+	return len(harnessFirstPlanMissing(plan, intent)) == 0
 }
 
 // The refusal of a write that comes before the first plan, by the plan that stands.
-func harnessFirstPlanRefusal(plan *AgentWorkPlan, intent *agentWorkIntent, reading HarnessDeadline) error {
-	refusal := &harnessFirstPlanError{missing: harnessFirstPlanMissing(plan, intent, reading), planned: plan != nil}
+func harnessFirstPlanRefusal(plan *AgentWorkPlan, intent *agentWorkIntent) error {
+	refusal := &harnessFirstPlanError{missing: harnessFirstPlanMissing(plan, intent), planned: plan != nil}
 	if len(refusal.missing) == 0 {
 		// a whole plan that the run did not take as its first, as one whose steps go in a circle
-		refusal.missing, refusal.planned = harnessFirstPlanMissing(nil, nil, reading), false
+		refusal.missing, refusal.planned = harnessFirstPlanMissing(nil, nil), false
 	}
 	return refusal
 }
 
-// What work_plan's answer adds where the next write would still be refused, empty where it wouldn't (CO-252).
+// What work_plan's answer adds to a run's first plan: what the next write would still be refused for, or that the plan has
+// the run's deadline where it names none. Empty for any other plan (CO-252).
 func (self *harnessAgent) firstPlanNote(staged *agentWorkRun) string {
 	reading := self.deadlineSnapshot(self.harness.clock.Now())
 	plan, intent := staged.deadlinePlan()
 	if plan == nil || self.firstPlanMissing(reading) == nil {
 		return ""
 	}
-	missing := harnessFirstPlanMissing(plan, intent, reading)
-	if len(missing) == 0 {
+	missing := harnessFirstPlanMissing(plan, intent)
+	switch {
+	case len(missing) != 0:
+	case !reading.Due.IsZero() && strings.TrimSpace(intent.Deadline) == "":
+		return " It names no deadline, so the run's own holds."
+	default:
 		return ""
 	}
 	return " It still needs " + harnessReadbackNames(missing) + " before anything can be written: send it again, whole."
@@ -353,7 +357,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	if reading.Revision == 0 {
 		return
 	}
-	if state.scope == nil && harnessDeadlineIntent(plan, intent, reading) {
+	if state.scope == nil && harnessDeadlineIntent(plan, intent) {
 		state.scope = intent.clone()
 		reading.FirstCount = len(intent.FirstPass)
 		reading.LaterCount = len(intent.Later)
@@ -438,7 +442,7 @@ func (self *harnessAgent) firstPlanMissing(reading HarnessDeadline) error {
 		return nil
 	}
 	plan, intent := self.run.work.deadlinePlan()
-	return harnessFirstPlanRefusal(plan, intent, reading)
+	return harnessFirstPlanRefusal(plan, intent)
 }
 
 // Run this after resolving the tool's actual tier and any ur command. Reads
