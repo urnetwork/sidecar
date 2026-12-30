@@ -26,6 +26,9 @@
 //	          copied byte for byte and the destination bound to them, as a move up's are
 //	switch    this device's clients take the store it holds, under the same Genesis; the hosted copy of each repo was
 //	          freed as it arrived
+//	left      a later device whose store was named for its move up, and that had given nothing over yet, stands in the log
+//	          as on its way to our servers. Its store merges into this one now, and the log says so no more, or the
+//	          storage could go to no other device, and that one couldn't be removed
 //	again     a store that moved up from this device and comes back continues the log it stopped at (TakeRunBack), and
 //	          its moved repos arrive again (QD-1559)
 //
@@ -38,6 +41,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -200,6 +204,47 @@ func (self *storageWholeDown) arriving(ctx context.Context) error {
 	}
 	kept := storageStateStoreRef(self.destination.clone())
 	return self.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreArriving = &kept })
+}
+
+// Ends every hosted designation of a device that gave nothing over (the file header's left row), once this device's clients
+// use the store here, whose log it is. Safe to run again: it ends what stands. A log that doesn't answer is asked again, and
+// one that refuses keeps nobody from the storage, which is home.
+func (self *Sidecar) endHostedDesignationsLeft(ctx context.Context) error {
+	if follower := self.ConfigFollower(); follower != nil && follower.Client() != nil {
+		if err := follower.Client().CatchUp(ctx); err != nil {
+			return errors.Join(errStorageMigrateRetryPending, err)
+		}
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	left := []Id{}
+	for _, designation := range slices.Backward(state.HostedStorageSources()) {
+		if _, given := state.HostedStoreMerge(designation.SidecarId); !given {
+			left = append(left, designation.SidecarId)
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	act, err := self.newAct(SidecarActConfirmed)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	for _, sidecarId := range left {
+		if err := addHostedDesignation(act, sidecarId, true); err != nil {
+			return err
+		}
+	}
+	if _, err := act.Run(ctx, nil); err != nil && !errors.Is(err, ErrSidecarActPending) {
+		// one whose answer was lost is posted again by itself
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		self.log.Warningf("[storage]the log still names %d devices whose storage was to go to our servers: %s", len(left), err)
+	}
+	return nil
 }
 
 // Whether a move down already brings the hosted store into destination here.
