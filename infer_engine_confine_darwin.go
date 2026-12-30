@@ -4,8 +4,9 @@
 // ur.app, at Contents/Helpers/ur-engine.app/Contents/MacOS/ur-engine, with its own identifier, the hardened runtime and
 // the App Sandbox, whose entitlements (build/all/ur/macos/ur-engine.entitlements) give it a read-only exception for
 // <ur>/_local, the folder that holds every instance's engine and model files and nothing else
-// (InferDesktopLocalDirectory), and turn library validation off for it alone, so it loads LiteRT-LM's libraries, which
-// another team signs, while ur's own daemon keeps library validation. It has no network entitlement, no app group and
+// (InferDesktopLocalDirectory), and turn library validation off for it alone, so it loads the classifier's runtime, which
+// another team signs, while ur's own daemon keeps library validation. The engine's library lies beside the helper in its
+// bundle, which the sandbox lets it read with no exception (CO-274). It has no network entitlement, no app group and
 // no keychain access. The kernel applies the sandbox at the helper's exec, before any of its code runs, so at run time
 // there is only the proof: a helper that can list the instance's state directory is not sandboxed, a build signed
 // without its entitlements or one run from outside its bundle, and runs nothing.

@@ -88,8 +88,10 @@ const fakeReleaseRegionSource = `package sidecar
 
 import (
 	"crypto/mldsa"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -199,10 +201,26 @@ func computetestModels(shipped []byte) []byte {
 			panic(err)
 		}
 	}
-	if region.Models == nil {
-		return shipped
+	if region.Models != nil {
+		return region.Models
 	}
-	return region.Models
+	const name, library = "` + FakeReleaseLibraryName + `", "` + FakeReleaseLibrary + `"
+	digest := sha256.Sum256([]byte(library))
+	manifest := &InferManifest{}
+	if err := json.Unmarshal(shipped, manifest); err != nil {
+		panic(err)
+	}
+	for _, engine := range manifest.Engines {
+		if len(engine.Libraries) != 0 {
+			engine.Libraries = []*InferManifestEngineFile{{Name: name, ByteCount: int64(len(library)), Sha256: hex.EncodeToString(digest[:])}}
+			engine.Dawn = nil
+		}
+	}
+	pinned, err := json.Marshal(manifest)
+	if err != nil {
+		panic(err)
+	}
+	return pinned
 }
 `
 
@@ -400,7 +418,8 @@ type FakeReleaseUrArgs struct {
 	Spare *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
-	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
+	// infer_manifest.json as the release writes it, for a ur that offers a test's own local models; nil keeps the tree's, with
+	// FakeReleaseLibrary as its engine's library.
 	Models []byte
 	// The system it takes itself to be on, darwin for a computer laid out as a Mac and windows for a home laid out as
 	// Windows'; empty is the one it was built for.

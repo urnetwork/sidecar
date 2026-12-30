@@ -346,7 +346,6 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		return nil, err
 	}
 	self.sidecarApi = sidecarApi
-	self.webTransport = newWebTransport(cancelCtx, strategy)
 	leg := &sidecarConnectLeg{
 		sidecar:       self,
 		strategy:      strategy,

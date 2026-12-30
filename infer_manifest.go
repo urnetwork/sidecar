@@ -2,33 +2,34 @@
 
 // The release manifest (DESIGN-COMPUTE §6.3, §6.5): infer_manifest.json, embedded in each build of ur and the sdk and
 // so signed with the release it ships in (DESIGN §4.10's SHA256SUMS). It names every local model the build offers,
-// with its files' URLs, sizes and SHA-256s, and, per platform, the LiteRT-LM version the build pins (Q-INFER-2): on
-// the desktops, where the ur-engine helper loads it, the engine's libraries, its GPU plugins and, where the version
-// needs it, Dawn's WebGPU library (#4611), each with its SHA-256; on the phones, whose apps bundle the engine, the
-// version alone.
+// with its files' URLs, sizes and SHA-256s, and, per platform, the LiteRT-LM version the build pins (Q-INFER-2) and
+// whether it computes on the graphics chip: on the desktops, where the ur-engine helper loads it, the engine's library
+// and, where the version needs it, Dawn's WebGPU library (#4611), each with its SHA-256; on the phones, whose apps
+// bundle the engine, the version alone.
 //
 // Each model file also carries its chunk index's SHA-256, index_sha256 (CO-49; infer_model_index.go): every platform
 // downloads a model file from the api in chunks, each checked against that index before it is written (INFER-M11-11),
 // so the pins, not the api or a cache between, are what a device trusts for a byte. A model file's url says where its
 // publisher keeps it, the Hugging Face address at the pinned commit, and no device ever asks it (owner, 1278); the
-// api's address is built from the file's SHA-256. The engine's files carry no index: they are whole
-// files from LiteRT-LM's release, each checked against its SHA-256 before it is moved into place and again before
-// load (INFER-M11-06, §6.5's desktop row), and the helper loads no library off its pin (INFER-M11-04). One SHA-256 is
-// one file, so the manifest names it under one size and one index pin.
+// api's address is built from the file's SHA-256. One SHA-256 is one file, so the manifest names it under one size and
+// one index pin.
 //
-// Its entries are the release pipeline's, read at release time from LiteRT-LM's release and Hugging Face's
-// litert-community (External). A source build carries the format and no entry, so it lists, recommends and pulls
-// nothing local.
+// The engine's files are part of ur's own download (CO-274): they lie beside ur-engine, so they have a name, a size and
+// a SHA-256 here and no address, and the helper loads no library off its pin (INFER-M11-04), one that was changed on the
+// disk among them. Where a release signs a library, that changes its bytes: the pin is the signed file's, so a library
+// is signed first, then pinned, then ur is built, and nothing signs it again.
+//
+// Its model entries are the release pipeline's, read at release time from Hugging Face's litert-community (External).
 //
 // The file is a format, so its parse is strict: one JSON value in at most the settings' ManifestMaxByteCount, no
-// member twice and none unknown, this version, and every entry whole: a hash on every file, an index pin on every
-// model file and none on an engine file, an https URL, a known platform on every engine and no platform or model
+// member twice and none unknown, this version, and every entry whole: a hash on every file, an index pin and an https
+// URL on every model file and neither on an engine file, a known platform on every engine and no platform or model
 // twice. A platform the design names no engine for is refused. A refusal names the first fault it met and never the
 // document's bytes.
 //
-// LiteRT-LM's release holds the C library of macOS on Intel only in the framework for Swift, CLiteRTLM_mac.xcframework,
-// whose one file serves both kinds of Mac. So darwin/amd64 pins that file, the one both Mac apps carry, under the
-// publisher's name; every other desktop pins its own library in the C API's zip.
+// An engine without a commit is Google's own build of its version, until our fork's build for that platform is there:
+// from litert_lm_c_api-1.2.0.zip of LiteRT-LM's release, and for macOS on Intel from CLiteRTLM_mac.xcframework, the
+// framework for Swift, whose one file serves both kinds of Mac and is the one that both Mac apps carry.
 //
 // A parsed manifest is read only, so safe for concurrent use.
 
@@ -116,7 +117,7 @@ const (
 
 var inferModalities = []InferModality{InferModalityText, InferModalityImage}
 
-// A file's name in the state directory: a letter or digit first, then letters, digits, ".", "_" and "-", so no name
+// A file's name: a letter or digit first, then letters, digits, ".", "_" and "-", so no name
 // is a path, hidden, "." or "..".
 var inferManifestFileNamePattern = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._-]*$`}
 
@@ -127,6 +128,9 @@ var inferManifestSha256Pattern = sync.OnceValue(func() *regexp.Regexp {
 
 // A pinned engine version: LiteRT-LM's, such as v0.19.1.
 var inferManifestEngineVersionPattern = &lazyRegexp{expression: `^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`}
+
+// A commit of our fork, in lowercase hex.
+var inferManifestCommitPattern = &lazyRegexp{expression: `^[0-9a-f]{40}$`}
 
 // A manifest that does not parse, or an entry in it that is not whole. The message names the first fault, and never
 // repeats the document's bytes.
@@ -164,51 +168,55 @@ func (self *InferManifest) UnmarshalJSON(data []byte) error {
 	return decoder.Decode((*release)(self))
 }
 
-// The LiteRT-LM build one platform pins (§6.5, Q-INFER-2).
+// The LiteRT-LM build one platform's release carries (§6.5, CO-274, Q-INFER-2).
 type InferManifestEngine struct {
 	// GOOS/GOARCH: a desktop's or a phone's.
 	Platform string `json:"platform"`
 	// LiteRT-LM's version, pinned for this platform alone, so a release that breaks one platform keeps the last good
 	// one there (Q-INFER-2).
 	Version string `json:"version"`
+	// The commit of our fork the library was built from; absent for a library that Google built.
+	Commit string `json:"commit,omitempty"`
+	// Whether the library computes on the graphics chip; one that doesn't runs every model on the processor.
+	Gpu bool `json:"gpu,omitempty"`
 	// Whether the library ends its process on an x86-64 processor without AVX, as LiteRT-LM's for Linux does; a model
 	// is not offered on one.
 	NeedsAvx bool `json:"needs_avx,omitempty"`
-	// The engine's C library, which the helper loads with purego; at least one on a desktop, none on a phone.
-	Libraries []*InferManifestFile `json:"libraries"`
-	// The closed GPU plugins, if any.
-	GpuPlugins []*InferManifestFile `json:"gpu_plugins"`
+	// The engine's C library, which the helper loads with purego; at least one on a desktop, none on a phone, whose app
+	// holds its own.
+	Libraries []*InferManifestEngineFile `json:"libraries"`
 	// Dawn's WebGPU library, where the version needs it even for CPU or Metal (#4611).
-	Dawn *InferManifestFile `json:"dawn,omitempty"`
+	Dawn *InferManifestEngineFile `json:"dawn,omitempty"`
+}
+
+// One file of the engine, which lies beside ur-engine in the release: there is no address to fetch it from.
+type InferManifestEngineFile struct {
+	Name string `json:"name"`
+	// Its size in bytes and its SHA-256, in lowercase hex, as the release holds it: signed, where the release signs it.
+	ByteCount int64  `json:"byte_count"`
+	Sha256    string `json:"sha256"`
+}
+
+// The engine's files, in the order the manifest names them.
+func (self *InferManifestEngine) files() []*InferManifestEngineFile {
+	files := slices.Clone(self.Libraries)
+	if self.Dawn != nil {
+		files = append(files, self.Dawn)
+	}
+	return files
 }
 
 // One file a device downloads and checks before it opens it.
 type InferManifestFile struct {
-	// Its name: an engine file's in the state directory; a model file's download keeps the file under its SHA-256
-	// (InferModelDownload), so there the name only labels it.
+	// Its name, which only labels it: the download keeps the file under its SHA-256 (InferModelDownload).
 	Name string `json:"name"`
-	// Where it comes from, https only: an engine file is fetched from here, LiteRT-LM's release; a model file's is its
-	// publisher's address at the pinned commit, which says its origin and which no device asks, the api's address being
-	// built from the SHA-256. The pins, not the host, are what the device trusts.
+	// Its publisher's address at the pinned commit, https only, which says its origin and which no device asks, the api's
+	// address being built from the SHA-256. The pins, not the host, are what the device trusts.
 	Url string `json:"url"`
-	// Its size in bytes, which bounds the download (INFER-M11-06, INFER-M11-11).
+	// Its size in bytes, which bounds the download (INFER-M11-11).
 	ByteCount int64 `json:"byte_count"`
 	// Its SHA-256, in lowercase hex.
 	Sha256 string `json:"sha256"`
-	// An engine file alone: where the file lies in a zip at Url, absent where Url is the file itself.
-	Deflated *InferManifestDeflated `json:"deflated,omitempty"`
-}
-
-// A file inside a zip, which LiteRT-LM's release gives its C library in alone: the raw deflate stream the zip holds it as,
-// taken by a Range request, so a device fetches its own platform's library and none of the others'. The file's size and
-// SHA-256 are those of the bytes it inflates to, which are checked as any file's are.
-type InferManifestDeflated struct {
-	// Where the stream starts in the zip, in bytes, past the member's local header.
-	Offset int64 `json:"offset"`
-	// The stream's length, in bytes.
-	ByteCount int64 `json:"byte_count"`
-	// The zip's own size, in bytes, which the answer to the Range request must name.
-	ArchiveByteCount int64 `json:"archive_byte_count"`
 }
 
 // One file of a local model: a build for one accelerator, or every, on some platforms, or every.
@@ -441,12 +449,11 @@ func (self *InferManifestEngine) validate(settings *InferSettings) error {
 	if slices.Contains(inferDesktopPlatforms, self.Platform) && len(self.Libraries) == 0 {
 		return inferManifestFault("the engine for %s lists no library", self.Platform)
 	}
-	files := slices.Concat(self.Libraries, self.GpuPlugins)
-	if self.Dawn != nil {
-		files = append(files, self.Dawn)
+	if self.Commit != "" && !inferManifestCommitPattern.MatchString(self.Commit) {
+		return inferManifestFault("the engine for %s names a commit that is none", self.Platform)
 	}
 	names := map[string]bool{}
-	for _, file := range files {
+	for _, file := range self.files() {
 		if file == nil {
 			return inferManifestFault("the engine for %s lists an empty file", self.Platform)
 		}
@@ -462,25 +469,32 @@ func (self *InferManifestEngine) validate(settings *InferSettings) error {
 }
 
 // Empty when the file is whole, else what it lacks.
+func (self *InferManifestEngineFile) fault(settings *InferSettings) string {
+	return inferManifestFileFault(self.Name, self.ByteCount, self.Sha256, settings)
+}
+
+// Empty when the file is whole, else what it lacks.
 func (self *InferManifestFile) fault(settings *InferSettings) string {
-	if !inferManifestFileNamePattern.MatchString(self.Name) {
-		return "a file whose name is not a plain file name"
+	if fault := inferManifestFileFault(self.Name, self.ByteCount, self.Sha256, settings); fault != "" {
+		return fault
 	}
 	location, err := url.Parse(self.Url)
 	if err != nil || location.Scheme != "https" || location.Host == "" || location.User != nil || location.Fragment != "" {
 		return "the file " + self.Name + " with no https URL"
 	}
-	if self.ByteCount <= 0 || settings.ManifestFileMaxByteCount < self.ByteCount {
-		return fmt.Sprintf("the file %s with a size outside 1 to %d bytes", self.Name, settings.ManifestFileMaxByteCount)
+	return ""
+}
+
+// Empty when a file's name, size and SHA-256 are whole, else what it lacks.
+func inferManifestFileFault(name string, byteCount int64, sha256 string, settings *InferSettings) string {
+	if !inferManifestFileNamePattern.MatchString(name) {
+		return "a file whose name is not a plain file name"
 	}
-	if !inferManifestSha256Pattern().MatchString(self.Sha256) {
-		return "the file " + self.Name + " with no SHA-256"
+	if byteCount <= 0 || settings.ManifestFileMaxByteCount < byteCount {
+		return fmt.Sprintf("the file %s with a size outside 1 to %d bytes", name, settings.ManifestFileMaxByteCount)
 	}
-	if self.Deflated != nil {
-		if self.Deflated.Offset < 0 || self.Deflated.ByteCount <= 0 || settings.ManifestFileMaxByteCount < self.Deflated.ArchiveByteCount ||
-			self.Deflated.ArchiveByteCount-self.Deflated.Offset < self.Deflated.ByteCount {
-			return "the file " + self.Name + " outside the archive that holds it"
-		}
+	if !inferManifestSha256Pattern().MatchString(sha256) {
+		return "the file " + name + " with no SHA-256"
 	}
 	return ""
 }
@@ -561,9 +575,6 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 		}
 		if !inferManifestSha256Pattern().MatchString(file.IndexSha256) {
 			return fault("the file %s with no index pin", file.Name)
-		}
-		if file.Deflated != nil {
-			return fault("the file %s in an archive, which the api serves no chunk of", file.Name)
 		}
 		if names[file.Name] {
 			return fault("the file %s twice", file.Name)

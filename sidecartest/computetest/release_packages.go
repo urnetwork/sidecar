@@ -2,13 +2,15 @@
 
 // The archives and packages of a test release (INTEGRATION.md §10.8 item 16), laid out as build makes the real ones:
 //
-//	linux tar.gz    ur, git-remote-ur and git-credential-ur links to it, ur-engine, LICENSE and NOTICE
-//	                (all/build-ur.sh)
-//	darwin tar.gz   ur.app with its Info.plist and executable, LICENSE and NOTICE (all/build-ur-macos.sh)
-//	windows zip     ur.exe, git-remote-ur.exe and git-credential-ur.exe copies of it, LICENSE, NOTICE and README.txt
-//	                (all/build-ur-windows.sh)
-//	deb, rpm,       /usr/lib/ur/<version>/ holding ur and ur-engine, /usr/bin/ur a link to it with git-remote-ur and
-//	pacman          git-credential-ur links to that, and /usr/share/doc/ur (all/ur/nfpm.yaml), maintained by URnetwork
+//	linux tar.gz    ur, git-remote-ur and git-credential-ur links to it, ur-engine and the engine's library, LICENSE and
+//	                NOTICE (all/build-ur.sh)
+//	darwin tar.gz   ur.app with its Info.plist and executable, ur-engine.app in it with ur-engine and the engine's
+//	                library, LICENSE and NOTICE (all/build-ur-macos.sh)
+//	windows zip     ur.exe, git-remote-ur.exe and git-credential-ur.exe copies of it, ur-engine.exe and the engine's
+//	                library, LICENSE, NOTICE and README.txt (all/build-ur-windows.sh)
+//	deb, rpm,       /usr/lib/ur/<version>/ holding ur, ur-engine and the engine's library, /usr/bin/ur a link to it with
+//	pacman          git-remote-ur and git-credential-ur links to that, and /usr/share/doc/ur (all/ur/nfpm.yaml),
+//	                maintained by URnetwork
 //
 // The .deb and the .pkg.tar.zst are written here, so they are made on any machine; the .rpm is made by rpmbuild, which
 // the test worker has, and ErrFakeReleaseNoRpmbuild says so where it is missing. What each installs is the real tools'
@@ -49,6 +51,14 @@ var ErrFakeReleaseNoRpmbuild = errors.New("computetest: rpmbuild is not on this 
 
 // The files' time in every archive.
 var fakeReleaseFileTime = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+// The local engine's library, which every release has beside ur-engine (DESIGN-COMPUTE §6.5, CO-274): a stand-in that no test
+// loads, under one name on every system. A ur of the tree's manifest pins it (computetestModels), and a manifest of a test's
+// own has to, or that ur says that its engine is missing.
+const (
+	FakeReleaseLibraryName = "libengine.so"
+	FakeReleaseLibrary     = "a stand-in for the engine's library"
+)
 
 // The two programs a release holds.
 type FakeReleaseProgram struct {
@@ -142,6 +152,7 @@ func NewFakeReleasePackage(ctx context.Context, args *FakeReleasePackageArgs) ([
 			{name: "git-remote-ur", link: "ur"},
 			{name: "git-credential-ur", link: "ur"},
 			{name: "ur-engine", mode: 0o755, body: args.Program.Engine},
+			{name: FakeReleaseLibraryName, mode: 0o644, body: []byte(FakeReleaseLibrary)},
 		}, documents...))
 	case args.Form == FakeReleaseTarGz:
 		return fakeTarGz(append(fakeUrApp(args.Version, args.Program), documents...))
@@ -150,6 +161,8 @@ func NewFakeReleasePackage(ctx context.Context, args *FakeReleasePackageArgs) ([
 			{name: "ur.exe", mode: 0o755, body: args.Program.Ur},
 			{name: "git-remote-ur.exe", mode: 0o755, body: args.Program.Ur},
 			{name: "git-credential-ur.exe", mode: 0o755, body: args.Program.Ur},
+			{name: "ur-engine.exe", mode: 0o755, body: args.Program.Engine},
+			{name: FakeReleaseLibraryName, mode: 0o644, body: []byte(FakeReleaseLibrary)},
 			{name: "README.txt", mode: 0o644, body: []byte("Unpack this folder and add it to your PATH.\r\n")},
 		}, documents...))
 	case args.Form == FakeReleaseDeb:
@@ -165,6 +178,7 @@ func NewFakeReleasePackage(ctx context.Context, args *FakeReleasePackageArgs) ([
 // ur.app as install.sh unpacks it.
 func fakeUrApp(version string, program *FakeReleaseProgram) []*fakeArchiveEntry {
 	base, _, _ := strings.Cut(version, "-")
+	const engine = "ur.app/Contents/Helpers/ur-engine.app/Contents/MacOS"
 	return []*fakeArchiveEntry{
 		{name: "ur.app", mode: 0o755, folder: true},
 		{name: "ur.app/Contents", mode: 0o755, folder: true},
@@ -176,6 +190,12 @@ func fakeUrApp(version string, program *FakeReleaseProgram) []*fakeArchiveEntry 
 `)},
 		{name: "ur.app/Contents/MacOS", mode: 0o755, folder: true},
 		{name: "ur.app/Contents/MacOS/ur", mode: 0o755, body: program.Ur},
+		{name: "ur.app/Contents/Helpers", mode: 0o755, folder: true},
+		{name: "ur.app/Contents/Helpers/ur-engine.app", mode: 0o755, folder: true},
+		{name: "ur.app/Contents/Helpers/ur-engine.app/Contents", mode: 0o755, folder: true},
+		{name: engine, mode: 0o755, folder: true},
+		{name: engine + "/ur-engine", mode: 0o755, body: program.Engine},
+		{name: engine + "/" + FakeReleaseLibraryName, mode: 0o644, body: []byte(FakeReleaseLibrary)},
 	}
 }
 
@@ -190,6 +210,7 @@ func fakePackageEntries(args *FakeReleasePackageArgs) []*fakeArchiveEntry {
 		{name: folder, mode: 0o755, folder: true},
 		{name: folder + "/ur", mode: 0o755, body: args.Program.Ur},
 		{name: folder + "/ur-engine", mode: 0o755, body: args.Program.Engine},
+		{name: folder + "/" + FakeReleaseLibraryName, mode: 0o644, body: []byte(FakeReleaseLibrary)},
 		{name: "usr/share/doc/ur", mode: 0o755, folder: true},
 		{name: "usr/share/doc/ur/LICENSE", mode: 0o644, body: []byte("the test release's license\n")},
 		{name: "usr/share/doc/ur/NOTICE", mode: 0o644, body: []byte("the test release's notices\n")},

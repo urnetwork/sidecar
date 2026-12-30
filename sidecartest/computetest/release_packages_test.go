@@ -71,13 +71,14 @@ func TestFakeReleasePackagesHoldTheRealLayout(t *testing.T) {
 		return reader
 	}
 	archive := newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseTarGz})
-	if names := tarNames(t, unzip(archive)); !slices.Equal(names, []string{"ur", "git-remote-ur -> ur", "git-credential-ur -> ur", "ur-engine", "LICENSE", "NOTICE"}) {
+	if names := tarNames(t, unzip(archive)); !slices.Equal(names, []string{"ur", "git-remote-ur -> ur", "git-credential-ur -> ur", "ur-engine", "libengine.so", "LICENSE", "NOTICE"}) {
 		t.Fatalf("the Linux archive holds %v", names)
 	}
 	if !bytes.Equal(archive, newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseTarGz})) {
 		t.Fatal("one set of arguments makes two archives")
 	}
-	if names := tarNames(t, unzip(newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseTarGz, Goos: "darwin"}))); !slices.Contains(names, "ur.app/Contents/MacOS/ur") {
+	if names := tarNames(t, unzip(newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseTarGz, Goos: "darwin"}))); !slices.Contains(names, "ur.app/Contents/MacOS/ur") ||
+		!slices.Contains(names, "ur.app/Contents/Helpers/ur-engine.app/Contents/MacOS/libengine.so") {
 		t.Fatalf("the macOS archive holds %v", names)
 	}
 	zipped := newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseZip, Goos: "windows"})
@@ -87,7 +88,7 @@ func TestFakeReleasePackagesHoldTheRealLayout(t *testing.T) {
 	}
 
 	installed := []string{"usr/bin/ur -> /usr/lib/ur/2026.12.10-2/ur", "usr/bin/git-remote-ur -> /usr/bin/ur", "usr/bin/git-credential-ur -> /usr/bin/ur",
-		"usr/lib/ur/2026.12.10-2/ur", "usr/lib/ur/2026.12.10-2/ur-engine", "usr/share/doc/ur/LICENSE"}
+		"usr/lib/ur/2026.12.10-2/ur", "usr/lib/ur/2026.12.10-2/ur-engine", "usr/lib/ur/2026.12.10-2/libengine.so", "usr/share/doc/ur/LICENSE"}
 	deb := newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseDeb})
 	if !bytes.HasPrefix(deb, []byte("!<arch>\ndebian-binary")) {
 		t.Fatalf("the .deb starts %q", deb[:32])

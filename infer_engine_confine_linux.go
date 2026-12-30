@@ -13,9 +13,10 @@
 //
 // The ruleset handles every file system right the kernel's ABI knows, so nothing is writable, creatable, removable or
 // executable but by a rule, TCP binds and connects from ABI 4 and abstract unix sockets and signals from ABI 6. Its
-// rules: the engine's and the model directories read-only; the system paths InferSettings.EngineConfineSystemReadPaths
-// names, read-only, each that exists; the device nodes EngineConfineDevicePaths names, read and write with ioctl, each
-// that exists; and the helper's own executable and its ELF interpreter, read and execute, for the exec into the
+// rules: the engine's library, by its path, and the engine and model directories read-only; the system paths
+// InferSettings.EngineConfineSystemReadPaths names, read-only, each that exists; the device nodes
+// EngineConfineDevicePaths names, read and write with ioctl, each that exists; and the helper's own executable and its
+// ELF interpreter, read and execute, for the exec into the
 // confined image. A kernel with no Landlock refuses: the helper runs nothing, and the daemon's InferEngineProcess
 // lists local inference unavailable with that reason (inferEngineConfineAvailable).
 
@@ -141,8 +142,8 @@ func inferEngineConfine(confinement *inferEngineConfinement, settings *InferSett
 	return fmt.Errorf("%w: the exec into the confined image: %s", ErrInferEngineUnconfined, err)
 }
 
-// The ruleset over rights: the two directories, the system's paths, the device nodes, the executable and its
-// interpreter. The two directories must exist; a system path or device node that does not is passed over.
+// The ruleset over rights: the engine's library, the two directories, the system's paths, the device nodes, the
+// executable and its interpreter. The two directories must exist; any other path that does not is passed over.
 func inferEngineLandlockRuleset(confinement *inferEngineConfinement, settings *InferSettings, rights *inferLandlockRights, executable string) (int, error) {
 	attr := unix.LandlockRulesetAttr{
 		Handled_access_fs:  rights.handledFs,
@@ -195,6 +196,10 @@ func inferEngineLandlockRuleset(confinement *inferEngineConfinement, settings *I
 	}
 	if interpreter := inferEngineElfInterpreter(executable); interpreter != "" {
 		rules = append(rules, &landlockRule{path: interpreter, access: rights.execFile})
+	}
+	for _, path := range confinement.LibraryPaths {
+		// by its path, never its folder, which may be /usr/bin
+		rules = append(rules, &landlockRule{path: path, access: rights.readFile, optional: true})
 	}
 	for _, path := range settings.EngineConfineSystemReadPaths {
 		rules = append(rules, &landlockRule{path: path, access: rights.readDirectory, optional: true})

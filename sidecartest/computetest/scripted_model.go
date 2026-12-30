@@ -318,9 +318,8 @@ func scriptedManifestEngines() []*sidecar.InferManifestEngine {
 		engines = append(engines, &sidecar.InferManifestEngine{
 			Platform: platform,
 			Version:  "v0.0.1",
-			Libraries: []*sidecar.InferManifestFile{{
+			Libraries: []*sidecar.InferManifestEngineFile{{
 				Name:      name,
-				Url:       "https://models.example/computetest/" + name,
 				ByteCount: 1024 * 1024,
 				Sha256:    scriptedSha256("engine " + platform),
 			}},

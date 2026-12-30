@@ -158,11 +158,10 @@ func check(ctx context.Context, options *checkOptions, report *checkReport) erro
 
 	var process *sidecar.InferEngineProcess
 	pull, err := sidecar.NewInferPull(&sidecar.InferPullArgs{
-		ApiUrl:          checkApiUrl,
-		Transport:       newCheckTransport(manifest, settings.ModelChunkByteCount, options.fromFolder),
-		ModelDirectory:  sidecar.InferModelDirectory(files),
-		EngineDirectory: sidecar.InferEngineDirectory(files),
-		Manifest:        manifest,
+		ApiUrl:         checkApiUrl,
+		Transport:      newCheckTransport(manifest, settings.ModelChunkByteCount, options.fromFolder),
+		ModelDirectory: sidecar.InferModelDirectory(files),
+		Manifest:       manifest,
 		Device: func(ctx context.Context) (*sidecar.InferDeviceCapabilities, error) {
 			return process.Capabilities(ctx)
 		},

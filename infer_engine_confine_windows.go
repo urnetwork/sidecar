@@ -3,8 +3,9 @@
 // The helper's confinement on Windows (DESIGN-COMPUTE §6.5; infer_engine_confine.go): the daemon starts the helper in
 // an AppContainer with no capabilities, so it has no network, no access to the user's files and no named object of the
 // user's session, and grants the container's SID read and execute by ACL on the engine and model directories, inherited
-// by what they hold, and on the helper's own executable where containers cannot read it already: a copy in the user's
-// profile needs the grant, and an installed app's in Program Files neither needs nor allows it. The helper's stdio are
+// by what they hold, and on the helper's own executable and the engine's library beside it where containers cannot read
+// them already: a copy in the user's profile needs the grant, and an installed app's in Program Files neither needs nor
+// allows it. The helper's stdio are
 // the only handles it inherits. It starts in a job of this process's that ends with it (inferEngineJob). The helper
 // refuses to run outside an AppContainer, and then proves it cannot list the instance's state directory.
 //
@@ -319,8 +320,8 @@ func inferEngineChildPipe(childReads bool) (windows.Handle, windows.Handle, erro
 	return parent, child, nil
 }
 
-// See infer_engine_confine.go: the helper in the AppContainer, read granted on the two directories and its executable,
-// its stdio the only handles it inherits.
+// See infer_engine_confine.go: the helper in the AppContainer, read granted on the two directories, its executable and the
+// engine's library, its stdio the only handles it inherits.
 func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error) {
 	if err := spec.Confinement.validate(); err != nil {
 		return nil, err
@@ -330,19 +331,23 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 		return nil, err
 	}
 	defer freeSid()
-	for _, grant := range []struct {
-		path    string
-		inherit bool
-	}{
-		{path: spec.Confinement.EngineDirectory, inherit: true},
-		{path: spec.Confinement.ModelDirectory, inherit: true},
-		{path: spec.Path, inherit: false},
-	} {
-		if grant.path == spec.Path && inferEngineReadableByContainers(grant.path) {
+	refused := func(err error) error {
+		return fmt.Errorf("%w: read could not be granted to the AppContainer: %s", ErrInferEngineUnconfined, err)
+	}
+	for _, directory := range []string{spec.Confinement.EngineDirectory, spec.Confinement.ModelDirectory} {
+		if err := inferEngineGrantRead(directory, sid, true); err != nil {
+			return nil, refused(err)
+		}
+	}
+	for _, path := range slices.Concat([]string{spec.Path}, spec.Confinement.LibraryPaths) {
+		if inferEngineReadableByContainers(path) {
 			continue
 		}
-		if err := inferEngineGrantRead(grant.path, sid, grant.inherit); err != nil {
-			return nil, fmt.Errorf("%w: read could not be granted to the AppContainer: %s", ErrInferEngineUnconfined, err)
+		if _, err := os.Stat(path); path != spec.Path && errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := inferEngineGrantRead(path, sid, false); err != nil {
+			return nil, refused(err)
 		}
 	}
 	inferEngineExcludeOnce.Do(func() { inferEngineExcludeFromReports(filepath.Base(spec.Path)) })

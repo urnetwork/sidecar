@@ -27,6 +27,8 @@ type testInferEngineBackend struct {
 	// run as an opening is read, nil for nothing; and whether no conversation starts from an opening
 	reading func(opening *testInferEngineOpening) error
 	unfit   bool
+	// told of each load, nil for nobody
+	loading func(params *inferEngineLoadParams)
 	answer  func(conversation *testInferEngineConversation, message *inferEngineMessage, chunk func(chunk *inferEngineChunk)) (*InferUsage, error)
 }
 
@@ -47,6 +49,9 @@ func (self *testInferEngineBackend) recorded() []string {
 // See inferEngineBackend.
 func (self *testInferEngineBackend) load(params *inferEngineLoadParams) ([]inferEngineModel, error) {
 	self.record("load " + filepath.Base(params.Model.Path))
+	if self.loading != nil {
+		self.loading(params)
+	}
 	models := []inferEngineModel{}
 	for index := range params.Settings.InstanceCount {
 		models = append(models, &testInferEngineModel{backend: self, index: index})
@@ -335,17 +340,15 @@ func testInferEngineFiles(t *testing.T, contents map[string]string) map[string]*
 func testInferEngineLoadParams(t *testing.T, instances int) *inferEngineLoadParams {
 	t.Helper()
 	files := testInferEngineFiles(t, map[string]string{
-		"liblitert-lm.so":         "engine library bytes",
-		"libwebgpu_dawn.so":       "dawn bytes",
-		"gemma-4-e4b.litertlm":    "model bytes",
-		"libLiteRtGpuAccelerator": "plugin bytes",
+		"liblitert-lm.so":      "engine library bytes",
+		"libwebgpu_dawn.so":    "dawn bytes",
+		"gemma-4-e4b.litertlm": "model bytes",
 	})
 	return &inferEngineLoadParams{
-		Libraries:  []*inferEngineFile{files["liblitert-lm.so"]},
-		Dawn:       files["libwebgpu_dawn.so"],
-		GpuPlugins: []*inferEngineFile{files["libLiteRtGpuAccelerator"]},
-		Model:      files["gemma-4-e4b.litertlm"],
-		Settings:   &inferEngineLoadSettings{Backend: "cpu", MaxTokenCount: 32 * 1024, InstanceCount: instances},
+		Libraries: []*inferEngineFile{files["liblitert-lm.so"]},
+		Dawn:      files["libwebgpu_dawn.so"],
+		Model:     files["gemma-4-e4b.litertlm"],
+		Settings:  &inferEngineLoadSettings{Backend: "cpu", MaxTokenCount: 32 * 1024, InstanceCount: instances},
 	}
 }
 
@@ -394,7 +397,7 @@ func TestEngineProtocolRoundTrip(t *testing.T) {
 	}
 }
 
-// A load naming a library, a plugin, Dawn or a model whose bytes are off its pin is refused before the backend loads
+// A load naming a library, Dawn or a model whose bytes are off its pin is refused before the backend loads
 // anything.
 func TestEngineRefusesLibraryOffItsPin(t *testing.T) {
 	backend := &testInferEngineBackend{answer: testInferEngineEcho}
@@ -402,7 +405,6 @@ func TestEngineRefusesLibraryOffItsPin(t *testing.T) {
 	for _, spoil := range []func(params *inferEngineLoadParams){
 		func(params *inferEngineLoadParams) { params.Libraries[0].Sha256 = strings.Repeat("0", 64) },
 		func(params *inferEngineLoadParams) { params.Dawn.Sha256 = strings.Repeat("1", 64) },
-		func(params *inferEngineLoadParams) { params.GpuPlugins[0].Sha256 = strings.Repeat("2", 64) },
 		func(params *inferEngineLoadParams) { params.Model.Sha256 = strings.Repeat("3", 64) },
 		func(params *inferEngineLoadParams) { params.Model.Sha256 = "not hex" },
 		func(params *inferEngineLoadParams) {

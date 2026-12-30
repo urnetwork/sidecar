@@ -8,17 +8,10 @@
       "libraries": [
         {
           "name": "libCLiteRTLM_mac.dylib",
-          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/CLiteRTLM_mac.xcframework.zip",
           "byte_count": 151189392,
-          "sha256": "680db1cd5d8b183b96b8b9e3607d4939915411f924719a75402dc2aa3fc4d83a",
-          "deflated": {
-            "offset": 2676,
-            "byte_count": 50956389,
-            "archive_byte_count": 51011238
-          }
+          "sha256": "680db1cd5d8b183b96b8b9e3607d4939915411f924719a75402dc2aa3fc4d83a"
         }
-      ],
-      "gpu_plugins": []
+      ]
     },
     {
       "platform": "darwin/arm64",
@@ -26,17 +19,10 @@
       "libraries": [
         {
           "name": "liblitert-lm.dylib",
-          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
           "byte_count": 38123072,
-          "sha256": "c4c329e95cd43fc9e2cc9efa44e25d754079871ca60587bd16975dba98e5f0c5",
-          "deflated": {
-            "offset": 60390060,
-            "byte_count": 15878951,
-            "archive_byte_count": 136488313
-          }
+          "sha256": "c4c329e95cd43fc9e2cc9efa44e25d754079871ca60587bd16975dba98e5f0c5"
         }
-      ],
-      "gpu_plugins": []
+      ]
     },
     {
       "platform": "linux/amd64",
@@ -45,17 +31,10 @@
       "libraries": [
         {
           "name": "liblitert-lm.so",
-          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
           "byte_count": 78693144,
-          "sha256": "eac2c95f99e3df8314a21bd77de9c1fa32712636f75f8b93149f22e2feb4fa2f",
-          "deflated": {
-            "offset": 104874529,
-            "byte_count": 31545051,
-            "archive_byte_count": 136488313
-          }
+          "sha256": "eac2c95f99e3df8314a21bd77de9c1fa32712636f75f8b93149f22e2feb4fa2f"
         }
-      ],
-      "gpu_plugins": []
+      ]
     },
     {
       "platform": "linux/arm64",
@@ -63,17 +42,10 @@
       "libraries": [
         {
           "name": "liblitert-lm.so",
-          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
           "byte_count": 72700344,
-          "sha256": "b1d50f2adce0ea6fce51ab1b83ca368a1d24f3c97e02d3e81f5cbff3e337d7fa",
-          "deflated": {
-            "offset": 76269174,
-            "byte_count": 28605190,
-            "archive_byte_count": 136488313
-          }
+          "sha256": "b1d50f2adce0ea6fce51ab1b83ca368a1d24f3c97e02d3e81f5cbff3e337d7fa"
         }
-      ],
-      "gpu_plugins": []
+      ]
     },
     {
       "platform": "windows/amd64",
@@ -81,17 +53,10 @@
       "libraries": [
         {
           "name": "litert-lm.dll",
-          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
           "byte_count": 61988352,
-          "sha256": "e5afec834fdc71f57fa14bea29db90725aa0b0b8ad80bed74a2d74402c507f18",
-          "deflated": {
-            "offset": 38307389,
-            "byte_count": 22082505,
-            "archive_byte_count": 136488313
-          }
+          "sha256": "e5afec834fdc71f57fa14bea29db90725aa0b0b8ad80bed74a2d74402c507f18"
         }
-      ],
-      "gpu_plugins": []
+      ]
     },
     {
       "platform": "windows/arm64",
@@ -99,35 +64,25 @@
       "libraries": [
         {
           "name": "litert-lm.dll",
-          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
           "byte_count": 45163008,
-          "sha256": "43e4f8720c183dbdd8290fb50650a46a2a2eec8d6a092f48951aacb5e13e2d87",
-          "deflated": {
-            "offset": 20903417,
-            "byte_count": 17383157,
-            "archive_byte_count": 136488313
-          }
+          "sha256": "43e4f8720c183dbdd8290fb50650a46a2a2eec8d6a092f48951aacb5e13e2d87"
         }
-      ],
-      "gpu_plugins": []
+      ]
     },
     {
       "platform": "ios/arm64",
       "version": "v0.21.0",
-      "libraries": [],
-      "gpu_plugins": []
+      "libraries": []
     },
     {
       "platform": "android/arm64",
       "version": "v0.21.0",
-      "libraries": [],
-      "gpu_plugins": []
+      "libraries": []
     },
     {
       "platform": "android/amd64",
       "version": "v0.21.0",
-      "libraries": [],
-      "gpu_plugins": []
+      "libraries": []
     }
   ],
   "models": [

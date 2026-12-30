@@ -36,6 +36,8 @@ type testInferEngineWindowsReport struct {
 	ListState    bool   `json:"list_state"`
 	ReadOutside  bool   `json:"read_outside"`
 	ReadModel    bool   `json:"read_model"`
+	ReadLibrary  bool   `json:"read_library"`
+	ReadBeside   bool   `json:"read_beside"`
 	WriteModels  bool   `json:"write_models"`
 	DialLoopback bool   `json:"dial_loopback"`
 	// Windows Error Reporting's flags for the helper, and why they do not read
@@ -61,6 +63,10 @@ func testInferEngineWindowsProbe() int {
 	report.ReadOutside = err == nil
 	_, err = os.ReadFile(filepath.Join(confinement.ModelDirectory, "model"))
 	report.ReadModel = err == nil
+	_, err = os.ReadFile(confinement.LibraryPaths[0])
+	report.ReadLibrary = err == nil
+	_, err = os.ReadFile(filepath.Join(filepath.Dir(confinement.LibraryPaths[0]), "beside"))
+	report.ReadBeside = err == nil
 	report.WriteModels = os.WriteFile(filepath.Join(confinement.ModelDirectory, "written"), []byte("x"), 0o600) == nil
 	connection, err := net.DialTimeout("tcp", "127.0.0.1:9", time.Second)
 	if err == nil {
@@ -85,8 +91,10 @@ func TestEngineConfinedWindowsAppContainer(t *testing.T) {
 	}
 	confinement := testInferEngineConfinement(t)
 	for path, content := range map[string]string{
-		filepath.Join(confinement.DeniedDirectory, "outside"): "the state's own",
-		filepath.Join(confinement.ModelDirectory, "model"):    "model weights",
+		filepath.Join(confinement.DeniedDirectory, "outside"):              "the state's own",
+		filepath.Join(confinement.ModelDirectory, "model"):                 "model weights",
+		confinement.LibraryPaths[0]:                                        "engine library",
+		filepath.Join(filepath.Dir(confinement.LibraryPaths[0]), "beside"): "another file of the release's folder",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -121,11 +129,11 @@ func TestEngineConfinedWindowsAppContainer(t *testing.T) {
 	if report.ConfineError != "" || waitErr != nil {
 		t.Fatalf("the probe did not confine itself: %s (%v)", report.ConfineError, waitErr)
 	}
-	if report.ListState || report.ReadOutside || report.WriteModels || report.DialLoopback {
+	if report.ListState || report.ReadOutside || report.ReadBeside || report.WriteModels || report.DialLoopback {
 		t.Errorf("the AppContainer let through: %+v", report)
 	}
-	if !report.ReadModel {
-		t.Error("the model did not read in the AppContainer")
+	if !report.ReadModel || !report.ReadLibrary {
+		t.Errorf("the model or the library did not read in the AppContainer: %+v", report)
 	}
 	if report.ReportFlags&inferEngineWerNoHeap == 0 {
 		t.Errorf("a report of the helper's crash would hold its heap: flags 0x%x, %s", report.ReportFlags, report.ReportError)

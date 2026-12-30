@@ -2,7 +2,8 @@
 
 // Confining the ur-engine helper (DESIGN-COMPUTE §6.5, R-INFER-2, D-INFER-2; INFER-M11-05): the OS holds the helper to
 // reading its engine's files and its model files, the system's libraries and the GPU's device nodes, with no network,
-// so a crash, a leak or a hostile model file takes the engine and reaches nothing the daemon holds.
+// so a crash, a leak or a hostile model file takes the engine and reaches nothing the daemon holds. The engine's library
+// comes with ur and lies beside the helper (CO-274): the helper may read that file by its name, and nothing else there.
 //
 //	linux    the helper, before it loads anything, applies Landlock, read-only on those paths and nothing writable,
 //	         and a seccomp filter that refuses sockets, on the one thread that then execs the helper again, so every
@@ -10,12 +11,13 @@
 //	         Landlock, and the daemon then lists local inference unavailable with that reason
 //	         (infer_engine_confine_linux.go)
 //	windows  the daemon starts the helper in an AppContainer with no capabilities, granting it read on the two
-//	         directories and on its own executable by ACL; the helper refuses to run outside an AppContainer
-//	         (infer_engine_confine_windows.go)
+//	         directories, on its own executable and on the engine's library by ACL; the helper refuses to run outside an
+//	         AppContainer (infer_engine_confine_windows.go)
 //	macos    the helper is its own signed executable inside ur.app, ur-engine.app with its own identifier, the
 //	         hardened runtime and the App Sandbox, whose entitlements give it read-only exceptions for the two
-//	         directories and library validation off, which ur's own never take (build/all/ur/macos/); at run time
-//	         there is only the proof below (infer_engine_confine_darwin.go)
+//	         directories and library validation off, which ur's own never take (build/all/ur/macos/), and which reads
+//	         the engine's library as a part of its own bundle; at run time there is only the proof below
+//	         (infer_engine_confine_darwin.go)
 //	other    nothing confines a helper, so none runs (infer_engine_confine_other.go)
 //
 // Whatever the OS, the helper then proves it before it serves: it lists the directory the daemon names denied, the
@@ -30,6 +32,7 @@
 package sidecar
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -46,8 +49,10 @@ import (
 // What the helper is confined to (§6.5): its engine's files and its model files, read-only, beside the system's
 // libraries and the GPU's device nodes, which each OS's code names.
 type inferEngineConfinement struct {
-	// Where the engine's libraries, its GPU plugins and Dawn are pulled to: <ur>/_local/<instance>/engine on a desktop
-	// (InferDesktopLocalDirectory).
+	// The engine's own files, which come with ur and lie beside the helper: each by its path, so nothing else there is
+	// readable. One that is not there is passed over, and a load refuses it.
+	LibraryPaths []string
+	// Where the classifier's runtime is kept: <ur>/_local/<instance>/engine on a desktop (InferDesktopLocalDirectory).
 	EngineDirectory string
 	// Where the model files are pulled to: <ur>/_local/<instance>/models on a desktop.
 	ModelDirectory string
@@ -58,6 +63,8 @@ type inferEngineConfinement struct {
 
 // The helper's environment entries that name what to confine it to, each once.
 const (
+	// a JSON array of paths, since a path may hold what would separate two
+	inferEngineEnvLibraryPaths    = "UR_ENGINE_LIBRARY_PATHS"
 	inferEngineEnvEngineDirectory = "UR_ENGINE_DIRECTORY"
 	inferEngineEnvModelDirectory  = "UR_ENGINE_MODEL_DIRECTORY"
 	inferEngineEnvDeniedDirectory = "UR_ENGINE_DENIED_DIRECTORY"
@@ -65,7 +72,7 @@ const (
 
 // A helper whose environment does not name what to confine it to, or a confinement whose paths are not absolute and
 // apart.
-var errInferEngineConfinementInvalid = errors.New("engine helper: what to confine it to is not three absolute directories apart")
+var errInferEngineConfinementInvalid = errors.New("engine helper: what to confine it to is not its library's absolute paths and three absolute directories apart")
 
 // The engine helper is not confined, so it runs nothing (§6.5).
 var ErrInferEngineUnconfined = errors.New("the engine helper is not confined")
@@ -73,18 +80,18 @@ var ErrInferEngineUnconfined = errors.New("the engine helper is not confined")
 // The helper's program is there and this system does not run it: another processor's, or no loader for it.
 var errInferEngineNotRunnable = errors.New("this system does not run the ur-engine helper")
 
-// The helper's program is not at its place beside ur or in the app, or an app's own engine library is not: what is
-// installed is not whole.
-var ErrInferEngineMissing = errors.New("no ur-engine helper at its place")
+// The helper's program or the engine's library is not at its place beside ur or in the app: what is installed is not
+// whole.
+var ErrInferEngineMissing = errors.New("the local engine that comes with ur is not at its place")
 
-// Nil where the confinement's directories are absolute and clean, the denied one outside the two the helper reads and
+// Nil where the confinement's paths are absolute and clean, the denied directory outside the two the helper reads and
 // neither of those inside it.
 func (self *inferEngineConfinement) validate() error {
 	if self == nil {
 		return errInferEngineConfinementInvalid
 	}
 	paths := []string{self.EngineDirectory, self.ModelDirectory, self.DeniedDirectory}
-	for _, path := range paths {
+	for _, path := range slices.Concat(paths, self.LibraryPaths) {
 		if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			return errInferEngineConfinementInvalid
 		}
@@ -104,14 +111,17 @@ func (self *inferEngineConfinement) validate() error {
 
 // The helper's environment entries for confinement, which parseInferEngineConfineEnvironment reads back.
 func inferEngineConfineEnvironment(confinement *inferEngineConfinement) []string {
+	// a nil list is written as one too
+	libraryPaths, _ := json.Marshal(slices.Concat([]string{}, confinement.LibraryPaths))
 	return []string{
+		inferEngineEnvLibraryPaths + "=" + string(libraryPaths),
 		inferEngineEnvEngineDirectory + "=" + confinement.EngineDirectory,
 		inferEngineEnvModelDirectory + "=" + confinement.ModelDirectory,
 		inferEngineEnvDeniedDirectory + "=" + confinement.DeniedDirectory,
 	}
 }
 
-// The confinement env names, refused unless it names each of the three once, each valid: a helper that is not told
+// The confinement env names, refused unless it names each of the four once, each valid: a helper that is not told
 // what to confine itself to runs nothing.
 func parseInferEngineConfineEnvironment(env []string) (*inferEngineConfinement, error) {
 	values := map[string][]string{}
@@ -121,11 +131,11 @@ func parseInferEngineConfineEnvironment(env []string) (*inferEngineConfinement, 
 			continue
 		}
 		switch name {
-		case inferEngineEnvEngineDirectory, inferEngineEnvModelDirectory, inferEngineEnvDeniedDirectory:
+		case inferEngineEnvLibraryPaths, inferEngineEnvEngineDirectory, inferEngineEnvModelDirectory, inferEngineEnvDeniedDirectory:
 			values[name] = append(values[name], value)
 		}
 	}
-	for _, name := range []string{inferEngineEnvEngineDirectory, inferEngineEnvModelDirectory, inferEngineEnvDeniedDirectory} {
+	for _, name := range []string{inferEngineEnvLibraryPaths, inferEngineEnvEngineDirectory, inferEngineEnvModelDirectory, inferEngineEnvDeniedDirectory} {
 		if len(values[name]) != 1 {
 			return nil, errInferEngineConfinementInvalid
 		}
@@ -134,6 +144,9 @@ func parseInferEngineConfineEnvironment(env []string) (*inferEngineConfinement, 
 		EngineDirectory: values[inferEngineEnvEngineDirectory][0],
 		ModelDirectory:  values[inferEngineEnvModelDirectory][0],
 		DeniedDirectory: values[inferEngineEnvDeniedDirectory][0],
+	}
+	if err := json.Unmarshal([]byte(values[inferEngineEnvLibraryPaths][0]), &confinement.LibraryPaths); err != nil {
+		return nil, errInferEngineConfinementInvalid
 	}
 	if err := confinement.validate(); err != nil {
 		return nil, err

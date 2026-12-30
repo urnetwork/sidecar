@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +26,11 @@ func testInferManifestFile(name string, byteCount int64) InferManifestFile {
 		ByteCount: byteCount,
 		Sha256:    testInferSha256(name),
 	}
+}
+
+// A file of the engine of name.
+func testInferManifestEngineFile(name string, byteCount int64) *InferManifestEngineFile {
+	return &InferManifestEngineFile{Name: name, ByteCount: byteCount, Sha256: testInferSha256(name)}
 }
 
 // A local model of model needing minMemoryGib, with one file for every platform and a GPU build for the phones.
@@ -63,21 +67,19 @@ func testInferManifestModel(model string, minMemoryGib int64, contextWindow int6
 
 // A whole manifest, synthetic: §6.5's four Gemma 4 defaults, and engines pinned for every platform but windows/amd64.
 func testInferManifest() *InferManifest {
-	library := func(platform string) []*InferManifestFile {
-		file := testInferManifestFile("libengine-"+strings.ReplaceAll(platform, "/", "-")+".bin", 40*1024*1024)
-		return []*InferManifestFile{&file}
+	library := func(platform string) []*InferManifestEngineFile {
+		return []*InferManifestEngineFile{testInferManifestEngineFile("libengine-"+strings.ReplaceAll(platform, "/", "-")+".bin", 40*1024*1024)}
 	}
-	gpuPlugin := testInferManifestFile("libengine-gpu-darwin.bin", 20*1024*1024)
-	dawn := testInferManifestFile("libdawn-darwin.bin", 10*1024*1024)
 	return &InferManifest{
 		Version: 1,
 		Engines: []*InferManifestEngine{
 			{
-				Platform:   "darwin/arm64",
-				Version:    "v0.19.1",
-				Libraries:  library("darwin/arm64"),
-				GpuPlugins: []*InferManifestFile{&gpuPlugin},
-				Dawn:       &dawn,
+				Platform:  "darwin/arm64",
+				Version:   "v0.19.1",
+				Commit:    testInferSha256("the fork's commit")[:40],
+				Gpu:       true,
+				Libraries: library("darwin/arm64"),
+				Dawn:      testInferManifestEngineFile("libdawn-darwin.bin", 10*1024*1024),
 			},
 			{Platform: "linux/amd64", Version: "v0.19.1", Libraries: library("linux/amd64")},
 			{Platform: "linux/arm64", Version: "v0.19.0", Libraries: library("linux/arm64")},
@@ -113,7 +115,7 @@ func TestInferManifestParses(t *testing.T) {
 		t.Fatalf("%d engines, %d models", len(manifest.Engines), len(manifest.Models))
 	}
 	engine := manifest.Engine("darwin/arm64")
-	if engine == nil || engine.Version != "v0.19.1" || engine.Dawn == nil || len(engine.GpuPlugins) != 1 {
+	if engine == nil || engine.Version != "v0.19.1" || engine.Dawn == nil || !engine.Gpu || len(engine.Commit) != 40 {
 		t.Fatalf("darwin/arm64's engine read as %+v", engine)
 	}
 	if manifest.Engine("windows/amd64") != nil {
@@ -200,21 +202,10 @@ func TestInferManifestRefuses(t *testing.T) {
 			m.Models[0].Accelerators = []InferAccelerator{InferAcceleratorCpu}
 		}},
 		{why: "no file", change: func(m *InferManifest) { m.Models[0].Files = nil }},
-		{why: "a part of an archive that starts before it", change: func(m *InferManifest) {
-			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: -1, ByteCount: 10, ArchiveByteCount: 100}
-		}},
-		{why: "an empty part of an archive", change: func(m *InferManifest) {
-			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: 1, ArchiveByteCount: 100}
-		}},
-		{why: "a part of an archive past its end", change: func(m *InferManifest) {
-			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: 91, ByteCount: 10, ArchiveByteCount: 100}
-		}},
-		{why: "a part whose end overflows", change: func(m *InferManifest) {
-			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: math.MaxInt64 - 1, ByteCount: math.MaxInt64, ArchiveByteCount: 100}
-		}},
-		{why: "a model file in an archive", change: func(m *InferManifest) {
-			m.Models[0].Files[0].Deflated = &InferManifestDeflated{Offset: 1, ByteCount: 10, ArchiveByteCount: 100}
-		}},
+		{why: "an engine file whose name is a path", change: func(m *InferManifest) { m.Engines[0].Libraries[0].Name = "../libengine.bin" }},
+		{why: "an engine file with no size", change: func(m *InferManifest) { m.Engines[0].Libraries[0].ByteCount = 0 }},
+		{why: "an engine's files of one name", change: func(m *InferManifest) { m.Engines[0].Dawn.Name = m.Engines[0].Libraries[0].Name }},
+		{why: "an engine built from a branch", change: func(m *InferManifest) { m.Engines[0].Commit = "main" }},
 		{why: "a decode rate of zero", change: func(m *InferManifest) { m.Models[0].DecodeRates[0].TokensPerSecond = 0 }},
 		{why: "a decode rate with no device", change: func(m *InferManifest) { m.Models[0].DecodeRates[0].Device = "" }},
 		{why: "another version", change: func(m *InferManifest) { m.Version = 2 }},
@@ -240,6 +231,8 @@ func TestInferManifestRefuses(t *testing.T) {
 		{why: "an unknown member", data: `{"version":1,"engines":[],"models":[],"extra":true}`},
 		{why: "an unknown member in an entry", data: strings.Replace(whole, `"license":"Apache-2.0"`,
 			`"license":"Apache-2.0","weights":"open"`, 1)},
+		{why: "an engine file with an address", data: strings.Replace(whole, `"libraries":[{`,
+			`"libraries":[{"url":"https://releases.example/library",`, 1)},
 		{why: "data after the document", data: whole + `{}`},
 		{why: "two documents", data: whole + " " + whole},
 		{why: "no document", data: ``},
@@ -265,7 +258,7 @@ func TestInferManifestRefuses(t *testing.T) {
 	}
 }
 
-// This build's own manifest: an engine for every platform that has one, each desktop's library in the release's archive,
+// This build's own manifest: an engine for every platform that has one, each desktop's library beside ur-engine,
 // and Gemma 4 E2B and E4B, which every device of their memory is offered and a smaller one is not.
 func TestInferReleaseManifestOffersItsModels(t *testing.T) {
 	settings := DefaultInferSettings()
@@ -283,10 +276,12 @@ func TestInferReleaseManifestOffersItsModels(t *testing.T) {
 			t.Errorf("no engine for %s", platform)
 			continue
 		}
-		for _, library := range engine.Libraries {
-			if library.Deflated == nil {
-				t.Errorf("%s's %s names no part of its archive", platform, library.Name)
-			}
+		if held := len(engine.Libraries) != 0; held != slices.Contains(inferDesktopPlatforms, platform) {
+			t.Errorf("%s's engine has %d libraries beside ur-engine", platform, len(engine.Libraries))
+		}
+		// Google's own builds as this file pins them compute on the processor alone
+		if engine.Gpu && engine.Commit == "" {
+			t.Errorf("%s's engine is Google's own and computes on the graphics chip", platform)
 		}
 	}
 	models := []string{}

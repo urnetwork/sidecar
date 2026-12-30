@@ -4,8 +4,8 @@
 // copy under the person's own cache, and the daemon watches the installed one (daemon_update.go) and ends at its idle
 // minute once that is another release.
 //
-//	<cache>/app/<digest>/ur.exe, ur-engine.exe      named by the files' content, so a copy is of one release alone, and
-//	                                                written whole, by one rename
+//	<cache>/app/<digest>/ur.exe, ur-engine.exe, its library
+//		named by the files' content, so a copy is of one release alone, and written whole, by one rename
 //
 // A copy no daemon runs from is removed once a newer one is made.
 
@@ -18,10 +18,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/urnetwork/sidecar"
 )
 
-// The files of a copy: ur first, and what ur looks for beside itself, the engine where this architecture has one.
-var urAppCopyNames = []string{"ur.exe", "ur-engine.exe"}
+const urAppCopyProgramName = "ur.exe"
+
+// The files of a copy: ur first, and what ur looks for beside itself, the engine and its library where goarch has them.
+func urAppCopyNames(goarch string) ([]string, error) {
+	engineNames, err := sidecar.InferEngineFileNames("windows/" + goarch)
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{urAppCopyProgramName, "ur-engine.exe"}, engineNames...), nil
+}
 
 // The app's installed ur and the copy of it to run a daemon from, both empty where the daemon runs from ur itself: on
 // every system but Windows, and for a ur that is not the app's.
@@ -41,22 +51,27 @@ func (self *urAppDaemon) copyProgram() (program string, copied string, returnErr
 	if err != nil {
 		return "", "", err
 	}
-	copied, err = copyUrAppProgram(filepath.Dir(program), filepath.Join(filepath.Dir(cacheDirectory), "app"))
+	names, err := urAppCopyNames(updater.host.goarch)
+	if err != nil {
+		return "", "", err
+	}
+	copied, err = copyUrAppProgram(names, filepath.Dir(program), filepath.Join(filepath.Dir(cacheDirectory), "app"))
 	if err != nil {
 		return "", "", err
 	}
 	return program, copied, nil
 }
 
-// Copies the programs of from into their folder of root, unless it holds them already, and answers the copied ur's path.
-func copyUrAppProgram(from string, root string) (string, error) {
-	digest, err := urAppCopyDigest(from)
+// Copies the programs names of from into their folder of root, unless it holds them already, and answers the copied ur's
+// path.
+func copyUrAppProgram(names []string, from string, root string) (string, error) {
+	digest, err := urAppCopyDigest(names, from)
 	if err != nil {
 		return "", err
 	}
 	folder := filepath.Join(root, digest)
-	if found, err := urAppCopyDigest(folder); err == nil && found == digest {
-		return filepath.Join(folder, urAppCopyNames[0]), nil
+	if found, err := urAppCopyDigest(names, folder); err == nil && found == digest {
+		return filepath.Join(folder, urAppCopyProgramName), nil
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
@@ -66,19 +81,19 @@ func copyUrAppProgram(from string, root string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(temporary)
-	for _, name := range urAppCopyNames {
-		if err := copyUrAppFile(filepath.Join(from, name), filepath.Join(temporary, name)); err != nil && !(name != urAppCopyNames[0] && errors.Is(err, os.ErrNotExist)) {
+	for _, name := range names {
+		if err := copyUrAppFile(filepath.Join(from, name), filepath.Join(temporary, name)); err != nil && !(name != urAppCopyProgramName && errors.Is(err, os.ErrNotExist)) {
 			return "", err
 		}
 	}
 	// what was read again names the folder: the app's update may have come between
-	if digest, err = urAppCopyDigest(temporary); err != nil {
+	if digest, err = urAppCopyDigest(names, temporary); err != nil {
 		return "", err
 	}
 	folder = filepath.Join(root, digest)
 	if err := os.Rename(temporary, folder); err != nil {
 		// one is there, whole from another start at this moment, or broken: no daemon runs from a broken one
-		if found, foundErr := urAppCopyDigest(folder); foundErr != nil || found != digest {
+		if found, foundErr := urAppCopyDigest(names, folder); foundErr != nil || found != digest {
 			if removeErr := os.RemoveAll(folder); removeErr != nil {
 				return "", errors.Join(err, removeErr)
 			}
@@ -88,13 +103,13 @@ func copyUrAppProgram(from string, root string) (string, error) {
 		}
 	}
 	removeUrAppCopies(root, digest)
-	return filepath.Join(folder, urAppCopyNames[0]), nil
+	return filepath.Join(folder, urAppCopyProgramName), nil
 }
 
-// The content of folder's files, in hex.
-func urAppCopyDigest(folder string) (string, error) {
+// The content of folder's files names, in hex.
+func urAppCopyDigest(names []string, folder string) (string, error) {
 	digest := sha256.New()
-	for i, name := range urAppCopyNames {
+	for i, name := range names {
 		content := sha256.New()
 		file, err := os.Open(filepath.Join(folder, name))
 		if errors.Is(err, os.ErrNotExist) && 0 < i {
@@ -143,7 +158,7 @@ func removeUrAppCopies(root string, keep string) {
 			continue
 		}
 		folder := filepath.Join(root, entry.Name())
-		if err := os.Remove(filepath.Join(folder, urAppCopyNames[0])); err == nil || errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(filepath.Join(folder, urAppCopyProgramName)); err == nil || errors.Is(err, os.ErrNotExist) {
 			os.RemoveAll(folder)
 		}
 	}

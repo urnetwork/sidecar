@@ -105,7 +105,7 @@ func TestSettingsAreReadAheadWhenAModelIsInstalled(t *testing.T) {
 			t.Fatal(err)
 		}
 		files := newTestInferDownloadWorld(t, 2*4096, 4096)
-		served, _ := newTestInferPull(t, files, testInferPullManifest(files, nil), testInferDevice("ios/arm64", InferDeviceClassPhone, 8, false), false)
+		served := newTestInferPull(t, files, testInferPullManifest(files), testInferDevice("ios/arm64", InferDeviceClassPhone, 8, false))
 		pull.download, pull.manifest, pull.device, pull.settings = served.download, served.manifest, served.device, served.settings
 		if err := pull.Pull(t.Context(), "local-test-model", nil); err != nil {
 			t.Fatal(err)

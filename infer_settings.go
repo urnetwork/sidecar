@@ -155,17 +155,6 @@ type InferSettings struct {
 	// zero and random devices libraries open. A device node holds no file, so nothing on disk becomes writable.
 	EngineConfineDevicePaths []string
 
-	// §6.5's engine files on a desktop (INFER-M11-06's InferPull): the C library, its GPU plugins and Dawn, each whole
-	// from LiteRT-LM's release at the manifest's https url. How long one file's download may take: 30 minutes, an
-	// 85 MB library on a link under half a megabit a second. Past it the pull stops with download_unavailable.
-	EngineDownloadTimeout time.Duration
-	// The redirects one engine file's request may follow: 3, room for a release asset's redirect to its storage host.
-	// Each must be https, to the url's own host or one under EngineDownloadRedirectHostSuffixes.
-	EngineDownloadRedirectMaxCount int
-	// The hosts an engine file's request may be redirected to besides the url's own, each a domain matching itself and
-	// every name under it: GitHub's and its release assets' storage, as LiteRT-LM's release serves them on 2026-11-25.
-	EngineDownloadRedirectHostSuffixes []string
-
 	// §6.5's app host (INFER-M11-06's inferHostEngine). The models the app's engine holds loaded at once: 1, a phone's
 	// memory holding one model, so a second model's call unloads the first once it is idle.
 	HostLoadedModelMaxCount int
@@ -449,23 +438,20 @@ func DefaultInferSettings() *InferSettings {
 			"/dev/nvidia0", "/dev/nvidia1", "/dev/nvidia2", "/dev/nvidia3",
 			"/dev/null", "/dev/zero", "/dev/urandom",
 		},
-		EngineDownloadTimeout:              30 * time.Minute,
-		EngineDownloadRedirectMaxCount:     3,
-		EngineDownloadRedirectHostSuffixes: []string{"github.com", "githubusercontent.com"},
-		HostLoadedModelMaxCount:            1,
-		BackgroundIosGrant:                 30 * time.Second,
-		BackgroundAndroidGrant:             3 * time.Minute,
-		BackgroundLocalGrant:               3 * time.Second,
-		BackgroundLocalStopTimeout:         2 * time.Second,
-		ModelChunkByteCount:                16 * 1024 * 1024,
-		ModelChunkMinByteCount:             1024 * 1024,
-		ModelChunkMaxByteCount:             64 * 1024 * 1024,
-		ModelIndexMaxByteCount:             1024 * 1024,
-		ModelChunkFetchConcurrency:         4,
-		ModelChunkRetryCount:               2,
-		ModelApiUnreachableCount:           3,
-		ModelIndexTimeout:                  30 * time.Second,
-		ModelChunkTimeout:                  5 * time.Minute,
+		HostLoadedModelMaxCount:    1,
+		BackgroundIosGrant:         30 * time.Second,
+		BackgroundAndroidGrant:     3 * time.Minute,
+		BackgroundLocalGrant:       3 * time.Second,
+		BackgroundLocalStopTimeout: 2 * time.Second,
+		ModelChunkByteCount:        16 * 1024 * 1024,
+		ModelChunkMinByteCount:     1024 * 1024,
+		ModelChunkMaxByteCount:     64 * 1024 * 1024,
+		ModelIndexMaxByteCount:     1024 * 1024,
+		ModelChunkFetchConcurrency: 4,
+		ModelChunkRetryCount:       2,
+		ModelApiUnreachableCount:   3,
+		ModelIndexTimeout:          30 * time.Second,
+		ModelChunkTimeout:          5 * time.Minute,
 		// a tenth
 		ModelFreeSpaceMarginFraction:          0.1,
 		ModelFetchRetryInterval:               2 * time.Second,

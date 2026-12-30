@@ -43,11 +43,11 @@ func TestAppDaemonRunsFromACopyOnWindows(t *testing.T) {
 	root := t.TempDir()
 	installed, cache := filepath.Join(root, "URnetwork"), filepath.Join(root, "cache")
 	writeTestAppPrograms(t, installed, map[string]string{
-		"URnetwork.exe": "app", "ur.exe": "ur one", "ur-engine.exe": "engine one",
+		"URnetwork.exe": "app", "ur.exe": "ur one", "ur-engine.exe": "engine one", "litert-lm.dll": "library one",
 	})
 	program := filepath.Join(installed, "ur.exe")
 	world.cli.updateHost = newUrUpdateHost()
-	world.cli.updateHost.goos = "windows"
+	world.cli.updateHost.goos, world.cli.updateHost.goarch = "windows", "amd64"
 	world.cli.updateHost.executable = func() (string, error) { return program, nil }
 	world.cli.updateHost.cacheDirectory = func(cli *urCli) (string, error) { return filepath.Join(cache, "update"), nil }
 	spawned := []*exec.Cmd{}
@@ -79,7 +79,7 @@ func TestAppDaemonRunsFromACopyOnWindows(t *testing.T) {
 
 	first := start()
 	if filepath.Dir(filepath.Dir(first)) != filepath.Join(cache, "app") || read(first) != "ur one" ||
-		read(filepath.Join(filepath.Dir(first), "ur-engine.exe")) != "engine one" {
+		read(filepath.Join(filepath.Dir(first), "ur-engine.exe")) != "engine one" || read(filepath.Join(filepath.Dir(first), "litert-lm.dll")) != "library one" {
 		t.Fatalf("the copy is %s", first)
 	}
 	if start() != first || len(testFolderNames(t, filepath.Join(cache, "app"))) != 1 {
@@ -94,8 +94,10 @@ func TestAppDaemonRunsFromACopyOnWindows(t *testing.T) {
 
 	// the app's update, with nothing beside ur
 	writeTestAppPrograms(t, installed, map[string]string{"ur.exe": "ur two"})
-	if err := os.Remove(filepath.Join(installed, "ur-engine.exe")); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"ur-engine.exe", "litert-lm.dll"} {
+		if err := os.Remove(filepath.Join(installed, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	second := start()
 	if second == first || read(second) != "ur two" || !slices.Equal(testFolderNames(t, filepath.Dir(second)), []string{"ur.exe"}) {

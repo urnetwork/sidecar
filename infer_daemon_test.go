@@ -166,7 +166,7 @@ func TestDaemonInferRunAnswersARefusal(t *testing.T) {
 func newTestDaemonInferPulls(t *testing.T, world *testInferDownloadWorld) *InferPulls {
 	t.Helper()
 	device := testInferDevice("android/arm64", InferDeviceClassPhone, 8, false)
-	pull, _ := newTestInferPull(t, world, testInferPullManifest(world, nil), device, false)
+	pull := newTestInferPull(t, world, testInferPullManifest(world), device)
 	ctx, cancel := context.WithCancel(context.Background())
 	pulls := NewInferPulls(ctx, pull.Pull, world.settings)
 	t.Cleanup(func() {

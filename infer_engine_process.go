@@ -59,11 +59,12 @@ func inferEngineHelperName() string {
 type InferEngineProcessArgs struct {
 	// The helper's executable; empty for ur-engine beside the running executable.
 	HelperPath string
+	// The folder the engine's library lies in; empty for the helper's own, where every release has it.
+	LibraryDirectory string
 	// The helper's arguments and its whole environment: nothing else is passed. Nil is none.
 	HelperArgs []string
 	HelperEnv  []string
-	// Where the engine's libraries and the models are pulled to (INFER-M11-06), each file named as the release
-	// manifest names it.
+	// Where the classifier's runtime and the models are pulled to (INFER-M11-06).
 	EngineDirectory string
 	ModelDirectory  string
 	// The instance's state directory, which holds the two and which the helper must not read: once confined it proves
@@ -100,10 +101,15 @@ type InferEngineProcess struct {
 	engineDirectory string
 	modelDirectory  string
 	confinement     *inferEngineConfinement
-	modelFiles      InferModelFiles
+	// this device's platform, and the engine that the release has for it, nil for none
+	platform string
+	engine   *InferManifestEngine
+	// the engine's files where the release has them, each with its pin
+	libraries  []*inferEngineFile
+	dawn       *inferEngineFile
+	modelFiles InferModelFiles
 	// whether this host can confine a helper: inferEngineConfineAvailable, a test's seam
 	confineAvailable func() error
-	manifest         *InferManifest
 	capabilities     *InferDeviceCapabilities
 	settings         *InferSettings
 	clock            Clock
@@ -153,14 +159,6 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 	if args == nil || args.EngineDirectory == "" || args.ModelDirectory == "" || args.StateDirectory == "" {
 		return nil, errors.New("engine process: an engine, a model and a state directory")
 	}
-	confinement := &inferEngineConfinement{
-		EngineDirectory: filepath.Clean(args.EngineDirectory),
-		ModelDirectory:  filepath.Clean(args.ModelDirectory),
-		DeniedDirectory: filepath.Clean(args.StateDirectory),
-	}
-	if err := confinement.validate(); err != nil {
-		return nil, fmt.Errorf("engine process: %w", err)
-	}
 	settings := args.Settings
 	if settings == nil {
 		settings = DefaultInferSettings()
@@ -181,6 +179,37 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 			return nil, err
 		}
 	}
+	libraryDirectory := args.LibraryDirectory
+	if libraryDirectory == "" {
+		libraryDirectory = filepath.Dir(helperPath)
+	}
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	if args.Capabilities != nil {
+		platform = args.Capabilities.Platform
+	}
+	place := func(file *InferManifestEngineFile) *inferEngineFile {
+		return &inferEngineFile{Path: filepath.Join(libraryDirectory, file.Name), Sha256: file.Sha256}
+	}
+	engine, libraries, dawn := manifest.Engine(platform), []*inferEngineFile{}, (*inferEngineFile)(nil)
+	if engine != nil {
+		for _, library := range engine.Libraries {
+			libraries = append(libraries, place(library))
+		}
+		if engine.Dawn != nil {
+			dawn = place(engine.Dawn)
+		}
+	}
+	confinement := &inferEngineConfinement{
+		EngineDirectory: filepath.Clean(args.EngineDirectory),
+		ModelDirectory:  filepath.Clean(args.ModelDirectory),
+		DeniedDirectory: filepath.Clean(args.StateDirectory),
+	}
+	for _, file := range inferEngineFilesOf(libraries, dawn) {
+		confinement.LibraryPaths = append(confinement.LibraryPaths, file.Path)
+	}
+	if err := confinement.validate(); err != nil {
+		return nil, fmt.Errorf("engine process: %w", err)
+	}
 	log := args.Log
 	if log == nil {
 		log = NewNoopLogger()
@@ -193,9 +222,12 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 		engineDirectory:  confinement.EngineDirectory,
 		modelDirectory:   confinement.ModelDirectory,
 		confinement:      confinement,
+		platform:         platform,
+		engine:           engine,
+		libraries:        libraries,
+		dawn:             dawn,
 		modelFiles:       args.Models,
 		confineAvailable: inferEngineConfineAvailable,
-		manifest:         manifest,
 		capabilities:     args.Capabilities,
 		settings:         settings,
 		clock:            clock,
@@ -206,8 +238,17 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 	}, nil
 }
 
-// See InferLocalEngine: the device as the args gave it, else as its OS reports it, without a GPU this build has no plugin
-// for; an error where this host cannot run a confined helper, so the router lists local inference unavailable with why
+// The engine's files, Dawn's among them where there is one.
+func inferEngineFilesOf(libraries []*inferEngineFile, dawn *inferEngineFile) []*inferEngineFile {
+	files := slices.Clone(libraries)
+	if dawn != nil {
+		files = append(files, dawn)
+	}
+	return files
+}
+
+// See InferLocalEngine: the device as the args gave it, else as its OS reports it, without a GPU this build's library does
+// not compute on; an error where this host cannot run a confined helper, so the router lists local inference unavailable with why
 // (§6.5). It waits for a Check that runs, EngineCheckWaitTimeout at most: a page and a remote call read it too.
 func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceCapabilities, error) {
 	// a platform no engine is built for has no helper to miss: the catalog says so of the device
@@ -227,8 +268,7 @@ func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceC
 		}
 		device.MemoryBytesPerSecond = self.memoryRate.bytesPerSecond()
 	}
-	// the engine's library runs on the CPU alone, so a GPU counts only where the release pins its plugin
-	if engine := self.manifest.Engine(device.Platform); engine == nil || len(engine.GpuPlugins) == 0 {
+	if self.engine == nil || !self.engine.Gpu {
 		device.Accelerators = slices.DeleteFunc(device.Accelerators, func(accelerator InferAccelerator) bool {
 			return accelerator == InferAcceleratorGpu
 		})
@@ -238,20 +278,18 @@ func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceC
 
 // Whether no engine is built for this device's platform, a computer that ur's release has no target for.
 func (self *InferEngineProcess) unbuilt() bool {
-	platform := runtime.GOOS + "/" + runtime.GOARCH
-	if self.capabilities != nil {
-		platform = self.capabilities.Platform
-	}
-	return !slices.Contains(inferDesktopPlatforms, platform) && !slices.Contains(inferPhonePlatforms, platform)
+	return !slices.Contains(inferDesktopPlatforms, self.platform) && !slices.Contains(inferPhonePlatforms, self.platform)
 }
 
-// Nil where the OS offers what confines a helper and its program is at its place.
+// Nil where the OS offers what confines a helper, and its program and the engine's files are at their place.
 func (self *InferEngineProcess) helperStands() error {
 	if err := self.confineAvailable(); err != nil {
 		return err
 	}
-	if _, err := os.Stat(self.helperPath); err != nil {
-		return fmt.Errorf("%w, so this build runs no local model: %w", ErrInferEngineMissing, err)
+	for _, path := range slices.Concat([]string{self.helperPath}, self.confinement.LibraryPaths) {
+		if _, err := os.Stat(path); err != nil {
+			return fmt.Errorf("%w, so this build runs no local model: %w", ErrInferEngineMissing, err)
+		}
 	}
 	return nil
 }
@@ -477,9 +515,8 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 	if local == nil {
 		return nil, newInferError(InferErrorModelRefused, "no local model")
 	}
-	engine := self.manifest.Engine(device.Platform)
-	if engine == nil || len(engine.Libraries) == 0 {
-		return nil, newInferError(InferErrorModelRefused, "this build pins no engine for %s", device.Platform)
+	if len(self.libraries) == 0 {
+		return nil, newInferError(InferErrorModelRefused, "this build has no engine for %s", device.Platform)
 	}
 	// the build for the backend's accelerator, else the one every accelerator loads (InferPull pulls the same)
 	modelFile, accelerator, err := inferLocalModelFile(call.Entry, device)
@@ -487,36 +524,8 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 		return nil, err
 	}
 	backend := string(accelerator)
-	pinned := func(directory string, file *InferManifestFile) (*inferEngineFile, error) {
-		path := filepath.Join(directory, file.Name)
-		if _, err := os.Stat(path); err != nil {
-			return nil, newInferError(InferErrorModelRefused, "%s is not on this device yet: pull it first", file.Name)
-		}
-		return &inferEngineFile{Path: path, Sha256: file.Sha256}, nil
-	}
-	params := &inferEngineLoadParams{}
-	for _, library := range engine.Libraries {
-		file, err := pinned(self.engineDirectory, library)
-		if err != nil {
-			return nil, err
-		}
-		params.Libraries = append(params.Libraries, file)
-	}
-	if backend == string(InferAcceleratorGpu) {
-		for _, plugin := range engine.GpuPlugins {
-			file, err := pinned(self.engineDirectory, plugin)
-			if err != nil {
-				return nil, err
-			}
-			params.GpuPlugins = append(params.GpuPlugins, file)
-		}
-	}
-	if engine.Dawn != nil {
-		params.Dawn, err = pinned(self.engineDirectory, engine.Dawn)
-		if err != nil {
-			return nil, err
-		}
-	}
+	// that each is the file its pin names, the helper checks before it loads any
+	params := &inferEngineLoadParams{Libraries: self.libraries, Dawn: self.dawn}
 	// the model's whole file, which its pull alone marks whole and names by its SHA-256 (INFER-M11-11)
 	if self.modelFiles == nil {
 		return nil, newInferError(InferErrorModelRefused, "%s is not on this device yet: pull it first", modelFile.Name)

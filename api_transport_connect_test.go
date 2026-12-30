@@ -92,38 +92,6 @@ func TestConnectTransportDialsThroughConnectSettings(t *testing.T) {
 	}
 }
 
-// Another company's web server is reached by the strategy's dial and the web's own TLS: its roots are the system's, not the
-// platform's, and a server without §6.9's key exchange or keys is taken.
-func TestWebTransportTakesAnotherCompanysServer(t *testing.T) {
-	t.Setenv("HTTPS_PROXY", "http://proxy.example:3128")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	dialed := make(chan string, 1)
-	errDialed := errors.New("the test's dial")
-	strategySettings := connect.DefaultClientStrategySettings()
-	strategySettings.ConnectSettings.DialContextSettings = &connect.DialContextSettings{
-		DialContext: func(ctx context.Context, network string, addr string) (net.Conn, error) {
-			select {
-			case dialed <- addr:
-			default:
-			}
-			return nil, errDialed
-		},
-	}
-	transport := newWebTransport(ctx, connect.NewClientStrategy(ctx, strategySettings))
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://release.example/engine.zip", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := transport.RoundTrip(request); !errors.Is(err, errDialed) || <-dialed != "release.example:443" {
-		t.Fatalf("err %v", err)
-	}
-	config := transport.(*absoluteUrlTransport).transport.(*http.Transport).TLSClientConfig
-	if config.RootCAs != nil || config.CurvePreferences != nil || config.VerifyConnection != nil || config.InsecureSkipVerify || config.MinVersion != tls.VersionTLS12 {
-		t.Fatalf("the web is held to %+v", config)
-	}
-}
-
 // Until the core installs a strategy's transport, a connect leg sends nothing rather than fall back
 // to net/http's default transport.
 func TestConnectLegRefusesWithoutAStrategy(t *testing.T) {

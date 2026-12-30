@@ -21,6 +21,9 @@ import (
 // The environment variable that makes this test binary an engine helper, naming what its stand-in does.
 const testInferEngineHelperVariable = "UR_TEST_INFER_ENGINE_HELPER"
 
+// The one that names a file the stand-in writes each load's library to.
+const testInferEngineLoadsVariable = "UR_TEST_INFER_ENGINE_LOADS"
+
 // Not a test: InferEngineProcess's tests start this binary as ur-engine with -test.run naming it, and it serves the
 // helper's protocol over the stand-in, then exits. A message "crash" ends the process mid-stream; "block" waits for its
 // cancel; any other is echoed. test_environment answers the process's whole environment.
@@ -36,6 +39,13 @@ func TestInferEngineHelperProcess(t *testing.T) {
 		os.Exit(0)
 	}
 	backend := &testInferEngineBackend{}
+	if path := os.Getenv(testInferEngineLoadsVariable); path != "" {
+		backend.loading = func(params *inferEngineLoadParams) {
+			if err := os.WriteFile(path, []byte(params.Libraries[0].Path), 0o600); err != nil {
+				os.Exit(1)
+			}
+		}
+	}
 	backend.answer = func(conversation *testInferEngineConversation, message *inferEngineMessage, chunk func(chunk *inferEngineChunk)) (*InferUsage, error) {
 		switch message.Content[0].Text {
 		case "crash":
@@ -63,9 +73,12 @@ func TestInferEngineHelperProcess(t *testing.T) {
 // A desktop engine whose helper is this test binary, over a manifest of one model whose files are pulled, and the
 // call that runs it.
 type testInferEngineProcessWorld struct {
-	process *InferEngineProcess
-	call    *InferCall
-	model   string
+	process  *InferEngineProcess
+	manifest *InferManifest
+	call     *InferCall
+	model    string
+	// the engine's library, as the release has it
+	library string
 }
 
 // The world on this platform; skips a platform no engine is built for.
@@ -75,7 +88,7 @@ func newTestInferEngineProcessWorld(t *testing.T, pulled bool) *testInferEngineP
 	if !slices.Contains(inferDesktopPlatforms, platform) {
 		t.Skipf("no engine runs on %s", platform)
 	}
-	engineDirectory, modelDirectory, stateDirectory := t.TempDir(), t.TempDir(), t.TempDir()
+	releaseDirectory, engineDirectory, modelDirectory, stateDirectory := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	write := func(directory string, name string, content string) InferManifestFile {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -84,7 +97,7 @@ func newTestInferEngineProcessWorld(t *testing.T, pulled bool) *testInferEngineP
 		file.Sha256 = testInferSha256(content)
 		return file
 	}
-	library := write(engineDirectory, "liblitert-lm.bin", "engine library")
+	library := write(releaseDirectory, "liblitert-lm.bin", "engine library")
 	modelFile := write(modelDirectory, "test-model.litertlm", "model weights")
 	// the model's whole file as its pull marks it, found by its SHA-256 (InferPull.WholePath)
 	files := &testInferModelFiles{paths: map[string]string{}}
@@ -97,20 +110,21 @@ func newTestInferEngineProcessWorld(t *testing.T, pulled bool) *testInferEngineP
 	model.Files = []*InferManifestModelFile{{InferManifestFile: modelFile, IndexSha256: testInferSha256("model weights index")}}
 	manifest := &InferManifest{
 		Version: 1,
-		Engines: []*InferManifestEngine{{Platform: platform, Version: "v0.19.1", Libraries: []*InferManifestFile{&library}}},
+		Engines: []*InferManifestEngine{{Platform: platform, Version: "v0.19.1", Libraries: []*InferManifestEngineFile{{Name: library.Name, ByteCount: library.ByteCount, Sha256: library.Sha256}}}},
 		Models:  []*InferManifestModel{model},
 	}
 	device := testInferDevice(platform, InferDeviceClassDesktop, 64, false)
 	process, err := NewInferEngineProcess(&InferEngineProcessArgs{
-		HelperPath:      os.Args[0],
-		HelperArgs:      []string{"-test.run=^TestInferEngineHelperProcess$"},
-		HelperEnv:       []string{testInferEngineHelperVariable + "=on"},
-		EngineDirectory: engineDirectory,
-		ModelDirectory:  modelDirectory,
-		StateDirectory:  stateDirectory,
-		Models:          files,
-		Manifest:        manifest,
-		Capabilities:    device,
+		HelperPath:       os.Args[0],
+		LibraryDirectory: releaseDirectory,
+		HelperArgs:       []string{"-test.run=^TestInferEngineHelperProcess$"},
+		HelperEnv:        []string{testInferEngineHelperVariable + "=on"},
+		EngineDirectory:  engineDirectory,
+		ModelDirectory:   modelDirectory,
+		StateDirectory:   stateDirectory,
+		Models:           files,
+		Manifest:         manifest,
+		Capabilities:     device,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,9 +142,11 @@ func newTestInferEngineProcessWorld(t *testing.T, pulled bool) *testInferEngineP
 		t.Fatal(err)
 	}
 	return &testInferEngineProcessWorld{
-		process: process,
-		call:    &InferCall{Entry: resolution.Entry, Effort: resolution.Effort, Name: resolution.Name},
-		model:   "local-test-model-off",
+		process:  process,
+		manifest: manifest,
+		call:     &InferCall{Entry: resolution.Entry, Effort: resolution.Effort, Name: resolution.Name},
+		model:    "local-test-model-off",
+		library:  filepath.Join(releaseDirectory, library.Name),
 	}
 }
 
@@ -186,6 +202,88 @@ func TestEngineProcessGeneratesOnItsHelper(t *testing.T) {
 	}
 	if len(world.process.models) != 1 {
 		t.Errorf("%d helpers for one model", len(world.process.models))
+	}
+}
+
+// The engine's library is a file of ur's download, and one that was changed on the disk since is never loaded: the call
+// answers engine_failed and says which file it is. The file the release came with loads.
+func TestEngineProcessLoadsNoLibraryChangedOnTheDisk(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	loads := filepath.Join(t.TempDir(), "loads")
+	world.process.helperEnv = append(world.process.helperEnv, testInferEngineLoadsVariable+"="+loads)
+	whole, err := os.ReadFile(world.library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// of the same size, so nothing but its bytes tells it
+	changed := slices.Clone(whole)
+	changed[len(changed)/2] ^= 1
+	if err := os.WriteFile(world.library, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emitted := &testInferEmitted{}
+	err = world.process.Generate(t.Context(), world.callWith("hello"), emitted.emit)
+	if code := InferErrorCodeOf(err); code != InferErrorEngineFailed || !strings.Contains(err.Error(), world.library+" is not the file its SHA-256 names") {
+		t.Errorf("with a changed library: %v", err)
+	}
+	if text := testInferText(emitted.all()); text != "" {
+		t.Errorf("a changed library answered %q", text)
+	}
+	if loaded, err := os.ReadFile(loads); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a changed library was loaded: %q, %v", loaded, err)
+	}
+	if err := os.WriteFile(world.library, whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.process.Generate(t.Context(), world.callWith("hello"), emitted.emit); err != nil {
+		t.Fatalf("with the release's own library: %v", err)
+	}
+	if loaded, err := os.ReadFile(loads); err != nil || string(loaded) != world.library {
+		t.Errorf("the engine loaded %q, %v", loaded, err)
+	}
+}
+
+// An engine whose library is not beside the helper is one that is not whole: the device lists no local model, with that
+// reason, and no helper starts.
+func TestEngineProcessNeedsItsLibrary(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	if err := os.Remove(world.library); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.process.Capabilities(t.Context()); !errors.Is(err, ErrInferEngineMissing) || !strings.Contains(err.Error(), filepath.Base(world.library)) {
+		t.Errorf("without its library: %v", err)
+	}
+	if err := world.process.Generate(t.Context(), world.callWith("hello"), (&testInferEmitted{}).emit); err == nil || len(world.process.models) != 0 {
+		t.Errorf("without its library a call answered %v on %d helpers", err, len(world.process.models))
+	}
+}
+
+// A graphics chip counts only where the release's library computes on it.
+func TestEngineProcessCountsAGraphicsChipItsLibraryUses(t *testing.T) {
+	for _, gpu := range []bool{false, true} {
+		confinement, manifest := testInferEngineConfinement(t), testInferManifest()
+		manifest.Engine("darwin/arm64").Gpu = gpu
+		process, err := NewInferEngineProcess(&InferEngineProcessArgs{
+			HelperPath:      os.Args[0],
+			EngineDirectory: confinement.EngineDirectory,
+			ModelDirectory:  confinement.ModelDirectory,
+			StateDirectory:  confinement.DeniedDirectory,
+			Manifest:        manifest,
+			Capabilities:    testInferDevice("darwin/arm64", InferDeviceClassDesktop, 64, true, InferAcceleratorCpu, InferAcceleratorGpu),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer process.Close()
+		process.confineAvailable = func() error { return nil }
+		process.confinement.LibraryPaths = nil
+		device, err := process.Capabilities(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(device.Accelerators, InferAcceleratorGpu); got != gpu {
+			t.Errorf("a library that computes on the chip: %t, and the device has one: %t", gpu, got)
+		}
 	}
 }
 
@@ -363,7 +461,7 @@ func TestRouterJudgesTheLocalViewAgainAfterATrial(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, false)
 	world.process.settings.EngineCheckTimeout = testInferWait
 	world.process.helperEnv = []string{testInferEngineHelperVariable + "=refuse"}
-	router, err := newInferRouter(&inferRouterArgs{Settings: DefaultInferSettings(), Manifest: world.process.manifest, Checker: &testInferPassChecker{}})
+	router, err := newInferRouter(&inferRouterArgs{Settings: DefaultInferSettings(), Manifest: world.manifest, Checker: &testInferPassChecker{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,7 +740,7 @@ func TestEngineProcessPassesOnlyItsEnvironment(t *testing.T) {
 	}
 	for _, variable := range environment {
 		name, _, _ := strings.Cut(variable, "=")
-		confinement := []string{inferEngineEnvEngineDirectory, inferEngineEnvModelDirectory, inferEngineEnvDeniedDirectory}
+		confinement := []string{inferEngineEnvLibraryPaths, inferEngineEnvEngineDirectory, inferEngineEnvModelDirectory, inferEngineEnvDeniedDirectory}
 		if name != testInferEngineHelperVariable && !slices.Contains(confinement, name) &&
 			!(runtime.GOOS == "windows" && strings.EqualFold(name, "SYSTEMROOT")) {
 			t.Errorf("the helper sees %s", name)

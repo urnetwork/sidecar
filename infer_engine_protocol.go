@@ -4,7 +4,7 @@
 // request a line from the daemon, one answer a line from the helper, each answer naming the request it answers.
 //
 //	capabilities  → result: InferDeviceCapabilities, as the helper's OS reports them
-//	load          {libraries, dawn, gpu_plugins, model, settings} → result {handle}: the engine's libraries and every
+//	load          {libraries, dawn, model, settings} → result {handle}: the engine's libraries and every
 //	              file beside them and the model, each with the SHA-256 the release manifest pins, which the helper
 //	              checks before it loads anything, and the engine's settings
 //	generate      {handle, conversation, run_mark, messages, tools, tool_choice, schema, max_output, sampling, effort}
@@ -110,8 +110,6 @@ type inferEngineLoadParams struct {
 	Libraries []*inferEngineFile `json:"libraries"`
 	// Dawn's WebGPU library, where the pinned version needs it even for CPU or Metal (#4611).
 	Dawn *inferEngineFile `json:"dawn,omitempty"`
-	// The closed GPU plugins.
-	GpuPlugins []*inferEngineFile `json:"gpu_plugins,omitempty"`
 	// The model's file.
 	Model    *inferEngineFile         `json:"model"`
 	Settings *inferEngineLoadSettings `json:"settings"`

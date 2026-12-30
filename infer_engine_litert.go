@@ -12,7 +12,7 @@
 // What it holds to (§6.5):
 //
 //   - The helper checked every file against its pin before load is called (infer_engine_helper.go); load then opens
-//     Dawn's library and the GPU plugins it pins first, by their checked paths, so the engine's own loads of them by
+//     Dawn's library, where it pins one, first, by its checked path, so the engine's own load of it by
 //     name find those, and the engine's C library last.
 //   - The library must answer litert_lm_get_api_version with major version 1 and minor version 2 or later (C API
 //     versioning: a library that does not export it is older than 1.0.0 and incompatible). Every symbol the binding uses
@@ -223,12 +223,11 @@ func (self *inferEngineLiteRt) bind(params *inferEngineLoadParams) (*inferEngine
 	if self.api != nil {
 		return self.api, nil
 	}
-	// Dawn and the plugins first, by their checked paths, so the engine's own loads by name find them
+	// Dawn first, by its checked path, so the engine's own load by name finds it
 	preloads := []*inferEngineFile{}
 	if params.Dawn != nil {
 		preloads = append(preloads, params.Dawn)
 	}
-	preloads = append(preloads, params.GpuPlugins...)
 	preloads = append(preloads, params.Libraries[1:]...)
 	for _, file := range preloads {
 		handle, err := inferEngineLiteRtOpen(file.Path)

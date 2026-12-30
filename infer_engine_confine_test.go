@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -21,11 +22,13 @@ import (
 	"golang.org/x/net/bpf"
 )
 
-// A confinement over three fresh directories, the state one holding the other two, as a daemon's <state> does.
+// A confinement over three fresh directories, the state one holding the other two, as a daemon's <state> does, and a
+// library in a release's folder of its own.
 func testInferEngineConfinement(t *testing.T) *inferEngineConfinement {
 	t.Helper()
 	state := t.TempDir()
 	confinement := &inferEngineConfinement{
+		LibraryPaths:    []string{filepath.Join(t.TempDir(), "liblitert-lm.bin")},
 		EngineDirectory: filepath.Join(state, "engine"),
 		ModelDirectory:  filepath.Join(state, "models"),
 		DeniedDirectory: state,
@@ -38,7 +41,7 @@ func testInferEngineConfinement(t *testing.T) *inferEngineConfinement {
 	return confinement
 }
 
-// The environment's three entries read back as they were written; one missing, one twice, a relative or unclean path,
+// The environment's four entries read back as they were written; one missing, one twice, a relative or unclean path,
 // or a denied directory inside one the helper reads is refused, so a helper not told what to confine itself to runs
 // nothing.
 func TestEngineConfineEnvironmentRoundTrip(t *testing.T) {
@@ -48,18 +51,24 @@ func TestEngineConfineEnvironmentRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *read != *confinement {
+	if !reflect.DeepEqual(read, confinement) {
 		t.Errorf("read %+v, wrote %+v", read, confinement)
 	}
 	entries := inferEngineConfineEnvironment(confinement)
 	refused := [][]string{
-		entries[:2],
+		entries[:3],
+		entries[1:],
 		append(slices.Clone(entries), entries[0]),
-		{inferEngineEnvEngineDirectory + "=engine", entries[1], entries[2]},
-		{inferEngineEnvEngineDirectory + "=" + confinement.EngineDirectory + "/../engine", entries[1], entries[2]},
-		{entries[0], entries[1], inferEngineEnvDeniedDirectory + "=" + filepath.Join(confinement.ModelDirectory, "inside")},
-		{entries[0], entries[1], inferEngineEnvDeniedDirectory + "=" + confinement.EngineDirectory},
-		{entries[0], entries[1], inferEngineEnvDeniedDirectory + "="},
+		append(slices.Clone(entries), entries[1]),
+		{inferEngineEnvLibraryPaths + "=", entries[1], entries[2], entries[3]},
+		{inferEngineEnvLibraryPaths + "=/release/library", entries[1], entries[2], entries[3]},
+		{inferEngineEnvLibraryPaths + `=["library"]`, entries[1], entries[2], entries[3]},
+		{inferEngineEnvLibraryPaths + `=[""]`, entries[1], entries[2], entries[3]},
+		{entries[0], inferEngineEnvEngineDirectory + "=engine", entries[2], entries[3]},
+		{entries[0], inferEngineEnvEngineDirectory + "=" + confinement.EngineDirectory + "/../engine", entries[2], entries[3]},
+		{entries[0], entries[1], entries[2], inferEngineEnvDeniedDirectory + "=" + filepath.Join(confinement.ModelDirectory, "inside")},
+		{entries[0], entries[1], entries[2], inferEngineEnvDeniedDirectory + "=" + confinement.EngineDirectory},
+		{entries[0], entries[1], entries[2], inferEngineEnvDeniedDirectory + "="},
 	}
 	for i, env := range refused {
 		if _, err := parseInferEngineConfineEnvironment(env); !errors.Is(err, errInferEngineConfinementInvalid) {

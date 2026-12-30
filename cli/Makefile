@@ -12,6 +12,9 @@ TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windo
 # ur-engine, the local engine's helper (DESIGN-COMPUTE §6.5, D-INFER-2; QD-1401), built with the ur_engine tag, which
 # selects the root's engine files, for the same six targets. `make engine OUT=<directory>` lands each at
 # <directory>/<os>/<arch>/ur-engine, .exe on windows, beside that target's ur.
+# The engine's library lies beside it (CO-274): ENGINE_FILES names a folder with <os>/<arch>/<file>, signed already, and only
+# files on infer_manifest.json's pins are copied (cmd/enginefiles), since ur-engine loads no others. A release's ur always has
+# them, so engine stops without ENGINE_FILES; ENGINE_FILES=none builds ur-engine alone, which runs no model.
 ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
 # What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
@@ -24,6 +27,7 @@ ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd6
 # goapp/, and what is Go's own is held to toolchain.sum. The root module is above this one in development and in v2026/
 # beside it on a release branch (§4.9).
 GO_APPS ?=
+ENGINE_FILES ?=
 GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
 .PHONY: build engine enclave go-apps
 
@@ -41,6 +45,11 @@ build:
 	done
 
 engine:
+	@test -n "$(ENGINE_FILES)" || { echo "make engine: name the folder of the engine's signed libraries in ENGINE_FILES, or ENGINE_FILES=none" >&2; exit 2; }
+	$(if $(filter none,$(ENGINE_FILES)),,cd "$(GO_APPS_ROOT)" && for target in $(ENGINE_TARGETS); do \
+		env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/enginefiles -manifest infer_manifest.json \
+			-dir "$(abspath $(ENGINE_FILES))" -into "$(abspath $(OUT))" -platform $$target || exit 1; \
+	done)
 	@set -e; for target in $(ENGINE_TARGETS); do \
 		os=$${target%/*}; arch=$${target#*/}; suffix=; \
 		if [ "$$os" = windows ]; then suffix=.exe; fi; \

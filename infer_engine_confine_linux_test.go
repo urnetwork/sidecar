@@ -39,6 +39,10 @@ type testInferEngineConfineReport struct {
 	ListState    int    `json:"list_state"`
 	ReadOutside  int    `json:"read_outside"`
 	ReadModel    int    `json:"read_model"`
+	ReadLibrary  int    `json:"read_library"`
+	WriteLibrary int    `json:"write_library"`
+	ReadBeside   int    `json:"read_beside"`
+	ListRelease  int    `json:"list_release"`
 	WriteModels  int    `json:"write_models"`
 	WriteEngine  int    `json:"write_engine"`
 	RemoveModel  int    `json:"remove_model"`
@@ -96,6 +100,14 @@ func testInferEngineConfineProbe() int {
 	report.ReadOutside = testInferEngineErrno(err)
 	_, err = os.ReadFile(filepath.Join(confinement.ModelDirectory, "model"))
 	report.ReadModel = testInferEngineErrno(err)
+	library := confinement.LibraryPaths[0]
+	_, err = os.ReadFile(library)
+	report.ReadLibrary = testInferEngineErrno(err)
+	report.WriteLibrary = testInferEngineErrno(os.WriteFile(library, []byte("x"), 0o600))
+	_, err = os.ReadFile(filepath.Join(filepath.Dir(library), "beside"))
+	report.ReadBeside = testInferEngineErrno(err)
+	_, err = os.ReadDir(filepath.Dir(library))
+	report.ListRelease = testInferEngineErrno(err)
 	report.WriteModels = testInferEngineErrno(os.WriteFile(filepath.Join(confinement.ModelDirectory, "written"), []byte("x"), 0o600))
 	file, err := os.OpenFile(filepath.Join(confinement.EngineDirectory, "library"), os.O_WRONLY, 0)
 	if err == nil {
@@ -133,10 +145,12 @@ func testInferEngineRunConfined(t *testing.T) (*testInferEngineConfineReport, in
 	}
 	confinement := testInferEngineConfinement(t)
 	for path, content := range map[string]string{
-		filepath.Join(confinement.DeniedDirectory, "outside"): "the state's own",
-		filepath.Join(confinement.DeniedDirectory, "program"): "#!/bin/sh\nexit 0\n",
-		filepath.Join(confinement.ModelDirectory, "model"):    "model weights",
-		filepath.Join(confinement.EngineDirectory, "library"): "engine library",
+		filepath.Join(confinement.DeniedDirectory, "outside"):              "the state's own",
+		filepath.Join(confinement.DeniedDirectory, "program"):              "#!/bin/sh\nexit 0\n",
+		filepath.Join(confinement.ModelDirectory, "model"):                 "model weights",
+		filepath.Join(confinement.EngineDirectory, "library"):              "the classifier's runtime",
+		confinement.LibraryPaths[0]:                                        "engine library",
+		filepath.Join(filepath.Dir(confinement.LibraryPaths[0]), "beside"): "another file of the release's folder",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 			t.Fatal(err)
@@ -196,7 +210,8 @@ func TestEngineConfinedLinuxLeavesNoDump(t *testing.T) {
 }
 
 // The state directory and what it holds outside the two directories are unreadable, nothing in those two is writable
-// or removable, nothing outside executes, and the model reads.
+// or removable, nothing outside executes, and the model reads. Of the release's folder the engine's library reads, by its
+// path alone.
 func TestEngineConfinedLinuxRefusesReadOutside(t *testing.T) {
 	report, _ := testInferEngineRunConfined(t)
 	eacces := int(unix.EACCES)
@@ -207,14 +222,17 @@ func TestEngineConfinedLinuxRefusesReadOutside(t *testing.T) {
 		"open the engine's file to write": report.WriteEngine,
 		"remove the model":                report.RemoveModel,
 		"exec a program outside":          report.ExecOutside,
+		"write over the library":          report.WriteLibrary,
+		"read a file beside the library":  report.ReadBeside,
+		"list the library's folder":       report.ListRelease,
 	}
 	for what, errno := range refused {
 		if errno != eacces {
 			t.Errorf("%s: errno %d, want EACCES", what, errno)
 		}
 	}
-	if report.ReadModel != 0 {
-		t.Errorf("the model did not read: errno %d", report.ReadModel)
+	if report.ReadModel != 0 || report.ReadLibrary != 0 {
+		t.Errorf("the model did not read, or the library: errno %d, %d", report.ReadModel, report.ReadLibrary)
 	}
 }
 

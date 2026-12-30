@@ -9,9 +9,9 @@
 //	ur models show <name>
 //	    catalog details and where the model's harness strength came from
 //	ur models pull <name>
-//	    a local model and, on a desktop, its engine's files: progress by chunks done, resumed where a cut left it, and a
-//	    chunk that fails its check every time stopping with download_corrupt naming it (CO-49); the pull runs in the
-//	    daemon, so an interrupt stops the watching, not the pull
+//	    a local model: progress by chunks done, resumed where a cut left it, and a chunk that fails its check every time
+//	    stopping with download_corrupt naming it (CO-49); the engine that runs it came with ur (CO-274); the pull runs in
+//	    the daemon, so an interrupt stops the watching, not the pull
 //	ur models remove <name>
 //	    a local model's files, every state of them
 //	ur models tiers [--json], ur models tiers accept, ur models tiers (on | off) <tier>
@@ -146,17 +146,16 @@ type urLocalInference struct {
 	check *urLocalCheck
 }
 
-// What a pull reaches the api or the engine's release through: a hosted network's transport, bound to its egress, the first
-// the daemon hosts, since the downloads carry no credential of any network's (CO-49).
-type urDaemonTransport struct {
+// What a pull reaches the api through: a hosted network's api transport, bound to its egress, the first the daemon hosts,
+// since the downloads carry no credential of any network's (CO-49).
+type urDaemonApiTransport struct {
 	daemon *sidecar.Daemon
-	of     func(hosted *sidecar.Sidecar) http.RoundTripper
 }
 
 // See http.RoundTripper.
-func (self *urDaemonTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	for _, hosted := range self.daemon.Sidecars() {
-		if transport := self.of(hosted.Sidecar); transport != nil {
+		if transport := hosted.Sidecar.InferDownloadTransport(); transport != nil {
 			return transport.RoundTrip(request)
 		}
 	}
@@ -183,11 +182,9 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	local := &urLocalInference{}
 	files := sidecar.InferDesktopLocalDirectory(stateDirectory)
 	pull, err := sidecar.NewInferPull(&sidecar.InferPullArgs{
-		ApiUrl:          settings.ApiUrl,
-		Transport:       &urDaemonTransport{daemon: daemon, of: (*sidecar.Sidecar).InferDownloadTransport},
-		EngineTransport: &urDaemonTransport{daemon: daemon, of: (*sidecar.Sidecar).InferEngineTransport},
-		ModelDirectory:  sidecar.InferModelDirectory(files),
-		EngineDirectory: sidecar.InferEngineDirectory(files),
+		ApiUrl:         settings.ApiUrl,
+		Transport:      &urDaemonApiTransport{daemon: daemon},
+		ModelDirectory: sidecar.InferModelDirectory(files),
 		Device: func(ctx context.Context) (*sidecar.InferDeviceCapabilities, error) {
 			// before a download, which no list has to come before
 			local.engine.TryOnce(ctx)
@@ -206,6 +203,9 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	if err != nil {
 		log.Warningf("[ur]no local model pulls here: %s", err)
 		return nil
+	}
+	if err := sidecar.RemoveInferPulledEngine(sidecar.InferEngineDirectory(files)); err != nil {
+		log.Warningf("[ur]the engine that an earlier version downloaded stays: %s", err)
 	}
 	engine, err := sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
 		HelperPath:      urHelperPath("ur-engine"),
@@ -582,10 +582,6 @@ func urModelsPullLine(reply *sidecar.DaemonModelsPullReply) string {
 		return fmt.Sprintf("%s: starting", sidecar.HarnessSanitizeLine(reply.Name))
 	}
 	file := sidecar.HarnessSanitizeLine(progress.File)
-	if progress.Phase == sidecar.InferPullPhaseEngine {
-		return fmt.Sprintf("engine %s (%d of %d): %s of %s", file, progress.FileIndex, progress.FileCount,
-			urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
-	}
 	return fmt.Sprintf("model %s: %d of %d chunks done, %s of %s", file, progress.DoneChunkCount,
 		progress.ChunkCount, urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
 }

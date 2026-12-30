@@ -325,7 +325,7 @@ func (self *inferEngineHelper) load(rawParams json.RawMessage) (uint64, error) {
 	if err := json.Unmarshal(rawParams, params); err != nil || params.Model == nil || params.Settings == nil || len(params.Libraries) == 0 {
 		return 0, newInferError(InferErrorEngineFailed, "load's params do not read")
 	}
-	files := slices.Concat(params.Libraries, params.GpuPlugins, []*inferEngineFile{params.Model})
+	files := slices.Concat(params.Libraries, []*inferEngineFile{params.Model})
 	if params.Dawn != nil {
 		files = append(files, params.Dawn)
 	}

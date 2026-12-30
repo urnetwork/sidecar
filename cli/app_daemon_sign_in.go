@@ -147,7 +147,7 @@ func (self *urAppSignIn) read() (*urSignInEntry, error) {
 		on = !disabled
 		// "<folder>\URnetwork.exe" --start-sidecar, and ur.exe is beside it
 		app, _, _ := strings.Cut(strings.TrimPrefix(command, `"`), `"`)
-		entry.program = filepath.Join(filepath.Dir(app), urAppCopyNames[0])
+		entry.program = filepath.Join(filepath.Dir(app), urAppCopyProgramName)
 	default:
 		return entry, nil
 	}

@@ -51,15 +51,17 @@ func newTestInferRealRouter(t *testing.T) *inferRouter {
 	modelFile := manifest.Model("gemma-4-e2b").Files[0]
 	modelDirectory := filepath.Join(files, "models")
 	process, err := NewInferEngineProcess(&InferEngineProcessArgs{
-		HelperPath:      helper,
-		EngineDirectory: filepath.Join(files, "engine"),
-		ModelDirectory:  modelDirectory,
-		StateDirectory:  t.TempDir(),
-		Models:          &testInferModelFiles{paths: map[string]string{modelFile.Sha256: newInferModelFilePaths(modelDirectory, modelFile.Sha256).whole}},
-		Manifest:        manifest,
-		Capabilities:    testInferDevice(runtime.GOOS+"/"+runtime.GOARCH, InferDeviceClassDesktop, 8, false, InferAcceleratorCpu),
-		Settings:        settings,
-		Log:             testInferRealLog{Logger: NewNoopLogger(), t: t},
+		HelperPath: helper,
+		// a release has it beside ur-engine
+		LibraryDirectory: filepath.Join(files, "engine"),
+		EngineDirectory:  filepath.Join(files, "engine"),
+		ModelDirectory:   modelDirectory,
+		StateDirectory:   t.TempDir(),
+		Models:           &testInferModelFiles{paths: map[string]string{modelFile.Sha256: newInferModelFilePaths(modelDirectory, modelFile.Sha256).whole}},
+		Manifest:         manifest,
+		Capabilities:     testInferDevice(runtime.GOOS+"/"+runtime.GOARCH, InferDeviceClassDesktop, 8, false, InferAcceleratorCpu),
+		Settings:         settings,
+		Log:              testInferRealLog{Logger: NewNoopLogger(), t: t},
 	})
 	if err != nil {
 		t.Fatal(err)
