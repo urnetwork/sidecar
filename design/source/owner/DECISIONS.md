@@ -241,6 +241,7 @@ Asked one at a time, in the architecture reviewer's priority order. Each answer 
 56. **Q-TEAM-3 (a) — SCIM provisioning is in Team v1** (with OIDC SSO, JIT provisioning, and the re-authentication deadline).
 57. **Q-MCP-2 (b) — bare `ur` speaks stdio MCP when stdin is not a terminal, and prints help on a terminal.** `ur mcp` always speaks MCP.
     - Amendment: CO-61 to CO-63 change the terminal default to the console. Use `ur --help` for help.
+    - Amendment, 2026-12-29 (CO-257): "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp", and then "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help." So bare `ur` prints help, with a terminal and without one. It speaks no MCP and opens no console.
 58. **Q-MAIL-5 revised (owner): "a hybrid of team and per-device to give the user a choice."**
     - Each team chooses between (a) team-designated receivers (tagged devices receive for the whole network, disclosed) and (b) per-member or per-device receivers with their own mail subdomains (e.g. `<member>.<me>.ur.network`, each with its own MX host and DANE keys), so only that member's devices see that member's mail.
     - Supersedes decision 54's single option.
@@ -6119,6 +6120,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: Open the console. Keep explicit help and nonterminal MCP. This changes decision 57.
     - Cost: The CLI must manage input focus, history and terminal restoration.
     - Not taken: Printing help on every interactive launch.
+    - Amendment, 2026-12-29 (CO-257): `ur harness` opens the console, and bare `ur` prints help alone, with a terminal and without one.
     - Source: DESIGN-COMPUTE.md, CO-61, 2026-12-04.
 
 944. **CO-62 · How does the console introduce its features?**

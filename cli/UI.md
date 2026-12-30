@@ -1024,7 +1024,7 @@ ur approvals take-back <id> [--network=<net>]         approvals.take_back, after
 daemon. It stays as long as the daemon's status says `update_required`, and closes nothing.
 
 - `ur status`: a line `version:` under the network. `ur doctor`: a finding.
-- Bare `ur`: a line of its own above the pills, read again with the open threads.
+- `ur harness`: a line of its own above the pills, read again with the open threads.
 - Every other command: once on stderr after its work, and only where stdout is a terminal, so no script and no agent
   reads it. It asks a daemon that runs and starts none.
 

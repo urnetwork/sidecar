@@ -736,7 +736,7 @@ D.update({'D-CTX-4': 'Ship urnetwork conversation and service in v1. Require G-S
  'D-MAIL-21': 'Prior receivers serve through uncharged market grace. Move mail first. Lapse deposits respect the '
               'former cap. Ingest waits.',
  'D-QUOTA-3': 'Count hosted bytes nightly and adjust by usage batches. Holders track local caps separately.'})
-Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'Console on a terminal (CO-61 to CO-63), MCP otherwise. `ur --help` prints help.')
+Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'No: it prints help, with a terminal and without one. `ur mcp` speaks MCP, and `ur harness` opens the console (CO-257).')
 
 # Another Owner's device goes on with a store's move whose device is lost (the owner, 2026-12-25).
 assert 'D-EVS-83' not in D
