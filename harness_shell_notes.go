@@ -144,9 +144,13 @@ type harnessShellSeen struct {
 	replaced []*harnessShellReplaced
 	vain     []*harnessNearSearch
 	// Those that looked in one file alone, whether they found anything or not.
-	single        []*harnessNearSearch
-	searchCount   int
-	hasFound      bool
+	single      []*harnessSingleSearch
+	searchCount int
+	// Whether one of them found something in a file, and by a name.
+	hasFound, hasFoundName bool
+	// All that ended in vain, for where they looked, and whether there were more than are counted.
+	searched      []*harnessNearSearch
+	isUncounted   bool
 	keptByteCount int64
 	// The older versions of files that it read.
 	olderReads []*harnessOlderRead
@@ -288,19 +292,44 @@ func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveRe
 func (self *harnessShellSeen) Search(search *HarnessScriptSearch) HarnessScriptSearchWatch {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.searchCount += 1; self.hasFound || self.settings.SearchCount < self.searchCount {
+	if self.hasFound {
+		return nil
+	}
+	for i, held := range self.vain {
+		// one search to whoever reads its answer: find's -exec makes one for each file
+		if held.goOn(search) {
+			self.vain = slices.Delete(self.vain, i, i+1)
+			return held
+		}
+	}
+	if self.searchCount += 1; self.settings.SearchCount < self.searchCount {
+		self.isUncounted = true
 		return nil
 	}
 	return newHarnessNearSearch(search, self.settings.Near, self.check, func(search *harnessNearSearch, found bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.hasFound = self.hasFound || found; !found && len(self.vain) < self.settings.VainCount {
+		if found && search.search.Names {
+			// a find that met a name says nothing of the search behind it
+			self.hasFoundName = true
+		} else if found {
+			self.hasFound = true
+		} else if len(self.vain) < self.settings.VainCount {
 			self.vain = append(self.vain, search)
 		}
-		if search.fileCount == 1 && len(search.names) == 1 && !search.search.Names && len(self.single) < self.settings.VainCount {
-			self.single = append(self.single, search)
+		if !found && !slices.Contains(self.searched, search) {
+			self.searched = append(self.searched, search)
+		}
+		if search.fileCount-search.startCount == 1 && 0 < len(search.names) && !search.search.Names && len(self.single) < self.settings.VainCount {
+			self.single = append(self.single, &harnessSingleSearch{search: search.search, name: search.names[len(search.names)-1]})
 		}
 	})
+}
+
+// A search in one file.
+type harnessSingleSearch struct {
+	search *HarnessScriptSearch
+	name   string
 }
 
 func (self *harnessShellSeen) Moved(from string, to string) {
@@ -413,6 +442,8 @@ type harnessShellNoter struct {
 
 	// What was read for searches by name.
 	inside []*harnessShellRead
+	// Whether it is told that a search found nothing.
+	isInVain bool
 	// The names in folders that were looked up.
 	folderNames map[harnessShellPlace][]string
 }
@@ -445,6 +476,13 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	files = append(files, self.olderVersions(ctx)...)
 	files = append(files, self.goneFrom(ctx)...)
 	notes.files = strings.Join(files, "\n")
+	for _, read := range self.seen.reads {
+		self.memory.lookedIn(self.places.Path(read.place.repoId, ""))
+	}
+	if self.isInVain {
+		// last, since it may take the longest and matters the least
+		notes.near = strings.TrimSpace(notes.near + "\n" + self.notSearched(ctx))
+	}
 	return notes
 }
 
@@ -906,6 +944,9 @@ func (self *harnessShellNoter) near(ctx context.Context) string {
 	}
 	texts := []string{}
 	for _, search := range self.seen.vain {
+		if search.search.Names && self.seen.hasFoundName {
+			continue
+		}
 		if text := self.didItself(search); text != "" {
 			texts = append(texts, text)
 			continue
@@ -924,7 +965,7 @@ func (self *harnessShellNoter) near(ctx context.Context) string {
 			return ""
 		})
 		if text != "" {
-			texts = append(texts, text)
+			texts, self.isInVain = append(texts, text), true
 		}
 	}
 	return strings.Join(texts, "\n")
@@ -1123,13 +1164,13 @@ func harnessPhrase(text string) string {
 func (self *harnessShellNoter) goneFrom(ctx context.Context) []string {
 	lines, settings := []string{}, self.seen.settings
 	for _, search := range self.seen.single {
-		place := self.placeOf(search.names[0])
+		place := self.placeOf(search.name)
 		if place == nil || place.ref != "" || self.memory.file(self.shown(*place)) != nil {
 			// what the run itself took out is said another way
 			continue
 		}
 		at := slices.IndexFunc(self.seen.reads, func(read *harnessShellRead) bool { return read.place == *place })
-		if at < 0 || self.seen.reads[at].content == nil || self.seen.reads[at].version.Copied || len(search.search.Patterns) != 1 {
+		if at < 0 || self.seen.reads[at].content == nil || self.seen.reads[at].version.Copied || len(search.search.Patterns) != 1 || search.search.Names {
 			continue
 		}
 		newest, phrase := self.seen.reads[at], harnessPhrase(harnessPatternText(search.search.Patterns[0], search.search))

@@ -105,7 +105,7 @@ func (self *harnessRunMemory) startPrompt() {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.open, self.standing, self.isTried, self.isPlaceChanged = nil, nil, false, false
+	self.open, self.standing, self.isTried, self.isPlaceChanged, self.looked = nil, nil, false, false, nil
 }
 
 // Closes what was open of a file that is another one now.

@@ -460,11 +460,21 @@ func harnessScriptFile(result *HarnessToolResult) (content string, guidance stri
 
 // A file's text without the marks that its tool put around a stranger's.
 func harnessWithoutMarks(content string) string {
-	inside, isMarked := strings.CutPrefix(content, HarnessUntrustedBegin+"\n")
-	if inside, isClosed := strings.CutSuffix(inside, "\n"+HarnessUntrustedEnd); isMarked && isClosed {
+	inside := harnessWithoutBegin(content)
+	if inside, isClosed := strings.CutSuffix(inside, "\n"+HarnessUntrustedEnd); isClosed && len(inside) < len(content)-len(HarnessUntrustedEnd)-1 {
 		return inside
 	}
 	return content
+}
+
+// The text below the first mark, which may name who the text is from.
+func harnessWithoutBegin(content string) string {
+	rest, isMarked := strings.CutPrefix(content, HarnessUntrustedBegin)
+	sender, inside, isLine := strings.Cut(rest, "\n")
+	if !isMarked || !isLine || sender != "" && !(strings.HasPrefix(sender, " (from ") && strings.HasSuffix(sender, ")")) {
+		return content
+	}
+	return inside
 }
 
 // What evs_history gave as text, with what each version changed as far as the run may see it as it stands. "" where the answer
@@ -567,7 +577,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		if call.tier != HarnessToolTierRead && !(spec.BuiltIn && harnessWritesNamed[spec.Name]) {
 			outer.wroteUnnamed()
 		}
-		text := strings.TrimSuffix(strings.TrimPrefix(ran.result.Text, HarnessUntrustedBegin+"\n"), "\n"+HarnessUntrustedEnd)
+		text := strings.TrimSuffix(harnessWithoutBegin(ran.result.Text), "\n"+HarnessUntrustedEnd)
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
@@ -577,6 +587,11 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 			if content, guidance, ok := harnessScriptFile(ran.result); ok {
 				answer.Stdout, answer.Stderr = content, guidance
 				answer.older = harnessOlderReadOf(args, ran.result)
+			}
+		}
+		if command.tool == HarnessToolMailList {
+			if list, note, ok := harnessMailListText(ran.result); ok {
+				answer.Stdout, answer.said = list, strings.TrimSpace(answer.said+"\n"+note)
 			}
 		}
 		if command.tool == HarnessToolEvsHistory {

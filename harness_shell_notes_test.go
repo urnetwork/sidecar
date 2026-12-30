@@ -111,6 +111,12 @@ type testNoteWorld struct {
 // A network with the repository shed, whose agent has ur_bash.
 func newTestNoteWorld(t *testing.T) *testNoteWorld {
 	t.Helper()
+	return newTestNoteWorldWith(t)
+}
+
+// The same, whose agent has more tools.
+func newTestNoteWorldWith(t *testing.T, more ...*HarnessToolSpec) *testNoteWorld {
+	t.Helper()
 	network := newHarnessTestNetwork()
 	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 	network.names = map[Id]string{repoId: "shed"}
@@ -118,9 +124,13 @@ func newTestNoteWorld(t *testing.T) *testNoteWorld {
 	spec := &HarnessToolSpec{Name: HarnessToolUrBash, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: func(harness *Harness) (HarnessTool, error) {
 		return &testNoteTool{harnessShellTool: &harnessShellTool{harness: harness, shell: shell}, shell: shell}, nil
 	}}
-	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: spec}, &HarnessArgs{Network: network})
+	specs, names := map[string]*HarnessToolSpec{}, []string{}
+	for _, spec := range append([]*HarnessToolSpec{spec}, more...) {
+		specs[spec.Name], names = spec, append(names, spec.Name)
+	}
+	world := newHarnessTestWorld(t, nil, specs, &HarnessArgs{Network: network})
 	return &testNoteWorld{harnessTestWorld: world, network: network, repoId: repoId, repo: repo, shell: shell,
-		agent: world.agent(t, &HarnessAgentSpec{Tools: []string{HarnessToolUrBash}}).(*harnessAgent)}
+		agent: world.agent(t, &HarnessAgentSpec{Tools: names}).(*harnessAgent)}
 }
 
 // What the model reads of a script, and its members.

@@ -35,6 +35,8 @@ type harnessRunMemory struct {
 	standing       []*harnessOpenStanding
 	isTried        bool
 	isPlaceChanged bool
+	// Where the prompt has looked: each repository by its folder, and the person's mail (harness_unsearched.go).
+	looked map[string]bool
 	// The turn at hand, nil in a memory of no agent's.
 	turn func() int
 }

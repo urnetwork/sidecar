@@ -123,13 +123,22 @@ func (self *harnessAgent) localRepoLines(ctx context.Context, settings *HarnessS
 		if more := count - shown; more != 0 {
 			line += fmt.Sprintf(", and %d more that ls /evs lists", more)
 		}
-		if _, _, present := self.harness.tools.Tool(HarnessToolUrBash, self.profile); present {
-			line += "\nTheir mail isn't among the files: ur mail list, in " + HarnessToolUrBash
-		}
 		return line
 	}
-	lines := []string{line(true), line(false)}
-	return slices.DeleteFunc(slices.Compact(lines), func(line string) bool { return line == "" })
+	mail := ""
+	if box, ok := self.mailbox(ctx, limits.RepoFilesTimeout); ok && box.isWorthALook() {
+		if mail = "Your person's mail: "; box != nil {
+			mail += box.words() + ": "
+		}
+		mail += "ur mail list, in " + HarnessToolUrBash
+	}
+	lines := []string{}
+	for _, withFiles := range []bool{true, false} {
+		if both := strings.TrimSpace(line(withFiles) + "\n" + mail); both != "" && !slices.Contains(lines, both) {
+			lines = append(lines, both)
+		}
+	}
+	return lines
 }
 
 // Adds the text on ur to the set of an agent on entry's model.

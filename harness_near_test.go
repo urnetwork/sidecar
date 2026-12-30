@@ -65,8 +65,7 @@ func TestNearAnswersAWord(t *testing.T) {
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
-	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"zeppelin"}}, testNearFiles); got != `Nothing holds "zeppelin". Nor is there a word like it in 4 files searched.
-There are 4 files: /evs/shed/list.md, /evs/shed/paint.md, /evs/shed/loans.csv, /evs/shed/rest.md` {
+	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"zeppelin"}}, testNearFiles); got != `Nothing holds "zeppelin", nor a word like it, in the 4 files searched: /evs/shed/list.md, /evs/shed/paint.md, /evs/shed/loans.csv, /evs/shed/rest.md` {
 		t.Error(got)
 	}
 	// one word with two endings

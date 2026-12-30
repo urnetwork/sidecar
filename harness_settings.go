@@ -787,7 +787,7 @@ type HarnessSituationSettings struct {
 	// the Harness's estimate (TokenEstimateByteCount): 400. The note is withheld whole where it would pass this or
 	// what the model's window has left before its answer and the compaction reserve. Zero turns the note off.
 	TokenCount int64 `settings:"zero"`
-	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
+	// The most bytes of the note's text: 600, which bounds the formatter before any count. A worktree line past what
 	// is left is left out.
 	ByteCount int
 	// The most bytes of a template's program, its goal, its reasons and its done, beside ByteCount: 1200. Longer ones
@@ -833,7 +833,7 @@ func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
 func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 	return &HarnessSituationSettings{
 		TokenCount:           400,
-		ByteCount:            400,
+		ByteCount:            600,
 		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
