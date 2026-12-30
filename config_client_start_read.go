@@ -1,7 +1,8 @@
 // What a start owes the network before it writes (§7.9's restart row): a device that comes back stands on the log it
 // kept, its first follows can fail while its link comes up, and one can end below the newest entry its page names, where
 // a base's head waits for a key. The entries it has not applied may remove it, turn a key or turn on a feature its
-// release lacks, so new content waits until one follow since the start has read the log to its end.
+// release lacks, so new content waits until one follow since the start has read the log to its end, and so does a
+// person's yes to an approval (DecideApproval).
 //
 //	holder away  a store whose holder another device is and does not answer: the wait ends at once with the
 //	             *EvsHolderOfflineError any call to that store answers, so what a person writes goes to the write queue

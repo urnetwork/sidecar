@@ -286,7 +286,10 @@ type ComputePolicyModelChange struct {
 	Model           string `json:"model"`
 	ProviderModelId string `json:"provider_model_id"`
 	// The name its instances serve it under, where that is not provider_model_id. Omission keeps it on the same pin.
-	ServedModel     string          `json:"served_model,omitempty"`
+	ServedModel string `json:"served_model,omitempty"`
+	// How many GPUs an instance of it uses (ComputePolicyModel.GpuCount). Omission keeps it on the same pin; another pin of
+	// Chutes' names its own.
+	GpuCount        uint32          `json:"gpu_count,omitempty"`
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// Whether the model is a community build (§5.4). Omission keeps the mark on the same pin, and marks no new one.
 	CommunityBuild *bool `json:"community_build,omitempty"`
@@ -592,10 +595,10 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkOptional(parsed); err != nil {
 		return nil, err
 	}
-	if err := self.checkValues(parsed, signedAt); err != nil {
+	if err := self.checkEnclaves(parsed); err != nil {
 		return nil, err
 	}
-	if err := self.checkEnclaves(parsed); err != nil {
+	if err := self.checkValues(parsed, signedAt); err != nil {
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
@@ -689,7 +692,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	}
 	if changes.Direct != nil {
 		policy.Direct = *changes.Direct
-		note("direct replaced: %d providers, %d limited_use models", len(changes.Direct.Providers), len(changes.Direct.LimitedUse))
+		note("direct replaced: %d providers, %d limited_use entries", len(changes.Direct.Providers), len(changes.Direct.LimitedUse))
 	}
 	for _, line := range []struct {
 		name  string
@@ -903,7 +906,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
 		entry := &ComputePolicyModel{BenchTasks: change.BenchTasks, BenchScore: change.BenchScore, Weights: change.Weights, Family: change.Family, Model: change.Model, ProviderModelId: change.ProviderModelId,
-			ServedModel: change.ServedModel, HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
+			ServedModel: change.ServedModel, GpuCount: change.GpuCount, HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
 		}
@@ -955,6 +958,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				if entry.ServedModel == "" {
 					entry.ServedModel = provider.Models[index].ServedModel
 				}
+				if entry.GpuCount == 0 {
+					entry.GpuCount = held.GpuCount
+				}
 				if change.Weights == "" {
 					entry.Weights = held.Weights
 				}
@@ -984,6 +990,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		if entry.ServedModel != "" {
 			note("model %s of %s: served as %s", entry.Model, provider.Id, entry.ServedModel)
+		}
+		if entry.GpuCount != 0 {
+			note("model %s of %s: on %d GPUs", entry.Model, provider.Id, entry.GpuCount)
 		}
 	}
 	for _, change := range changes.Disclosures {

@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -106,6 +107,9 @@ func (self *storageTeamMover) Look(ctx context.Context) (*StorageTeamLook, error
 	if source.ref.Mode == StorageModeIsland && self.sidecar.storageJoinIslandWaits() {
 		return nil, nil
 	}
+	if moved, err := self.onlyCleans(source); err != nil || moved {
+		return nil, err
+	}
 	hosted, err := hostedLogStand(ctx, source.api)
 	if err != nil {
 		return nil, err
@@ -125,6 +129,24 @@ func (self *storageTeamMover) Look(ctx context.Context) (*StorageTeamLook, error
 		return self.lookOn(ctx, source)
 	}
 	return self.lookAt(ctx, source)
+}
+
+// Whether everything of source is with our servers, and this device still uses it only until it has cleaned up what it
+// kept, which may take days (§11.13.1): its move is done for the person (SidecarMigration.shownState), and nothing is left
+// to offer.
+func (self *storageTeamMover) onlyCleans(source *storageUpgradeSource) (bool, error) {
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return false, ErrStorageMoveAway
+	}
+	migrations, err := engine.List()
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool {
+		return migration.toServers() && migration.State != SidecarMigrationDone && migration.shownState() == SidecarMigrationDone &&
+			bytes.Equal(migration.Source.GenesisSha256, source.ref.GenesisSha256)
+	}), nil
 }
 
 // The look at a storage whose log the hosted store has, or is writing, while this device's record of that move is lost:
@@ -265,7 +287,10 @@ func (self *storageTeamMover) inventory(ctx context.Context, source *storageUpgr
 	held := []*SidecarMigrationRepo{}
 	for _, repo := range repos {
 		if !repo.Admin {
-			// its objects are listed for an admin alone, and the look names who is one
+			// the look names who is an admin of it
+			if err := self.countHere(ctx, source, repo); err != nil {
+				return nil, err
+			}
 			held = append(held, repo)
 			continue
 		}
@@ -291,6 +316,62 @@ func (self *storageTeamMover) inventory(ctx context.Context, source *storageUpgr
 		held = append(held, repo)
 	}
 	return held, nil
+}
+
+// The families of a repo's objects that its sizes are made of. A version's statement, 1 KiB at most, isn't counted.
+func storageUpgradeCountedFamilies() []string {
+	return []string{string(EvsMirrorMapParts), "reseed", string(EvsMirrorSegments), string(EvsMirrorSlots)}
+}
+
+// Fills repo, which another device administers, with what this device's own disk holds of it. A store lists a repo's
+// objects for its admins alone, and the yes that makes this device one comes after the page has said how much moves and
+// what it costs (DESIGN-UI ST13). One whose folders stay moves nothing.
+func (self *storageTeamMover) countHere(ctx context.Context, source *storageUpgradeSource, repo *SidecarMigrationRepo) error {
+	if repo.Stays != nil {
+		return nil
+	}
+	store := source.service.Backend().BlobStore()
+	cluster, err := store.FirstCluster()
+	if err != nil {
+		return err
+	}
+	home, _, err := ReadEvsRepoObject(ctx, cluster, repo.RepoId)
+	if errors.Is(err, ErrEvsRepoNotFound) {
+		// nobody has written to it
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch home.GetState() {
+	case protocol.EvsRepoState_EVS_REPO_DELETED, protocol.EvsRepoState_EVS_REPO_SHREDDING, protocol.EvsRepoState_EVS_REPO_SHREDDED,
+		protocol.EvsRepoState_EVS_REPO_MOVED:
+		// what is left of it goes
+		return nil
+	}
+	repo.WholeArrival = home.GetMovedGkmFloor() != 0
+	for _, family := range storageUpgradeCountedFamilies() {
+		held := cluster
+		if family == string(EvsMirrorSegments) {
+			if held, err = store.SegmentCluster(); err != nil {
+				return err
+			}
+		}
+		prefix := family + "/" + EvsKeyId(repo.RepoId) + "/"
+		for after, more := "", true; more; {
+			var infos []*BlobInfo
+			if infos, more, err = held.List(ctx, prefix, after, storageUpgradeRepoListCount); err != nil {
+				return err
+			}
+			for _, info := range infos {
+				after = info.Key
+				repo.ObjectCount += 1
+				repo.ByteCount += info.ByteCount
+				repo.WholeArrival = repo.WholeArrival || family == "reseed"
+			}
+		}
+	}
+	return nil
 }
 
 // Whether a store answered that it holds no such repo.

@@ -328,8 +328,10 @@ func TestUrListenersActsAndOptions(t *testing.T) {
 	if hides := fake.callsOf(sidecar.DaemonMethodListenersHide); len(hides) != 1 || hides[0].confirmed {
 		t.Errorf("hides %+v", hides)
 	}
-	if code := cli.main(context.Background(), []string{"ur", "listeners", "hide", "nothing"}); code == urExitOk {
-		t.Error("a hide of no port went")
+	for _, args := range [][]string{{"hide", "nothing"}, {"label", "nothing", "shop"}} {
+		if code := cli.main(context.Background(), append([]string{"ur", "listeners"}, args...)); code != urExitUsage {
+			t.Errorf("%v names no port: exit %d", args, code)
+		}
 	}
 	// --all asks live, then reads the answer with the own view
 	before := len(fake.taken())

@@ -105,9 +105,10 @@ func TestAnswerClosesFromAnApprovingDeviceAlone(t *testing.T) {
 		{name: "another sidecar's harness", request: others, answer: net.closesDenial(others, net.phone, harness)},
 		{name: "a denial by its member, not asked", request: others, answer: net.closesDenial(others, net.phone, device)},
 		{name: "a cancel by its member, not asked", request: others, answer: net.closesCancel(others, net.phone, net.phone.sidecarId), closes: true},
-		{name: "an ephemeral requester's own cancel", request: briefs, answer: net.closesCancel(briefs, brief, brief.sidecarId), closes: true},
-		{name: "a stranger's cancel in an ephemeral requester's name", request: briefs, answer: net.closesCancel(briefs, stranger, brief.sidecarId)},
-		{name: "an ephemeral requester's own denial", request: briefs, answer: net.closesDenial(briefs, brief, device)},
+		{name: "the requester's own cancel, which approves nothing", request: briefs, answer: net.closesCancel(briefs, brief, brief.sidecarId), closes: true},
+		{name: "a stranger's cancel in the requester's name", request: briefs, answer: net.closesCancel(briefs, stranger, brief.sidecarId)},
+		{name: "a read_only device's cancel of another's request", request: briefs, answer: net.closesCancel(briefs, readOnly, readOnly.sidecarId)},
+		{name: "the requester's own denial, which approves nothing", request: briefs, answer: net.closesDenial(briefs, brief, device)},
 	} {
 		if closes := recordAnswerCloses(auth, test.request, test.answer); closes != test.closes {
 			t.Errorf("%s closes the request: %t", test.name, closes)

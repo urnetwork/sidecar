@@ -1,0 +1,18 @@
+ur erase: erase what is here of a network whose account was deleted
+
+After you deleted an account elsewhere, this erases what this computer still
+keeps of its network, the keys first, for good. It says what isn't saved, asks
+for your yes, and then has the server confirm that the account is gone: offline,
+or for an account that still stands, it erases nothing. Other networks here
+stay, and so do folders that you opened from its repositories. For an account
+that still stands, use ur logout.
+
+Examples:
+  ur erase
+      erases what is left, after your yes
+  ur erase --network=plum-home
+      only that network, where this computer is in several
+
+See also:
+  ur logout
+  ur account delete

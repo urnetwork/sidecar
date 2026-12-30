@@ -32,7 +32,8 @@ import (
 )
 
 // The record at place: this process's cache, else its batch, else its container through pidx/ (RecordLocator).
-// ErrEvsRecordEvacuated only when pidx/ names no container either.
+// ErrEvsRecordEvacuated only when pidx/ names no container either: the kept log page that named place may be from before
+// the repo moved away and came back, so the ref's pages are read anew from here on (readPushes.placedAnew).
 func (self *EvsEngine) readRecordAt(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error) {
 	record, err := ReadRecord(ctx, self.records, cluster, place)
 	if !errors.Is(err, ErrEvsRecordEvacuated) {
@@ -40,6 +41,9 @@ func (self *EvsEngine) readRecordAt(ctx context.Context, cluster sidecar.BlobClu
 	}
 	recordBytes, err := self.locator.ReadRecord(ctx, cluster, repoId, refId, place)
 	if err != nil {
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			self.folder.LogPages().Forget(cluster.ClusterId(), repoId, refId)
+		}
 		return nil, err
 	}
 	// a container holds a format-2 record without its staged bytes and with its purge list, which a format-2
@@ -50,6 +54,16 @@ func (self *EvsEngine) readRecordAt(ctx context.Context, cluster sidecar.BlobClu
 	}
 	self.records.Put(cluster.ClusterId(), place, recordBytes)
 	return record, nil
+}
+
+// DropIndex.Body of a version whose entry may come from a kept log page: where its record is found nowhere the ref's pages
+// are read anew from here on, as readRecordAt has it, and the caller's next try finds the DROP.
+func (self *EvsEngine) dropBody(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, version uint64, entry *sidecar.EvsWindowEntry) (*DropBody, error) {
+	body, err := self.dropIndex.Body(ctx, cluster, repoId, refId, version, entry)
+	if errors.Is(err, ErrEvsRecordEvacuated) {
+		self.folder.LogPages().Forget(cluster.ClusterId(), repoId, refId)
+	}
+	return body, err
 }
 
 // The record's bytes at place, as its batch held them, for a push record a read serves whole.
@@ -144,6 +158,68 @@ func (self *readPushes) at(version uint64) (*readPush, error) {
 	return push, nil
 }
 
+// Whether the log page as the store holds it now puts the push elsewhere, whose record was found nowhere: the push then
+// has that place. A repo that moved away and came back has its versions in other batches, and a process that kept a page
+// from before isn't told. An error where the store didn't answer for the page, which says nothing of the record.
+func (self *readPushes) placedAnew(push *readPush) (bool, error) {
+	if windowEntryAt(self.head, push.version) != nil {
+		return false, nil
+	}
+	page, err := self.engine.readLogPage(self.ctx, self.cluster, self.repoId, self.refId, EvsLogPageOf(push.version))
+	if readFindsNothing(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	entry, _, ok := page.At(push.version)
+	if !ok || !entry.Names(push.entry.PushId, push.statement.Sha256) || placesEqual(entry.Place, push.entry.Place) {
+		return false, nil
+	}
+	push.entry = entry
+	return true, nil
+}
+
+// Reads the push's record, or for part from 1 that part's, by its place, and once more where the push is placed anew. A
+// part's place is its seal's to say, which this process may have kept from before the repo moved too: it is read again at
+// the push's new place first.
+func (self *readPushes) readPlaced(push *readPush, part int, read func(place *protocol.EvsPlace) error) error {
+	placed := func() error {
+		if part == 0 {
+			return read(push.entry.Place)
+		}
+		if len(push.sealParts) < part {
+			return fmt.Errorf("%w: part %d of a seal of %d", ErrEvsStatementMismatch, part, len(push.sealParts))
+		}
+		return read(push.sealParts[part-1].Place)
+	}
+	err := placed()
+	if !errors.Is(err, sidecar.ErrBlobNotFound) {
+		return err
+	}
+	anew, anewErr := self.placedAnew(push)
+	if anewErr != nil {
+		return anewErr
+	}
+	if !anew {
+		return err
+	}
+	if 0 < part {
+		push.recordRead, push.sealParts = false, nil
+		if err := self.readRecord(push); err != nil {
+			return err
+		}
+	}
+	return placed()
+}
+
+// Whether err says that the store holds nothing, or nothing of the push, where a page or a record was looked for. Any
+// other is a look that the store didn't answer, which its caller must not take for that.
+func readFindsNothing(err error) bool {
+	return errors.Is(err, sidecar.ErrBlobNotFound) || errors.Is(err, ErrEvsRecordEvacuated) || errors.Is(err, ErrEvsStatementMismatch) ||
+		errors.Is(err, ErrEvsLogPageInvalid) || errors.Is(err, sidecar.ErrEvsPushInvalid)
+}
+
 // The push's record at its entry's place: its statement and, for a one-part push, its checked changes, or for a seal
 // its parts. A one-part push this process holds checked, as the look for the path's newest left it, is not checked again.
 func (self *readPushes) readRecord(push *readPush) error {
@@ -155,7 +231,11 @@ func (self *readPushes) readRecord(push *readPush) error {
 		push.statement, push.payload, push.recordRead = checked.statement, checked.payload, true
 		return nil
 	}
-	record, err := self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, push.entry.Place)
+	var record *sidecar.EvsBatchRecord
+	err := self.readPlaced(push, 0, func(place *protocol.EvsPlace) (err error) {
+		record, err = self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, place)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -213,13 +293,30 @@ func (self *readPushes) statementOf(entry *sidecar.EvsWindowEntry, statementByte
 	return statement, nil
 }
 
-// One part of a sealed push, read once and matched to the seal's root for it.
+// One part of a sealed push, read once and matched to the seal's root for it. One that this process holds checked, as the
+// look for the path's newest left it, is not checked again.
 func (self *readPushes) checkedPart(push *readPush, part int) (*sidecar.EvsCheckedPart, error) {
 	if checked, ok := push.checkedParts[part]; ok {
 		return checked, nil
 	}
-	sealPart := push.sealParts[part]
-	record, err := self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, sealPart.Place)
+	checked, err := self.readPart(push, part)
+	if err != nil {
+		return nil, err
+	}
+	push.checkedParts[part] = checked
+	return checked, nil
+}
+
+// checkedPart's read, which keeps nothing in the push.
+func (self *readPushes) readPart(push *readPush, part int) (*sidecar.EvsCheckedPart, error) {
+	if kept := self.engine.records.checkedPart(self.cluster.ClusterId(), push.sealParts[part], push.statement); kept != nil {
+		return kept.part, nil
+	}
+	var record *sidecar.EvsBatchRecord
+	err := self.readPlaced(push, part+1, func(place *protocol.EvsPlace) (err error) {
+		record, err = self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, place)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -238,10 +335,9 @@ func (self *readPushes) checkedPart(push *readPush, part int) (*sidecar.EvsCheck
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
 	}
-	if checked.Root != sealPart.ChangesRoot {
+	if checked.Root != push.sealParts[part].ChangesRoot {
 		return nil, fmt.Errorf("%w: a part whose changes_root the seal does not name", ErrEvsStatementMismatch)
 	}
-	push.checkedParts[part] = checked
 	return checked, nil
 }
 

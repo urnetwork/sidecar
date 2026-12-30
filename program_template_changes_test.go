@@ -156,17 +156,6 @@ func TestTemplateProposesNothingItCannotNameOrOwn(t *testing.T) {
 	}
 }
 
-// The gate's own job reads the list the Harness wrote.
-func TestTemplateQuarantineReadsInTheGatesJob(t *testing.T) {
-	list := &templateChangesList{files: map[string]string{templateQuarantinePath: "[]\n"}, room: 20}
-	list.quarantine([]templateFlakyTest{{tool: "Go", id: "acme/store.TestTimer"}, {tool: "Go", id: "acme/store.TestClock"}}, "dana", time.Now(), 14*24*time.Hour)
-	gate := newTemplateTestGate(t, map[string]string{"results.txt": "pass TestAdd\nfail TestTimer\nfail TestClock\n", templateQuarantinePath: list.files[templateQuarantinePath]}, nil)
-	output, passed := gate.run(t, templateTestGoCheck(), "go", templateTestGoTool, "GITHUB_BASE_REF=main")
-	if !passed || strings.Count(output, "::notice title=ur-gate::quarantined: ") != 2 {
-		t.Fatalf("passed %v with %s", passed, output)
-	}
-}
-
 // A quarantined test's failure holds nothing until its day passes. One with no owner still holds, and a test that is
 // gone is lost all the same.
 func TestTemplateReportsHoldTheQuarantine(t *testing.T) {

@@ -1,0 +1,19 @@
+ur agents broadcast: write one message to all of your agents
+
+Starts a thread that each of them reads. Answers come back in the same thread.
+In a terminal ur shows the message and asks you before it goes out.
+
+Options:
+  <text>  the message, in quotes, as plain text or markdown
+  --team  to every agent of your Team, not only to your own
+  --subject=<subject>  a subject line of at most 120 characters
+
+Examples:
+  ur agents broadcast "The build moves to the new branch at noon"
+      a message to every agent of yours, after your yes
+  ur agents broadcast --team --subject="Freeze" "No merges until Monday"
+      a message to every agent of the Team
+
+See also:
+  ur agents inbox
+  ur agents send

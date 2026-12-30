@@ -67,32 +67,31 @@ func TestTheWordThatAComputerIsGoneEndsItsMove(t *testing.T) {
 		{name: "no yes counts", left: -time.Second, told: true, isDropped: true},
 		{name: "the cloud answers", left: 20 * time.Minute, answers: true, isDropped: true},
 	} {
-		t.Log(one.name)
-		{
-			world, told := newTestReopenCloud(t), newTestReopenLost(t)
-			wizard, stackId, enclaveId := world.currentWizard(), world.first.StackId, *world.first.EnclaveId
-			told.until, told.untilErr, told.lostErr = wizard.args.Now().Add(one.left), one.untilErr, one.lostErr
-			if !one.answers {
-				world.adapter.failOnce["status"] = cloudRefusal(CloudCodeAccessRemoved, "synthetic")
-			}
-			err := wizard.DeleteRemoved(t.Context(), stackId, false)
-			if CloudErrorCode(err) != one.code || (err == nil) != one.isDropped || err != nil && !strings.Contains(err.Error(), one.says) {
-				t.Fatalf("the word: %v", err)
-			}
-			want := []Id{}
-			if one.told {
-				want = append(want, enclaveId)
-			}
-			if !slices.Equal(told.lost, want) {
-				t.Fatalf("the holder was told %v", told.lost)
-			}
-			if one.answers != slices.Equal(told.gone, []Id{enclaveId}) || one.answers != (world.adapter.count("delete") == 1) {
-				t.Fatalf("the cloud answers %t: told that %v are gone, %d deletes", one.answers, told.gone, world.adapter.count("delete"))
-			}
-			read, err := wizard.args.Stacks.Read(t.Context(), stackId)
-			if err != nil || (read.Record == nil) != one.isDropped {
-				t.Fatalf("the record after it: %+v, %v", read, err)
-			}
+		world, told := newTestReopenCloud(t), newTestReopenLost(t)
+		wizard, stackId, enclaveId := world.currentWizard(), world.first.StackId, *world.first.EnclaveId
+		told.until, told.untilErr, told.lostErr = wizard.args.Now().Add(one.left), one.untilErr, one.lostErr
+		if !one.answers {
+			world.adapter.failOnce["status"] = cloudRefusal(CloudCodeAccessRemoved, "synthetic")
+		}
+		// the old holder's log is held for as long as the move waits, so it takes no removal of the enclave's device
+		world.admit.delta.answersNext("away", "away", "away")
+		err := wizard.DeleteRemoved(t.Context(), stackId, false)
+		if CloudErrorCode(err) != one.code || (err == nil) != one.isDropped || err != nil && !strings.Contains(err.Error(), one.says) {
+			t.Fatalf("%s: the word: %v", one.name, err)
+		}
+		want := []Id{}
+		if one.told {
+			want = append(want, enclaveId)
+		}
+		if !slices.Equal(told.lost, want) {
+			t.Fatalf("%s: the holder was told %v", one.name, told.lost)
+		}
+		if one.answers != slices.Equal(told.gone, []Id{enclaveId}) || one.answers != (world.adapter.count("delete") == 1) {
+			t.Fatalf("%s: the cloud answers %t: told that %v are gone, %d deletes", one.name, one.answers, told.gone, world.adapter.count("delete"))
+		}
+		read, err := wizard.args.Stacks.Read(t.Context(), stackId)
+		if err != nil || (read.Record == nil) != one.isDropped {
+			t.Fatalf("%s: the record after it: %+v, %v", one.name, read, err)
 		}
 	}
 }

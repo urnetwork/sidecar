@@ -619,6 +619,36 @@ func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
 	}
 }
 
+// The source stands from a device's first start, in no network yet, so that the look-ups of its kinds stand too
+// (DESIGN-COMPUTE §11.7's "The device's source"). It offers such a device no machine and files nothing of one.
+func TestEnclaveSourceStandsBeforeANetwork(t *testing.T) {
+	testStandInsOnly(t)
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.Attest = DefaultAttestSettings()
+	settings.Attest.FetchBaseUrls = []string{}
+	settings.Enclave = DefaultEnclaveSettings()
+	settings.Enclave.Client.Provision = EnclaveBrokerProvision
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	device := newTestRunningSidecar(t, instance, nil, settings)
+	launch, err := device.EnclaveLauncher()
+	if err != nil {
+		t.Fatalf("the launcher of a device in no network: %v", err)
+	}
+	if again, err := device.EnclaveLauncher(); err != nil || again != launch {
+		t.Errorf("asked again it is another launcher: %v", err)
+	}
+	if machines, err := launch.Machines(t.Context()); err == nil || len(machines) != 0 {
+		t.Errorf("it offers %d machines, %v", len(machines), err)
+	}
+	host := launch.host.(*EnclaveProvisioner)
+	if host.recorder == nil || host.stops == nil {
+		t.Fatal("its source has no record to file in")
+	}
+	if refs, err := host.recorder.Append(&RecordDraft{Kind: RecordKindEnclave}); !errors.Is(err, ErrSidecarStoreLocked) || len(refs) != 0 {
+		t.Errorf("in no network it filed %d entries, %v", len(refs), err)
+	}
+}
+
 // The words of err, which must be a build's without a provider.
 func testEnclaveRefusal(t *testing.T, err error) string {
 	t.Helper()

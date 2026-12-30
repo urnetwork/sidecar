@@ -66,7 +66,7 @@ func urProgramScheduleDraft(options docopt.Opts) (*sidecar.ProgramPageScheduleRe
 		if number := urOptionString(options, choice.key); number != "" {
 			amount, err := strconv.ParseUint(number, 10, 64)
 			if err != nil {
-				return nil, fmt.Errorf("%s needs a whole amount in nano-USD", choice.key)
+				return nil, fmt.Errorf("%s needs a whole number, 1000000000 for $1.00", choice.key)
 			}
 			*choice.dest = amount
 		}
@@ -87,7 +87,6 @@ func urProgramScheduleText(program sidecar.Id, sheet *sidecar.ProgramPageSchedul
 	for _, line := range sheet.Approval.Lines() {
 		fmt.Fprintln(&text, sidecar.HarnessSanitizeLine(line))
 	}
-	fmt.Fprintf(&text, "Up to %d nano-USD per run and %d per month.\n", sheet.Approval.RunBudget.Amount, sheet.Approval.MonthBudget.Amount)
 	fmt.Fprintln(&text, "Missed runs outside the catch-up window are skipped. Actions outside this approval and outward actions after untrusted input wait for you.")
 	return text.String(), nil
 }

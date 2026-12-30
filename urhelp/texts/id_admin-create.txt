@@ -1,0 +1,13 @@
+ur id admin-create: make the addresses that a network has to have
+
+Makes admin@, postmaster@ and abuse@ of your network, or repairs them, after
+your yes. Other mail servers write there when something is wrong. The mail goes
+to the owner's mailbox, and in a Team to one inbox that every owner and admin
+reads.
+
+Examples:
+  ur id admin-create
+      the three addresses, after your yes
+
+See also:
+  ur id ls

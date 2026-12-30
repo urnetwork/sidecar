@@ -581,14 +581,18 @@ func fs145AppKept(ctx context.Context, world *fs145World, name string, deleteSto
 		return err
 	}
 	record := world.world.Stacks().Record(stackId)
+	_, before, err := fsCloudStackOf(world.fsCloudWorld, record.Cloud, name)
+	if err != nil || before == nil {
+		return fmt.Errorf("%s before a delete: %+v, %v", name, before, err)
+	}
 	err = fs145AppDelete(ctx, world, stackId, deleteStore)
 	var refusal *Fs145AppError
 	if !errors.As(err, &refusal) || refusal.Code != code || refusal.Message == "" {
 		return fmt.Errorf("the delete of %s, the store too %t, was not refused %s: %w", name, deleteStore, code, err)
 	}
 	_, held, err := fsCloudStackOf(world.fsCloudWorld, record.Cloud, name)
-	if err != nil || held == nil || held.VmDeleted || held.State != sidecartest.FakeCloudRunning {
-		return fmt.Errorf("%s after a refused delete: %+v, %v", name, held, err)
+	if err != nil || held == nil || held.VmDeleted || held.DiskDeleted || held.State != before.State {
+		return fmt.Errorf("%s after a refused delete: %+v, %v, was %+v", name, held, err, before)
 	}
 	return nil
 }
@@ -614,7 +618,8 @@ func fs145AppGone(ctx context.Context, world *fs145World, name string, deleteSto
 }
 
 // ENC-6's store rules (the file's header): Google Cloud's enclave holds the store until it moves to a device at home,
-// and AWS's until the person gives the store up. restart starts the device's daemon again while the first holds it.
+// and AWS's, stopped meanwhile, until the person gives the store up. restart starts the device's daemon again while the
+// first holds it.
 func Fs145AppStore(net *Net, app Fs145App, restart bool) *Schedule {
 	world, steps := newFs145AppWorld(app)
 	steps = append(steps,
@@ -659,13 +664,12 @@ func Fs145AppStore(net *Net, app Fs145App, restart bool) *Schedule {
 			if err := fs145AppKept(ctx, world, "second", false, sidecar.CloudCodeHoldsStore); err != nil {
 				return err
 			}
-			// stopped it has the store still, and asks the same
+			// stopped, it keeps the store on its disk, which goes by the person's word alone still
 			if err := fs145AppStop(ctx, world, "second", true); err != nil {
 				return err
 			}
-			var refusal *Fs145AppError
-			if err := fs145AppDelete(ctx, world, stackId, false); !errors.As(err, &refusal) || refusal.Code != sidecar.CloudCodeHoldsStore {
-				return fmt.Errorf("the delete of the stopped second was not refused %s: %w", sidecar.CloudCodeHoldsStore, err)
+			if err := fs145AppKept(ctx, world, "second", false, sidecar.CloudCodeHoldsStore); err != nil {
+				return err
 			}
 			// the person gives the store up, which ends the machine's device with it
 			world.world.AcceptStoreLoss(stackId)

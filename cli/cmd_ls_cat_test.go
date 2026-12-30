@@ -35,7 +35,7 @@ func TestAGuessedCommandIsNamed(t *testing.T) {
 			t.Errorf("%s: %q", guess, said)
 		}
 	}
-	if said := urGuessedCommand(strings.Fields("find . -name *.go -type f")); !strings.Contains(said, "ur find --pattern='*.go'") {
+	if said := urGuessedCommand(strings.Fields("find . -name *.go -type f")); !strings.Contains(said, "here: ur find '*.go'\n") {
 		t.Errorf("find: %q", said)
 	}
 	for _, own := range []string{"find *.go", "harness runs", "status", "ls -l /evs", "zebra"} {

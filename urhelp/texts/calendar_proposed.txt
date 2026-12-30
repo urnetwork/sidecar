@@ -1,0 +1,25 @@
+ur calendar proposed: the events an agent proposed that no calendar took
+
+Where no linked calendar can take an event, a session keeps it for you. This
+lists those events with their numbers, and with a number it does what you say.
+Your answer is never an agent's to give.
+
+Options:
+  <run>  the session, by the id that ur harness runs shows
+  <event>  the event's number in the list
+  --add  open it in this computer's calendar app, where you save it
+  --no  you don't want it
+  --undo  take your answer back
+  --out=<file>  write it to a new .ics file, or to the output with -
+
+Examples:
+  ur calendar proposed 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the events of that session
+  ur calendar proposed 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 2 --add
+      opens the second one in your calendar app
+  ur calendar proposed 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 2 --out=dinner.ics
+      writes it to a file
+
+See also:
+  ur calendar
+  ur harness

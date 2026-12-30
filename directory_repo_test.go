@@ -47,10 +47,10 @@ type testDirectoryClientOptions struct {
 	sign func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error)
 	// DirectoryClientArgs.HoldUnasked; off by default
 	holdUnasked bool
-	// The writer's cards binding in place of the world's; nil for that one
-	cards func(cards sidecar.DirectoryCards) sidecar.DirectoryCards
 	// DirectoryClientArgs.UnshownRepos; none by default
 	unshownRepos func(ctx context.Context) (map[sidecar.Id]bool, error)
+	// DirectoryClientArgs.RunsConfig, where a member's claims value is kept; none by default
+	runsConfig sidecar.DirectoryRunsConfig
 	// no network and no signer, so the client judges and writes no card or repo file
 	unbound bool
 }
@@ -81,14 +81,10 @@ func (self *testDirectoryWorld) clientWith(sidecarId sidecar.Id, writer sidecar.
 	if options.unbound {
 		networkId, sign = sidecar.Id{}, nil
 	}
-	cards := self.cards.For(sidecarId)
-	if options.cards != nil {
-		cards = options.cards(cards)
-	}
-	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
+	clientArgs := &sidecar.DirectoryClientArgs{
 		SidecarId:  sidecarId,
 		Store:      store,
-		Cards:      cards,
+		Cards:      self.cards.For(sidecarId),
 		Streams:    func() sidecar.RecordStreams { return self.streams.For(sidecarId) },
 		Auth:       auth,
 		RecordAuth: func() sidecar.RecordAuthView { return self.recordAuth.Tip() },
@@ -106,7 +102,11 @@ func (self *testDirectoryWorld) clientWith(sidecarId sidecar.Id, writer sidecar.
 		UnshownRepos:    options.unshownRepos,
 		NetworkId:       networkId,
 		Sign:            sign,
-	})
+	}
+	if options.runsConfig != nil {
+		clientArgs.RunsConfig = options.runsConfig
+	}
+	client, err := sidecar.NewDirectoryClient(clientArgs)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -716,15 +716,15 @@ func TestDirectoryMaintainReposGoesPastARepoItCannotWrite(t *testing.T) {
 	}
 }
 
-// A cards binding that refuses the push of one repo's file.
+// The directory's cards for a device whose put of one path evs refuses.
 type testDirectoryRefusingCards struct {
 	sidecar.DirectoryCards
-	refused sidecar.Id
-	err     error
+	refusedPath string
+	err         error
 }
 
 func (self *testDirectoryRefusingCards) PutCard(ctx context.Context, repoId sidecar.Id, write *sidecar.DirectoryCardWrite) (uint64, error) {
-	if write.Path == sidecar.DirectoryRepoPath(self.refused) {
+	if write.Path == self.refusedPath {
 		return 0, self.err
 	}
 	return self.DirectoryCards.PutCard(ctx, repoId, write)
@@ -741,18 +741,19 @@ func TestDirectoryMaintainReposGoesPastARefusedAppend(t *testing.T) {
 	}
 	world.directoryFixture.Repos[world.directoryId].Admins[0].At = world.directoryAuth.Tip().Pin().GetVersion() + 1
 	world.publish()
-	refusing := &testDirectoryRefusingCards{err: errors.New("the push was refused")}
 	// the first in the state's own order, so every other comes after it
+	refused := sidecar.Id{}
 	for _, repo := range world.directoryAuth.Tip().Repos() {
 		if repos[repo.RepoId] {
-			refusing.refused = repo.RepoId
+			refused = repo.RepoId
 			break
 		}
 	}
-	device := world.deviceWith(writer, &testDirectoryClientOptions{cards: func(cards sidecar.DirectoryCards) sidecar.DirectoryCards {
-		refusing.DirectoryCards = cards
-		return refusing
-	}})
+	device := world.device(writer)
+	refusing := &testDirectoryRefusingCards{
+		DirectoryCards: world.cards.For(writer.sidecarId), refusedPath: sidecar.DirectoryRepoPath(refused), err: errors.New("the push was refused"),
+	}
+	device.client.Bind(refusing, nil)
 	device.mustSync(t)
 	writes, err := device.client.MaintainRepos(t.Context())
 	if !errors.Is(err, refusing.err) {
@@ -762,7 +763,7 @@ func TestDirectoryMaintainReposGoesPastARefusedAppend(t *testing.T) {
 	for _, write := range writes {
 		written[sidecar.Id(write.Item.GetWhere().GetRepoId())] = true
 	}
-	if len(writes) != len(repos)-1 || len(written) != len(writes) || written[refusing.refused] {
+	if len(writes) != len(repos)-1 || len(written) != len(writes) || written[refused] {
 		t.Fatalf("%d of %d other repos announced", len(writes), len(repos)-1)
 	}
 }

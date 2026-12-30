@@ -1,0 +1,22 @@
+ur git status: what has changed, and what the next commit has
+
+What is staged, what is changed and not staged, new files, and how far your
+branch is ahead of the one it follows or behind it. In a merge it also shows the
+files in a conflict.
+
+Options:
+  -s | --short  one line for each file
+  -b | --branch  with the branch, in the short form
+  --porcelain  the short form for a program, which never changes
+  --long  the long form, which it is anyway
+
+Examples:
+  ur git status
+      what has changed
+  ur git status -sb
+      the same in few lines
+
+See also:
+  ur git diff
+  ur git add
+  ur git commit

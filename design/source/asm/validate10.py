@@ -52,10 +52,13 @@ def owning_section(code):
 wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and owning_section(k.split('-')[1]) not in v[0].split(':')[0]]
 inv = sorted(int(k.split('-')[1]) for k in defs if k.startswith('I-'))
 # references to undefined ids anywhere in the doc (outside code)
-# Only actual definitions in the two companion documents resolve their own identifiers.
+# Only actual definitions in the three companion documents resolve their own identifiers.
+# A D-UI- row carries who took it and when in its first cell: "| D-UI-62 (taken 2026-12-23, UI-115) |".
 companion_ids = set(re.findall(r'^\| (Q-UI-\d+(?= \|)|D-UI-\d+)\b', (design.parent.parent / 'DESIGN-UI.md').read_text(), re.M))
 compute_doc = (design.parent.parent / 'DESIGN-COMPUTE.md').read_text()
 companion_ids.update(re.findall(r'^\*\*(D-[A-Z]+-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
+names_doc = (design.parent.parent / 'DESIGN-NAMES.md').read_text()
+companion_ids.update(re.findall(r'^\| (Q-NAME-\d+) \|', names_doc, re.M))
 program_refs = set(re.findall(r'^#{2,4} (29(?:\.\d+)*)[. ]', compute_doc, re.M))
 undefined = collections.Counter()
 for k, l in enumerate(lines):
@@ -365,13 +368,15 @@ for source in ('DESIGN-COMPUTE.md', 'DESIGN-UI.md', 'design/reports/Cathedral en
         match = re.match(r'^(?:- )?\*\*(Q-[A-Z]+-\d+)\b.*\*(?:Answer|Decided)', line)
         if not match:
             match = re.match(r'^\| (Q-UI-\d+) \|.*\*\*(?:Decided|Answered)', line)
-        if not match and source == 'DESIGN-COMPUTE.md':
-            # its Appendix B keeps the answer of a question whose section was taken out
-            match = re.match(r'^\| (Q-[A-Z]+-\d+) \| §\d+ \|.*\| \([a-z]\), decided by the owner \(CO-\d+\)', line)
         if not match:
             match = re.match(r'^\s*- \*\*(Q-CATH-\d+)[,:]', line)
         if match:
             companion_answers[match[1]] = source
+        # A question whose section left DESIGN-COMPUTE.md keeps its answer in Appendix B's row, which names the
+        # owner's statement that decided it (Q-GPLAN-1: CO-109). It settles the question for that statement alone.
+        match = re.match(r'^\| (Q-[A-Z]+-\d+) \| §[^|]*\|[^|]*\| \([a-z]\), decided by the owner \((CO-\d+)\)', line)
+        if match and source == 'DESIGN-COMPUTE.md':
+            companion_refs.add((match[2], match[1]))
         # Q-OB references are to the onboarding review. Verify the attribution against the
         # very same owner statement, without treating a quotation as a local question.
         statement = re.match(r'^(?:\| |> )((?:CO|UI)-\d+)\b', line)
@@ -660,7 +665,7 @@ LATE_DATES.update({
     1102: '2026-12-23',
     **{_n: '2026-12-23' for _n in range(1120, 1156)}, 1156: '2026-12-24', 1157: '2026-12-24', 1158: '2026-12-24', 1159: '2026-12-24', 1160: '2026-12-24', 1161: '2026-12-24', 1162: '2026-12-24', 1163: '2026-12-24', 1164: '2026-12-24', 1165: '2026-12-24', 1166: '2026-12-24', 1167: '2026-12-24', 1168: '2026-12-24', 1169: '2026-12-24', 1170: '2026-12-24', 1171: '2026-12-24', 1172: '2026-12-24', 1173: '2026-12-24', 1174: '2026-12-24', 1175: '2026-12-24', 1176: '2026-12-24', 1177: '2026-12-24', 1178: '2026-12-24', 1179: '2026-12-24', 1180: '2026-12-24', 1181: '2026-12-24', 1182: '2026-12-24', 1183: '2026-12-24', 1184: '2026-12-24', 1185: '2026-12-24', 1186: '2026-12-24', 1187: '2026-12-24', 1188: '2026-12-24', 1189: '2026-12-24', 1190: '2026-12-24', 1191: '2026-12-24', 1192: '2026-12-24', 1193: '2026-12-24', 1194: '2026-12-24', 1195: '2026-12-24', 1196: '2026-12-24', 1197: '2026-12-24', 1198: '2026-12-24', 1199: '2026-12-24', 1200: '2026-12-24', 1201: '2026-12-24', 1202: '2026-12-24', 1203: '2026-12-24', 1204: '2026-12-24', 1205: '2026-12-24', 1206: '2026-12-24', 1207: '2026-12-24', 1208: '2026-12-24', 1209: '2026-12-24', 1210: '2026-12-24', 1211: '2026-12-24', 1212: '2026-12-24', 1213: '2026-12-24', 1214: '2026-12-24', 1215: '2026-12-24', 1216: '2026-12-24', 1217: '2026-12-24', 1218: '2026-12-24', 1219: '2026-12-24', 1220: '2026-12-24', 1221: '2026-12-24', 1222: '2026-12-24', 1223: '2026-12-24', 1224: '2026-12-24', 1225: '2026-12-24', 1226: '2026-12-24', 1227: '2026-12-24', 1228: '2026-12-24', 1229: '2026-12-24', 1230: '2026-12-24', 1231: '2026-12-24', 1232: '2026-12-24', 1233: '2026-12-24', 1234: '2026-12-24', 1235: '2026-12-24', **{_n: '2026-12-24' for _n in range(1236, 1297)}, **{_n: '2026-12-25' for _n in range(1297, 1411)}, **{_n: '2026-12-26' for _n in range(1411, 1457)}, **NUMBERS['DATES'],
 })
-idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\1 \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6]|2[234567])) \|', doc, re.M)
+idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\1 \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6]|2[2-9]|3[01])) \|', doc, re.M)
 out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, MAXD + 1) if n not in RESERVED],
                         'dates_ok': all(d == ('2026-11-03' if int(n) <= 111 else '2026-11-04' if int(n) <= 145 else '2026-11-05' if int(n) <= 187 else '2026-11-06' if int(n) <= 196 else '2026-11-09' if int(n) == 197 else LATE_DATES.get(int(n))) for n, d in idx_rows),
                         'known_gaps_heading': '### Known gaps' in doc,

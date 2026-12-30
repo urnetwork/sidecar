@@ -1,0 +1,23 @@
+ur keychain start-over: go on as a new device when the keys are lost
+
+For a network whose keys this computer lost, when you have neither your 12 words
+nor the pass. Another device of yours, or an admin of your Team, has to be able
+to let this one in as a new device: ur asks you that first, and changes nothing
+if there is none. What only the old device had can't be read again. After your
+yes, run ur login, and once this computer is in, revoke the old device.
+
+Options:
+  --undo  bring the old device back, with your 12 words or the pass it had, as
+      long as nobody has let the new one in. What the new one stored since is
+      deleted
+
+Examples:
+  ur keychain start-over
+      gives the old device up, after two questions
+  ur keychain start-over --undo
+      takes that back, when the 12 words turned up
+
+See also:
+  ur keychain recover
+  ur login
+  ur devices revoke

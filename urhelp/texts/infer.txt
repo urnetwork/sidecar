@@ -1,0 +1,27 @@
+ur infer: ask a model one question, and print its answer
+
+Sends one prompt to a model, here or remote, prints the answer as it comes, and
+keeps the call in your record. A local model costs nothing and sends nothing
+out. Before the first call to a remote one ur shows who can read your work, and
+asks you. Status 1 says that there was no whole answer.
+
+Options:
+  --model=<name>  the model, as ur models lists it, such as
+      local-gemma-4-e4b-off
+  --reasoning=<effort>
+      how long it thinks, for a name with no effort at its end: off, minimal,
+      low, medium, high, xhigh or max; the model's own if left out
+  --file=<path>  a text file to send after the prompt; - reads standard input
+  <prompt>  the question, in quotes
+
+Examples:
+  ur infer --model=local-gemma-4-e4b-off "Say hello in Dutch"
+      one prompt to a model on this computer
+  ur infer --model=local-gemma-4-e4b-off --file=notes.txt "Sum this up"
+      the prompt, then the file's text
+  git log -5 | ur infer --model=local-gemma-4-e4b-off --file=- "What changed?"
+      the same with what comes through the pipe
+
+See also:
+  ur models
+  ur harness

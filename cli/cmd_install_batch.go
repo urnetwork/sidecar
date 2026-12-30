@@ -76,7 +76,7 @@ func urInstallSkip(options docopt.Opts, harness string) string {
 }
 
 // Use the same candidate list for scripts and people. The weak rows never enter an automatic selection.
-func urInstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, names []string, home, state string, skills *urInstallSkills) ([]string, error) {
+func urInstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, names []string, home, state string, skills *urInstallSkills, helper *urInstallTunHelper) ([]string, error) {
 	if len(names) > 0 {
 		var picked []string
 		for _, row := range urHarnessLocations() {
@@ -92,7 +92,7 @@ func urInstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, names
 		return picked, nil
 	}
 	rows, notes := cli.findHarnesses(home)
-	if len(rows) == 0 && len(skills.available) == 0 {
+	if len(rows) == 0 && len(skills.available) == 0 && helper.place == nil {
 		cli.printf("No harness this release sets up was found.\n%s", notes)
 		return nil, nil
 	}
@@ -137,16 +137,20 @@ func urInstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, names
 	if err := skills.addRows(ctx, cli, &list); err != nil {
 		return nil, err
 	}
+	helper.addRow(cli, home, &list)
 	if len(list.rows) == 0 {
 		cli.printf("%s", list.notes)
 		return nil, nil
 	}
 	list.title = fmt.Sprintf("ur install found %d harnesses on this computer. Pick the ones to set up:", harnesses)
+	if harnesses == 0 && len(skills.choices) == 0 {
+		list.title = "No harness this release sets up was found. Pick what to set up:"
+	}
 	picked, err := list.pick(ctx, cli, "install", urOptionBool(options, "--all") || urOptionBool(options, "--dry-run"))
 	if err == nil {
-		picked = skills.selections(picked)
+		picked = helper.selections(skills.selections(picked))
 	}
-	if err == nil && len(picked) == 0 && len(skills.selected) == 0 {
+	if err == nil && len(picked) == 0 && len(skills.selected) == 0 && !helper.picked {
 		cli.printf("Nothing set up; nothing written.\n")
 	}
 	return picked, err
@@ -178,7 +182,7 @@ func urInstallInterrupted(done []string, count int) error {
 }
 
 // Keep later plans live when a peer fails. Declines and errors release every uncommitted grant.
-func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller, names []string, home, state, urPath string, required bool, note string, readRule sidecar.ComputeModelRule, skills *urInstallSkills) error {
+func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller, names []string, home, state, urPath string, required bool, note string, readRule sidecar.ComputeModelRule, skills *urInstallSkills, helper *urInstallTunHelper) error {
 	dryRun := urOptionBool(options, "--dry-run")
 	yes := urOptionBool(options, "--yes")
 	if len(skills.selected) > 0 && (yes || dryRun || urOptionBool(options, "--all")) {
@@ -255,14 +259,18 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 	if err := skills.preview(cli); err != nil {
 		return err
 	}
-	if changed > 0 || len(skills.reviews) > 0 {
+	helper.preview(ctx, cli)
+	if changed > 0 || len(skills.reviews) > 0 || helper.picked {
 		question := fmt.Sprintf("Write these changes to %d harnesses' files and seal them?", changed)
 		if changed == 1 {
 			question = "Write these changes to 1 harness's files and seal them?"
 		}
 		if len(skills.reviews) > 0 {
 			question = skills.question(changed)
+		} else if changed == 0 {
+			question = ""
 		}
+		question = helper.question(question)
 		ok, err := urInstallConfirm(cli, yes, question)
 		if err != nil {
 			return err
@@ -303,6 +311,7 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 	if err := skills.request(ctx, cli); err != nil {
 		failures = append(failures, err)
 	}
+	helper.install(ctx, cli)
 	if len(failures) > 0 && len(names) > 0 {
 		cli.printf("%d of %d set up.\n", len(done), len(names))
 	}

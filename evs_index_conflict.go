@@ -19,7 +19,8 @@
 //	            refusal to the index, the 507's Retry-After its wait: §11.14's limit row holds whole on a cluster at
 //	            §19.9's cohort limit (owner decision 620; QD-1118), so an off goes in steps there and an eraser's
 //	            re-entry and CLOSUREs wait, a deletion never blocked for an index reason, and builds, merges, roll-ups
-//	            and the backfill leave their state for the next tick on it as on any refusal
+//	            and the backfill leave their state for the next tick on it as on any refusal. A push of removals alone goes
+//	            again once without its index files, left to the backfill, as a DROP does without its rewrites (QD-1088)
 //
 // A refusal's text names its kind and never a path (I-13). On every leg but ios_extension.
 
@@ -69,6 +70,16 @@ func evsIndexRebuilds(err error, plan *EvsWritePlan) bool {
 		}
 	}
 	return true
+}
+
+// Whether the storage limit refused a push for the index files the hook added to it alone: writes, what its writer asked
+// for, are all removals, which the limit accepts (§11.13's limit row).
+func evsIndexAtLimit(err error, plan *EvsWritePlan, writes []*EvsPathWrite) bool {
+	if plan == nil || !plan.indexHooked || slices.ContainsFunc(writes, func(write *EvsPathWrite) bool { return !write.Remove }) {
+		return false
+	}
+	var refusal *indexRefusal
+	return errors.As(indexRefusalOfEvs(err), &refusal) && refusal.kind == indexRefusalQuota
 }
 
 // What an index push's write through EvsRepo came to, as indexRefStore's typed refusal: a path conflict, evs's or the

@@ -66,9 +66,8 @@ func init() {
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer [--network=<net>]\n  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
 			urMailTlsUsage + "\n" + urMailWaitingUsage + "\n" + urMailDeletionsUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
-		examples: urMailExamples,
-		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
-		run:      runUrMail,
+		summary: "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
+		run:     runUrMail,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailMethods)
 	urStatusSections = append(urStatusSections, printUrStatusMail)
@@ -94,24 +93,6 @@ var (
 	// The core refused the choice of this device.
 	errUrMailReceiveNotHere = errors.New("this device can't receive the network's mail now, and nothing was changed: another of its devices still receives, or this one doesn't hold the network's storage. Turn mail off on that device, or try again once this one is online")
 )
-
-// ur mail --help's examples. <id> is what ls, search and waiting show first on each line.
-const urMailExamples = "  ur mail address add bo                          make the address bo, and turn mail on\n" +
-	"  ur mail ls                                      the newest messages, each with its id\n" +
-	"  ur mail read <id>                               one message\n" +
-	"  ur mail save <id> --into=Downloads               the files it carries, into a folder\n" +
-	"  ur mail search \"invoice march\"                 recent messages with these words; --older for all\n" +
-	"  ur mail send --to=<address> --subject=Hi        write a message and send it after a yes\n" +
-	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
-	"  ur mail block <id>                              refuse mail from this message's sender\n" +
-	"  ur mail cleanup                                 go through the senders worth a look, one by one\n" +
-	"  ur mail spam                                    what looks for spam, and whom your reports tell\n" +
-	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
-	"  ur mail waiting                                 your mail that has not gone out yet, each with its id\n" +
-	"  ur mail cancel <id>                             take one of them back\n" +
-	"  ur mail address rm bo                           remove the address bo\n" +
-	"  ur mail disable                                 receive no more mail on this computer\n" +
-	"  ur mail status                                  whether mail arrives and goes out, and why not"
 
 // Said where the daemon's status says that it has no prover, as an ephemeral one's does.
 const urMailNoProver = "ur with --ephemeral can't send mail to addresses outside the network. Mail inside the network works"
@@ -317,6 +298,15 @@ type urMailSenderReply struct {
 // Whether the reply says that this device sends nothing outside the network because it can't prove it.
 func (self *urMailStatusReply) noProver() bool {
 	return self.Sender != nil && self.Sender.NoProver
+}
+
+// Why a mail to an address outside the network that was just written here waits for another device, "" where this one
+// sends it.
+func (self *urMailStatusReply) waitingWords() string {
+	if self.Sender != nil && self.Sender.Problem == sidecar.MailSenderNotEnabledHere {
+		return "this computer doesn't send it, since mail was turned on from another device: it waits for a device that does, and ur mail enable makes this computer one"
+	}
+	return ""
 }
 
 // Why mail to addresses outside the network doesn't go out, in one sentence, "" where it does.

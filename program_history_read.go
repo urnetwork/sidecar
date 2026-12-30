@@ -54,17 +54,14 @@ func (self *programHistorySet) words() []programEditorText {
 
 // Find the program's local runs in their verified writer order, at most limit of them. A run's own file names its
 // program and its agent (programRunAgentName); its session entries carry the Harness's id for the agent, which no agent
-// card holds. A stale or incomplete log cannot prove absence.
+// card holds. A stale or incomplete log cannot prove absence, so the runs are of what this read's own sync read, which
+// no other read cut off beside it leaves incomplete.
 func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, runs *RunStore, program *Program, limit int) ([]*programHistoryRun, error) {
-	reader := self.record.Reader()
-	if err := reader.Sync(ctx, vaultId); err != nil {
-		return nil, err
-	}
 	writer := self.record.writer.sidecarId
 	// every run this device wrote, its agent id zero where its entries name more than one
 	written := map[Id]*programHistoryRun{}
 	complete := false
-	if err := reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
+	if err := self.record.Reader().syncPinned(ctx, vaultId, func(log *recordReadLog, _ *recordPins) {
 		if log == nil || !log.complete || log.pins == nil {
 			return
 		}

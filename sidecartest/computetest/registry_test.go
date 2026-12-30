@@ -4,6 +4,7 @@ package computetest_test
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -206,6 +207,10 @@ func TestFakeRegistryServesPipAndCargo(t *testing.T) {
 			command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + directory, "TMPDIR=" + directory, "HTTPS_PROXY=" + proxy, "PIP_PROXY=" + proxy,
 				"PIP_CERT=" + root, "SSL_CERT_FILE=" + root, "REQUESTS_CA_BUNDLE=" + root, "CARGO_HOME=" + filepath.Join(directory, "cargo"), "CARGO_HTTP_CAINFO=" + root,
 				"CARGO_NET_RETRY=0"}
+			if rustup := cmp.Or(os.Getenv("RUSTUP_HOME"), filepath.Join(os.Getenv("HOME"), ".rustup")); test.program == "cargo" {
+				// where cargo is rustup's, it looks there for the toolchain, which the empty HOME hasn't
+				command.Env = append(command.Env, "RUSTUP_HOME="+rustup)
+			}
 			output, err := command.CombinedOutput()
 			return directory, string(output), err
 		}

@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -81,11 +82,13 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 			kinds[repoId] = row.GetKind()
 		}
 	}
-	migrations := []*SidecarMigration{}
-	if engine := self.StorageMigrations(); engine != nil {
-		if migrations, err = engine.List(); err != nil {
-			return nil, err
-		}
+	migrations, err := func() ([]*SidecarMigration, error) {
+		ctx, cancel := context.WithTimeout(self.ctx, self.inboxKeyWait())
+		defer cancel()
+		return self.logoutMigrations(ctx)
+	}()
+	if err != nil {
+		return nil, err
 	}
 	status := self.StorageStatus()
 	review := &SidecarLogoutReview{
@@ -95,6 +98,30 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	}
 	review.ReviewSha256 = review.digest(identity.Generation)
 	return review, nil
+}
+
+// The moves that say what a store of this device's still has, oldest first. One by which this device gave its whole storage
+// to another one names no folder that went, so it is left out once nothing is left here (gaveAll).
+func (self *Sidecar) logoutMigrations(ctx context.Context) ([]*SidecarMigration, error) {
+	engine, component := self.StorageMigrations(), self.storageComponent()
+	if engine == nil {
+		return nil, nil
+	}
+	migrations, err := engine.List()
+	if err != nil || component == nil {
+		return migrations, err
+	}
+	gave, err := component.gaveAll(ctx)
+	if err != nil {
+		// they stay named
+		self.log.Infof("[identity]what is left of the storage that this device gave away was not read: %s", err)
+	}
+	if !gave {
+		return migrations, nil
+	}
+	return slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool {
+		return migration.State == SidecarMigrationDone && migration.home() && migration.Home.Elsewhere
+	}), nil
 }
 
 // Signs this device out as LogoutWith does, once the person has confirmed the review args names. ErrSidecarActMode for any
@@ -174,17 +201,23 @@ func (self *Sidecar) logoutVaultEmpty(vaultId Id) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	objectCount, _, err := storageMigrateCountObjects(ctx, client, vaultId)
+	objectCount := int64(0)
+	err := storageMigrateListObjects(ctx, client, vaultId, func(*protocol.EvsListedObject) error {
+		// one says it, and the join's page asks each time it is read
+		objectCount += 1
+		return io.EOF
+	})
 	return storageMigrateHoldsNone(objectCount, err)
 }
 
 // The repos whose only copy sidecarId holds: with the current store here, every repo of the network but a vault that
 // holds nothing by vaultEmpty, and whatever the current store is, each repo a store here has not moved out, and each a
 // move under way has brought here. migrations are oldest first, so a later move decides: a repo that moved away and came
-// back is only here again.
+// back is only here again. While the current store is only cleaned up after its move to our servers, it is as one left here:
+// that move's record names all there is in it, and what was made since is with our servers alone.
 func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]protocol.RepoKind, migrations []*SidecarMigration, vaultEmpty func(vaultId Id) bool) []SidecarLogoutRepo {
 	only := map[Id]protocol.RepoKind{}
-	if status.HolderThis {
+	if status.HolderThis && !slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool { return migration.cleansUpAt(sidecarId) }) {
 		for repoId, kind := range kinds {
 			if kind == protocol.RepoKind_REPO_KIND_VAULT && vaultEmpty(repoId) {
 				continue
@@ -201,7 +234,7 @@ func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]pr
 		for _, repo := range migration.Repos {
 			switch {
 			case repo == nil:
-			case arrives && logoutRepoMoved(repo.Step):
+			case arrives && migration.logoutBrings(repo):
 				// a move that ended brought it into the current store, which another device may hold by now
 				kind, known := kinds[repo.RepoId]
 				if known && (status.HolderThis || migration.State != SidecarMigrationDone) &&
@@ -228,6 +261,12 @@ func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]pr
 	return repos
 }
 
+// Whether the migration brought everything out of the store on sidecarId to our servers and only cleans up there.
+func (self *SidecarMigration) cleansUpAt(sidecarId Id) bool {
+	return self != nil && self.Upgrade != nil && self.State == SidecarMigrationRunning && self.Stage == StorageMoveStageCleaning &&
+		logoutHeldStore(sidecarId, self.Source)
+}
+
 // Whether store, a migration's source or destination, is on this device.
 func logoutHeldStore(sidecarId Id, store StorageStoreRef) bool {
 	switch store.Mode {
@@ -245,6 +284,13 @@ func logoutRepoMoved(step SidecarMigrationStep) bool {
 		return true
 	}
 	return false
+}
+
+// Whether the move brings repo to its destination by now. From the change-over on that is all of it, whatever arrived yet:
+// the source is closed to everybody, and this device alone goes on with the move.
+func (self *SidecarMigration) logoutBrings(repo *SidecarMigrationRepo) bool {
+	changesOver := self.State != SidecarMigrationDone && (self.LogHandedOver || self.Home != nil && self.Home.Committed)
+	return logoutRepoMoved(repo.Step) || changesOver && !repo.Finished()
 }
 
 // Names what a person was shown: the enrollment, each repo and whether changes wait, not how many, since the count

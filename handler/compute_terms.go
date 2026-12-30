@@ -69,7 +69,9 @@ type computeTermsAnswer struct {
 	WebSearchClause *computeTermsClauseAnswer     `json:"web_search_clause"`
 	Accepted        []*computeTermsAcceptedAnswer `json:"accepted"`
 	MayAccept       bool                          `json:"may_accept"`
-	SearchOpen      bool                          `json:"search_open"`
+	// may_accept is the caller's alone: here the owner accepts with their own sign-in, as they buy (compute_balance.go)
+	OwnerSignIn bool `json:"owner_sign_in,omitempty"`
+	SearchOpen  bool `json:"search_open"`
 }
 
 // Whether a network's searches are open now, by its id: controller.ComputeSearchOpen in production.
@@ -91,6 +93,7 @@ func computeTermsAnswerOf(view *controller.ComputeTermsView, caller *ComputeApiC
 		TermsVersion: view.TermsVersion,
 		Accepted:     []*computeTermsAcceptedAnswer{},
 		MayAccept:    caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN),
+		OwnerSignIn:  caller.OwnerSignsIn(),
 		SearchOpen:   searchOpen,
 	}
 	if clause := view.WebSearchClause; clause != nil {

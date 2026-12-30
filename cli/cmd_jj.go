@@ -51,7 +51,7 @@ var urJjOwnCommand = &urCommand{
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "jj",
-		usage:   "  ur jj [--network=<net>] <jj-argument>...\n" + urJjOwnCommand.usage,
+		usage:   "  ur jj [--network=<net>] [-R <dir>] <jj-argument>...\n" + urJjOwnCommand.usage,
 		summary: "the bundled jj on EVS, and your own jj set up to push to a ur:// repo as this sidecar",
 		raw: func(ctx context.Context, cli *urCli, args []string) int {
 			if 0 < len(args) && (args[0] == "setup" || args[0] == "agents") {

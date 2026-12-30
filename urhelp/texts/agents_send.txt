@@ -1,0 +1,20 @@
+ur agents send: write a message to one of your agents
+
+Starts a thread with the agent, which reads your message as your own words. In a
+terminal ur shows the message and asks you before it goes out. An agent that you
+stopped reads it at its next prompt.
+
+Options:
+  <name>  the agent, by the name that ur agents ls shows
+  <text>  the message, in quotes, as plain text or markdown
+  --subject=<subject>  a subject line of at most 120 characters
+
+Examples:
+  ur agents send lantern-fix "Please use the timer from the old branch"
+      a message to the agent lantern-fix, after your yes
+  ur agents send garden --subject="Costs" "Leave the seeds out of the total"
+      the same with a subject
+
+See also:
+  ur agents inbox
+  ur agents reply

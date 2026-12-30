@@ -305,7 +305,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCall) *HarnessCall {
 	call := NewHarnessCall(&HarnessCallArgs{
 		Run:        run,
-		AgentName:  self.name,
+		AgentName:  self.cardName(),
 		Profile:    self.profile,
 		ToolCallId: toolCall.Id,
 		ToolName:   toolCall.Name,
@@ -766,7 +766,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		tool.Name = result.commandTool
 	}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
-		tool.billingAgentId = self.run.billingAgentId
+		tool.billingAgentId = self.run.billedAgentId()
 	}
 	// The synchronous writer consumes this result once. Discard the
 	// reference even if the journal refused the node.

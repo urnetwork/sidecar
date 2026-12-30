@@ -199,8 +199,8 @@ func testStreamEntries(world *testRecordWorld, repoId sidecar.Id, writerId sidec
 }
 
 // Through RecordProjection in a team network with a directory: a claim and a handoff change the calling run's item,
-// written to this sidecar's own stream in the directory, an ask goes there as the writer routes it, and under claims
-// off a claim is refused, writing nothing.
+// which rides this sidecar's card in the directory and is no entry (§16.11's carrier row), an ask goes to this sidecar's
+// own stream there as the writer routes it, and under claims off a claim is refused, writing nothing.
 func TestRecordAppendTeamRoutes(t *testing.T) {
 	world := newTestRecordWorld(t)
 	directoryId, err := world.streams.NewRepo(t.Context())
@@ -222,26 +222,64 @@ func TestRecordAppendTeamRoutes(t *testing.T) {
 	world.publish()
 	record := device.open()
 	directoryAuth := sidecartest.NewFakeDirectoryAuth()
-	memberId := world.memberId
-	directoryAuth.Append(&sidecartest.FakeDirectoryAuthFixture{
-		Sidecars:    map[sidecar.Id]*sidecartest.FakeDirectorySidecar{device.sidecarId: {MemberId: &memberId}},
-		DirectoryId: &directoryId,
-	})
-	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
-		SidecarId: device.sidecarId,
-		Store:     sidecartest.NewFakeStore().Root(),
-		Auth:      func() sidecar.DirectoryAuthView { return directoryAuth.Tip() },
-		Clock:     world.clock,
-		Settings:  sidecar.DefaultSidecarSettings().Directory,
-		Writer:    record.Writer(),
-		Runs:      world.runs,
-	})
+	memberId, readerMemberId := world.memberId, sidecar.NewId()
+	for version := uint64(0); version < world.auth.Tip().Pin().GetVersion(); {
+		// one pin in both states, as one ConfigState gives both views
+		version = directoryAuth.Append(&sidecartest.FakeDirectoryAuthFixture{
+			Sidecars: map[sidecar.Id]*sidecartest.FakeDirectorySidecar{device.sidecarId: {MemberId: &memberId}, world.readerId: {MemberId: &readerMemberId}},
+			Repos: map[sidecar.Id]*sidecartest.FakeDirectoryRepo{directoryId: {
+				Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, Admins: []sidecartest.FakeDirectoryRepoAdmin{{SidecarId: device.sidecarId, At: 1}},
+			}},
+			DirectoryId: &directoryId,
+			TimeMillis:  world.clock.Now().UnixMilli(),
+		}).Pin().GetVersion()
+	}
+	cards := sidecartest.NewFakeDirectoryCards(world.streams, nil)
+	cards.RaiseFormat(directoryId)
+	networkId := sidecar.NewId()
+	clientArgs := func(sidecarId sidecar.Id) *sidecar.DirectoryClientArgs {
+		return &sidecar.DirectoryClientArgs{
+			SidecarId:  sidecarId,
+			Store:      sidecartest.NewFakeStore().Root(),
+			Cards:      cards.For(sidecarId),
+			Streams:    func() sidecar.RecordStreams { return world.streams.For(sidecarId) },
+			Auth:       func() sidecar.DirectoryAuthView { return directoryAuth.Tip() },
+			RecordAuth: func() sidecar.RecordAuthView { return world.auth.Tip() },
+			Clock:      world.clock,
+			Settings:   sidecar.DefaultSidecarSettings().Directory,
+			NetworkId:  networkId,
+		}
+	}
+	deviceArgs := clientArgs(device.sidecarId)
+	deviceArgs.Writer, deviceArgs.Runs, deviceArgs.Sign = record.Writer(), world.runs, device.sign
+	client, err := sidecar.NewDirectoryClient(deviceArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the run's item as an entry, so the stream shows what each append left
-	sidecar.DirectoryWriteEntries(client, true)
-	t.Cleanup(func() { sidecar.DirectoryWriteEntries(client, false) })
+	defer client.Runs().Close()
+	reader, err := sidecar.NewDirectoryClient(clientArgs(world.readerId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the one item another device reads, the calling run's, holding its one claim
+	readItem := func() *protocol.Announcement {
+		t.Helper()
+		if err := reader.Sync(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		items, err := reader.List(&sidecar.DirectoryFilter{IncludePrivate: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 || items[0].SignerSidecarId != device.sidecarId {
+			t.Fatalf("the items read: %+v", items)
+		}
+		item := items[0].Announcement
+		if len(item.GetClaims()) != 1 || item.GetClaims()[0].GetTargets()[0] != "src/retry/" {
+			t.Fatalf("an announced item %v", item)
+		}
+		return item
+	}
 	projection, err := sidecar.NewRecordProjection(&sidecar.RecordProjectionArgs{Record: record, Directory: func() *sidecar.DirectoryClient { return client }})
 	if err != nil {
 		t.Fatal(err)
@@ -264,8 +302,18 @@ func TestRecordAppendTeamRoutes(t *testing.T) {
 	if claimed.AnnouncementId == nil || claimed.Version != 1 || claimed.LogId != directoryId {
 		t.Fatalf("the claim: %+v", claimed)
 	}
+	// it stands in the directory: nothing of it waits, and it is no entry
+	if claimed.Spooled || claimed.EntryId != (sidecar.Id{}) {
+		t.Fatalf("the claim on the card: %+v", claimed)
+	}
+	if item := readItem(); item.GetVersion() != 1 || !bytes.Equal(item.GetAnnouncementId(), claimed.AnnouncementId.Bytes()) || !bytes.Equal(item.GetWhat().GetRunId(), runId.Bytes()) {
+		t.Fatalf("the claimed item: %v", item)
+	}
 	if _, err := projection.Append(t.Context(), &sidecar.RecordAppendArgs{Kind: sidecar.RecordKindHandoff, RunId: &runId, Targets: []string{"agent:reviewer"}, Text: "yours"}); err != nil {
 		t.Fatal(err)
+	}
+	if item := readItem(); item.GetVersion() != 2 || item.GetHandoff().GetToAgentLabel() != "reviewer" || item.GetHandoff().GetNote() != "yours" {
+		t.Fatalf("the handed off item: %v", item)
 	}
 	asked, err := projection.Append(t.Context(), &sidecar.RecordAppendArgs{Kind: sidecar.RecordKindAsk, RunId: &runId, Targets: []string{"agent:reviewer"}, Text: "who owns retry?"})
 	if err != nil || asked.LogId != directoryId {
@@ -277,20 +325,15 @@ func TestRecordAppendTeamRoutes(t *testing.T) {
 	if err := record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// the claim refused under off wrote nothing
+	if item := readItem(); item.GetVersion() != 2 {
+		t.Fatalf("the item at the end: %v", item)
+	}
 	kinds := []sidecar.RecordKind{}
 	for _, stored := range testStreamEntries(world, directoryId, device.sidecarId) {
 		kinds = append(kinds, sidecar.RecordKind(stored.header.GetKind()))
-		if sidecar.RecordKind(stored.header.GetKind()) == sidecar.RecordKindAnnounce {
-			item := &protocol.Announcement{}
-			if err := proto.Unmarshal(stored.body, item); err != nil {
-				t.Fatal(err)
-			}
-			if len(item.GetClaims()) != 1 || item.GetClaims()[0].GetTargets()[0] != "src/retry/" {
-				t.Fatalf("an announced item %v", item)
-			}
-		}
 	}
-	if len(kinds) != 3 || kinds[0] != sidecar.RecordKindAnnounce || kinds[1] != sidecar.RecordKindAnnounce || kinds[2] != sidecar.RecordKindAsk {
+	if len(kinds) != 1 || kinds[0] != sidecar.RecordKindAsk {
 		t.Fatalf("the directory stream's kinds %v", kinds)
 	}
 	for _, stored := range world.storedEntries(device.sidecarId) {

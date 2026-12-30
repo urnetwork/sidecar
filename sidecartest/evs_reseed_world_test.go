@@ -101,7 +101,7 @@ func (self *epochWorld) loseSiteUnplacedTo(authState evsservice.EvsAuthState, se
 		serviceHost.Gates = gates
 	}
 	engine, err := evsservice.NewEvsEngine(self.ctx, &serviceHost, settings, &evsservice.EvsEngineDeps{
-		AuthState: authState,
+		AuthState: authState, Purge: self.purge,
 		Uploads:   &evsservice.EvsUploadDeps{Keys: receiptKeys, Quota: quota, Usage: usage},
 		GateViews: self.gate,
 	})
@@ -117,10 +117,16 @@ func (self *epochWorld) loseSiteUnplacedTo(authState evsservice.EvsAuthState, se
 // The groups' return (§19.10's groups row): gkm's objects, which this world's fake gkm kept on the lost site's
 // cluster, copied to the new site's as a re-form would leave them.
 func (self *epochWorld) returnGroups(lost sidecar.BlobCluster) {
+	self.t.Helper()
+	self.returnObjects(lost, "gkm/")
+}
+
+// Copies the lost site's objects under prefix to the new site's cluster.
+func (self *epochWorld) returnObjects(lost sidecar.BlobCluster, prefix string) {
 	t := self.t
 	t.Helper()
 	for startAfter := ""; ; {
-		objects, more, err := lost.List(self.ctx, "gkm/", startAfter, 1000)
+		objects, more, err := lost.List(self.ctx, prefix, startAfter, 1000)
 		if err != nil {
 			t.Fatal(err)
 		}

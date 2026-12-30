@@ -119,17 +119,24 @@ func (self *storageTeamMover) newRun(ctx context.Context, engine *StorageMigrati
 	return &storageUpgradeRun{mover: self, engine: engine, migration: migration, held: held, source: source, destination: destination}, nil
 }
 
-// The open store that migration moves, whichever store this device uses by now.
+// The open store that migration moves, whichever store this device uses by now: one that it uses no more, the storage having
+// gone on from our servers to another device, stands open as the move's source.
 func (self *storageTeamMover) heldSource(migration *SidecarMigration) (*storageUpgradeSource, error) {
 	identity, api, component := self.sidecar.currentIdentity(), self.sidecar.computeApi(), self.sidecar.storageComponent()
-	if identity == nil || api == nil || component == nil || component.Service() == nil {
+	if identity == nil || api == nil || component == nil {
+		return nil, fmt.Errorf("%w: the store that moves is not open", ErrStorageMoveAway)
+	}
+	service := component.Service()
+	if service == nil {
+		service = component.sourceService(migration.Source)
+	}
+	if service == nil {
 		return nil, fmt.Errorf("%w: the store that moves is not open", ErrStorageMoveAway)
 	}
 	state, err := self.sidecar.verifiedConfigState()
 	if err != nil {
 		return nil, errors.Join(ErrStorageMoveAway, err)
 	}
-	service := component.Service()
 	if migration.Destination == nil || migration.Source.HolderId == nil || *migration.Source.HolderId != identity.SidecarId ||
 		service.networkId != identity.NetworkId || !bytes.Equal(migration.Source.GenesisSha256, state.genesisChain[:]) {
 		return nil, fmt.Errorf("%w: this device doesn't hold the store that moves", ErrStorageMigrationState)
@@ -531,7 +538,8 @@ func storageUpgradeRepoFailed(err error) bool {
 }
 
 // Brings the record's repos up to the log: those that were made since come in, and one that was deleted before it opened
-// with the hosted store leaves, its hidden copy taken back. A deleted repo that is restored comes in again.
+// with the hosted store leaves, its hidden copy taken back. One that is another member's to bring leaves once the store here
+// has its deletion too. A deleted repo that is restored comes in again.
 func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 	state, err := self.mover.sidecar.verifiedConfigState()
 	if err != nil {
@@ -548,7 +556,7 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 	}
 	kept := []*SidecarMigrationRepo{}
 	for _, repo := range self.migration.Repos {
-		if deleted(repo.RepoId) && !storageUpgradeOpened(repo.Step) {
+		if repo.Admin && deleted(repo.RepoId) && !storageUpgradeOpened(repo.Step) {
 			if err := self.takeBack(ctx, repo); err != nil {
 				return err
 			}
@@ -561,6 +569,10 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 			}
 			if home.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
 				// as one that nobody has written to below, though the yes listed it
+				continue
+			}
+			if deleted(repo.RepoId) && !storageUpgradeInUse(home) {
+				// another member's own: this move has nothing of it with the hosted store, which would refuse this device
 				continue
 			}
 		}

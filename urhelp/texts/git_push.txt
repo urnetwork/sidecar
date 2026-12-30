@@ -1,0 +1,26 @@
+ur git push: send your commits to the repository
+
+It sends the branch you are on, or one that you name. If others pushed first it
+is refused: ur git pull, and then push again. A repository of your network takes
+one branch or tag at a time, and only added commits. --force and --delete are
+for your agents at a git host outside, where you say yes to each push first.
+
+Options:
+  -u  have your branch follow the one it goes to
+  origin  the repository that it was cloned from, which is taken anyway
+  <branch>[:<remote branch>]  the branch, and its name there if another
+  <branch or tag>  what to send, or with --delete what to take away there
+  --force  put your commits in place of what the host has
+  --delete  take a branch or tag away at the host
+
+Examples:
+  ur git push
+      the branch you are on
+  ur git push -u origin porch-lights
+      a new branch, which yours follows from then on
+  ur git push origin v1.2
+      a tag
+
+See also:
+  ur git pull
+  ur git-host

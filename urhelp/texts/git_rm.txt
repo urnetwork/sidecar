@@ -1,0 +1,19 @@
+ur git rm: delete files, and stage that
+
+A file with changes that aren't committed is refused without -f.
+
+Options:
+  <path>  a file, or with -r a folder
+  --cached  only have git forget it, and leave the file here
+  -r  a folder with everything in it
+  -f  also where it has changes that aren't committed
+
+Examples:
+  ur git rm old-plan.md
+      one file
+  ur git rm -r --cached build
+      leaves the folder here, out of the repository
+
+See also:
+  ur git mv
+  ur git restore

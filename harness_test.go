@@ -284,6 +284,42 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 		id = parentId
 	}
 	request := &InferRequest{Model: args.Model, MaxOutput: args.MaxOutput}
+	// the system messages on the path, each over the ones before it, as the product's renderer takes them
+	// (sessionHarnessSystem): a run whose declarations pass HarnessSettings.SystemToolByteCount starts with several
+	hasSystem := false
+	var sections []*HarnessPiSection
+	var tools []*HarnessPiTool
+	for _, node := range path {
+		message := node.Entry.Message()
+		if message == nil || message.Role() != HarnessPiRoleSystem {
+			continue
+		}
+		hasSystem = true
+		patch, _ := harnessPiSystemSections(message)
+		sections = harnessMergeSections(sections, patch)
+		removed := message.toolsRemoved()
+		tools = slices.DeleteFunc(tools, func(held *HarnessPiTool) bool { return slices.Contains(removed, held.Name) })
+		added := []*HarnessPiTool{}
+		message.object.decode("toolsAdded", &added)
+		for _, tool := range added {
+			if at := slices.IndexFunc(tools, func(held *HarnessPiTool) bool { return held.Name == tool.Name }); 0 <= at {
+				tools[at] = tool
+			} else {
+				tools = append(tools, tool)
+			}
+		}
+	}
+	if hasSystem {
+		texts := []string{}
+		for _, section := range sections {
+			texts = append(texts, section.Text)
+		}
+		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleSystem,
+			Parts: []*InferPart{{Kind: InferPartText, Text: strings.Join(texts, "\n\n")}}})
+	}
+	for _, tool := range tools {
+		request.Tools = append(request.Tools, &InferTool{Name: tool.Name, Description: tool.Description, Schema: tool.Parameters})
+	}
 	compactionAt := -1
 	for i, node := range path {
 		if node.Entry.Type() == HarnessPiEntryCompaction {
@@ -302,41 +338,8 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 			}
 		}
 	}
-	// the newest system message on the path is the one in force, with those right after it that only add tools: many
-	// tools are written in several messages (harnessPiSystemEntries)
-	systemAt := -1
 	for i, node := range path {
-		if node.Entry.Type() == HarnessPiEntryMessage && node.Entry.Message().Role() == HarnessPiRoleSystem {
-			sections := harnessPiObject{}
-			node.Entry.Message().object.decode("sections", &sections)
-			if systemAt < 0 || 0 < len(sections) {
-				systemAt = i
-			}
-		}
-	}
-	for i, node := range path {
-		if node.Entry.Type() == HarnessPiEntryMessage && node.Entry.Message().Role() == HarnessPiRoleSystem {
-			if i < systemAt {
-				continue
-			}
-			message := node.Entry.Message()
-			if i == systemAt {
-				sections := harnessPiObject{}
-				message.object.decode("sections", &sections)
-				texts := []string{}
-				for _, field := range sections {
-					text := ""
-					json.Unmarshal(field.value, &text)
-					texts = append(texts, text)
-				}
-				request.Messages = append([]*InferMessage{{Role: InferRoleSystem,
-					Parts: []*InferPart{{Kind: InferPartText, Text: strings.Join(texts, "\n\n")}}}}, request.Messages...)
-			}
-			tools := []*HarnessPiTool{}
-			message.object.decode("toolsAdded", &tools)
-			for _, tool := range tools {
-				request.Tools = append(request.Tools, &InferTool{Name: tool.Name, Description: tool.Description, Schema: tool.Parameters})
-			}
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleSystem {
 			continue
 		}
 		if 0 <= compactionAt && (i < keepFrom || i == compactionAt) {
@@ -594,12 +597,25 @@ func (self *harnessEventLog) until(t *testing.T, eventType HarnessEventType) []*
 					answered = fmt.Sprintf(", the last tool's end %.600s", event.Field("result"))
 				}
 			}
-			t.Fatalf("no %s, and nothing else any more, after %d events: %v%s", eventType, len(events), harnessEventTypesOf(events), answered)
+			t.Fatalf("no %s, and nothing else any more, after %d events: %v; calls that failed: %q%s", eventType, len(events), harnessEventTypesOf(events),
+				harnessFailedCallsOf(events), answered)
 			return nil
 		}
 	}
 	t.Fatalf("no %s among %d events, the last %v", eventType, len(events), harnessEventTypesOf(events[len(events)-64:]))
 	return nil
+}
+
+// What the model read of each call that failed, so that a test which misses an event says why it didn't come.
+func harnessFailedCallsOf(events []*HarnessEvent) []string {
+	failed := []string{}
+	for _, event := range events {
+		isError, result := false, json.RawMessage{}
+		if event.Type == HarnessEventToolExecutionEnd && event.Decode("isError", &isError) && isError && event.Decode("result", &result) {
+			failed = append(failed, string(result))
+		}
+	}
+	return failed
 }
 
 // A run whose steps come slowly is waited for as long as they come.

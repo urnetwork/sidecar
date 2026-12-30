@@ -1234,7 +1234,7 @@ func TestCaseCloseSurprisesTellsWhatTheCaseCaused(t *testing.T) {
 			surprises.Expect("the case tears a pack", CaseSurpriseAlarm, "evs_alarm", 1, 1)
 			surprises.Alarm("phone", "evs_alarm", "one")
 			surprises.Alarm("desk", "evs_alarm", "two")
-		}, "counted: alarm from desk: evs_alarm two"},
+		}, "counted: alarm from desk: evs_alarm two (at "},
 		{"another kind matches nothing", func(surprises *CaseSurprises) {
 			surprises.Expect("the case tears a pack", CaseSurpriseAlarm, "store", 1, 1)
 			surprises.Error("evs", "the store is down")
@@ -1262,6 +1262,67 @@ func TestCaseCloseSurprisesTellsWhatTheCaseCaused(t *testing.T) {
 	}
 	if err := surprises.Expect("why", CaseSurpriseAlarm, "(", 1, 1); err == nil {
 		t.Error("an expectation with a broken pattern was taken")
+	}
+}
+
+// The rule for every case is asked of each error with the time it was said, and of nothing else: what the case itself
+// promised to cause counts as that, what it only allows comes after the rule, and a line without a time is a surprise.
+func TestCaseCloseSurprisesAsksTheRuleOfEachErrorWithATime(t *testing.T) {
+	const ended = "the ordinary end of a peer that went away"
+	at := time.Now().Add(-time.Minute).Truncate(time.Microsecond)
+	header := at.Format("0102 15:04:05.000000") + " 1 run.go:1] "
+	for _, check := range []struct {
+		name string
+		run  func(surprises *CaseSurprises)
+		want string
+	}{
+		{"a line the rule explains", func(surprises *CaseSurprises) { surprises.LogLine("services", "E"+header+"no contract") }, ""},
+		{"a line it does not", func(surprises *CaseSurprises) { surprises.LogLine("services", "E"+header+"the store is down") }, "the store is down"},
+		{"a daemon's line, which has no time", func(surprises *CaseSurprises) { surprises.DaemonLine("daemon", "E no contract") }, "error from daemon: E no contract"},
+		{"a watchdog's line", func(surprises *CaseSurprises) {
+			surprises.LogLine("services", "I"+header+"[peerconn]no contract: teardown stalled for 5s at close")
+		}, "watchdog from services"},
+		{"an alarm", func(surprises *CaseSurprises) { surprises.Alarm("phone", "evs_alarm", "no contract") }, "alarm from phone: evs_alarm no contract"},
+		{"what the case promised", func(surprises *CaseSurprises) {
+			surprises.Expect("the case cuts a peer off", CaseSurpriseError, "no contract", 1, 1)
+			surprises.LogLine("services", "E"+header+"no contract")
+		}, ""},
+		{"what the case allows", func(surprises *CaseSurprises) {
+			surprises.Expect("the case may cut a peer off", CaseSurpriseError, "no contract", 0, 1)
+			surprises.LogLine("services", "E"+header+"no contract")
+			surprises.LogLine("services", "E"+header+"no contract")
+		}, ""},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckSurprises, func(caseClose *CaseClose) {
+			caseClose.Surprises().Explain(func(text string, said time.Time) string {
+				if strings.HasSuffix(text, "no contract") && said.Equal(at) {
+					return ended
+				}
+				return ""
+			})
+			check.run(caseClose.Surprises())
+			caseClose.TurnOn(CaseCheckSurprises)
+		})
+		if check.want == "" {
+			requireCaseErrors(t, check.name, recorder)
+		} else {
+			requireCaseErrors(t, check.name, recorder, check.want)
+		}
+	}
+}
+
+// A header has no year: a line of last December read in January is last year's.
+func TestCaseLogLineTimeOverTheYearsEnd(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 20, 0, time.Local)
+	for line, want := range map[string]time.Time{
+		"E1231 23:59:50.250000 1 run.go:1] no contract": time.Date(2026, 12, 31, 23, 59, 50, 250000000, time.Local),
+		"I0101 00:00:10.000001 1 run.go:1] ready":       time.Date(2027, 1, 1, 0, 0, 10, 1000, time.Local),
+		"E no contract":     {},
+		"E1399 no contract": {},
+	} {
+		if at := CaseLogLineTime(line, now); !at.Equal(want) {
+			t.Errorf("%q was said at %s, want %s", line, at, want)
+		}
 	}
 }
 

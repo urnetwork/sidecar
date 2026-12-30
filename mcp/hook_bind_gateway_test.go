@@ -168,7 +168,7 @@ func TestMarksUnionIncludesEndedRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(union.Marks, []string{"limited_use"}) || union.Tainted {
+	if !slices.Equal(union.Marks, []string{"limited_use"}) || union.Tainted || !slices.Equal(union.LimitedSessions, []sidecar.Id{ended}) {
 		t.Fatalf("the nested harness's union: %+v", union)
 	}
 	live := env.runOf(sidecartest.FakeHarnessCodex, "codex-live")
@@ -180,6 +180,18 @@ func TestMarksUnionIncludesEndedRuns(t *testing.T) {
 	}
 	if union, err := binder.Union(ctx, env.network, nil); err != nil || union.Tainted || len(union.Marks) != 0 {
 		t.Fatalf("no handle: %+v %v", union, err)
+	}
+	// each marked session is named once, a mark this build doesn't know counted as every mark
+	if err := env.network.runs.Mark(ctx, live, "limited_use"); err != nil {
+		t.Fatal(err)
+	}
+	nestedRun := env.runOf(sidecartest.FakeHarnessClaudeCode, "nested")
+	if err := env.network.runs.Mark(ctx, nestedRun, "a_mark_of_a_newer_build"); err != nil {
+		t.Fatal(err)
+	}
+	union, err = binder.Union(ctx, env.network, []*sidecar.GatewayRunHandle{handle})
+	if err != nil || len(union.LimitedSessions) != 3 || !slices.Contains(union.LimitedSessions, live) || !slices.Contains(union.LimitedSessions, nestedRun) {
+		t.Fatalf("the sessions of the marked runs: %+v %v", union, err)
 	}
 	env.network.corruptRun(t, ended)
 	if _, err := binder.Union(ctx, env.network, []*sidecar.GatewayRunHandle{handle}); !errors.Is(err, sidecar.ErrRunMarksUnread) {

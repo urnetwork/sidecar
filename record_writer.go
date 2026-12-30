@@ -56,8 +56,8 @@
 // away; and a direct writer that starts while the holder is away spools until its startup reconcile reads the
 // stream's head (the direct startup row), which needs the holder.
 //
-// Safe for concurrent use. Locks are taken in this order: runLock, pumpLock, drainLock, sealLock, stateLock; the chain
-// store's own locks sit inside sealLock. stateLock is never held across I/O, a barrier or a call out.
+// Safe for concurrent use. Locks are taken in this order: runLock, pumpLock, the untold runs' lock (record_untold.go), drainLock,
+// sealLock, stateLock; the chain store's own locks sit inside sealLock. stateLock is never held across I/O, a barrier or a call out.
 
 package sidecar
 
@@ -194,6 +194,11 @@ type RecordEntryRef struct {
 type RecordSpool interface {
 	Append(record *SpoolRecord) error
 	Drain(ctx context.Context, consume func(id SpoolRecordId, record *SpoolRecord) error) error
+}
+
+// A spool that can also be read, with every record left in it (Spool.Read).
+type recordReadSpool interface {
+	Read(visit func(id SpoolRecordId, record *SpoolRecord) error) error
 }
 
 // A Sidecar's provenance signer for its record's writer (record_agent_body.go sets it); nil on a leg that links no
@@ -516,18 +521,45 @@ func (self *SidecarRecord) Flush(ctx context.Context) error {
 	return self.writer.Flush(ctx)
 }
 
+// Files draft and answers nil only once its entries committed in evs (Land), for an act whose record stands before its
+// effect. Where what waits can't be sealed now, Append and Land say so.
+func (self *SidecarRecord) appendLanded(ctx context.Context, draft *RecordDraft) error {
+	self.sealBacklog(ctx)
+	refs, err := self.writer.Append(draft)
+	if err != nil {
+		return err
+	}
+	return self.Land(ctx, refs)
+}
+
+// Seals what waits in the spool, for a caller whose own entry must follow it with a number at once. A capture never
+// waits for the network, so in the first moments of a start, before the writer read its own stream, one waits in the
+// spool. A person's act waits for evs in any case. With nothing in the spool the stream may be unread too, as after a start
+// without a network, and the caller's own entry would be the first to wait there. What stops this meets that entry again.
+func (self *SidecarRecord) sealBacklog(ctx context.Context) {
+	if self.writer.backlogged() || !self.writer.directLogsReady() {
+		_ = self.DrainSpool(ctx)
+	}
+}
+
 // Sends what refs' logs hold now and answers nil only once every ref's entry committed in evs: a stream push, or a
 // deposit holding evs's 200. What a write-ahead act waits on before its effect, a disclosure's file or an export's
-// first line (RECORD.md sections 9 and 11's record rows). A ref that spooled, or that evs did not take now, is an
-// error, and the entry still goes later, since a journaled entry is never withdrawn.
+// first line (RECORD.md sections 9 and 11's record rows). A push refused for its paths alone goes again at once in a new
+// plan (LandReplanCount). A ref that spooled, or that evs did not take now, is an error, and the entry still goes later,
+// since a journaled entry is never withdrawn.
 func (self *SidecarRecord) Land(ctx context.Context, refs []*RecordEntryRef) error {
+	logIds := []Id{}
 	for _, ref := range refs {
 		if ref == nil || ref.Spooled {
 			return fmt.Errorf("%w: an entry waits unsealed in the spool", ErrRecordNotLanded)
 		}
+		logIds = append(logIds, ref.LogId)
+	}
+	landed := func() bool {
+		return !slices.ContainsFunc(refs, func(ref *RecordEntryRef) bool { return !self.writer.landed(ref.LogId, ref.Seq) })
 	}
 	// another log's failure is not this act's: only these refs are judged
-	flushErr := self.writer.Flush(ctx)
+	flushErr := self.writer.flushReplanned(ctx, logIds, landed, func() error { return self.writer.Flush(ctx) })
 	for _, ref := range refs {
 		if !self.writer.landed(ref.LogId, ref.Seq) {
 			if flushErr != nil {
@@ -678,6 +710,7 @@ type recordWriter struct {
 	sign              func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
 	signProvenance    RecordAgentEntrySignFunction
 	spool             RecordSpool
+	untold            *recordUntoldRuns
 	runs              RecordRunView
 	gap               func(runId Id, code string)
 	alarm             func(alarm *RecordAlarm)
@@ -782,12 +815,14 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 	if holds == nil {
 		holds = &recordHolds{}
 	}
+	chain := NewRecordChainStore(args.Store, args.SidecarId)
 	return &recordWriter{
 		support:           vaultSupport{log: args.SupportLog},
 		sidecarId:         args.SidecarId,
 		identityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		store:             args.Store,
-		chain:             NewRecordChainStore(args.Store, args.SidecarId),
+		chain:             chain,
+		untold:            &recordUntoldRuns{chain: chain},
 		sign:              args.Sign,
 		signProvenance:    args.SignProvenance,
 		spool:             args.Spool,

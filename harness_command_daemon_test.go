@@ -73,6 +73,38 @@ func TestHarnessUrTerminalBindsEveryAncestor(t *testing.T) {
 	}
 }
 
+// ur skills read, for a harness that can't open a skill by itself (§15.1): the text that ur install writes, whether or not
+// a run calls, with nothing read that could taint it. A name is all that it takes.
+func TestHarnessUrTerminalReadsASkill(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, testSkillReadHarnessTools(), nil)
+	run := newHarnessTestRun(t, world.runs, nil)
+	read := func(bound []*RunFile, words ...string) (*HarnessCommandReply, error) {
+		return world.harness.terminalCommand(t.Context(), &HarnessCommandParams{Words: append([]string{"skills", "read"}, words...)}, bound, nil)
+	}
+	for name, golden := range map[string]string{SkillName: "sidecar.installed.md", SkillGoName: "sidecar-go.md", SkillMailName: "sidecar-mail.md"} {
+		want := testSkillReadFixture(t, "testdata/skill/"+golden)
+		for _, bound := range [][]*RunFile{nil, {{RunId: run.Id()}}} {
+			if reply, err := read(bound, name); err != nil || reply.Text != want || reply.Trust != HarnessToolTrusted {
+				t.Errorf("%s with %d runs: %+v, %v", name, len(bound), reply, err)
+			}
+		}
+	}
+	if run.Tainted() {
+		t.Error("a skill tainted the run that read it")
+	}
+	if _, err := read(nil, "sidecar-future"); !errors.Is(err, ErrSkillReadUnknown) {
+		t.Errorf("a skill that isn't there: %v", err)
+	}
+	for _, words := range [][]string{{}, {""}, {"../sidecar"}, {SkillName, SkillGoName}, {"--name", SkillName, SkillName}} {
+		if reply, err := read(nil, words...); err == nil {
+			t.Errorf("%q answers %+v", words, reply)
+		}
+	}
+	if _, takesInput := HarnessCommandUsage([]string{"skills", "read", SkillName}); takesInput {
+		t.Error("it waits for input")
+	}
+}
+
 // HSTR-16. The command grammar maps the CLI's positional web queries and date flags to the real
 // typed schemas. A caller cannot override the array or duplicate the corresponding typed field.
 func TestHarnessUrUsesCliSearchAndCalendarArguments(t *testing.T) {

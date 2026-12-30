@@ -304,3 +304,52 @@ func TestAKeyOfADeviceAdmittedAheadOfTheLogIsNotRefused(t *testing.T) {
 		t.Errorf("it alarmed %+v once the log was read", behind.alarms[0])
 	}
 }
+
+// A sync that a rotation's hint started ends at the entry the rotation was made at, which this device has yet to read,
+// and no hint comes again: once the log brings the entry, after the sync or while it runs, the device takes the key by
+// itself, with nobody asking for it.
+func TestASyncThatMetAKeyAheadOfTheLogRunsAgainAtItsEntry(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		world := newGkmPinBehindWorld(t, protocol.RepoKind_REPO_KIND_GENERAL, gkmPinBehindWriter, gkmPinBehindTake,
+			func(world *gkmPinBehindWorld, ctx context.Context) error {
+				return errors.New("a hint's sync asked the log")
+			})
+		device := world.device
+		ctx, cancel := context.WithCancel(world.ctx)
+		defer cancel()
+		hints, err := sidecar.NewGkmHints(ctx, &sidecar.GkmHintsArgs{Clock: world.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hints.Close()
+		device.client.AttachHints(ctx, hints)
+		held, taken := device.client.RepoKeyHeld(world.repoId)
+		if !held {
+			t.Fatal("the device holds no key from before the removal")
+		}
+		if during {
+			// the sync has read the state it runs at
+			world.store.plantHook("behind", "Generations", func() { device.client.AuthAdvanced(world.tip) })
+		}
+		if err := device.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthAhead) {
+			t.Fatalf("during %t: a sync a moment ahead of the log: %v", during, err)
+		}
+		if !during {
+			if key, err := device.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+				t.Fatalf("the key before the entry was read: %v", err)
+			}
+			device.client.AuthAdvanced(world.tip)
+		}
+		select {
+		case <-taken:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("during %t: no sync took the key once the log reached the entry it was made at", during)
+		}
+		if key, err := device.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != world.generation {
+			t.Errorf("during %t: the key once the entry was read: %v", during, err)
+		}
+		if len(world.asked) != 0 || len(device.alarms) != 0 {
+			t.Errorf("during %t: it asked the log %d times and alarmed %d times", during, len(world.asked), len(device.alarms))
+		}
+	}
+}

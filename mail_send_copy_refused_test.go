@@ -56,12 +56,17 @@ func TestMailSentCopyTheHolderRefusesIsToldAsFailed(t *testing.T) {
 	}
 	world.requireFailed("before the watch's pass", result)
 	before := len(world.mailSends())
-	if _, err := world.client.passSendWatch(t.Context()); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if _, err := world.client.passSendWatch(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.requireFailed("while the person decides", result)
 	}
-	world.requireFailed("while its person has not decided", result)
 	if files, err := world.store.List(mailSentChangePrefix); err != nil || len(files) != 1 || len(world.mailSends()) != before {
-		t.Fatalf("a send its person may send again: %v, %v, raised for %v", files, err, world.mailSends()[before:])
+		t.Fatalf("while the person decides: %v kept, %v, raised for %v", files, err, world.mailSends()[before:])
+	}
+	if kept := world.writer.kept(t, 1)[0]; kept.QueueId != queueId || kept.Kind != EvsUnsettledKindMail {
+		t.Fatalf("the queue keeps %+v", kept)
 	}
 	if _, err := world.writer.test.client.SettleChange(t.Context(), queueId, EvsConflictDelete, nil); err != nil {
 		t.Fatal(err)

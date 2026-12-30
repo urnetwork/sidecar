@@ -24,6 +24,11 @@
 //     (HeadCheckEnv.AwaitCandidates): the transport attaches with the dispatcher, often before the state
 //     that names the peers has loaded, and the next round is an interval away. A start that picked
 //     someone, or an earlier round that did since, owes none.
+//   - A start that has no witness yet, though a pick answered it, refused it or could not be looked up, runs
+//     its round again HeadCheckTimeout after the last, headCheckStartRoundCount rounds at most: a peer that has
+//     not read this device's admission refuses it, and either side's log may still be on its way to the
+//     other's pin. A round whose every pick stayed silent is not run again: those devices are off, and the
+//     interval, a summons or their own start finds them.
 //   - At once when HeadStopState asks (RequestRound: the revoker's retries, a seal's or a clock check's
 //     where the device slept past the next round, and a seal's that is refused for want of a witness), but
 //     never closer than HeadCheckTimeout after the last round, so a burst of asks is one round.
@@ -39,6 +44,7 @@ import (
 	"encoding/binary"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -135,6 +141,9 @@ func headCheckRoundPicksWith(candidates []HeadCheckCandidate, peers HeadCheckPee
 	return picks
 }
 
+// The most rounds a start runs to find a witness, HeadCheckTimeout apart.
+const headCheckStartRoundCount = 3
+
 // Asks the run loop for a round now, coalescing with one already asked. Never blocks: HeadStopState
 // calls it as RequestRound.
 func (self *headCheckTransport) requestRound() {
@@ -148,7 +157,8 @@ func (self *headCheckTransport) requestRound() {
 // request inside HeadCheckTimeout of the last round waits out the rest of it, so the loop never spins; the round a
 // start still owes waits for nothing but someone to pick, and is owed once. No round
 // starts once the transport has ended, a timer or a request taken as it ended included, so the stop state takes no
-// round step and no act runs past the end, and an ended transport asks the clock for nothing.
+// round step and no act runs past the end, and an ended transport asks the clock for nothing. A start that heard from
+// a peer and has no witness runs its round again, a bounded number of times.
 func (self *headCheckTransport) run() {
 	defer self.workers.Done()
 	owedCtx, settleOwed := context.WithCancel(self.ctx)
@@ -156,6 +166,9 @@ func (self *headCheckTransport) run() {
 	// closed once the round this start still owes would pick someone; nil while none is owed
 	var owed <-chan struct{}
 	lastRound := time.Time{}
+	startTime := self.clock.Now()
+	// how many rounds have looked for the start's witness
+	startRoundCount := 0
 	// select takes any of its ready cases at random: a case taken as the transport ended reads as the end
 	for first := true; self.ctx.Err() == nil; first = false {
 		if !lastRound.IsZero() {
@@ -173,7 +186,7 @@ func (self *headCheckTransport) run() {
 			}
 		}
 		lastRound = self.clock.Now()
-		picked := self.round(self.ctx)
+		picked, heard := self.round(self.ctx)
 		if self.ctx.Err() != nil {
 			// a transport that ended as the round ran asks the clock for nothing
 			return
@@ -186,16 +199,30 @@ func (self *headCheckTransport) run() {
 		}
 		// armed before the round is counted, so whoever waits on roundCount finds the next round's timer set
 		interval := self.clock.After(self.settings.HeadCheckInterval)
+		var again <-chan time.Time
+		if picked {
+			startRoundCount += 1
+			if heard && startRoundCount < headCheckStartRoundCount && self.stop.WitnessedAt().Before(startTime) {
+				again = ClockAfterAt(self.clock, lastRound.Add(self.settings.HeadCheckTimeout))
+			}
+		}
 		self.roundCount.Update(func(count uint64) uint64 {
 			return count + 1
 		})
-		select {
-		case <-interval:
-		case <-self.roundRequests:
-		case <-owed:
-			owed = nil
-			lastRound = time.Time{}
-		case <-self.ctx.Done():
+		for waits := true; waits; {
+			waits = false
+			select {
+			case <-interval:
+			case <-self.roundRequests:
+			case <-owed:
+				owed = nil
+				lastRound = time.Time{}
+			case <-again:
+				// an exchange the peer began may have made the witness meanwhile
+				again = nil
+				waits = !self.stop.WitnessedAt().Before(startTime)
+			case <-self.ctx.Done():
+			}
 		}
 	}
 }
@@ -242,8 +269,9 @@ func (self *headCheckTransport) picks(random func(n int) int) *headCheckPicks {
 	}
 }
 
-// One round: HeadStopState's round step and its acts, then an exchange with each pick, at once. Whether it picked anyone.
-func (self *headCheckTransport) round(ctx context.Context) bool {
+// One round: HeadStopState's round step and its acts, then an exchange with each pick, at once. Whether it picked anyone,
+// and whether any pick did not stay silent.
+func (self *headCheckTransport) round(ctx context.Context) (picked bool, heard bool) {
 	testHookBarrier("rpc.head_check_round.before", self.stop.env.SidecarId.String())
 	defer testHookBarrier("rpc.head_check_round.after", self.stop.env.SidecarId.String())
 	step := self.stop.round()
@@ -251,18 +279,25 @@ func (self *headCheckTransport) round(ctx context.Context) bool {
 	self.prune()
 	picks := self.picks(self.random)
 	var wait sync.WaitGroup
+	var heardCount atomic.Int64
 	for _, sidecarId := range picks.sidecarIds {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
 			clientId, err := self.resolve(ctx, sidecarId)
 			if err != nil {
+				// api, not the peer, is what did not answer
+				heardCount.Add(1)
 				if self.subprotocol.log.V(1).Enabled() {
 					self.subprotocol.log.Infof("[headcheck]round skips %s: %s\n", sidecarId, err)
 				}
 				return
 			}
-			if _, err := self.exchange(ctx, clientId, true); err != nil {
+			_, err = self.exchange(ctx, clientId, true)
+			if !headCheckSilent(err) {
+				heardCount.Add(1)
+			}
+			if err != nil {
 				if self.subprotocol.log.V(1).Enabled() {
 					self.subprotocol.log.Infof("[headcheck]round with %s: %s\n", sidecarId, err)
 				}
@@ -272,7 +307,7 @@ func (self *headCheckTransport) round(ctx context.Context) bool {
 		}()
 	}
 	wait.Wait()
-	return 0 < len(picks.sidecarIds)
+	return 0 < len(picks.sidecarIds), 0 < heardCount.Load()
 }
 
 // Drops what is kept of peers past an interval: rotations and exchange times of peers no exchange has
@@ -285,6 +320,7 @@ func (self *headCheckTransport) prune() {
 		if exchangeTime.Before(cutoff) {
 			delete(self.peerExchangeTimes, sidecarId)
 			delete(self.peerRotations, sidecarId)
+			delete(self.peerAnswers, sidecarId)
 		}
 	}
 }

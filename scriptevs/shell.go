@@ -87,6 +87,16 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	if script.Watch != nil {
 		watch = scriptWatch{watch: script.Watch, say: script.Say}
 	}
+	var interfaces func(ctx context.Context) ([]*bash.Interface, error)
+	if script.Tunnel != nil {
+		interfaces = func(ctx context.Context) ([]*bash.Interface, error) {
+			view, err := script.Tunnel(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return Interfaces(view, nil), nil
+		}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Watch: watch, Say: script.Say, Folders: folders,
 		Evs: &Evs{
@@ -107,7 +117,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
 		},
-		Temporary: temporary, Commands: commands, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+		Temporary: temporary, Commands: commands, Interfaces: interfaces, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
 	end := &sidecar.HarnessScriptEnd{Temporary: kept, Folders: folders, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {

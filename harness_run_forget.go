@@ -216,7 +216,7 @@ func newHarnessRecordedRun(view *SessionRunView, sidecarId Id) *harnessRecordedR
 		recorded.lastSeq = max(recorded.lastSeq, seq)
 	}
 	for _, node := range view.Nodes {
-		if node.WriterSidecarId == sidecarId {
+		if node.WriterSidecarId == sidecarId && !node.unnumbered {
 			cover(node.Seq)
 		}
 	}
@@ -224,7 +224,9 @@ func newHarnessRecordedRun(view *SessionRunView, sidecarId Id) *harnessRecordedR
 		if call.WriterSidecarId != sidecarId {
 			continue
 		}
-		cover(call.Seq)
+		if !call.unnumbered {
+			cover(call.Seq)
+		}
 		if call.Body != nil {
 			recorded.calls = append(recorded.calls, call.Body)
 		}
@@ -241,6 +243,9 @@ var _ harnessRecordedRunReader = (*harnessSidecarRunReader)(nil)
 
 // The run's nodes, and the recorder's part of its record where the reader answers it.
 func (self *Harness) recordedRun(ctx context.Context, runId Id) ([]*HarnessJournalNode, *harnessRecordedRun, error) {
+	if err := self.sendRun(ctx, runId); err != nil {
+		return nil, nil, err
+	}
 	if reader, ok := self.runReader.(harnessRecordedRunReader); ok {
 		return reader.recordedRun(ctx, runId)
 	}

@@ -15,6 +15,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -206,8 +207,9 @@ func isTestMailOffline(err error, holder Id) bool {
 	return ok && held.HolderId == holder
 }
 
-// Forwarding stands on the device the mail is on. A paired one sets it through that one (mail_forward_remote_test.go), and
-// where neither of them can mail the code, none is pending on it, none is asked of the gate, and nothing stands at the receiver.
+// Forwarding stands on the device the mail is on, and a paired one sets it there (owner decision 1593). Where neither
+// proves internet mail no code goes, nothing is pending and the gate is not asked. A code that did go from the paired
+// device is confirmed on it, and what it confirms stands at the receiver alone.
 func TestMailRemoteForwardingIsTheReceivers(t *testing.T) {
 	ctx := t.Context()
 	pair, receiver := newMailRemoteAppsTestPair(t, true)
@@ -220,23 +222,43 @@ func TestMailRemoteForwardingIsTheReceivers(t *testing.T) {
 		t.Fatalf("%d burners at the paired device: %v", len(burners), err)
 	}
 	actions, _ := pair.paired.gate.counts()
-	_, setErr := device.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{created.Label}})
-	if !errors.Is(setErr, ErrMailRemoteSendInternet) {
-		t.Errorf("set where neither end mails the code: %v", setErr)
+	if _, err := device.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{created.Label}}); !errors.Is(err, ErrMailRemoteSendInternet) {
+		t.Errorf("set: %v", err)
 	}
 	if _, err := device.ConfirmForward(ctx, "123456"); !errors.Is(err, ErrMailForwardNoCode) {
-		t.Errorf("a code that never left was confirmed: %v", err)
+		t.Errorf("confirm: %v", err)
 	}
 	if count, _ := pair.paired.gate.counts(); count != actions {
-		t.Errorf("a code nobody could confirm asked the gate %d times", count-actions)
+		t.Errorf("a code nobody could send asked the gate %d times", count-actions)
 	}
 	if forward, err := receiver.client.Forward(ctx); err != nil || forward != nil {
-		t.Errorf("R holds %+v: %v", forward, err)
+		t.Errorf("a code that never left set the receiver's %v: %v", forward, err)
 	}
 	// the entry itself is the receiver's to read
 	_, readErr := device.Forward(ctx)
 	if on, ok := MailOnReceiverOf(readErr); !ok || on.Receiver == nil || on.Receiver.SidecarId != receiver.device {
 		t.Errorf("read: %v", readErr)
+	}
+
+	salt := NewEvsRandomToken()
+	if err := device.putForwardPending(&mailForwardPending{
+		Address: testMailForwardAddress, Burners: []string{created.Label}, CodeSha256: hex.EncodeToString(mailForwardCodeSha256(salt[:], "123456")),
+		Salt: hex.EncodeToString(salt[:]), SentMillis: device.clock.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.ConfirmForward(ctx, "654321"); !errors.Is(err, ErrMailForwardCodeWrong) {
+		t.Errorf("another code: %v", err)
+	}
+	if forward, err := receiver.client.Forward(ctx); err != nil || forward != nil {
+		t.Fatalf("before the code the receiver holds %v: %v", forward, err)
+	}
+	if _, err := device.ConfirmForward(ctx, "123456"); err != nil {
+		t.Fatal(err)
+	}
+	forward, err := receiver.client.Forward(ctx)
+	if err != nil || forward.GetAddress() != testMailForwardAddress || !slices.Equal(forward.GetBurners(), []string{created.Label}) {
+		t.Fatalf("the receiver holds %v: %v", forward, err)
 	}
 }
 

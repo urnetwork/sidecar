@@ -85,7 +85,7 @@ func (self *EnclaveSettingsStore) lastName(ctx context.Context, place *enclaveSe
 		if version.Removed || version.Ignored || !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
 			continue
 		}
-		file, err := self.readVersion(ctx, place, enclaveId, version.Version)
+		file, err := self.readVersion(ctx, place, enclaveId, version)
 		if err != nil {
 			return "", err
 		}

@@ -102,6 +102,8 @@ type Settings struct {
 	// How many of an address's newest messages /evs/mail has, and how long a subject or a name is in its names.
 	MessageCount int
 	SlugLength   int
+	// How long a shell that stays open goes by the messages it read, before a command reads them again.
+	MailAge time.Duration
 	// How much of a repository's id tells two of one name apart.
 	IdLength int
 }
@@ -117,5 +119,6 @@ func DefaultSettings() *Settings {
 		IdLength:      4,
 		MessageCount:  10000,
 		SlugLength:    60,
+		MailAge:       time.Minute,
 	}
 }

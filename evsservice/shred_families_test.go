@@ -82,7 +82,7 @@ func TestShredNamesEveryKeyFamily(t *testing.T) {
 		}
 	}
 	// the search sees what it is meant to
-	for _, family := range []string{headKeyPrefix, segmentKeyPrefix, reseedImportKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix} {
+	for _, family := range []string{headKeyPrefix, segmentKeyPrefix, reseedImportKeyPrefix, heldKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix} {
 		if !found[family] {
 			t.Errorf("the source shows no constant of %q", family)
 		}

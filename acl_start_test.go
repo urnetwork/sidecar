@@ -73,7 +73,8 @@ func TestAclStartDocumentIsWhatHoldsWithoutOne(t *testing.T) {
 }
 
 // On Community the starting document is one a save takes as it stands, which the implicit one is not: its first rule
-// names each action but publish, and no rule names another network. All else is the implicit document's.
+// names each action but publish, no rule names another network, and none asks for a public name with no end (§13.9). All
+// else is the implicit document's and its features'.
 func TestAclStartDocumentSavesOnCommunity(t *testing.T) {
 	limits := aclTestFreePlanLimits()
 	validate := func(source []byte) error {

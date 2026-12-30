@@ -49,8 +49,9 @@ type EvsSettings struct {
 	// after place/. A request judged against either after the change would be refused for the rest of RepoCacheTtl:
 	// a push right after the activation, on another process that read repo/ keying, 409 REPO_KEYING, recorded, and the
 	// activation, on a process that read a reader's 404 between place/ and repo/, 404. Its default 0, so the window
-	// does not occur: each request to a repo in its creation reads repo/ as it issues, a creation's few. At most
-	// RepoCacheTtl; non-positive caches neither. Whatever it is, a push records no refusal on a keying or deleted
+	// does not occur: each request to a repo in its creation reads repo/ as it issues, a creation's few. A repo that
+	// moved away stays cached no longer: once it comes back its mover's first upload may reach any process. At most
+	// RepoCacheTtl; non-positive caches none of them. Whatever it is, a push records no refusal on a keying or deleted
 	// repo/ the cache answered (push.go's restsOnCache).
 	RepoKeyingCacheTtl time.Duration
 	// The most repo/ objects one process caches; past it one is evicted. Non-positive caches none.
@@ -215,6 +216,12 @@ type EvsSettings struct {
 	ReseedImportMaxByteCount  int64
 	ReseedRestoreWindow       time.Duration
 	ReseedStatementRetryCount int
+	// §11.13.1's epochs row: the retry_after_ms of a replayed version that waits for this store's path-epoch copy, 5 s.
+	// Positive.
+	ReseedCopyRetryAfter time.Duration
+	// How long after such an answer the copy is queued to run, unless one is queued sooner: 1 min, so a mover that waits
+	// gets it within its tries, and a copy that can't end isn't run at each of them. Not negative.
+	ReseedCopyQueueWait time.Duration
 	// §11.8's seal row in §11.13's reseed mode (QD-974): a re-seed's seal refuses 409 PARTS_MISSING, refusing and
 	// recording nothing, a part place whose batch minute began this long before the seal's arrival, 24 h, the push
 	// route's receipt figure, so the device sends those parts again. No seal can then name a part once evacuation,
@@ -269,6 +276,14 @@ type EvsSettings struct {
 	// none. 16,384, 256 log pages: a reading (question evs-read-earlier-lives-scan-bound). Non-negative: 0 reads
 	// no log page.
 	ReadVersionScanCount int
+	// The most bytes of path map parts, and of the parts of a tail in parts, one read request reads to follow a path by
+	// number across cut-overs whose older epochs it doesn't name (§11.9's epochs row), past which it answers 503, the
+	// read unfinished. 128 MiB: a search through the most parts a map has, 1,024, reads at most eleven of 8 MiB, and
+	// most maps have one. Non-negative: 0 reads no map.
+	ReadPathMapMaxByteCount int64
+	// The searches through a cut-over's map and tail that one network's reads make at once in a process, a further one
+	// waiting for one of them (read_older_epochs_slots.go). 4: at most 32 MiB of spools a network. Positive.
+	ReadPathMapConcurrency int
 	// The most versions between a reader's pin and the window whose statements a read looks through for the proofs
 	// that they left a path alone (§11.9's reply row). A reader further behind re-pins at the head past its catch-up
 	// budget (sidecar.EvsSettings.CatchUpByteCount) and checks the window's statements alone, so it is sent the
@@ -496,6 +511,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ReseedImportMaxByteCount:    1024 * 1024,
 		ReseedRestoreWindow:         7 * 24 * time.Hour,
 		ReseedStatementRetryCount:   4,
+		ReseedCopyRetryAfter:        5 * time.Second,
+		ReseedCopyQueueWait:         1 * time.Minute,
 		ReseedPartMaxAge:            24 * time.Hour,
 		GenerationCacheCount:        100 * 1000,
 		GroupFormMaxCount:           1000,
@@ -515,6 +532,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadSegmentRangeAlign:           64 * 1024,
 		ReadHeadRetryCount:              2,
 		ReadVersionScanCount:            16 * 1024,
+		ReadPathMapMaxByteCount:         128 * 1024 * 1024,
+		ReadPathMapConcurrency:          4,
 		ReadAbsenceScanCount:            2 * 1024,
 		ReadCollectedAfter:              60 * time.Second,
 		LogReplyStatementCount:          sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount,
@@ -692,8 +711,8 @@ func (self *EvsSettings) Validate() error {
 		return fmt.Errorf("%w: an import's bound must be positive and within a re-seed body's", ErrEvsSettings)
 	}
 	if self.ReseedBodyMaxByteCount <= 0 || self.ReseedStatementMaxByteCount <= 0 ||
-		self.ReseedRestoreWindow <= 0 || self.ReseedStatementRetryCount <= 0 || self.ReseedPartMaxAge <= 0 {
-		return fmt.Errorf("%w: a re-seed's body bound, statement bound, restore window, retry count and part age must be positive", ErrEvsSettings)
+		self.ReseedRestoreWindow <= 0 || self.ReseedStatementRetryCount <= 0 || self.ReseedPartMaxAge <= 0 || self.ReseedCopyRetryAfter <= 0 || self.ReseedCopyQueueWait < 0 {
+		return fmt.Errorf("%w: a re-seed's body bound, statement bound, restore window, retry count, part age and wait for a copy must be positive", ErrEvsSettings)
 	}
 	if evsEvacuateMinMinuteAge <= self.ReseedPartMaxAge {
 		// a seal could then name a part evacuation may already have judged dead (QD-974)
@@ -711,6 +730,12 @@ func (self *EvsSettings) Validate() error {
 	}
 	if self.ReadVersionScanCount < 0 {
 		return fmt.Errorf("%w: a read by number's scan of %d versions", ErrEvsSettings, self.ReadVersionScanCount)
+	}
+	if self.ReadPathMapMaxByteCount < 0 {
+		return fmt.Errorf("%w: a read by number's path maps of %d bytes", ErrEvsSettings, self.ReadPathMapMaxByteCount)
+	}
+	if self.ReadPathMapConcurrency <= 0 {
+		return fmt.Errorf("%w: a network's searches of path maps at once, %d, not positive", ErrEvsSettings, self.ReadPathMapConcurrency)
 	}
 	if self.ReadAbsenceScanCount < 0 {
 		return fmt.Errorf("%w: a look for absences through %d versions", ErrEvsSettings, self.ReadAbsenceScanCount)

@@ -1,0 +1,23 @@
+ur search sync: get the newest search index now
+
+ur gets it by itself; this gets it at once. How much of the older part this
+device keeps is a setting of this device, which --policy changes.
+
+Options:
+  --repo=<repo>  only this repository, by its id; every one if left out
+  --more  also everything of the older part
+  --evict  first delete what this device holds of the index, and get it again
+  --policy=<policy>  when to get the older part: background, wifi_charging,
+      on_demand, never, or default for the network's setting
+
+Examples:
+  ur search sync
+      the newest of every repository
+  ur search sync --more --policy=background
+      everything, and keep it from now on
+  ur search sync --policy=on_demand
+      the older part only when a search asks for it
+
+See also:
+  ur search status
+  ur evs index

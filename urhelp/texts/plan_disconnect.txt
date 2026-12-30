@@ -1,0 +1,14 @@
+ur plan disconnect: end the sign-in to a plan on this device
+
+Asks for your yes. Your other devices keep their own sign-in, and the plan
+itself goes on: end it with the company you pay.
+
+Examples:
+  ur plan disconnect chatgpt
+      agents here don't use your ChatGPT plan any more
+  ur plan disconnect grok --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur plan ls
+  ur plan connect

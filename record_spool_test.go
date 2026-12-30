@@ -112,6 +112,54 @@ func TestSpoolWhileLockedThenDrain(t *testing.T) {
 	requireDrained(t, drainTestSpool(t, spool))
 }
 
+// A read shows what no drain has taken, locked segments and all, and leaves every record to the next drain.
+func TestSpoolReadTakesNothing(t *testing.T) {
+	settings := testSpoolSettings()
+	settings.SpoolSegmentByteCount = 64 * 1024
+	settings.SpoolCursorRecordCount = 1
+	instance, _, spool := newTestSpool(t, settings)
+	readTexts := func() []string {
+		texts := []string{}
+		if err := spool.Read(func(id SpoolRecordId, record *SpoolRecord) error {
+			texts = append(texts, fmt.Sprintf("%d:%s", record.Kind, record.Bytes))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return texts
+	}
+	requireDrained(t, readTexts())
+	spoolTestTexts(t, spool, "one", "two")
+	lockTestInstance(t, instance)
+	spoolTestTexts(t, spool, "locked")
+	if err := spool.Read(func(SpoolRecordId, *SpoolRecord) error { return nil }); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Errorf("a locked read answered %v", err)
+	}
+	unlockTestInstance(t, instance)
+	for range 2 {
+		requireDrained(t, readTexts(), "1:one", "1:two", "1:locked")
+	}
+	stops := errors.New("stops")
+	taken := 0
+	if err := spool.Drain(context.Background(), func(id SpoolRecordId, record *SpoolRecord) error {
+		if 0 < taken {
+			return stops
+		}
+		taken += 1
+		return nil
+	}); !errors.Is(err, stops) {
+		t.Fatal(err)
+	}
+	requireDrained(t, readTexts(), "1:two", "1:locked")
+	spoolTestTexts(t, spool, "after")
+	if err := spool.Read(func(SpoolRecordId, *SpoolRecord) error { return stops }); !errors.Is(err, stops) {
+		t.Errorf("a reader that stops: %v", err)
+	}
+	requireDrained(t, readTexts(), "1:two", "1:locked", "1:after")
+	requireDrained(t, drainTestSpool(t, spool), "1:two", "1:locked", "1:after")
+	requireDrained(t, readTexts())
+}
+
 // Each unlock turns the key pair, and a locked segment of an old epoch still drains; the drain takes old epochs'
 // keys with their segments.
 func TestKeyRotatesAtUnlock(t *testing.T) {

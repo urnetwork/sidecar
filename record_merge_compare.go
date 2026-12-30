@@ -231,7 +231,7 @@ func (self *recordVaultMerge) readSource(ctx context.Context) (*recordMergeSnaps
 	if !source.complete {
 		return nil, nil, fmt.Errorf("record: a vault's merge: the source vault did not read whole")
 	}
-	self.writerSigned = source.writerSigned
+	self.writerSigned, self.sourceHidden = source.writerSigned, source.hidden
 	firstCopy, err := self.firstCopies(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -293,6 +293,14 @@ func (self *recordVaultMerge) entryUnmerged(entry *RecordReadEntry, firstCopy fu
 		return errors.New("an entry whose body its writer still holds back")
 	}
 	return nil
+}
+
+// Why the merge can't carry a deposit that waits in the source, nil for one it carries.
+func (self *recordVaultMerge) depositUnmerged(header *StoredRecordHeader, signed []byte) error {
+	if self.sourceHidden.hidesDeposited(header) {
+		return errors.New("a deposit an erasure hides that nobody can vouch for")
+	}
+	return self.writerUnmerged(recordIdOf(header.Header.GetWriterSidecarId()), signed)
 }
 
 // Why the destination takes nothing of a writer of the source's, nil for one it takes, judged once by signed, any entry
@@ -426,7 +434,7 @@ func (self *recordVaultMerge) compare(ctx context.Context) (result *RecordVaultM
 		writerId := recordIdOf(header.Header.GetWriterSidecarId())
 		if !missing {
 			self.result.Held += 1
-		} else if reason := self.writerUnmerged(writerId, entry.Signed); reason != nil {
+		} else if reason := self.depositUnmerged(header, entry.Signed); reason != nil {
 			self.leaveBehind(writerId, 1, reason)
 		} else {
 			self.result.Missing += 1

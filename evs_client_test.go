@@ -1070,13 +1070,16 @@ func TestEvsDeleteAndRestoreAskedAgainFileNothingTwice(t *testing.T) {
 		ask   func(ctx context.Context, repo *EvsRepo) error
 		filed []bridge.SignedType
 		route string
+		// evs is asked before the statement and once more after it
+		asksFirst bool
 	}{
 		{name: "a delete", ask: remove(false), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path},
 		{name: "a delete again", row: deleted, ask: remove(false), route: "DELETE " + path},
 		{name: "a delete after a restore", row: restored, ask: remove(false), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path},
 		{name: "a shred of a deleted repo", row: deleted, ask: remove(true), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path + "?now=1"},
 		{name: "a shred again", row: shred, ask: remove(true), route: "DELETE " + path + "?now=1"},
-		{name: "a restore", row: deleted, ask: restore, filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}, route: "POST " + path + "/restore"},
+		{name: "a restore", row: deleted, ask: restore, filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}, route: "POST " + path + "/restore",
+			asksFirst: true},
 		{name: "a restore again", row: restored, ask: restore, route: "POST " + path + "/restore"},
 	} {
 		routes := []string{}
@@ -1089,7 +1092,11 @@ func TestEvsDeleteAndRestoreAskedAgainFileNothingTwice(t *testing.T) {
 		if err := one.ask(t.Context(), test.client.Repo(evsTestId("repo"))); err != nil {
 			t.Errorf("%s: %v", one.name, err)
 		}
-		if !slices.Equal(test.poster.filed, one.filed) || !slices.Equal(routes, []string{one.route}) {
+		wantRoutes := []string{one.route}
+		if one.asksFirst {
+			wantRoutes = append(wantRoutes, one.route)
+		}
+		if !slices.Equal(test.poster.filed, one.filed) || !slices.Equal(routes, wantRoutes) {
 			t.Errorf("%s: filed %v, sent %v", one.name, test.poster.filed, routes)
 		}
 	}
@@ -1466,6 +1473,66 @@ func TestEvsCreateRepoByAnEnclave(t *testing.T) {
 		if len(scopes) != 1 || !strings.HasSuffix(scopes[0], ":admin") {
 			t.Errorf("a tagged creator asked %v", scopes)
 		}
+	}
+}
+
+// A gkm client whose creations all come after a member device's: gkm's 409, the draft gone.
+type evsTestLateGroupGkm struct {
+	evsTestAgentGkm
+}
+
+// The creation another device won.
+func (self *evsTestLateGroupGkm) CreateGroup(ctx context.Context, args *GkmCreateGroupArgs) (*EvsRepoKey, error) {
+	if _, err := self.evsTestAgentGkm.CreateGroup(ctx, args); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%w: repo %s", ErrGkmGroupFormed, args.RepoId)
+}
+
+// QD-638 (owner decision 365): gkm hints the network's member devices about the keying repo of a tagged or an ephemeral
+// sidecar, and one that forms its group before the creator does wins: the creator waits for generation 1 by that
+// device's wrap and activates the repo. A member device's own creation that another won ends with the error.
+func TestEvsCreateRepoByATaggedSidecarTakesTheGroupADeviceFormedFirst(t *testing.T) {
+	for _, creator := range []struct {
+		name string
+		row  *bridge.SidecarRow
+		won  bool
+	}{
+		{name: "tagged", row: &bridge.SidecarRow{TagIds: [][]byte{evsTestId("tag").Bytes()}}, won: true},
+		{name: "ephemeral", row: &bridge.SidecarRow{MemberId: evsTestId("member").Bytes(), Ephemeral: true}, won: true},
+		{name: "member device", row: &bridge.SidecarRow{MemberId: evsTestId("member").Bytes()}},
+	} {
+		func() {
+			routes := []string{}
+			handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				routes = append(routes, request.Method+" "+request.URL.Path)
+				writer.WriteHeader(http.StatusOK)
+			})
+			test := newEvsTestClient(t, handler, newEvsTestStore(t))
+			identity := test.client.args.Identity()
+			creator.row.SidecarId = identity.SidecarId.Bytes()
+			view := &evsTestAgentView{row: creator.row}
+			test.client.args.Config = func() GkmAuthView { return view }
+			late := &evsTestLateGroupGkm{evsTestAgentGkm: evsTestAgentGkm{formedAt: 2}}
+			test.client.args.Gkm = late
+			_, err := test.client.CreateRepo(t.Context(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+			activated := slices.ContainsFunc(routes, func(route string) bool { return strings.HasSuffix(route, "/activate") })
+			if len(late.created) != 1 {
+				t.Fatalf("%s: %d groups tried", creator.name, len(late.created))
+			}
+			if !creator.won {
+				if !errors.Is(err, ErrGkmGroupFormed) || activated || late.asks != 0 {
+					t.Fatalf("%s: a member device's lost creation: %v, activated %t, %d asks", creator.name, err, activated, late.asks)
+				}
+				return
+			}
+			if err != nil || !activated {
+				t.Fatalf("%s: the create a device came before: %v, activated %t", creator.name, err, activated)
+			}
+			if waited := test.clock.waited(); late.asks != 2 || len(waited) != 1 || waited[0] != test.client.settings.GroupFormWait {
+				t.Errorf("%s: %d asks for generation 1, the waits %v", creator.name, late.asks, waited)
+			}
+		}()
 	}
 }
 

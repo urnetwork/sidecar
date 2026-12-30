@@ -23,7 +23,8 @@
 // After a 412 (outcome.go) the entries stay as read, keeping the folded_through they were read after, and the gate
 // view is read again and the view built again on the reread head: an entry the reread head's window no longer
 // reaches past is read again after that head (ErrEvsEntryBehindWindow), and an entry holding a version past the head
-// sends the attempt back to step 4 (ErrEvsEntryAheadOfHead).
+// sends the attempt back to step 4 (ErrEvsEntryAheadOfHead). A run that follows one whose step 7 found its window past
+// keeps that run's entries by the same rule (push_commit.go's windowPassed) and reads all the rest again.
 
 package evsservice
 
@@ -106,6 +107,8 @@ func (self *pushAttempt) readStep4(cached bool) (*pushOutcome, bool) {
 	headReadAt := engine.clock.Now()
 	self.head = head
 	reads := &pushReads{readAt: readAt, entries: map[string]*EvsPathRead{}}
+	keptEntries := self.keptEntries
+	self.keptEntries = nil
 	format2 := engine.format2Instance()
 	if format2 {
 		reads.reuseFences = map[sidecar.Id]*EvsDropFence{}
@@ -151,6 +154,13 @@ func (self *pushAttempt) readStep4(cached bool) (*pushOutcome, bool) {
 			if tokensErr != nil {
 				return refusedOutcome(newEvsCheckRefusal(EvsCheckReasonInvalid, "a source path that does not parse").Reply(self.pushId)), false
 			}
+			key := change.TokenPath.KeyString()
+			if kept := keptEntries[key]; kept != nil {
+				entryLock.Lock()
+				reads.entries[key] = kept
+				entryLock.Unlock()
+				continue
+			}
 			waitGroup.Add(1)
 			go func() {
 				defer waitGroup.Done()
@@ -161,7 +171,7 @@ func (self *pushAttempt) readStep4(cached bool) (*pushOutcome, bool) {
 					entryErrs = append(entryErrs, readErr)
 					return
 				}
-				reads.entries[change.TokenPath.KeyString()] = read
+				reads.entries[key] = read
 			}()
 		}
 		// the window records the newest rule will read, into this process's cache, in the same round
@@ -365,6 +375,7 @@ func (self *pushAttempt) readReuse(reuse *sidecar.EvsReuse, cached bool, format2
 		return read, fence, met, nil
 	}
 	read.Epoch = EvsHeadCurrentEpoch(refHead.Head)
+	read.SourcesStand = len(refHead.Head.GetPathEpoch().GetSources()) != 0
 	entryRead, err := ReadEntry(self.ctx, self.cluster, self.repoId, reuse.RefId, read.Epoch, reuse.TokenPath, refHead.Head.GetFoldedThrough())
 	if err != nil {
 		return nil, nil, nil, err

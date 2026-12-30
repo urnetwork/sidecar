@@ -3,9 +3,11 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +339,36 @@ func TestDaemonConnectionReadsWaitOutAChange(t *testing.T) {
 		}
 		if !errors.Is(err, row.err) || refusal != row.refusal || clock.waits != 1 {
 			t.Errorf("%s beside a change answered %+v, refusal %q, %v, after %d waits", row.method, result, refusal, err, clock.waits)
+		}
+	}
+}
+
+// A person who asks ur, or an app over its daemon, for their connections, their services or their calendars has the device
+// fetch a newer signed policy, whatever the answer. The app's own words for the connections it holds ask for none. Reading
+// events, which agents and programs do on schedules of their own, is no look that brings the next fetch forward.
+func TestDaemonReadsOfServicesAskForANewerPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	// each read ends at once: this world has no connections and no calendars to read
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	methods := map[string]*DaemonMethod{}
+	for _, method := range slices.Concat(DaemonConnectionMethods(), DaemonCalendarMethods(), DaemonCalendarListMethods(nil)) {
+		methods[method.Name] = method
+	}
+	for name, want := range map[string]struct{ asks, looks bool }{
+		DaemonMethodConnectionsLs:            {asks: true, looks: true},
+		DaemonMethodConnectionsServices:      {asks: true, looks: true},
+		DaemonMethodConnectionsServicesShown: {asks: true, looks: true},
+		DaemonMethodCalendarLinkLs:           {asks: true, looks: true},
+		DaemonMethodCalendarList:             {asks: true},
+		DaemonMethodConnectionsStatuses:      {},
+		DaemonMethodConnectionsReplaceLs:     {},
+	} {
+		fixture.installComponents(true, true)
+		_, err := methods[name].Handler(left, &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 1},
+			Params: json.RawMessage("{}"), Sidecar: fixture.core})
+		if looks := len(fixture.gate.newerWanted) != 0; fixture.wanted() != want.asks || looks != want.looks {
+			t.Errorf("%s asks for a newer policy: %t, as a look: %t, want %+v (%v)", name, fixture.wanted(), looks, want, err)
 		}
 	}
 }

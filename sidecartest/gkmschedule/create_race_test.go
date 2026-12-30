@@ -142,10 +142,12 @@ func createRaceRoute(device *FsKeysDevice, engine *gkmservice.GkmEngine, route f
 	return served
 }
 
-// Whether a sync read gkm's 404 on the newest form of a repo that evs has not placed: a repo with no group yet, and none
-// with a group whose key only did not reach the device.
-func createRaceNoGroup(err error) bool {
-	return errors.Is(err, sidecar.ErrGkmKeyMissing) && strings.Contains(err.Error(), "gkm holds no group")
+// Whether a sync read gkm's 404 on the newest form of a repo that evs has not placed (§11.8): a key on its way, which a device
+// asks for again by itself. Neither a repo that gkm has and that holds no group yet reads so, nor one with a group whose key
+// only did not reach the device.
+func createRaceUnplaced(err error) bool {
+	return errors.Is(err, sidecar.ErrGkmKeyMissing) && sidecar.IsGkmStatus(err, http.StatusNotFound) &&
+		strings.Contains(err.Error(), "gkm has no placement of the repo yet")
 }
 
 // Whether a request is a wraps batch, POST /gkm/groups/<id>/wraps/<g>/<c8>.
@@ -193,7 +195,7 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 		t.Fatal("reader-c's read of place/ never reached the store")
 	}
 	for _, device := range []*FsKeysDevice{readerA, readerB, creator} {
-		if err := device.Client.SyncRepo(ctx, world.RepoId); !createRaceNoGroup(err) {
+		if err := device.Client.SyncRepo(ctx, world.RepoId); !createRaceUnplaced(err) {
 			t.Fatalf("%s's sync before the placement: %v", device.Label, err)
 		}
 	}
@@ -209,7 +211,7 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 		t.Fatal("no delivery was staged on the second process")
 	}
 	hold.let()
-	if err := <-heldErrs; !createRaceNoGroup(err) {
+	if err := <-heldErrs; !createRaceUnplaced(err) {
 		t.Errorf("reader-c's held read: %v", err)
 	}
 	world.Activate()

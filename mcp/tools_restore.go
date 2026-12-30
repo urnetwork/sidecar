@@ -27,7 +27,7 @@
 // reconcile of a restore use reads uncertain until its retry).
 //
 // Under TEE only or a Team's floor both calls are refused to a session without the gateway's handle, as a read is
-// (read_floor.go, DESIGN-COMPUTE §47.6).
+// (read_floor.go, DESIGN-COMPUTE §47.6). With the store away the settings this device last verified say which holds.
 //
 // Trap: never a foreign path, never bytes changed since the preview: both are the apply's (restore_apply.go), which
 // checks the bytes it moves aside, so no tool argument widens what a preview binds.
@@ -208,12 +208,13 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	if in.DryRun {
 		ran = nil
 	}
-	if err := result.UnderReadFloor(ctx, ran); err != nil {
+	if err := result.underRestoreFloor(ctx, ran); err != nil {
 		return nil, err
 	}
 	if self.captured != nil {
 		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned
-		// before it, that tool's own change would be somebody else's (changed-since)
+		// before it, that tool's own change would be left out, or be somebody else's (changed-since). A run restored by
+		// another session has no hook of its own before this call that waits for it
 		if err := self.captured(ctx, call.NetworkId, runId); err != nil {
 			return nil, err
 		}

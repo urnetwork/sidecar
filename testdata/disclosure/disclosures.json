@@ -43,14 +43,15 @@
     "locales": [
       {
         "locale": "en",
-        "summary": "In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. If the GPU is in that machine too, as Chutes says, the miner is kept out, short of a physical attack. Chutes itself is trusted.",
+        "summary": "In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. The miner is kept out, short of a physical attack. Chutes itself is trusted.",
         "exposed": [
           "Chutes itself. The check does not cover its code that reads your conversation inside the TEE, and its platform holds the disk keys, so Chutes could change what reads it without the check showing it.",
           "Other customers' models can run in the same TEE, kept apart by Chutes' software alone.",
           "Chutes’ code reads a value fixed for each conversation at the head of each request, which keeps others out of your cache and lets Chutes tell one conversation’s requests from others’, never who you are.",
           "The machine's holder, by a physical attack on its memory that no check detects. Published attacks need under $1,000 in parts, and a holder who has done this once can fake the check on every machine they run.",
           "The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it has, someone could fake the check without touching a machine.",
-          "We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely on Chutes. If its own check of its machines fails, someone who holds one could answer our check with a protected GPU elsewhere and read your conversation on an unprotected one.",
+          "The graphics driver on the machines of Chutes has a known security hole. Until Chutes updates it, another customer on the same machine could use the hole to read your text.",
+          "Other customers may use other graphics cards in the same machine.",
           "On a machine with several GPUs of Nvidia's Hopper generation, such as the H200, the GPUs talk to each other unencrypted, which whoever holds the machine could read there by a physical attack.",
           "Who holds the machine, and where it is: neither Chutes nor this device can tell.",
           "Without touching the machine, its holder can see the size and timing of each piece of the answer, as can the network it crosses, which can tell the conversation's topic. The holder can also read a prompt from how Intel's chip splits it into tokens (2026 research).",
@@ -58,7 +59,7 @@
           "URnetwork's servers see the model, the token counts, the sizes, the times and the charge."
         ],
         "private": [
-          "Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this device checked. URnetwork and Chutes' API see only ciphertext. So does the miner who holds the machine, if the GPU is in it too, for which we rely on Chutes.",
+          "Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this device checked. URnetwork and Chutes' API see only ciphertext. So does the miner who holds the machine.",
           "Chutes sees URnetwork's account, never you, your device or your address.",
           "Chutes' terms say it doesn't train on what you send, and keeps nothing of it past the request in this encrypted mode (2026-11-01).",
           "Other Chutes customers, and other members of your Team, cannot probe your prompts through its shared cache.",
@@ -528,8 +529,8 @@
         "summary": "Your agents use your Google account through a connection only your own devices hold; Google sees what they do there.",
         "exposed": [
           "Google sees your account, URnetwork's app, everything your agents read and write there, and the address of the exit they use, or your own if you choose direct; at sign-in, your own address and browser.",
-          "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean.",
-          "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices and to providers whose written terms bar training on it, keeping it past the request and letting people read it, and never to a harness that calls its own provider.",
+          "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean. An agent's first change to a Google calendar in each session waits for your yes.",
+          "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices, to providers whose written terms bar training on it, keeping it past the request and letting people read it, and, once you say yes to it in that session, through your own API key to a company our signed list names, and never to a harness that calls its own provider.",
           "The connection's tokens, to anyone using one of your devices unlocked, and to a lost device until you replace the connection. All your approved devices and your agents’ enclaves can open the tokens.",
           "On a compute plan or Team URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too. Otherwise it stays on your own devices, and URnetwork's relays see only the size and time of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would. If your compute plan or Team ends, what URnetwork's storage already holds stays there, encrypted, until it is moved or deleted.",
           "Disconnect revokes the connection's tokens at Google. On Android, Google's Play services gets this phone's tokens over the phone's own network, so Google sees its address then too."
@@ -556,8 +557,8 @@
         "summary": "Your agents use your Microsoft account through a connection only your own devices hold; Microsoft sees what they do there.",
         "exposed": [
           "Microsoft sees your account, URnetwork's app, everything your agents read and write there, and the address of the exit they use, or your own if you choose direct; at sign-in, your own address and browser.",
-          "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean.",
-          "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices and to providers whose written terms bar training on it, keeping it past the request and letting people read it, and never to a harness that calls its own provider.",
+          "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean. An agent's first change to a Google calendar in each session waits for your yes.",
+          "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices, to providers whose written terms bar training on it, keeping it past the request and letting people read it, and, once you say yes to it in that session, through your own API key to a company our signed list names, and never to a harness that calls its own provider.",
           "The connection's tokens, to anyone using one of your devices unlocked, and to a lost device until you replace the connection. All your approved devices and your agents’ enclaves can open the tokens.",
           "On a compute plan or Team URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too. Otherwise it stays on your own devices, and URnetwork's relays see only the size and time of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would. If your compute plan or Team ends, what URnetwork's storage already holds stays there, encrypted, until it is moved or deleted.",
           "No single token can be revoked; removing URnetwork's app from your Microsoft account ends them all, and an unused token lapses after 90 days."
@@ -584,8 +585,8 @@
         "summary": "Your agents use your account at a service you added yourself through a connection only your own devices hold; that service sees what they do there.",
         "exposed": [
           "That service sees your account, URnetwork's app, everything your agents read and write there, and the address of the exit they use, or your own if you choose direct; at sign-in, your own address and browser.",
-          "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean.",
-          "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices and to providers whose written terms bar training on it, keeping it past the request and letting people read it, and never to a harness that calls its own provider.",
+          "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean. An agent's first change to a Google calendar in each session waits for your yes.",
+          "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices, to providers whose written terms bar training on it, keeping it past the request and letting people read it, and, once you say yes to it in that session, through your own API key to a company our signed list names, and never to a harness that calls its own provider.",
           "The connection's tokens, to anyone using one of your devices unlocked, and to a lost device until you replace the connection. All your approved devices and your agents’ enclaves can open the tokens.",
           "On a compute plan or Team URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too. Otherwise it stays on your own devices, and URnetwork's relays see only the size and time of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would. If your compute plan or Team ends, what URnetwork's storage already holds stays there, encrypted, until it is moved or deleted.",
           "No one at URnetwork reviewed it; Disconnect revokes at it where it offers revocation, and once an agent has read anything someone else wrote, every call that changes anything waits for you."

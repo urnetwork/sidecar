@@ -78,28 +78,28 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 	}
 
 	type expected struct {
-		name, pin, profile, disclosure, seller string
+		name, pin, profile, disclosure string
+		// what the signed policy says of the machines' GPUs
+		notes []sidecar.AttestGpuNote
 	}
 	kept := expected{
 		name:       "teetest-test-model-27b-off",
 		pin:        "chute-test-0001",
 		profile:    "teetest-2026.11.1",
 		disclosure: "A test provider's line, in a TEE that keeps its miners out.",
-		seller:     "teetest",
 	}
 	joined := expected{
 		name:       "chutes-synthetic-model-14b-off",
 		pin:        "synthetic-chute-0002",
 		profile:    "chutes-2026.12.1",
 		disclosure: "The signed fixture's synthetic Chutes summary.",
-		seller:     "Chutes",
+		notes: []sidecar.AttestGpuNote{
+			{Key: sidecar.AttestGpuNoteKeyDriver, Provider: "Chutes", Text: "The graphics driver on the machines of Chutes has a known security hole. Until Chutes updates it, another customer on the same machine could use the hole to read your text."},
+			{Key: sidecar.AttestGpuNoteKeyShared, Text: "Other customers may use other graphics cards in the same machine."},
+		},
 	}
 	// A signed model pin does not establish custody of the machine.
 	holder := "AP · anonymous holder"
-	// Both profiles name GPUs, which their scheme's CPU report covers with no hash (owner decision 1684).
-	unproven := func(seller string) string {
-		return "We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely on " + seller + "."
-	}
 	check := func(withChutes bool) {
 		t.Helper()
 		want := map[string]expected{"teetest": kept}
@@ -115,7 +115,11 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 			line := row.name + "  Privacy light  AP  off|high  serving code measured: no\n" +
 				"    harness: strong (not yet measured)\n" +
 				"    More structure for smaller models, less for strong ones.\n" +
-				"    " + holder + "\n    " + unproven(row.seller) + "\n    " + row.disclosure + "\n"
+				"    " + holder + "\n"
+			for _, note := range row.notes {
+				line += "    " + note.Text + "\n"
+			}
+			line += "    " + row.disclosure + "\n"
 			if strings.Count(plain, line) != 1 {
 				t.Fatalf("expected %q once in %q", line, plain)
 			}
@@ -144,7 +148,7 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 				for _, row := range want {
 					choice := listing.Picker.Entry(row.name)
 					if choice == nil || choice.Worker == nil || !choice.Worker.Signed || choice.Worker.DisclosureLine != row.disclosure ||
-						sidecar.AttestGpuNotesText(choice.GpuNotes()) != unproven(row.seller) {
+						!slices.Equal(choice.GpuNotes(), row.notes) {
 						t.Fatalf("picker lost signed disclosure or the note on its GPUs for %s: %s", row.name, raw)
 					}
 				}
@@ -166,7 +170,7 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 					row.HarnessStrength != sidecar.HarnessStrengthStrong || row.Measured || row.Frontier ||
 					row.Name != w.name || row.Remote.ProviderModelId != w.pin || !row.Remote.ServingCodeUnmeasured ||
 					!slices.Equal(row.Remote.Profiles, []string{w.profile}) || row.DisclosureLine != w.disclosure ||
-					len(row.GpuNotes) != 1 || row.GpuNotes[0].Key != sidecar.AttestGpuNoteKeyPlacement || row.GpuNotes[0].Text != unproven(w.seller) {
+					!slices.Equal(row.GpuNotes, w.notes) {
 					t.Fatalf("row differs from its signed policy: %+v", row)
 				}
 			}

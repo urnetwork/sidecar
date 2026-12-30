@@ -101,30 +101,27 @@ func TestGitRepositoryChoice(t *testing.T) {
 		{name: "on, nobody else", requests: true, tier: personal, choice: gitRepositoryShown, shownErr: ErrGitRepositoryNoTeam},
 		{name: "on, a directory stands", requests: true, stands: true, tier: team, choice: gitRepositoryMarked},
 	} {
-		t.Log(c.name)
-		{
-			owner, _, _, _ := newTestApprovalHost(t)
-			owner.settings.Directory.AccessRequests = c.requests
-			status := http.StatusOK
-			if c.tier == "" {
-				status = http.StatusServiceUnavailable
+		owner, _, _, _ := newTestApprovalHost(t)
+		owner.settings.Directory.AccessRequests = c.requests
+		status := http.StatusOK
+		if c.tier == "" {
+			status = http.StatusServiceUnavailable
+		}
+		owner.sidecarApi = newTestSidecarApi(t, answerWith(status, c.tier))
+		if c.stands {
+			client, err := owner.DirectoryClient()
+			if err != nil {
+				t.Fatal(c.name+":", err)
 			}
-			owner.sidecarApi = newTestSidecarApi(t, answerWith(status, c.tier))
-			if c.stands {
-				client, err := owner.DirectoryClient()
-				if err != nil {
-					t.Fatal(err)
-				}
-				directory := NewDirectoryAuthTestNetwork(t)
-				client.Bind(nil, func() DirectoryAuthView { return directory.View() })
-			}
-			network := &gitRepositorySidecarNetwork{sidecar: owner}
-			if choice, err := network.private(t.Context(), false); !errors.Is(err, c.err) || (err == nil) != (c.err == nil) || err == nil && choice != c.choice {
-				t.Errorf("not for the team: %d, %v", choice, err)
-			}
-			if choice, err := network.private(t.Context(), true); !errors.Is(err, c.shownErr) || (err == nil) != (c.shownErr == nil) || err == nil && choice != gitRepositoryShown {
-				t.Errorf("for the team: %d, %v", choice, err)
-			}
+			directory := NewDirectoryAuthTestNetwork(t)
+			client.Bind(nil, func() DirectoryAuthView { return directory.View() })
+		}
+		network := &gitRepositorySidecarNetwork{sidecar: owner}
+		if choice, err := network.private(t.Context(), false); !errors.Is(err, c.err) || (err == nil) != (c.err == nil) || err == nil && choice != c.choice {
+			t.Errorf("%s: not for the team: %d, %v", c.name, choice, err)
+		}
+		if choice, err := network.private(t.Context(), true); !errors.Is(err, c.shownErr) || (err == nil) != (c.shownErr == nil) || err == nil && choice != gitRepositoryShown {
+			t.Errorf("%s: for the team: %d, %v", c.name, choice, err)
 		}
 	}
 }

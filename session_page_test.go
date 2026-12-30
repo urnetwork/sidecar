@@ -10,6 +10,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -589,36 +590,59 @@ func TestSessionPartReadsByRange(t *testing.T) {
 // The copy stays within its bound, whole runs going first the one used longest ago, and a page of a run it let go is
 // fetched again.
 func TestSessionCopyKeepsWithinItsBound(t *testing.T) {
-	keep := func(settings *sidecar.SessionSettings, runCount int) (*testSessionJournalWorld, []*sidecar.SessionRun, int64) {
+	write := func(world *testSessionJournalWorld) *sidecar.SessionRun {
+		t.Helper()
+		run := testSessionRun()
+		world.world.runs.StartRun(run.RunId)
+		testSessionPageNodes(world, run, 0, 20)
+		if err := world.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	keep := func(settings *sidecar.SessionSettings, runCount int) (*testSessionJournalWorld, *sidecartest.FakeStore, []*sidecar.SessionRun, int64) {
 		world := newTestSessionJournalWorld(t, settings, nil)
 		files, store := testSessionPageStore(t)
 		world.record.KeepSessionText(store, settings)
 		runs := []*sidecar.SessionRun{}
 		for range runCount {
-			run := testSessionRun()
-			world.world.runs.StartRun(run.RunId)
-			testSessionPageNodes(world, run, 0, 20)
-			if err := world.record.Flush(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			runs = append(runs, run)
+			runs = append(runs, write(world))
 		}
 		byteCount := int64(0)
 		for _, path := range files.Paths() {
 			content, _ := files.Contents(path)
 			byteCount += int64(len(content))
 		}
-		return world, runs, byteCount
+		return world, files, runs, byteCount
 	}
-	_, _, runByteCount := keep(sidecar.DefaultSessionSettings(), 1)
+	_, _, _, runByteCount := keep(sidecar.DefaultSessionSettings(), 1)
 	if runByteCount == 0 {
 		t.Fatal("the copy holds nothing of a run")
 	}
 	settings := sidecar.DefaultSessionSettings()
 	settings.LocalCopyByteCount = 3*runByteCount + runByteCount/2
-	world, runs, byteCount := keep(settings, 6)
+	world, files, runs, byteCount := keep(settings, 6)
 	if byteCount < 2*runByteCount || settings.LocalCopyByteCount < byteCount {
 		t.Fatalf("the copy holds %d bytes of runs of %d within %d", byteCount, runByteCount, settings.LocalCopyByteCount)
+	}
+	// the runs the copy holds, by their place in runs
+	held := func() []int {
+		places := []int{}
+		for i, run := range runs {
+			if slices.ContainsFunc(files.Paths(), func(path string) bool { return strings.Contains(path, hex.EncodeToString(run.RunId[:])) }) {
+				places = append(places, i)
+			}
+		}
+		return places
+	}
+	if places := held(); !slices.Equal(places, []int{3, 4, 5}) {
+		t.Fatalf("the copy holds the runs %v of 6, not the last three", places)
+	}
+	// a run read again was used last, so the next one takes the place of the one after it
+	checkSessionPageTexts(t, "read again", testSessionPageBack(t, world.record.SessionReader(), runs[3].RunId, 8, false), 20)
+	runs = append(runs, write(world))
+	if places := held(); !slices.Equal(places, []int{3, 5, 6}) {
+		t.Fatalf("after run 3 was read and one more written the copy holds %v", places)
 	}
 	for _, run := range runs {
 		checkSessionPageTexts(t, "after the bound", testSessionPageBack(t, world.record.SessionReader(), run.RunId, 8, false), 20)

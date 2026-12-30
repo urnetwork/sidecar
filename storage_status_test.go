@@ -247,11 +247,11 @@ func TestAFullStoreOfThisDeviceHasItsName(t *testing.T) {
 	device.authorities.authority = &ConfigAuthority{client: client}
 	full := false
 	device.RegisterStorageStatusSource("service", func(state *SidecarStorageState) { state.Full = full })
-	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis || state.Holder != "studio" {
+	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis || state.Holder != "studio" || state.Full {
 		t.Fatalf("a store with room is shown as %+v", state)
 	}
 	full = true
-	if state := device.StorageStatus(); state.Holder != "studio" {
+	if state := device.StorageStatus(); state.Holder != "studio" || !state.Full {
 		t.Fatalf("a full store is on %q", state.Holder)
 	}
 }

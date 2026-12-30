@@ -134,6 +134,34 @@ func TestPlanSecondAccountDecisionIsBoundAndSingleUse(t *testing.T) {
 	}
 }
 
+// A replacement whose former login still stands at its company says so, however that company ends one, beside the new
+// login that is kept (DESIGN-COMPUTE §30.6's Disconnect row). One that was ended there says nothing.
+func TestPlanReplacementTellsWhatTheCompanyWasNotToldOf(t *testing.T) {
+	second := &PlanSecondAccountError{PlanId: PlanIdGrok, Standing: "A", New: "B"}
+	refused := errors.New("test: the disk is full")
+	for name, c := range map[string]struct {
+		ended *PlanEnded
+		err   error
+		want  error
+	}{
+		"ended at the company":               {ended: &PlanEnded{PlanId: PlanIdGrok, How: PlanEndRevoked, Revoked: true, Deleted: true}},
+		"the company did not answer":         {ended: &PlanEnded{PlanId: PlanIdGrok, How: PlanEndRevoked, Deleted: true}, want: ErrPlanNotRevoked},
+		"a company that ends none from here": {ended: &PlanEnded{PlanId: PlanIdGrok, How: PlanEndPage, Deleted: true}, want: ErrPlanNotRevoked},
+		"nothing was replaced":               {err: refused, want: refused},
+	} {
+		err := confirmPlanAccount(t.Context(), PlanIdGrok, second, func(*PlanPresentation) (string, error) { return "replace", nil },
+			func(context.Context, SidecarActOrigin) (*PlanSigninResult, error) {
+				if c.err != nil {
+					return nil, c.err
+				}
+				return &PlanSigninResult{How: PlanSigninReplaced, Ended: c.ended}, nil
+			})
+		if err != c.want {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}
+
 // The person may take longer over the two accounts than any request to the daemon may work (DESIGN.md §5.8).
 func TestPlanSecondAccountWaitsForItsPersonPastTheRequestTimeout(t *testing.T) {
 	plans := &sidecarPlans{}

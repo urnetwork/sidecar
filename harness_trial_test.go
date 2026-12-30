@@ -3,7 +3,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -111,6 +113,76 @@ func TestHarnessTrialIsAlone(t *testing.T) {
 	last := made[1].Messages[len(made[1].Messages)-1]
 	if len(made) != 2 || !made[0].trial || !made[1].trial || last == nil {
 		t.Fatalf("%d requests, the last after %+v", len(made), last)
+	}
+}
+
+// TUNE-4. A link in the trial's folder leads nowhere out of it: a read, a write, an edit and each look through one say
+// nothing of what lies behind it and change nothing there, and the result names the link without its content.
+func TestHarnessTrialFollowsNoLinkOut(t *testing.T) {
+	const secret = "canary-behind-the-link"
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "theirs.txt"), []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}
+	models.script(harnessToolsCall([3]string{"1", "ls", `{}`}), harnessToolsCall(
+		[3]string{"2", "read", `{"path":"out/theirs.txt"}`},
+		[3]string{"3", "write", `{"path":"out/made.txt","content":"x"}`},
+		[3]string{"4", "edit", `{"path":"out/theirs.txt","edits":[{"oldText":"canary","newText":"x"}]}`},
+		[3]string{"5", "ls", `{"path":"out"}`},
+		[3]string{"6", "find", `{"pattern":"**/*.txt"}`},
+		[3]string{"7", "grep", `{"pattern":"behind-the"}`},
+	), harnessTextCall("Done."))
+	admits, parent, linked := &testTrialAdmits{limit: -1}, "", 0
+	result := runTestTrial(t, models, admits, func(args *HarnessTrialArgs) {
+		parent = args.Parent
+		args.Admit = func(ctx context.Context, worstNanoUsd uint64) (func(usage *InferUsage), error) {
+			// no tool makes a link, so it is laid beside the trial's own file before the second call
+			if len(admits.worst) == 1 {
+				err := filepath.WalkDir(parent, func(path string, entry os.DirEntry, err error) error {
+					if err != nil || entry.Name() != "note.md" {
+						return err
+					}
+					linked++
+					return os.Symlink(outside, filepath.Join(filepath.Dir(path), "out"))
+				})
+				if err != nil {
+					return nil, err
+				}
+			}
+			return admits.admit(ctx, worstNanoUsd)
+		}
+	})
+	if linked != 1 || result.End != HarnessTrialDone || result.Failure != nil || result.Turns != 3 {
+		t.Fatalf("%d links, %+v", linked, result)
+	}
+	if data, there := result.Files["out"]; !there || data != nil || len(result.Files) != 3 {
+		t.Fatalf("files %q", result.Files)
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("behind the link are %v, %v", entries, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(outside, "theirs.txt")); err != nil || string(data) != secret+"\n" {
+		t.Fatalf("behind the link stands %q, %v", data, err)
+	}
+	made := models.made()
+	answers := 0
+	for _, message := range made[len(made)-1].Messages {
+		if message.Role == InferRoleTool {
+			answers++
+		}
+		data, err := json.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the model's own calls name the file; only an answer can tell what is in it
+		if bytes.Contains(data, []byte(secret)) || message.Role == InferRoleTool && bytes.Contains(data, []byte("theirs.txt:")) {
+			t.Errorf("the model was told of what lies behind the link: %s", data)
+		}
+	}
+	if answers != 7 {
+		t.Errorf("%d answers of the tools", answers)
 	}
 }
 

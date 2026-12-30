@@ -7,6 +7,61 @@ import (
 	"testing"
 )
 
+// A run's session: the run at the top of those that launched it, or that asked for it in another harness's session, over
+// its end too. Another run, one that goes on with the session's among them, is its own, and so is one asked for from a
+// device whose runs aren't here. Runs that name each other are of none.
+func TestRunSession(t *testing.T) {
+	ctx := context.Background()
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	create := func(asker *RunAsker) Id {
+		t.Helper()
+		id := NewId()
+		if err := runs.Create(ctx, &RunFile{RunId: id, Harness: "test", Asker: asker}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	launch := func(parent Id) Id {
+		t.Helper()
+		child := create(nil)
+		if err := runs.StartGitHosts(ctx, child, &RunGitHostStart{ParentRunId: parent}); err != nil {
+			t.Fatal(err)
+		}
+		return child
+	}
+	elsewhere := NewId()
+	top := create(nil)
+	child := launch(top)
+	grandchild := launch(child)
+	asked := create(&RunAsker{RunId: &child, Depth: 1})
+	below := launch(asked)
+	continued := create(nil)
+	if err := runs.StartGitHosts(ctx, continued, &RunGitHostStart{FromRunId: top}); err != nil {
+		t.Fatal(err)
+	}
+	remote := create(&RunAsker{RunId: &elsewhere, Depth: 1})
+	for name, test := range map[string]struct{ run, want Id }{
+		"the top": {top, top}, "a child": {child, top}, "a grandchild": {grandchild, top}, "a subagent": {asked, top},
+		"a subagent's child": {below, top}, "a session that goes on": {continued, continued}, "another device's": {remote, remote},
+	} {
+		if got, err := runs.Session(test.run); err != nil || got != test.want {
+			t.Errorf("%s: %s, %v, want %s", name, got, err, test.want)
+		}
+	}
+	if _, err := runs.Session(NewId()); err == nil {
+		t.Error("a run with no file has a session")
+	}
+	first, second := NewId(), NewId()
+	for run, asker := range map[Id]Id{first: second, second: first} {
+		if err := runs.Create(ctx, &RunFile{RunId: run, Harness: "test", Asker: &RunAsker{RunId: &asker, Depth: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runs.Session(first); !errors.Is(err, errRunSessionDepth) {
+		t.Errorf("runs that name each other: %v", err)
+	}
+}
+
 // A run's repositories: the person's choice, what it takes over, what it opens, and what a session has opened in all.
 func TestRunGitHosts(t *testing.T) {
 	ctx := context.Background()

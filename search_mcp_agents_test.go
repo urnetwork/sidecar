@@ -145,6 +145,75 @@ func TestSearchMcpAgentsDeliversRandomDocumentIds(t *testing.T) {
 	}
 }
 
+// Fixed ids, so that nothing hangs on which one a run draws: the check reads one alike in its document alone, in its hit
+// and in the whole answer. Proven, it goes out named, and only it: another such token beside it still refuses the answer.
+// Without a proof it is left out where it reads as a secret, and the rest of the answer goes out.
+func TestSearchMcpAgentsNamesAProvenIdThatReadsAsASecret(t *testing.T) {
+	matcher := NewSecretMatcher(nil, nil)
+	const otherToken = "7be20c95d3f1486aa0574ce9b8136d2f"
+	for id, secret := range map[string]bool{
+		"ae5746a3ced5346bc4778a61e1d00557": true,
+		"3f9c1e7ab2d804565f1e9b7cd3a80246": true,
+		"c4d18e90b72f6a35518ac03d9ef4672b": true,
+		// too even for the token rule
+		"11112222333344445555666677778888": false,
+	} {
+		document := func() *indexPendingDocument {
+			document := testAgentsDocument(t, "limiter note", 0, "note", evsTestId("my laptop"), "agent 0", "notes on the rate limiter", time.Time{}, false)
+			if count, err := hex.Decode(document.key[:], []byte(id)); err != nil || count != len(document.key) {
+				t.Fatalf("%s is no document id: %d bytes, %v", id, count, err)
+			}
+			return document
+		}
+		world := newTestMcpSearchWorld(t, document())
+		world.env.Secret, world.env.ScreenedWhole = matcher.Matches, true
+		result, data := world.agents(t, "limiter")
+		if len(result.Groups) != 1 || len(result.Groups[0].Top) != 1 || result.Groups[0].Top[0].Doc.Key != id {
+			t.Fatalf("%s: the proven document is not named: %s", id, data)
+		}
+		hit := result.Groups[0].Top[0]
+		for form, value := range map[string]any{"document": hit.Doc, "hit": hit, "whole answer": result} {
+			text, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matcher.Matches(text) != secret {
+				t.Errorf("%s in its %s reads as a secret: %t, want %t", id, form, !secret, secret)
+			}
+		}
+		if !world.answered(result, data) {
+			t.Errorf("%s: the answer with its proven id was refused", id)
+		}
+
+		claim := testAgentsDocument(t, "limiter claim", 1, "claim", evsTestId("dana laptop"), "limiter-fix", "the rate limiter, key: "+otherToken,
+			time.Date(2099, 6, 1, 0, 0, 0, 0, time.UTC), false)
+		world = newTestMcpSearchWorld(t, document(), claim)
+		result, data = world.agents(t, "limiter")
+		if len(result.Groups) != 2 || !bytes.Contains(data, []byte(id)) || !bytes.Contains(data, []byte(otherToken)) {
+			t.Fatalf("%s: the answer beside another token: %s", id, data)
+		}
+		if world.answered(result, data) {
+			t.Errorf("%s: another token of the same shape went out beside it", id)
+		}
+
+		world = newTestMcpSearchWorld(t, document())
+		world.env.Secret, world.env.ScreenedWhole = matcher.Matches, true
+		// a scan's hit of a ref that this search read no scan of
+		world.fold = func(hits []SearchHit) { hits[0].PartitionName = "" }
+		result, data = world.agents(t, "limiter")
+		want := id
+		if secret {
+			want = ""
+		}
+		if len(result.Groups) != 1 || len(result.Groups[0].Top) != 1 || result.Groups[0].Top[0].Doc.Key != want {
+			t.Fatalf("%s: without a proof the hit names %q: %s", id, want, data)
+		}
+		if matcher.Matches(data) {
+			t.Errorf("%s: the answer without a proof still reads as a secret", id)
+		}
+	}
+}
+
 // search's own answer still goes out by the same helper: ten hits in its one array.
 func TestSearchMcpSearchDeliversRandomDocumentIds(t *testing.T) {
 	world := newTestMcpSearchWorld(t, testMcpAgentsDocuments(t, 10)...)
@@ -251,8 +320,8 @@ func TestSearchMcpAgentsAsksAgainAtDelivery(t *testing.T) {
 		t.Fatal("the answer was refused")
 	}
 	world.allowed = false
-	if world.answered(result, data) {
-		t.Fatal("the read grant ended, and the answer went out")
+	if world.answered(result, data) || !result.ProofEnded() {
+		t.Fatal("the read grant ended, and the answer went out, or doesn't say that its proof ended")
 	}
 	world.allowed = true
 	matcher := NewSecretMatcher(nil, nil)
@@ -268,14 +337,14 @@ func TestSearchMcpAgentsAsksAgainAtDelivery(t *testing.T) {
 	if result.VerifiedSearchDocumentKeys(world.running, world.tools.networkId, world.env.Session, data, stored) {
 		t.Fatal("a stored credential went out as a document id")
 	}
-	if !world.answered(result, data) {
+	if !world.answered(result, data) || result.ProofEnded() {
 		t.Fatal("the answer was refused after the grant came back")
 	}
 	if err := world.engine.sync.cache.cache.ApplyCut(t.Context(), world.engine.sync.repoId, world.engine.sync.refId, &protocol.IndexErasureSet{}); err != nil {
 		t.Fatal(err)
 	}
-	if world.answered(result, data) {
-		t.Fatal("the index was cut, and the answer went out")
+	if world.answered(result, data) || !result.ProofEnded() {
+		t.Fatal("the index was cut, and the answer went out, or doesn't say that its proof ended")
 	}
 }
 

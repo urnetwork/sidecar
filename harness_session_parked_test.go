@@ -32,12 +32,17 @@ func (self *testParkedStore) RoundTrip(request *http.Request) (*http.Response, e
 // A second client can observe and then take over its unchanged lease.
 func testParkedClaimAgent(t *testing.T, world *harnessTestWorld, original *harnessAgent, tools map[string]*HarnessToolSpec) (*harnessAgent, *harnessSessionClaims) {
 	t.Helper()
+	return testParkedClaimAgentOver(t, world, original, tools, world.runs)
+}
+
+func testParkedClaimAgentOver(t *testing.T, world *harnessTestWorld, original *harnessAgent, tools map[string]*HarnessToolSpec, runs HarnessRunStore) (*harnessAgent, *harnessSessionClaims) {
+	t.Helper()
 	writer, first, second := testSessionClaimPair(t, original.run.Id())
 	client := writer.test.client
 	client.args.Transport = &testParkedStore{next: client.args.Transport}
 	client.http.transport = wrapSidecarApiTransport(client.args.Transport)
 	restart, err := NewHarness(&HarnessArgs{
-		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: runs,
 		Clock: first.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
 		WorkspaceParent: t.TempDir(), OpenRuns: newHarnessTestOpenRuns(), RunReader: &harnessTestRunReader{journal: world.journal},
 		Gate: world.harness.gate, Approvals: world.harness.approvals, Network: world.harness.network, RunBudgets: world.harness.runBudgets,
@@ -109,7 +114,9 @@ func (self *testHeldStore) RoundTrip(request *http.Request) (*http.Response, err
 // A model call and a tool never wait for the store (DESIGN-COMPUTE §34.10,
 // D-PAR-10): a run goes on within its lease while the store answers nothing. The
 // claim is read beside it, so a session another device took over while this
-// device's clock stood still ends once the store answers.
+// device's clock stood still ends once the store answers. This is a scheduled
+// run: a step of the person's own session asks for its claim first, for as long
+// as SessionClaimOfflineAfter (TestSessionTurnsWithoutTheStore).
 func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
 	noted := 0
 	spec := harnessTestSpec(&harnessTestTool{name: "note", tier: HarnessToolTierRead,
@@ -119,7 +126,7 @@ func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
 		}}, false, HarnessProfileLocal)
 	tools := map[string]*HarnessToolSpec{spec.Name: spec}
 	world := newHarnessTestWorld(t, nil, tools, nil)
-	agent, second := testParkedClaimAgent(t, world, world.agent(t, nil).(*harnessAgent), tools)
+	agent, second := testParkedClaimAgentOver(t, world, world.agent(t, nil).(*harnessAgent), tools, testScheduledRuns{HarnessRunStore: world.runs})
 	client := agent.lease.vault.repo.Client()
 	store := &testHeldStore{next: client.args.Transport, asked: make(chan struct{}, 1), released: make(chan struct{})}
 	client.http.transport = wrapSidecarApiTransport(store)

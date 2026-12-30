@@ -71,7 +71,7 @@ D = {
 'D-PROTO-15': "Edges use Service and shares FriendsAndFamily (owner decision 11); private destinations are reachable only through C18.",
 'D-PROTO-16': "Tunables are §6.6's settings with process-wide caps; no security property is feature-gated.",
 # §7
-'D-TEAM-1': "P0 stage 1 refuses child and admin-refused tokens on all 37 routes before any sidecar, after 14 log-only days.",
+'D-TEAM-1': "P0 stage 1 refuses child and admin-refused tokens on all 38 routes before any sidecar, after 14 log-only days.",
 'D-TEAM-2': "admin_user_id stays immutable under a synthetic owner-of-record.",
 'D-TEAM-3': "Seven roles, signed in the config repo; routes without a role mapping are owner-only.",
 'D-TEAM-4': "Team SSO is OIDC only, with identities keyed (idp_id, sub) to block IdP-asserted takeover.",

@@ -1,6 +1,7 @@
 package bash
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +58,8 @@ type script struct {
 	warnings []string
 	// Its text is its own input, which its commands read on from where it is.
 	fromInput bool
+	// A person types it (session.go): what is said of a line names no line, and a mistake ends only the line it is in.
+	typed bool
 
 	noteLock sync.Mutex
 	notes    []*note
@@ -187,7 +190,7 @@ func (self *script) start(ctx context.Context, args *scriptArgs) error {
 		names = append(names, "HOME")
 	}
 	// each of them in Guard: the interpreter calls them in the goroutines of its pipes and background jobs too
-	runner, err := interp.New(
+	options := []interp.RunnerOption{
 		interp.StdIO(self.ownInput, args.stdout, &complaints{script: self, writer: args.stderr}),
 		interp.Env(environment{nameValues: given, own: self.ownVariables(args)}),
 		interp.Params(append([]string{"--"}, args.words...)...),
@@ -214,7 +217,12 @@ func (self *script) start(ctx context.Context, args *scriptArgs) error {
 		interp.ProcSubstHandler(func(ctx context.Context, operator syntax.ProcOperator) (*interp.ProcSubstFile, error) {
 			return guarded(ctx, func() (*interp.ProcSubstFile, error) { return self.substitute(ctx, operator) })
 		}),
-	)
+	}
+	if self.typed {
+		// aliases, and commands in the background that go on after their line
+		options = append(options, interp.Interactive(true), interp.BackgroundContext(args.background))
+	}
+	runner, err := interp.New(options...)
 	if err != nil {
 		return err
 	}
@@ -246,6 +254,9 @@ func (self *script) ownVariables(args *scriptArgs) map[string]expand.Variable {
 		flags += "c"
 	case self.fromInput:
 		flags += "s"
+	}
+	if self.typed {
+		flags = sortedFlags(flags + "i")
 	}
 	names := map[string]expand.Variable{
 		"UID": fixed(shellUserId), "EUID": fixed(shellUserId), "GID": text(""), "HOME": text(""), "HOSTNAME": text(self.host), "HOSTTYPE": text("x86_64"), "MACHTYPE": text("x86_64-pc-linux-gnu"),
@@ -539,6 +550,11 @@ func syntaxText(err error, line uint) string {
 }
 
 func (self *script) sayMistake(writer io.Writer, before string, mistake *syntaxMistake, line uint) {
+	if self.typed {
+		// the person sees the line itself
+		fmt.Fprintf(writer, "%s%s\n", before, withoutLine(mistake.lines[0]))
+		return
+	}
 	for _, one := range mistake.lines {
 		if line != 0 {
 			// the line is counted from where the text itself stands
@@ -551,6 +567,16 @@ func (self *script) sayMistake(writer io.Writer, before string, mistake *syntaxM
 		}
 		fmt.Fprintf(writer, "%s%s\n", before, one)
 	}
+}
+
+// What is said of a line without its number at the start.
+func withoutLine(text string) string {
+	if rest, ok := strings.CutPrefix(text, "line "); ok {
+		if number, said, ok := strings.Cut(rest, ": "); ok && isDigits(number) {
+			return said
+		}
+	}
+	return text
 }
 
 // Runs a script's text, or its own input where text is nil, and answers its status. An error is a limit it met.
@@ -664,6 +690,9 @@ func (self *script) runLine(ctx context.Context, line *scriptLine) (end *scriptE
 		return self.statusStep(ctx, StatusUsage), true
 	}
 	for _, warning := range line.warnings {
+		if self.typed {
+			warning = withoutLine(warning)
+		}
 		fmt.Fprintf(plainWriter(self.stderr), "%s: %s\n", self.name, warning)
 	}
 	if len(line.statements) == 0 {
@@ -708,27 +737,37 @@ func (self *script) runInput(ctx context.Context, args *scriptArgs) *scriptEnd {
 		if err == nil && needsMore(text) {
 			continue
 		}
-		lines, mistake, refused := self.read(text, line, self.name)
-		if refused != "" {
-			fmt.Fprintf(args.stderr, "%s: %s\n", self.name, refused)
-			return &scriptEnd{status: StatusUsage}
-		}
-		for _, one := range lines {
-			var ends bool
-			if end, ends = self.runLine(ctx, one); ends {
-				return end
-			}
-		}
-		if mistake != nil {
-			self.sayMistake(plainWriter(self.stderr), self.name+": ", mistake, line)
-			return self.statusStep(ctx, mistake.status)
-		}
-		if err != nil {
+		var ends bool
+		if end, ends = self.runText(ctx, text, line, end); ends || err != nil {
 			return end
 		}
 		line += uint(strings.Count(text, "\n"))
 		text = ""
 	}
+}
+
+// Runs a whole piece of a script that is given piece by piece, after line lines of it, and says whether the script ends
+// with it. A piece without a command ends as the one before it did.
+func (self *script) runText(ctx context.Context, text string, line uint, before *scriptEnd) (end *scriptEnd, ends bool) {
+	lines, mistake, refused := self.read(text, line, self.name)
+	if refused != "" {
+		if self.typed {
+			refused = withoutLine(refused)
+		}
+		fmt.Fprintf(plainWriter(self.stderr), "%s: %s\n", self.name, refused)
+		return self.statusStep(ctx, StatusUsage), true
+	}
+	end = before
+	for _, one := range lines {
+		if end, ends = self.runLine(ctx, one); ends {
+			return end, true
+		}
+	}
+	if mistake != nil {
+		self.sayMistake(plainWriter(self.stderr), self.name+": ", mistake, line)
+		return self.statusStep(ctx, mistake.status), true
+	}
+	return end, false
 }
 
 // The next line of the script's own input, a byte at a time, so that the rest is there for its commands.
@@ -763,10 +802,10 @@ func needsMore(text string) bool {
 	if incomplete {
 		return true
 	}
-	// a here-document without its end
+	// a here-document without its end, or what bash looks for the end of
 	reader := &syntaxReader{text: text}
-	reader.mistake()
-	return reader.openDocument
+	mistake := reader.mistake()
+	return reader.openDocument || mistake != nil && (strings.Contains(mistake.lines[0], "unexpected EOF") || strings.Contains(mistake.lines[0], "unexpected end of file"))
 }
 
 // Runs the trap of the script's end, closes what it has open and answers its status.
@@ -818,6 +857,17 @@ func (self *script) exec(ctx context.Context, args []string) error {
 	if name != checkSavedName {
 		self.named.Add(1)
 	}
+	if self.crashed != nil {
+		defer func() {
+			if cause := recover(); cause != nil {
+				self.crashed()
+				panic(cause)
+			}
+		}()
+	}
+	if command := self.builtins[name]; command != nil {
+		return self.runCommand(ctx, self.newCall(ctx, args), command)
+	}
 	if isShellBuiltin(name) {
 		return self.builtin(ctx, made, name, args[1:])
 	}
@@ -855,10 +905,12 @@ func (self *script) program(ctx context.Context, made *note, args []string) erro
 		if err != errNoCommand && err != errNoInterpreter {
 			return interp.ExitStatus(StatusCannotRun)
 		}
+		hint := insteadHint(name)
 		if self.missing != nil {
-			if hint := self.missing(name); hint != "" {
-				fmt.Fprintln(call.Stderr, hint)
-			}
+			hint = cmp.Or(self.missing(name), hint)
+		}
+		if hint != "" {
+			fmt.Fprintln(call.Stderr, hint)
 		}
 		return interp.ExitStatus(StatusNotFound)
 	}
@@ -879,6 +931,8 @@ func shownCommand(name string, bytes bool) string {
 // Runs a command of ours, whose files are kept together once it has ended. One that writes to a pipe nobody reads any
 // more ends there, as a signal ends a program.
 func (self *script) runCommand(ctx context.Context, call *Call, command Command) error {
+	self.runningCount.Add(1)
+	defer self.runningCount.Add(-1)
 	files, save := self.files.forCommand()
 	call.Files = files
 	if _, ok := call.Stdout.(*closedStream); ok && call.Name == "cat" {

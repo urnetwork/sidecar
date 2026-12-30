@@ -24,24 +24,42 @@ type testStoreKnownClock struct {
 
 	countLock sync.Mutex
 	soonCount int
+	// those of them that nobody stopped
+	standing map[int]bool
 	// the newest of them, which runSoon runs
 	soonest func()
 }
 
 func (self *testStoreKnownClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
-	if timeout == self.soon {
-		self.countLock.Lock()
-		self.soonCount += 1
-		self.soonest = function
-		self.countLock.Unlock()
+	stopTimer := self.storageLimitsHostTestClock.AfterFunc(timeout, function)
+	if timeout != self.soon {
+		return stopTimer
 	}
-	return self.storageLimitsHostTestClock.AfterFunc(timeout, function)
+	self.countLock.Lock()
+	defer self.countLock.Unlock()
+	self.soonCount += 1
+	check := self.soonCount
+	self.standing[check] = true
+	self.soonest = function
+	return func() bool {
+		self.countLock.Lock()
+		defer self.countLock.Unlock()
+		delete(self.standing, check)
+		return stopTimer()
+	}
 }
 
 func (self *testStoreKnownClock) checksSoon() int {
 	self.countLock.Lock()
 	defer self.countLock.Unlock()
 	return self.soonCount
+}
+
+// Whether one check alone is due soon, and it was armed after the first one, which the start arms.
+func (self *testStoreKnownClock) dueAnew() bool {
+	self.countLock.Lock()
+	defer self.countLock.Unlock()
+	return len(self.standing) == 1 && !self.standing[1]
 }
 
 // Runs the check of the caps that is due soon.
@@ -60,6 +78,7 @@ func newTestStoreKnownWorld(t *testing.T) (*Sidecar, *storageLimitsHostTestApi, 
 	clock := &testStoreKnownClock{
 		storageLimitsHostTestClock: &storageLimitsHostTestClock{fixedClock: fixedClock{at: time.Now()}, armed: NewMonitorValue(0)},
 		soon:                       977 * time.Millisecond,
+		standing:                   map[int]bool{},
 	}
 	api := &storageLimitsHostTestApi{}
 	settings := testSidecarSettings(storageLimitsHostTestPlatform{testSidecarPlatform: newTestSidecarPlatform(), api: api})
@@ -183,9 +202,9 @@ func TestSessionTextStaysWhileTheKnownStoreHasNoRoom(t *testing.T) {
 	if mode, selection := running.sessionStoreSelection(); mode != StorageModeIsland || selection == 0 {
 		t.Fatalf("the store in use reads %q, %d on Community", mode, selection)
 	}
-	// the island chosen in the hosted store's place asks for one too, which the store's name then moves
-	if soon := clock.checksSoon(); soon < 2 {
-		t.Fatalf("no check of the caps is due soon once the store is known, %d since the start", soon)
+	// the store is known now and is another one than before, and either brings the check forward: the last one stands
+	if !clock.dueAnew() {
+		t.Fatalf("%d checks of the caps were armed for soon once the store is known, and not one alone is due that the start did not arm", clock.checksSoon())
 	}
 	record, err := running.Record()
 	if err != nil {

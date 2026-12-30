@@ -1,0 +1,18 @@
+ur jj bookmark set: make bookmarks, or move them to a change
+
+One that is there moves only forward, unless you say -B.
+
+Options:
+  <name>  the bookmarks; more than one are fine
+  -r <rev>  the change; the current one if left out
+  -B  also backwards or sideways
+
+Examples:
+  ur jj bookmark set main -r @-
+      main is at the change before the current one
+  ur jj bookmark set main -r qpv -B
+      back to an earlier one
+
+See also:
+  ur jj bookmark create
+  ur jj git push

@@ -33,7 +33,8 @@
 //	            the old ones ended says so with its reason (ErrConnectionReplaceEnded), since the connection works nowhere
 //	            until the person signs in again
 //	offers      kept in this device's own state until the person replaces, disconnects or dismisses here, or
-//	            ReplaceOfferKeepTimeout passes. Under a strict rotation a token written anew has spent the one the lost device
+//	            ReplaceOfferKeepTimeout passes. One for a removed device that is found compromised later says so and is
+//	            raised once more. Under a strict rotation a token written anew has spent the one the lost device
 //	            held, which ends the offer; under any other a token written anew leaves the old one working, as adding a
 //	            feature does, so the offer stands and says only that a token was written since (Renewed), which may have been
 //	            a Replace on another device
@@ -527,7 +528,8 @@ func connectionOfferName(repoId Id, sidecarId Id) string {
 }
 
 // Offers the member's connections a revoked device could read: those newly offered, the member's connections read now.
-// Offers kept already are left as they are, and past ReplaceOfferMaxCount none is added.
+// Offers kept already are left as they are, but for a removed device that is found compromised since: its offer says so
+// from then on, stands its whole time again and is among those answered, once. Past ReplaceOfferMaxCount none is added.
 func (self *ConnectionReplace) offer(ctx context.Context, args *ConnectionReplaceListArgs, compromise bool) ([]*ConnectionReplaceOffer, error) {
 	client, err := self.client()
 	if err != nil {
@@ -551,6 +553,22 @@ func (self *ConnectionReplace) offer(ctx context.Context, args *ConnectionReplac
 	for _, toReplace := range ConnectionsToReplace(entries, args) {
 		name := connectionOfferName(toReplace.RepoId, args.RevokedSidecarId)
 		if slices.Contains(names, name) {
+			if !compromise {
+				continue
+			}
+			kept := &ConnectionReplaceOffer{}
+			found, err := self.notes.read(name, kept)
+			if err != nil {
+				return nil, err
+			}
+			if !found || kept.Compromise {
+				continue
+			}
+			kept.Compromise, kept.AtMs = true, self.clock.Now().UnixMilli()
+			if err := self.notes.write(name, kept); err != nil {
+				return nil, err
+			}
+			offers = append(offers, kept)
 			continue
 		}
 		if self.settings.ReplaceOfferMaxCount <= len(names) {

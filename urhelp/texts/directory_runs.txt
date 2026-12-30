@@ -1,0 +1,21 @@
+ur directory runs: whether this project's sessions are to show in the Team
+
+Without a value it shows what is chosen for the folder you are in. With one it
+changes that, and asks you where more would show than before. Sessions aren't
+announced by themselves yet, whatever is chosen: off is what holds for now, and
+it also takes back what shows.
+
+Options:
+  <claims>  off; prompt, which shows a session once it says what it works on; or
+      auto, which shows each one as it starts
+  --project=<path>  the project's folder; the one you are in if left out
+
+Examples:
+  ur directory runs
+      what is chosen here
+  ur directory runs off --project=lantern
+      no session in lantern shows
+
+See also:
+  ur directory ls
+  ur directory withdraw

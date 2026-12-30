@@ -13,6 +13,9 @@
 //	         in the source, and the other repos go on. The person's yes is kept with the repo and names those devices: a
 //	         later one, by a rule that changed since, asks again. A no leaves the repo in the source
 //	again    a resume judges again at the same step, with the row the log holds by then
+//	refused  a log that can't name the repo beside what it names already, as a second listeners repo, answers as it would
+//	         answer the repo's creation (errStorageMergeRepoDiffers): the run asks about the one that the log names, where
+//	         a network has one of the kind (meetSingleton), and tries nothing again that no wait changes
 
 package sidecar
 
@@ -113,6 +116,10 @@ func storageBringReaders(from *ConfigState, to *ConfigState, sidecarId Id, repoI
 		return nil, nil
 	}
 	toAcl, err := storageBringAclWith(from, to, sidecarId, repoId, now)
+	if errors.Is(err, ErrAclRowsInvalid) {
+		// any device that uses the network makes its one listeners repo, also after the move looked for one
+		return nil, fmt.Errorf("%w: %w", errStorageMergeRepoDiffers, err)
+	}
 	if err != nil {
 		return nil, err
 	}

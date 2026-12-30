@@ -13,7 +13,8 @@
 // device: its session is free once the claim lapses.
 //
 // A run that was open when the app ended learns first who has its session. Until this device could ask, it sends no prompt, calls no tool and
-// takes up nothing by itself. That is stricter than for a run that was open when the network went: that one had the session.
+// takes up nothing by itself. That is stricter than for a run that was open when the network went: that one had the session. A run that the
+// store was told nothing of has nobody to ask about, and goes on (harness_untold.go).
 
 package sidecar
 
@@ -87,6 +88,9 @@ func (self *harnessSessionLease) loser() (deviceId Id, isMoved bool) {
 
 // Why the lease is over.
 func (self *harnessSessionLease) loss() error {
+	if refused := self.lateCard().refusal(); refused != nil {
+		return refused
+	}
 	switch deviceId, isMoved := self.loser(); {
 	case deviceId == (Id{}):
 		return ErrSessionClaimUnavailable
@@ -226,7 +230,7 @@ func (self *Harness) runOver(runId Id) error {
 func (self *Harness) journalMoved(ctx context.Context, open *harnessOpenRun, deviceId Id, nodes []*HarnessJournalNode, recorded *harnessRecordedRun) error {
 	last := nodes[0]
 	for _, node := range nodes {
-		if !harnessIsActEntry(node.Entry) && last.recordSequence <= node.recordSequence {
+		if !harnessIsMarkEntry(node.Entry) && last.recordSequence <= node.recordSequence {
 			last = node
 		}
 	}
@@ -252,7 +256,10 @@ func (self *Harness) followLost(runId Id) {
 	if self.openRuns == nil || self.runReader == nil {
 		return
 	}
+	self.noteFollowed(runId, 1)
 	self.beside(func(ctx context.Context) {
+		defer self.runWaitsNoMore(runId)
+		defer self.noteFollowed(runId, -1)
 		unread := 0
 		for {
 			wait := self.settings.SessionClaimAskAgainAfter
@@ -275,12 +282,39 @@ func (self *Harness) followLost(runId Id) {
 			if !harnessReopensLater(err) {
 				return
 			}
-			if harnessClaimWaits(err) {
+			if harnessClaimWaits(err) || errors.Is(err, errHarnessParentNotOpen) || harnessReadSilent(err) {
+				// nothing of the run was read
 				unread = 0
 			} else {
 				unread += 1
 			}
 		}
+	})
+}
+
+// Counts change more followers of the run.
+func (self *Harness) noteFollowed(runId Id, change int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.followedRuns[runId] += change; self.followedRuns[runId] == 0 {
+		delete(self.followedRuns, runId)
+	}
+}
+
+// Whether run is a launched child's whose parent has a run that isn't open yet and is followed. A child that opens before its parent
+// stays without one: what it spends would count against no budget of the parent's, and the parent would hear nothing of it.
+func (self *Harness) opensAfterParent(run *harnessOpenRun) bool {
+	if run.Parent == nil {
+		return false
+	}
+	runs, err := self.openRuns.List()
+	if err != nil {
+		return true
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.agents[*run.Parent] == nil && slices.ContainsFunc(runs, func(other *harnessOpenRun) bool {
+		return other.AgentId == *run.Parent && 0 < self.followedRuns[other.RunId]
 	})
 }
 
@@ -297,18 +331,28 @@ func (self *Harness) beside(work func(ctx context.Context)) {
 // The longest wait until a run whose nodes didn't read back is read again.
 const harnessReopenAgainMax = 10 * time.Minute
 
-// Whether err leaves a run to be reopened later: its claim is held or can't be asked for, or its nodes, or the model that it runs on,
-// can't be read now, as by a device that starts before its network is there.
+// Whether err leaves a run to be reopened later: its claim is held or can't be asked for, its parent's run is itself reopened later, or
+// its nodes, or the model that it runs on, can't be read now, as by a device that starts before its network is there. A store that refuses
+// to give the nodes has answered, so that run waits for the next start.
 func harnessReopensLater(err error) bool {
 	if err == nil || errors.Is(err, errHarnessRunPartGone) || errors.Is(err, ErrHarnessClosed) {
 		return false
 	}
-	return harnessClaimWaits(err) || errors.Is(err, ErrHarnessReopenUnread)
+	if harnessClaimWaits(err) || errors.Is(err, errHarnessParentNotOpen) || StoreUnanswered(err) || evsReadOvertaken(err) {
+		return true
+	}
+	_, isRefused := EvsErrorOf(err)
+	return errors.Is(err, ErrHarnessReopenUnread) && !isRefused
 }
 
 // Whether err is a claim that another device or a store that is away holds up, which no number of tries ends.
 func harnessClaimWaits(err error) bool {
 	return errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable)
+}
+
+// Whether err is a read that got no answer, which costs little and says nothing of the run.
+func harnessReadSilent(err error) bool {
+	return errors.Is(err, errStoreLate) || storeDidNotAnswer(err)
 }
 
 // Nil once there is nothing more to follow.
@@ -336,7 +380,7 @@ func (self *Harness) agentNamed(name string) HarnessAgent {
 	var named *harnessAgent
 	atWork := false
 	for _, agent := range self.agents {
-		if agent.name != name || agent.isClosed() {
+		if agent.cardName() != name || agent.isClosed() {
 			continue
 		}
 		running := agent.Running()
@@ -388,11 +432,19 @@ func (self *Harness) namedOpenAgent(ctx context.Context, name string) (HarnessAg
 }
 
 // The run's agent, reopened unless it is open. Nil too for a run whose session went on elsewhere, which ends here, and for one that is over.
-func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (*harnessAgent, error) {
+func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (reopened *harnessAgent, err error) {
 	self.reopenLock.Lock()
 	defer self.reopenLock.Unlock()
+	defer func() {
+		if !harnessReopensLater(err) {
+			self.runWaitsNoMore(run.RunId)
+		}
+	}()
 	if _, open := self.agentOf(run.AgentId); open {
 		return nil, nil
+	}
+	if self.opensAfterParent(run) {
+		return nil, errHarnessParentNotOpen
 	}
 	agent, err := self.reopen(ctx, run)
 	var moved *SessionMovedError
@@ -411,7 +463,8 @@ func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (*harn
 
 // Delivers the messages that a reopened agent's runs have not taken.
 func (self *Harness) takeUntaken(ctx context.Context, agent *harnessAgent) {
-	if self.untaken == nil {
+	if self.untaken == nil || agent.run.awaitsCard() {
+		// messages are addressed to a card, whose writing comes back here
 		return
 	}
 	agent.onceSessionAsked(ctx, func(ctx context.Context) {

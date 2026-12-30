@@ -48,11 +48,13 @@ type evsState struct {
 	now      func() time.Time
 	// A name of the root that isn't a repository's here, "" for none.
 	taken string
-	// Ends the script, once the person has to be asked or said no.
-	stop func(err error)
+	// Ends the script, once the person has to be asked or said no. ctx is that of the command that stops it.
+	stop func(ctx context.Context, err error)
 
 	stateLock sync.Mutex
 	repos     []*Repo
+	// Those of the command before, in a shell that stays open. One that is the same as then is the same *Repo.
+	knownRepos []*Repo
 	// Changes between Buffer and Sync, nil outside of them.
 	buffer        *pending
 	placeListings map[placeKey]*listing
@@ -105,7 +107,7 @@ type listing struct {
 }
 
 // stop is called with the reason where the script may not go on.
-func NewEvsFiles(evs Evs, settings *Settings, now func() time.Time, stop func(err error)) *EvsFiles {
+func NewEvsFiles(evs Evs, settings *Settings, now func() time.Time, stop func(ctx context.Context, err error)) *EvsFiles {
 	return &EvsFiles{evsState: &evsState{evs: evs, settings: settings, now: now, stop: stop,
 		placeListings: map[placeKey]*listing{}, openFiles: map[placeKey]*openFile{}, placeChangeCounts: map[placeKey]int{}, placeVersions: map[placeKey]*Version{}, placeSaves: map[placeKey]*placeSave{}, versionSums: map[*Version][sha256.Size]byte{}, placesSaving: map[placeKey]chan struct{}{}, madeFolders: map[placeKey]bool{}, sessionFolders: &MadeFolders{}}}
 }
@@ -133,6 +135,11 @@ func (self *evsState) shownNames(ctx context.Context) (map[string]*Repo, error) 
 		if self.repos == nil {
 			// once, so that a repository is one *Repo for the whole script
 			self.repos = append([]*Repo{}, found...)
+			for i, repo := range self.repos {
+				if at := slices.IndexFunc(self.knownRepos, func(known *Repo) bool { return *known == *repo }); 0 <= at {
+					self.repos[i] = self.knownRepos[at]
+				}
+			}
 			for _, repo := range self.repos {
 				for _, path := range self.sessionFolders.Paths(repo.Id) {
 					self.madeFolders[placeKey{repo: repo, path: path}] = true
@@ -1289,6 +1296,11 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 	if err := self.allowReplacing(ctx, replaced); err != nil {
 		return err
 	}
+	repos := changes.repos()
+	if len(repos) == 0 {
+		// nothing of the network's was changed, and there may be no network
+		return nil
+	}
 	shown, err := self.shownNames(ctx)
 	if err != nil {
 		return err
@@ -1298,7 +1310,7 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 		repoNames[repo] = name
 	}
 	errs := []error{}
-	for _, repo := range changes.repos() {
+	for _, repo := range repos {
 		if err := self.saveRepo(ctx, repo, repoNames[repo], changes); err != nil {
 			errs = append(errs, err)
 		}
@@ -1351,7 +1363,7 @@ func (self *evsState) allowReplacing(ctx context.Context, count int) error {
 	}
 	if err := self.evs.Confirm(ctx, total); err != nil {
 		// not saved, and the script ends here, so that it can't go on asking
-		self.stop(err)
+		self.stop(ctx, err)
 		return err
 	}
 	self.stateLock.Lock()
@@ -1729,6 +1741,29 @@ func (self *evsState) Forget() {
 	clear(self.placeListings)
 	self.forgetCount += 1
 	maps.DeleteFunc(self.placeVersions, func(key placeKey, _ *Version) bool { return key.repo.Git })
+}
+
+// Begins another command of a shell that stays open: it finds the repositories and folders that are there now, and may
+// replace as many files by itself as a script may. What the shell read of a file is still what its changes are held to.
+func (self *EvsFiles) begin() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.placeListings)
+	self.forgetCount += 1
+	self.replacedCount, self.confirmed = 0, false
+	if self.buffer == nil {
+		self.knownRepos, self.repos = self.repos, nil
+	}
+}
+
+// How many changes wait for sync, and whether a buffer is open.
+func (self *EvsFiles) buffered() (count int, isOpen bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.buffer == nil {
+		return 0, false
+	}
+	return self.buffer.count, true
 }
 
 // Drops what a buffer still holds, and answers how many changes that were.

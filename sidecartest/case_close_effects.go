@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/urnetwork/sidecar/sidecartest/caseexample"
+	"github.com/urnetwork/sidecar/caseexample"
 )
 
 // Reads every effect of one kind that landed, each by its key, one landed twice twice.
@@ -530,14 +530,17 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 		names := []string{}
 		took := map[[2]string]bool{}
 		// how many entries of a name the case states beyond those that come on no time but the case's: an entry that
-		// tells itself from others of its name by its MayKind is a stated one only while one is owed
-		owedCounts := map[string]int{}
+		// tells itself from others of its name by its MayKind is a stated one only while one is owed, and where more
+		// such entries are left than are owed, the one that stands where the case states it
+		owedCounts, leftCounts := map[string]int{}, map[string]int{}
 		for _, name := range wantNames {
 			owedCounts[name] += 1
 		}
 		for _, entry := range entries {
 			if entry.MayKind == "" {
 				owedCounts[entry.name()] -= 1
+			} else {
+				leftCounts[entry.name()] += 1
 			}
 		}
 		for _, entry := range entries {
@@ -545,8 +548,10 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 			of := [2]string{mayKind, entry.Of}
 			stated := slices.Contains(wantNames, entry.name())
 			if entry.MayKind != "" {
-				stated = 0 < owedCounts[entry.name()]
-				owedCounts[entry.name()] -= 1
+				name := entry.name()
+				standsThere := len(names) < len(wantNames) && wantNames[len(names)] == name
+				stated = 0 < owedCounts[name] && (standsThere || leftCounts[name] <= owedCounts[name])
+				leftCounts[name] -= 1
 			}
 			if reason, ok := mayReasons[mayKind]; ok && !took[of] && !stated {
 				// one, and the next is held to the case like any other
@@ -554,6 +559,9 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 				reading.Note("on its own time, "+entry.name(), reason)
 			} else {
 				names = append(names, entry.name())
+				if entry.MayKind != "" {
+					owedCounts[entry.name()] -= 1
+				}
 			}
 			if entry.Verify == nil {
 				reading.Findf("the %s record's %s carries no evidence", record.name, entry.name())

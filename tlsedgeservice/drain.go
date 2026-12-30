@@ -88,7 +88,7 @@ func (self *TlsEdgeService) Drain() {
 		func() {
 			flushCtx, cancel := self.flushContext()
 			defer cancel()
-			// what it cannot send inside the bound is dropped at Close, counted by the batcher
+			// what it cannot send inside the bound is lost at Close, which says so
 			self.usage.Drain(flushCtx)
 		}()
 	}

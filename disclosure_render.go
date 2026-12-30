@@ -31,18 +31,19 @@ var computeDisclosureLabelWords = map[ComputeLabel]string{
 
 // What a header line says each family asks before, where it asks (the design's header lines, §2.8 and §21.6 to §28.13).
 var computeDisclosureAsksWords = map[ComputeDisclosureFamily]string{
-	ComputeDisclosureFamilySearch:    "asks before the first search",
-	ComputeDisclosureFamilyImport:    "asks before the first import",
-	ComputeDisclosureFamilyInference: "asks before the first call",
-	ComputeDisclosureFamilyEnclave:   "asks before creating one there",
-	ComputeDisclosureFamilyConnect:   "asks before the first connection to that service",
-	ComputeDisclosureFamilyListeners: "asks before this person's devices publish their listeners",
-	ComputeDisclosureFamilyApprovals: "asks before the first automatic approval",
-	ComputeDisclosureFamilySupport:   "asks before the first message you or your agents send to support",
-	ComputeDisclosureFamilyHarness:   "asks before the first run there",
-	ComputeDisclosureFamilyPlan:      "asks before connecting",
-	ComputeDisclosureFamilyKey:       "asks before connecting",
-	ComputeDisclosureFamilyModels:    "asks once, before the first use of a model or provider off this device",
+	ComputeDisclosureFamilySearch:     "asks before the first search",
+	ComputeDisclosureFamilyImport:     "asks before the first import",
+	ComputeDisclosureFamilyInference:  "asks before the first call",
+	ComputeDisclosureFamilyEnclave:    "asks before creating one there",
+	ComputeDisclosureFamilyConnect:    "asks before the first connection to that service",
+	ComputeDisclosureFamilyListeners:  "asks before this person's devices publish their listeners",
+	ComputeDisclosureFamilyApprovals:  "asks before the first automatic approval",
+	ComputeDisclosureFamilySupport:    "asks before the first message you or your agents send to support",
+	ComputeDisclosureFamilyHarness:    "asks before the first run there",
+	ComputeDisclosureFamilyPlan:       "asks before connecting",
+	ComputeDisclosureFamilyKey:        "asks before connecting",
+	ComputeDisclosureFamilyLimitedUse: "asks once in a session that read your Google calendar",
+	ComputeDisclosureFamilyModels:     "asks once, before the first use of a model or provider off this device",
 }
 
 // A header line's words for a disclosure that asks nothing.

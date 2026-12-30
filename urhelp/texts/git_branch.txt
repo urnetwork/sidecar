@@ -1,0 +1,23 @@
+ur git branch: list, make or delete branches
+
+With no name it lists the branches here, with a star at the one you are on. One
+that isn't merged into yours is deleted only with -D.
+
+Options:
+  --list  list them
+  <name>  the new branch; you stay on the one you are on
+  <start>  the commit or branch that it starts at; where you are if left out
+  -d  delete branches that are merged into yours
+  -D  delete them even where they aren't
+
+Examples:
+  ur git branch
+      the branches here
+  ur git branch porch-lights
+      a new one at the commit you are on
+  ur git branch -d porch-lights
+      deletes it once it is merged
+
+See also:
+  ur git switch
+  ur git push

@@ -132,7 +132,7 @@ func (self *gatewayRunBinder) Union(ctx context.Context, network sidecar.Gateway
 	}
 	union := &sidecar.GatewayRunUnion{Marks: []string{}}
 	counted := map[sidecar.Id]bool{}
-	count := func(runs *sidecar.RunStore, runId sidecar.Id) error {
+	count := func(runs *sidecar.RunStore, runId sidecar.Id, isBeside bool) error {
 		if counted[runId] {
 			return nil
 		}
@@ -147,12 +147,24 @@ func (self *gatewayRunBinder) Union(ctx context.Context, network sidecar.Gateway
 				union.Marks = append(union.Marks, mark)
 			}
 		}
+		if !sidecar.RunMarksLimitedUse(marks, nil) {
+			return nil
+		}
+		session := sidecar.Id{}
+		if !isBeside {
+			if session, err = runs.Session(runId); err != nil {
+				return err
+			}
+		}
+		if !slices.Contains(union.LimitedSessions, session) {
+			union.LimitedSessions = append(union.LimitedSessions, session)
+		}
 		return nil
 	}
 	for _, handle := range handles {
 		caller := gatewayCallerOf(handle)
 		for _, member := range self.binder.members(index, sidecar.Id{}, caller) {
-			if err := count(runs, member); err != nil {
+			if err := count(runs, member, false); err != nil {
 				return nil, err
 			}
 		}
@@ -161,7 +173,7 @@ func (self *gatewayRunBinder) Union(ctx context.Context, network sidecar.Gateway
 			return nil, err
 		}
 		for _, run := range beside {
-			if err := count(run.Runs, run.RunId); err != nil {
+			if err := count(run.Runs, run.RunId, true); err != nil {
 				return nil, err
 			}
 		}

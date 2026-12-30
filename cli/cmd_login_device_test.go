@@ -196,8 +196,9 @@ func installTestUrcliDeviceEnv(t *testing.T, fake *testUrcliDeviceServer) (*stri
 }
 
 // ur login --device gets a single-use key through the device grant and one admin command, polling as RFC 8628 says,
-// and drops the token before the daemon is reached: the daemon gets the key alone, the dropped grant can neither show
-// its token nor prove its key again, and the terminal shows the codes the person needs and no secret.
+// and drops the token before the daemon is reached again: what ur asks the daemon first, whether the app or lost keys
+// change what the login is, it asks before there is a token. The daemon gets the key alone, the dropped grant can neither
+// show its token nor prove its key again, and the terminal shows the codes the person needs and no secret.
 func TestDeviceGrantDropsToken(t *testing.T) {
 	fake := newTestUrcliDeviceServer(t, urcliDeviceAuthorizationPending, urcliDeviceSlowDown, urcliDeviceAuthorizationPending)
 	terminal, waits := installTestUrcliDeviceEnv(t, fake)

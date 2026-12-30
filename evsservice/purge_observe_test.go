@@ -184,11 +184,7 @@ func TestSweepUnderOnKeepsAListTheSampleFindsRetained(t *testing.T) {
 	}
 	stored := func(id [32]byte) bool {
 		t.Helper()
-		cluster, err := fixture.host.ServiceHost().Blobs.SegmentCluster()
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = cluster.Head(fixture.ctx, SegmentKey(fixture.check.repoId, id))
+		_, err := segmentCluster.Head(fixture.ctx, SegmentKey(fixture.check.repoId, id))
 		if err != nil && !errors.Is(err, sidecar.ErrBlobNotFound) {
 			t.Fatal(err)
 		}

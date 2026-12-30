@@ -471,6 +471,37 @@ func TestThePersonsLockIsNoIdleLock(t *testing.T) {
 	}
 }
 
+// A network whose own keychain fails stays Locked behind an open instance (D-CORE-15). What is asked then is answered at
+// once and does not wait for a network that no wait opens: `ur status` said nothing to a person who had put an old keychain
+// back (START-6). Once the record reads again the next use opens the network.
+func TestAUseDoesNotWaitForAKeychainThatFails(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	if err := enrollment.secrets.Put(sidecarConnectIdentityRecordName, []byte("synthetic damage, no connect identity record")); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	for range 2 {
+		if err := sidecar.Use(ctx); !errors.Is(err, ErrSidecarStoreFailed) {
+			t.Fatalf("a use of a network whose keychain fails ended with %v", err)
+		}
+		if state := sidecar.Status().State; state != SidecarStateLocked {
+			t.Fatalf("a network whose keychain fails is %s", state)
+		}
+		requireState(t, instance, SidecarInstanceOpen)
+	}
+	if err := enrollment.secrets.Delete(sidecarConnectIdentityRecordName); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.Use(ctx); err != nil {
+		t.Fatalf("a use of a network whose keychain reads again ended with %v", err)
+	}
+	if state := sidecar.Status().State; state == SidecarStateLocked {
+		t.Fatal("a use answered before the network had left Locked")
+	}
+}
+
 // With no network the wait ends by its ctx, and is not repeated for what is sent next.
 func TestTheWaitForTheClientEndsOffline(t *testing.T) {
 	sidecar, clock, _, platform := newIdleLockSidecar(t)

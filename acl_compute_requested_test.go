@@ -68,7 +68,12 @@ func TestHarnessRequestedActionStrictVersion(t *testing.T) {
 // The rows of net with a document whose one rule lets the owner's device ask for the agents on target.
 func testHarnessRequestRows(t *testing.T, net *testEnclaveNet, target Id) (*protocol.AclRows, *protocol.AclRequestRule) {
 	t.Helper()
-	src := net.owner.sidecarId
+	return testHarnessRequestRowsFrom(t, net, net.owner.sidecarId, target)
+}
+
+// testHarnessRequestRows, src asking.
+func testHarnessRequestRowsFrom(t *testing.T, net *testEnclaveNet, src Id, target Id) (*protocol.AclRows, *protocol.AclRequestRule) {
+	t.Helper()
 	rows := aclRowsCopy(testConsentReplayAcl(t, net.log.State()).rows)
 	rows.HasDocument = true
 	source := AclDerivedAtom(AclDerivedAtomSidecar, src.Bytes())

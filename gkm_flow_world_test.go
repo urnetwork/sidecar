@@ -37,6 +37,10 @@ type gkmFlowDevice struct {
 	delegationPrivateKey hpke.PrivateKey
 	recoveryKeyAt        func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error)
 	alarms               []*sidecar.GkmAlarm
+	// takes each alarm once it is among them, on the raising goroutine; nil for none
+	alarmed func(alarm *sidecar.GkmAlarm)
+	// the device's own clock from its next restart, nil for the world's
+	clock sidecar.Clock
 	// what HeadStopState would answer and take: nil allows every seal
 	sealAllowed func(groupId sidecar.Id) error
 	forks       []sidecar.HeadFork
@@ -54,8 +58,12 @@ type gkmFlowDevice struct {
 	identityPublicKey []byte
 	// what it verified of the logs it followed before, nil for nothing
 	sourceAuth func(genesisSha256 []byte) sidecar.GkmAuthView
+	// whether a move of its own names the repo and has not ended
+	ownMove bool
 	// checks of gkm's copy of the ReaderKey its client asked for
 	readerKeyCheckCount int
+	// how often the client said that RecoveryCodeOpens may answer otherwise
+	recoveryOpensCount int
 	// what its client asks its log with for a key made at a later entry, from its next restart: nil waits for none
 	awaitPin func(ctx context.Context, n uint64) error
 }
@@ -154,7 +162,7 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return privateKey, nil
 		},
-		ReaderKeySha256: func() []byte { return self.readerKeySha256 },
+		ReaderKeySha256: func(sidecar.Id) []byte { return self.readerKeySha256 },
 		CheckReaderKey:  func() { self.readerKeyCheckCount += 1 },
 		DelegationPrivateKey: func() (hpke.PrivateKey, error) {
 			if self.delegationPrivateKey == nil {
@@ -167,13 +175,20 @@ func (self *gkmFlowDevice) restart() {
 		},
 		RecoveryKeyAt: self.recoveryKeyAt,
 		ReaderRepoIds: func() []sidecar.Id { return []sidecar.Id{world.repoId} },
-		Alarm:         func(alarm *sidecar.GkmAlarm) { self.alarms = append(self.alarms, alarm) },
+		Alarm: func(alarm *sidecar.GkmAlarm) {
+			self.alarms = append(self.alarms, alarm)
+			if self.alarmed != nil {
+				self.alarmed(alarm)
+			}
+		},
 		SealAllowed: func(groupId sidecar.Id) error {
 			if self.sealAllowed == nil {
 				return nil
 			}
 			return self.sealAllowed(groupId)
 		},
+		RecoveryOpensChanged: func() { self.recoveryOpensCount += 1 },
+
 		ReportFork:  func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
 		AuthFork:    func() error { return self.authFork },
 		AwaitPin:    self.awaitPin,
@@ -185,6 +200,7 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return self.sourceAuth(genesisSha256)
 		},
+		OwnMove:  func(repoId sidecar.Id) bool { return self.ownMove && repoId == world.repoId },
 		Jitter:   func(max time.Duration) time.Duration { return min(world.jitter, max) },
 		Settings: world.settings,
 		Clock:    world.clock,
@@ -193,6 +209,9 @@ func (self *gkmFlowDevice) restart() {
 	}
 	if self.groupApi != nil {
 		args.Api = self.groupApi
+	}
+	if self.clock != nil {
+		args.Clock = self.clock
 	}
 	client, err := sidecar.NewGkmGroupClient(args)
 	if err != nil {

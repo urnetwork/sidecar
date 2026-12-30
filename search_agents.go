@@ -214,9 +214,8 @@ func searchVisible(ctx context.Context, visible func(ctx context.Context, hit *S
 		return hits, true
 	}
 	hits = slices.DeleteFunc(hits, func(hit SearchHit) bool {
-		return !visible(ctx, &SearchHitRef{
-			RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind,
-		})
+		ref := hit.opened()
+		return !visible(ctx, &ref)
 	})
 	whole := progress.readWhole()
 	counts := SearchHitCounts{}

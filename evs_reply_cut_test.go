@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"testing"
 	"testing/iotest"
@@ -108,6 +109,61 @@ func TestEvsReadAsksAgainWhereItsAnswerIsCut(t *testing.T) {
 			t.Errorf("%s: %d bytes of the read's budget left", test.name, left)
 		}
 	}
+}
+
+// STORE-5: another device keeps the store and restarts, and its link ends a read in the middle of the answer as it ends one
+// of a device that fell silent. The read goes once more and answers whole; one cut again ends with what cut it, and one
+// whose device is away by then says so. A person's git fetch failed there with "the repo cannot be read from evs now".
+func TestEvsReadOfAHolderGoesOnceMoreWhereItsAnswerIsCut(t *testing.T) {
+	reply := []byte{}
+	for _, frame := range []*protocol.EvsReadFrame{{Head: &protocol.EvsHeadSummary{RefId: evsTestId("ref").Bytes(), Version: 3}}, {End: true}} {
+		encoded, err := EncodeEvsReadFrame(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply = append(reply, encoded...)
+	}
+	cut := evsTestCut{byteCount: len(reply) - 1, err: evsTestHolderSilentError()}
+	offline := evsTestCut{byteCount: -1, err: &EvsHolderOfflineError{HolderId: evsTestId("the NAS"), Holder: "nas", Err: ErrStorageHolderOffline}}
+	for _, test := range []struct {
+		name string
+		cuts []evsTestCut
+		want error
+	}{
+		{name: "it restarted", cuts: []evsTestCut{cut}},
+		{name: "it cuts each answer", cuts: []evsTestCut{cut, cut, cut}, want: ErrEvsReplyCut},
+		{name: "it went away", cuts: []evsTestCut{cut, offline, offline}, want: ErrEvsHolderOffline},
+	} {
+		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+		holder := &evsTestCutStore{reply: reply, cuts: test.cuts}
+		if err := client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: holder, PeerAuthenticated: true}); err != nil {
+			t.Fatal(err)
+		}
+		read, objects, err := client.postRead(t.Context(), evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()})
+		if holder.count != 2 {
+			t.Errorf("%s: %d requests, want 2", test.name, holder.count)
+		}
+		if test.want != nil {
+			if !errors.Is(err, test.want) {
+				t.Errorf("%s: %v", test.name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+			continue
+		}
+		objects.close()
+		if version := read.head.GetVersion(); version != 3 {
+			t.Errorf("%s: read version %d", test.name, version)
+		}
+	}
+}
+
+// How a holder's link ends a stream with a device that it takes for silent, or that restarted: a stream's read error, its
+// cause in words, since the browser's builds have no link and none of its types.
+func evsTestHolderSilentError() error {
+	return &net.OpError{Op: "read", Net: "ur", Err: errors.New("socket stream reset: RST_PEER_TIMEOUT")}
 }
 
 // A read its caller ended while the answer came is the caller's end, not an answer of the store's.

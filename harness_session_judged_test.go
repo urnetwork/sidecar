@@ -265,7 +265,7 @@ func TestSessionClaimOutlivesAnApiThatGivesNoToken(t *testing.T) {
 // `ur harness` and an attached terminal read. One that is still at an earlier event as the agent closes reads the run's
 // end and its reason all the same.
 func TestSessionClaimThatEndsReachesEachView(t *testing.T) {
-	owner, agent, _ := testSessionClaimSidecar(t)
+	owner, agent, peer := testSessionClaimSidecar(t)
 	ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
 	defer cancel()
 	harness, router := agent.harness, agent.harness.router.(*harnessScriptedRouter)
@@ -295,7 +295,17 @@ func TestSessionClaimThatEndsReachesEachView(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the model was not called")
 	}
+	// another device takes the session while this one sleeps
+	if _, err := peer.acquire(ctx, agent.run.Id()); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
 	clock.Sleep(settings.SessionClaimDuration)
+	peer.clock.(*harnessTestClock).Advance(peer.settings.SessionClaimDuration)
+	successor, err := peer.acquire(ctx, agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer successor.release()
 	owner.CheckClock()
 	var read *harnessViewRead
 	awaitTestState(t, "the agent closes", func() bool {

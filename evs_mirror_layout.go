@@ -702,20 +702,48 @@ func (self *EvsMirrorStore) RaiseRef(ref *EvsMirrorRef) error {
 	return writer.Commit()
 }
 
+// Stands in a move's mirror from before the first of its files is removed until the last one is: what is left of the mirror
+// tells nothing any more.
+const evsMirrorLeavingName = "replay/leaving"
+
+// Writes that mark.
+func (self *EvsMirrorStore) markLeaving() error {
+	writer, err := self.store.Create(evsMirrorLeavingName)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte{1}); err != nil {
+		return err
+	}
+	return writer.Commit()
+}
+
 // Takes the whole mirror away: every family and every file kept beside them, as when this device no longer reads the
-// repo, or it is deleted or shredded (§5.9's delete row).
+// repo, or it is deleted or shredded (§5.9's delete row). A move's mirror of which a part is left, the process lost or a
+// removal failed, goes whole before the move opens it again (evsMigrationMirrorStore).
 func (self *EvsMirrorStore) Forget() error {
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	self.cacheRevision++
 	entries, err := self.store.List("")
-	if err != nil {
+	if err != nil || len(entries) == 0 {
 		return err
 	}
+	if self.migrationReplay {
+		// a full disk may have no room for it, and the removals make some
+		_ = self.markLeaving()
+	}
 	for _, entry := range entries {
+		if entry.Name == evsMirrorLeavingName {
+			continue
+		}
 		if err := self.store.Remove(entry.Name); err != nil {
 			return err
 		}
+	}
+	if self.migrationReplay {
+		return self.store.Remove(evsMirrorLeavingName)
 	}
 	return nil
 }

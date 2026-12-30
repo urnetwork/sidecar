@@ -1,0 +1,20 @@
+ur mail rule: have ur leave the mailing lists that you never open
+
+A model on your own device looks for lists that sent four messages or more in
+60 days of which you opened none, and unsubscribes from them, ten a day at
+most. Nothing of your mail leaves the device for it, and mail from people,
+receipts and sign-in codes are left alone. Without another word this shows
+whether the rule is on and what it did.
+
+Examples:
+  ur mail rule
+      whether it is on, and how many lists it left
+  ur mail rule on
+      shows the lists it would leave today, and asks you
+  ur mail rule off
+      stops it
+
+See also:
+  ur mail blocked
+  ur mail keep
+  ur mail cleanup

@@ -1,0 +1,17 @@
+ur share rm: end a link before its time
+
+It gets nothing more, and a copy that is under way stops. ur doesn't ask, and
+the file stays.
+
+Options:
+  <token>  the link's short name, which ur share shows first on each line; it is
+      the part of the link between share/ and #
+
+Examples:
+  ur share rm mzxw6ytboi4dsnrqgeztinbvgy
+      that link works no more
+  ur share rm mzxw6ytboi4dsnrqgeztinbvgy --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur share

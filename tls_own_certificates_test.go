@@ -15,7 +15,8 @@ import (
 // A certificate authority that makes accounts, and a server that takes them or has another's.
 type tlsOwnAccountTestCa struct {
 	tlsCustomUnreachedCa
-	makes       int
+	makes int
+	// the thumbprint of the key the account was made with, nil for no account
 	account     []byte
 	deactivated []string
 	fail        bool
@@ -30,13 +31,13 @@ func (self *tlsOwnAccountTestCa) NewAccount(ctx context.Context, key crypto.Sign
 	return "https://ca.example/acct/1", nil
 }
 
+// Whether the account made answers to key, which a look at a key file with an account asks (17.2.3).
 func (self *tlsOwnAccountTestCa) Account(ctx context.Context, key crypto.Signer, accountUri string) error {
 	if accountUri != "https://ca.example/acct/1" || !bytes.Equal(self.account, TlsCustomKeyThumbprint(key.Public().(*ecdsa.PublicKey))) {
 		return &TlsAcmeProblem{Type: TlsAcmeProblemUnauthorized, Status: http.StatusForbidden}
 	}
 	return nil
 }
-
 func (self *tlsOwnAccountTestCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
 	self.deactivated = append(self.deactivated, accountUri)
 	return nil
@@ -82,7 +83,7 @@ func TestTlsCustomOrdererPreparesAnAccount(t *testing.T) {
 	if account, err := orderer.CreateAccount(ctx, domain, repoId, 1); err != nil || account.AccountUri != "https://ca.example/acct/1" || ca.makes != 1 || len(api.accounts) != 1 {
 		t.Fatalf("%+v, %v, %d made, told of %d", account, err, ca.makes, len(api.accounts))
 	}
-	// another admin's was first: this one ends at the certificate authority too
+	// another admin's was first, as the work list says: this one ends at the certificate authority too
 	api.works, api.errs = []*TlsCertsResult{{Accounts: []*TlsCustomAccount{{Domain: domain, AccountUri: "https://ca.example/acct/theirs", KeySeq: 1, KeyRepoId: NewId()}}}}, []error{nil}
 	api.err = &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 	if _, err := orderer.CreateAccount(ctx, domain, repoId, 1); !errors.Is(err, ErrTlsCustomAccountExists) || len(ca.deactivated) != 1 {

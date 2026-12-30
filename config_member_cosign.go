@@ -16,8 +16,8 @@
 //	seats   a change that needs a paid seat where the Team has none free any more is not signed: ReadMemberProposals
 //	        names the refusal, CosignMemberProposal answers it, and the change stays open until it expires, so the same
 //	        approval goes through once a seat is bought (config_member_seats.go)
-//	who     a device of another Owner or Admin, as every verifier counts them: never the member it changes, and never
-//	        one whose member signed already
+//	who     a device of another Owner or Admin, as every verifier counts them, that its person agreed to (§16.6's
+//	        approval_capable): never the member it changes, and never one whose member signed already
 
 package sidecar
 
@@ -127,7 +127,7 @@ func (self *ConfigState) memberProposals(signerId Id) []*MemberProposal {
 		view.Signatures, _ = self.Threshold()
 		view.SignedBy = self.countedAt(proposal.statement.signers, targets, self.timeMs)
 		memberId, counts := self.countedMember(ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: signerId}, targets, self.timeMs)
-		view.MaySign = counts && !slices.Contains(view.SignedBy, memberId)
+		view.MaySign = counts && self.approvalCapable(signerId) && !slices.Contains(view.SignedBy, memberId)
 		view.Effect = view.effect(proposal.statement.signedType)
 		proposals = append(proposals, view)
 	}

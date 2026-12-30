@@ -1,12 +1,13 @@
 // ur mcp (§5.8, §16): relays a harness's stdio to the daemon's MCP, after §5.8's hello naming the harness and
-// agent. Bare ur on a pipe runs this too (owner decision 57). The daemon's MCP server is §16's, registered as its
-// mcp mode; a daemon without one refuses the hello, and the relay says so on stderr.
+// agent. It alone speaks MCP: bare ur prints help (CO-257, which changes owner decision 57). The daemon's MCP server is
+// §16's, registered as its mcp mode; a daemon without one refuses the hello, and the relay says so on stderr.
 
 package cli
 
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/docopt/docopt-go"
 
@@ -19,7 +20,7 @@ func init() {
 		name: "mcp",
 		usage: "  ur mcp [--agent=<name>] [--harness=<name>] [--mcp-evs-read-extension=<name>]\n" +
 			"  ur mcp --enclave=<net> [--require-ech]",
-		summary: "relay MCP over stdio to the daemon (what bare ur does on a pipe)",
+		summary: "speak MCP on standard input and output, for the agent that starts it",
 		run:     runUrMcp,
 	})
 }
@@ -44,6 +45,9 @@ func urEvsReadOption(settings *urSettings, options docopt.Opts) (string, error) 
 }
 
 func runUrMcp(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if cli.stdinIsTerminal() {
+		fmt.Fprintln(cli.stderr, "ur mcp speaks MCP with an agent that starts it: ur install sets that up, and Ctrl-C ends this")
+	}
 	if options["--enclave"] != nil {
 		// the stdio bridge to the network's MCP enclave (cmd_mcp_enclave.go)
 		network, _ := options.String("--enclave")

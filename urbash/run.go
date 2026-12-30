@@ -45,14 +45,20 @@ type Args struct {
 	// The person's name in the network and the device's, for whoami and hostname.
 	User string
 	Host string
-	Now  func() time.Time
-	Zone *time.Location
+	// What ifconfig shows.
+	Interfaces func(ctx context.Context) ([]*bash.Interface, error)
+	Now        func() time.Time
+	Zone       *time.Location
 	// Nil for the defaults.
 	Settings     *Settings
 	BashSettings *bash.Settings
 	Stdin        io.Reader
 	Stdout       io.Writer
 	Stderr       io.Writer
+	// For a shell that a person types into, as bash.Args has them.
+	Builtins map[string]bash.Command
+	Columns  func() int
+	Crashed  func()
 }
 
 var errNoEvs = errors.New("ur bash needs a network, a folder for /tmp and a clock")
@@ -60,10 +66,50 @@ var errNoEvs = errors.New("ur bash needs a network, a folder for /tmp and a cloc
 // Runs a script and answers its exit status. An error is why it was stopped: a limit, its context, or that the person
 // has to allow something first.
 func Run(ctx context.Context, args *Args, script string) (int, error) {
-	if args == nil || args.Evs == nil || args.Temporary == nil || args.Now == nil {
-		return bash.StatusUsage, errNoEvs
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	evsFiles, _, bashArgs, err := args.prepare(func(_ context.Context, err error) { stop(err) })
+	if err != nil {
+		return bash.StatusUsage, err
 	}
-	settings, bashSettings, stderr := args.Settings, args.BashSettings, args.Stderr
+	status, err := bash.Run(ctx, bashArgs, script)
+	if status == bash.StatusUsage && err == nil {
+		_, _ = io.WriteString(bashArgs.Stderr, calcHint(script))
+	}
+	status = max(status, args.drop(evsFiles, bashArgs.Stderr, "script"))
+	if absent := evsFiles.absentRepository(); args.Say != nil && args.MakeRepo != "" && absent != "" {
+		quoted := bash.ShownName(absent)
+		args.Say(args.MakeRepo + " " + quoted + " makes the repository " + quoted)
+	}
+	if args.Say != nil && err == nil {
+		if text := emptyFoldersText(evsFiles.emptyFolders(ctx, emptyFolderCount), args.Folders != nil); text != "" {
+			args.Say(text)
+		}
+	}
+	return status, err
+}
+
+// Says how many changes a buffer still held, and answers 1 for some: a script that ends in one saves nothing of it.
+func (self *Args) drop(evsFiles *EvsFiles, stderr io.Writer, what string) int {
+	dropped := evsFiles.Drop()
+	if dropped == 0 {
+		return 0
+	}
+	text := "changes weren't"
+	if dropped == 1 {
+		text = "change wasn't"
+	}
+	fmt.Fprintf(stderr, "bash: the %s ended before sync, so %d %s saved\n", what, dropped, text)
+	return 1
+}
+
+// The files, and what bash runs with over them. stop ends the command whose context it is given. In a shell that stays
+// open, begin comes before each command, which then finds what is there now.
+func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *EvsFiles, begin func(), bashArgs *bash.Args, err error) {
+	if self == nil || self.Evs == nil || self.Temporary == nil || self.Now == nil {
+		return nil, nil, nil, errNoEvs
+	}
+	settings, bashSettings, stderr := self.Settings, self.BashSettings, self.Stderr
 	if settings == nil {
 		settings = DefaultSettings()
 	}
@@ -73,26 +119,30 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	if stderr == nil {
 		stderr = io.Discard
 	}
-	dir := args.Dir
+	dir := self.Dir
 	if dir == "" {
 		dir = "/tmp"
 	}
-	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	evsFiles := NewEvsFiles(args.Evs, settings, args.Now, stop)
-	if args.Folders != nil {
-		evsFiles.sessionFolders = args.Folders
+	evsFiles = NewEvsFiles(self.Evs, settings, self.Now, stop)
+	if self.Folders != nil {
+		evsFiles.sessionFolders = self.Folders
 	}
-	calc := calcCommand(args.HasHeader)
+	begin = func() {
+		if evs, ok := self.Evs.(interface{ Forget() }); ok {
+			evs.Forget()
+		}
+		evsFiles.begin()
+	}
+	calc := calcCommand(self.HasHeader)
 	commands := map[string]bash.Command{"calc": calc}
-	for name, command := range args.Commands {
+	for name, command := range self.Commands {
 		if name == "calc" {
 			continue
 		}
 		if name == "ur" {
 			command = withCalc(command, calc)
 		}
-		if args.HasUndo && (name == "ur" || name == "evs") {
+		if self.HasUndo && (name == "ur" || name == "evs") {
 			command = withUndo(name, command, undoCommand(evsFiles))
 		}
 		commands[name] = func(ctx context.Context, call *bash.Call) int {
@@ -115,36 +165,20 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		}
 		return max(status, call.FailFiles("/evs", err))
 	}
-	nameFiles := map[string]bash.Files{"evs": evsFiles, "tmp": args.Temporary}
-	if args.Mail != nil {
-		nameFiles["evs"] = NewEvsRoot(evsFiles, NewMailFiles(args.Mail, settings, args.Now))
-	}
-	status, err := bash.Run(ctx, &bash.Args{
-		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
-		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, Watch: args.Watch, Say: args.Say, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
-		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
-	}, script)
-	if status == bash.StatusUsage && err == nil {
-		_, _ = io.WriteString(stderr, calcHint(script))
-	}
-	if dropped := evsFiles.Drop(); 0 < dropped {
-		text := "changes weren't"
-		if dropped == 1 {
-			text = "change wasn't"
+	nameFiles := map[string]bash.Files{"evs": evsFiles, "tmp": self.Temporary}
+	if self.Mail != nil {
+		mailFiles, beginFiles := NewMailFiles(self.Mail, settings, self.Now), begin
+		begin = func() {
+			beginFiles()
+			mailFiles.begin()
 		}
-		fmt.Fprintf(stderr, "bash: the script ended before sync, so %d %s saved\n", dropped, text)
-		status = max(status, 1)
+		nameFiles["evs"] = NewEvsRoot(evsFiles, mailFiles)
 	}
-	if absent := evsFiles.absentRepository(); args.Say != nil && args.MakeRepo != "" && absent != "" {
-		quoted := bash.ShownName(absent)
-		args.Say(args.MakeRepo + " " + quoted + " makes the repository " + quoted)
-	}
-	if args.Say != nil && err == nil {
-		if text := emptyFoldersText(evsFiles.emptyFolders(ctx, emptyFolderCount), args.Folders != nil); text != "" {
-			args.Say(text)
-		}
-	}
-	return status, err
+	return evsFiles, begin, &bash.Args{
+		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, self.Now),
+		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, Watch: self.Watch, Say: self.Say, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now, Zone: self.Zone,
+		Stdin: self.Stdin, Stdout: self.Stdout, Stderr: stderr, Builtins: self.Builtins, Columns: self.Columns, Crashed: self.Crashed,
+	}, nil
 }
 
 // How many empty folders are named to the caller.

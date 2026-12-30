@@ -1,0 +1,16 @@
+ur evs lock: keep every version of a repository from now on
+
+While it is locked, nobody can turn versions off for a file or drop old
+history, and a drop that hasn't started yet is given up. Only an admin of the
+repository can lock it. ur asks you first.
+
+Examples:
+  ur evs lock 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      asks, and then locks it
+  ur evs lock 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      a repository of the network plum-home
+
+See also:
+  ur evs unlock
+  ur evs versioning
+  ur history drops

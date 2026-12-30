@@ -85,20 +85,6 @@ func evsTestFormat2Reader(t *testing.T, world *evsTestWorld) *evsTestClient {
 	return reader
 }
 
-// The readers of format 1 alone: one made with no format-2 reader, as the iPhone extension's is, and one whose settings hold
-// it to format 1.
-func evsTestFormat1Readers(t *testing.T, world *evsTestWorld) map[string]*evsTestClient {
-	t.Helper()
-	held := world.reader(t, evsTestId("format 1 reader"))
-	held.client.settings.MaxFormat = 1
-	plain := world.reader(t, evsTestId("plain reader"))
-	plain.client.format2Reads = nil
-	return map[string]*evsTestClient{
-		"no format-2 reader": plain,
-		"MaxFormat 1":        held,
-	}
-}
-
 // A format-2 reader takes a versionless version on kind-5 records, with no alarm; a reader of format 1 alone, made
 // with no format-2 reader or held to format 1 by its settings, answers FORMAT_UNSUPPORTED for it, never a fork,
 // tampering or a missing segment (D-EVS-39).

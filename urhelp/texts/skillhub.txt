@@ -1,0 +1,30 @@
+ur skillhub: guides by people who have done the work before, for agents
+
+Some 2,000 short guides on how to do a kind of work, searched on this computer,
+so nobody sees what you look for. The first look downloads them, about 50 MB. A
+session uses them only where you turn them on.
+
+Options:
+  get  make a guide one of your own skills, which every session on all your
+      devices finds
+  remove  it is no skill of yours any more
+  on   let a session use the guides
+  off  don't
+  status  whether they are used, how old the library is, and your own skills
+  update  look for a newer library now
+  <name>  the guide, by the name that search shows
+  --default  for every new session, not one that is open
+  --session=<run>  a session by its run's id, as ur harness runs shows it; a
+      terminal of your own needs this or --default for on and off
+
+Examples:
+  ur skillhub search "convert a postgres schema to mysql"
+      the guides that fit
+  ur skillhub on --default
+      new sessions may use them
+  ur skillhub get postgres-to-mysql
+      that guide is one of your skills now
+
+See also:
+  ur skills
+  ur harness

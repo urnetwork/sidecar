@@ -1,0 +1,17 @@
+ur storage conflicts take: choose which version of a file stays
+
+For a file that changed both here and in the storage. ur says what you give up,
+and asks first.
+
+Options:
+  mine | theirs | both  yours in place of the other; the other, and yours is
+      deleted; or yours beside it as a copy
+
+Examples:
+  ur storage conflicts take 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 mine
+      yours, after your yes
+  ur storage conflicts take 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 both
+      both, side by side
+
+See also:
+  ur storage conflicts save

@@ -276,8 +276,8 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Superseded = configAdminSetSuperseded(state, held, self.nowMs)
 		proposal.Locking = configAdminSetLocks(held.statement.body.(*protocol.AdminSet))
 	}
-	if !proposal.Signed && self.source.SidecarId != (Id{}) {
-		// the log's own rule over the signature this device would add
+	if !proposal.Signed && self.acl.ApprovalCapable(self.source.SidecarId) {
+		// a device that its person agreed to, and the log's own rule over the signature that it would add
 		cosign := &configStatement{
 			signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, purpose: bridge.SignedPurposeAuthority,
 			body:    &protocol.AuthorityCosign{ProposalId: held.id[:]},

@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -24,8 +25,9 @@ type aclEnclavePublishWorld struct {
 
 func newAclEnclavePublishWorld() *aclEnclavePublishWorld {
 	cast := newAclStatementCast()
-	// the network's own id, which an address for assistants is made of, begun by nobody of the cast
-	cast.fixture.view.genesis = &bridge.Genesis{NetworkId: NewId().Bytes(), ConfigRepoId: NewId().Bytes(), OwnerSidecarId: NewId().Bytes(), OwnerMemberId: NewId().Bytes()}
+	// the address for assistants is made of the network's id, which its Genesis names
+	cast.fixture.configRepo(cast.ownerDevice, cast.owner)
+	cast.fixture.view.genesis.NetworkId = NewId().Bytes()
 	enclave := testPredicateEnclave(cast.fixture, cast.member, cast.laptop)
 	cast.fixture.admission(enclave).Row.Sponsor = cast.member.Bytes()
 	cast.fixture.view.sponsors[enclave] = cast.member
@@ -134,6 +136,85 @@ func TestAclEnclavePublishes(t *testing.T) {
 	world.fold(t, fixture.statement(bridge.SignedType_SIGNED_GRANT_REVOKE, &bridge.GrantRevoke{GrantId: activate.GetGrantId()}, world.enclave))
 	if world.state(t).MayPublish(subject, "shop", aclTestNow).Allowed {
 		t.Error("the enclave's own revoke left the name")
+	}
+}
+
+// A change of subject's publication of host, which it holds under grantId, to its person's own devices, as its approvers
+// said yes to it (acl_grant.go's version-7 re-file).
+func (self *aclEnclavePublishWorld) refile(t *testing.T, subject Id, host string, grantId []byte, approvers ...Id) *AclStatement {
+	t.Helper()
+	action := aclTestSignInPublishAction(self.rule, subject, host, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, false,
+		protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF)
+	action.Version = 0
+	action.PredecessorGrantId = grantId
+	action.PublishGeneration = bytes.Repeat([]byte{0x67}, canonicalActionPublishGenerationByteCount)
+	action.ExpiresMillis = self.state(t).grantRule(grantId).expiresMs
+	stored := buildTestAction(t, action)
+	if stored.Action.GetVersion() != canonicalActionVersionTlsRefile {
+		t.Fatalf("the re-file built at version %d", stored.Action.GetVersion())
+	}
+	grant := newAclTestGrantOf(stored.Bytes, subject)
+	for _, approver := range approvers {
+		grant.approve(t, approver, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, aclTestDecisionNotAfter)
+	}
+	return self.cast.fixture.statement(bridge.SignedType_SIGNED_GRANT_ACTIVATE, grant.activate(), subject)
+}
+
+// The log judges a change of a publication by the enclave's own admission, whatever became of its person: the enclave's
+// own change stands, and nobody else's of a name that the enclave holds too does. A Suspend that names the enclave turns
+// both, before team_roles and after it. The enclave itself starts no change while its person is suspended.
+func TestAclEnclaveRefileInTheLogIgnoresItsPersonsSuspend(t *testing.T) {
+	world := newAclEnclavePublishWorld()
+	cast, fixture := world.cast, world.cast.fixture
+	members := protocol.AclAudience_ACL_AUDIENCE_MEMBERS
+	granted := func(subject Id, host string, approver Id) []byte {
+		activate := world.grant(t, subject, host, members, approver)
+		world.fold(t, fixture.statement(bridge.SignedType_SIGNED_GRANT_ACTIVATE, activate, subject))
+		return activate.GetGrantId()
+	}
+	desk := granted(world.enclave, "desk", cast.member)
+	granted(world.enclave, "shop", cast.member)
+	shop := granted(cast.stranger, "shop", cast.strangerUser)
+	// an admin answers for an enclave whose person is suspended, so both say yes
+	own := world.refile(t, world.enclave, "desk", desk, cast.member, cast.admin)
+	other := world.refile(t, cast.stranger, "shop", shop, cast.strangerUser)
+
+	unsuspended := fixture.rows
+	for _, c := range []struct {
+		name      string
+		suspended Id
+		own       bool
+		other     bool
+		starts    bool
+	}{
+		{name: "nobody suspended", own: true, starts: true},
+		{name: "its person suspended", suspended: cast.member, own: true},
+		{name: "the enclave suspended", suspended: world.enclave, other: true},
+	} {
+		fixture.rows = proto.Clone(unsuspended).(*protocol.AclRows)
+		if c.suspended != (Id{}) {
+			fixture.rows.Suspensions = append(fixture.rows.Suspensions, &protocol.AclSuspension{Subject: c.suspended.Bytes(), SuspendId: aclTestSuspendId(c.name)})
+		}
+		for _, features := range []AuthFeature{AuthFeatureEnclaves, AuthFeatureEnclaves | AuthFeatureTeamRoles} {
+			state := aclTestLogState(t, fixture, features)
+			for _, change := range []struct {
+				of        string
+				statement *AclStatement
+				takes     bool
+			}{
+				{of: "the enclave's", statement: own, takes: c.own},
+				{of: "another device's", statement: other, takes: c.other},
+			} {
+				_, err := state.CheckStatement(change.statement, &aclTestSpendCheck{})
+				if change.takes && err != nil || !change.takes && !errors.Is(err, ErrConfigAuthority) {
+					t.Errorf("%s, features %d: %s change: %v, want it taken %t", c.name, features, change.of, err, change.takes)
+				}
+			}
+			_, _, err := tlsRefilePredecessorAt(state, world.enclave, "tls/443/desk", desk, aclTestNow)
+			if c.starts && err != nil || !c.starts && !errors.Is(err, ErrTlsRefileRefused) {
+				t.Errorf("%s, features %d: the enclave starts a change: %v, want it to %t", c.name, features, err, c.starts)
+			}
+		}
 	}
 }
 

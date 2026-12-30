@@ -171,7 +171,7 @@ func (self *Sidecar) teamSignatures(state *ConfigState, body proto.Message, memb
 	}
 	timeMs := max(state.TimeMs(), self.statementTime().UnixMilli())
 	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}}
-	if len(state.countedAt(signers, ConfigTargets{MemberIds: memberIds}, timeMs)) == 0 {
+	if !state.approvalCapable(identity.SidecarId) || len(state.countedAt(signers, ConfigTargets{MemberIds: memberIds}, timeMs)) == 0 {
 		return 0, false, ErrSidecarApprovalAuthority
 	}
 	needed, counted := state.Threshold()

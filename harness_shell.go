@@ -9,6 +9,7 @@
 //	          files are changed there too, and stay with the run until its git commit and git push (harness_copies.go)
 //	commands  bash's and Unix's own, and those of the ur tool by their names, each a call of its typed tool with that tool's
 //	          tier, checks, gate and record of taint
+//	ifconfig  ur's tunnel and this device's place in the network, within an agent's limits (tunnel_view_agent.go)
 //	waits     a command that the person has to allow parks as any call does (§34.6), and the script ends there: what came
 //	          before it is done, and what comes after it didn't run
 //	plan      a script waits for the run's first plan (§33.6), as any tool that writes. On a model of this device, whose way
@@ -58,6 +59,8 @@ type HarnessScript struct {
 	Command func(ctx context.Context, words []string, stdin *string) (*HarnessScriptAnswer, error)
 	// The first words of those commands.
 	CommandNames []string
+	// What ifconfig shows, nil where the network can't tell.
+	Tunnel func(ctx context.Context) (*TunnelView, error)
 	// The agent's workspace, which scripts have as /tmp. Nil where it is on no disk, and /tmp is then Temporary.
 	Workspace *HarnessScriptWorkspace
 	// /tmp of this agent, as the shell made it for an earlier script, nil for its first.
@@ -210,13 +213,17 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		}
 		files.names = names
 	}
+	var tunnel func(ctx context.Context) (*TunnelView, error)
+	if tunneled, ok := self.harness.network.(harnessTunnelNetwork); ok {
+		tunnel = tunneled.tunnelView
+	}
 	workspace := harnessScriptWorkspace(ctx, call.Workspace())
 	defer workspace.changed()
 	memory := call.agent.runMemory(call.run.runId)
 	var stopped atomic.Pointer[harnessShellParked]
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
-		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
+		Text: in.Command, CommandNames: harnessShellCommandNames(), Tunnel: tunnel, Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Say: seen.noteSaid,
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
@@ -314,6 +321,16 @@ type harnessNamedNetwork interface {
 
 func (self *harnessSidecarNetwork) repoNames(ctx context.Context) (map[Id]string, error) {
 	return self.sidecar.PersonRepoNames(ctx)
+}
+
+// A network that knows ur's tunnel on this device. TunnelView.ForAgent leaves numbers and our own words alone, so that
+// reading them taints nothing.
+type harnessTunnelNetwork interface {
+	tunnelView(ctx context.Context) (*TunnelView, error)
+}
+
+func (self *harnessSidecarNetwork) tunnelView(ctx context.Context) (*TunnelView, error) {
+	return self.sidecar.AgentTunnelView(ctx)
 }
 
 // One call of a script's files, by the method that ur bash in a terminal would call.
@@ -439,6 +456,13 @@ func (self *harnessShellGuard) contentTainted() bool {
 	return self.tainted
 }
 
+// The run takes the mark before the script has the bytes, as with evs_read (DESIGN-COMPUTE §25.10).
+func (self *harnessShellGuard) limitContent(ctx context.Context) error {
+	return self.call.mark(ctx, HarnessMarkLimitedUse)
+}
+
+func (self *harnessShellGuard) contentLimited() bool { return self.call.run.LimitedUse() }
+
 func (self *harnessShellGuard) runsProvenance(context.Context) (tainted bool, limitedUse bool) {
 	return self.call.run.Tainted(), self.call.run.LimitedUse()
 }
@@ -539,13 +563,21 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 	if err := harnessUrRefusal(words); err != nil {
 		return refuse(err.Error())
 	}
-	words = harnessUrSameWords(harnessScriptGitWords(ctx, words))
-	if harnessUrIsHelp(words[0]) {
+	words = harnessScriptGitWords(ctx, harnessHelpWords(harnessUrSameWords(words)))
+	if words[0] == "help" {
 		lines := []string{}
 		for _, command := range harnessUrCommands() {
-			if _, _, ok := self.commandTool(ctx, command); ok {
-				lines = append(lines, command.help())
+			if _, _, ok := self.commandTool(ctx, command); !ok {
+				continue
 			}
+			if len(words) == 1 {
+				lines = append(lines, command.help())
+			} else if slices.Equal(strings.Fields(command.name), words[1:]) {
+				lines = append(lines, self.harness.commandText(command))
+			}
+		}
+		if len(lines) == 0 {
+			return refuse("No such command in this run. Try ur help.")
 		}
 		return &HarnessScriptAnswer{Stdout: strings.Join(lines, "\n") + "\n"}, false, nil
 	}

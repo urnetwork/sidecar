@@ -175,6 +175,15 @@ func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, devic
 // The same with the scope's attempts a test sets.
 func newSupportReadingFixtureWithAttempts(t *testing.T, net *testConfigNet, device testConfigDevice, now time.Time, attemptCount int) *supportReadingFixture {
 	t.Helper()
+	clock := &supportReadingClock{at: now}
+	fixture := newSupportReadingFixtureOnClock(t, net, device, clock, attemptCount)
+	fixture.clock = clock
+	return fixture
+}
+
+// The same on a host's clock, nil for a host that sets none.
+func newSupportReadingFixtureOnClock(t *testing.T, net *testConfigNet, device testConfigDevice, clock Clock, attemptCount int) *supportReadingFixture {
+	t.Helper()
 	enrollment := &testEnrollment{networkId: net.networkId, sidecarId: device.sidecarId, keys: supportReadingKeys(t, device)}
 	backend := &supportReadingProbe{
 		SidecarStoreBackend: NewSidecarMemoryBackend(),
@@ -183,7 +192,6 @@ func newSupportReadingFixtureWithAttempts(t *testing.T, net *testConfigNet, devi
 	settings := DefaultSupportSettings()
 	settings.ScopeRetryInterval = supportReadingRetryInterval
 	settings.ScopeAttemptCount = attemptCount
-	clock := &supportReadingClock{at: now}
 	_, running := newSupportEnrolledSidecar(t, enrollment, backend, clock, settings)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -194,7 +202,7 @@ func newSupportReadingFixtureWithAttempts(t *testing.T, net *testConfigNet, devi
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &supportReadingFixture{backend: backend, clock: clock, enrollment: enrollment, running: running, client: client, config: config, person: device}
+	return &supportReadingFixture{backend: backend, enrollment: enrollment, running: running, client: client, config: config, person: device}
 }
 
 // Uses the signed member device's test identity and a freshly generated synthetic client key.
@@ -733,6 +741,38 @@ func TestSupportTaggedWriterKeepsItsOwnOutbox(t *testing.T) {
 	}
 	if page, err := fixture.running.SupportPageForNetwork(t.Context(), net.networkId, nil); page != nil || !errors.Is(err, ErrSupportUnavailable) {
 		t.Fatalf("the tagged writer obtained a human page: %+v, %v", page, err)
+	}
+}
+
+// An app, ur and ur.io's page set their sidecar no clock, and one whose admission ends, as a quick burner's page or a
+// device let in for a time, reads real time: it writes to support until the admission's end, and is refused after it.
+func TestSupportWriterOfAnAdmissionThatEndsNeedsNoClockOfItsHost(t *testing.T) {
+	for _, admitted := range []struct {
+		name string
+		ago  time.Duration
+		err  error
+	}{
+		{name: "standing", ago: time.Minute},
+		{name: "ended", ago: 2 * time.Hour, err: ErrSupportUnavailable},
+	} {
+		t.Log(admitted.name)
+		net := newTestConfigNetAt(t, "support on real time", testConfigLogSettings(), time.Now().Add(-admitted.ago).UnixMilli())
+		tag := testConfigId("tag support")
+		net.withTagOwner(tag, net.ownerMemberId)
+		delegation := net.delegate(net.owner, "support writer", []Id{tag}, 1, net.timeMs+time.Hour.Milliseconds())
+		device := net.device("support writer for a time", Id{})
+		if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+			net.agentAdmission(delegation, device, false, delegation.notAfter)); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+		fixture := newSupportReadingFixtureOnClock(t, net, device, nil, supportReadingAttemptCount)
+		owner, err := fixture.client.captureSupportWriteOwner(t.Context())
+		if !errors.Is(err, admitted.err) {
+			t.Fatalf("the writer is answered %v, not %v", err, admitted.err)
+		}
+		if err == nil && owner.author() != (supportDataAuthor{WriterId: device.sidecarId}) {
+			t.Fatalf("the writer is %+v", owner.author())
+		}
 	}
 }
 

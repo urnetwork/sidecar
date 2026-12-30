@@ -565,6 +565,8 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		Effect:    effect,
 		earlier:   args.Action.earlier,
 		mayAsk:    mailSendMayAsk(binding, plan),
+		// as gatedSend's
+		asksPerson: 0 < args.AgainMillis && !personStartsKind(ctx, SidecarActionMail),
 	}
 	if 1 < args.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)

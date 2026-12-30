@@ -239,7 +239,8 @@ type gkmRepoCacheEntry struct {
 	expiresAt time.Time
 }
 
-// repo/ as this process reads it, each answer good for RepoCacheTtl, a keying or arriving one or a 404 for RepoKeyingCacheTtl.
+// repo/ as this process reads it, each answer good for RepoCacheTtl, a keying, arriving or moved one or a 404 for
+// RepoKeyingCacheTtl.
 // See the file header.
 type gkmRepoCache struct {
 	clock    sidecar.Clock
@@ -265,7 +266,8 @@ func (self *gkmRepoCache) forgetAll() {
 // errGkmStoreFault for bytes that break its shape, which is not cached. An answer its creation moves on from within
 // moments, keying or a 404, is kept only RepoKeyingCacheTtl, so the activation that follows KF1's deliveries is seen
 // by the next write: by default no write is judged against a keying state read before it. So is a migration's arrival,
-// whose driver delivers the moved repo's keys as soon as the repo is active.
+// whose driver delivers the moved repo's keys as soon as the repo is active, and a repo that moved away, whose keys are
+// formed again as soon as it comes back.
 func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (*protocol.EvsRepoObject, error) {
 	var cached *gkmRepoCacheEntry
 	func() {
@@ -317,9 +319,11 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 	return object, nil
 }
 
-// Whether a repo in state is on its way to active: its creation keys it, or a migration brings it.
+// Whether a repo in state is on its way to active: its creation keys it, or a migration brings it, as one may bring a
+// moved one back at any time.
 func gkmRepoMovesOn(state protocol.EvsRepoState) bool {
 	return state == protocol.EvsRepoState_EVS_REPO_KEYING || state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+		state == protocol.EvsRepoState_EVS_REPO_MOVED ||
 		sidecar.EvsRepoMergeArrival(state) || sidecar.EvsRepoWholeArrival(state)
 }
 

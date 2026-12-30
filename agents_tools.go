@@ -52,6 +52,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -167,7 +168,7 @@ var (
 	ErrAgentToolRegisterOther = errors.New("agents: your agent's name is fixed for this session: agent_register answers it")
 	// A tainted run's send that is outward (§7.8's kind 24), which this build does not file yet: nothing was written.
 	ErrAgentSendOutward = errors.New("agents: this send leaves your member's own agents from a run that read untrusted content, " +
-		"an outward action (kind 24) this build does not file yet; ask your person to send it")
+		"an outward action this build does not file yet; ask your person to send it")
 	// A message other people's agents would read holds a match of the redaction patterns their person has not kept, or a
 	// value on that person's redaction list, or the list cannot be asked: nothing was written.
 	ErrAgentMessageSecret = errors.New("agents: this message is for agents of other people, and it holds something your person's " +
@@ -199,6 +200,8 @@ type AgentsToolCaller struct {
 	Agent string
 	// The session's agent is fixed (a Harness agent's name, an MCP session's label): agent_register answers it alone.
 	NameFixed bool
+	// The agent began before its card was written, and there is none yet (harness_late_card.go).
+	awaitsCard bool
 	// The name a session with no agent registers where agent_register names none: its harness's, derived (§20.5).
 	DefaultName string
 	// The card's harness and model, where a call registers the agent.
@@ -395,6 +398,10 @@ func (self *AgentsTools) client() (*AgentsClient, error) {
 // The session's agent's name, its card standing for this sidecar's agent: a card that does not, or none, is registered
 // first, its name the one registration gave (a suffix where another agent holds the name, §20.5).
 func (self *AgentsTools) agent(ctx context.Context, client *AgentsClient, caller *AgentsToolCaller) (AgentName, error) {
+	if caller.awaitsCard {
+		// the agent's own worker registers it, under the name that it keeps
+		return "", ErrAgentCardPending
+	}
 	name := caller.Agent
 	if name == "" {
 		name = caller.DefaultName
@@ -1758,7 +1765,9 @@ func init() {
 		sources.Skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
 			Client: sidecar.AgentsClient, StatusWriter: sidecar.AgentStatus, Tools: tools, Harness: agentsHarnessName(sidecar.settings.AppVersion),
 		})
-		sources.Untaken = newAgentsHarnessInbox(sidecar.AgentsClient, sidecar.builtHarness, sidecar.settings.Skill)
+		inbox := newAgentsHarnessInbox(sidecar.AgentsClient, sidecar.builtHarness, sidecar.settings.Skill)
+		inbox.approved = sidecar.agentPromptApproved
+		sources.Untaken = inbox
 		return nil
 	})
 }
@@ -1838,7 +1847,7 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 	run := call.Run()
 	caller := &AgentsToolCaller{
 		Agent: call.AgentName(), NameFixed: !run.terminalCommand() || run.Id() != (Id{}), Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
-		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted, readerValues: run.readerValues,
+		RunId: run.Id(), ToolCallId: callId, awaitsCard: run.awaitsCard(), Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted, readerValues: run.readerValues,
 		LimitedUse: run.LimitedUse, forPerson: self.forPerson != nil && self.forPerson(call),
 		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
@@ -2015,7 +2024,7 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 			answer = attachedSent(sent)
 		} else if self.spec.Name == HarnessToolAgentPrompt {
-			answer = agentPromptAnswer(sent)
+			answer = self.tools.promptAnswer(ctx, self.caller(call, callId), sent, call.Outcome().automatic != nil)
 		} else {
 			result := agentSendToolResultOf(sent)
 			answer = &AgentsToolAnswer{Text: result.text(), Data: result}
@@ -2182,7 +2191,10 @@ type AgentsHarnessSkill struct {
 	agentModels map[Id]string
 }
 
-var _ HarnessSkill = (*AgentsHarnessSkill)(nil)
+var (
+	_ HarnessSkill     = (*AgentsHarnessSkill)(nil)
+	_ harnessLateSkill = (*AgentsHarnessSkill)(nil)
+)
 
 // The skill over args.
 func NewAgentsHarnessSkill(args *AgentsHarnessSkillArgs) *AgentsHarnessSkill {
@@ -2208,40 +2220,83 @@ func (self *AgentsHarnessSkill) Text(profile HarnessProfile) (string, error) {
 // model, and for a child of this Harness its parent's name, with no repo of its own until its first send. Refused while
 // the network's agent_repos is off (ErrAgentReposOff), so no agent starts unregistered.
 func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
-	if registration == nil || self.client == nil {
-		return "", ErrAgentToolsUnavailable
-	}
-	client, err := self.client()
+	client, args, err := self.registerArgs(registration)
 	if err != nil {
 		return "", err
 	}
+	got, err := client.Register(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	return self.rememberCard(registration, got, args.Model), nil
+}
+
+// The client that registers registration, and with what.
+func (self *AgentsHarnessSkill) registerArgs(registration *HarnessAgentRegistration) (*AgentsClient, *AgentRegisterArgs, error) {
+	if registration == nil || self.client == nil {
+		return nil, nil, ErrAgentToolsUnavailable
+	}
+	client, err := self.client()
+	if err != nil {
+		return nil, nil, err
+	}
 	if client == nil {
-		return "", ErrAgentToolsUnavailable
+		return nil, nil, ErrAgentToolsUnavailable
 	}
 	parent := ""
 	if registration.Parent != nil {
-		parent = string(self.name(*registration.Parent))
+		parent = string(cmp.Or(registration.parentName, self.name(*registration.Parent)))
 		if registration.remoteParent != "" {
 			if parent != "" {
-				return "", ErrAgentToolsUnavailable
+				return nil, nil, ErrAgentToolsUnavailable
 			}
 			parent = string(registration.remoteParent)
 		}
 	}
-	model := AgentCardFieldText(registration.Model, client.settings)
 	var program Id
 	if registration.Program != nil {
 		// the session's program, which the card groups the agent under (§29.5)
 		program = *registration.Program
 	}
-	got, err := client.Register(ctx, &AgentRegisterArgs{
-		Name: registration.Name, Task: registration.firstWords, Harness: AgentCardFieldText(self.harness, client.settings), Model: model, Parent: parent,
-		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, FileStatement: registration.fileStatement,
-	})
+	return client, &AgentRegisterArgs{
+		Name: registration.Name, Task: registration.firstWords, Harness: AgentCardFieldText(self.harness, client.settings),
+		Model: AgentCardFieldText(registration.Model, client.settings), Parent: parent,
+		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, TakeName: registration.takeName, FileStatement: registration.fileStatement,
+	}, nil
+}
+
+// See harnessLateSkill. The agent is the one that this device keeps for the name, as it would be had the network answered.
+func (self *AgentsHarnessSkill) registerHere(registration *HarnessAgentRegistration) (string, error) {
+	client, args, err := self.registerArgs(registration)
 	if err != nil {
 		return "", err
 	}
-	return self.rememberCard(registration, got, model), nil
+	name, agentId, err := client.registerHere(args)
+	if err != nil {
+		return "", err
+	}
+	registration.billingAgentId = &agentId
+	self.remember(registration.AgentId, name, args.Model)
+	return string(name), nil
+}
+
+// See harnessLateSkill.
+func (self *AgentsHarnessSkill) registerLate(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
+	client, args, err := self.registerArgs(registration)
+	if err != nil {
+		return "", err
+	}
+	if registration.billingAgentId == nil {
+		return "", errAgentCardEnded
+	}
+	args.lateAgentId = *registration.billingAgentId
+	// what a person confirmed beside a command ended with the command
+	args.FileStatement = nil
+	got, err := client.Register(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	return self.rememberCard(registration, got, args.Model), nil
 }
 
 // Keep the durable billing and status identity distinct from the running
@@ -2249,21 +2304,24 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 func (self *AgentsHarnessSkill) rememberCard(registration *HarnessAgentRegistration, got *AgentRegistration, model string) string {
 	registration.billingAgentId = &got.AgentId
 	registration.statusCardId = got.AgentId
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if _, known := self.agentNames[registration.AgentId]; !known {
-			self.agentIds = append(self.agentIds, registration.AgentId)
-		}
-		self.agentNames[registration.AgentId], self.agentModels[registration.AgentId] = got.Name, model
-		for max(self.settings.CardListMaxCount, 1) < len(self.agentIds) {
-			oldest := self.agentIds[0]
-			self.agentIds = self.agentIds[1:]
-			delete(self.agentNames, oldest)
-			delete(self.agentModels, oldest)
-		}
-	}()
+	self.remember(registration.AgentId, got.Name, model)
 	return string(got.Name)
+}
+
+// Keeps the name and the model of a running agent.
+func (self *AgentsHarnessSkill) remember(liveId Id, name AgentName, model string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, known := self.agentNames[liveId]; !known {
+		self.agentIds = append(self.agentIds, liveId)
+	}
+	self.agentNames[liveId], self.agentModels[liveId] = name, model
+	for max(self.settings.CardListMaxCount, 1) < len(self.agentIds) {
+		oldest := self.agentIds[0]
+		self.agentIds = self.agentIds[1:]
+		delete(self.agentNames, oldest)
+		delete(self.agentModels, oldest)
+	}
 }
 
 // The name a Harness agent registered, "" for one the skill no longer keeps.

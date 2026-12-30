@@ -1,0 +1,19 @@
+ur bridge close: end a forward, a route, a port or a share
+
+Connections that run over a route come to their end first. It takes effect at
+once, and only ending a share asks you.
+
+Options:
+  <id>  the id that ur bridge shows at the end of a line, or a share's from ur bridge
+      shares
+  --reset  for a route or a port: cut its connections off at once
+
+Examples:
+  ur bridge close 9f3c07a1d52e8b46
+      ends the forward with this id
+  ur bridge close 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends the share with this id, after your yes
+
+See also:
+  ur bridge
+  ur bridge end

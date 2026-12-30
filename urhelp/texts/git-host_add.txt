@@ -1,0 +1,20 @@
+ur git-host add: confirm a git host of your own by its key
+
+Shows the key that the host shows now. You compare it with the one on the host's
+own page, or ask who runs it, and say yes if they match. From then on ur refuses
+the host if it shows another key. The large public hosts are known already.
+
+Options:
+  <host>  the host's name, with :<port> where it isn't 22
+  --own-connection  reach it straight from this device, for a host that the
+      network's exits can't reach; it may then see this device's address
+
+Examples:
+  ur git-host add git.plum.example
+      asks whether its key matches
+  ur git-host add git.plum.example --own-connection
+      by this device's own connection, after your yes
+
+See also:
+  ur git-host
+  ur git-host rm

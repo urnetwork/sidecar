@@ -57,8 +57,8 @@ func (self *urCli) tryHarnessConsole(ctx context.Context, args urHarnessConsoleA
 	var handled bool
 	var err error
 	if console.local != nil {
-		handled, err = console.local(ctx, self.stdin, self.stdout, args)
-	} else if terminal := console.acquire(self.stdin, self.stdout); terminal != nil {
+		handled, err = console.local(ctx, urOwnInput(self.stdin), urOwnOutput(self.stdout), args)
+	} else if terminal := console.acquire(urOwnInput(self.stdin), urOwnOutput(self.stdout)); terminal != nil {
 		handled, err = terminal.withSession(ctx, func(ctx context.Context, size urHarnessConsoleSize) error {
 			return console.run(ctx, terminal, size, args)
 		})

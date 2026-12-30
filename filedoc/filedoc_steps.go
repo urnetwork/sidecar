@@ -180,6 +180,8 @@ func (self *stepLog) Undo() bool {
 	last := self.done[count-1]
 	self.done[count-1] = nil
 	self.done = self.done[:count-1]
+	// before the way back, whose rows are newer than those that are shown
+	self.revision += 1
 	for _, undo := range slices.Backward(last.undos) {
 		undo()
 	}
@@ -187,7 +189,6 @@ func (self *stepLog) Undo() bool {
 	self.stepBytes -= last.step.byteCount()
 	last.undos = nil
 	self.undone = append(self.undone, last)
-	self.revision += 1
 	return true
 }
 

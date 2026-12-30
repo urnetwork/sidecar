@@ -1,0 +1,11 @@
+ur git stash list: the changes that you put aside, newest first
+
+Each with the branch and the commit you were on. ur git stash pop takes the
+first of them.
+
+Examples:
+  ur git stash list
+      one line each
+
+See also:
+  ur git stash pop

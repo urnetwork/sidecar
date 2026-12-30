@@ -56,6 +56,26 @@ func (self *testCloudEnclaveDaemonWorld) admitted(t *testing.T, stackId Id) *Clo
 	return finished.Record
 }
 
+// Has the world's device know that its network uses store, as a device does soon after its start. One that doesn't keeps a
+// deleted enclave on its list, since a holder that waits for that enclave has still to be told.
+func (self *testCloudEnclaveDaemonWorld) usesStore(store StorageStoreRef) {
+	tracker := self.admit.sidecar.storeTracker()
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	tracker.inUse, tracker.initialized, tracker.provisional = store, true, false
+}
+
+// Has the world's device keep from before its start that first's enclave has its network's storage, as newTestReopenCloud's
+// does. The log is that enclave's too, and what the device files is taken there: the world's posts.
+func (self *testCloudEnclaveDaemonWorld) enclaveHasStore(first *CloudStackRecord) {
+	self.t.Helper()
+	if err := self.admit.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: first.SidecarId}
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // The stack's record names machineType from here on.
 func (self *testCloudEnclaveDaemonWorld) onMachine(t *testing.T, stackId Id, machineType string) {
 	t.Helper()
@@ -525,6 +545,7 @@ func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
 	posted := len(world.posted(t))
 	wizard := world.currentWizard()
 	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+	world.enclaveHasStore(first)
 	if err := wizard.Delete(t.Context(), first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore {
 		t.Fatalf("the store's holder was deleted without a word on the store: %v", err)
 	}
@@ -589,6 +610,7 @@ func TestCloudEnclaveDeleteEndsThoughItsLogClosed(t *testing.T) {
 		wizard, log := world.currentWizard(), c.log
 		wizard.settings.EndReadTimeout = 20 * time.Millisecond
 		log.testCloudStoreKeeper = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+		world.enclaveHasStore(first)
 		wizard.network = &log
 		args := &CloudDeleteArgs{CloudFactsArgs: CloudFactsArgs{StackId: first.StackId}, DeleteStore: c.loses}
 		erased, err := wizard.Erase(t.Context(), args)

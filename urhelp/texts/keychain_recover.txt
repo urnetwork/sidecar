@@ -1,0 +1,17 @@
+ur keychain recover: get this computer's lost keys back with your 12 words
+
+For a network whose keys this computer lost, which ur status shows. You type
+your recovery code hidden, the keys come back, and this is the same device as
+before. If you had set a pass, ur unlock with that pass does the same. After too
+many wrong tries, wait 10 minutes.
+
+Examples:
+  ur keychain recover
+      asks for the 12 words, and gets the keys back
+  ur keychain recover --network=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      names the network by its id, where several lost their keys
+
+See also:
+  ur status
+  ur unlock
+  ur keychain start-over

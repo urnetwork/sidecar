@@ -657,7 +657,8 @@ func (self *recordWriter) installPlan(plan *recordPushPlan) error {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.queueWithLock(plan.LogId).plan = plan
+	queue := self.queueWithLock(plan.LogId)
+	queue.plan, queue.pathsRefused = plan, false
 	return nil
 }
 

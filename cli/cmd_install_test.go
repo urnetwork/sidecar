@@ -96,7 +96,7 @@ func TestInstallCodexUsage(t *testing.T) {
 		if exit := cli.main(t.Context(), args); exit != test.exit {
 			t.Errorf("%s returned %d, want %d: %s", test.name, exit, test.exit, stderr)
 		}
-		usage := stdout.String() + stderr.String()
+		usage := strings.Join(strings.Fields(stdout.String()+stderr.String()), " ")
 		if !strings.Contains(usage, "ur install [<harness>...] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--project]") ||
 			!strings.Contains(usage, "ur install [<harness>...] --gateway [--default]") {
 			t.Errorf("%s did not show the supported usage: %s%s", test.name, stdout, stderr)
@@ -1119,6 +1119,20 @@ func TestInstallHarnessWritesTelemetry(t *testing.T) {
 	again, err := mcp.ReadHarnessTelemetry(state, cli.ingest.HarnessConfigByteCount)
 	if err != nil || *again != *pair {
 		t.Errorf("the re-install changed the pair: %v", err)
+	}
+
+	// the pair stays while a harness uses it, and goes with the last one
+	for _, step := range []struct {
+		harness string
+		kept    bool
+	}{{"codex", true}, {"claude", false}} {
+		cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41299, "y")
+		if code := cli.main(context.Background(), []string{"ur", "uninstall", step.harness}); code != urExitOk {
+			t.Fatalf("uninstall %s: exit %d:\n%s", step.harness, code, tty.written.String())
+		}
+		if _, err := os.Lstat(mcp.HarnessTelemetryPath(state)); (err == nil) != step.kept {
+			t.Errorf("after the uninstall of %s the pair is there: %v", step.harness, err)
+		}
 	}
 }
 

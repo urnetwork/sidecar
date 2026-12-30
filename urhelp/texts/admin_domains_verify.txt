@@ -1,0 +1,15 @@
+ur admin domains verify: use a domain of yours, step two
+
+Looks for the TXT record that ur admin domains add named. Once it is there, the
+domain is yours to use. Keep the record: it is looked up every day, and without
+it the domain goes after 7 days. You agree in your browser.
+
+Examples:
+  ur admin domains verify plum.example
+      whether the record is there
+  ur admin domains verify plum.example --device
+      the same, from a server
+
+See also:
+  ur admin domains
+  ur admin domain-mail

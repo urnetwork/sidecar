@@ -25,16 +25,18 @@ func (self *mailComponentIdleProver) PrepareKeys(ctx context.Context) (*SmtpProv
 
 // Exercise the stock sender's lifecycle with an enrolled memory instance and the member's verified state, its lookups
 // on a resolver the test names (newTestMailSenderRun), since this test binary refuses the default public ones.
-func TestMailComponentSmtpUsesLocalEnableAndTheMembersMailbox(t *testing.T) {
+func TestMailComponentSmtpSendsForTheMembersMailboxWhileMailIsOn(t *testing.T) {
 	prover := &mailComponentIdleProver{entered: make(chan struct{}, 1)}
 	resolvers := &testMailSenderResolvers{}
 	sender := newTestMailSenderRun(t, prover, resolvers.factory)
 	world, client, run, binding := sender.world, sender.client, sender.run, sender.binding
+	client.settings.Profile = MailHostProfileAndroid
+	setTestMailNetworkEnabled(client, false)
 	client.passSmtp(run, binding)
 	if run.smtp != nil {
-		t.Fatal("network enable alone started the local prover")
+		t.Fatal("a sender ran with the network's mail off")
 	}
-	client.enabledLocally = true
+	setTestMailNetworkEnabled(client, true)
 	client.passSmtp(run, binding)
 	smtp := run.smtp
 	if smtp == nil || smtp.mailboxId != world.mailboxId || smtp.memberId != world.member {

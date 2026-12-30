@@ -43,7 +43,10 @@ func DaemonRgMethod() *DaemonMethod {
 			access.Taint = func(ctx context.Context) error { return call.Sidecar.TaintAncestorRuns(ctx, pid) }
 			access.Mark = func(ctx context.Context, mark HarnessMark) error {
 				if mark == HarnessMarkLimitedUse {
-					return call.Sidecar.MarkAncestorRuns(ctx, pid, "limited_use")
+					if err := call.Sidecar.AncestorRunsHeld(ctx, pid); err != nil {
+						return err
+					}
+					return call.Sidecar.MarkAncestorRuns(ctx, pid, RunMarkLimitedUse)
 				}
 				return call.Sidecar.MarkAncestorRuns(ctx, pid, "private")
 			}

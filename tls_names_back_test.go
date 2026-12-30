@@ -227,21 +227,21 @@ func TestTlsNamesSayWhatTheyWaitFor(t *testing.T) {
 			waiting := world.untilWaits(t, c.waits)
 			if waiting.Key != given.Key || waiting.Host != given.Host || waiting.Ended != "" || waiting.Link != "" ||
 				(waiting.Limit == nil) != (c.limit == nil) || c.limit != nil && *waiting.Limit != *c.limit {
-				t.Fatalf("%+v, limit %+v", waiting, waiting.Limit)
+				t.Fatalf("%s: %+v, limit %+v", name, waiting, waiting.Limit)
 			}
 			if world.served() != 1 || len(world.publisher.list()) != 0 || len(world.gate.authorized) != asked || len(world.revoked()) != 0 {
-				t.Fatalf("%d served, %d open, %d asked, revoked %x", world.served(), len(world.publisher.list()), len(world.gate.authorized)-asked, world.revoked())
+				t.Fatalf("%s: %d served, %d open, %d asked, revoked %x", name, world.served(), len(world.publisher.list()), len(world.gate.authorized)-asked, world.revoked())
 			}
 			if again, err := world.names.publish(t.Context(), world.ask()); err != nil || again.Problem != TlsNameProblemTaken {
-				t.Fatalf("the same name again: %+v, %v", again, err)
+				t.Fatalf("%s: the same name again: %+v, %v", name, again, err)
 			}
 			if !world.names.waits() || !world.names.waitsFor("demo", 0) || world.names.waitsFor("demo", 8443) {
-				t.Fatal("the name isn't said to wait")
+				t.Fatal(name + ": the name isn't said to wait")
 			}
 			change(c.mend)
 			back := world.untilBack(t)
 			if back.Url != given.Url || back.Waits != "" || back.Limit != nil || world.served() != 2 || world.names.waits() || len(world.gate.authorized) != asked {
-				t.Fatalf("%+v, %d served, %d asked", back, world.served(), len(world.gate.authorized)-asked)
+				t.Fatalf("%s: %+v, %d served, %d asked", name, back, world.served(), len(world.gate.authorized)-asked)
 			}
 		}
 	}

@@ -1,0 +1,22 @@
+ur jj new: begin a new change
+
+It begins empty, on the current change or on those you name; more than one make
+a merge. What you changed until now stays in the change where it is.
+
+Options:
+  <rev>  what to begin on; the current change if left out
+  -A <rev> | -B <rev>  put it right after this one, or right before it, and what
+      came after goes on top
+  --no-edit  make it, and stay where you are
+
+Examples:
+  ur jj new
+      on the current change
+  ur jj new main -m "Lights for the porch"
+      on main, with a description
+  ur jj new main draft
+      a merge of the two
+
+See also:
+  ur jj commit
+  ur jj edit

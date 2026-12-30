@@ -166,7 +166,7 @@ func TestCloudAwsQueryRefusals(t *testing.T) {
 			t.Errorf("instance %q: %v", instanceId, err)
 		}
 	}
-	for _, call := range [][2]string{{"s3", "ListBuckets"}, {cloudAwsServiceIam, "ListUsers"}, {cloudAwsServiceRolesAnywhere, "ListProfiles"}} {
+	for _, call := range [][2]string{{"s3", "ListBuckets"}, {"sts", "GetCallerIdentity"}, {cloudAwsServiceIam, "ListUsers"}, {cloudAwsServiceRolesAnywhere, "ListProfiles"}} {
 		if _, err := cloudAwsQuery(context.Background(), server.Client(), settings, cloudAwsTestCredentials(), call[0],
 			"us-east-2", call[1], nil, cloudAwsTestSuiteTime); !errors.Is(err, errCloudAwsSettings) {
 			t.Errorf("%s, which the adapter does not call: %v", strings.Join(call[:], " "), err)
@@ -214,17 +214,25 @@ func newCloudAwsTestAdapter(t *testing.T, now *time.Time, change func(settings *
 }
 
 // The plan's instance type is the shape's and its disk the offer's least where none is asked; its price comes from
-// the release's table, an enclave's with the 10% SEV-SNP fee, and is none where the table lists not the region or no
-// release set one; what AWS does not offer is refused, and a malformed table refuses the adapter.
+// the build's table, an enclave's with the 10% SEV-SNP fee, and is none where the table lists not the region or there is
+// none; what AWS does not offer is refused, and a malformed table refuses the adapter.
 func TestCloudAwsPlanPricesFromTheReleaseTable(t *testing.T) {
 	ctx := context.Background()
 	now := cloudAwsTestSuiteTime
-	bare, err := newCloudAwsTestAdapter(t, &now, func(settings *CloudSettings) { settings.Aws.PriceTable = CloudPriceTable{} })
+	built, err := newCloudAwsTestAdapter(t, &now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	indexer := &CloudPlanArgs{Cloud: CloudAws, Kind: CloudKindIndexer, Shape: "cpu-2", Region: "us-east-2"}
-	plan, err := bare.Plan(ctx, indexer)
+	plan, err := built.Plan(ctx, indexer)
+	if err != nil || plan.Price == nil || plan.Price.VmNanoUsdPerHour <= 0 || plan.Price.Source != CloudPriceSourceTable || plan.Price.TableDate == "" {
+		t.Fatalf("a plan with the build's own table: %+v, %v", plan, err)
+	}
+	bare, err := newCloudAwsTestAdapter(t, &now, func(settings *CloudSettings) { settings.Aws.PriceTable = CloudPriceTable{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err = bare.Plan(ctx, indexer)
 	if err != nil || plan.MachineType != "m6a.large" || plan.DataDiskGiB != 10 || plan.Price != nil {
 		t.Fatalf("a plan with no table: %+v, %v", plan, err)
 	}

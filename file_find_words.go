@@ -14,9 +14,6 @@ import (
 // What the line about repos that answered from this device alone begins with.
 const fileOfflinePrefix = "Offline: "
 
-// What the line about repos whose names this device put away ends with: the act that reads them (FileFindArgs.More).
-const fileAwayAct = ": Search more"
-
 // How many matches the caller did not get because an untrusted writer or a
 // tainted run made them. Empty where none was.
 func (self *FileFindResult) WithheldLine() string {
@@ -29,22 +26,23 @@ func (self *FileFindResult) WithheldLine() string {
 	return fmt.Sprintf("%d files from untrusted writers withheld", self.Withheld)
 }
 
-// How many repos the find passed over because this device put their names away.
-// where is the device in words, "on this phone".
-func fileReposAway(count int, where string) string {
-	if count == 1 {
-		return "1 repo not searched " + where + fileAwayAct
-	}
-	return fmt.Sprintf("%d repos not searched %s%s", count, where, fileAwayAct)
+// The repos that a find passed over because this device put their names away.
+// Search more searches them too.
+type FileReposAway struct {
+	Count int `json:"count"`
+	// The line of the find's Coverage that says so. A screen may draw its own in its place, with Search more on it.
+	Line string `json:"line"`
 }
 
-// The one line of a find's coverage that Search more answers, "" where nothing is left to search so.
-func fileAwayLine(coverage []string) string {
-	at := slices.IndexFunc(coverage, func(line string) bool { return strings.HasSuffix(line, fileAwayAct) })
-	if at < 0 {
-		return ""
+// where is the device in words, "on this phone". Nil for no repo.
+func newFileReposAway(count int, where string) *FileReposAway {
+	switch count {
+	case 0:
+		return nil
+	case 1:
+		return &FileReposAway{Count: count, Line: "1 repo not searched " + where + ": Search more"}
 	}
-	return coverage[at]
+	return &FileReposAway{Count: count, Line: fmt.Sprintf("%d repos not searched %s: Search more", count, where)}
 }
 
 // The moment a device last knew a ref's names were current, as its person

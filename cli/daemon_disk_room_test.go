@@ -156,7 +156,7 @@ func TestUrLocalGitTierOpensPastHooksItCannotWrite(t *testing.T) {
 	}
 	record(first)
 	if err := clients.startLocalTier(client, args); err == nil || !strings.Contains(err.Error(), first.String()) {
-		t.Fatalf("a mount with no folder for its hooks: %v", err)
+		t.Fatalf("a mount whose hooks cannot be written: %v", err)
 	}
 	if _, open := mounts.Get(first); !open {
 		t.Fatal("the first mount is not open")

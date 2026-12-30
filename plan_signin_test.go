@@ -625,9 +625,10 @@ func TestPlanCloseDuringRevocation(t *testing.T) {
 	}
 }
 
-// The person takes the other account though the company can't be told that the first one's login ended: that one goes from
-// this device as well, the result says that the company wasn't told, and the new one stands. A confirmation is spent then.
-func TestPlanSecondAccountGoesOnWithoutTheCompany(t *testing.T) {
+// A replacement that this device could not begin to write ends nothing and may be confirmed again. One whose former login
+// the company could not be told of goes on: the former login leaves this device as well, and the result says that it
+// was not ended there. That confirmation is spent.
+func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	first := fixture.connect()
 	fixture.route.person = testPlanSecondPerson
@@ -636,16 +637,32 @@ func TestPlanSecondAccountGoesOnWithoutTheCompany(t *testing.T) {
 	if _, err := flow.Complete(t.Context(), fixture.authorize(flow, nil)); !errors.As(err, &ask) {
 		t.Fatal(err)
 	}
+	asked := 0
+	fixture.route.beforeRevoke = func() { asked += 1 }
 	fixture.route.refuseRevocation = true
-	result, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
-	if err != nil || result.Ended == nil || result.Ended.Revoked || !result.Ended.Deleted || result.Ended.RepoId != first.Entry.RepoId || fixture.deviceA.Login(first.Entry.RepoId) != nil {
-		t.Fatalf("a login that the company wasn't told of: %+v, %v", result, err)
+	full := errors.New("test: the disk is full")
+	fixture.deviceA.FailLoginWrites(full)
+	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, full) || asked != 0 {
+		t.Fatalf("a replacement that could not be written: %v, the company asked %d times", err, asked)
 	}
-	if login := fixture.deviceA.Login(result.Entry.RepoId); login == nil || login.State != sidecar.ConnectionStateActive {
-		t.Fatalf("the new account's login: %+v", login)
+	fixture.deviceA.FailLoginWrites(nil)
+	if login := fixture.deviceA.Login(first.Entry.RepoId); login == nil || login.State != sidecar.ConnectionStateActive || fixture.deviceA.LoginCount() != 1 {
+		t.Fatalf("it changed the login that stands: %+v", login)
+	}
+	result, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.How != sidecar.PlanSigninReplaced || result.Ended == nil || result.Ended.RepoId != first.Entry.RepoId || result.Ended.Revoked || !result.Ended.Deleted || asked != 1 {
+		t.Fatalf("a replacement the company was not told of: %+v, asked %d times", result.Ended, asked)
+	}
+	current, err := fixture.deviceA.Plans.Get(t.Context(), sidecar.PlanIdChatGpt)
+	if err != nil || current.RepoId != result.Entry.RepoId || current.Connection.State != sidecar.ConnectionStateActive ||
+		current.Connection.Subject == first.Entry.Connection.Subject || fixture.deviceA.Login(first.Entry.RepoId) != nil || fixture.deviceA.LoginCount() != 1 {
+		t.Fatalf("the second account's login: %v", err)
 	}
 	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanSigninSpent) {
-		t.Fatalf("a second confirmation: %v", err)
+		t.Fatalf("a spent confirmation: %v", err)
 	}
 }
 
@@ -677,8 +694,9 @@ func TestPlanPhoneReturnsThroughItsLoopback(t *testing.T) {
 			t.Fatalf("the app's scheme completed a sign-in: %v", err)
 		}
 		flow := begin()
-		if !flow.Loopback().Address().Addr().IsLoopback() || !strings.HasPrefix(flow.RedirectUri(), "http://127.0.0.1:") {
-			t.Fatal("the redirect is not the phone's own")
+		// 127.0.0.1 by its number, on the very port that the phone listens on (DESIGN-COMPUTE §30.5)
+		if own := flow.Loopback().Address(); own.Addr().String() != "127.0.0.1" || !strings.HasPrefix(flow.RedirectUri(), "http://"+own.String()+"/") {
+			t.Fatalf("the redirect %s is not the phone's own, which listens on %s", flow.RedirectUri(), own)
 		}
 		redirect = fixture.authorize(flow, nil)
 		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}

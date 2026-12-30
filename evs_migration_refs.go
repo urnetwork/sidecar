@@ -25,7 +25,9 @@ const evsMigrationRefsReplyMaxByteCount = 16 * 1024
 const (
 	evsMigrationListedRefs = "replay/listed-refs"
 	evsMigrationCopiedRefs = "replay/copied-refs"
-	evsMigrationRefRowSize = len(Id{}) + 8 + sha256.Size
+	// what a source that still takes pushes said just before it was listed (syncOpenMigration)
+	evsMigrationSettledRefs = "replay/settled-refs"
+	evsMigrationRefRowSize  = len(Id{}) + 8 + sha256.Size
 )
 
 // The same bound governs a page of remote heads and a batch of local directory entries.
@@ -263,8 +265,13 @@ func checkMigrationRefsWire(data []byte, limit int) error {
 	return nil
 }
 
-// Seals an ordered capture of the listing. A ref already copied cannot vanish or regress on the next round.
+// Seals an ordered capture of the listing that a round copies.
 func (self *EvsMirror) captureMigrationRefs(ctx context.Context) error {
+	return self.captureMigrationRefsAs(ctx, evsMigrationListedRefs)
+}
+
+// Seals an ordered capture of the listing under name. A ref already copied cannot vanish or regress on the next round.
+func (self *EvsMirror) captureMigrationRefsAs(ctx context.Context, name string) error {
 	store := self.store.store
 	localCount, err := self.countMigrationRefs(ctx)
 	if err != nil {
@@ -282,7 +289,7 @@ func (self *EvsMirror) captureMigrationRefs(ctx context.Context) error {
 			return err
 		}
 	}
-	writer, err := store.Create(evsMigrationListedRefs)
+	writer, err := store.Create(name)
 	if err != nil {
 		return err
 	}

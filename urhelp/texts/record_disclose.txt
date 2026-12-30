@@ -1,0 +1,33 @@
+ur record disclose: give somebody outside a part of the record, with proof
+
+Writes a file, a packet, with the entries you choose and the proof that they are
+in the record. Whoever gets it checks it with ur record verify, without an
+account. ur first lists every field that the packet opens and asks for your yes.
+The record then says that you gave it out. What you gave out can't be taken
+back. An agent can't do this.
+
+Options:
+  --entry=<id>     this entry; may be given more than once
+  --approval=<id>  what belongs to this approval: the request and the decision
+  --run=<id>       what belongs to this run of an agent
+  --profile=<profile>
+      how much it opens: entries, approval or run, which is what fits the choice
+      if left out; decision with --approval leaves the request closed
+  --recipient=<recipient>  who gets it, as you want the record to say it
+  --purpose=<purpose>      what for, in a few words; the packet carries them
+  --content=<file>
+      a file of ur record open, which opens the author's own text too; may be
+      given more than once
+  --dry-run        only list what it would open
+  --out=<file>     the packet to write, which must not be there yet
+
+Examples:
+  ur record disclose --log=team --run="$run" --dry-run --out=run.packet
+      what a packet of a run would open, with the run's id in $run
+  ur record disclose --log=team --approval="$id" --recipient=Plum --out=a.packet
+      a packet of one approval, for the company Plum
+
+See also:
+  ur record verify
+  ur record open
+  ur record export

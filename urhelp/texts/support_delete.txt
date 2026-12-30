@@ -1,0 +1,13 @@
+ur support delete: remove a matter's messages and files at support
+
+Asks you first. What you wrote and attached is removed there. Your own record
+of it stays in your vault until ur support erase.
+
+Examples:
+  ur support delete 100171
+      removes that matter at support, after your yes
+  ur support delete 100171 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur support erase

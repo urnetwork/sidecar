@@ -161,6 +161,8 @@ func (self *humanSavedUses) isErased(entry Id) bool {
 type humanSecretStore struct {
 	store *ConnectionStore
 	list  *RedactionList
+	// the owner's openHarnessSave, nil for one whose saves the person confirmed before they reach the core
+	gate func(saving *harnessSaving) (*harnessSaveGate, error)
 }
 
 // Bind a host's broker to this device. A host caches the result on this
@@ -199,7 +201,7 @@ func (self *Sidecar) humanSecretStore() (*humanSecretStore, error) {
 	if err != nil || list == nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	return &humanSecretStore{store: store, list: list}, nil
+	return &humanSecretStore{store: store, list: list, gate: self.openHarnessSave}, nil
 }
 
 // Keep the exact EVS read beside the record for the last-use write.

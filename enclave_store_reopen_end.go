@@ -33,26 +33,29 @@ const (
 
 // Sets how the end of an enclave's right to open the storage is worked out: from its admission in the log and its stack's record.
 func init() {
-	EnclaveStoreEndOf = func(ctx context.Context, sidecar *Sidecar, sidecarId Id) (*EnclaveStoreEnd, error) {
-		state, err := sidecar.verifiedConfigState()
-		if err != nil {
-			return nil, err
-		}
-		row := state.SidecarRow(sidecarId)
-		admission, ok := ConfigRowEnclaveAdmission(row)
-		if !ok {
-			return nil, nil
-		}
-		record, err := sidecar.enclaveHolder().recordOf(ctx, admission.EnclaveTagId)
-		if err != nil || record == nil {
-			return nil, err
-		}
-		wizard, err := sidecar.enclaveStoreWizard()
-		if err != nil {
-			return nil, err
-		}
-		return wizard.storeEnd(row, record), nil
+	EnclaveStoreEndOf = readEnclaveStoreEnd
+}
+
+// The end of sidecarId's right to open the storage, nil for a device that is no enclave, or one with no record of its stack here.
+func readEnclaveStoreEnd(ctx context.Context, sidecar *Sidecar, sidecarId Id) (*EnclaveStoreEnd, error) {
+	state, err := sidecar.verifiedConfigState()
+	if err != nil {
+		return nil, err
 	}
+	row := state.SidecarRow(sidecarId)
+	admission, ok := ConfigRowEnclaveAdmission(row)
+	if !ok {
+		return nil, nil
+	}
+	record, err := sidecar.enclaveHolder().recordOf(ctx, admission.EnclaveTagId)
+	if err != nil || record == nil {
+		return nil, err
+	}
+	wizard, err := sidecar.enclaveStoreWizard()
+	if err != nil {
+		return nil, err
+	}
+	return wizard.storeEnd(row, record), nil
 }
 
 // Whether cloud brings a running enclave to a newer image: its adapter is a CloudVmMover then.

@@ -20,21 +20,64 @@ type testRedactionKeyDevice struct {
 	keys *redactionKeyStore
 }
 
-// A device whose own first key is drawn from seed, its keeper keeping every registered kind.
+// The redaction key's host of a test device in the page's build, as every other program's build makes it. The page's own
+// takes the key on its enrolled Sidecar alone, which is no device of a test world (TestRedactionKeyOnlyOnThePagesOwnSidecar).
+type testRedactionKeyDeviceHost struct{ *redactionKeySealHost }
+
+func (self *testRedactionKeyDeviceHost) self() (*deviceSealSelf, error) {
+	return self.deviceSealHost.self()
+}
+
+// sealer with what a page, or another device, has for the redaction key in its own build, whichever build the test runs
+// in. A sealer that isn't the key's own stays as it is.
+func testRedactionKeyDeviceSealer(sealer *DeviceSealer, page bool) *DeviceSealer {
+	host, scoped := sealer.host.(*redactionKeySealHost)
+	if !scoped {
+		return sealer
+	}
+	device := *sealer
+	device.pagePurpose = nil
+	if page {
+		device.pagePurpose = redactionKeyPagePurpose
+	}
+	if sidecarEnrolledPageLeg {
+		device.host = &testRedactionKeyDeviceHost{redactionKeySealHost: host}
+	}
+	return &device
+}
+
+// A device whose own first key is drawn from seed, its keeper keeping every registered kind. One of the page's platform
+// has the seals of the page's build: the connected services' own beside the key's.
 func newTestRedactionKeyDevice(t *testing.T, world *testDeviceSealWorld, args *testDeviceSealDeviceArgs, seed uint64) *testRedactionKeyDevice {
 	t.Helper()
 	device := &testRedactionKeyDevice{testConnectionDevice: newTestConnectionDevice(t, world, args, newTestConnectionDefinitions(t), nil)}
+	page := args.platform == DeviceSealPlatformPage
+	if page {
+		// what the page's build does in servicePageSealer
+		device.sealer.pagePurpose = servicePagePurpose
+	}
+	kinds := []*DeviceSealRecordKind{}
+	for _, registered := range deviceSealRecordKinds {
+		kind := *registered
+		if kind.FileName == redactionKeyFile && (page || kind.Scope != nil) {
+			kind.Scope = func(base *DeviceSealer) *DeviceSealer {
+				return testRedactionKeyDeviceSealer(redactionKeySealer(base), page)
+			}
+		}
+		kinds = append(kinds, &kind)
+	}
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
-		Sealer: device.sealer, Store: device.testDeviceSealDevice, Kinds: deviceSealRecordKinds, Clock: world.clock,
+		Sealer: device.sealer, Store: device.testDeviceSealDevice, Kinds: kinds, Clock: world.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	device.keeper = keeper
 	device.list = newTestRedactionList(t, &testRedactionListStore{}, seed)
-	device.keys = &redactionKeyStore{store: device.store, list: device.list, create: func(ctx context.Context, memberId Id) (Id, error) {
+	device.keys = newRedactionKeyStore(device.store, device.list, func(ctx context.Context, memberId Id) (Id, error) {
 		return device.repos.createRepo(ctx, memberId, true)
-	}}
+	})
+	device.keys.sealer = testRedactionKeyDeviceSealer(device.keys.sealer, page)
 	return device
 }
 

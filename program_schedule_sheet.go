@@ -562,6 +562,12 @@ func (self *ProgramSchedules) unscheduleOnce(ctx context.Context, programId Id) 
 // What a schedule row says a held schedule waits on, an identifier the surfaces read.
 const programScheduleWaitsOnApproval = "approval"
 
+// What a paused schedule's row waits on, by why it paused: the person changes that and starts the schedule again, at their
+// own pace (Appendix K's K-85, owner decision 1256).
+func programSchedulePausedOn(reason string) string {
+	return heldWaitOn(&HarnessWait{Row: "K-85", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsRun, On: reason}, time.Time{})
+}
+
 // Whether the program now differs from the manifest the person approved, which holds the next run at its start
 // (§29.10). An approval or a history this device cannot read leaves the row as its signed state says. The runner reads
 // both again at the start and refuses there.
@@ -613,6 +619,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		ids[recordIdOf(head.body.GetProgramId())] = true
 	}
 	now := self.clock.Now()
+	overtaken := view.catalog.overtakenChanges(record.writer.sidecarId, view.history.heads)
 	rows := []*ProgramListSchedule{}
 	for id := range ids {
 		_, head, err := view.catalog.selectProgram(id, record.writer.sidecarId, view.vaultId)
@@ -623,7 +630,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		scheduleId := recordIdOf(body.GetScheduleId())
 		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
 			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
-			LastResult:     view.history.templateResult(head, &self.standing.program),
+			LastResult: view.history.templateResult(head, &self.standing.program), Overtaken: overtaken[scheduleId],
 			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
 		if 0 < body.GetLastTimeMillis() {
 			row.LastTime = time.UnixMilli(body.GetLastTimeMillis()).UTC()
@@ -640,7 +647,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		case programScheduleStatePaused:
 			row.State = ProgramStatePaused
 			row.Paused = true
-			row.WaitsOn = body.GetOffReason()
+			row.WaitsOn = programSchedulePausedOn(body.GetOffReason())
 		case programScheduleStateActive:
 			row.State = ProgramStateActive
 			activation, err := view.history.activation(head)
@@ -651,7 +658,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			if err != nil {
 				return nil, err
 			}
-			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
+			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), view.history.lastTime(head), now)
 			row.NextRun = times.next
 			if !times.due.IsZero() && !now.After(times.due.Add(max(time.Duration(body.GetCatchUpMinutes())*time.Minute, self.standing.program.ScheduleStartGrace))) {
 				row.NextRun = times.due
@@ -660,7 +667,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			if self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) || self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
 				row.State = ProgramStatePaused
 				row.Paused = true
-				row.WaitsOn = programScheduleWaitsOnApproval
+				row.WaitsOn = programSchedulePausedOn(programScheduleWaitsOnApproval)
 				row.NextRun = time.Time{}
 			}
 		}

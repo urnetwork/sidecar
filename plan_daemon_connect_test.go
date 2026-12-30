@@ -109,6 +109,99 @@ func TestDaemonPlanSignInIsItsPersonsAlone(t *testing.T) {
 	}
 }
 
+// A daemon's sign-in to a second account, up to the question which of the two accounts the device keeps, which it
+// answers with what asked for it.
+func startTestDaemonPlanReplacement(ctx context.Context, t *testing.T, fixture *testSigninWorld, daemon *sidecar.ConnectDaemonForTest) (*testDaemonPlan, *sidecar.PlanPresentation) {
+	t.Helper()
+	signIn := startTestDaemonPlan(t, daemon.Dial(sidecar.DaemonModeControl, ""), &sidecar.DaemonPlanParams{Id: sidecar.PlanIdChatGpt, Another: true})
+	redirect, err := fixture.browser.SignIn(ctx, signIn.page().Url, &computetest.FakeOauthConsent{User: testPlanSecondPerson})
+	if err != nil || redirect.Code == "" {
+		t.Fatalf("the person's browser: %v", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, redirect.Url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	asked := (*sidecar.PlanPresentation)(nil)
+	select {
+	case asked = <-signIn.pages:
+	case err := <-signIn.ended:
+		t.Fatalf("the sign-in ended before it asked about the two accounts: %v", err)
+	}
+	if asked.Confirmation == "" || asked.Standing != testPlanPerson+"@oauth.example" || asked.New != testPlanSecondPerson+"@oauth.example" {
+		t.Fatalf("asked %+v", asked)
+	}
+	return signIn, asked
+}
+
+// Another account takes the place of the one that stands, through the daemon as ur and the apps ask it. The person hears
+// when the company could not be told that the former login ended, and the new one is kept either way.
+func TestDaemonPlanReplacementSaysWhatTheCompanyWasNotToldOf(t *testing.T) {
+	for _, told := range []bool{true, false} {
+		fixture := newTestSigninWorld(t)
+		first := fixture.connect()
+		fixture.route.refuseRevocation = !told
+		daemon := fixture.deviceA.Daemon(t, fixture.end)
+		ctx := testConnectContext(t)
+		signIn, asked := startTestDaemonPlanReplacement(ctx, t, fixture, daemon)
+		answer := &sidecar.DaemonPlanParams{Id: sidecar.PlanIdChatGpt, Confirmation: asked.Confirmation, Replace: true}
+		if err := daemon.Dial(sidecar.DaemonModeControl, "").Call(ctx, sidecar.DaemonMethodPlanConfirm, answer, true, &struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		want := error(nil)
+		if !told {
+			want = sidecar.ErrPlanNotRevoked
+		}
+		signIn.endedWith(want)
+		entry, err := fixture.deviceA.Plans.Get(t.Context(), sidecar.PlanIdChatGpt)
+		if err != nil || entry.Connection.State != sidecar.ConnectionStateActive || entry.Connection.Account.Name != asked.New ||
+			fixture.deviceA.Login(first.Entry.RepoId) != nil || fixture.deviceA.LoginCount() != 1 {
+			t.Fatalf("told %t: the login after it: %v %v", told, entry, err)
+		}
+	}
+}
+
+// A sign-in begun elsewhere while the former login is being ended doesn't hide that it still stands at its company: the
+// new one is saved, and only this answer tells the person (DESIGN-COMPUTE §30.6's Disconnect row).
+func TestDaemonPlanReplacementSaysItBesideAnotherSignIn(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	fixture.connect()
+	revoking, goOn := make(chan struct{}), make(chan struct{})
+	fixture.route.refuseRevocation = true
+	fixture.route.beforeRevoke = func() {
+		close(revoking)
+		<-goOn
+	}
+	daemon := fixture.deviceA.Daemon(t, fixture.end)
+	ctx := testConnectContext(t)
+	signIn, asked := startTestDaemonPlanReplacement(ctx, t, fixture, daemon)
+	answer := &sidecar.DaemonPlanParams{Id: sidecar.PlanIdChatGpt, Confirmation: asked.Confirmation, Replace: true}
+	if err := daemon.Dial(sidecar.DaemonModeControl, "").Call(ctx, sidecar.DaemonMethodPlanConfirm, answer, true, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-revoking:
+	case err := <-signIn.ended:
+		t.Fatalf("the sign-in ended before the company was asked: %v", err)
+	}
+	client := daemon.Dial(sidecar.DaemonModeControl, "")
+	another := startTestDaemonPlan(t, client, &sidecar.DaemonPlanParams{Id: sidecar.PlanIdChatGpt, Another: true})
+	another.page()
+	close(goOn)
+	signIn.endedWith(sidecar.ErrPlanNotRevoked)
+	entry, err := fixture.deviceA.Plans.Get(t.Context(), sidecar.PlanIdChatGpt)
+	if err != nil || entry.Connection.State != sidecar.ConnectionStateActive || entry.Connection.Account.Name != asked.New {
+		t.Fatalf("the login after it: %v %v", entry, err)
+	}
+	client.Close()
+	<-another.ended
+}
+
 // Leaving while the login is written leaves a whole one, and leaving once the standing login is being ended still saves
 // the one that takes its place: a person is never left with half a login, or with none.
 func TestPlanSaveIsNeverHalf(t *testing.T) {

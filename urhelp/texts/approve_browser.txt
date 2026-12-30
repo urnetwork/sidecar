@@ -1,0 +1,19 @@
+ur approve browser: let a browser that runs ur.io's app into your network
+
+The browser may read what you can read, and change nothing, unless you say
+--member-device. Compare the number that ur shows with the one in the browser,
+and say yes only if they are the same.
+
+Options:
+  --member-device  let it do all that a device of yours can do while its page is
+      open, letting in other devices too
+
+Examples:
+  ur approve browser 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      a browser that can only read
+  ur approve browser 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --member-device
+      a browser that can do everything
+
+See also:
+  ur approve device
+  ur devices

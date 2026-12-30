@@ -212,9 +212,10 @@ func (self *storageBringRecord) clone() *storageBringRecord {
 	return &copied
 }
 
-// Whether migration brings this device's own storage into another: the join's, not a store's whole move or an import.
+// Whether migration brings this device's own storage into another: the join's, not a store's whole move or an import, nor a
+// later device's into our servers, which its own page asks about (storage_upgrade_second.go).
 func storageBringsIsland(migration *SidecarMigration, sidecarId Id) bool {
-	return !migration.Whole && (migration.Reason == SidecarMigrationDesignated || migration.Reason == SidecarMigrationUpgrade) &&
+	return !migration.Whole && migration.Second == nil && (migration.Reason == SidecarMigrationDesignated || migration.Reason == SidecarMigrationUpgrade) &&
 		migration.Source.HolderId != nil && *migration.Source.HolderId == sidecarId && len(migration.Destinations) == 1 &&
 		len(migration.Source.GenesisSha256) != 0 && !bytes.Equal(migration.Source.GenesisSha256, migration.Destinations[0].GenesisSha256)
 }
@@ -300,6 +301,12 @@ func (self *Sidecar) storageBringPass(ctx context.Context) time.Duration {
 	for _, migration := range migrations {
 		if !record.takes(migration, identity.SidecarId) {
 			continue
+		}
+		if self.storageMergeBecomesSecond(migration) {
+			// our servers' page asks about it once more, with whom it lets read (storage_second_joined.go)
+			taken = true
+			go self.StorageMoves().goOn()
+			break
 		}
 		if migration.State != SidecarMigrationDone {
 			taken = true

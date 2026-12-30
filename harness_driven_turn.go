@@ -45,6 +45,8 @@ type harnessDrivenTurn struct {
 	entryId string
 	count   int
 	results []*HarnessPiMessage
+	// what goes to the harness from the agent's inbox with this turn's message, in order, nil once the harness has it
+	arriving []*harnessDrivenArrival
 	// the calls with no result yet, and the order they came in
 	calls map[string]*harnessDrivenCall
 	order []string
@@ -55,10 +57,53 @@ type harnessDrivenTurn struct {
 	askedCount int
 }
 
-// The turn for the person's message journaled as entryId.
-func newHarnessDrivenTurn(ctx context.Context, driven *HarnessDriven, agent *harnessAgent, entryId string, newMessages *[]*HarnessPiMessage) *harnessDrivenTurn {
-	return &harnessDrivenTurn{driven: driven, agent: agent, ctx: ctx, failed: make(chan struct{}), newMessages: newMessages, entryId: entryId,
+// One message from the agent's inbox on its way to the harness. A turn that ends without the harness having it leaves it
+// in the inbox, for the next message to the harness or, where that one is over, for the next one's conversation.
+type harnessDrivenArrival struct {
+	// puts it in the record and shows it
+	journal func(ctx context.Context) error
+	// takes it from the inbox
+	taken func()
+}
+
+// What the Harness itself says of an inbox message, which goes to the harness before it and outside its fence. A note that
+// doesn't journal ends nothing (harnessAgent.deliverInboxNote).
+func (self *harnessDrivenTurn) inboxNote(note string) *harnessDrivenArrival {
+	return &harnessDrivenArrival{journal: func(ctx context.Context) error {
+		self.agent.deliverInboxNote(ctx, note, self.newMessages)
+		return nil
+	}, taken: func() {}}
+}
+
+// The turn for one message, which is not in the record yet.
+func newHarnessDrivenTurn(ctx context.Context, driven *HarnessDriven, agent *harnessAgent, newMessages *[]*HarnessPiMessage) *harnessDrivenTurn {
+	return &harnessDrivenTurn{driven: driven, agent: agent, ctx: ctx, failed: make(chan struct{}), newMessages: newMessages,
 		calls: map[string]*harnessDrivenCall{}, asks: map[string]context.CancelFunc{}}
+}
+
+// The harness has the turn's message, as its first answer to it shows: it is in the conversation from now on, however the
+// turn ends, so what came with it from the agent's inbox is in the record and taken there (§20.7).
+func (self *harnessDrivenTurn) took() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.ended {
+		self.tookWithLock()
+	}
+}
+
+// took, before anything of the turn's own is in the record. The caller holds stateLock.
+func (self *harnessDrivenTurn) tookWithLock() {
+	arriving := self.arriving
+	self.arriving = nil
+	for _, arrival := range arriving {
+		if self.err == nil {
+			if err := arrival.journal(context.WithoutCancel(self.ctx)); err != nil {
+				self.failWithLock(err)
+			}
+		}
+		// said again, it would be in the conversation twice: a record that failed is what the run's end tells of
+		arrival.taken()
+	}
 }
 
 // Text or thinking of the message the harness knows as source.
@@ -105,6 +150,7 @@ func (self *harnessDrivenTurn) openWithLock(source string) {
 	if self.stream != nil && (source == "" || source == self.source) {
 		return
 	}
+	self.tookWithLock()
 	self.closeWithLock()
 	if self.message != nil {
 		self.endWithLock()
@@ -221,6 +267,7 @@ func (self *harnessDrivenTurn) askPerson(ask *harnessDrivenAsk) (context.Context
 	if self.ended || self.asks[ask.id] != nil {
 		return nil, ""
 	}
+	self.tookWithLock()
 	// a card shows after the message whose call it is about
 	self.closeWithLock()
 	if self.err != nil {
@@ -278,7 +325,7 @@ func (self *harnessDrivenTurn) put(ctx context.Context, ask *harnessDrivenAsk, o
 	waits := self.driven.settings.PromptTimeout
 	harness := self.agent.harness
 	call := NewHarnessCall(&HarnessCallArgs{
-		Run: self.agent.run, AgentName: self.agent.name, ToolCallId: "prompt-" + strconv.FormatUint(order, 10), ToolName: HarnessToolAskPerson,
+		Run: self.agent.run, AgentName: self.agent.cardName(), ToolCallId: "prompt-" + strconv.FormatUint(order, 10), ToolName: HarnessToolAskPerson,
 	})
 	resolution, err := harness.questions.askPrompt(self.agent.workContext(ctx), call, harnessQuestionTurn{
 		id:        entryId,

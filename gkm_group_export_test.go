@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 
 	"google.golang.org/protobuf/proto"
@@ -117,6 +118,27 @@ func (self *GkmGroupClient) TestRecordsLog(repoId Id) ([]byte, error) {
 // Names the log the repo's records are of, as a flow at a state of it does.
 func (self *GkmGroupClient) TestNameRecordsLog(repoId Id, log []byte) error {
 	return self.putRecordsLog(repoId, log)
+}
+
+// Leaves the repo's pins and sync record in the keychain as a build from before 2026-12-27 kept them
+// (gkm_records_earlier.go), with a fork of the generation at forkedAt, or none for 0.
+func (self *GkmGroupClient) TestKeepRecordsAsEarlier(repoId Id, forkedAt uint64) error {
+	pins, err := self.repoPins(repoId)
+	if err != nil {
+		return err
+	}
+	encoded := append([]byte{1}, pins.groupId.Bytes()...)
+	encoded = append(encoded, make([]byte, 8+2+2)...)
+	encoded = binary.BigEndian.AppendUint64(encoded, pins.generation)
+	encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(pins.commitment)))
+	if err := self.args.Secrets.Put(gkmRepoRecordName(repoId, "pins"), append(encoded, pins.commitment...)); err != nil {
+		return err
+	}
+	sync := append([]byte{1, 0}, make([]byte, 8+8)...)
+	if forkedAt != 0 {
+		sync[1] = 1 << 2
+	}
+	return self.args.Secrets.Put(gkmRepoRecordName(repoId, "sync"), binary.BigEndian.AppendUint64(sync, forkedAt))
 }
 
 // Whether the keychain holds a rotation draft for the repo.

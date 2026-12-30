@@ -1,0 +1,14 @@
+ur pair ls: the devices this one is paired with, and could be
+
+Lists each pairing and what it waits for, with the number to compare where one
+is still open, then the devices that this one may pair with.
+
+Examples:
+  ur pair ls
+      the pairings of this device
+  ur pair ls --network=plum-home
+      those in one of several networks
+
+See also:
+  ur pair add
+  ur devices

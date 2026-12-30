@@ -106,6 +106,59 @@ func TestHumanInputFields(t *testing.T) {
 	}
 }
 
+// A dialog's host that sees whether the time of the held call that asks runs.
+type testHumanHeldHost struct {
+	testHumanHost
+	// whether the call's own time stands still
+	still bool
+	// whether it stood still at each prompt
+	stood []bool
+}
+
+func (self *testHumanHeldHost) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	self.stood = append(self.stood, self.still)
+	return self.testHumanHost.Prompt(ctx, request)
+}
+
+// The limit that a caller sets on a held call, MCP's 30 s, is none on the person who types: it stands still while the
+// dialog stands, and runs again before the value goes anywhere (HUMAN-10; DESIGN-COMPUTE 37.15). A call that may not go on
+// then has no value.
+func TestHumanInputWaitsOutsideItsCallsTime(t *testing.T) {
+	for _, declined := range []bool{false, true} {
+		for _, ended := range []error{nil, context.Canceled} {
+			host := &testHumanHeldHost{testHumanHost: testHumanHost{text: "fictional value", declined: declined}}
+			settings := DefaultHumanInputSettings()
+			settings.DeviceId, settings.Host = NewId(), host
+			input, err := NewHumanInput(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resumed := 0
+			ctx := WithProgramImportWait(t.Context(), func(context.Context) func() error {
+				host.still = true
+				return func() error {
+					host.still = false
+					resumed += 1
+					return ended
+				}
+			})
+			request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443"}}
+			values, err := input.resolve(ctx, request, []HumanInputField{{Kind: "code", Label: "Code"}})
+			input.EndRun(request.RunId)
+			if !slices.Equal(host.stood, []bool{true}) || host.still || resumed != 1 {
+				t.Errorf("declined %t, ended %v: the call's time stood still at the prompts: %v, and still does: %t; it ran again %d times",
+					declined, ended, host.stood, host.still, resumed)
+			}
+			if given := values != nil && err == nil; given != (!declined && ended == nil) {
+				t.Errorf("declined %t, ended %v: the call has the value: %t, %v", declined, ended, given, err)
+			}
+			if values != nil {
+				values.close()
+			}
+		}
+	}
+}
+
 // A request binds its destination, deadline and the submitting device.
 // Two explicit declines end further prompts for the same field.
 func TestHumanInputPresence(t *testing.T) {
@@ -729,43 +782,40 @@ func TestHumanInputErasedDuringCall(t *testing.T) {
 		{name: "after the open", opened: true, fields: []HumanInputField{saved}},
 		{name: "beside another field", confirmed: true, fields: []HumanInputField{saved, code}},
 	} {
-		t.Log(test.name)
-		{
-			vault, host := &testHumanVault{}, &testErasingHost{testHumanHost: &testHumanHost{text: "826401"}}
-			settings := DefaultHumanInputSettings()
-			settings.DeviceId = NewId()
-			settings.Host = host
-			settings.Vault = vault
-			input, err := NewHumanInput(settings)
+		vault, host := &testHumanVault{}, &testErasingHost{testHumanHost: &testHumanHost{text: "826401"}}
+		settings := DefaultHumanInputSettings()
+		settings.DeviceId = NewId()
+		settings.Host = host
+		settings.Vault = vault
+		input, err := NewHumanInput(settings)
+		if err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}}
+		if err := vault.Save(t.Context(), request.Destination, HumanInputField{Kind: "text", Label: saved.Label}, []byte("synthetic violet")); err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		if test.confirmed {
+			values, err := input.resolve(t.Context(), request, []HumanInputField{saved})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(test.name+":", err)
 			}
-			request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}}
-			if err := vault.Save(t.Context(), request.Destination, HumanInputField{Kind: "text", Label: saved.Label}, []byte("synthetic violet")); err != nil {
-				t.Fatal(err)
-			}
-			if test.confirmed {
-				values, err := input.resolve(t.Context(), request, []HumanInputField{saved})
-				if err != nil {
-					t.Fatal(err)
-				}
-				values.close()
-			}
-			if test.opened {
-				vault.opened = vault.erase
-			} else {
-				host.during = vault.erase
-			}
-			if values, err := input.resolve(t.Context(), request, test.fields); values != nil || !errors.Is(err, ErrHumanInputUnavailable) {
-				t.Fatalf("a call has the erased value: %v", err)
-			}
-			if len(input.runs[request.RunId].held) != 0 {
-				t.Fatal("the run keeps a copy of the erased value")
-			}
-			input.EndRun(request.RunId)
-			if vault.changed != nil {
-				t.Fatal("a run that ended still watches")
-			}
+			values.close()
+		}
+		if test.opened {
+			vault.opened = vault.erase
+		} else {
+			host.during = vault.erase
+		}
+		if values, err := input.resolve(t.Context(), request, test.fields); values != nil || !errors.Is(err, ErrHumanInputUnavailable) {
+			t.Fatalf("%s: a call has the erased value: %v", test.name, err)
+		}
+		if len(input.runs[request.RunId].held) != 0 {
+			t.Fatal(test.name + ": the run keeps a copy of the erased value")
+		}
+		input.EndRun(request.RunId)
+		if vault.changed != nil {
+			t.Fatal(test.name + ": a run that ended still watches")
 		}
 	}
 }

@@ -44,28 +44,29 @@ var valueCommands = map[string]Command{
 // A command without an option that answers one line and takes no word.
 func says(ask func(shell *shell) string) Command {
 	return func(ctx context.Context, call *Call) int {
-		if status := call.noOperands(1); status != 0 {
+		if status, ends := call.noOperands(1); ends {
 			return status
 		}
 		return call.print("%s\n", ask(call.shell))
 	}
 }
 
-func (self *Call) noOperands(usage int) int {
+// Refuses words after a command that takes none. ends says that the command is done, as after --help.
+func (self *Call) noOperands(usage int) (status int, ends bool) {
 	parsed, status := self.options(optionSpec{usage: usage})
 	if parsed == nil {
-		return status
+		return status, true
 	}
 	if 0 < len(parsed.operands) {
 		self.Fail("extra operand %s", quoteOperand(parsed.operands[0]))
-		return usage
+		return usage, true
 	}
-	return 0
+	return 0, false
 }
 
 // Nobody has logged in at a terminal here.
 func loginName(ctx context.Context, call *Call) int {
-	if status := call.noOperands(1); status != 0 {
+	if status, ends := call.noOperands(1); ends {
 		return status
 	}
 	return call.Fail("no login name")

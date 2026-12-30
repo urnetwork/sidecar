@@ -32,6 +32,8 @@ type testSessionCapWorld struct {
 	stateLock sync.Mutex
 	limit     int64
 	members   int
+	// why the limit does not read, nil for a limit that does
+	limitErr error
 	// the network's count as api reports it, 0 for none, and why it does not read
 	stored    int64
 	storedErr error
@@ -66,7 +68,7 @@ func (self *testSessionCapWorld) install() {
 			StorageLimit: func(ctx context.Context) (int64, error) {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
-				return self.limit, nil
+				return self.limit, self.limitErr
 			},
 			NetworkStored: func(ctx context.Context) (int64, bool, error) {
 				self.stateLock.Lock()
@@ -339,6 +341,140 @@ func TestSessionSpoolDropNamesBodiesDropped(t *testing.T) {
 	}
 }
 
+// A run that goes on for rounds of messages while history waits, each round checked by check, answers how many bodies were
+// left for good. After every round what waits here is within budget, and never nothing.
+func testSessionCapWaitsBounded(t *testing.T, world *testSessionJournalWorld, run *sidecar.SessionRun, budget int64, check func() *sidecar.SessionCapState) int {
+	t.Helper()
+	parent := ""
+	for round := range 5 {
+		for i := range 4 {
+			key := string(rune('a'+round)) + string(rune('0'+i))
+			// each item near the cap, so a round alone is most of the budget
+			world.journalNodes(run, testSessionMessage(key, parent, "user", strings.Repeat("note "+key+" ", 1200)))
+			parent = key
+		}
+		if err := world.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		state := check()
+		if state == nil || !state.Capped() || state.HeldBodyCount == 0 || budget < state.HeldByteCount {
+			t.Fatalf("round %d with a budget of %d: %+v", round, budget, state)
+		}
+		held, err := world.record.HeldBodies(world.world.vaultId)
+		if err != nil || len(held) != state.HeldBodyCount {
+			t.Fatalf("round %d: %d bodies wait, the state counts %d: %v", round, len(held), state.HeldBodyCount, err)
+		}
+	}
+	// the drops' coverage leaves with the next push
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	named := []uint64{}
+	dropped, withheld := []uint64{}, 0
+	for _, entry := range testSessionCapRead(t, world, run.RunId) {
+		switch {
+		case entry.Kind() == sidecar.RecordKindSessionEntry && entry.State == sidecar.RecordEntryDropped:
+			dropped = append(dropped, entry.Header.Header.GetSeq())
+		case entry.Kind() == sidecar.RecordKindSessionEntry && entry.State == sidecar.RecordEntryWithheld:
+			withheld += 1
+		case entry.Kind() == sidecar.RecordKindCoverage:
+			coverage := &protocol.Coverage{}
+			if err := proto.Unmarshal(entry.Body, coverage); err != nil {
+				t.Fatal(err)
+			}
+			for _, seqs := range coverage.GetBodiesDropped() {
+				for seq := seqs.GetFirst(); seq <= seqs.GetLast(); seq += 1 {
+					named = append(named, seq)
+				}
+			}
+		}
+	}
+	slices.Sort(named)
+	slices.Sort(dropped)
+	if len(dropped) == 0 || withheld == 0 || !slices.Equal(named, dropped) {
+		t.Fatalf("readers read %v dropped and %d withheld, bodies_dropped names %v", dropped, withheld, named)
+	}
+	return len(dropped)
+}
+
+// The headers of a chat's messages may land while no check reads the store, as at a holder that still counts what it
+// holds. Their bodies wait here within the spool's budget all the same, the oldest dropped first and named, and what is
+// left leaves whole once a check reads the store.
+func TestSessionSpoolDropsTheOldestWhileNoCheckReadsTheStore(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	ingest.SpoolByteCount = 40 << 10
+	world := newTestSessionJournalWorld(t, nil, ingest)
+	counted := false
+	caps, err := sidecar.NewSessionCaps(&sidecar.SessionCapsArgs{
+		Record: world.record, Journal: world.journal, Ingest: ingest, Clock: world.world.clock,
+		Sources: &sidecar.SessionCapSources{
+			StorageLimit: func(context.Context) (int64, error) {
+				t.Fatal("hosted limit")
+				return 0, nil
+			},
+			StoreStatus: func(context.Context) (*sidecar.SessionStoreStatus, error) {
+				return &sidecar.SessionStoreStatus{CapBytes: 1 << 30, StoreCounted: counted, HolderId: sidecar.NewId(), StoreMode: sidecar.StorageModeIsland}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := testSessionRun()
+	droppedCount := testSessionCapWaitsBounded(t, world, run, ingest.SpoolByteCount, func() *sidecar.SessionCapState {
+		state, err := caps.Check(t.Context())
+		if !errors.Is(err, sidecar.ErrSessionStoreCounting) || state == nil || !state.StatusUnavailable {
+			t.Fatalf("a check of a store that is not counted: %+v, %v", state, err)
+		}
+		return state
+	})
+	counted = true
+	if state, err := caps.Check(t.Context()); err != nil || state.Capped() {
+		t.Fatalf("a check of the counted store: %+v, %v", state, err)
+	}
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	live := 0
+	for _, state := range testSessionCapStates(testSessionCapRead(t, world, run.RunId), sidecar.RecordKindSessionEntry) {
+		if state == sidecar.RecordEntryLive {
+			live += 1
+		}
+	}
+	if live != 5*4-droppedCount {
+		t.Fatalf("%d of the %d messages that waited to the end left whole", live, 5*4-droppedCount)
+	}
+}
+
+// At a cap whose limit reads no more, as with api away, the last check's hold stands, and so does the budget of what
+// waits under it.
+func TestSessionSpoolDropsTheOldestWhileTheLimitDoesNotRead(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	ingest.SpoolByteCount = 40 << 10
+	world := newTestSessionCapWorld(t, ingest)
+	testSessionCapRun(t, world.testSessionJournalWorld, 256*1024)
+	world.set(0, 1)
+	if state := world.check(); !state.Capped() {
+		t.Fatalf("not capped at no storage: %+v", state)
+	}
+	away := errors.New("api is away")
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.limitErr = away
+	}()
+	testSessionCapWaitsBounded(t, world.testSessionJournalWorld, testSessionRun(), ingest.SpoolByteCount, func() *sidecar.SessionCapState {
+		state, err := world.caps.Check(t.Context())
+		if !errors.Is(err, away) || state == nil {
+			t.Fatalf("a check with no limit: %+v, %v", state, err)
+		}
+		if shown := world.caps.State(); shown.HeldBodyCount != state.HeldBodyCount || shown.HeldByteCount != state.HeldByteCount {
+			t.Fatalf("the check counts %d bodies of %d bytes, the state shown %d of %d", state.HeldBodyCount, state.HeldByteCount, shown.HeldBodyCount, shown.HeldByteCount)
+		}
+		return state
+	})
+}
+
 // A warning always names the largest runs, even in the default view ordered by recency.
 func TestSessionCapLargestWarningIndependentOfRecency(t *testing.T) {
 	world := newTestSessionCapWorld(t, nil)
@@ -445,6 +581,113 @@ func TestCommunitySessionCapProposedParts(t *testing.T) {
 			t.Fatalf("room %d: %+v", room, written.Parts)
 		}
 	}
+}
+
+// A cap is known only once a check read the store. Before the first check, and while the holder is away and this device
+// has no status of its store, a part waits whole like the nodes' bodies, as far as the spool's budget goes, and leaves once
+// the holder is back with room. At a cap that a check found, a part goes by hash and size.
+func TestCommunitySessionCapPartWaitsForAnUnreadStore(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	ingest.SpoolByteCount = 256 << 10
+	world := newTestSessionJournalWorld(t, nil, ingest)
+	const limit int64 = 1 << 30
+	status := &sidecar.SessionStoreStatus{CapBytes: limit, StoreCounted: true, HolderId: sidecar.NewId(), StoreMode: sidecar.StorageModeIsland}
+	statusErr := errors.New("the holder is away")
+	caps, err := sidecar.NewSessionCaps(&sidecar.SessionCapsArgs{
+		Record: world.record, Journal: world.journal, Ingest: ingest, Clock: world.world.clock,
+		Sources: &sidecar.SessionCapSources{
+			StorageLimit: func(context.Context) (int64, error) {
+				t.Fatal("hosted limit")
+				return 0, nil
+			},
+			StoreStatus: func(context.Context) (*sidecar.SessionStoreStatus, error) {
+				if statusErr != nil {
+					return nil, statusErr
+				}
+				read := *status
+				return &read, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, parent := testSessionRun(), ""
+	// each part is of one letter, its key's first
+	say := func(key string) *sidecar.SessionJournaled {
+		t.Helper()
+		written := world.journalNodes(run, testSessionMessage(key, parent, "user", strings.Repeat(key[:1], 32<<10)))[0]
+		parent = key
+		return written
+	}
+	left := func() string {
+		t.Helper()
+		// what waits has its entry in the log and no body yet
+		if err := world.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		reader := world.world.newReader(nil, nil)
+		reader.sync(t, world.world)
+		if _, err := reader.reader.FetchBodies(t.Context(), world.world.vaultId, nil); err != nil {
+			t.Fatal(err)
+		}
+		letters := []byte{}
+		for _, entry := range reader.reader.Entries(world.world.vaultId) {
+			body := &protocol.SessionBlobBody{}
+			if entry.Kind() != sidecar.RecordKindSessionBlob {
+				continue
+			}
+			if err := proto.Unmarshal(entry.BodyBytes(), body); err != nil {
+				t.Fatalf("a part's body: %v", err)
+			}
+			if content := body.GetContent(); 0 < len(content) {
+				letters = append(letters, content[0])
+			}
+		}
+		slices.Sort(letters)
+		return string(letters)
+	}
+	write := func(key string, omitted bool) {
+		t.Helper()
+		written := say(key)
+		if len(written.Parts) != 1 || written.Parts[0].GetOmitted() != omitted {
+			t.Fatalf("the part of %q, wanted omitted %t: %+v", key, omitted, written.Parts)
+		}
+		oversize := slices.Contains(world.device.takeGaps(), run.RunId.String()+" "+sidecar.RecordCoverageGapOversize)
+		if oversize != omitted {
+			t.Fatalf("the part of %q, wanted omitted %t, counted oversize %t", key, omitted, oversize)
+		}
+	}
+	write("before the first check", false)
+	if !caps.Capped() {
+		t.Fatal("history may leave for a store that nobody has read")
+	}
+	if state, err := caps.Check(t.Context()); err == nil || state == nil || !state.StatusUnavailable {
+		t.Fatalf("a check with the holder away: %+v, %v", state, err)
+	}
+	write("holder away", false)
+	if letters := left(); letters != "" {
+		t.Fatalf("the parts %q left for a store that nobody has read", letters)
+	}
+	for _, key := range []string{"c", "d", "e", "f", "g", "i"} {
+		say(key)
+	}
+	world.device.takeGaps()
+	write("past the spool's budget", true)
+
+	statusErr = nil
+	if state, err := caps.Check(t.Context()); err != nil || state.Capped() {
+		t.Fatalf("a check with the holder back: %+v, %v", state, err)
+	}
+	if letters := left(); !strings.Contains(letters, "b") || !strings.Contains(letters, "h") || strings.Contains(letters, "p") {
+		t.Fatalf("the parts %q left once the holder is back", letters)
+	}
+	write("room", false)
+	status.StoreBytes = limit
+	if state, err := caps.Check(t.Context()); err != nil || !state.AtNetworkCap {
+		t.Fatalf("a check of a full store: %+v, %v", state, err)
+	}
+	write("at the cap", true)
 }
 
 // BOT-4, QD-1240: a hosted network's cap counts what api reports, never less than the vault, and a report that fails

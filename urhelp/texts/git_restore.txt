@@ -1,0 +1,19 @@
+ur git restore: give up changes to files, or take them out of the next commit
+
+Without --staged the file goes back to what you last added, and the changes
+since are gone. With it the file stays, and is only no longer staged. For both,
+run it once with --staged and once without.
+
+Options:
+  --staged  only take it out of the next commit
+  <path>  a file or a folder
+
+Examples:
+  ur git restore porch.md
+      gives up the changes to one file
+  ur git restore --staged .
+      nothing is staged any more
+
+See also:
+  ur git reset
+  ur git checkout

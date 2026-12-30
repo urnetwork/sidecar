@@ -328,6 +328,7 @@ func TestStorageRefusalsMapEachError(t *testing.T) {
 		{err: ErrStorageMigrationUnknown, code: StorageRefusalRefused},
 		{err: ErrStorageRefused, code: StorageRefusalRefused},
 		{err: errors.New("a fault"), code: ""},
+		// an act that went through
 		{},
 	} {
 		refusal := StorageActRefusal(c.err)

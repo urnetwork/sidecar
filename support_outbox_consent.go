@@ -49,6 +49,13 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 		return "", &supportConsentHold{hold: SupportHoldNewDraft}
 	}
 	sources := self.currentSources()
+	line, lineErr := supportLine(sources.Policy)
+	// A list that shrank still covers what was written under the longer one. One that grew asks for a new draft whatever the
+	// text beside it says, also where the device shows no text because it leaves out who reads, and once the earlier list is
+	// back (§28.13).
+	if lineErr == nil && item.Scope != supportInitialHost && item.Scope != line.scope() && !line.coveredBy(item.Scope) {
+		return "", &supportConsentHold{hold: SupportHoldNewDraft}
+	}
 	disclosure := supportDisclosure(sources.Disclosures)
 	if disclosure.Current != 0 && disclosure.Current != item.Disclosure {
 		return "", &supportConsentHold{hold: SupportHoldNewDraft}
@@ -56,24 +63,16 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 	if disclosure.approvedVersion() != item.Disclosure {
 		return "", &supportConsentHold{hold: SupportHoldReviewDisclosure}
 	}
-	line, err := supportLine(sources.Policy)
-	if err != nil {
-		return "", err
+	if lineErr != nil {
+		return "", lineErr
 	}
-	scope := line.scope()
-	switch item.Scope {
-	case scope:
-	case supportInitialHost:
+	if item.Scope == supportInitialHost {
 		// Pin the first destination durably before a later pass can send to it.
+		scope := line.scope()
 		if err := self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) { stored.Scope = scope }); err != nil {
 			return "", err
 		}
 		item.Scope = scope
-	default:
-		// a list that shrank still covers what was written under the longer one
-		if !line.coveredBy(item.Scope) {
-			return "", &supportConsentHold{hold: SupportHoldNewDraft}
-		}
 	}
 	if err := self.checkAgentReaders(self.ctx, item); err != nil {
 		return "", err

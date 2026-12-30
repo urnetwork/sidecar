@@ -1,7 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // Whether a run has anything left to send: what a session asks before it gives its claim up, since the device that takes
-// the claim reads the run from the vault (DESIGN-COMPUTE §7.10, §24.7).
+// the claim reads the run from the vault (DESIGN-COMPUTE §7.10, §24.7), and what this device asks before it reads a run of
+// its own back from there, after its app was started again. A run that the store was told nothing of is read here instead
+// (harness_untold.go).
 //
 //	recorded   the run's queue is written, so each of its entries is numbered in the vault's log or in the spool
 //	sealed     nothing waits in the spool, which a locked network fills
@@ -13,6 +15,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 )
@@ -54,6 +57,67 @@ func (self *harnessSessionJournal) runSent(ctx context.Context, runId Id) error 
 	return record.vaultSent(ctx)
 }
 
+// Whether something that this device wrote of the run is still on this device alone. What is spooled doesn't say yet which run it is of.
+func (self *SidecarRecord) runUnsent(runId Id) (bool, error) {
+	route, err := recordVaultRoute(self.writer.auth(), self.writer.sidecarId)
+	if err != nil {
+		return false, err
+	}
+	if self.writer.backlogged() {
+		return true, nil
+	}
+	// which also installs a capture committed before
+	if err := self.writer.load(); err != nil {
+		return false, err
+	}
+	pending, err := self.writer.chain.Pending(route.logId)
+	defer func() {
+		for _, entry := range pending {
+			entry.Clear()
+		}
+	}()
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range pending {
+		header, _, err := recordSignedHeader(entry.Signed)
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(header.Header.GetRunId(), runId[:]) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// A run reader that knows what this device has still to send of a run.
+type harnessUnsentRunReader interface {
+	runUnsent(runId Id) (bool, error)
+}
+
+// Sends what this device still has of a run before the run is read back from the vault, so that it goes on with all of it. An error where
+// the store gives no answer: the run is read later then. Where the store refuses, what it has is all there is to read.
+func (self *Harness) sendRun(ctx context.Context, runId Id) error {
+	reader, isReader := self.runReader.(harnessUnsentRunReader)
+	sender, isSender := self.journal.(harnessRunSender)
+	if !isReader || !isSender {
+		return nil
+	}
+	if isUnsent, err := reader.runUnsent(runId); err != nil || !isUnsent {
+		return nil
+	}
+	isSilent, err := askStore(ctx, self.clock, self.settings.SessionClaimTimeout, func(ctx context.Context) error { return sender.runSent(ctx, runId) })
+	if err == nil || !isSilent {
+		return nil
+	}
+	if isUnsent, readErr := reader.runUnsent(runId); readErr == nil && !isUnsent {
+		// what didn't go is another run's
+		return nil
+	}
+	return fmt.Errorf("%w: a part of the run waits on this device: %w", errStoreLate, err)
+}
+
 // Answers nil once every entry this device recorded in its vault before this call is committed there, sending what waits.
 func (self *SidecarRecord) vaultSent(ctx context.Context) error {
 	route, err := recordVaultRoute(self.writer.auth(), self.writer.sidecarId)
@@ -77,12 +141,15 @@ func (self *SidecarRecord) vaultSent(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRecordNotLanded, err)
 	}
-	if self.writer.landedThrough(route.logId, newest.Seq) {
+	landed := func() bool { return self.writer.landedThrough(route.logId, newest.Seq) }
+	if landed() {
 		return nil
 	}
 	// another log's failure, or an entry recorded since, is not this question's
-	sendErr := recordUntil(ctx, func() error { return self.writer.Flush(ctx) })
-	if self.writer.landedThrough(route.logId, newest.Seq) {
+	sendErr := recordUntil(ctx, func() error {
+		return self.writer.flushReplanned(ctx, []Id{route.logId}, landed, func() error { return self.writer.flushUntil(ctx, landed) })
+	})
+	if landed() {
 		return nil
 	}
 	if sendErr == nil {

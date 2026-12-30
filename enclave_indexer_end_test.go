@@ -238,10 +238,15 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 	enclaveId, otherId := testConfigId("the mail enclave"), testConfigId("another mail enclave")
 	designate := func(net *testMailEnclaveNet, incarnation testConfigDevice, number uint64) error {
 		device, _ := testIndexerMember(t, net.testEnclaveNet, net.owner)
+		// the settings file names no earlier one as let in, as once it dropped its oldest attempts: the log alone says who was
+		file := &EnclaveSettingsFile{EnclaveId: enclaveId, Role: "indexer"}
+		for earlier := uint64(1); earlier < number; earlier++ {
+			file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: earlier, Step: EnclaveStepCreate})
+		}
+		file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: number, Step: EnclaveStepAdmitted, SidecarId: &incarnation.sidecarId})
 		attempt := &enclaveAttempt{
 			host: &EnclaveProvisioner{device: device}, review: EnclaveLaunchReview{EnclaveId: enclaveId, Role: "indexer", NetworkId: net.networkId, DeviceId: net.owner.sidecarId},
-			target: EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: incarnation.sidecarId, Incarnation: number},
-			file:   &EnclaveSettingsFile{EnclaveId: enclaveId, Role: "indexer"},
+			target: EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: incarnation.sidecarId, Incarnation: number}, file: file,
 		}
 		return attempt.designate(t.Context())
 	}

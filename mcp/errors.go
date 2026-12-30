@@ -121,6 +121,8 @@ var (
 	// what the call needs of the network has not reached this device yet
 	errMcpKeyWaits = NewMcpError(McpCodeUnavailable, "this device has no key of the repo yet, and waits for another of "+
 		"the network's devices to give it one: send the same call again once the repo has synced", true)
+	errMcpStorageWaits = NewMcpError(McpCodeUnavailable, "the storage that keeps this device's work is not ready yet: send "+
+		"the same call again later, and after a write first read whether it was kept", true)
 	errMcpStartUnread = NewMcpError(McpCodeUnavailable, "this device has not read the network's log to its end since it "+
 		"started, so it writes nothing yet: send the same call again in a moment", true)
 	// EVS_HOLDER_OFFLINE (§16.5's offline row, D-MCP-36): on Community another device holds the network's store and
@@ -239,6 +241,19 @@ type McpMailReceiver struct {
 	ClientId  string `json:"client_id,omitempty"`
 }
 
+// Whether err says that the person's vault, which keeps what an agent does, is still being made or moved, or that what this
+// device wrote before then still waits to be sealed. Both pass by themselves. A vault whose key no device is known to
+// have does not, and only the person can open it.
+func mcpStorageWaits(err error) bool {
+	switch sidecar.RecordVaultWaitingReason(err) {
+	case sidecar.RecordVaultWaitingKeyNoDevice:
+		return false
+	case "":
+		return errors.Is(err, sidecar.ErrSessionJournalSpooled)
+	}
+	return true
+}
+
 // What reaches go-sdk for err: an McpError's wire form, a JSON-RPC error the server made, a sidecar sentinel's
 // constant text, or "the tool failed". nil for nil.
 func mcpWireError(err error) error {
@@ -291,6 +306,8 @@ func mcpTierError(err error, tier McpTier) error {
 		return errMcpStoreUnanswered.wire()
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return errMcpCanceled.wire()
+	case mcpStorageWaits(err):
+		return errMcpStorageWaits.wire()
 	case sidecar.StoreUnanswered(err):
 		return errMcpStoreUnanswered.wire()
 	case sidecar.EvsKeyWaits(err):

@@ -303,7 +303,10 @@ func (self *recordPayloadEnrollment) checkLog(pending bool, target recordPayload
 }
 
 // A stream, alarm or clock can withdraw the route. Check even after
-// retryable failures, without replacing the original error.
+// retryable failures, without replacing the original error. The reader
+// can notice a withdrawal during its read, and then says only that it
+// doesn't read the log. The check says what was withdrawn: a missing
+// config is no lost right.
 func (self *recordPayloadEnrollment) refreshLog(target recordPayloadReadTarget, run func() error) error {
 	if err := self.checkLog(true, target); err != nil {
 		return err
@@ -320,7 +323,7 @@ func (self *recordPayloadEnrollment) refreshLog(target recordPayloadReadTarget, 
 	}()
 	err := run()
 	current := self.checkLog(false, target)
-	if err != nil {
+	if err != nil && (current == nil || !errors.Is(err, ErrRecordNotReader)) {
 		return err
 	}
 	return current

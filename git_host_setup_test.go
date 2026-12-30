@@ -169,6 +169,17 @@ func TestGitHostKeyOnOwnDevicesOnly(t *testing.T) {
 			t.Errorf("%s was sealed a copy", name)
 		}
 	}
+
+	// with all of them there, a new key is sealed at once for the person's own devices, and for none of the others
+	next := phone.makeKey(t, "next")
+	if holders := next.Record.Key.Holders(); len(holders) != 3 || !slices.Contains(holders, phone.id) || !slices.Contains(holders, laptop.id) || !slices.Contains(holders, tablet.id) {
+		t.Errorf("a key made beside every device is sealed for %v", holders)
+	}
+	if _, release, err := tablet.setup.Signer(ctx, next.KeyId); err != nil {
+		t.Errorf("a key made while the tablet was there: %v", err)
+	} else {
+		release()
+	}
 }
 
 // ur.io's page shows what stands: hosts, repositories, the keys' public halves and the name. It changes none of it and
@@ -434,7 +445,8 @@ func TestGitHostSetupBroughtKey(t *testing.T) {
 }
 
 // No part of a private key stands in a log line, an error, what a page is given or a stored file, whatever goes wrong
-// with the key: a file that doesn't read, a store that takes nothing, a copy this device can't open, a host that refuses.
+// with the key: a file that doesn't read, a store that takes nothing, a copy this device can't open, a host that refuses,
+// and a key that the person removed.
 func TestGitHostKeyInNoWords(t *testing.T) {
 	world, member, phone, _ := newTestGitHostSetup(t)
 	ctx, said := t.Context(), &testLineLogger{}
@@ -493,7 +505,21 @@ func TestGitHostKeyInNoWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	texts := append(world.everything(), page, []byte(said.text()), []byte(fmt.Sprintf("%+v %#v %+v", list, list.Keys[0], list.Keys[0].Record)))
+	texts := append(world.everything(), page, []byte(fmt.Sprintf("%+v %#v %+v", list, list.Keys[0], list.Keys[0].Record)))
+	// the person removes it: what is left in the store, the page after it, and what they hear who still ask for it
+	if err := phone.setup.RemoveKey(ctx, true, entry.KeyId); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = phone.setup.Signer(ctx, entry.KeyId)
+	note(err)
+	note(phone.setup.RemoveKey(ctx, true, entry.KeyId))
+	if list, err = phone.setup.List(ctx); err != nil || len(list.Keys) != 0 {
+		t.Fatalf("after the removal: %+v, %v", list, err)
+	}
+	if page, err = json.Marshal(list); err != nil {
+		t.Fatal(err)
+	}
+	texts = append(append(texts, world.everything()...), page, []byte(said.text()))
 	for _, secret := range [][]byte{private.Seed(), file[len(file)/2 : len(file)/2+24]} {
 		for _, form := range []string{string(secret), hex.EncodeToString(secret), base64.StdEncoding.EncodeToString(secret), base64.RawURLEncoding.EncodeToString(secret), fmt.Sprint(secret)} {
 			for _, text := range texts {

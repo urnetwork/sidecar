@@ -308,6 +308,10 @@ func (self *streamState) reject(code protocol.StreamRejectCode, retryAfterMs uin
 		return streamFrames{}, errStreamNotAccepted
 	}
 	code = readStreamRejectCode(uint32(code))
+	if code == protocol.StreamRejectCode_SR_INVALID {
+		// a wait beside INVALID is the gate's alone (streamMovedRetryAfterMs)
+		retryAfterMs = 0
+	}
 	frames := streamFrames{reject: &protocol.StreamReject{Code: uint32(code), RetryAfterMs: retryAfterMs}}
 	err := &streamRejectError{code: code, retryAfterMs: retryAfterMs, local: true}
 	self.end(err)

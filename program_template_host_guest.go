@@ -31,11 +31,15 @@ type programTemplateGuest struct {
 }
 
 // A private runner needs a new view of the guest and its current signed
-// grant on both sides of a read and immediately before every effect.
+// grant on both sides of a read and immediately before every effect. Each
+// view proves the grant by many looks at the member's vault, and takes the
+// store's word once, at the first of them (withRecordSyncOnce).
 func (self *programTemplateGuest) current(ctx context.Context, observed Id) error {
 	if self == nil || self.closed || self.guest == nil || self.recheck == nil || ctx.Err() != nil {
 		return ErrProgramTemplateUnavailable
 	}
+	ctx, end := withRecordSyncOnce(ctx)
+	defer end()
 	if err := self.recheck(ctx, observed); err != nil {
 		return err
 	}

@@ -235,6 +235,9 @@ func runScript(ctx context.Context, call *Call) int {
 		return call.runInner(ctx, newScript(call.shell, name, call.depth+1, true), &text, words, options)
 	}
 	if len(words) == 0 || readsInput {
+		if call.shell.columns != nil && call.IsTerminal(0) {
+			return call.Fail("this is a shell to type in already; exit leaves it")
+		}
 		inner := newScript(call.shell, name, call.depth+1, false)
 		inner.fromInput = true
 		return call.runInner(ctx, inner, nil, words, options)

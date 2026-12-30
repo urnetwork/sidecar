@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,7 +34,7 @@ func newTestDaemonLinkHosts(t *testing.T) *testDaemonLinkHosts {
 	world.lastingKey()
 	caller := world.devices.local.device
 	world.other = world.devices.desktop.sidecarId
-	world.planner.plan(t, world.core, caller)
+	world.planner.plan(t, world.core, caller, func(args *HarnessArgs) { args.Tools[AgentToolWorkPlan] = harnessToolSpecs[AgentToolWorkPlan] })
 	clock := world.planner.harness.clock
 	local := testHarnessHostSample(clock, caller)
 	local.Pressure = true
@@ -96,9 +95,10 @@ func (self *testDaemonLinkHosts) place() (HarnessHostSource, bool) {
 }
 
 // Gives a plan's step of the agent, which any host of the agent's own kind may run, to whichever has room.
+// Its agent has work_plan alone: a tool whose tier is known only by its call, as each agent_* tool's, keeps a step here.
 func (self *testDaemonLinkHosts) step(agent *harnessAgent) (bool, error) {
 	step := AgentWorkStep{Id: "answer", Title: "Compare", Estimate: 1, Agent: &AgentWorkLaunch{Model: harnessTestModel,
-		Instructions: "Compare the two.", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolList}}}
+		Instructions: "Compare the two.", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
 	return agent.placeStep(agent.lifeCtx, &harnessStepPlace{
 		receipt: &harnessStepReceipt{Goal: 1, Step: step.Id, State: AgentWorkDoing, Launch: "checked"}, step: step,
 		spec: &HarnessLaunchSpec{Name: "step-checked", AnswerSchema: step.Agent.AnswerSchema, Model: step.Agent.Model,
@@ -227,8 +227,8 @@ func TestDaemonLinkPlacesOwnAgentsAlone(t *testing.T) {
 	if came := world.came(); len(came) != 0 {
 		t.Fatalf("%d steps came to the other computer", len(came))
 	}
-	if placed, _ := world.step(agent); !placed || len(world.came()) != 1 {
-		t.Fatalf("the daemon's own agent has its step placed=%t:\n%s", placed, world.planner.log.all())
+	if placed, err := world.step(agent); !placed || len(world.came()) != 1 {
+		t.Fatalf("the daemon's own agent has its step placed=%t with %v:\n%s", placed, err, world.planner.log.all())
 	}
 }
 
@@ -252,9 +252,12 @@ func TestDaemonLinkPlaceEndsWithItsSession(t *testing.T) {
 		{name: "its connection ends", by: func(t *testing.T, world *testDaemonLinkHosts, view string) { world.client.Close() }},
 		{name: "a lock", by: func(t *testing.T, world *testDaemonLinkHosts, view string) { world.core.instance.Lock() }},
 		{name: "a sign-out", by: func(t *testing.T, world *testDaemonLinkHosts, view string) {
-			if world.started.daemon.RemoveSidecar(world.net.networkId) != world.core {
+			// as ur daemon's: it hosts the network no more, and closes the Sidecar it hosted
+			removed := world.started.daemon.RemoveSidecar(world.net.networkId)
+			if removed != world.core {
 				t.Fatal("the daemon did not host the network")
 			}
+			removed.Close()
 		}},
 		{name: "the device's removal", by: func(t *testing.T, world *testDaemonLinkHosts, view string) {
 			world.net.mustPost(world.net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
@@ -271,7 +274,8 @@ func TestDaemonLinkPlaceEndsWithItsSession(t *testing.T) {
 			world.clock.Advance(time.Millisecond)
 		}},
 	} {
-		t.Run(strings.ReplaceAll(end.name, " ", "_"), func(t *testing.T) {
+		t.Logf("the end: %s", end.name)
+		func() {
 			world := newTestDaemonLinkHosts(t)
 			view := world.attach(t)
 			agent, hosts := world.planner.parent, world.planner.harness.hosts
@@ -306,6 +310,6 @@ func TestDaemonLinkPlaceEndsWithItsSession(t *testing.T) {
 			if came := world.came(); len(came) != 0 {
 				t.Errorf("%d steps came to the other computer", len(came))
 			}
-		})
+		}()
 	}
 }

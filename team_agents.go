@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -267,6 +266,13 @@ func (self *teamAgents) readWork(ctx context.Context, agents map[TeamAgentRef]*T
 				}
 				return err
 			})
+			if errors.Is(err, errTeamAgentLinkClosed) {
+				// it wasn't asked, so nobody says that it doesn't answer
+				for _, agent := range given {
+					agent.Work = ""
+				}
+				return
+			}
 			if err != nil && ctx.Err() == nil {
 				self.sidecar.log.Infof("[team]a teammate's device didn't say what its sessions do: %v", err)
 			}
@@ -277,7 +283,7 @@ func (self *teamAgents) readWork(ctx context.Context, agents map[TeamAgentRef]*T
 // withLink for a read, which may be asked again on a new link where the one that stood had ended.
 func (self *teamAgents) reading(ctx context.Context, device Id, call func(ctx context.Context, session *HarnessRemoteSession) error) error {
 	err := self.withLink(ctx, device, call)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, errTeamAgentLinkClosed) {
 		err = self.withLink(ctx, device, call)
 	}
 	return err
@@ -649,7 +655,7 @@ func (self *Sidecar) askTeamAgent(ctx context.Context, args *TeamAgentAskArgs, s
 		}
 	}
 	reason := directoryCutText(norm.NFC.String(strings.Join(strings.Fields(harnessShownText(args.Reason)), " ")), DirectoryReasonByteCount)
-	err = self.authorizeAgentRequest(ctx, stored, reason)
+	_, err = self.authorizeAgentRequest(ctx, stored, reason)
 	pending := &ApprovalPendingError{}
 	if errors.As(err, &pending) {
 		self.tellTeamAgents()
@@ -686,18 +692,20 @@ func (self *Sidecar) agentGrantFiler() (*AclGrantFiler, error) {
 	return NewAclGrantFiler(self, engine), nil
 }
 
-// Presents a request for a session to the gate: it is filed the first time, and once it is approved its grant is.
-func (self *Sidecar) authorizeAgentRequest(ctx context.Context, stored *StoredCanonicalAction, reason string) error {
+// Presents a request for a session to the gate: it is filed the first time, and once it is approved its grant is. The
+// outcome says how that went, nil where nothing was filed.
+func (self *Sidecar) authorizeAgentRequest(ctx context.Context, stored *StoredCanonicalAction, reason string) (*SidecarOutcome, error) {
 	filer, err := self.agentGrantFiler()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	action, err := NewSidecarAction(stored, SidecarRiskHigh, SidecarRiskNormal, nil, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	action.Summary, action.Effect = reason, filer.Effect(stored)
-	return self.Authorize(ctx, action, nil)
+	err = self.Authorize(ctx, action, nil)
+	return action.Outcome, err
 }
 
 // This device's newest request for each session, but those that were taken back and those whose access is over.
@@ -718,7 +726,7 @@ func (self *teamAgents) requests(state *teamAgentsState) map[TeamAgentRef]*TeamA
 		}
 		ref := TeamAgentRef{DeviceId: device, AgentId: terms.agentId}
 		request := &TeamAgentRequest{RequestId: stored.ApprovalId(), Level: teamAgentLevelOf(terms.level), LimitNanoUsd: terms.spendLimitNanoUsd,
-			AtMillis: teamAgentIdMillis(stored.ApprovalId()), NotAfterMillis: stored.Request.GetNotAfterMillis(), AccessUntilMillis: action.GetExpiresMillis(), Mine: true}
+			AtMillis: idMillis(stored.ApprovalId()), NotAfterMillis: stored.Request.GetNotAfterMillis(), AccessUntilMillis: action.GetExpiresMillis(), Mine: true}
 		grantId := AclGrantId(stored.ApprovalId(), stored.Action.PayloadSha256())
 		switch status.State {
 		case ApprovalStatusPending:
@@ -761,11 +769,6 @@ func teamAgentGrantLands(inbox *ApprovalInbox, status *ApprovalStatus, endMillis
 		return done || err != nil
 	}
 	return true
-}
-
-// When an id was minted here, which its first 6 bytes hold (id.go).
-func teamAgentIdMillis(id Id) int64 {
-	return int64(binary.BigEndian.Uint64(append([]byte{0, 0}, id[:6]...)))
 }
 
 // The device that a request for one session names.

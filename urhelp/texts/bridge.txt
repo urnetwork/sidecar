@@ -1,0 +1,27 @@
+ur bridge: join private networks, and open services to who you choose
+
+Lets your devices reach a home or office network through one of them, brings a
+port of another device to this one, sends traffic out through a device you
+choose, shares with another network, and puts a web page of this computer on
+the internet. Without another word it shows the network's addresses, names,
+routes and what this computer forwards. What opens something waits for an
+approval.
+
+Options:
+  <share_id>  a share, by the id that ur bridge shares shows
+  --udp  UDP, where TCP is meant without it
+
+Examples:
+  ur bridge
+      addresses, names, routes and forwards
+  ur bridge expose 192.168.7.0/24
+      lets your devices reach the network that this computer is in
+  ur bridge forward house-server:5432:127.0.0.1:5432
+      a port of another device, on this computer
+  ur bridge public-tls album:3000 --audience=link
+      a page of this computer, for whoever has the link
+
+See also:
+  ur tun
+  ur listeners
+  ur socket

@@ -81,124 +81,124 @@ func (self *firstCodeWorld) refused(t *testing.T, first byte, code string) {
 	}
 }
 
-func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
-	const noUnlock = DaemonRecoveryUnlockPrefix + string(PersonUnlockNotInstalled)
+// The refusal of a computer that has nothing to unlock with.
+const testFirstCodeNoUnlock = DaemonRecoveryUnlockPrefix + string(PersonUnlockNotInstalled)
 
-	t.Log("once")
-	{
-		world := newFirstCodeWorld(t)
-		world.clock.advance(firstRecoveryCodeWait - time.Second)
-		if signed, refusal := world.bind(t, 0x31); !signed {
-			t.Fatalf("the first code was refused: %q", refusal)
-		}
-		// the log needn't have it yet
-		world.refused(t, 0x32, noUnlock)
+// Once, within five minutes of the network's start, on the device that started it.
+func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	world.clock.advance(firstRecoveryCodeWait - time.Second)
+	if signed, refusal := world.bind(t, 0x31); !signed {
+		t.Fatalf("the first code was refused: %q", refusal)
 	}
-	t.Log("while the log holds none")
-	{
-		world := newFirstCodeWorld(t)
-		world.authority.edit(func() {
-			world.authority.bindings[world.memberId] = &bridge.RecoveryBindingRow{KeySha256: testRecoveryKeys(t, 0x41).KeySha256(), At: 3}
-		})
-		world.refused(t, 0x33, noUnlock)
+	// the log needn't have it yet
+	world.refused(t, 0x32, testFirstCodeNoUnlock)
+}
+
+// A log that holds a code has had its first.
+func TestTheFirstCodeNeedsAnUnlockWhereTheLogHoldsAnother(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	world.authority.edit(func() {
+		world.authority.bindings[world.memberId] = &bridge.RecoveryBindingRow{KeySha256: testRecoveryKeys(t, 0x41).KeySha256(), At: 3}
+	})
+	world.refused(t, 0x33, testFirstCodeNoUnlock)
+}
+
+func TestTheFirstCodeNeedsAnUnlockAfterFiveMinutes(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	world.clock.advance(firstRecoveryCodeWait)
+	world.refused(t, 0x34, testFirstCodeNoUnlock)
+}
+
+func TestTheFirstCodeNeedsAnUnlockAfterARestart(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	world.sidecar.firstCode.startedAt = time.Time{}
+	world.refused(t, 0x35, testFirstCodeNoUnlock)
+}
+
+func TestTheFirstCodeNeedsAnUnlockOnASecondDevice(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	world.log.starterId = world.otherId
+	world.refused(t, 0x36, testFirstCodeNoUnlock)
+}
+
+func TestTheFirstCodeNeedsAnUnlockWhereTheComputerAsks(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	// a prompt that fails is one of a computer that has it
+	world.answer(PersonUnlockFailed)
+	world.refused(t, 0x37, DaemonRecoveryUnlockPrefix+string(PersonUnlockFailed))
+	world.answer(PersonUnlockDeclined)
+	world.refused(t, 0x37, DaemonRecoveryUnlockPrefix+string(PersonUnlockDeclined))
+	// and one that asked a person once can ask, whatever it says next
+	world.answer(PersonUnlockNoAgent)
+	world.refused(t, 0x37, DaemonRecoveryUnlockPrefix+string(PersonUnlockNoAgent))
+}
+
+func TestTheFirstCodeIsNotForAnAgent(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	anchor := &DaemonRecoveryAnchorReply{}
+	if err := world.client.Call(t.Context(), DaemonMethodRecoveryAnchor, &DaemonRecoveryScope{}, false, anchor); err != nil {
+		t.Fatal(err)
 	}
-	t.Log("for five minutes")
-	{
-		world := newFirstCodeWorld(t)
-		world.clock.advance(firstRecoveryCodeWait)
-		world.refused(t, 0x34, noUnlock)
+	runTestAgentHere(t, world.sidecar)
+	_, err := bindTestRecoveryCodeAt(t, world.client, testRecoveryKeys(t, 0x38), anchor, true)
+	requireTestAgentRefused(t, err)
+	// nor where the dispatch let it through
+	call := &DaemonCall{daemon: world.started.daemon, NetworkId: *world.sidecar.NetworkId(), Sidecar: world.sidecar, Confirmed: true,
+		Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: int64(os.Getpid())}}
+	if _, ok := world.started.daemon.takeFirstRecoveryCode(t.Context(), call); ok {
+		t.Error("an agent's call took the first code")
 	}
-	t.Log("not after a restart")
-	{
-		world := newFirstCodeWorld(t)
-		world.sidecar.firstCode.startedAt = time.Time{}
-		world.refused(t, 0x35, noUnlock)
+	if posts := world.posted(t); len(posts) != 0 {
+		t.Errorf("%d statements for an agent", len(posts))
 	}
-	t.Log("not on a second device")
-	{
-		world := newFirstCodeWorld(t)
-		world.log.starterId = world.otherId
-		world.refused(t, 0x36, noUnlock)
-	}
-	t.Log("not where the computer asks")
-	{
-		world := newFirstCodeWorld(t)
-		// a prompt that fails is one of a computer that has it
-		world.answer(PersonUnlockFailed)
-		world.refused(t, 0x37, DaemonRecoveryUnlockPrefix+string(PersonUnlockFailed))
-		world.answer(PersonUnlockDeclined)
-		world.refused(t, 0x37, DaemonRecoveryUnlockPrefix+string(PersonUnlockDeclined))
-		// and one that asked a person once can ask, whatever it says next
-		world.answer(PersonUnlockNoAgent)
-		world.refused(t, 0x37, DaemonRecoveryUnlockPrefix+string(PersonUnlockNoAgent))
-	}
-	t.Log("not for an agent")
-	{
-		world := newFirstCodeWorld(t)
-		anchor := &DaemonRecoveryAnchorReply{}
-		if err := world.client.Call(t.Context(), DaemonMethodRecoveryAnchor, &DaemonRecoveryScope{}, false, anchor); err != nil {
-			t.Fatal(err)
-		}
-		runTestAgentHere(t, world.sidecar)
-		_, err := bindTestRecoveryCodeAt(t, world.client, testRecoveryKeys(t, 0x38), anchor, true)
-		requireTestAgentRefused(t, err)
-		// nor where the dispatch let it through
-		call := &DaemonCall{daemon: world.started.daemon, NetworkId: *world.sidecar.NetworkId(), Sidecar: world.sidecar, Confirmed: true,
-			Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: int64(os.Getpid())}}
+}
+
+func TestTheFirstCodeIsNotForACallerThatNobodyCanName(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	for name, hello := range map[string]*DaemonHello{
+		"no process": {Mode: DaemonModeControl}, "a hook": {Mode: DaemonModeHook, PeerPid: int64(os.Getpid())},
+		"an agent's session": {Mode: DaemonModeControl, PeerPid: int64(os.Getpid()), Agent: "lead"},
+		"a container":        {Mode: DaemonModeControl, PeerPid: int64(os.Getpid()), fromContainer: true},
+	} {
+		call := &DaemonCall{daemon: world.started.daemon, NetworkId: *world.sidecar.NetworkId(), Sidecar: world.sidecar, Confirmed: true, Hello: hello}
 		if _, ok := world.started.daemon.takeFirstRecoveryCode(t.Context(), call); ok {
-			t.Error("an agent's call took the first code")
-		}
-		if posts := world.posted(t); len(posts) != 0 {
-			t.Errorf("%d statements for an agent", len(posts))
+			t.Errorf("%s took the first code", name)
 		}
 	}
-	t.Log("not for a caller that nobody can name")
-	{
-		world := newFirstCodeWorld(t)
-		for name, hello := range map[string]*DaemonHello{
-			"no process": {Mode: DaemonModeControl}, "a hook": {Mode: DaemonModeHook, PeerPid: int64(os.Getpid())},
-			"an agent's session": {Mode: DaemonModeControl, PeerPid: int64(os.Getpid()), Agent: "lead"},
-			"a container":        {Mode: DaemonModeControl, PeerPid: int64(os.Getpid()), fromContainer: true},
-		} {
-			call := &DaemonCall{daemon: world.started.daemon, NetworkId: *world.sidecar.NetworkId(), Sidecar: world.sidecar, Confirmed: true, Hello: hello}
-			if _, ok := world.started.daemon.takeFirstRecoveryCode(t.Context(), call); ok {
-				t.Errorf("%s took the first code", name)
-			}
-		}
+}
+
+func TestTheFirstCodeIsTakenAgainWhereNothingWasSigned(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	world.deltaApi.answers = []string{"refused"}
+	if _, err := bindTestRecoveryCode(t, world.client, testRecoveryKeys(t, 0x39), true); err == nil {
+		t.Fatal("a refused post bound a code")
 	}
-	t.Log("again where nothing was signed")
-	{
-		world := newFirstCodeWorld(t)
-		world.deltaApi.answers = []string{"refused"}
-		if _, err := bindTestRecoveryCode(t, world.client, testRecoveryKeys(t, 0x39), true); err == nil {
-			t.Fatal("a refused post bound a code")
-		}
-		reply, err := bindTestRecoveryCode(t, world.client, testRecoveryKeys(t, 0x39), true)
-		if err != nil || len(reply.KeySha256) == 0 {
-			t.Errorf("the second try: %+v, %v", reply, err)
-		}
+	reply, err := bindTestRecoveryCode(t, world.client, testRecoveryKeys(t, 0x39), true)
+	if err != nil || len(reply.KeySha256) == 0 {
+		t.Errorf("the second try: %+v, %v", reply, err)
 	}
-	t.Log("in an app's two calls")
-	{
-		world := newFirstCodeWorld(t)
-		keys := testRecoveryKeys(t, 0x3a)
-		networkId, genesisSha256, err := world.sidecar.RecoveryAnchor()
-		if err != nil {
-			t.Fatal(err)
-		}
-		genesisSig, err := keys.SignGenesis(networkId, genesisSha256)
-		if err != nil {
-			t.Fatal(err)
-		}
-		begun, bound := &DaemonPresenceBeginReply{}, &DaemonRecoveryBindReply{}
-		if err := world.client.Call(t.Context(), DaemonMethodRecoveryBindBegin, &DaemonRecoveryBindParams{SigningPublicKey: keys.SigningPublicKey(),
-			XwingPublicKey: keys.XwingPublicKey(), GenesisSig: genesisSig}, true, begun); err != nil || begun.ActId == nil {
-			t.Fatalf("the first call: %+v, %v", begun, err)
-		}
-		if err := world.client.Call(t.Context(), DaemonMethodRecoveryBindFinish, &DaemonPresenceFinishParams{ActId: *begun.ActId}, true, bound); err != nil ||
-			!slices.Equal(bound.KeySha256, keys.KeySha256()) {
-			t.Fatalf("the second call: %+v, %v", bound, err)
-		}
+}
+
+func TestTheFirstCodeIsTakenInAnAppsTwoCalls(t *testing.T) {
+	world := newFirstCodeWorld(t)
+	keys := testRecoveryKeys(t, 0x3a)
+	networkId, genesisSha256, err := world.sidecar.RecoveryAnchor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	genesisSig, err := keys.SignGenesis(networkId, genesisSha256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begun, bound := &DaemonPresenceBeginReply{}, &DaemonRecoveryBindReply{}
+	if err := world.client.Call(t.Context(), DaemonMethodRecoveryBindBegin, &DaemonRecoveryBindParams{SigningPublicKey: keys.SigningPublicKey(),
+		XwingPublicKey: keys.XwingPublicKey(), GenesisSig: genesisSig}, true, begun); err != nil || begun.ActId == nil {
+		t.Fatalf("the first call: %+v, %v", begun, err)
+	}
+	if err := world.client.Call(t.Context(), DaemonMethodRecoveryBindFinish, &DaemonPresenceFinishParams{ActId: *begun.ActId}, true, bound); err != nil ||
+		!slices.Equal(bound.KeySha256, keys.KeySha256()) {
+		t.Fatalf("the second call: %+v, %v", bound, err)
 	}
 }
 
@@ -216,31 +216,28 @@ func TestAStartIsOfTheProcessThatMadeIt(t *testing.T) {
 		{name: "its own, started before", own: true},
 		{name: "another device was first", draft: true},
 	} {
-		t.Log(test.name)
-		{
-			world := newNetworkStartWorld(t)
-			running, owner := world.sidecar, testNetworkStarter()
-			if test.restart {
-				// nobody asked for the start here, so the client is still the one of the enrollment
-				running = world.restart(running, 1)
-			}
-			if test.own {
-				owner.sidecarId = running.currentIdentity().SidecarId
-			}
-			source, err := running.firstUseStore(world.api.networkId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			clearDraft := func() error { return nil }
-			if !test.draft {
-				clearDraft = nil
-			}
-			if err := world.follower(running).trustFirstUseGenesis(source, world.genesis(owner), clearDraft); err != nil {
-				t.Fatal(err)
-			}
-			if started := !running.firstCode.startedAt.IsZero(); started != test.starts {
-				t.Errorf("started here: %t", started)
-			}
+		world := newNetworkStartWorld(t)
+		running, owner := world.sidecar, testNetworkStarter()
+		if test.restart {
+			// no start was asked for, which takes a second sign-in: the generation stays the first
+			running = world.restart(running, 1)
+		}
+		if test.own {
+			owner.sidecarId = running.currentIdentity().SidecarId
+		}
+		source, err := running.firstUseStore(world.api.networkId)
+		if err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		clearDraft := func() error { return nil }
+		if !test.draft {
+			clearDraft = nil
+		}
+		if err := world.follower(running).trustFirstUseGenesis(source, world.genesis(owner), clearDraft); err != nil {
+			t.Fatal(test.name+":", err)
+		}
+		if started := !running.firstCode.startedAt.IsZero(); started != test.starts {
+			t.Errorf("%s: started here: %t", test.name, started)
 		}
 	}
 }

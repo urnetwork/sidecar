@@ -167,11 +167,12 @@ func sidecarTeamRepoCreate(signedType bridge.SignedType, statement proto.Message
 }
 
 // Whether statement makes the device sidecarId, itself, an admin of a repo: what a member's consented device files of its
-// member's mailbox once it holds the mailbox's key (§15.7, mail_component.go), and what a device files of a merged repo
-// that lost its last repo admin, to sign for what was moved in there (§11.13.1's vouch row, sidecar_moved_again.go), both
-// with nobody asked. Only that device's own act may sign it so (mailboxAdmin, movedAdmin). The verifiers take it for an
-// owner-bound repo from its owner's consented device alone, which reads the repo already, and elsewhere from a repo admin
-// or a config writer, so it hands nobody else a right.
+// member's mailbox once it holds the mailbox's key (§15.7, mail_component.go), and of its vault (§11.12,
+// record_vault_member.go), and what a device files of a merged repo that lost its last repo admin, to sign for what was
+// moved in there (§11.13.1's vouch row, sidecar_moved_again.go), all with nobody asked. Only that device's own act may
+// sign it so (mailboxAdmin, vaultAdmin, movedAdmin). The verifiers take it for an owner-bound repo from its owner's
+// consented device alone, which reads the repo already, and elsewhere from a repo admin or a config writer, so it hands
+// nobody else a right.
 func sidecarMailboxAdminAdd(signedType bridge.SignedType, statement proto.Message, sidecarId Id) bool {
 	admin, ok := statement.(*protocol.RepoAdmin)
 	return ok && signedType == bridge.SignedType_SIGNED_REPO_ADMIN && admin.GetChange() == protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD &&
@@ -223,6 +224,8 @@ type sidecarAct struct {
 	teamRepo bool
 	// The device's own filing of itself as an admin of its member's mailbox, the one act that signs that unasked.
 	mailboxAdmin bool
+	// The same of its member's vault.
+	vaultAdmin bool
 	// The device's own filing of itself as an admin of a merged repo that has none left.
 	movedAdmin bool
 	// The device's own filing of a repo on its island for the changes a store that left it did not take.
@@ -282,7 +285,7 @@ func (self *Sidecar) newAct(origin SidecarActOrigin) (*sidecarAct, error) {
 // pin, a fresh nonce and a not_after StatementTimeout from now. Refuses a type the identity key does not sign under a
 // statement purpose, and, unless the origin is a person's confirmation, any but an own-resource filing, the RepoCreate
 // of an agent's registration, or in the device's own filing that of its Team's directory or team record, of a repo its
-// island starts with, or its RepoAdmin of its member's mailbox.
+// island starts with, or its RepoAdmin of its member's mailbox or vault.
 func (self *sidecarAct) Add(signedType bridge.SignedType, statement proto.Message) error {
 	return self.AddSealed(signedType, statement, nil)
 }
@@ -302,7 +305,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	}
 	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !self.standingFiles(signedType) && !sidecarAgentRepoCreate(signedType, statement) &&
 		!(self.teamRepo && sidecarTeamRepoCreate(signedType, statement)) && !(self.leftRepo && sidecarLeftRepoCreate(signedType, statement)) &&
-		!((self.mailboxAdmin || self.movedAdmin) && sidecarMailboxAdminAdd(signedType, statement, self.identity.SidecarId)) {
+		!((self.mailboxAdmin || self.vaultAdmin || self.movedAdmin) && sidecarMailboxAdminAdd(signedType, statement, self.identity.SidecarId)) {
 		return ErrSidecarActMode
 	}
 	atFork := self.signedAtFork(signedType, statement)

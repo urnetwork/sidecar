@@ -241,6 +241,7 @@ ProposalSigner.at: {number: 2, type: uint64, row: api-7, pending: "DESIGN-DETAIL
 ProjectionSettings.self_admit: {number: 1, type: uint32, row: api-7, pending: "details-5-settings-in-rows: api-7 gains the id-level settings self_admit and scim_signer"}
 ProjectionSettings.scim_signer: {number: 2, type: bytes, row: api-7, pending: "details-5-settings-in-rows: api-7 gains the id-level settings self_admit and scim_signer"}
 ProjectionSettings.go_apps: {number: 4, type: uint32, row: api-7, sees: "go_apps, whether the members' Go apps may join the network"}
+ProjectionSettings.direct_links: {number: 5, type: uint32, row: connect-2, sees: "unless its direct_links is off"}
 RingRow.statement_id: {number: 1, type: bytes, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains the applied-id ring"}
 RingRow.n: {number: 2, type: uint64, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains the applied-id ring"}
 SidecarRow.confirmations: {number: 21, type: repeated ConfirmationRow, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains every confirmation's signer and position"}
@@ -274,6 +275,37 @@ RoleRightsRow.rights: {number: 2, type: uint32, row: api-7, sees: "the rights, t
 RoleRightsRow.member_ids: {number: 3, type: repeated bytes, row: api-7, sees: "the rights, the members who hold them, the entry and its signers; an emptied one names no right and no member"}
 RoleRightsRow.at: {number: 4, type: uint64, row: api-7, sees: "the rights, the members who hold them, the entry and its signers; an emptied one names no right and no member"}
 RoleRightsRow.signers: {number: 5, type: repeated bytes, row: api-7, sees: "the rights, the members who hold them, the entry and its signers; an emptied one names no right and no member"}
+RoleRightsRow.left_at: {number: 6, type: uint64, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains who was taken out of a role that follows one, and the position it stands on"}
+
+# A role that follows a group at the company's sign-in provider (§7.5): one signature may take people out of it, and gives
+# nobody anything. api's verifier reads both statements before it sequences one, as every statement.
+ProjectionRows.role_follows: {number: 14, type: repeated RoleFollowRow, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollow.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
+RoleFollow.role_id: {number: 2, type: bytes, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollow.built_in: {number: 3, type: MemberRole, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollow.group_sha256: {number: 4, type: bytes, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollow.replaces_at: {number: 5, type: uint64, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleLeave.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
+RoleLeave.member_id: {number: 2, type: bytes, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains who was taken out of a role that follows one, and the position it stands on"}
+RoleLeave.role_id: {number: 3, type: bytes, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains who was taken out of a role that follows one, and the position it stands on"}
+RoleLeave.built_in: {number: 4, type: MemberRole, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains who was taken out of a role that follows one, and the position it stands on"}
+RoleLeave.follow_at: {number: 5, type: uint64, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains who was taken out of a role that follows one, and the position it stands on"}
+RoleFollowRow.role_id: {number: 1, type: bytes, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollowRow.built_in: {number: 2, type: MemberRole, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollowRow.group_sha256: {number: 3, type: bytes, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollowRow.at: {number: 4, type: uint64, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+RoleFollowRow.signers: {number: 5, type: repeated bytes, row: api-7, pending: "§7.5's roles that follow a group: api-7 gains the statement and its row, by ids and the SHA-256 of the group, never its name"}
+
+# What a device of the person signs for api alone, never in the log (§7.10; owner decision 1590): api reads it with the
+# request that it proves and keeps its one use.
+MemberAct.network_id: {number: 1, type: bytes, row: api-11, pending: "owner decision 1590: api-11 names the act, its device and its member, and gains the network, the count and hash of the clients, the nonce and the end that the act carries"}
+MemberAct.sidecar_id: {number: 2, type: bytes, row: api-11, sees: "the one use of a device's signed act that ends, suspends or gives back a member's access or removes another person's client"}
+MemberAct.kind: {number: 3, type: MemberActKind, row: api-11, sees: "the one use of a device's signed act that ends, suspends or gives back a member's access or removes another person's client"}
+MemberAct.member_id: {number: 4, type: bytes, row: api-11, sees: "the one use of a device's signed act that ends, suspends or gives back a member's access or removes another person's client"}
+MemberAct.clients_sha256: {number: 5, type: bytes, row: api-11, pending: "owner decision 1590: api-11 names the act, its device and its member, and gains the network, the count and hash of the clients, the nonce and the end that the act carries"}
+MemberAct.client_count: {number: 6, type: uint32, row: api-11, pending: "owner decision 1590: api-11 names the act, its device and its member, and gains the network, the count and hash of the clients, the nonce and the end that the act carries"}
+MemberAct.nonce: {number: 7, type: bytes, row: api-11, pending: "owner decision 1590: api-11 names the act, its device and its member, and gains the network, the count and hash of the clients, the nonce and the end that the act carries"}
+MemberAct.not_after_ms: {number: 8, type: int64, row: api-11, pending: "owner decision 1590: api-11 names the act, its device and its member, and gains the network, the count and hash of the clients, the nonce and the end that the act carries"}
 
 # A device's own store given over to the hosted store (owner decision 1339): the statement that gives it, and its row, which
 # stays for the network's life. No repo's name or id is among it.
@@ -300,31 +332,3 @@ HostedMergeRepo.group_form_sha256: {number: 3, type: bytes, row: api-7, sees: "p
 HostedMergeRepoRow.repo_id: {number: 1, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
 HostedMergeRepoRow.refs_sha256: {number: 2, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
 HostedMergeRepoRow.group_form_sha256: {number: 3, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
-
-# Roles that people lose by themselves (DESIGN 7.5, 7.6), and the statement a person's act on a member is proven by.
-ProjectionRows.role_follows: {number: 14, type: repeated RoleFollowRow, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollowRow.role_id: {number: 1, type: bytes, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollowRow.built_in: {number: 2, type: MemberRole, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollowRow.group_sha256: {number: 3, type: bytes, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollowRow.at: {number: 4, type: uint64, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollowRow.signers: {number: 5, type: repeated bytes, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleRightsRow.left_at: {number: 6, type: uint64, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollow.header: {number: 1, type: StatementHeader, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollow.role_id: {number: 2, type: bytes, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollow.built_in: {number: 3, type: MemberRole, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollow.group_sha256: {number: 4, type: bytes, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleFollow.replaces_at: {number: 5, type: uint64, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleLeave.header: {number: 1, type: StatementHeader, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleLeave.member_id: {number: 2, type: bytes, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleLeave.role_id: {number: 3, type: bytes, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleLeave.built_in: {number: 4, type: MemberRole, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-RoleLeave.follow_at: {number: 5, type: uint64, row: api-7, pending: "a role that follows a group at the company's sign-in provider: api-7 shows a Team's own roles with their rights, and its words do not name the following, the leaving or the group's hash yet"}
-ProjectionSettings.direct_links: {number: 5, type: uint32, row: connect-2, sees: "unless its direct_links is off"}
-MemberAct.network_id: {number: 1, type: bytes, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}
-MemberAct.sidecar_id: {number: 2, type: bytes, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}
-MemberAct.kind: {number: 3, type: MemberActKind, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}
-MemberAct.member_id: {number: 4, type: bytes, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}
-MemberAct.clients_sha256: {number: 5, type: bytes, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}
-MemberAct.client_count: {number: 6, type: uint32, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}
-MemberAct.nonce: {number: 7, type: bytes, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}
-MemberAct.not_after_ms: {number: 8, type: int64, row: api-11, pending: "api-11 shows the one use of a signed act on a member; its words do not name the statement's fields yet"}

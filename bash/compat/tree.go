@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,6 +23,24 @@ var Environment = map[string]string{"HOME": "/tmp", "PATH": "/usr/bin:/bin", "LC
 
 // Where a case starts.
 const StartFolder = "/evs/plum"
+
+// The tunnel that ifconfig shows in the cases, made up. Its counts of errors are none, as those of the container's lo are.
+func Interfaces(context.Context) ([]*bash.Interface, error) {
+	notes := []string{
+		"tunnel up  since 2026-12-29T15:00:00Z",
+		"bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what",
+		"network plum-home  0193f1a2-0000-0000-0000-000000000001",
+		"block 100.72.0.0/16",
+		"ipv6 none: the network's addresses are IPv4, and IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4",
+		"resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 2",
+		"route 100.72.0.0/16",
+		"egress exits  default egress on  route local on",
+		"default via lantern",
+		"device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay",
+	}
+	return []*bash.Interface{{Name: "ur-main", IsUp: true, Mtu: 1280, Addresses: []netip.Prefix{netip.MustParsePrefix("100.72.3.7/16")},
+		Received: &bash.Traffic{PacketCount: 5120, ByteCount: 4193280}, Sent: &bash.Traffic{PacketCount: 3001, ByteCount: 412009}, Notes: notes, AllNotes: notes}}, nil
+}
 
 // A repository as EVS keeps one, without modes, links and files of several names. The time of a file can be set here, since
 // the tree has to be the same in each run.
@@ -114,7 +133,7 @@ func Run(ctx context.Context, files bash.Files, folder string, script string) *A
 	defer cancel()
 	settings := bash.DefaultSettings()
 	settings.RunTimeout = 10 * time.Second
-	status, err := bash.Run(ctx, &bash.Args{Settings: settings, Files: files, Dir: folder, Env: Environment,
+	status, err := bash.Run(ctx, &bash.Args{Settings: settings, Files: files, Dir: folder, Env: Environment, Interfaces: Interfaces,
 		Now: func() time.Time { return RunTime }, Zone: time.UTC, Stdout: stdout, Stderr: stderr}, script)
 	if err != nil {
 		stderr.WriteString(err.Error() + "\n")

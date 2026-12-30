@@ -588,11 +588,22 @@ func TestHarnessActMarkHoldsNoText(t *testing.T) {
 }
 
 // A call that waits for the person answers at once, and its result comes later in a message of its own. The act is open until that message
-// is in the record, and its own approval answers a retry of the same act with how it ended.
+// is in the record, and its own approval answers a retry of the same act with how it ended. Where the process ends before that, the call goes
+// on after the restart (DESIGN-COMPUTE §34.6), and the act is open until its message all the same.
 func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
-	for _, dies := range []bool{false, true} {
+	for _, c := range []struct {
+		name string
+		// the process ends before the message
+		dies bool
+		// the agent asks for the same act once the call that went on has ended, and before the message is in the record
+		isAskedBefore bool
+	}{
+		{name: "the process lives"},
+		{name: "the process ends", dies: true},
+		{name: "the process ends, and the act is asked for before the agent hears", dies: true, isAskedBefore: true},
+	} {
 		func() {
-			t.Log(fmt.Sprintf("dies %t", dies))
+			t.Log(c.name)
 			world := newTestActWorld(t)
 			world.approval.grants.covers = false
 			world.ask(testActTo)
@@ -601,7 +612,7 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 			if len(requests) != 1 || requests[0].Request.GetVersion() != approvalRequestVersion2 {
 				t.Fatalf("%d requests for the first act, want 1 at version 2", len(requests))
 			}
-			if dies {
+			if c.dies {
 				world.dieAfterAct()
 			} else {
 				world.script(harnessTextCall("It went out."))
@@ -610,7 +621,36 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
 			testAwaitParkedWorkers(t, world.keeper)
 			world.idle()
-			world.restart()
+			if c.isAskedBefore {
+				answered, told := make(chan struct{}), make(chan struct{})
+				tell, isFirst := sync.OnceFunc(func() { close(told) }), &atomic.Bool{}
+				defer tell()
+				world.setAnswered(func() {
+					if isFirst.CompareAndSwap(false, true) {
+						close(answered)
+						<-told
+					}
+				})
+				world.restart()
+				world.approval.grants.covers = true
+				harnessAwait(t, "the approval's word to the call that goes on", answered)
+				// the call that went on ends while the model answers, so its message waits for the end of that answer
+				again := harnessToolsCall([3]string{"again", world.tool.Name(), fmt.Sprintf(`{"to":%q}`, testActTo)})
+				again.release = make(chan struct{})
+				world.script(again, harnessTextCall("Here."))
+				asked := len(world.router.made())
+				if err := world.keeper.Prompt(t.Context(), "Send it again", nil); err != nil {
+					t.Fatal(err)
+				}
+				evsTestAwait(t, "the model is asked", func() bool { return asked < len(world.router.made()) })
+				tell()
+				testAwaitParkedWorkers(t, world.keeper)
+				close(again.release)
+				world.idle()
+				world.wantSent(1, "a second call for the act before the agent heard of it")
+			} else {
+				world.restart()
+			}
 			// a call that was still waiting tries again under its own approval, which says how the act ended, and the agent hears that
 			testAwaitParkedWorkers(t, world.keeper)
 			world.idle()
@@ -624,7 +664,7 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 			world.ask(testActTo)
 			world.wantSent(2, "the result was in the record")
 			world.ask("bob@example.test")
-			world.wantSent(world.sent(), "another act")
+			world.wantSent(3, "another act")
 			if count := len(world.requests()); count != 1 {
 				t.Fatalf("%d requests in all, want 1", count)
 			}
@@ -838,7 +878,8 @@ func TestHarnessParkedEffect(t *testing.T) {
 }
 
 // What a device did that was away may be any number of acts of any kind: one answer of the person settles none of it, and neither does a
-// restart. It ends when that device is revoked, or when the person says so for this session.
+// restart. It ends when that device is revoked, or when the person says so for this session. A call that waits for its answer goes on past a
+// restart (DESIGN-COMPUTE §34.6).
 func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 	const isAway = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
 	for _, isRevoked := range []bool{true, false} {

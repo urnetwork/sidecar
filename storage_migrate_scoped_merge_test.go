@@ -27,6 +27,37 @@ func TestStorageMigrationScopedMergeRequiresSourceAuthority(t *testing.T) {
 	}
 }
 
+// The merge of this device's own store files its repos and judges their readers itself, so it opens without the two parts
+// that any other merge needs for that; the fence and the grant writer both need.
+func TestStorageMigrationMergeAuthorityOfTheDevicesOwnStore(t *testing.T) {
+	freeze := func(ctx context.Context, source StorageStoreRef, migrationId Id, repoId Id) (func(), error) {
+		return func() {}, nil
+	}
+	act := func(ctx context.Context, source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients, migrationId Id, repoId Id) error {
+		return nil
+	}
+	check := func(ctx context.Context, source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients, migrationId Id, repoId Id, targetId Id) error {
+		return nil
+	}
+	opened := func(source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients) {}
+	for _, c := range []struct {
+		name      string
+		authority StorageMigrationMergeAuthority
+		want      bool
+	}{
+		{name: "all of it", authority: StorageMigrationMergeAuthority{FreezeSource: freeze, CreateRepo: act, CheckReaders: check, RefileGrants: act}, want: true},
+		{name: "no repo writer", authority: StorageMigrationMergeAuthority{FreezeSource: freeze, CheckReaders: check, RefileGrants: act}},
+		{name: "no judge of readers", authority: StorageMigrationMergeAuthority{FreezeSource: freeze, CreateRepo: act, RefileGrants: act}},
+		{name: "the device's own store", authority: StorageMigrationMergeAuthority{FreezeSource: freeze, RefileGrants: act, opened: opened}, want: true},
+		{name: "the device's own store with no fence", authority: StorageMigrationMergeAuthority{RefileGrants: act, opened: opened}},
+		{name: "the device's own store with no grant writer", authority: StorageMigrationMergeAuthority{FreezeSource: freeze, opened: opened}},
+	} {
+		if got := c.authority.whole(); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
 // The keys api of this device's own clients, which takes the groups of moved repos.
 type testMovedRepoKeys struct {
 	GkmClient

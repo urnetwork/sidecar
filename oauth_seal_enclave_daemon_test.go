@@ -47,8 +47,8 @@ func (self *testEnclaveKeeperStore) write(ctx context.Context, repoId Id, writes
 }
 
 // The daemon of the person's agents' enclave holds what their devices seal to it: it answers their connections' states, and
-// its keeper goes through every record. Their choice whether the enclave holds the login of a plan is asked for that login
-// alone, so one that it may not hold is passed over, and neither keeps the keeper from the rest nor fails its pass.
+// its keeper goes through every record. A plan's login stays on the device that signed in (DESIGN-COMPUTE §30.6), so one
+// that an older release left in a repo is passed over, and neither keeps the keeper from the rest nor fails its pass.
 func TestEnclaveDaemonHoldsTheMembersConnections(t *testing.T) {
 	world := newTestEnclaveSponsorWorld(t)
 	core, net := world.core, world.net
@@ -73,11 +73,23 @@ func TestEnclaveDaemonHoldsTheMembersConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a plan's login stays on the device that signed in, so what stands beside a connection is a provider's key
+	// a plan's login stays on the device that signed in, so what stands beside a connection is a provider's key, and at
+	// most a login that an older release left in a repo
+	_, _, _, planDesktop := newTestPlanWorld(t)
+	plan, err := planDesktop.plans.Save(t.Context(), testPlanChatGptSave("synthetic-plan-refresh", "synthetic-plan-access", testPlanHostIdDesktop))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planLogins := planDesktop.plans.connections
+	planFile, err := planLogins.repos.readFile(t.Context(), plan.RepoId, connectionFileName, planLogins.settings.Seal.RecordMaxByteCount)
+	if err != nil || planFile == nil {
+		t.Fatalf("the plan's login on its own device: %v", err)
+	}
 	keys, _, keyDesktop, _ := newTestProviderKeyWorld(t, nil)
 	key := keyDesktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	keeperStore := &testEnclaveKeeperStore{repoIdRecords: map[Id]testEnclaveKeeperRecord{}}
 	for _, record := range []testEnclaveKeeperRecord{
+		{name: connectionFileName, content: planFile.Content},
 		{name: providerKeyFileName, content: keys.file(key.RepoId, providerKeyFileName)},
 		{name: connectionFileName, content: connections.file(saved.RepoId, connectionFileName)},
 	} {

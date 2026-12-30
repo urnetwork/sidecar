@@ -263,7 +263,7 @@ func (self *evsMirrorDropExplainer) judge(found *evsMirrorFoundNamed, segmentId 
 	}
 	dropped := []*evsMirrorNaming{}
 	for _, naming := range found.naming[segmentId] {
-		if naming.item.named.kind5Only && evsMirrorReplacedAll(naming.item, found.refIdChanges[naming.refId]) {
+		if naming.item.named.isVersionless && evsMirrorReplacedAll(naming.item, found.refIdChanges[naming.refId]) {
 			continue
 		}
 		lists, ok := self.refIdLists[naming.refId]
@@ -331,8 +331,8 @@ type evsMirrorFoundNamed struct {
 	naming map[string][]*evsMirrorNaming
 	// the new-objects item of a push that introduced it
 	objects map[string]*EvsNewObject
-	// per ref, the newest held version that changes each path naming one
-	refIdChanges map[Id]map[string]uint64
+	// per ref, what the held versions changed of the paths naming one
+	refIdChanges map[Id]*evsPathChanges
 	// those already counted
 	explained map[string]bool
 }
@@ -340,7 +340,7 @@ type evsMirrorFoundNamed struct {
 // One pass over the held records for the due segments.
 func (self *evsMirrorRun) findNamed(ctx context.Context, due []string) (*evsMirrorFoundNamed, error) {
 	found := &evsMirrorFoundNamed{
-		naming: map[string][]*evsMirrorNaming{}, objects: map[string]*EvsNewObject{}, refIdChanges: map[Id]map[string]uint64{}, explained: map[string]bool{},
+		naming: map[string][]*evsMirrorNaming{}, objects: map[string]*EvsNewObject{}, refIdChanges: map[Id]*evsPathChanges{}, explained: map[string]bool{},
 	}
 	isDue := map[string]bool{}
 	for _, segmentId := range due {
@@ -354,14 +354,13 @@ func (self *evsMirrorRun) findNamed(ctx context.Context, due []string) (*evsMirr
 		}
 		changes := found.refIdChanges[refId]
 		if changes == nil {
-			changes = map[string]uint64{}
+			changes = newEvsFollowedPathChanges()
 			found.refIdChanges[refId] = changes
 		}
-		for _, change := range checked.Changes {
-			// a path an earlier version names one by
-			if _, ok := changes[change.TokenPath.KeyString()]; ok {
-				changes[change.TokenPath.KeyString()] = statement.Version
-			}
+		// of the paths an earlier version names one by
+		changes.note(statement.Version, checked.Changes)
+		if err := changes.noteMoves(self.mirror.store, refId, statement, checked); err != nil {
+			return err
 		}
 		for segmentId, named := range evsMirrorHeldNames(statement, checked) {
 			if !isDue[segmentId] {
@@ -369,7 +368,7 @@ func (self *evsMirrorRun) findNamed(ctx context.Context, due []string) (*evsMirr
 			}
 			found.naming[segmentId] = append(found.naming[segmentId], &evsMirrorNaming{refId: refId, item: &evsMirrorPending{version: statement.Version, named: named}})
 			for _, path := range named.paths {
-				changes[path.tokenPath.KeyString()] = statement.Version
+				changes.follow(path.tokenPath.KeyString(), statement.Version)
 			}
 		}
 		return nil

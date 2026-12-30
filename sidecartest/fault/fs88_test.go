@@ -9,8 +9,9 @@ package fault
 //	           withheld and counted, the identifiers of an untainted member run at member trust and those of a tainted
 //	           run withheld as untrusted; include returns the title among the untrusted fields
 //	canaries   a run whose prompt carries canaries past its first line announces the first line alone: no canary is in
-//	           any announce entry, request entry or notice the directory holds (I-20), and a private repo's name never
-//	           appears there
+//	           any announce entry, card, request entry or notice the directory holds (I-20), and a private repo's name
+//	           never appears there. A run's title is on its writer's card, and in the announce entry that a build before
+//	           storage format 2 left (§16.11's M6 carrier row), which evs holds sealed alone
 //	claims     a run under claims off announces nothing, and the member's project opt-out (SetRuns off) withdraws a
 //	           running item at once
 //
@@ -37,28 +38,30 @@ var Fs88M6 = Register("FS-88", "", []Tier{TierT2}, Fs88TaintAndPrivacy)
 // The canaries a run's private inputs carry, none of which may reach the directory.
 var fs88Canaries = []string{"CANARY-PROMPT-1d9e", "CANARY-TOOL-INPUT-77a0", "CANARY-TOOL-OUTPUT-3b21", "CANARY-PATH-c4f8", "CANARY-DIFF-905e", "CANARY-PRIVATE-REPO-6e2d"}
 
-// A canary in a run's title, its first line: in the card's content, which only a member's device opens, never in a path or
-// in the clear in an entry at evs. What evs holds of the card itself is §22.7's directory privacy row's
-// (sidecartest/privacy_directory_test.go).
+// A canary in a run's title, its first line: in sealed entries and in the card's content, which only a member's device
+// opens, never in a path or in the clear in an entry at evs. What evs holds of the card itself is §22.7's directory privacy
+// row's (sidecartest/privacy_directory_test.go).
 const fs88TitleCanary = "CANARY-TITLE-a47c"
 
-// Whether the title canary shows in the clear in any stored entry or in a file's path, and in the plaintext a reader opens.
-func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool, err error) {
+// Whether the title canary shows in the clear in any stored entry or in a file's path, in the plaintext of the announce entries a
+// reader opens, and in the cards it opens. The fake's cards ref keeps plaintext, the binding's seal being
+// RECORD-M10-02's, so nothing here judges a card's bytes at evs, only its path.
+func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool, carded bool, err error) {
 	streams := self.streams.For(self.admin.sidecarId)
 	heads, err := streams.Streams(ctx, self.directoryId)
 	if err != nil {
-		return false, false, err
+		return false, false, false, err
 	}
 	for _, head := range heads {
 		versions, err := streams.ReadStream(ctx, self.directoryId, head.SidecarId, 0)
 		if err != nil {
-			return false, false, err
+			return false, false, false, err
 		}
 		for _, version := range versions {
 			for _, entry := range version.Entries {
 				entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
 				if err != nil {
-					return false, false, err
+					return false, false, false, err
 				}
 				clear = clear || bytes.Contains(entryBytes, []byte(fs88TitleCanary))
 			}
@@ -66,17 +69,20 @@ func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool,
 	}
 	reader := self.admin.record.Reader()
 	if err := reader.Sync(ctx, self.directoryId); err != nil {
-		return false, false, err
+		return false, false, false, err
 	}
 	entries, _ := reader.EntriesOfKinds(self.directoryId, 0, sidecar.RecordKindAnnounce)
 	for _, entry := range entries {
 		opened = opened || bytes.Contains(entry.Body, []byte(fs88TitleCanary))
 	}
+	if err := self.admin.client.Sync(ctx); err != nil {
+		return false, false, false, err
+	}
 	for _, file := range self.admin.client.Cards() {
 		clear = clear || strings.Contains(file.Path, fs88TitleCanary)
-		opened = opened || bytes.Contains(file.Content, []byte(fs88TitleCanary))
+		carded = carded || bytes.Contains(file.Content, []byte(fs88TitleCanary))
 	}
-	return clear, opened, nil
+	return clear, opened, carded, nil
 }
 
 // Whether any file or entry the directory holds at evs carries one of the canaries.
@@ -89,6 +95,10 @@ func (self *dirWorld) canaryAnywhere(ctx context.Context) (string, error) {
 	contents := [][]byte{}
 	for _, entry := range entries {
 		contents = append(contents, entry.Body)
+	}
+	// the copy of the cards ref as it stands now: a card an earlier sync missed would hide its canary
+	if err := self.admin.client.Sync(ctx); err != nil {
+		return "", err
 	}
 	for _, file := range self.admin.client.Cards() {
 		contents = append(contents, file.Content)
@@ -146,6 +156,19 @@ func Fs88TaintAndPrivacy(net *Net) *Schedule {
 					return err
 				}
 			}
+			// and a run as the member's build before storage format 2 announced it, on an entry
+			earlier, err := world.entryRuns(member)
+			if err != nil {
+				return err
+			}
+			defer earlier.Close()
+			if err := earlier.Started(&sidecar.DirectoryRunStart{
+				RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "app", AgentLabel: "earlier", Harness: "claude",
+				Title:   "review the store " + fs88TitleCanary + "\n" + fs88Canaries[1] + " and " + fs88Canaries[2],
+				Project: "example.org/team/app", Branch: "store",
+			}); err != nil {
+				return err
+			}
 			world.clock.Advance(10 * time.Second)
 			return member.record.Flush(ctx)
 		}),
@@ -198,9 +221,6 @@ func Fs88TaintAndPrivacy(net *Net) *Schedule {
 			return nil
 		}),
 		dirStep(state, "judge", func(ctx context.Context, world *dirWorld) error {
-			if err := world.admin.client.Sync(ctx); err != nil {
-				return err
-			}
 			canary, err := world.canaryAnywhere(ctx)
 			if err != nil {
 				return err
@@ -208,12 +228,12 @@ func Fs88TaintAndPrivacy(net *Net) *Schedule {
 			if canary != "" {
 				return fmt.Errorf("%s reached the directory", canary)
 			}
-			clear, opened, err := world.titleCanary(ctx)
+			clear, opened, carded, err := world.titleCanary(ctx)
 			if err != nil {
 				return err
 			}
-			if clear || !opened {
-				return fmt.Errorf("the title canary in the clear %v, opened by a reader %v", clear, opened)
+			if clear || !opened || !carded {
+				return fmt.Errorf("the title canary in the clear %v, opened by a reader in an entry %v and on a card %v", clear, opened, carded)
 			}
 			return nil
 		}),

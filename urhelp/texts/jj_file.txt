@@ -1,0 +1,14 @@
+ur jj file: the files that a change holds
+
+A change holds every file of the repository as it was then, not only those that
+it changed.
+
+Examples:
+  ur jj file list
+      every file of the current change
+  ur jj file show -r main docs/plan.md
+      one file as it is in main
+
+See also:
+  ur jj diff
+  ur jj restore

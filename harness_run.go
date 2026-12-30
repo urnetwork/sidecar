@@ -90,6 +90,10 @@ type HarnessRun struct {
 	readerTargets harnessReaderTargets
 	// the outward acts that may already have been done (harness_act_mark.go)
 	openActs harnessOpenActs
+	// the paid searches whose answers are lost and that the agent hasn't been told of (harness_paid_search.go)
+	paidSearches harnessPaidSearches
+	// the person was asked for an action without the session's claim, which is waited for (judgeOnceHeld)
+	isAskedAway atomic.Bool
 	// Serialize the private and container transitions on a measured guest.
 	crossingLock harnessCrossingLock
 	harness      *Harness
@@ -211,8 +215,8 @@ func (self *HarnessRun) AgentId() Id {
 
 // The signed agent that owns the run's charges, or live, the Harness's own id for the agent, where it has none.
 func (self *HarnessRun) agentForBilling(live Id) Id {
-	if self != nil && self.billingAgentId != nil && *self.billingAgentId != (Id{}) {
-		return *self.billingAgentId
+	if self != nil && self.billedAgentId() != nil && *self.billedAgentId() != (Id{}) {
+		return *self.billedAgentId()
 	}
 	return live
 }
@@ -229,7 +233,7 @@ func (self *HarnessRun) bindInferRequest(request *InferRequest) {
 	runId, agentId := self.runId, self.agentId
 	request.RunId = &runId
 	request.AgentId = &agentId
-	request.billingAgentId = self.billingAgentId
+	request.billingAgentId, request.awaitsCard = self.billedAgentId(), self.awaitsCard()
 	request.affinity = &InferAffinity{RunId: self.affinityRunId}
 	request.planWork = &planWork{background: self.schedule != nil || self.scheduleRestricted}
 }

@@ -6,6 +6,8 @@
 //
 //	an admitted guest whose room ended      revoked, since a destroyed machine cannot revoke itself
 //	an earlier incarnation still admitted   revoked before the next one is admitted
+//	a start that failed past its admission  saved as one that let nothing in, once its guest is revoked, so that the
+//	                                        enclave can be started again
 //	a guest admitted after its removal      revoked, by the removal's own entry in the member's record
 //	a room that runs and is charged, whose settings the device had no time to write   its settings and record are
 //	                                        finished, so that it can be stopped
@@ -270,19 +272,21 @@ func enclaveRecorded(entries []*RecordReadEntry, event uint32, enclaveId Id, inc
 }
 
 // Revokes the newest incarnation where the broker says that its room ended and it is still admitted: one stopped as it
-// should be revoked itself first, and one that failed could not (§11.4). A broker that does not answer, or holds no
-// such enclave, says nothing here, so its silence never ends an enclave.
+// should be revoked itself first, and one that failed could not (§11.4). One that never ran is then settled
+// (settleFailed). A broker that does not answer, or holds no such enclave, says nothing here, so its silence never ends
+// an enclave.
 func (self *EnclaveProvisioner) revokeEnded(ctx context.Context, enclaveId Id) error {
 	standing, err := self.standing(enclaveId)
-	if err != nil || len(standing) == 0 {
+	if err != nil {
 		return err
 	}
 	read, err := self.ownRoom(ctx, enclaveId)
 	if err != nil || read == nil {
 		return err
 	}
-	last := read.File.Incarnations[len(read.File.Incarnations)-1]
-	if last.SidecarId == nil || !slices.Contains(standing, *last.SidecarId) {
+	last, unsettled := read.File.Incarnations[len(read.File.Incarnations)-1], enclaveUnsettled(read.File)
+	stands := last.SidecarId != nil && slices.Contains(standing, *last.SidecarId)
+	if !stands && !unsettled {
 		return nil
 	}
 	view, err := self.client.Get(ctx, enclaveId)
@@ -300,7 +304,40 @@ func (self *EnclaveProvisioner) revokeEnded(ctx context.Context, enclaveId Id) e
 	if !enclaveHousekeepCurrent(ctx) {
 		return ErrSidecarGateDenied
 	}
-	return self.revokeStanding(ctx, enclaveId, last.EffectKey)
+	if stands {
+		if err := self.revokeStanding(ctx, enclaveId, last.EffectKey); err != nil {
+			return err
+		}
+	}
+	// past step 8 the broker may have taken the report, and then only a room that its seller lost ends as failed
+	if !unsettled || EnclaveStepJoined <= last.Step &&
+		(view.GetState() != protocol.EnclaveState_ENCLAVE_STATE_FAILED || view.GetFailure() == EnclaveFailureLost) {
+		return nil
+	}
+	return self.settleFailed(ctx, read)
+}
+
+// Saves that the newest start of read let nothing in, once its room has ended before it ran and its guest is revoked:
+// the enclave is then as it was before that start, which its person or its keeper makes again (enclaveStandingTarget,
+// §11.10). One whose guest the config doesn't show revoked is left as it is, since a yes to it may still be on its way.
+func (self *EnclaveProvisioner) settleFailed(ctx context.Context, read *EnclaveSettingsRead) error {
+	if !enclaveUnsettled(read.File) || len(read.PassedOver) != 0 {
+		return nil
+	}
+	state, err := self.device.verifiedConfigState()
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		return ErrEnclaveSettingsUnavailable
+	}
+	last := read.File.Incarnations[len(read.File.Incarnations)-1]
+	if state.SidecarRow(*last.SidecarId).GetRevokedAt() == 0 {
+		return nil
+	}
+	last.Step, last.SidecarId = min(last.Step, EnclaveStepVerified), nil
+	_, err = self.store.Write(ctx, read, read.File)
+	return err
 }
 
 // Writes target's removal to the member's record, once: one asked for again after this step finds its entry.
@@ -411,5 +448,13 @@ func (self *enclaveAttempt) abandon(ctx context.Context, cause error) {
 	}
 	if err := p.revokeStanding(ctx, self.review.EnclaveId, self.state.EffectKey); err != nil {
 		p.device.log.Infof("[enclave]the guest of a failed launch was not revoked: %v", err)
+		return
+	}
+	read, err := self.unchanged(ctx)
+	if err == nil {
+		err = p.settleFailed(ctx, read)
+	}
+	if err != nil {
+		p.device.log.Infof("[enclave]a failed launch was not settled, which the next pass does: %v", err)
 	}
 }

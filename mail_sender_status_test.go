@@ -98,19 +98,49 @@ func TestMailSenderStatusReportsNoProblemWhileRunning(t *testing.T) {
 	}
 }
 
-// Each gate this device does not pass says which, and a sender a gate closes stops, its status saying why: mail on for
-// the network but enabled on another device alone, then mail off, then a host with no prover, whose internet mail
-// waits in the member's outbox for one.
+// An app sends its member's mail whichever of the network's devices turned mail on: a phone whose person ran ur mail
+// enable on their computer proves and sends what they write on it (D-SMTP-18; owner decisions 1197, 1214). Its prover
+// host stands ready with the sender. Mail turned off on the device itself ends both there, and there alone.
+func TestMailSenderRunsWhereAnotherDeviceTurnedMailOn(t *testing.T) {
+	prover := &mailComponentIdleProver{entered: make(chan struct{}, 1)}
+	resolvers := &testMailSenderResolvers{}
+	sender := newTestMailSenderRun(t, prover, resolvers.factory)
+	client, run := sender.client, sender.run
+	client.settings.Profile = MailHostProfileAndroid
+	if client.EnabledHere() || !client.Enabled() {
+		t.Fatalf("turned on here %t, on for the network %t", client.EnabledHere(), client.Enabled())
+	}
+	client.passSmtp(run, sender.binding)
+	if status := testMailSenderStatus(t, client); run.smtp == nil || status != (MailClientSenderStatus{Running: true}) {
+		t.Fatalf("with mail turned on by another device, a sender %t and the status %+v", run.smtp != nil, status)
+	}
+	if who, err := client.OutsideSender(t.Context()); err != nil || who != MailOutsideSenderHere {
+		t.Errorf("who sends mail outside: %q, %v", who, err)
+	}
+	// the host measures the prover, which it does for a device that sends alone
+	select {
+	case <-prover.entered:
+	case <-t.Context().Done():
+		t.Fatal("the prover host never measured")
+	}
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.disabledLocally = true
+	}()
+	client.passSmtp(run, sender.binding)
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.Problem != "mail is off" {
+		t.Fatalf("with mail turned off here, a sender %t and the status %+v", run.smtp != nil, status)
+	}
+}
+
+// Each gate this device does not pass says which, and a sender a gate closes stops, its status saying why: mail off,
+// then a host with no prover, whose internet mail waits in the member's outbox for one.
 func TestMailSenderStatusNamesTheGateNotPassed(t *testing.T) {
 	prover := &mailComponentIdleProver{entered: make(chan struct{}, 1)}
 	resolvers := &testMailSenderResolvers{}
 	sender := newTestMailSenderRun(t, prover, resolvers.factory)
 	client, run := sender.client, sender.run
-	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running ||
-		status.Problem != "mail was enabled on another device: ur mail enable on this one sends from it" {
-		t.Fatalf("enabled on another device, a sender %t and the status %+v", run.smtp != nil, status)
-	}
 	client.enabledLocally = true
 	client.passSmtp(run, sender.binding)
 	if status := testMailSenderStatus(t, client); run.smtp == nil || !status.Running {
@@ -306,4 +336,48 @@ func TestAWokenPhoneSendsNoMail(t *testing.T) {
 			t.Fatalf("in front %t with the windows %q, a sender %t and the status %+v", test.front, test.kinds, run.smtp != nil, status)
 		}
 	}
+}
+
+// An app with its own core has no act of its own that enables mail where another device did, so the network's mail
+// being on starts its sender, and mail off for the network stops it. ur's daemon waits for its own enable.
+func TestMailSenderRunsInEveryAppWhereTheNetworkHasMail(t *testing.T) {
+	for _, host := range []struct {
+		name    string
+		profile MailHostProfile
+		app     bool
+		sends   bool
+	}{
+		{name: "Android", profile: MailHostProfileAndroid, sends: true},
+		{name: "iOS", profile: MailHostProfileIos, sends: true},
+		{name: "ur.io's page", profile: MailHostProfilePage, sends: true},
+		{name: "a computer's app", profile: MailHostProfileDaemon, app: true, sends: true},
+		{name: "ur's daemon", profile: MailHostProfileDaemon},
+	} {
+		sender := newTestMailSenderRun(t, &mailComponentIdleProver{entered: make(chan struct{}, 1)}, (&testMailSenderResolvers{}).factory)
+		client, run := sender.client, sender.run
+		client.settings.Profile = host.profile
+		if host.app {
+			client.sidecar.host = &testMailAppHost{SidecarHost: client.sidecar.host}
+		}
+		setTestMailNetworkEnabled(client, true)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); status.Running != host.sends || !host.sends && status.Problem != MailSenderNotEnabledHere {
+			t.Fatalf("%s with the network's mail on: %+v", host.name, status)
+		}
+		setTestMailNetworkEnabled(client, false)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running {
+			t.Fatalf("%s with the network's mail off: %+v", host.name, status)
+		}
+	}
+}
+
+// A computer's app's host: it names a foreground policy, as every app's does, and isn't held to the foreground.
+type testMailAppHost struct {
+	SidecarHost
+}
+
+// See SidecarForegroundHost.
+func (self *testMailAppHost) SidecarForegroundSettings() SidecarForegroundSettings {
+	return SidecarForegroundSettings{}
 }

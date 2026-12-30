@@ -28,6 +28,8 @@ type note struct {
 	node syntax.Node
 	// Its command is the last of a command string, which bash then runs in its own place.
 	last bool
+	// A person typed it, and sees which line it is.
+	typed bool
 }
 
 // Set in the offset of a position to say that the rest of it is a note's number.
@@ -37,6 +39,13 @@ const notePosition = 1 << 28
 type scriptUsage struct {
 	pipes, traps, names, level, seconds, strict, stops, patterns, fields, aliases, functions, extended, locale bool
 	debug, returns, traces                                                                                     bool
+}
+
+// What a typed script's later lines may ask of its earlier ones, as ${PIPESTATUS[0]} does, or change for a function that
+// is there already, as set -e does. The rest is left to the line that says it: it slows each command or each call of a
+// function, or changes what the interpreter does itself.
+func usageOfTyped() scriptUsage {
+	return scriptUsage{pipes: true, stops: true, patterns: true, aliases: true, extended: true, locale: true, traces: true}
 }
 
 func (self *scriptUsage) read(text string) {
@@ -126,7 +135,7 @@ func (self *preparer) refuse(position syntax.Pos, text string) {
 }
 
 func (self *preparer) note(node syntax.Node) *note {
-	made := &note{source: self.source, line: node.Pos().Line() + self.line, text: self.textOf(node), node: node}
+	made := &note{source: self.source, line: node.Pos().Line() + self.line, text: self.textOf(node), node: node, typed: self.typed && self.source == self.name}
 	if self.inFunction {
 		made.source = self.functionSource
 	}

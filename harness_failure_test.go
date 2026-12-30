@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -485,6 +486,96 @@ func TestHarnessDisclosureAttachedAsksThenCalls(t *testing.T) {
 	}
 	world.harness.UiBroker().Respond(&HarnessUiResponse{Id: choice.Id, Cancelled: true})
 	log.until(t, HarnessEventAgentSettled)
+}
+
+// A call that waits for the person's yes to their key's use on what a Google calendar gave (limited_use_yes.go).
+func testHarnessLimitedUseCall(id string) *harnessScriptedCall {
+	return &harnessScriptedCall{refuse: &InferError{Code: InferErrorDisclosureRequired, Reason: InferDisclosureReasonUnacknowledged,
+		Model: harnessTestModel, DisclosureId: id, DisclosureVersion: 1, Message: "the person says yes first"}}
+}
+
+// The yes is asked once in a session: a ui_response, which an agent may send too, never gives it; a no takes
+// service_model to the failure choice, and the next message asks nothing again. The person's own Retry asks them anew, and
+// their acknowledgment lets the call go.
+func TestHarnessLimitedUseAskedOnceInASession(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	acks := newHarnessTestAcks()
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Acks: acks})
+	agent := world.agent(t, nil)
+	broker := world.harness.UiBroker()
+	defer broker.AttachPerson(agent.Run().Id())()
+	log := harnessCollect(t, agent)
+	id := limitedUseYesId(ProviderKeyAnthropic, agent.Run().Id())
+	next := func() *HarnessUiRequest {
+		t.Helper()
+		events := log.until(t, HarnessEventUiRequest)
+		return events[len(events)-1].UiRequest()
+	}
+	router.script(testHarnessLimitedUseCall(id))
+	agent.Prompt(context.Background(), "go", nil)
+	request := next()
+	if request.Method != HarnessUiDisclosure || request.DisclosureId != id || request.DisclosureVersion != 1 {
+		t.Fatalf("the request: %+v", request)
+	}
+	confirmed := true
+	if err := broker.Respond(&HarnessUiResponse{Id: request.Id, Confirmed: &confirmed}); !errors.Is(err, ErrHarnessUiAnswerRefused) {
+		t.Fatalf("a ui_response said yes: %v", err)
+	}
+	notNow := HarnessUiDisclosureDecline
+	if err := broker.Respond(&HarnessUiResponse{Id: request.Id, Value: &notNow}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string) *HarnessUiRequest {
+		t.Helper()
+		choice := next()
+		if choice.Method != HarnessUiSelect || !strings.Contains(choice.Title, string(InferErrorServiceModel)) || choice.Message != limitedUseRefusedText {
+			t.Fatalf("%s: %+v", what, choice)
+		}
+		return choice
+	}
+	choice := refused("after the no")
+	if err := broker.Respond(&HarnessUiResponse{Id: choice.Id, Cancelled: true}); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+
+	router.script(testHarnessLimitedUseCall(id))
+	harnessPromptIdle(t, agent, "again")
+	choice = refused("the next message")
+	router.script(testHarnessLimitedUseCall(id), harnessTextCall("answered"))
+	retry := HarnessFailureRetry
+	if err := broker.Respond(&HarnessUiResponse{Id: choice.Id, Value: &retry}); err != nil {
+		t.Fatal(err)
+	}
+	if request := next(); request.Method != HarnessUiDisclosure || request.DisclosureId != id {
+		t.Fatalf("after Retry: %+v", request)
+	}
+	acks.acknowledge(id, 1)
+	events := log.until(t, HarnessEventAgentSettled)
+	if harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatalf("after the yes: %q", harnessStopReason(events[len(events)-1]))
+	}
+}
+
+// Nobody watches the run, so the yes waits for the person, who gives it from any of their devices.
+func TestHarnessLimitedUseWaitsUnwatched(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	acks := newHarnessTestAcks()
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Acks: acks})
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	id := limitedUseYesId(ProviderKeyAnthropic, agent.Run().Id())
+	router.script(testHarnessLimitedUseCall(id), harnessTextCall("answered"))
+	agent.Prompt(context.Background(), "go", nil)
+	events := log.until(t, HarnessEventUiRequest)
+	if request := events[len(events)-1].UiRequest(); request.Method != HarnessUiDisclosure || request.DisclosureId != id || !request.Unattended {
+		t.Fatalf("the request: %+v", request)
+	}
+	acks.acknowledge(id, 1)
+	events = log.until(t, HarnessEventAgentSettled)
+	if harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatalf("after the yes: %q", harnessStopReason(events[len(events)-1]))
+	}
 }
 
 // A none model's disclosure in a run no person is attached to stops the run, its stop reason naming the disclosure,

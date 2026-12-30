@@ -200,13 +200,6 @@ func TestProgramTemplateEvaluationTeaches(t *testing.T) {
 	if len(agents.evidence) != 1 {
 		t.Fatalf("the drafting model is asked %d times", len(agents.evidence))
 	}
-	// the first module, which needs no skill, may be among the six that are drawn
-	evidence := agents.evidence[0]
-	passed, failed := strings.Count(evidence, ": passed"), strings.Count(evidence, ": failed")
-	if passed != 0 && passed != 3 || passed+failed != 18 || !strings.Contains(evidence, "A kit is opened, used and closed.") ||
-		strings.Contains(evidence, "want ") || strings.Contains(evidence, "_test") {
-		t.Fatalf("the drafting model reads %q", evidence)
-	}
 	if !slices.Contains(rooms.commands, "make widgets") || len(agents.lists) != 2 {
 		t.Errorf("the draft's commands ran as %q, and the arms are told %d lists", rooms.commands, len(agents.lists))
 	}
@@ -224,6 +217,17 @@ func TestProgramTemplateEvaluationTeaches(t *testing.T) {
 	if err != nil || view.Teach == nil || view.Teach.State != templateTeachMeasured || len(view.Teach.DraftedFrom) != 6 || len(view.Teach.Changes) != 1 || view.Teach.Changes[0].After != testTeachSkill ||
 		view.Words != ref.Words || view.Report.Arms[1].Openings == nil || view.Report.Arms[1].Openings.Opened != 54 {
 		t.Fatalf("the app shows %+v: %v", view, err)
+	}
+	// the drafting model reads the failed runs alone (§54.6): all 18, or 15 where the first module, whose three runs pass
+	// without a skill, is among the six tasks that were drawn
+	want := 18
+	if slices.ContainsFunc(view.Teach.DraftedFrom, func(name string) bool { return strings.Contains(name, " Fill module 0 ") }) {
+		want = 15
+	}
+	evidence := agents.evidence[0]
+	if strings.Count(evidence, ": failed\n") != want || strings.Contains(evidence, ": passed") || strings.Contains(evidence, "working on module 0\n") ||
+		!strings.Contains(evidence, "A kit is opened, used and closed.") || strings.Contains(evidence, "want ") || strings.Contains(evidence, "_test") {
+		t.Fatalf("of the runs of %q the drafting model reads %q", view.Teach.DraftedFrom, evidence)
 	}
 
 	// a skill that no agent opens is judged by its openings and not by its text
@@ -329,13 +333,15 @@ func TestProgramTemplateEvaluationTeachGuards(t *testing.T) {
 	}
 }
 
-// Once the skill is merged, the program measures that skill and no other rule of the repository.
+// Once the skill is merged, the program measures that skill and no other rule of the repository, on the repository's tasks
+// as it measures any skill.
 func TestProgramTemplateEvaluationTaughtSkill(t *testing.T) {
 	evaluation, _, agents := newTemplateTeachTest(t, 24, map[string]string{testTeachPath: testTeachSkill, "AGENTS.md": "Run make.\n"})
 	evaluation.drafts = nil
+	agents.notes = true
 	agents.solves = func(rule string, module int) bool { return true }
 	outcome, proposals, err := evaluation.runForTest(t)
-	if err != nil || len(proposals) != 0 || len(outcome.Reports) != 1 || outcome.Reports[0].Rule != testTeachPath || outcome.Reports[0].Library != "" || len(agents.lists) != 0 {
+	if err != nil || len(proposals) != 0 || len(outcome.Reports) != 1 || outcome.Reports[0].Rule != testTeachPath || outcome.Reports[0].Library != "" || len(agents.lists) != 0 || agents.noted == 0 {
 		t.Fatalf("a merged skill came to %+v with %d proposals: %v", outcome, len(proposals), err)
 	}
 }

@@ -758,6 +758,8 @@ type mailRemoteSendRequest struct {
 	// Its files, by the draft and the ids send_file brought them under (mail_remote_files.go).
 	DraftId Id               `json:"draft_id,omitzero"`
 	Files   []*MailDraftFile `json:"files,omitempty"`
+	// MailSendArgs.AgainMillis.
+	AgainMillis int64 `json:"again_ms,omitempty"`
 	// The mail_send use's key the paired device's gate reserved; none for a send to members alone in a run that is not
 	// tainted, which no gate holds (§15.10's step 1). check_send takes none.
 	EffectKey []byte `json:"effect_key,omitempty"`
@@ -776,7 +778,7 @@ func mailRemoteSendRequestOf(args *MailSendArgs) *mailRemoteSendRequest {
 		Subject:   args.Subject,
 		Text:      args.Text,
 		InReplyTo: args.InReplyTo, References: args.References, ReplySubject: args.ReplySubject,
-		Reply: args.Category, DraftId: args.DraftId, Files: args.Files,
+		Reply: args.Category, DraftId: args.DraftId, Files: args.Files, AgainMillis: args.AgainMillis,
 	}
 }
 
@@ -790,7 +792,7 @@ func (self *mailRemoteSendRequest) args() *MailSendArgs {
 		Subject:   self.Subject,
 		Text:      self.Text,
 		InReplyTo: self.InReplyTo, References: self.References, ReplySubject: self.ReplySubject,
-		Category: self.Reply, DraftId: self.DraftId, Files: self.Files,
+		Category: self.Reply, DraftId: self.DraftId, Files: self.Files, AgainMillis: self.AgainMillis,
 	}
 }
 

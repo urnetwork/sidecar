@@ -3,15 +3,10 @@
 package goappengine
 
 import (
-	"bufio"
-	"context"
-	"io"
-	"net/http"
 	"os"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // What this process holds open, each by what the system says it is: a path, or a socket or pipe with its number.
@@ -51,49 +46,16 @@ func TestAFileIsJoinedToNothingOutside(t *testing.T) {
 		}
 	}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	run := newTestRun(t, "serve")
-	run.pipe.serve = func(app *wire.Pipe, area string, stream *wire.Stream) {
-		defer cancel()
-		if err := wire.ReadHead(stream, &wire.RequestHead{}); err != nil || area != wire.AreaTls {
-			t.Errorf("a request of %s: %v", area, err)
-			return
-		}
-		if err := wire.WriteMessage(stream, &wire.AnswerHead{Result: []byte(`{"url":"https://notes.net.example","audience":"members"}`)}, nil); err != nil {
-			t.Error(err)
-			return
-		}
-		visit := func(path string) *http.Response {
-			visitor, err := app.OpenUnder(stream)
-			if err != nil {
-				t.Error(err)
-				return nil
-			}
-			if err := wire.WriteMessage(visitor, &wire.VisitorHead{}, []byte("GET "+path+" HTTP/1.1\r\nHost: notes.net.example\r\n\r\n")); err != nil {
-				t.Error(err)
-			}
-			response, err := http.ReadResponse(bufio.NewReader(visitor), nil)
-			if err != nil {
-				t.Errorf("%s: %v", path, err)
-				return nil
-			}
-			return response
-		}
-		if visit("/much") == nil {
-			return
-		}
-		compare("beside a visitor who doesn't read")
-		if quick := visit("/"); quick != nil {
-			content := make([]byte, 4)
-			if _, err := io.ReadFull(quick.Body, content); err != nil || string(content) != "page" {
-				t.Errorf("another visitor gets %q, %v", content, err)
-			}
-			compare("beside two visitors")
-		}
+	server := startTestServer(t)
+	if _, err := server.visit("/much"); err != nil {
+		t.Fatal(err)
 	}
-	if end := run.run(t, ctx); end.Reason != sidecar.GoAppEndStopped {
-		t.Errorf("%+v\n%s", end, run.stderr.String())
+	compare("beside a visitor who doesn't read")
+	server.wantPage(t, "beside a visitor who doesn't read")
+	compare("beside two visitors")
+	server.stop()
+	if end := <-server.ended; end.Reason != sidecar.GoAppEndStopped {
+		t.Errorf("%+v\n%s", end, server.stderr.String())
 	}
 	compare("once the file has ended")
 }

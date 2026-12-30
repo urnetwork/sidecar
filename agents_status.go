@@ -1277,6 +1277,21 @@ func (self *AgentStatusWriter) run() {
 	}
 }
 
+// Whether a run that starts under name now has its status written at once: no other run's waits there or is kept fresh,
+// and none was written within StatusMinInterval.
+func (self *AgentStatusWriter) writesAtOnce(name AgentName) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	line := self.lines[name]
+	if line == nil {
+		return true
+	}
+	if _, due := line.dueWithLock(self.settings); due {
+		return false
+	}
+	return !line.written || !self.clock.Now().Before(line.lastAt.Add(self.settings.StatusMinInterval))
+}
+
 // The writer's line of name as it stands: whether it is open and when it last wrote. For tests and views.
 func (self *AgentStatusWriter) line(name AgentName) (open bool, lastAt time.Time, found bool) {
 	self.stateLock.Lock()
@@ -1347,6 +1362,9 @@ func agentsTurnWriters(agent HarnessAgent) []*AgentStatusWriter {
 
 // Builds the writer's native note with the owner and current run outside the writer lock.
 func agentsTurnStatusNote(agent HarnessAgent, writer *AgentStatusWriter, run *HarnessRun, state AgentState, activity string) *AgentStatusNote {
+	if run.awaitsCard() {
+		return nil
+	}
 	name, err := ParseAgentName(agent.Name(), writer.settings)
 	if err != nil {
 		return nil
@@ -1360,9 +1378,9 @@ func agentsTurnStatusNote(agent HarnessAgent, writer *AgentStatusWriter, run *Ha
 	if native, ok := agent.(*harnessAgent); ok {
 		check = native.statusCheck(runId, writer.settings)
 	}
-	if native, ok := agent.(*harnessAgent); ok && native.harness != nil && run != nil && native.statusCardId != (Id{}) {
+	if native, ok := agent.(*harnessAgent); ok && native.harness != nil && run != nil && native.cardId() != (Id{}) {
 		if owner, bound := native.statusWriter(); bound && owner == writer {
-			work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings(), agent: native}
+			work = &agentStatusWork{agentId: native.cardId(), run: run, settings: native.harness.workSettings(), agent: native}
 		}
 	}
 	status := &AgentStatus{
@@ -1418,6 +1436,10 @@ func agentsMemberState(member AgentWorkMember) (AgentState, string) {
 // Routes native work only to its actual network's writer.
 func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, activity string, summary *AgentSummary, workOnly bool) {
 	run := agent.Run()
+	if run.awaitsCard() {
+		// a status stands beside a card, and is noted once there is one
+		return
+	}
 	runId, tainted := Id{}, true
 	if run != nil {
 		runId, tainted = run.Id(), run.Tainted()
@@ -1430,8 +1452,8 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 				return
 			}
 			writers = []*AgentStatusWriter{writer}
-			if native.statusCardId != (Id{}) {
-				work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings(), agent: native}
+			if native.cardId() != (Id{}) {
+				work = &agentStatusWork{agentId: native.cardId(), run: run, settings: native.harness.workSettings(), agent: native}
 			}
 		}
 	}
@@ -1480,7 +1502,7 @@ func (self *harnessAgent) awaitRunStatus(ctx context.Context) error {
 	if writer == nil {
 		return nil
 	}
-	name, err := ParseAgentName(self.name, writer.settings)
+	name, err := ParseAgentName(self.cardName(), writer.settings)
 	if err != nil {
 		return err
 	}
@@ -1490,7 +1512,7 @@ func (self *harnessAgent) awaitRunStatus(ctx context.Context) error {
 // Drops refresh state on close while allowing any due final status to write.
 func (self *harnessAgent) releaseWorkStatus() {
 	if writer, _ := self.statusWriter(); writer != nil {
-		if name, err := ParseAgentName(self.name, writer.settings); err == nil {
+		if name, err := ParseAgentName(self.cardName(), writer.settings); err == nil {
 			writer.releaseRun(name, self.run.Id())
 		}
 	}
@@ -1520,10 +1542,19 @@ func (self *agentsTurnHook) summaryClock(agent HarnessAgent, writers []*AgentSta
 	}
 	entry := &agentsTurnClock{clock: NewAgentSummaryClock(settings, settings.SummaryMinutes), done: harnessAgentDone(agent)}
 	if native, ok := agent.(*harnessAgent); ok {
-		entry.cardId = native.statusCardId
+		entry.cardId = native.cardId()
 	}
 	self.agentIdClocks[agent.Id()] = entry
 	return entry.clock
+}
+
+// Notes the card that an agent got after its first turn, by which its clock is found.
+func (self *agentsTurnHook) cardWritten(agentId Id, cardId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.agentIdClocks[agentId]; entry != nil {
+		entry.cardId = cardId
+	}
 }
 
 // The writer's time, or real time for a Harness without a writer.

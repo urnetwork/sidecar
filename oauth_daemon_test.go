@@ -430,7 +430,7 @@ func newTestConnectionReplica(t *testing.T, args testConnectionStatusReplicaArgs
 	keys := &sidecarIdentityKeys{identitySeed: identitySeed, clientKeySeed: clientKeySeed}
 	core, _ := newTestConnectionStatusCore(t, owner.store, binding, keys, args.running)
 	_, cancelConfig := context.WithCancel(t.Context())
-	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: cancelConfig, clock: RealClock{}}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, clock: core.settings.ClockOrReal(), cancel: cancelConfig}
 	client.configLog.Store(net.log)
 	follower := &SidecarConfigFollower{
 		state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, cancel: cancelConfig,
@@ -595,6 +595,8 @@ type testConnectionServiceWorld struct {
 	allowHeads  bool
 	attest      *testAttestStoreWorld
 	policies    *ComputePolicyStore
+	// the gate of the components installed last, nil for none
+	gate *ComputePolicyGate
 }
 
 // A real signed, read-only, paused member with no connection repositories or provider transport.
@@ -686,9 +688,15 @@ func (self *testConnectionServiceWorld) installComponents(withPolicy, withDisclo
 			return self.connections, nil
 		}, nil),
 	}
+	self.gate = nil
 	if withPolicy {
+		gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{Store: self.policies, Verifier: self.attest.verifier, Settings: DefaultAttestSettings()})
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		self.gate = gate
 		registrations = append(registrations, newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
-			return &ComputeAttest{store: self.policies}, nil
+			return &ComputeAttest{store: self.policies, gate: gate}, nil
 		}, nil))
 	}
 	if withDisclosures {
@@ -1229,6 +1237,44 @@ func TestConnectionServicesAnywhereNamesAnotherPlatforms(t *testing.T) {
 	}
 }
 
+// Whether anything asked for a newer policy since the components were installed.
+func (self *testConnectionServiceWorld) wanted() bool {
+	select {
+	case <-self.gate.Wanted():
+		return true
+	default:
+		return false
+	}
+}
+
+// The services as a person looks at them have this device fetch a newer signed policy, which may name more of them, also
+// where it holds none yet. Whoever reads them for anything else fetches nothing, nor does a device that is nobody's.
+func TestConnectionServicesShownAskForANewerPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	for _, held := range []string{"no policy", "a policy"} {
+		if held == "a policy" {
+			fixture.installComponents(true, true)
+			fixture.offer(4, nil)
+		}
+		fixture.requireJSON("[]")
+		if _, err := fixture.core.ConnectionServicesAnywhere(t.Context()); err != nil || fixture.wanted() {
+			t.Fatalf("%s: a read that shows nobody anything asks for a newer policy: %t, %v", held, fixture.wanted(), err)
+		}
+		_, err := fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+		if (err == nil) != (held == "a policy") || !fixture.wanted() {
+			t.Fatalf("%s: what a person looks at asks for a newer policy: %t, %v", held, fixture.wanted(), err)
+		}
+	}
+
+	fixture.installComponents(true, true)
+	fixture.core.stateLock.Lock()
+	fixture.core.identity = nil
+	fixture.core.stateLock.Unlock()
+	if _, err := fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en"); !errors.Is(err, ErrSidecarNoIdentity) || fixture.wanted() {
+		t.Fatalf("a device that is nobody's asks for a newer policy: %t, %v", fixture.wanted(), err)
+	}
+}
+
 // Empty catalogues, a signed removal of every available service, and a disabled network are valid empty replies.
 func TestConnectionServicesReturnsAuthorizedEmptyCatalogue(t *testing.T) {
 	fixture := newTestConnectionServiceWorld(t)
@@ -1700,6 +1746,25 @@ func TestSettledConnectionReadReadsAgainAfterTheStateMoved(t *testing.T) {
 	})
 	if err != nil || reads != 3 || len(services) != 1 || services[0].Id != "alpha" {
 		t.Fatalf("after %d reads the person got %+v, %v", reads, services, err)
+	}
+}
+
+// TOOL-4. So is one that met another of the person's devices at a secret repo, whose scope ends with its deletion: their
+// act on one connection does not fail for another one.
+func TestSettledConnectionReadPassesARepoBeingDeleted(t *testing.T) {
+	for _, noServiceToken := range []error{errEvsNoServiceToken, errGkmNoServiceToken} {
+		fixture := newTestConnectionServiceWorld(t)
+		fixture.offer(4, testConnectionServiceDefinitions())
+		reads := 0
+		services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+			if reads += 1; reads == 1 {
+				return nil, testRepoScopeRefused(noServiceToken)
+			}
+			return fixture.core.ConnectionServices(ctx)
+		})
+		if err != nil || reads != 2 || len(services) == 0 {
+			t.Errorf("after %d reads, the first of which met %v, the person got %d services, %v", reads, noServiceToken, len(services), err)
+		}
 	}
 }
 

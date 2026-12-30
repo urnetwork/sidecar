@@ -25,7 +25,7 @@ const gitRemoteScheme = evsAddressScheme
 
 var (
 	// A remote of any kind but ur://: Q-GIT-2's answer.
-	ErrGitRemoteUnsupported = errors.New("not supported by ur git: it takes the repositories of your network, each by its name")
+	ErrGitRemoteUnsupported = errors.New("not supported by ur git: it takes the repositories of your network, each by its name, and ur repo ls lists yours")
 	// A ur:// remote whose <net> or <repo> does not read.
 	ErrGitRemoteInvalid = errors.New("git: this is no address of a repository")
 )

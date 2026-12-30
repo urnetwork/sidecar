@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"slices"
 )
 
@@ -116,7 +117,7 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall, atte
 			}
 			return plans.askPlanAccount(session, page, call.Notify)
 		})
-		if err != nil && context.Cause(session) == ErrConnectReplaced {
+		if err != nil && !errors.Is(err, ErrPlanNotRevoked) && context.Cause(session) == ErrConnectReplaced {
 			err = ErrConnectReplaced
 		}
 		return struct{}{}, err

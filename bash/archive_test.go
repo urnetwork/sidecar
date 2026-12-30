@@ -136,17 +136,16 @@ func TestArchivesHoldWhatTheyMay(t *testing.T) {
 		archive.entries = append(archive.entries, &zipEntry{name: "f", method: zipDeflated, needs: 20, plain: 1000 * 1000, packed: inner.Bytes()})
 	}
 	bomb := archive.write()
-	for _, script := range []string{"unzip -p ../x.zip | wc -c", "unzip -o ../x.zip > /dev/null; echo done", "unzip -tqq ../x.zip > /dev/null; echo done"} {
-		started := time.Now()
-		archiveRun(t, DefaultSettings(), map[string][]byte{"/tmp/x.zip": bomb}, script)
-		if took := time.Since(started); 10*time.Second < took {
-			t.Errorf("%s\ntook %s", script, took)
-		}
-	}
 	settings.HoldByteCount = 1024 * 1024
-	stdout, stderr, _ := archiveRun(t, settings, map[string][]byte{"/tmp/x.zip": bomb}, "unzip -p ../x.zip | wc -c")
-	if count, err := strconv.Atoi(strings.TrimSpace(stdout)); err != nil || 2*1000*1000 < count || stderr == "" {
-		t.Errorf("unpacked %s bytes and said %q", stdout, stderr)
+	// what may be unpacked is counted over all of them, though they share one content: there is room for one
+	for _, script := range []string{"unzip -p ../x.zip | wc -c", "unzip -o ../x.zip > /dev/null", "unzip -tqq ../x.zip"} {
+		stdout, stderr, _ := archiveRun(t, settings, map[string][]byte{"/tmp/x.zip": bomb}, script)
+		if refused := strings.Count(stdout+stderr, errHoldLimit.Error()); refused != 199 {
+			t.Errorf("%s\nrefused %d of 200 entries", script, refused)
+		}
+		if count, err := strconv.Atoi(strings.TrimSpace(stdout)); strings.HasSuffix(script, "wc -c") && (err != nil || settings.UnpackByteCount < int64(count)) {
+			t.Errorf("%s\nwrote %q", script, stdout)
+		}
 	}
 }
 

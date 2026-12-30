@@ -133,7 +133,7 @@ func (self *memberSearchSource) remoteRecordRows(ctx context.Context, repo Id, k
 		return nil, nil
 	}
 	reader := self.record.Reader()
-	log, revision := self.wholeLog(ctx, repo)
+	log, revision, _ := self.wholeLog(ctx, repo)
 	if log == nil {
 		return nil, nil
 	}
@@ -142,14 +142,15 @@ func (self *memberSearchSource) remoteRecordRows(ctx context.Context, repo Id, k
 	if err != nil {
 		return nil, nil
 	}
-	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
+	// a sync that changes nothing these rows read, as one that reads new entries, leaves the revision, and ends nothing
+	// (record_reader.go's search row)
 	valid := func() bool {
 		if !history.valid() {
 			return false
 		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return log.searchRevision == revision
+		return log.viewRevision == revision
 	}
 	return func(hit SearchHit, now time.Time) bool {
 		if !history.valid() {
@@ -157,7 +158,7 @@ func (self *memberSearchSource) remoteRecordRows(ctx context.Context, repo Id, k
 		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		if log.searchRevision != revision {
+		if log.viewRevision != revision {
 			return false
 		}
 		class := log.remoteRecordClass(kind, hit)

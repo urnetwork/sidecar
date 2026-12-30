@@ -487,7 +487,10 @@ func TestFsKeysMailboxTheReceiverAnswers451WithoutACoveredDropKey(t *testing.T) 
 	if reply := world.send(second); !reply.Is(250) {
 		t.Fatalf("the retry at the renewed drop key: %s", reply)
 	}
-	keys.BackOnlineWithAFreshReaderKey(world.b, world.a)
+	if keys.WrapRecipients(uint64(keys.GenerationCount()))[world.b.SidecarId()] {
+		t.Errorf("the newest generation was wrapped to b's lapsed ReaderKey")
+	}
+	keys.BackOnline(world.b)
 	bEvs := world.evsClient(world.b, world.b.Client, keys.Clock)
 	ingested = world.ingest(world.b, bEvs)
 	if len(ingested) != 1 || !bytes.Equal(ingested[0].message, second) {

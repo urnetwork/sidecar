@@ -1,0 +1,17 @@
+ur mentor ask: ask the paired mentor one question about the task
+
+An agent asks its mentor with it, and gets advice back that changes nothing by
+itself. It works in a run whose agent has a mentor, a few times in each run, and
+within what the run may spend.
+
+Options:
+  <question>  one question, in quotes
+
+Examples:
+  ur mentor ask "Is a retry safe here, or could the invoice go out twice?"
+      the mentor's advice
+  ur mentor ask "Which of the two failing tests should I fix first?" --json
+      the same, for a program
+
+See also:
+  ur harness mentor

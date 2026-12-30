@@ -261,6 +261,12 @@ func (self *harnessRequestHash) truncate(nodeCount int) {
 	self.marks = slices.DeleteFunc(self.marks, func(mark *harnessRequestMark) bool { return nodeCount < mark.nodeCount })
 }
 
+// Whether request is sent with its system's tools. A consult's or a judge's call may use none, and is sent without the
+// list, as harness-3 renders it.
+func harnessRequestTakesTools(request *InferRequest) bool {
+	return request.ToolChoice != "none"
+}
+
 // SessionRequestSha256Of of request, whose messages are system's and those messageOf gives for the context's nodes, nil
 // for none, and whose tools are system's, none where the request may use none.
 func (self *harnessRequestHash) sum(request *InferRequest, system *harnessSystemRender, nodeCount int,
@@ -280,7 +286,7 @@ func (self *harnessRequestHash) sum(request *InferRequest, system *harnessSystem
 	}
 	opening := slices.Concat(encoded[:at], messagesName, []byte("["), system.messageJson)
 	closing := encoded[at+len(messagesName)+len("null"):]
-	if len(system.toolsJson) != 0 && request.ToolChoice != "none" {
+	if len(system.toolsJson) != 0 && harnessRequestTakesTools(request) {
 		closing = slices.Concat(closing[:len(closing)-1], []byte(`,"tools":`), system.toolsJson, []byte("}"))
 	}
 	if !bytes.Equal(self.opening, opening) {
@@ -331,11 +337,11 @@ func (self *harnessRequestHash) sum(request *InferRequest, system *harnessSystem
 	return [sha256.Size]byte(end.Sum(nil)), nil
 }
 
-// Whose path a run's is, for its receipts: one run's, sealed by one journal into one vault for one agent, or read back
-// from it as the writer's own, below the nodes that a continuation took from the same vault (§24.7). It judges a path as
-// harnessTurnReceipt.takeRender does, a node at a time.
+// Whose path a run's is, for its receipts: one run's, sealed by one journal into one vault for one agent, or left by it in
+// the spool, or read back from the vault as the writer's own, below the nodes that a continuation took from the same vault
+// (§24.7). It judges a path as harnessTurnReceipt.takeRender does, a node at a time.
 type harnessPathOwner struct {
-	// the run whose nodes the path ends in, and their vault
+	// the run whose nodes the path ends in, and their vault, zero until a node names it
 	runId Id
 	vault Id
 	// nil, and no agent, while every node of the run was read back
@@ -351,13 +357,14 @@ type harnessPathOwner struct {
 
 // Takes in the path's next node.
 func (self *harnessPathOwner) add(first bool, held *harnessSessionNode, shape *harnessNodeShape) {
-	vault := held.node.archivedLogId
-	sealed := true
+	vault, waits := held.node.archivedLogId, false
 	if held.native != nil {
-		if sealed = harnessSealedSessionEntry(held.journaled.Entry); sealed {
+		vault = Id{}
+		if waits = harnessSpooledSessionEntry(held.journaled); !waits && harnessSealedSessionEntry(held.journaled.Entry) {
 			vault = held.journaled.Entry.LogId
 		}
 	}
+	hasVault := !waits && vault != (Id{})
 	named := shape.named
 	linked := held.node.ParentRunId
 	if first {
@@ -365,6 +372,9 @@ func (self *harnessPathOwner) add(first bool, held *harnessSessionNode, shape *h
 		self.broken = linked != nil
 	} else if held.node.RunId != self.runId {
 		// a continuation's own nodes start here, linked to the node before them
+		if waits {
+			vault = self.takenVault
+		}
 		named = shape.namedAsRoot
 		self.broken = linked == nil || *linked != self.runId || self.takenBroken || self.takenVault != vault
 		self.runId, self.vault, self.native, self.agentId = held.node.RunId, vault, nil, Id{}
@@ -379,7 +389,7 @@ func (self *harnessPathOwner) add(first bool, held *harnessSessionNode, shape *h
 		if !held.readBackOwn() {
 			self.broken = true
 		}
-	case !sealed:
+	case !waits && !hasVault:
 		self.broken = true
 		return
 	default:
@@ -390,7 +400,10 @@ func (self *harnessPathOwner) add(first bool, held *harnessSessionNode, shape *h
 			self.broken = true
 		}
 	}
-	if vault != self.vault || !named {
+	if self.vault == (Id{}) {
+		self.vault = vault
+	}
+	if !waits && (!hasVault || vault != self.vault) || !named {
 		self.broken = true
 	}
 }
@@ -591,9 +604,8 @@ func (self *harnessRunRender) request(params []byte) (*InferRequest, error) {
 	}
 	systemCount := len(messages)
 	messages = append(messages, self.messages...)
-	if request.ToolChoice != "none" {
-		// a call's own tools, since a provider's form marks them; a consult's or a judge's call may use none and is sent
-		// without the list, as sessionHarnessRenderer.Render has it
+	if harnessRequestTakesTools(request) {
+		// a call's own tools, since a provider's form marks them
 		for _, tool := range self.liveSystem.tools {
 			copied := *tool
 			request.Tools = append(request.Tools, &copied)

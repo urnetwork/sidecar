@@ -153,6 +153,10 @@ func (testIndexRefusingGuard) taintContent(context.Context) error { return errTe
 
 func (testIndexRefusingGuard) contentTainted() bool { return false }
 
+func (testIndexRefusingGuard) limitContent(context.Context) error { return errTestIndexRefused }
+
+func (testIndexRefusingGuard) contentLimited() bool { return false }
+
 func (testIndexRefusingGuard) runsProvenance(context.Context) (bool, bool) { return false, false }
 
 // A store whose reads a call's guard judges, as the real one's are.

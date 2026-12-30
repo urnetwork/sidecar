@@ -1,0 +1,19 @@
+ur mount share: let a member of the network use a folder's repository
+
+They can read it with its whole history. ur asks you first.
+
+Options:
+  <dir>  the folder, as ur mount add took it
+  <member_id>  the member's id, as ur admin members lists it
+  --write  let them change files too
+
+Examples:
+  ur mount share lantern 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      they can read it
+  ur mount share lantern 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --write
+      they can also push to it
+
+See also:
+  ur mount add
+  ur evs rules
+  ur acl

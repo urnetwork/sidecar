@@ -15,6 +15,8 @@
 //	        for each caller. A value goes to the callers of the key's newer works too, where Stands still lets them take
 //	        it. A caller that has waited WaitTimeout in all does the work itself, at once where nothing was heard of the
 //	        work it waits for, else once that is silent
+//	step    leaving silent work and waiting for newer is one step, so a caller has the answer that comes at that moment,
+//	        of the work it leaves or of the one it goes on to, and starts none for having missed it
 //	after   nothing is kept: once the work has ended, or everyone has left it, the next caller starts it again
 //
 // Sharing work never shares trust (R-MANY-3): the value is what was read and no more. Each caller holds it to its own
@@ -112,19 +114,24 @@ func (self *WorkJoin[K, V]) Do(ctx context.Context, key K, work func(ctx context
 		return value, false, err
 	}
 	startTime := self.now()
-	current, first := self.join(ctx, key, nil, work)
-	answered := self.await(ctx, key, current, first, startTime)
-	for !first && ctx.Err() == nil && (!answered || !self.shares(current)) {
-		if answered || self.within.WaitTimeout <= self.now().Sub(startTime) {
-			// another's failure, or the chain's end
-			current, first = self.begin(ctx, key, work), true
-		} else {
-			current, first = self.join(ctx, key, current, work)
+	current, first := self.join(ctx, key, work)
+	for {
+		answered, silent := self.await(ctx, key, current, first, startTime)
+		if silent {
+			if next, begun, moved := self.move(ctx, key, current, startTime, work); moved {
+				current, first = next, begun
+				continue
+			}
+			answered = true
 		}
-		answered = self.await(ctx, key, current, first, startTime)
-	}
-	if !answered {
-		return value, first, ctx.Err()
+		if !answered {
+			return value, first, ctx.Err()
+		}
+		if first || ctx.Err() != nil || self.shares(current) {
+			break
+		}
+		// another's failure
+		current, first = self.begin(ctx, key, work), true
 	}
 	if current.fault != nil {
 		panic(current.fault)
@@ -132,12 +139,35 @@ func (self *WorkJoin[K, V]) Do(ctx context.Context, key K, work func(ctx context
 	return current.value, first, current.err
 }
 
-// Counts the caller into key's newest work in flight, started here where there is none, or none newer than left, which
-// the caller has left, nil for none. first says it was started.
-func (self *WorkJoin[K, V]) join(ctx context.Context, key K, left *joinedWork[V], work func(ctx context.Context) (V, error)) (current *joinedWork[V], first bool) {
+// Counts the caller into key's newest work in flight, started here where there is none. first says it was started.
+func (self *WorkJoin[K, V]) join(ctx context.Context, key K, work func(ctx context.Context) (V, error)) (current *joinedWork[V], first bool) {
 	now := self.now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.joinWithLock(ctx, key, nil, now, work)
+}
+
+// Takes the caller, which came at startTime, off current, silent for too long, and counts it into what it waits for next:
+// its own work where it has waited WaitTimeout in all, else key's newest one, started here where none is newer than
+// current. begun says it was started. moved is false where current's answer has come, and the caller then takes that.
+func (self *WorkJoin[K, V]) move(ctx context.Context, key K, current *joinedWork[V], startTime time.Time, work func(ctx context.Context) (V, error)) (next *joinedWork[V], begun bool, moved bool) {
+	now := self.now()
+	// held for both halves: an answer that comes between them would find the caller in no work, and it would start one
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.leaveWithLock(key, current) {
+		return nil, false, false
+	}
+	if self.within.WaitTimeout <= now.Sub(startTime) {
+		// the chain's end
+		return self.beginWithLock(ctx, key, now, work), true, true
+	}
+	next, begun = self.joinWithLock(ctx, key, current, now, work)
+	return next, begun, true
+}
+
+// join for a caller that has left left, nil for none, and turns to no work begun before it. The state lock is held.
+func (self *WorkJoin[K, V]) joinWithLock(ctx context.Context, key K, left *joinedWork[V], now time.Time, work func(ctx context.Context) (V, error)) (current *joinedWork[V], first bool) {
 	if works := self.keyWorks[key]; 0 < len(works) {
 		if current := works[len(works)-1]; left == nil || left.order < current.order {
 			current.callerCount += 1
@@ -201,30 +231,34 @@ func (self *WorkJoin[K, V]) shares(current *joinedWork[V]) bool {
 	return self.within == nil || current.fault != nil || current.err == nil || self.within.SharesError(current.err)
 }
 
-// Waits for current's answer, false where the caller, which came at startTime, has left without it: its ctx ended or, for
-// one that did not start it, it was silent for hearTimeout.
-func (self *WorkJoin[K, V]) await(ctx context.Context, key K, current *joinedWork[V], first bool, startTime time.Time) bool {
+// Waits for current's answer. answered is false where the caller, which came at startTime, has left without it, its ctx
+// ended. silent says that it has no answer and is still counted in work that was silent for hearTimeout, which it did not
+// start: it moves on (move).
+func (self *WorkJoin[K, V]) await(ctx context.Context, key K, current *joinedWork[V], first bool, startTime time.Time) (answered bool, silent bool) {
 	for {
-		var silent chan struct{}
+		var timedOut chan struct{}
 		stop := func() bool { return false }
 		if !first && self.within != nil {
 			timeout := self.hearTimeout(current, startTime)
 			if timeout <= 0 {
-				return !self.leave(key, current)
+				if ctx.Err() != nil {
+					return !self.leave(key, current), false
+				}
+				return false, true
 			}
-			silent = make(chan struct{})
-			stop = self.within.Clock.AfterFunc(timeout, func() { close(silent) })
+			timedOut = make(chan struct{})
+			stop = self.within.Clock.AfterFunc(timeout, func() { close(timedOut) })
 		}
 		select {
 		case <-current.done:
 			stop()
-			return true
-		case <-silent:
+			return true, false
+		case <-timedOut:
 			// unless it was heard of since
 		case <-ctx.Done():
 			stop()
 			// false where the answer came first
-			return !self.leave(key, current)
+			return !self.leave(key, current), false
 		}
 	}
 }
@@ -234,6 +268,11 @@ func (self *WorkJoin[K, V]) await(ctx context.Context, key K, current *joinedWor
 func (self *WorkJoin[K, V]) leave(key K, current *joinedWork[V]) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.leaveWithLock(key, current)
+}
+
+// The same with the state lock held.
+func (self *WorkJoin[K, V]) leaveWithLock(key K, current *joinedWork[V]) bool {
 	select {
 	case <-current.done:
 		return false
@@ -268,35 +307,40 @@ func (self *WorkJoin[K, V]) run(ctx context.Context, key K, current *joinedWork[
 // Sets current's answer, and a value that still stands as newer works' too, which end. False where no caller of
 // current's takes it: every one has left, or older work answered them. The key is free of the works before anyone wakes.
 func (self *WorkJoin[K, V]) answer(key K, current *joinedWork[V], value V, err error, fault error) bool {
-	stands := err == nil && fault == nil && 0 < len(self.newer(key, current)) && self.within.Stands(key, value)
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	select {
-	case <-current.done:
-		return false
-	default:
+	// whether the value stands is asked with no lock held, and only once newer work is there, which may begin meanwhile
+	stands, judged := false, err != nil || fault != nil
+	for {
+		taken, ended := func() (bool, bool) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			select {
+			case <-current.done:
+				return false, true
+			default:
+			}
+			answered, newer := []*joinedWork[V]{current}, self.newerWithLock(key, current)
+			if !judged && 0 < len(newer) {
+				return false, false
+			}
+			if stands {
+				answered = append(answered, newer...)
+			}
+			for _, work := range answered {
+				self.forgetWithLock(key, work)
+				work.value, work.err, work.fault = value, err, fault
+				close(work.done)
+				work.cancel()
+			}
+			return 0 < current.callerCount, true
+		}()
+		if ended {
+			return taken
+		}
+		stands, judged = self.within.Stands(key, value), true
 	}
-	answered := []*joinedWork[V]{current}
-	if stands {
-		answered = append(answered, self.newerWithLock(key, current)...)
-	}
-	for _, work := range answered {
-		self.forgetWithLock(key, work)
-		work.value, work.err, work.fault = value, err, fault
-		close(work.done)
-		work.cancel()
-	}
-	return 0 < current.callerCount
 }
 
-// key's works in flight that began after current, none where current is not in flight.
-func (self *WorkJoin[K, V]) newer(key K, current *joinedWork[V]) []*joinedWork[V] {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.newerWithLock(key, current)
-}
-
-// The same with the state lock held.
+// key's works in flight that began after current, none where current is not in flight. The state lock is held.
 func (self *WorkJoin[K, V]) newerWithLock(key K, current *joinedWork[V]) []*joinedWork[V] {
 	works := self.keyWorks[key]
 	index := slices.Index(works, current)

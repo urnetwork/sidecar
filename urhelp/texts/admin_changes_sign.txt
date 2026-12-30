@@ -1,0 +1,15 @@
+ur admin changes sign: sign a change that another admin began
+
+Shows what the change does and for whom, and signs exactly that after your yes.
+With the last signature it needs, it takes effect. To see people by their email
+address, ur has you agree in your browser.
+
+Examples:
+  ur admin changes sign 5d41402abc4b2a76b9719d911017c592
+      shows that change, and signs it after your yes
+  ur admin changes sign 5d41402abc4b2a76b9719d911017c592 --device
+      the same, from a server
+
+See also:
+  ur admin changes
+  ur admin members

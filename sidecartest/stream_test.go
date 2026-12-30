@@ -35,8 +35,14 @@ var testStreamTimeout = Scaled(60 * time.Second)
 // Two admitted sidecars, b accepting every stream to testStreamTarget onto the channel answered.
 func newTestStreamPair(t *testing.T) (*Net, *SubprotocolSidecar, *SubprotocolSidecar, chan *sidecar.SubprotocolStream) {
 	t.Helper()
+	return newTestStreamPairWith(t, nil)
+}
+
+// newTestStreamPair, both sidecars on the settings that settings makes, nil making the defaults.
+func newTestStreamPairWith(t *testing.T, settings func() *sidecar.SidecarSettings) (*Net, *SubprotocolSidecar, *SubprotocolSidecar, chan *sidecar.SubprotocolStream) {
+	t.Helper()
 	net := newTestNet(t)
-	sidecars, _, err := net.AddSubprotocolSidecars("laptop", "desktop")
+	sidecars, _, err := net.AddSubprotocolSidecarsWith(settings, "laptop", "desktop")
 	if err != nil {
 		t.Fatal(err)
 	}

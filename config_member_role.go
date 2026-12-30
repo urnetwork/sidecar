@@ -132,10 +132,11 @@ type MemberRoleArgs struct {
 	LoseInboxes bool
 }
 
-// The member a device signs a member's admission, role or removal for: an Owner or Admin whose untagged device stands.
+// The member a device signs a member's admission, role or removal for: an Owner or Admin whose untagged device stands and
+// who agreed to it.
 func (self *ConfigState) memberAdminOf(sidecarId Id) (memberId Id, role bridge.MemberRole, ok bool) {
 	memberId, ok = self.countedMember(ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: sidecarId}, ConfigTargets{}, self.timeMs)
-	return memberId, self.members[memberId].GetRole(), ok
+	return memberId, self.members[memberId].GetRole(), ok && self.approvalCapable(sidecarId)
 }
 
 // The plan of giving memberId role, signed by signerId's device, at this state.

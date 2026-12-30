@@ -9,6 +9,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // The member's history projection and live pre-model check. A configuration without either refuses.
@@ -135,8 +136,9 @@ func (self *Sidecar) runProgramEditor(ctx context.Context, review *ProgramEditor
 	return host.runProgramEditor(ctx, review, tools, guards.programEditorRedactions)
 }
 
-// The editor's registry is passed to this Harness alone. A model in lean mode gets exactly the same
-// small tool set. Neither an agent registration nor a journal entry installs these tools for other runs.
+// The editor's registry is passed to this Harness alone. A model in a weak harness, as every frontier
+// model is, gets exactly the same small tool set. Neither an agent registration nor a journal entry
+// installs these tools for other runs.
 func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditorReview, tools *programEditorTools, redactions func(*HarnessArgs) bool) error {
 	if self.skill == nil || self.ui == nil || self.settings == nil || review.AcknowledgmentRequired ||
 		tools.settings.EditorProposalMaxCount <= 0 || !tools.current(ctx) {
@@ -149,7 +151,7 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		names = append(names, "program_history")
 	}
 	settings := *self.settings
-	settings.SmallToolNames = slices.Clone(names)
+	settings.SmallToolNames, settings.SmallToolsInWeak = slices.Clone(names), true
 	current := func(call context.Context) bool {
 		return ctx.Err() == nil && call.Err() == nil && tools.current(call) && redactions(&HarnessArgs{})
 	}
@@ -159,6 +161,22 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		tools.stateLock.Unlock()
 		return !exhausted && current(ctx)
 	}}
+	// what the run asked its person, which nobody is shown here: it ends the run, and the person reviews the model again
+	var asked atomic.Pointer[HarnessUiRequest]
+	ended := func(err error) error {
+		request := asked.Load()
+		if request == nil {
+			return err
+		}
+		if self.log != nil {
+			code := InferErrorCode("")
+			if request.Facts != nil {
+				code = request.Facts.Code
+			}
+			self.log.Infof("[harness]a program's editor asked its person, which ends it: method=%s purpose=%s code=%s", request.Method, request.Purpose, code)
+		}
+		return errProgramEditor
+	}
 	args := &HarnessArgs{
 		Settings: &settings, SkillSettings: self.skillSettings, Clock: self.clock, Log: self.log,
 		Skill: programEditorSkill{HarnessSkill: self.skill}, Router: router, Journal: self.journal,
@@ -169,6 +187,7 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 			tools.observeProposal(event)
 			// A new disclosure or a change of model during this call needs another review.
 			if event.Type == HarnessEventUiRequest {
+				asked.CompareAndSwap(nil, event.UiRequest())
 				cancel()
 			}
 			if self.observer != nil {
@@ -199,11 +218,11 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		return errProgramEditor
 	}
 	if err := agent.Prompt(ctx, review.Goal, nil); err != nil {
-		return err
+		return ended(err)
 	}
 	if err := agent.WaitForIdle(ctx); err != nil {
 		agent.Abort()
-		return err
+		return ended(err)
 	}
 	if !current(ctx) {
 		return errProgramEditor

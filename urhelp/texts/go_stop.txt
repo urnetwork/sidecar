@@ -1,0 +1,13 @@
+ur go stop: end a Go app, on every device that runs it
+
+On a device that is off now, it stops once that device is online.
+
+Examples:
+  ur go stop lights
+      ends the app lights everywhere
+  ur go stop lights --network=plum-home
+      the one of the network plum-home
+
+See also:
+  ur go ls
+  ur go run

@@ -5,7 +5,8 @@
 // mirror holds (evs_mirror_layout.go), through POST .../reseed, never re-signed:
 //
 //	order     the repo's erasure ref first, so evs holds every ERASE this device kept before any slot returns; then
-//	          each other ref's history in version order; and last, after every ref's history, the slots
+//	          each other ref's history in version order, a git-mode ref's versions after those that they name of others
+//	          (evs_replay_order.go); and last, after every ref's history, the slots
 //	version   its new segments from seg/ through PUT .../segments, which takes re-seed uploads while reseed is on, then
 //	          its statement as the mirror's stmt/ holds it with, from rec/, a one-part push's payload in one reseed
 //	          call, or a push in parts' every part, each in its own call in part order, and then its seal naming the
@@ -44,8 +45,13 @@
 //
 // A format-2 repo, on a client whose format-2 reader is installed (§11.13's re-seed row; EVS2-M10-13): a versionless
 // path re-seeds content only for versions this device holds. A version whose path a later version the mirror holds
-// writes or removes is replaced: its kind-5 content the mirror no longer holds is not sent, and the version goes as its
-// statement and entry versions, which read `collected`, as do its staged segments, which no later version cites. A
+// writes or removes, or one that removes a directory above it (evs_path_changes.go), is replaced: its kind-5 content is
+// not sent, though the mirror may still hold it, and the version goes as its statement and entry versions, which read
+// `collected`, as do its staged segments, which no later version cites. Sent, it would be refused at the next walk, which
+// starts at version 1 again, as a stale mirror's below. A move, which goes on where it stopped, sends what its mirror
+// holds. A segment that later versions go on with is replaced only with
+// the last of them, and never once a versioned one took it over: until then the version goes without it, as the next row
+// says. A
 // version no held version replaces sends its kind-5 content, and goes without a kind-5 segment the mirror lacks for it,
 // which evs then reports lost unless another device sends it (evs_reseed_lost.go); its staged segments, which ride its
 // record's tail in the mirror, or lie in its seg/ where
@@ -225,6 +231,8 @@ type EvsReseedRef struct {
 	FileError error
 	// the mirror's, at MirrorVersion
 	mirrorChain [32]byte
+	// Chain lacks a version that was passed over and whose statement the mirror can't read
+	isUnchained bool
 }
 
 // What evs answers a push of a history that the ref doesn't have, or not at that place.
@@ -451,6 +459,8 @@ type evsReseedRun struct {
 	dropsRefId  Id
 	doneDropIds map[string]bool
 	withheld    map[string]bool
+	// the order of the git-mode refs while they are sent (evs_replay_order.go)
+	order *evsReplayOrder
 }
 
 // Re-seeds the repo from this device's mirror. See the file header. An error is the mirror's or the context's; what
@@ -488,6 +498,8 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	if err := run.readWithheld(ctx, refs); err != nil {
 		return run.result, err
 	}
+	// those that name each other's versions go in an order of their own (evs_replay_order.go)
+	gitRefs := []*EvsReseedRef{}
 	for _, ref := range refs {
 		refResult := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId), mirrorChain: ref.Chain}
 		run.result.Refs = append(run.result.Refs, refResult)
@@ -498,10 +510,22 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 			refResult.Stopped = ErrEvsReseedForked
 			continue
 		}
+		if run.holdsGitRef(ref.RefId) {
+			gitRefs = append(gitRefs, refResult)
+			continue
+		}
 		refResult.Stopped = run.reseedRef(ctx, refResult)
 		if err := ctx.Err(); err != nil {
 			return run.result, err
 		}
+	}
+	if len(gitRefs) == 1 {
+		gitRefs[0].Stopped = run.reseedRef(ctx, gitRefs[0])
+	} else if err := run.reseedGitRefs(ctx, gitRefs); err != nil {
+		return run.result, err
+	}
+	if err := ctx.Err(); err != nil {
+		return run.result, err
 	}
 	if err := run.reseedSlots(ctx); err != nil {
 		return run.result, err
@@ -607,41 +631,69 @@ func (self *evsReseedRun) post(ctx context.Context, request *protocol.EvsReseedR
 // The ref's versions from 1 through the mirror's, in order, raising ref's version and chain with each evs holds. The
 // answer is why the walk stopped short, nil when it did not.
 func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) error {
-	var lastChanges map[string]uint64
+	history := newEvsReseedHistory()
 	if self.format2 {
-		lastChanges = self.lastChanges(ref)
+		history = self.readHistory(ref)
 	}
-	stored, chained := self.stored[ref.RefId], true
 	for version := uint64(1); version <= ref.MirrorVersion; version += 1 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := self.reseedHeld(ctx, ref, version, lastChanges); err != nil {
-			if ctx.Err() != nil || stored == nil || stored.Version < version || !evsReseedPasses(err) {
-				return err
-			}
-			statement, statementErr := self.heldStatement(ref, version)
-			if statementErr == nil {
-				var pushId Id
-				if pushId, statementErr = IdFromBytes(statement.Push.GetPushId()); statementErr == nil {
-					ref.Chain = EvsChainNext(ref.Chain, pushId, statement.Sha256)
-				}
-			}
-			chained = chained && statementErr == nil
-			ref.Version = version
-		}
-		if stored != nil && stored.Version == version {
-			if chained && ref.Chain != stored.Chain {
-				return ErrEvsReseedForked
-			}
-			ref.Chain, chained = stored.Chain, true
+		if err := self.reseedNext(ctx, ref, version, history); err != nil {
+			return err
 		}
 	}
-	if !chained {
-		ref.Chain = ref.mirrorChain
+	return self.reseedEnd(ref)
+}
+
+// Why a ref whose versions all went isn't whole in the store, nil where it is. Sets the chain that a version which was
+// passed over left unknown.
+func (self *evsReseedRun) reseedEnd(ref *EvsReseedRef) error {
+	if ref.isUnchained {
+		ref.Chain, ref.isUnchained = ref.mirrorChain, false
 	}
 	if self.unsure[ref.RefId] != 0 {
 		return fmt.Errorf("%w: what the store deleted for good up to version %d", ErrEvsReseedMirrorPartial, self.unsure[ref.RefId])
+	}
+	return nil
+}
+
+// Sends the version after the ref's own, judged by history, or passes over one that the store has and that doesn't go, and
+// notes what it names.
+func (self *evsReseedRun) reseedNext(ctx context.Context, ref *EvsReseedRef, version uint64, history *evsReseedHistory) error {
+	stored := self.stored[ref.RefId]
+	passes := func(err error) bool {
+		return ctx.Err() == nil && stored != nil && version <= stored.Version && evsReseedPasses(err)
+	}
+	held, err := self.heldVersion(ref, version)
+	if err == nil {
+		err = self.reseedHeld(ctx, ref, version, held, history)
+	}
+	if err != nil {
+		if !passes(err) {
+			return err
+		}
+		statement, statementErr := self.heldStatement(ref, version)
+		if statementErr == nil {
+			var pushId Id
+			if pushId, statementErr = IdFromBytes(statement.Push.GetPushId()); statementErr == nil {
+				ref.Chain = EvsChainNext(ref.Chain, pushId, statement.Sha256)
+			}
+		}
+		ref.isUnchained = ref.isUnchained || statementErr != nil
+		ref.Version = version
+	}
+	if stored != nil && stored.Version == version {
+		if !ref.isUnchained && ref.Chain != stored.Chain {
+			return ErrEvsReseedForked
+		}
+		ref.Chain, ref.isUnchained = stored.Chain, false
+	}
+	if held == nil {
+		return nil
+	}
+	if err := self.noteOrder(ref.RefId, held.statement, &evsPushContent{Payload: held.checked}); err != nil && !evsReseedMapUnread(err) && !passes(err) {
+		return err
 	}
 	return nil
 }
@@ -657,11 +709,7 @@ func evsReseedPasses(err error) bool {
 
 // Sends the ref's version as the mirror holds it, or only reads it where an earlier walk sent it, or where the store has it
 // and the mirror can't tell what a DROP there took of it.
-func (self *evsReseedRun) reseedHeld(ctx context.Context, ref *EvsReseedRef, version uint64, lastChanges map[string]uint64) error {
-	held, err := self.heldVersion(ref, version)
-	if err != nil {
-		return err
-	}
+func (self *evsReseedRun) reseedHeld(ctx context.Context, ref *EvsReseedRef, version uint64, held *evsReseedHeld, history *evsReseedHistory) error {
 	if version <= self.unsure[ref.RefId] {
 		ref.Version, ref.Chain = version, EvsChainNext(ref.Chain, held.pushId, held.statement.Sha256)
 		return nil
@@ -671,7 +719,7 @@ func (self *evsReseedRun) reseedHeld(ctx context.Context, ref *EvsReseedRef, ver
 	} else {
 		content := newEvsReseedContent(version, held.checked)
 		if err := self.reseedVersion(ctx, ref, version, held, evsChangesWalk(held.checked.Changes), func(segmentId []byte) (bool, error) {
-			return content.collected(segmentId, func(path string) (uint64, error) { return lastChanges[path], nil })
+			return content.collected(segmentId, history), nil
 		}); err != nil {
 			return err
 		}
@@ -700,6 +748,17 @@ func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, 
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
+			if self.migrationId == (Id{}) {
+				// a mirror still holds what a removal let go of: sent again, it would stop every walk after the first
+				collected, err := isCollected(object.Id)
+				if err != nil {
+					return err
+				}
+				if collected {
+					self.result.CollectedCount++
+					continue
+				}
+			}
 			err := error(ErrEvsReseedMirrorPartial)
 			if !self.withheld[string(object.Id)] {
 				err = self.sendSegment(ctx, object, pushId)
@@ -873,20 +932,79 @@ func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, s
 	return held, nil
 }
 
-// For a format-2 mirror: by token path's KeyString, the newest version the mirror holds of the ref that writes or
-// removes the path, read before the walk as far as the mirror holds the ref whole.
-func (self *evsReseedRun) lastChanges(ref *EvsReseedRef) map[string]uint64 {
-	lastChanges := map[string]uint64{}
+// For a format-2 mirror, what the versions it holds of a ref say became of each other's kind-5 content.
+type evsReseedHistory struct {
+	changes *evsPathChanges
+	// by segment id, the newest version that goes on with a segment an earlier one introduced: the kept chunks of large
+	// files. The rest are named by the version that introduced them alone
+	cited map[string]*evsReseedCited
+}
+
+// The newest version going on with a kind-5 segment that an earlier one introduced, the token paths it names it by, and
+// whether a versioned version took the segment over, which then stays (§11.7's on row).
+type evsReseedCited struct {
+	version uint64
+	paths   []string
+	isKept  bool
+}
+
+// A history of no version.
+func newEvsReseedHistory() *evsReseedHistory {
+	return &evsReseedHistory{changes: newEvsPathChanges(), cited: map[string]*evsReseedCited{}}
+}
+
+// The history of a ref, read before the walk as far as the mirror holds the ref whole.
+func (self *evsReseedRun) readHistory(ref *EvsReseedRef) *evsReseedHistory {
+	history := newEvsReseedHistory()
 	for version := uint64(1); version <= ref.MirrorVersion; version += 1 {
 		held, err := self.heldVersion(ref, version)
 		if err != nil {
 			break
 		}
-		for _, change := range held.checked.Changes {
-			lastChanges[change.TokenPath.KeyString()] = version
+		history.note(version, held.checked)
+		if err := history.changes.noteMoves(self.store, ref.RefId, &EvsVerifiedStatement{Version: version, Statement: held.statement}, held.checked); err != nil {
+			break
 		}
 	}
-	return lastChanges
+	return history
+}
+
+// Notes the next version.
+func (self *evsReseedHistory) note(version uint64, checked *EvsCheckedPayload) {
+	introduced := map[string]bool{}
+	for _, object := range checked.NewObjects {
+		introduced[string(object.Id)] = true
+	}
+	// only a version over a versionless one, or a rename's target, takes a versionless segment over, so only in a push that
+	// changes a path which a versionless version wrote
+	overVersionless := slices.ContainsFunc(checked.Changes, func(change *EvsCheckedChange) bool {
+		return self.changes.follows(change.TokenPath.KeyString())
+	})
+	self.changes.note(version, checked.Changes)
+	for _, change := range checked.Changes {
+		path := change.TokenPath.KeyString()
+		entry := &protocol.EvsEntryVersion{}
+		if !change.WritesEntry() || proto.Unmarshal(change.EntryVersion, entry) != nil {
+			continue
+		}
+		for _, locator := range entry.GetChain() {
+			isKept := locator.GetKind() == uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT)
+			if introduced[string(locator.GetId())] || !(isKept && overVersionless) &&
+				locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) {
+				continue
+			}
+			cited := self.cited[string(locator.GetId())]
+			if cited == nil {
+				cited = &evsReseedCited{}
+				self.cited[string(locator.GetId())] = cited
+			}
+			if cited.version != version {
+				cited.version, cited.paths = version, nil
+			}
+			cited.paths = append(cited.paths, path)
+			cited.isKept = cited.isKept || isKept
+		}
+	}
 }
 
 // What one version's kind-5 content is to its walk: see the file header.
@@ -898,7 +1016,7 @@ type evsReseedContent struct {
 	kind1      map[string]bool
 }
 
-// What version's checked payload names of its kind-5 content, judged by lastChanges, nil for a format-1 mirror.
+// What version's checked payload names of its kind-5 content, judged by the ref's history.
 func newEvsReseedContent(version uint64, checked *EvsCheckedPayload) *evsReseedContent {
 	content := &evsReseedContent{version: version, kind5Paths: map[string][]string{}, kind1: map[string]bool{}}
 	for _, change := range checked.Changes {
@@ -922,20 +1040,25 @@ func newEvsReseedContent(version uint64, checked *EvsCheckedPayload) *evsReseedC
 	return content
 }
 
-// Whether segmentId is content only replaced versionless versions of this version name: kind-5 locators alone name
-// it, each of a path a later version the mirror holds writes or removes.
-func (self *evsReseedContent) collected(segmentId []byte, newest func(string) (uint64, error)) (bool, error) {
-	paths := self.kind5Paths[string(segmentId)]
+// Whether segmentId, which this version names, is content only of replaced versionless versions: kind-5 locators alone
+// name it, and a later version the mirror holds replaced the last one naming it at each of its paths.
+func (self *evsReseedContent) collected(segmentId []byte, history *evsReseedHistory) bool {
+	named, paths := self.version, self.kind5Paths[string(segmentId)]
 	if len(paths) == 0 || self.kind1[string(segmentId)] {
-		return false, nil
+		return false
+	}
+	if cited := history.cited[string(segmentId)]; cited != nil && named < cited.version {
+		if cited.isKept {
+			return false
+		}
+		named, paths = cited.version, cited.paths
 	}
 	for _, path := range paths {
-		version, err := newest(path)
-		if err != nil || version <= self.version {
-			return false, err
+		if !history.changes.replacedSince(named, path) {
+			return false
 		}
 	}
-	return true, nil
+	return true
 }
 
 // What the reseed calls of a version whose records the mirror holds, already held to its statement, carry: a one-part

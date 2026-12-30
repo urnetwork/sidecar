@@ -1,0 +1,23 @@
+ur bridge forward: bring a port of another device to this computer
+
+Programs here then reach it at a local port, with no ur tun. It waits for an
+approval, and lasts until that ends or ur bridge close.
+
+Options:
+  <spec>  the other device's name and port, then the port here, as
+      house-server:5432:5432, or with an address to answer on, as
+      house-server:5432:127.0.0.1:5432
+  --listen=<ip>  the address to answer on. Without one, every computer that reaches
+      this one gets in: 127.0.0.1 keeps it to this one
+  --udp  a UDP port
+
+Examples:
+  ur bridge forward house-server:5432:127.0.0.1:5432
+      its database, for programs on this computer alone
+  ur bridge forward house-server:8080:9000 --listen=127.0.0.1
+      its port 8080, on port 9000 here
+
+See also:
+  ur bridge close
+  ur tun
+  ur socket dial

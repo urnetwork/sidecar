@@ -301,6 +301,9 @@ func (self *StorageProgramStore) addStoreCalls() {
 	calls["file_pairing_revoke"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return nil, service.FilePairingRevoke(ctx, args.SidecarId, args.PeerId, args.Signed)
 	})
+	calls["repo_has_refs"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		return service.RepoHasRefs(ctx, args.RepoId)
+	})
 	calls["alone_waits_for"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return service.AloneWaitsFor(ctx)
 	})
@@ -517,6 +520,11 @@ func (self *storageProgramHost) SendWakes(ctx context.Context, items []*SidecarH
 // See StorageHeldHost. A page that is gone reads the store when it opens again.
 func (self *storageProgramHost) AloneEnded() {
 	go self.side.call(context.Background(), "alone_ended", &storageProgramAsk{StoreId: self.storeId}, nil, nil)
+}
+
+// See StorageHeldHost. A page that is gone looks at the log when it opens the store again.
+func (self *storageProgramHost) LogReleased() {
+	go self.side.call(context.Background(), "log_released", &storageProgramAsk{StoreId: self.storeId}, nil, nil)
 }
 
 // One of the Sidecar's own routes on a store: each request goes to the page's program with the peer that the store judged.

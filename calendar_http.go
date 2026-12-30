@@ -376,6 +376,15 @@ func (self *CalendarHttp) Exit() *ServiceExit {
 	return self.session.Exit()
 }
 
+// The way the call's requests leave: auto, exits or direct, as ServiceEgressModeOf decided when it was opened. Empty for a
+// private name, which goes over the overlay whatever that says.
+func (self *CalendarHttp) Egress() AclComputeEgress {
+	if self.scope.private {
+		return ""
+	}
+	return self.session.Mode()
+}
+
 // The transport the path belongs to.
 func (self *CalendarHttp) Transport() *CalendarTransport {
 	return self.transport

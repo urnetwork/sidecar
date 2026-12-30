@@ -12,11 +12,12 @@ import (
 )
 
 // The storage screen of a phone says whether the member's recovery code opens its island once the phone comes back
-// from its OS backup (§5.4's BackupRecovery; HOME-11): while a binding of the member stands in the island's log, on the
-// phone that is admitted there and on the one that only came back with the island and names its member by its token.
+// from its OS backup (§5.4's BackupRecovery; HOME-11): on the phone that is admitted there, once the wraps of the binding
+// in the island's log stand in its store, since a backup taken before that opens with no code; and on the one that only
+// came back with the island and names its member by its token, while a binding stands in the log.
 func TestAPhonesIslandSaysWhetherTheRecoveryCodeOpensIt(t *testing.T) {
 	// admitted through the log before the device keeps an island of its own, whose log no test serves here
-	open := func(admitted bool) *Sidecar {
+	open := func(admitted bool) (*recoverTestWorld, *Sidecar) {
 		t.Helper()
 		world := newRecoverTestWorld(t, false)
 		if admitted {
@@ -26,7 +27,7 @@ func TestAPhonesIslandSaysWhetherTheRecoveryCodeOpensIt(t *testing.T) {
 			t.Fatalf("the phone's admission: %v", world.row())
 		}
 		world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-		return world.sidecar
+		return world, world.sidecar
 	}
 	opens := func(what string, phone *Sidecar, want bool) {
 		t.Helper()
@@ -34,16 +35,32 @@ func TestAPhonesIslandSaysWhetherTheRecoveryCodeOpensIt(t *testing.T) {
 			t.Errorf("%s: %+v", what, state)
 		}
 	}
+	// the keys of a phone that is admitted are there, whether or not a code opens its backup
+	missing := func(what string, phone *Sidecar, want bool) {
+		t.Helper()
+		if phone.StorageKeysMissing() != want {
+			t.Errorf("%s the storage came back without its keys: %t", what, !want)
+		}
+	}
 
-	phone := open(false)
+	_, phone := open(false)
 	if state := phone.StorageStatus(); !sidecarPhoneLeg && (state.Mode != string(StorageModeIsland) || state.Backup || state.BackupRecovery) {
 		t.Fatalf("a desktop's island rides a phone's backup: %+v", state)
 	}
 	phone.storage.phoneHost = true
 	opens("before its admission", phone, true)
-	admitted := open(true)
+	missing("before its admission", phone, true)
+	admittedWorld, admitted := open(true)
 	admitted.storage.phoneHost = true
-	opens("once it is admitted", admitted, true)
+	opens("once it is admitted, with the code's wraps still to be written", admitted, false)
+	raised := recordStorageEvents(admitted)
+	admittedWorld.groups.wrapped = admittedWorld.net.log.State().Member(admittedWorld.memberId).GetRecoveryKeySha256()
+	admitted.recoveryOpensChanged()
+	opens("once the code's wraps stand", admitted, true)
+	missing("once it is admitted", admitted, false)
+	if events := raised.list(); len(events) == 0 || !events[len(events)-1].BackupRecovery {
+		t.Errorf("an open storage screen does not hear that the wraps stand: %d events", len(events))
+	}
 
 	// another member's phone, whose member bound no code
 	world := newRecoverTestWorld(t, false)

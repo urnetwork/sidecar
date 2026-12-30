@@ -1,0 +1,17 @@
+ur approvals check: the model that approves for you on this computer
+
+Shows whether it is here, how far its download is, or why it can't run here. It
+runs on this computer alone. Without it every request comes to you.
+
+Options:
+  get     download it now, not only when it is first needed
+  cancel  stop the download
+
+Examples:
+  ur approvals check
+      whether it is here
+  ur approvals check get
+      gets it
+
+See also:
+  ur approvals mode

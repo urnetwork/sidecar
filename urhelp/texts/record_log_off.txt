@@ -1,0 +1,18 @@
+ur record log off: stop sealing the record
+
+No checkpoint is written after the one that is due. The ones there are stay, and
+so do the packets that rest on them. ur asks for your yes. For an admin of the
+record.
+
+Options:
+  --log=<log>  team, the Team's record, or a log's id
+
+Examples:
+  ur record log off --log=team
+      ends it for the Team's record
+  ur record log off --log=team --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur record log on
+  ur record log status

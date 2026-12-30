@@ -98,7 +98,7 @@ func (self *urCalcFiles) Find(ctx context.Context, word string) (*calc.File, err
 				return self.cli.callDaemon(ctx, method, params, false, result)
 			},
 		}
-		files := urbash.NewEvsFiles(evs, urbash.DefaultSettings(), time.Now, func(error) {})
+		files := urbash.NewEvsFiles(evs, urbash.DefaultSettings(), time.Now, func(context.Context, error) {})
 		self.evs = &urbash.CalcFiles{
 			Files: bash.NewTreeFiles(bash.DefaultSettings(), map[string]bash.Files{"evs": files}, time.Now),
 			Path:  func(name string) string { return name },

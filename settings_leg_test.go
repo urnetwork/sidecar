@@ -66,9 +66,7 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.MapUploadCount = 2
 	want.ReadShareByteCount = 2 * 1024 * 1024
 	want.ReadShareValueByteCount = 256 * 1024
-	want.QueueByteCount = 4 * 1024 * 1024 * 1024
-	want.SearchTextCacheByteCount = 4 * 1024 * 1024
-	want.SearchTextMaxByteCount = 1024 * 1024
+	want.SearchTextCacheByteCount = 5 * 1024 * 1024
 	want.MapperMobile = true
 	want.SubscribeBackground = false
 	want.SubscribeWakesOnly = true
@@ -76,6 +74,7 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.NamesCacheWhere = "on this phone"
 	want.NamesHeldCount = 20_000
 	want.HolderStatementCount = 128
+	want.QueueByteCount = 4 * 1024 * 1024 * 1024
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}
@@ -114,6 +113,7 @@ func TestWorkerEvsSettingsMatchDesign(t *testing.T) {
 	want.NamesCacheWhere = "in this browser"
 	want.NamesHeldCount = 20_000
 	want.HolderStatementCount = 128
+	want.QueueByteCount = 1024 * 1024 * 1024
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}

@@ -65,7 +65,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 	world.install()
 	authority := &testTeamAgentsAuthority{testBridgeFileAuthority: &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: net}}
 	t.Cleanup(sidecar.InstallAuthority(authority))
-	config := &ConfigClient{}
+	config := &ConfigClient{wake: make(chan struct{}, 1), position: NewMonitorValue(net.log.Pin().GetVersion())}
 	config.configLog.Store(net.log)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -80,7 +80,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 	sidecar.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
 	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	store := storeOf(t, instance, testNetworkId, teamAgentsName)
-	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
+	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[teamAgentLinkKey]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
 		store: func() (SidecarStore, error) { return store, nil }}
 	keeper.ctx, keeper.cancel = context.WithCancel(ctx)
 	world.answers = newTestGuestAnswers(t)
@@ -471,12 +471,17 @@ func TestTeamAgentEndInABrowserTakesThePersonsKey(t *testing.T) {
 func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	world := newTestTeamAgents(t)
 	keeper := world.keeper(t)
+	// why it gave no access yet, which is said in the log
+	said := []error{}
 	wakes := func() (posts int, again time.Duration) {
 		t.Helper()
 		before := len(world.api.posts)
+		said = nil
 		for range 5 {
-			// that it gives no access yet is said in the log
-			again, _ = keeper.presentGranted(t.Context())
+			var err error
+			if again, err = keeper.presentGranted(t.Context()); err != nil {
+				said = append(said, err)
+			}
 			world.install()
 		}
 		return len(world.api.posts) - before, again
@@ -492,22 +497,23 @@ func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	if request := world.request(t); request == nil || request.State != DirectoryRequestApproved || !request.Landing {
 		t.Errorf("while nobody knows, the request reads %+v", request)
 	}
-	world.clock.advance(teamAgentTryWait - time.Second)
+	// the log's time moves with the device's: api dates what it takes by its own
+	world.advance(teamAgentTryWait - time.Second)
 	if posts, _ := wakes(); posts != 0 {
 		t.Errorf("%d posts before the wait was over", posts)
 	}
-	world.clock.advance(time.Second)
+	world.advance(time.Second)
 	if posts, again := wakes(); posts == 0 || posts > first || again != 2*teamAgentTryWait {
 		t.Errorf("after the first wait %d posts, the first try made %d, the next in %s", posts, first, again)
 	}
-	world.clock.advance(teamAgentTryWait)
+	world.advance(teamAgentTryWait)
 	if posts, _ := wakes(); posts != 0 {
 		t.Errorf("%d posts though the second wait is longer", posts)
 	}
 	world.api.answers = nil
-	world.clock.advance(teamAgentTryWait)
-	if _, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
-		t.Errorf("once api answers there is no access, the next in %s", again)
+	world.advance(teamAgentTryWait)
+	if posts, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
+		t.Errorf("once api answers there is no access after %d posts, the next in %s: %v (the log: %v)", posts, again, said, world.api.refused)
 	}
 	if wait := teamAgentTryWaitOf(1000); wait != teamAgentTryWaitMax {
 		t.Errorf("the wait grows to %s", wait)
@@ -523,8 +529,13 @@ func TestTeamAgentGrantIsGivenUp(t *testing.T) {
 		world.api.answers = append(world.api.answers, "dropped")
 	}
 	world.gate.approve(t, world.asked(t, TeamAgentLevelPrompt), world.net.owner, world.net.ownerMemberId)
-	if again, _ := keeper.presentGranted(t.Context()); again != teamAgentTryWait || len(world.api.posts) == 0 {
+	again, err := keeper.presentGranted(t.Context())
+	if again != teamAgentTryWait || len(world.api.posts) == 0 {
 		t.Fatalf("%d posts, the next in %s", len(world.api.posts), again)
+	}
+	// what the log is told of the wait names its cause
+	if unconfirmed := (*AclGrantUnconfirmedError)(nil); !errors.As(err, &unconfirmed) {
+		t.Errorf("an access that isn't filed yet is said to wait for %v", err)
 	}
 	world.clock.advance(48 * time.Hour)
 	posts := len(world.api.posts)
@@ -560,15 +571,17 @@ func TestTeamAgentPageOfAClosedSession(t *testing.T) {
 	if err != nil || len(list.Agents) != 1 || !list.Agents[0].Own || list.Agents[0].Name != "notes" {
 		t.Errorf("the person's own given session isn't in the list: %+v, %v", list, err)
 	}
-	// the session is closed for good, and one on another device gets its name: the answer that waits still has its page
+	// the session is closed for good, and once its name is free one on another device gets it: the answer that waits still has its page
 	if _, err := world.cards.client(world.net.owner.sidecarId).Retire(t.Context(), "notes"); err != nil {
 		t.Fatal(err)
 	}
 	if page, err = world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || len(page.Access) != 1 || len(page.Answers) != 1 {
 		t.Fatalf("the retired session's page is %+v, %v", page, err)
 	}
-	if _, err := world.cards.client(world.cards.phone).Register(t.Context(), &AgentRegisterArgs{Name: "notes", Harness: agentsHarnessName("1.2.3"), Model: "local-gemma"}); err != nil {
-		t.Fatal(err)
+	// a retired session keeps its name from every other device for NameReuseAfter
+	world.cards.clock.Set(world.cards.clock.Now().Add(world.cards.settings.NameReuseAfter + time.Second))
+	if other, err := world.cards.client(world.cards.phone).Register(t.Context(), &AgentRegisterArgs{Name: "notes", Harness: agentsHarnessName("1.2.3"), Model: "local-gemma"}); err != nil || other.Name != "notes" {
+		t.Fatalf("the other device's session is %+v, %v", other, err)
 	}
 	if page, err = world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || !page.Here || page.AgentId != world.ref.AgentId || len(page.Answers) != 1 {
 		t.Fatalf("the page of the answer whose session's name another has is %+v, %v", page, err)
@@ -583,7 +596,7 @@ func TestTeamAgentPageOfAClosedSession(t *testing.T) {
 	if told := world.answers.toldOf(t, guest); told.State != TeamAgentAnswerSent || told.Text != "hello" {
 		t.Errorf("the guest is told %+v", told)
 	}
-	if page, err := world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || page.Here {
+	if page, err := world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || page.Here || page.AgentId == world.ref.AgentId {
 		t.Errorf("with no answer left, the page of the other device's session is %+v, %v", page, err)
 	}
 	if _, err := world.sidecar.TeamAgentPage(t.Context(), "drafts"); !errors.Is(err, ErrTeamAgentGone) {

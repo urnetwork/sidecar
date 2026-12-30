@@ -253,3 +253,6 @@ func (self *Call) HasInput() bool { return self.hasInput }
 
 // The time now in the script's zone, as date has it.
 func (self *Call) Now() time.Time { return self.now().In(self.zone()) }
+
+// Runs another command with this one's streams, and answers its status.
+func (self *Call) Run(ctx context.Context, args ...string) int { return self.run(ctx, args, nil) }

@@ -47,6 +47,11 @@ type testAttestSchemeVectors struct {
 		Nonce                 string `json:"nonce"`
 		E2ePublicKey          string `json:"e2e_public_key"`
 		CertificateSpkiSha256 string `json:"certificate_spki_sha256"`
+		ImageSha256           string `json:"image_sha256"`
+		ChuteId               string `json:"chute_id"`
+		ConfigId              string `json:"config_id"`
+		GpuEvidence           string `json:"gpu_evidence"`
+		NvswitchEvidence      string `json:"nvswitch_evidence"`
 		ReportData            string `json:"report_data"`
 		GpuNonce              string `json:"gpu_nonce"`
 	} `json:"chutes_e2e"`
@@ -151,11 +156,13 @@ func TestAttestSchemeEnclaveSshSetupVectors(t *testing.T) {
 	}
 }
 
-// chutes-e2e-v1's report data and the nonce its GPUs answer.
+// chutes-e2e-v1's report data and the nonce its GPUs answer. No part of the workload can change without the report data.
 func TestAttestSchemeChutesE2eVectors(t *testing.T) {
 	for _, vector := range testAttestSchemeVectorsRead(t).ChutesE2e {
 		nonce, key := testAttestHex(t, vector.Nonce), testAttestHex(t, vector.E2ePublicKey)
-		reportData, err := AttestReportDataChutesE2e(nonce, key, testAttestHex(t, vector.CertificateSpkiSha256))
+		workload := AttestChutesWorkload{ImageSha256: [32]byte(testAttestHex(t, vector.ImageSha256)), ChuteId: vector.ChuteId, ConfigId: vector.ConfigId,
+			GpuEvidence: vector.GpuEvidence, NvswitchEvidence: vector.NvswitchEvidence}
+		reportData, err := AttestReportDataChutesE2e(nonce, key, &workload, testAttestHex(t, vector.CertificateSpkiSha256))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,8 +170,21 @@ func TestAttestSchemeChutesE2eVectors(t *testing.T) {
 			t.Errorf("%s: report data %x", vector.Name, reportData)
 		}
 		gpuNonce := attestChutesGpuNonce(nonce, key)
-		if hex.EncodeToString(gpuNonce[:]) != vector.GpuNonce || !bytes.Equal(gpuNonce[:], reportData[:32]) {
+		if hex.EncodeToString(gpuNonce[:]) != vector.GpuNonce {
 			t.Errorf("%s: GPU nonce %x", vector.Name, gpuNonce)
+		}
+		for name, edit := range map[string]func(workload *AttestChutesWorkload){
+			"the image":                func(workload *AttestChutesWorkload) { workload.ImageSha256[31] ^= 1 },
+			"the chute":                func(workload *AttestChutesWorkload) { workload.ChuteId += "x" },
+			"the configuration":        func(workload *AttestChutesWorkload) { workload.ConfigId += "x" },
+			"the GPUs' evidence":       func(workload *AttestChutesWorkload) { workload.GpuEvidence += " " },
+			"the NVSwitches' evidence": func(workload *AttestChutesWorkload) { workload.NvswitchEvidence += " " },
+		} {
+			other := workload
+			edit(&other)
+			if changed, err := AttestReportDataChutesE2e(nonce, key, &other, testAttestHex(t, vector.CertificateSpkiSha256)); err != nil || changed == reportData {
+				t.Errorf("%s: %s changed and the report data did not: %v", vector.Name, name, err)
+			}
 		}
 	}
 }
@@ -173,6 +193,12 @@ func TestAttestSchemeChutesE2eVectors(t *testing.T) {
 // error, never a report data made of nothing.
 func TestAttestSchemeInputsRefused(t *testing.T) {
 	thirtyTwo := bytes.Repeat([]byte{0x01}, 32)
+	workload := &AttestChutesWorkload{ChuteId: "chute", ConfigId: "config", GpuEvidence: "[]", NvswitchEvidence: "[]"}
+	workloadWithout := func(edit func(workload *AttestChutesWorkload)) func() error {
+		other := *workload
+		edit(&other)
+		return func() error { _, err := AttestReportDataChutesE2e(thirtyTwo, thirtyTwo, &other, thirtyTwo); return err }
+	}
 	keys := &AttestEnclaveKeys{Provisioning: thirtyTwo, SshHost: thirtyTwo, Identity: thirtyTwo, Client: thirtyTwo, Reader: thirtyTwo}
 	refusals := []func() error{
 		func() error { _, err := AttestEnclaveKeysSha256(nil); return err },
@@ -200,8 +226,16 @@ func TestAttestSchemeInputsRefused(t *testing.T) {
 			return err
 		},
 		func() error { _, err := AttestReportDataEnclaveSshSetup(thirtyTwo, nil, thirtyTwo); return err },
-		func() error { _, err := AttestReportDataChutesE2e(thirtyTwo, nil, thirtyTwo); return err },
-		func() error { _, err := AttestReportDataChutesE2e(thirtyTwo, thirtyTwo, thirtyTwo[:31]); return err },
+		func() error { _, err := AttestReportDataChutesE2e(thirtyTwo, nil, workload, thirtyTwo); return err },
+		func() error {
+			_, err := AttestReportDataChutesE2e(thirtyTwo, thirtyTwo, workload, thirtyTwo[:31])
+			return err
+		},
+		func() error { _, err := AttestReportDataChutesE2e(thirtyTwo, thirtyTwo, nil, thirtyTwo); return err },
+		workloadWithout(func(workload *AttestChutesWorkload) { workload.ChuteId = "" }),
+		workloadWithout(func(workload *AttestChutesWorkload) { workload.ConfigId = "" }),
+		workloadWithout(func(workload *AttestChutesWorkload) { workload.GpuEvidence = "" }),
+		workloadWithout(func(workload *AttestChutesWorkload) { workload.NvswitchEvidence = "" }),
 	}
 	for i, refusal := range refusals {
 		if err := refusal(); !errors.Is(err, ErrAttestSchemeInput) {

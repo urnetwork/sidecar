@@ -15,7 +15,8 @@
 // autogroup:public or accounts or with open routes (the owner's answer to tls-signin-plan-open-publish-approval,
 // QD-1506; invited stays as members), needs an admin's approval
 // whatever the rule says, except that a touched member who approves as autogroup:dst-owner meets it for reach to a
-// device it owns or sponsors (owner decision 180). An Owner's or Admin's approval meets the clause wherever it
+// device it owns or sponsors (owner decision 180) and for one agent on a device of theirs (§7.9's agent_requests, which
+// that person alone answers). An Owner's or Admin's approval meets the clause wherever it
 // applies, but counts toward k only as any approver's does, where the rule's approvers name it (the owner's answer to
 // acl-m6-05-admin-alone-reach, QD-863): autogroup:admin, a user or group listing the member, another role autogroup
 // it holds, or an owner slot that resolves to autogroup:admin because no one owner or sponsor stands, as

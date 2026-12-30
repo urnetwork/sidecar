@@ -35,6 +35,9 @@
 // Across path epochs: a version written in an epoch the request names no token path in is answered with its
 // statement alone, which the reader takes as E4 when its push id is the prev_push_id the newer version names, and
 // asks again naming that statement's epoch (evs_epoch_read.go), one more round per epoch boundary the walk crosses.
+// The walk's reads share the floor they gather: a removed path leaves no record to keep it, and without it a read that
+// evs answers from a cached head, which lists its sources for some minutes after the copy dropped them, would look the
+// name up in its parent's table, find no row and end the walk below the removal.
 //
 // Format 1's versions are all kept, so each reads state kept. A format-2 reader reports each version's versioning and
 // reads a replaced versionless version as collected once evs answers so (EVS2-M10-18); when that is the first version
@@ -112,7 +115,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 	}
 	version, expectPushId, expectCommit := step.version, step.expectPushId, step.expectCommit
 	below, belowCommit, impliedRemoval := step.below, step.belowCommit, step.impliedRemoval
-	wholeLineage, newer := step.wholeLineage, step.newer
+	wholeLineage, newer, floor := step.wholeLineage, step.newer, step.floor
 	versionCount := self.client.settings.HistoryVersionCount
 	if 0 < args.VersionCount {
 		versionCount = min(versionCount, args.VersionCount)
@@ -142,11 +145,12 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 		if versionCount <= len(history.Versions) {
 			history.next = &evsHistoryStep{
 				version: version, expectPushId: expectPushId, expectCommit: expectCommit,
-				below: below, belowCommit: belowCommit, impliedRemoval: impliedRemoval, wholeLineage: wholeLineage, newer: newer,
+				below: below, belowCommit: belowCommit, impliedRemoval: impliedRemoval, wholeLineage: wholeLineage, floor: floor,
+				newer: newer,
 			}
 			break
 		}
-		path := &evsReadPath{path: args.Path, token: token, version: version}
+		path := &evsReadPath{path: args.Path, token: token, version: version, walkFloor: floor}
 		if version != 0 {
 			path.commitVersion, path.prevPushId = expectCommit, expectPushId
 		}
@@ -159,6 +163,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			return nil, err
 		}
 		result.objects.close()
+		floor = path.floor
 		if history.HeadVersion == 0 {
 			history.HeadVersion = result.head.Version
 		}
@@ -346,8 +351,9 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			}
 			continue
 		}
-		if verified.Drop != nil && verified.Drop.Withheld {
-			// evs withheld a dropped version's entry, and with it the version it replaces: below it by number alone
+		if verified.Drop != nil && verified.Drop.Withheld || verified.Lacking != nil && verified.Lacking.Withheld {
+			// evs withheld the entry of a version that a DROP took or that came back as zeros, and with it the version it
+			// replaces: below it by number alone
 			version = entry.GetVersion() - 1
 			expectPushId, expectCommit = nil, 0
 			below, belowCommit, impliedRemoval = true, verified.CommitVersion, 0

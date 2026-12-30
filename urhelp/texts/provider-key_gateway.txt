@@ -1,0 +1,21 @@
+ur provider-key gateway: let Codex or Claude Code spend from a key
+
+on lets that program on this computer use the key through ur, up to the key's
+limit, which it has to have. A full encrypted copy of the calls is kept in your
+own storage. off stops it at once. ur asks for your yes.
+
+Options:
+  --harness=<h>  the program: codex or claude
+  on             let it use the key
+  off            stop it
+
+Examples:
+  ur provider-key gateway openaikey --harness=claude on
+      Claude Code can spend from your OpenAI key
+  ur provider-key gateway openaikey --harness=claude off
+      it can't any more
+
+See also:
+  ur install
+  ur provider-key limit
+  ur plan gateway

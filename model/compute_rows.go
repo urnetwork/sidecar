@@ -57,7 +57,8 @@ type ComputeLot struct {
 	CreateTime       time.Time
 	// A promotion's lapse; nil for the rest.
 	ExpireTime *time.Time
-	// A refund's or a chargeback's.
+	// A refund's or a chargeback's; the row's chargeback says which (computeLotChargebackMigrations), which only
+	// ComputeChargebackSuspendedInTx asks.
 	ReversedTime *time.Time
 	// What of a promotion was left at its expire time.
 	LapsedNanoUsd *int64

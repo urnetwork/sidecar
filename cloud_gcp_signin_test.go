@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Google sign-in for setup against FakeGcp (STORAGE-814 T66; DESIGN-COMPUTE.md §11.3's setup sign-in, §25.5; DESIGN-UI
 // CL2): the request asks cloud-platform alone and no refresh token, the redirect's checks, and the token held in

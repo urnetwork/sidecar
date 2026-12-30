@@ -269,6 +269,11 @@ func testShownApproval(request *StoredApprovalRequest) *SidecarRequestDecision {
 	return &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}
 }
 
+// A denial of request as it is now, in the same way.
+func testShownDenial(request *StoredApprovalRequest) *SidecarRequestDecision {
+	return &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}
+}
+
 // The decision filed last, parsed.
 func (self *testApproverWorld) lastDecision() *StoredApprovalDecision {
 	self.t.Helper()

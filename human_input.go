@@ -328,8 +328,9 @@ func (self *HumanInput) dropEnded(id Id) {
 	}
 }
 
-// Ends every run the broker holds a value or a wait for.
-func (self *HumanInput) endRuns() {
+// Ends every run the broker holds a value or a wait for, as its host does once the device's enrollment or the host itself
+// ends.
+func (self *HumanInput) EndRuns() {
 	if self == nil {
 		return
 	}
@@ -637,6 +638,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	stop := self.settings.Clock.AfterFunc(deadline.Sub(now), cancel)
 	defer stop()
 	var answer *HumanInputAnswer
+	resume := ctx.Err
 	if pending != nil {
 		answer, err = pending.take(wait, self, run, &request)
 	} else {
@@ -660,11 +662,13 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 				self.recordUnfilled(ctx, &request, harnessHumanWhyEnded)
 			}
 		}()
+		// PromptTimeout is the person's time (DESIGN-COMPUTE 37.15), and a held call's own limit is far shorter
+		resume = programImportWait(ctx)
 		answer, err = self.ask(wait, run, request)
 		cancelled = errors.Is(err, ErrHumanInputDeclined)
 	}
 	defer answer.clear()
-	if wait.Err() != nil || !self.settings.Clock.Now().Before(deadline) {
+	if resume() != nil || wait.Err() != nil || !self.settings.Clock.Now().Before(deadline) {
 		return nil, ErrHumanInputDeclined
 	}
 	if errors.Is(err, ErrHumanInputDeclined) {

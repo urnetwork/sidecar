@@ -12,24 +12,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A computer's address for outside assistants, in the form that a server takes.
-const testAssistantHost = "assistant-testtesttesttest.net.example"
+// A computer's address for outside assistants, in the form that a server takes, and its label there.
+const (
+	testAssistantLabel = "assistant-testtesttesttest"
+	testAssistantHost  = testAssistantLabel + ".net.example"
+)
 
 func newTestAssistantUse() *AssistantUse {
-	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "claude.ai", SidecarId: NewId(), Address: "https://" + testAssistantHost + "/mcp",
+	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "assistant.example", SidecarId: NewId(), Address: "https://" + testAssistantHost + AssistantMcpPath,
 		Areas: []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
-}
-
-// The action that asks for it, which also changes things where changes is set.
-func testAssistantUseAction(t *testing.T, changes bool) *StoredCanonicalAction {
-	t.Helper()
-	use := newTestAssistantUse()
-	use.Change = changes
-	stored, err := NewAssistantUseAction(use)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return stored
 }
 
 // What is asked is what is stored, and the card says all of it: who, where it goes, what it may do, until when and the code.
@@ -66,7 +57,8 @@ func TestAssistantUseIsWhatIsAsked(t *testing.T) {
 		"no end":              func(use *AssistantUse) { use.Days = 0 },
 		"no code":             func(use *AssistantUse) { use.Code = "" },
 		"no computer":         func(use *AssistantUse) { use.SidecarId = Id{} },
-		"a site that is none": func(use *AssistantUse) { use.Site = "claude.ai/evil" },
+		"a site that is none": func(use *AssistantUse) { use.Site = "assistant.example/evil" },
+		"another address":     func(use *AssistantUse) { use.Address = "https://assistant-x.net.example" + AssistantMcpPath },
 	} {
 		other := newTestAssistantUse()
 		change(other)
@@ -112,17 +104,17 @@ func assistantTestNotes(stored *StoredCanonicalAction) []string {
 func TestAssistantRedirectSite(t *testing.T) {
 	settings := DefaultAssistantUseSettings()
 	for redirect, site := range map[string]string{
-		"https://claude.ai/api/mcp/auth_callback": "claude.ai",
-		"https://chatgpt.com/connector/oauth/abc": "chatgpt.com",
-		"http://127.0.0.1:8765/callback":          AssistantSiteThisComputer,
-		"http://localhost:8765/callback":          AssistantSiteThisComputer,
-		"cursor://anysphere.cursor-mcp/oauth":     "cursor://",
+		"https://assistant.example/api/mcp/auth_callback": "assistant.example",
+		"https://chat.example/connector/oauth/abc":        "chat.example",
+		"http://127.0.0.1:8765/callback":                  AssistantSiteThisComputer,
+		"http://localhost:8765/callback":                  AssistantSiteThisComputer,
+		"cursor://anysphere.cursor-mcp/oauth":             "cursor://",
 	} {
 		if read, err := AssistantRedirectSite(redirect, settings); err != nil || read != site {
 			t.Errorf("%s goes to %q, %v", redirect, read, err)
 		}
 	}
-	for _, redirect := range []string{"", "http://claude.ai/callback", "javascript:alert(1)", "data:text/html,x", "https://user@claude.ai/x", "https://claude.ai/x#part",
+	for _, redirect := range []string{"", "http://assistant.example/callback", "javascript:alert(1)", "data:text/html,x", "https://user@assistant.example/x", "https://assistant.example/x#part",
 		"https://10.0.0.1/x", "https://localhost/x", "file:///etc/passwd", "/callback"} {
 		if site, err := AssistantRedirectSite(redirect, settings); err == nil {
 			t.Errorf("%q goes to %q", redirect, site)

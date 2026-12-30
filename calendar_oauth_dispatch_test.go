@@ -19,31 +19,40 @@ import (
 )
 
 // A test's connections: one account on the fake, its calls carrying a bearer token the fake takes, its issuer and
-// subject what the test says; Google's front unless microsoft is set.
+// subject what the test says, or connectionIdAccounts for a connection it names; Google's front unless microsoft is set.
 type testCalendarOauthConnections struct {
 	fake      *computetest.FakeCalendarServer
 	token     string
 	account   *sidecar.CalendarConnectionAccount
 	microsoft bool
+	// what the service's definition asks before an agent's change
+	confirm              sidecar.ServiceConfirmRule
+	connectionIdAccounts map[sidecar.Id]*sidecar.CalendarConnectionAccount
+}
+
+func (self *testCalendarOauthConnections) accountOf(connectionId *sidecar.Id) *sidecar.CalendarConnectionAccount {
+	account := *self.account
+	if connectionId != nil && self.connectionIdAccounts[*connectionId] != nil {
+		account = *self.connectionIdAccounts[*connectionId]
+	}
+	return &account
 }
 
 func (self *testCalendarOauthConnections) Open(ctx context.Context, link *sidecar.CalendarLink, ask func(context.Context, *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error)) (*sidecar.CalendarOauthCall, error) {
-	account := *self.account
 	host, service := computetest.FakeCalendarGoogleHost, "google"
 	if self.microsoft {
 		host, service = computetest.FakeCalendarGraphHost, "microsoft"
 	}
 	return &sidecar.CalendarOauthCall{Doer: &testCalendarOauthDoer{client: self.fake.HttpClient(), token: self.token},
-		Host: host, Definition: &sidecar.ServiceDefinition{Id: service, ModelRule: sidecar.ServiceModelAny}, Account: &account}, nil
+		Host: host, Definition: &sidecar.ServiceDefinition{Id: service, ModelRule: sidecar.ServiceModelAny, Confirm: self.confirm}, Account: self.accountOf(link.Connection)}, nil
 }
 
 func (self *testCalendarOauthConnections) Find(context.Context, sidecar.CalendarLinkForm, string) (*sidecar.CalendarOauthConnection, error) {
 	return nil, sidecar.ErrCalendarLinkNoConnection
 }
 
-func (self *testCalendarOauthConnections) Account(context.Context, sidecar.Id) (*sidecar.CalendarConnectionAccount, string, error) {
-	account := *self.account
-	return &account, "ada@calendar.example", nil
+func (self *testCalendarOauthConnections) Account(_ context.Context, connectionId sidecar.Id) (*sidecar.CalendarConnectionAccount, string, error) {
+	return self.accountOf(&connectionId), "ada@calendar.example", nil
 }
 
 // A google link's write approved and dispatched, its target bound to the connection; one whose connection's subject

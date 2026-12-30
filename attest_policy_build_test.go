@@ -161,6 +161,11 @@ func testAttestSearchDisclosures(t *testing.T) []*ComputePolicyDisclosureChange 
 	return changes
 }
 
+// The text that testAttestServicesLine's service needs.
+func testAttestServiceDisclosures() []*ComputePolicyDisclosureChange {
+	return []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("connect:google", 1, 0, 14, "google one")}}
+}
+
 func testAttestServicesLine(t *testing.T) json.RawMessage {
 	t.Helper()
 	definition, err := os.ReadFile(filepath.Join("testdata", "oauth", "definitions", "google.json"))
@@ -444,7 +449,7 @@ func TestPolicyBuilderAppliesChanges(t *testing.T) {
 				{Provider: "teetest", Model: "test-model-70b", ProviderModelId: "chute-test-0003"},
 			},
 			Search:      testAttestSearchLine(t),
-			Disclosures: testAttestSearchDisclosures(t),
+			Disclosures: append(testAttestSearchDisclosures(t), testAttestServiceDisclosures()...),
 			Services:    testAttestServicesLine(t),
 			Custody:     []*ComputePolicyCustody{{Provider: "teetest", Registry: "test-registry", Chips: []*ComputePolicyChip{chip}}},
 			Revoke: &ComputePolicyRevoked{
@@ -692,7 +697,7 @@ func TestRemoteCatalogHarnessStrengthUsesCurrentVerifiedPolicy(t *testing.T) {
 	direct.Providers[0].Model("test-model-35b").HarnessStrength = HarnessStrengthWeak
 	// a policy of the tests' own, over the vectors' made-up values, which the pipeline builds for nobody
 	next := testAttestVectorNext(t, active, &ComputePolicyChangeSet{
-		Models: []*ComputePolicyModelChange{{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002"}},
+		Models: []*ComputePolicyModelChange{{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002", GpuCount: 8}},
 		Direct: direct,
 	}, world.clock.Now())
 	if _, err := world.policyStore.Offer(next, testAttestSignAt(t, world.keys.release, ComputePolicyNamespace, next, world.clock.Now())); err != nil {
@@ -728,7 +733,7 @@ func TestPolicyBuilderPutsAndRemovesPlans(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	changes := testAttestFirstChanges()
 	changes.Search = testAttestSearchLine(t)
-	changes.Disclosures = append(changes.Disclosures, testAttestSearchDisclosures(t)...)
+	changes.Disclosures = append(append(changes.Disclosures, testAttestSearchDisclosures(t)...), testAttestServiceDisclosures()...)
 	changes.Services = testAttestServicesLine(t)
 	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {

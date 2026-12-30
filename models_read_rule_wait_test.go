@@ -86,6 +86,39 @@ func TestMcpModelReadRuleWaitsForTheHeadsPolicy(t *testing.T) {
 	}
 }
 
+// The install ends the wait by itself, on a clock that nobody moves.
+func TestMcpModelReadRuleHearsTheInstall(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	clock := newHarnessTestClock()
+	clock.now = testAttestNow
+	fixture.core.clock = clock
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	if !fixture.core.computePolicyInstalling() {
+		t.Fatal("the fixture's head is not ahead of its policy")
+	}
+	answered, waits := make(chan error, 1), clock.armed
+	go func() {
+		_, err := fixture.core.settledMcpReadRule(t.Context(), fixture.core.Identity(), &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}, nil)
+		answered <- err
+	}()
+	select {
+	case <-waits:
+	case err := <-answered:
+		t.Fatalf("the read didn't wait for the policy: %v", err)
+	}
+	fixture.compileACL()
+	select {
+	case err := <-answered:
+		if err != nil {
+			t.Fatalf("once the policy was installed: %v", err)
+		}
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the read stands still though its policy is installed")
+	}
+}
+
 // A model call made between a statement and the policy compiled from it is judged by that policy, and not refused for
 // the moment between (MODEL-9, whose terminal asks as another device's sign-in lands). It fails closed where the policy
 // never comes, and a device without any is refused at once.

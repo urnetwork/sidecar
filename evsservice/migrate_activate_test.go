@@ -87,7 +87,19 @@ func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
 	world.designated, world.owners = []sidecar.Id{fixture.adminId}, []sidecar.Id{fixture.adminId}
 	fixture.engine.deps.GateViews = world
 	// its own device placed the copy
-	fixture.engine.places.Remember(check.repoId, &sidecar.EvsRepoPlace{ClusterId: "meta-1", CreatorSidecarId: fixture.adminId})
+	place := &sidecar.EvsRepoPlace{ClusterId: "meta-1", CreatorSidecarId: fixture.adminId}
+	placeBytes, err := place.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := fixture.cluster.Head(fixture.ctx, sidecar.EvsPlaceKey(check.repoId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfMatch(fixture.ctx, sidecar.EvsPlaceKey(check.repoId), info.Etag, placeBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+	fixture.engine.places.Remember(check.repoId, place)
 	fixture.putRepoObject(&protocol.EvsRepoObject{
 		State: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, MigrationId: fixture.migrationId.Bytes(),
 		MigrationSourceGenesis: world.genesis[:],
@@ -571,6 +583,7 @@ func TestMigrateActivationKeepsTheFormItWasProvedOver(t *testing.T) {
 	}
 	put(2, activated)
 	path := world.activationPath(world.activationDigest())
+	// the copy opens as what its own device filed of it before the merge's entry (decision 1439)
 	for _, method := range []string{http.MethodPut, http.MethodPost, http.MethodPost, http.MethodGet} {
 		if response := world.call(world.token, method, path, nil); response.Code != http.StatusOK {
 			t.Fatalf("%s of an activation over the second form: %d %s", method, response.Code, refusalOf(t, response).GetCode())
@@ -756,8 +769,9 @@ func (self *ownStoreTestGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthVi
 	return self.view, EvsAuthAllowed
 }
 
-// A store that a device holds has no designation for what comes into it, and takes a repo from each device of the network's
-// own that administers it. Ours takes none without a designation, whatever the device kept.
+// A store that a device holds has no designation for what comes into it, an island that joins or an export that comes back,
+// and takes a repo from each device of the network's own that administers it. Ours takes none without a designation, whatever
+// the device kept.
 func TestMigrateMergeArrivalAtHomeNeedsNoDesignation(t *testing.T) {
 	repoId, admin := testId("repo of a second device"), testId("second device")
 	genesis := sha256.Sum256([]byte("the second device's log"))
@@ -813,6 +827,11 @@ func TestMigrateMergeOpensAtHomeForItsOwnDevice(t *testing.T) {
 		t.Fatalf("filed: %d", response.Code)
 	}
 	requireRefusal(t, world.call(other, http.MethodPost, opens, nil), http.StatusConflict, missing)
+	// what evs holds opens for another device by an entry alone
+	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, missing)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("another device moved the copy to %s", state)
+	}
 	world.engine.deps.HeldByDevice = false
 	requireRefusal(t, world.call(world.token, http.MethodPost, opens, nil), http.StatusConflict, missing)
 	world.engine.deps.HeldByDevice = true

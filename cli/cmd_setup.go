@@ -3,7 +3,10 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,6 +55,22 @@ func urSetupHasState(cli *urCli) bool {
 	}
 	_, err = os.Lstat(filepath.Join(state, "sidecar.json"))
 	return err == nil
+}
+
+// Whether the instance's own file names a network that it is in. One that can't be read may.
+func urSetupHasNetwork(cli *urCli) bool {
+	state, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return false
+	}
+	content, err := os.ReadFile(filepath.Join(state, "sidecar.json"))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	document := &struct {
+		Networks []json.RawMessage `json:"networks"`
+	}{}
+	return json.Unmarshal(content, document) != nil || 0 < len(document.Networks)
 }
 
 // Ask the instance's daemon where it is signed in. An auto-spawned daemon ends when it is idle, so an instance that

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -798,7 +799,7 @@ func TestThreadDropLeavesIgnoredFilesUnread(t *testing.T) {
 	}
 	_, was, _ := threadDropChangeOf(stood, nil)
 	// a disk counts its times in ticks, so the write is made again until it is in a later one
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); ; runtime.Gosched() {
 		threadTestWrite(t, linked, "first.cache", "4321\n")
 		if err := os.Chtimes(name, stood.ModTime(), stood.ModTime()); err != nil {
 			t.Fatal(err)

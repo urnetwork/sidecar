@@ -141,6 +141,7 @@ func TestEvsCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: "evs rules " + id + " allow " + id + " docs", want: []string{"rules", "client"}, ends: true},
 			{line: "evs rules " + id + " set " + rules, want: []string{"rules", "client"}, ends: true},
 			{line: "evs rules " + id + " lift", want: []string{"rules", "client"}, ends: true},
+			{line: "evs rules " + id + " reset main", want: []string{"rules", "client"}, ends: true},
 			{line: "evs reseed " + id + " --place", want: []string{"place", "reseed"}},
 			{line: "mount add /home/dana/notes", want: []string{"standing", "client"}, ends: true},
 			{line: "mount add /home/dana/notes --repo=" + id, want: []string{"client"}, ends: true},

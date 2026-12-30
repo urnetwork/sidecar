@@ -1,0 +1,13 @@
+ur unlock: open ur's keys on this computer
+
+Your computer's key store opens them where it holds them, and may ask you in its
+own way, such as a fingerprint. Otherwise ur asks for your pass in the terminal.
+
+Examples:
+  ur unlock
+      opens them, and asks for your pass if it needs it
+
+See also:
+  ur lock
+  ur keychain pass
+  ur status

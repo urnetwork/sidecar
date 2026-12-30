@@ -1,0 +1,17 @@
+ur jj bookmark create: make a new bookmark
+
+A name that is there already is refused; ur jj bookmark set moves it.
+
+Options:
+  <name>  the new name; more than one are fine
+  -r <rev>  the change to name; the current one if left out
+
+Examples:
+  ur jj bookmark create porch-lights
+      names the current change
+  ur jj bookmark create porch-lights -r @-
+      names the one before it
+
+See also:
+  ur jj bookmark set
+  ur jj git push

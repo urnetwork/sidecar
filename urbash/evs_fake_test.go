@@ -36,8 +36,10 @@ type fakeEvs struct {
 	lastPush   uint64
 	asked      []int
 	refuses    error
-	statCount  int
-	listCount  int
+	// Why nobody can say which repositories there are.
+	reposErr  error
+	statCount int
+	listCount int
 }
 
 type fakeFile struct {
@@ -100,7 +102,7 @@ func (self *fakeEvs) text(repoId string, name string) string {
 	return "(none)"
 }
 
-func (self *fakeEvs) Repos(context.Context) ([]*Repo, error) { return self.repos, nil }
+func (self *fakeEvs) Repos(context.Context) ([]*Repo, error) { return self.repos, self.reposErr }
 
 func (self *fakeEvs) List(_ context.Context, place *Place) ([]*Entry, error) {
 	defer time.Sleep(self.answerTime)
@@ -508,5 +510,15 @@ func TestALateAnswerIsNotKeptOverASave(t *testing.T) {
 		if got := runOver(t, evs, one.script); got.stdout != one.stdout || got.stderr != "" || got.err != nil {
 			t.Errorf("%s\n got %q\nwant %q\nsaid %q, %v", one.script, got.stdout, one.stdout, got.stderr, got.err)
 		}
+	}
+}
+
+// What a command does beside the network's files needs no network: it neither fails nor says a word of it.
+func TestACommandWithoutItsFilesNeedsNoNetwork(t *testing.T) {
+	evs := newFakeEvs()
+	evs.reposErr = errors.New("no network")
+	run := runOver(t, evs, "echo oil | tr o O > /tmp/a; cat /tmp/a; cat /evs/notes/todo.md; echo $?")
+	if run.stdout != "Oil\n1\n" || run.stderr != "cat: /evs/notes/todo.md: no network\n" {
+		t.Errorf("printed %q, said %q", run.stdout, run.stderr)
 	}
 }

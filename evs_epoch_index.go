@@ -275,6 +275,8 @@ func (self *evsListedNameIndex) createdAfterWalk(ctx context.Context, version ui
 				path := &EvsIndexedPath{Names: names, Kind: protocol.EvsEntryKind(row.GetKind()), Born: epoch}
 				if path.Kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
 					directories[path.Path()] = names
+					// the same push names what the new directory holds, in a delta after this one
+					byTokens[string(append(slices.Clone(change.TokenPath), child).Bytes())] = names
 				}
 				if version < statement.Version {
 					created = append(created, path)

@@ -10,13 +10,13 @@ import (
 )
 
 // The scripts of one session over a network, each a run of its own.
-type fakeSession struct {
+type scriptSession struct {
 	evs     *fakeEvs
 	folders *MadeFolders
 	said    []string
 }
 
-func (self *fakeSession) run(t *testing.T, script string) *fakeRun {
+func (self *scriptSession) run(t *testing.T, script string) *fakeRun {
 	t.Helper()
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 	status, err := Run(t.Context(), &Args{Evs: self.evs, Temporary: bash.NewMemoryFiles(bash.DefaultSettings(), time.Now), Dir: "/evs/notes", Now: time.Now, Stdout: stdout, Stderr: stderr,
@@ -28,7 +28,7 @@ func (self *fakeSession) run(t *testing.T, script string) *fakeRun {
 // in it.
 func TestAMadeFolderLastsAsLongAsItsSession(t *testing.T) {
 	evs := newFakeEvs()
-	session, other := &fakeSession{evs: evs, folders: &MadeFolders{}}, &fakeSession{evs: evs, folders: &MadeFolders{}}
+	session, other := &scriptSession{evs: evs, folders: &MadeFolders{}}, &scriptSession{evs: evs, folders: &MadeFolders{}}
 	if made := session.run(t, "mkdir garden_new"); made.status != 0 || made.stderr != "" {
 		t.Fatalf("mkdir answers %d, %s", made.status, made.stderr)
 	}
@@ -73,7 +73,7 @@ func TestMadeFoldersFollowWhatTheirSessionDoes(t *testing.T) {
 		{scripts: []string{"mkdir /tmp/x; mkdir 2026; mkdir -p 2026"}, stderr: "mkdir: cannot create directory '2026': File exists\n"},
 	} {
 		evs, stdout, stderr := newFakeEvs(), "", ""
-		run := &fakeSession{evs: evs, folders: &MadeFolders{}}
+		run := &scriptSession{evs: evs, folders: &MadeFolders{}}
 		for _, script := range one.scripts {
 			got := run.run(t, script)
 			stdout, stderr = stdout+got.stdout, stderr+got.stderr
@@ -82,7 +82,7 @@ func TestMadeFoldersFollowWhatTheirSessionDoes(t *testing.T) {
 			t.Errorf("%q\n got %q\nwant %q\nstderr %q\nsaid %q\npushed %q", one.scripts, stdout, one.stdout, stderr, run.said, evs.pushes)
 		}
 	}
-	alone := &fakeSession{evs: newFakeEvs()}
+	alone := &scriptSession{evs: newFakeEvs()}
 	alone.run(t, "mkdir x")
 	if gone := alone.run(t, "ls -d x"); gone.status == 0 || !slices.Equal(alone.said, []string{"the folder /evs/notes/x" + script}) {
 		t.Errorf("a script by itself says %q, and the next one sees %q", alone.said, gone.stdout)
@@ -92,7 +92,7 @@ func TestMadeFoldersFollowWhatTheirSessionDoes(t *testing.T) {
 // A file that somebody saves in the place of a made folder is that file.
 func TestAFileTakesAMadeFoldersPlace(t *testing.T) {
 	evs := newFakeEvs()
-	session := &fakeSession{evs: evs, folders: &MadeFolders{}}
+	session := &scriptSession{evs: evs, folders: &MadeFolders{}}
 	session.run(t, "mkdir x")
 	evs.put(notesId, "x", "a file\n")
 	if got := session.run(t, "cat x; ls -F"); got.stdout != "a file\n2026/\ntodo.md\nx\n" || got.stderr != "" {

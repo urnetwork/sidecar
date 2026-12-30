@@ -49,6 +49,8 @@ type edgeWorld struct {
 	// Set by a change: the LAN splice's dial, and the domain preambles name in place of dest.example.
 	lanDial         smtpedgeservice.SmtpLanDial
 	recipientDomain string
+	// Set by a change: what the engine says goes there.
+	log sidecar.Logger
 }
 
 // The world's network, standard and verified, mail enabled two days ago, sending from n1.root.example
@@ -121,7 +123,9 @@ func newEdgeWorld(t *testing.T, change func(world *edgeWorld)) *edgeWorld {
 	if self.verifierOff {
 		verifier = nil
 	}
-	service, err := smtpedgeservice.NewSmtpEdgeServiceWithDeps(ctx, host.ServiceHost(), store, verifier, &smtpedgeservice.SmtpEdgeDeps{
+	serviceHost := host.ServiceHost()
+	serviceHost.Log = self.log
+	service, err := smtpedgeservice.NewSmtpEdgeServiceWithDeps(ctx, serviceHost, store, verifier, &smtpedgeservice.SmtpEdgeDeps{
 		Gate:     self.gate,
 		Resolver: world,
 		Dialer:   world,

@@ -21,7 +21,6 @@ func evsTestAdmitLfs(t *testing.T, writer *evsTestWriter, oids ...EvsLfsOid) {
 	t.Helper()
 	objects := writer.world.otherRef(EvsLfsRefName)
 	objects.mode = protocol.EvsRefMode_EVS_REF_FILE
-	evsPrefixTestSealName(t, objects, string(EvsLfsRefName))
 	for _, oid := range oids {
 		writer.server.know(EvsLfsPath(oid))
 	}

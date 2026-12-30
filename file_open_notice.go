@@ -143,7 +143,7 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 		}
 		agent.fileNotices[identity] = notice
 		agent.stateLock.Unlock()
-		told = append(told, agent.name)
+		told = append(told, agent.cardName())
 	}
 	slices.Sort(told)
 	return told

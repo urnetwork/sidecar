@@ -47,7 +47,7 @@ func SearchSignerMigrations() []*operator.Migration {
 					nonce bytea NOT NULL,
 					value bigint NOT NULL,
 					engine text NOT NULL,
-					payee_named boolean NOT NULL,
+					address_named boolean NOT NULL,
 					minute_time timestamptz NOT NULL,
 					valid_after timestamptz NOT NULL,
 					valid_before timestamptz NOT NULL,

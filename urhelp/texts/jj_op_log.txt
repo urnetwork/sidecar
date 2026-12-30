@@ -1,0 +1,16 @@
+ur jj op log: the steps you took, newest first
+
+Each with its id, who took it, in which folder and when.
+
+Options:
+  -n <count>  how many at most
+
+Examples:
+  ur jj op log
+      every one that is kept
+  ur jj op log -n 10
+      the last ten
+
+See also:
+  ur jj op restore
+  ur jj undo
