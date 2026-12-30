@@ -268,7 +268,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
 | CO-254 | "I think the `ur bash` tool `ifconfig` should show the ur tunnel configuration" (2026-12-29) | §61.4; SHL-17 |
-| CO-257 | "the `ur ...` tool needs detailed help with passing the `-h` of `--?` flags. each subcommand should have its own help, e.g. `ur git -h` . Teh top level `ur` without args not in tty mode should print help. in tty mode it should run the tty harness, and the tty harness should have an intro message that explains how to use tools."; "`ur bash` also in tty should have an intro message"; "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp"; and the last, which stands where they differ, "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help. `ur harness` should also eval a prompt when given similar to how 1ur bash` can eval a command" (2026-12-29) | §7.11; BOT-13, BOT-15 |
+| CO-257 | "the `ur ...` tool needs detailed help with passing the `-h` of `--?` flags. each subcommand should have its own help, e.g. `ur git -h` . Teh top level `ur` without args not in tty mode should print help. in tty mode it should run the tty harness, and the tty harness should have an intro message that explains how to use tools."; "`ur bash` also in tty should have an intro message"; "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp"; and the last, which stands where they differ, "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help. `ur harness` should also eval a prompt when given similar to how 1ur bash` can eval a command" (2026-12-29) | §§7.11, 61.13; BOT-13, BOT-15, SHL-18, SHL-19 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -26617,6 +26617,7 @@ All before the first release.
 | R-SHL-6 | A file is saved as it is written. Between `buffer` and `sync`, changes are held and saved together | CO-231 |
 | R-SHL-4 | It starts no program, and reaches no file of the computer but those in `/tmp` | CO-6, CO-238 |
 | R-SHL-5 | A command in a script passes the checks its tool passes: access, taint, approval, budget and the record | IC-36 |
+| R-SHL-9 | In a terminal with no script it is a shell to type in, which begins by saying what it is | CO-257 |
 
 ### 61.2 The file tree
 
@@ -26741,6 +26742,8 @@ ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280
 - **The daemon answers it by `tun.status`,** which only reads. A reason that may name an interface of the computer stays with `ur tun`.
 - **`ip`, `netstat` and `route` aren't here,** and name `ifconfig`.
 
+**In a terminal it is a shell to type in** where it is given no script (61.13).
+
 **The person's own commands stay theirs.** `login`, `approve`, `keychain` and the like are found, and answer as they do for an agent today.
 
 **A missing command can be reported** (CO-235), so that we know what to add. `ur bash --missing=on` turns it on, for the session or, from the person's own terminal, for new ones. `ur bash --missing` shows what waits and what was sent. It starts off. The first time a command is missing, the person is offered it in one line: "Tell URnetwork which commands were missing? Only their names." An agent can't turn it on.
@@ -26828,9 +26831,39 @@ All before the first release.
 3. Writes, `buffer` and `sync`.
 4. `--enclave`, `/evs` there, and the changed texts.
 
+### 61.13 In a terminal
+
+"`ur bash` also in tty should have an intro message" (CO-257). Built 2026-12-29.
+
+`ur bash` with no script, where standard input and output are both a terminal, is a shell that a person types into. It begins with what it is and how to go on, and then shows the folder and waits:
+
+```text
+ur bash is a shell over your network's files, with the Unix commands you know.
+  /evs/<name>  your repositories. A change is saved as you make it
+  /tmp         this computer's own, to pass files to other programs and back
+  mail, search, share, git and the rest of ur's commands work here without ur
+  help         what is here, and help <command> what one does. Tab completes
+  exit         leaves, as Ctrl-D does. Ctrl-C ends a command
+
+/tmp $
+```
+
+- **One way to run a line.** A typed line runs by the code that a script's lines run by, over the same files and commands, so both do the same. 904 cases of the language hold them together (SHL-18). What differs is what bash itself does otherwise where a person types: aliases are on, a message names no line, a mistake ends what was typed and not the shell, and `$-` has an `i`.
+- **What a line does stays:** the folder, variables, functions, aliases, options and open files. A command in the background goes on after its line, and ends with the shell. A command that isn't whole, with an open quote, a `do` or a here-document, goes on after `> `.
+- **Each line finds the network as it is now.** A repository, folder or message that came meanwhile is there. What the shell read of a file is still what its changes are held to, so nobody's newer version is overwritten (61.3). The limit of 50 files is for each line.
+- **`buffer` stays open from line to line,** and the prompt says how many changes wait: `/evs/house [3 for sync] $`. A shell that is left before `sync` saves none of them, and says so.
+- **Keys:** Up and Down go through what was typed, and Tab completes commands, those of `ur` and their subcommands, and the names under `/evs` and `/tmp`. The keys to move and to cut are bash's. Each does one thing. A paste of several lines stands there until Enter.
+- **Ctrl-C ends the command that runs, or clears the line.** It never ends the shell, but for a command that doesn't end by itself: the person is told so, and the next Ctrl-C leaves. Ctrl-D on an empty line leaves, as `exit` does.
+- **A command has the terminal while it runs.** It reads what the person types, `read -s` hides it, `ls` sets names out in columns, and a command that has to ask the person can (CO-228). Their no ends that command. One in the background can't ask while they type, and says so.
+- **There is no limit of time or output,** since the person sees both and can end them.
+- **What was typed is kept in memory,** for this shell alone, since a line may hold a secret. `history` lists it, and `history -c` forgets it.
+- **`help`** lists the commands in groups, from the lists that the commands themselves are in. `help <command>` has that command say what it does, by its own help.
+- **The terminal is always given back.** ur takes single keys only while a line is typed. After every line, and after a signal, a hang-up or a crash of a command, the terminal is as it was found. One that draws nothing (`TERM=dumb`) hands over whole lines.
+- **Where standard input isn't a terminal,** it is a script, as before. An empty one ends with 0, as in bash.
+
 ## Appendix A. Decision register
 
-Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-4, D-JJ-7, D-SKO-3, D-SKO-5 and D-SKO-7, which they decided too (CO-211, CO-213), D-JJ-2, D-JJ-3, D-JJ-5, D-JJ-6, D-MANY-1 to D-MANY-6, D-SKO-1 and D-SKO-2, taken as recommended under CO-188, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-GAMMA-6, which the owner decided (owner decision 1565), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it. The rows of §55 to §61 say for themselves what the owner decided.
+Every D- item, 787 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-4, D-JJ-7, D-SKO-3, D-SKO-5 and D-SKO-7, which they decided too (CO-211, CO-213), D-JJ-2, D-JJ-3, D-JJ-5, D-JJ-6, D-MANY-1 to D-MANY-6, D-SKO-1 and D-SKO-2, taken as recommended under CO-188, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-GAMMA-6, which the owner decided (owner decision 1565), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it. The rows of §55 to §61 say for themselves what the owner decided.
 
 | Id | § | Decision |
 |---|---|---|
@@ -27607,6 +27640,7 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-SHL-5 | §61 | Git works in the folder of every repository, by a `.git` made for it (61.2). *(decided; CO-244; built)* |
 | D-SHL-6 | §61 | Repositories of passwords, keys and settings are shown by name, and locked (61.2). *(decided; CO-232; built)* |
 | D-SHL-7 | §61 | The report of missing commands is off until the person turns it on, and holds only names on a public list, and a count (61.4). *(decided; CO-235; built)* |
+| D-SHL-8 | §61 | In a terminal with no script, `ur bash` is a shell to type in. Its lines run as a script's do, and what was typed is kept in memory alone (61.13). *(CO-257; built)* |
 
 ## Appendix B. Question register
 
@@ -29371,7 +29405,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | being built, 2026-12-29 |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | being built, 2026-12-29 |
 | CO-254 | `ifconfig` shows ur's tunnel, and nothing of the computer's own network; e.g. Dana can't reach her other laptop, runs `ur bash ifconfig`, and reads that the tunnel is down and that `ur tun` brings it up | §61.4; SHL-17 | supported |
-| CO-257 | the console tells how to work with tools, and `ur harness` answers one prompt; e.g. Dana types `cat may.csv \| ur harness "add these up"`, and the sum alone comes back, ready for the next command | §7.11; BOT-13, BOT-15 | supported |
+| CO-257 | every command tells what it does, plain `ur` is that help alone, `ur harness` opens the console or answers one prompt, and `ur bash` is a shell to type in; e.g. Dana types `ur mail list -h` and reads each option with an example, then `cat may.csv \| ur harness "add these up"`, and the sum alone comes back, ready for the next command. In `ur bash` she reads that `/evs/house` is hers, goes there with `cd`, and brings back with Up what she typed before | §§7.11, 61.13; BOT-13, BOT-15, SHL-18, SHL-19 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

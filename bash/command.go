@@ -237,3 +237,6 @@ func isFolder(info fs.FileInfo) bool { return info != nil && info.IsDir() }
 
 // Whether a pipe or a redirection gave the command a standard input, and not the script its own.
 func (self *Call) HasInput() bool { return self.hasInput }
+
+// Runs another command with this one's streams, and answers its status.
+func (self *Call) Run(ctx context.Context, args ...string) int { return self.run(ctx, args, nil) }

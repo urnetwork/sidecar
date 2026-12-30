@@ -65,9 +65,14 @@ func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
 		fmt.Fprintf(cli.stderr, "ur bash: %s\n", err)
 		return urExitUsage
 	}
-	if script == "" && !parsed.hasScript {
+	isTyped := !parsed.hasScript && cli.stdinIsTerminal != nil && cli.stdinIsTerminal()
+	if isTyped && !cli.stdoutIsTerminal() {
+		// a script typed blind is nobody's wish
 		fmt.Fprint(cli.stderr, urBashUsage)
 		return urExitUsage
+	}
+	if script == "" && !parsed.hasScript && !isTyped {
+		return urExitOk
 	}
 	if strings.Contains(script, urStandInMark) {
 		fmt.Fprintln(cli.stderr, "ur bash: a value that only you type goes to an enclave; use ur bash --enclave")
@@ -80,27 +85,56 @@ func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
 		return urExitFailed
 	}
 	defer temporary.Close()
+	place := &urScriptPlace{network: parsed.network, name: name, words: parsed.words, isFile: isFile, temporary: temporary, folder: folder, dir: cmp.Or(cli.settings.ScriptFolder, "/tmp")}
 	if cli.settings.ScriptTemporary == "" {
 		// for the commands of ur, whose names without a folder are the process's
-		dir := urScriptFolder(folder)
+		place.dir = urScriptFolder(folder)
 		if err := os.Chdir(folder); err != nil {
 			fmt.Fprintf(cli.stderr, "ur bash: %s\n", err)
 			return urExitFailed
 		}
-		return cli.runScript(ctx, parsed, name, script, isFile, temporary, folder, dir)
 	}
-	return cli.runScript(ctx, parsed, name, script, isFile, temporary, folder, cmp.Or(cli.settings.ScriptFolder, "/tmp"))
+	if isTyped {
+		return cli.runShell(ctx, place)
+	}
+	return cli.runScript(ctx, place, script)
 }
 
-// Runs a script's text from one of its folders.
-func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name string, script string, isFile bool, temporary bash.Files, folder string, dir string) int {
+// Where a script runs, or a shell that a person types into.
+type urScriptPlace struct {
+	network string
+	// What its messages begin with, and its $1 and on.
+	name  string
+	words []string
+	// Its text is a file's, and not the words of the command.
+	isFile bool
+	// /tmp, and where that is on the computer.
+	temporary bash.Files
+	folder    string
+	// Where it starts, among its own folders.
+	dir string
+}
+
+// Runs a script's text.
+func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script string) int {
+	session, args := self.scriptArgs(place)
+	status, err := urbash.Run(ctx, args, script)
+	if err != nil && ctx.Err() == nil {
+		fmt.Fprintf(self.stderr, "ur bash: %s\n", err)
+	}
+	session.noteMissing(ctx)
+	return status
+}
+
+// The network's files, ur's commands and this command line's streams, as a script has them.
+func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
 	clock := self.settings.ScriptClock
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
-	session := &urScript{cli: self, network: parsed.network, folder: folder}
+	session := &urScript{cli: self, network: place.network, folder: place.folder}
 	evs := &scriptevs.Evs{
-		Network: parsed.network, Ask: self.confirmScriptChanges, Say: func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) },
+		Network: place.network, Ask: self.confirmScriptChanges, Say: func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) },
 		Call: func(ctx context.Context, method string, params any, result any) error {
 			return self.callDaemon(ctx, method, params, false, result)
 		},
@@ -115,16 +149,11 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 	if environment == nil {
 		environment = map[string]string{"HOME": "/tmp", "PATH": "/usr/bin", "LANG": "C.UTF-8"}
 	}
-	status, err := urbash.Run(ctx, &urbash.Args{
-		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
+	return session, &urbash.Args{
+		Evs: evs, Mail: &urScriptMail{cli: self, network: place.network}, Temporary: place.temporary, Dir: place.dir, Env: environment,
 		Commands: session.commands(), Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
-		Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
-	}, script)
-	if err != nil && ctx.Err() == nil {
-		fmt.Fprintf(self.stderr, "ur bash: %s\n", err)
+		Name: place.name, Words: place.words, IsFile: place.isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}
-	session.noteMissing(ctx)
-	return status
 }
 
 // The script's text and the name its messages begin with: the word itself, the file it
@@ -191,6 +220,8 @@ type urScript struct {
 	evs     *scriptevs.Evs
 	// Where /tmp is on the computer.
 	folder string
+	// A person types it: what isn't redirected of a command's streams is their terminal.
+	typed bool
 
 	stateLock sync.Mutex
 	// Each time a command was missing, by the name the script gave.
@@ -279,8 +310,15 @@ func (self *urScript) run(ctx context.Context, call *bash.Call, words []string) 
 	}
 	inner := *self.cli
 	inner.stdin, inner.stdout, inner.stderr = call.Stdin, call.Stdout, call.Stderr
-	inner.stdinIsTerminal = func() bool { return false }
-	inner.stdoutIsTerminal = func() bool { return false }
+	stdinIsTerminal, stdoutIsTerminal := self.typed && call.IsTerminal(0), self.typed && call.IsTerminal(1)
+	inner.stdinIsTerminal = func() bool { return stdinIsTerminal }
+	inner.stdoutIsTerminal = func() bool { return stdoutIsTerminal }
+	if stdinIsTerminal {
+		inner.stdin = self.cli.stdin
+	}
+	if stdoutIsTerminal {
+		inner.stdout = self.cli.stdout
+	}
 	if 0 < len(shown) {
 		// what a command says of a path comes back under the name the script gave it
 		named := &renamingWriter{writer: call.Stdout, replacer: strings.NewReplacer(shown...)}
