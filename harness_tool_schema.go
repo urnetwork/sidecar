@@ -72,11 +72,13 @@ func newHarnessToolSetAdmission(set *harnessToolSet, strength HarnessStrength) *
 // The schema keywords used by the native tools. Unsupported keywords and invalid declarations refuse the tool.
 // Properties omitted by a declaration are permitted unless its additionalProperties rule says otherwise.
 type harnessToolSchema struct {
-	never                bool
-	dateTime             bool
-	types, required      []string
-	properties           map[string]*harnessToolSchema
-	propertyNames        []string
+	never           bool
+	dateTime        bool
+	types, required []string
+	properties      map[string]*harnessToolSchema
+	propertyNames   []string
+	// the properties that the tool takes and doesn't declare (harnessToolTaken), which no refusal names
+	takenNames           []string
 	additional, items    *harnessToolSchema
 	enum                 []harnessToolSchemaChoice
 	bounds               []harnessToolSchemaBound
@@ -463,7 +465,7 @@ func (self *harnessToolSchema) checkObject(object map[string]any, subject string
 			return subject + " needs the required member " + strconv.Quote(name) + "."
 		}
 	}
-	for _, name := range self.propertyNames {
+	for _, name := range slices.Concat(self.propertyNames, self.takenNames) {
 		if value, present := object[name]; present {
 			if issue := self.properties[name].check(value, subject+" member "+strconv.Quote(name), limit); issue != "" {
 				return issue

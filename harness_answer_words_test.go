@@ -93,3 +93,38 @@ func TestRefusedArgumentsNameTheMember(t *testing.T) {
 		t.Errorf("a named member was renamed: %v", err)
 	}
 }
+
+// SKL-19. ur's answer to a command that isn't there names the ones that are, and only those that the agent has.
+func TestUrNamesTheCommandsThereAre(t *testing.T) {
+	all := func(harnessUrCommand) bool { return true }
+	for _, c := range []struct {
+		words   []string
+		offered func(command harnessUrCommand) bool
+		want    string
+	}{
+		{words: []string{"mail", "search", "Aunt Pell"}, offered: all,
+			want: "No such command in this run. ur mail has: ur mail list [--unread] [--alias <address>]; ur mail read <id>. ur search <words> looks in files and mail."},
+		{words: []string{"mail", "show"}, offered: func(command harnessUrCommand) bool {
+			return command.name != "mail list" && command.tool != HarnessToolSearch
+		},
+			want: "No such command in this run. ur mail has: ur mail read <id>."},
+		{words: []string{"serach", "warranty"}, offered: all, want: "No such command in this run. Did you mean ur search <words>?"},
+		{words: []string{"mail", "search"}, offered: func(harnessUrCommand) bool { return false }, want: "No such command in this run. Try ur help."},
+		{offered: all, want: "No such command in this run. Try ur help."},
+	} {
+		if text := harnessUrUnknown(c.words, 1024, c.offered); text != c.want {
+			t.Errorf("ur %q answers %q, not %q", c.words, text, c.want)
+		}
+	}
+	// the repository that ur mail list shows is taken by ur mail read
+	for _, command := range harnessUrCommands() {
+		if command.name != "mail read" {
+			continue
+		}
+		shape, _ := readHarnessToolSchemaJSON(harnessMailReadSchema)
+		args, err := command.arguments(t.Context(), nil, []string{"202612/x", "--repo", "mailbox"}, nil, compileHarnessToolSchema(shape).taking(command.tool), 1024)
+		if err != nil || string(args) != `{"id":"202612/x","repo":"mailbox"}` {
+			t.Errorf("ur mail read takes %s, %v", args, err)
+		}
+	}
+}

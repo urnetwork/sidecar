@@ -177,6 +177,48 @@ func TestHarnessAskPersonFitsALongTitle(t *testing.T) {
 	}
 }
 
+// SKL-19. An option whose label is longer than a card has room for is asked all the same: its label's first words, and the
+// whole of it at the start of the line below, so that the person reads all of what they choose. One with no room for it there
+// is refused, and nothing is cut.
+func TestHarnessAskPersonKeepsALongLabelWhole(t *testing.T) {
+	const label = "Check /evs/club repository for files like ledger.csv or trip_costs.pdf"
+	args := func(description string) []byte {
+		return fmt.Appendf(nil, `{"questions":[{"question":"Where are the payments?","header":"Payments","options":[{"label":%q,"description":%q},{"label":"Search the mail","description":"It may be in a letter."}]}]}`,
+			label, description)
+	}
+	reader := NewToolArguments(HarnessToolAskPerson, []byte(harnessAskPersonSchema), true)
+	reading := reader.Read(args("They may be in a table."))
+	questions, err := decodeHarnessQuestions(reading.Arguments())
+	if reading.Refusal() != "" || err != nil {
+		t.Fatalf("%s, %v", reading.Refusal(), err)
+	}
+	option := questions[0].Options[0]
+	if option.Label != "Check /evs/club repository for files like ledger.csv or…" || option.Description != label+". They may be in a table." || !strings.Contains(reading.Note(), `a long "label"`) {
+		t.Errorf("the card has %+v, and the model reads %q", option, reading.Note())
+	}
+	if questions[0].Options[1].Label != "Search the mail" {
+		t.Errorf("a short label became %+v", questions[0].Options[1])
+	}
+	if refused := reader.Read(args(strings.Repeat("They may be in a table. ", 7))).Refusal(); !strings.Contains(refused, `member "label" must have at most 60 characters. It has 70`) {
+		t.Errorf("a label that has no room below it: %q", refused)
+	}
+}
+
+// SKL-19. An answer that nobody gave says so, and that its choice is the model's own. A record of an earlier release, whose
+// answer didn't say it, still reads.
+func TestHarnessUnansweredQuestionSaysThatNobodyAnswered(t *testing.T) {
+	for _, source := range []HarnessQuestionSource{HarnessQuestionUnattended, HarnessQuestionTimeout, HarnessQuestionPerson} {
+		resolution := &HarnessQuestionResolution{Id: NewId(), Source: source, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}
+		text := resolution.toolResult().Text
+		if strings.Contains(text, "nobody answered") != (source != HarnessQuestionPerson) || !strings.Contains(text, `"choices":[1]`) {
+			t.Errorf("an answer by %s reads %s", source, text)
+		}
+		if !resolution.answered(text) || !resolution.answered(`{"source":"`+string(source)+`","answers":[{"question":0,"choices":[1]}]}`) || resolution.answered(`{"source":"`+string(source)+`","answers":[{"question":0,"choices":[0]}]}`) {
+			t.Errorf("a record of an answer by %s doesn't read", source)
+		}
+	}
+}
+
 // The arguments of one question with this title.
 func testHarnessAskWithHeader(t *testing.T, header string) []byte {
 	t.Helper()

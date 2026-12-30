@@ -275,7 +275,9 @@ type harnessMailListOut struct {
 
 // mail_read's arguments: a message's id, or a search hit standing for it.
 type harnessMailReadIn struct {
-	Id       string `json:"id,omitempty"`
+	Id string `json:"id,omitempty"`
+	// Taken and not declared (harnessToolTaken).
+	Repo     string `json:"repo,omitempty"`
 	Hit      string `json:"hit,omitempty"`
 	Start    int    `json:"start,omitempty"`
 	MaxChars int    `json:"max_chars,omitempty"`
@@ -532,7 +534,7 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	if in.Start < 0 || in.MaxChars < 0 {
 		return nil, refusalSaying(errHarnessMailArgs, "start takes 0 or more, and max_chars 1 or more")
 	}
-	month, messageId, hitRepoId, err := self.readOf(env, in)
+	month, messageId, namedRepoId, err := self.readOf(ctx, env, in)
 	if err != nil {
 		return nil, err
 	}
@@ -562,8 +564,11 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	if err != nil {
 		return nil, err
 	}
-	if hitRepoId != nil && out.repoId != *hitRepoId {
-		// the member's mail holds the id in another repo than the hit names: nothing of it is shown
+	if namedRepoId != nil && out.repoId != *namedRepoId {
+		// the member's mail holds the id in another repo than the one named: nothing of it is shown
+		if in.Hit == "" {
+			return nil, refusalOfMember(errHarnessMailArgs, "repo", MailTakesRepo)
+		}
 		return nil, errHarnessHitUnknown
 	}
 	if untrusted {
@@ -596,13 +601,26 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 		Messages: []*harnessMailListed{read}})
 }
 
-// The message a mail_read names, by id or by hit: its month and id, and for a hit the repo the hit names.
-func (self *HarnessMailTools) readOf(env *HarnessMailEnv, in *harnessMailReadIn) (MailYearMonth, Id, *Id, error) {
+// What mail_read says of a repo that the message isn't in.
+const MailTakesRepo = "the repository that mail_list has beside the message's id, or nothing"
+
+// The message a mail_read names, by id or by hit: its month and id, and the repo that the call or its hit names.
+func (self *HarnessMailTools) readOf(ctx context.Context, env *HarnessMailEnv, in *harnessMailReadIn) (MailYearMonth, Id, *Id, error) {
 	if in.Hit == "" {
 		month, messageId, err := harnessMailParseId(self.NotedId(env.RunId, in.Id))
-		return month, messageId, nil, refusalNaming(errHarnessMailArgs, err, "id", "a message's id as mail_list wrote it, <yyyymm>/<id>, or give hit, a search hit of mail")
+		if err != nil {
+			return month, messageId, nil, refusalNaming(errHarnessMailArgs, err, "id", "a message's id as mail_list wrote it, <yyyymm>/<id>, or give hit, a search hit of mail")
+		}
+		if in.Repo == "" {
+			return month, messageId, nil, nil
+		}
+		repoId, err := self.places(ctx).RepoId(in.Repo)
+		if err != nil {
+			return month, messageId, nil, refusalOfMember(errHarnessMailArgs, "repo", MailTakesRepo)
+		}
+		return month, messageId, &repoId, nil
 	}
-	if in.Id != "" {
+	if in.Id != "" || in.Repo != "" {
 		return 0, Id{}, nil, errHarnessHitAlone
 	}
 	if env.OpenHit == nil {

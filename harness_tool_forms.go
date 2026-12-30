@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -20,6 +21,8 @@ var harnessToolTaken = map[string]map[string]string{
 	// where to look, beside a path or in its place, as the evs tools have it
 	"evs_find": {"repo": "string"},
 	"find":     {"repo": "string"},
+	// the repository that mail_list has beside the id, which the message then has to be in
+	HarnessToolMailRead: {"repo": "string"},
 }
 
 // Each tool's own forms, which read the call in place before its declaration does.
@@ -73,7 +76,8 @@ func (self *harnessToolReader) listed(object map[string]any, name string) []any 
 }
 
 // ask_person: an empty withdraw is none, and a why beside the questions is only the model's own, since the person reads
-// the questions alone. What a question says is never touched.
+// the questions alone. A label that a card has no room for stands whole in the line below it (harnessQuestionLongLabel).
+// What a question says is never touched.
 func harnessAskPersonForms(reader *harnessToolReader, object map[string]any) {
 	for _, name := range []string{"withdraw", "why"} {
 		if value, given := object[name]; given && (value == nil || harnessToolEmpty(value)) {
@@ -92,6 +96,22 @@ func harnessAskPersonForms(reader *harnessToolReader, object map[string]any) {
 	if asked && object["why"] != nil {
 		delete(object, "why")
 		reader.note(`without "why", which your person doesn't see: a question says itself why it matters`)
+	}
+	for _, item := range reader.listed(object, "questions") {
+		question, _ := item.(map[string]any)
+		options, _ := question["options"].([]any)
+		for _, item := range options {
+			option, _ := item.(map[string]any)
+			label, _ := option["label"].(string)
+			description, _ := option["description"].(string)
+			if utf8.RuneCountInString(strings.TrimSpace(label)) <= harnessQuestionLabelCharCount {
+				continue
+			}
+			if label, below, fits := harnessQuestionLongLabel(label, description); fits {
+				option["label"], option["description"] = label, below
+				reader.note(`a long "label" as the start of its "description", where your person reads it whole`)
+			}
+		}
 	}
 }
 

@@ -30,7 +30,13 @@ const (
 	harnessQuestionPreviewByteCount = 2 * 1024
 	// The room a card has for a question's title.
 	harnessQuestionHeaderCharCount = 12
-	harnessQuestionNoAnswer        = "no one to ask: decide, say why in your result, and go on"
+	// What it shows of an option: its label, and the line below that.
+	harnessQuestionLabelCharCount       = 60
+	harnessQuestionDescriptionCharCount = 200
+	harnessQuestionNoAnswer             = "no one to ask: decide, say why in your result, and go on"
+	// What an answer says that nobody gave. A model took the label of its own recommendation for what its person had said.
+	harnessQuestionOwnChoice = "nobody answered: this is the option that you recommended, and not your person's word. " +
+		"Hold it to what you find, and say in your result that you decided it"
 	harnessQuestionStartsPrompt    = "sidecarQuestionStartsPrompt"
 	harnessQuestionDecisionsMember = "decided_for_you"
 )
@@ -283,7 +289,8 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		labels := []string{"Other", "Approve"}
 		for j, option := range question.Options {
 			label := harnessQuestionLabelKey(option.Label)
-			issue := harnessQuestionTextIssue("label", option.Label, 60, false) + harnessQuestionTextIssue("description", option.Description, 200, false)
+			issue := harnessQuestionTextIssue("label", option.Label, harnessQuestionLabelCharCount, false) +
+				harnessQuestionTextIssue("description", option.Description, harnessQuestionDescriptionCharCount, false)
 			switch {
 			case option.Preview == "":
 			case harnessQuestionPreviewByteCount < len(option.Preview):
@@ -306,18 +313,40 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 // A title as a card has room for it: its first whole words that fit, or the start of a first word that is longer. The
 // question beside it says everything, so a long title is no reason to refuse the call.
 func harnessQuestionHeader(header string) string {
-	title := ""
-	for _, word := range strings.Fields(header) {
-		longer := strings.TrimSpace(title + " " + word)
-		if harnessQuestionHeaderCharCount < utf8.RuneCountInString(longer) {
-			if title == "" {
-				return harnessCut(word, harnessQuestionHeaderCharCount)
+	return harnessWholeWords(header, harnessQuestionHeaderCharCount)
+}
+
+// The first whole words of text that fit in count characters, or the start of a first word that is longer.
+func harnessWholeWords(text string, count int) string {
+	fits := ""
+	for _, word := range strings.Fields(text) {
+		longer := strings.TrimSpace(fits + " " + word)
+		if count < utf8.RuneCountInString(longer) {
+			if fits == "" {
+				return harnessCut(word, count)
 			}
 			break
 		}
-		title = longer
+		fits = longer
 	}
-	return title
+	return fits
+}
+
+// An option whose label is longer than a card has room for: the label's first words, with the whole of it at the start of
+// the line below, so that the person reads all of it before they choose. False where that has no room for it either.
+func harnessQuestionLongLabel(label string, description string) (string, string, bool) {
+	label = strings.TrimSpace(label)
+	below := label
+	if description = strings.TrimSpace(description); description != "" {
+		if !strings.ContainsAny(label[len(label)-1:], ".:;!?") {
+			below += "."
+		}
+		below += " " + description
+	}
+	if !validHarnessQuestionText(below, harnessQuestionDescriptionCharCount, false) {
+		return "", "", false
+	}
+	return strings.TrimSuffix(harnessWholeWords(label, harnessQuestionLabelCharCount-1), "…") + "…", below, true
 }
 
 // text cut to count characters, a cut shown by its last one.
@@ -668,7 +697,7 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 	}
 	prefix := "[sidecar] The person answered: "
 	if answer.Source == HarnessQuestionTimeout {
-		prefix = "[sidecar] Question timed out. Decided for you: "
+		prefix = "[sidecar] Nobody answered in time, so what you recommended yourself holds, which is not your person's word. Decided for you: "
 	}
 	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n"), answer.Source == HarnessQuestionPerson, answer.Decisions...); err != nil && ctx.Err() == nil {
 		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
@@ -867,8 +896,20 @@ func (self *HarnessQuestionRequest) recommend(now time.Time, source HarnessQuest
 	return answer
 }
 
+// Whether text is the answer that the model was given: this release's, or an earlier one's, which a record may hold and
+// which didn't say that nobody answered.
+func (self *HarnessQuestionResolution) answered(text string) bool {
+	return text == self.toolResult().Text || text == self.toolText("")
+}
+
 // Produces the model-facing answer and the typed outcome for the journal.
 func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
+	details, _ := json.Marshal(self)
+	return &HarnessToolResult{Text: self.toolText(harnessQuestionOwnChoice), Details: details, Trust: HarnessToolTrusted}
+}
+
+// The model-facing answer, with ownChoice said of each choice that is the model's own recommendation.
+func (self *HarnessQuestionResolution) toolText(ownChoice string) string {
 	type modelAnswer struct {
 		HarnessQuestionAnswer
 		Notice string `json:"notice,omitempty"`
@@ -879,14 +920,16 @@ func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
 	}{Source: self.Source}
 	for _, answer := range self.Answers {
 		item := modelAnswer{HarnessQuestionAnswer: answer}
-		if len(answer.Choices) == 0 && answer.Other == nil {
+		switch {
+		case len(answer.Choices) == 0 && answer.Other == nil:
 			item.Notice = harnessQuestionNoAnswer
+		case self.Source == HarnessQuestionUnattended || self.Source == HarnessQuestionTimeout:
+			item.Notice = ownChoice
 		}
 		model.Answers = append(model.Answers, item)
 	}
 	text, _ := json.Marshal(model)
-	details, _ := json.Marshal(self)
-	return &HarnessToolResult{Text: string(text), Details: details, Trust: HarnessToolTrusted}
+	return string(text)
 }
 
 // Collects each automatic decision once, from a question's own result or from the later message that brought it.

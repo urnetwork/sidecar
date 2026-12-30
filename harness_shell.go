@@ -398,7 +398,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 			// a pipe into a command that reads none is no mistake in a shell
 			stdin = nil
 		}
-		args, err := command.arguments(ctx, self.harness, words[len(prefix):], stdin, compileHarnessToolSchema(shape), self.harness.settings.ToolRefusalByteCount)
+		args, err := command.arguments(ctx, self.harness, words[len(prefix):], stdin, compileHarnessToolSchema(shape).taking(command.tool), self.harness.settings.ToolRefusalByteCount)
 		if err != nil {
 			return refuse(err.Error())
 		}
@@ -432,5 +432,8 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		}
 		return &HarnessScriptAnswer{Stdout: text}, ran.result.Trust != HarnessToolTrusted, nil
 	}
-	return refuse("No such command in this run. Try ur help.")
+	return refuse(harnessUrUnknown(words, self.harness.settings.ToolRefusalByteCount, func(command harnessUrCommand) bool {
+		_, _, ok := self.commandTool(ctx, command)
+		return ok
+	}))
 }

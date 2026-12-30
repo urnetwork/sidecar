@@ -239,7 +239,7 @@ func TestToolReadingOfRecordedCalls(t *testing.T) {
 			{args: `{"repo":"` + repoId + `","pattern":"todo.md","limit":20}`},
 			{args: `{"repo":["club"],"path":"2026/","query":"payment"}`, want: `{"repo":"club","path":"2026/","query":"payment"}`, note: `"repo" as the one thing in its list`},
 			{args: `{"repo":{"id":1},"query":"payment"}`, refused: `Arguments member "repo" must have type string.`},
-			{args: `{"repo":"","query":"payment"}`, want: `{"query":"payment"}`},
+			{args: `{"repo":"","query":"payment"}`},
 		}},
 		{name: "search", schema: string(harnessSearchSchema), reads: true, readings: []testToolReading{
 			{args: `{"query":"plum","kind":["approval"]}`, want: `{"query":"plum","filters":{"kind":["approval"]}}`, note: `"kind" as "filters.kind"`},

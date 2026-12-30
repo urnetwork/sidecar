@@ -105,6 +105,7 @@ func (self *harnessToolSchema) taking(name string) *harnessToolSchema {
 	for member, kind := range taken {
 		taking.properties[member] = &harnessToolSchema{types: []string{kind}}
 	}
+	taking.takenNames = slices.Sorted(maps.Keys(taken))
 	return &taking
 }
 
