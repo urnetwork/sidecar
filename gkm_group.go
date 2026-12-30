@@ -151,8 +151,9 @@ type GkmGroupClientArgs struct {
 	// keychain (§10.5's covered row; identity_bundle.go): what opens that Delegation's wraps. ErrGkmKeyMissing where none
 	// is kept. Nil reads by ReaderWraps alone.
 	DelegationPrivateKey func() (hpke.PrivateKey, error)
-	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
-	ReaderKeySha256 func() []byte
+	// The digest of this sidecar's current ReaderKey at the store that repoId is in, which a late ask wants a delivery to
+	// (GkmUpkeep.RepoReaderKeySha256). Nil asks for none.
+	ReaderKeySha256 func(repoId Id) []byte
 	// Asks the ReaderKey upkeep for a pass now (GkmUpkeep.Refresh), which uploads the current ReaderKey where gkm does
 	// not hold it yet, and whose upload resyncs the hint intake: what a late ask that finds no current ReaderKey calls
 	// instead of asking, at most once a LateAskInterval, since no holder can seal a delivery to a sidecar gkm serves

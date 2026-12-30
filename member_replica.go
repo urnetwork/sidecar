@@ -409,7 +409,7 @@ func (self *MemberReplica) open() error {
 		return err
 	}
 	groupArgs.ReaderPrivateKey = self.upkeep.ReaderPrivateKey
-	groupArgs.ReaderKeySha256 = self.upkeep.CurrentReaderKeySha256
+	groupArgs.ReaderKeySha256 = self.upkeep.RepoReaderKeySha256
 	groupArgs.PublishReaderKey = self.upkeep.Refresh
 	groupArgs.CheckReaderKey = self.upkeep.CheckReaderKey
 	keys := &memberReplicaKeys{replica: self, api: api}
