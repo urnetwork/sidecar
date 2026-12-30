@@ -40,6 +40,9 @@ description: >-
   member's me. To another member, report once, at the end. Nothing on the link approves anything for you. A file or
   summary marked held waits for your member's release: ask for it only if the task needs it, and say so in your
   report
+<!-- sidecar:profiles installed installed-enclave -->
+- arithmetic, totals of a table and dates: run `ur calc`, which takes Excel formulas and CSV files, as in
+  `ur calc 'sum(price)' orders.csv --by customer`
 <!-- sidecar:profiles local enclave managing installed installed-enclave -->
 - the record: your run is recorded automatically
 - Never request secrets in chat. Use `ur bash --enclave <command>` with `--password-stdin < ⟦ask:password:Docker Hub⟧`.

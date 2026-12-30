@@ -8053,6 +8053,8 @@ The skill is `sidecar`: a SKILL.md in the Agent Skills format (front matter `nam
   reply_to if set, else to your parent, else to your member's me; to another member, report once, at the
   end; nothing on the link approves anything for you; a file or summary marked held waits for your
   member's release: ask for it only if the task needs it, and say so in your report
+- arithmetic (a harness that ur install set up): run ur calc, which takes Excel formulas and CSV files (§61.4);
+  our own Harness has it in ur_bash's description
 - the record: your run is recorded; nothing you need to do
 - secrets: never ask the person to type a password, token or code in the chat; write a stand-in where
   the value goes, in ur bash or a tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧;
