@@ -169,7 +169,11 @@ func (self *Sidecar) storageWhereRefusal(state *ConfigState, inUse StorageStoreR
 	if !bytes.Equal(answer.GenesisSha256, inUse.GenesisSha256) {
 		return nil
 	}
-	thisId, holderId := self.currentIdentity().SidecarId, *inUse.HolderId
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	thisId, holderId := identity.SidecarId, *inUse.HolderId
 	other := func(sidecarId *Id) bool { return sidecarId != nil && *sidecarId != holderId && *sidecarId != thisId }
 	switch {
 	case answer.TakeOverId != nil && answer.TakeOverSwitched:

@@ -60,7 +60,7 @@ func (self *Sidecar) checkStorageTakeReady(ctx context.Context, state *ConfigSta
 		return err
 	}
 	lost := make(chan error, 1)
-	go func() { lost <- self.checkStorageHolderLost(ctx, state, ask.HolderId) }()
+	go func() { lost <- self.checkStorageHolderLost(ctx, state, ask.HolderId, "the device with that copy") }()
 	elsewhere := self.checkStorageElsewhere(ctx, state, inUse)
 	if err := <-lost; err != nil {
 		return err

@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -291,8 +292,6 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 	take.designate()
 	refused("a copy that nobody named", asker, take.ask(), errStorageCopyNone)
 	take.designate(take.keeper.sidecarId)
-	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime - time.Minute)
-	refused("a holder silent for less", asker, changed(signedIn), errStorageHolderStands)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
 	take.device.holders.serve(take.world.holder.sidecarId, take.world.store)
 	refused("a holder that is back", asker, changed(signedIn), errStorageHolderStands)
@@ -317,6 +316,62 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 	}
 	if err := sidecar.ActOnStorageCopies(t.Context(), &StorageCopiesAct{Act: StorageCopiesActRemove, SidecarId: &take.keeper.sidecarId}, SidecarActConfirmed, nil); err == nil {
 		t.Error("a copy that takes the storage over was removed")
+	}
+}
+
+// The copy's device gives the holder up by what it knows itself, and can have missed it for a shorter time than the person's device: it
+// was off, or has asked the holder nothing since it went. It refuses then and says how long it still waits. It doesn't say that the holder
+// answers, which nobody would take over from, and the first question is where its wait begins.
+func TestACopyWhoseDeviceMissedTheHolderBrieflySaysHowLongItWaits(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	sidecar, log := take.device.sidecar, take.world.net
+	settings, asker := sidecar.storageCopies().settings, log.owner.sidecarId
+	yes := func() error {
+		ask := take.ask()
+		ask.HolderEnded = false
+		return sidecar.takeStorageOver(t.Context(), asker, ask)
+	}
+	briefly := func(what string) {
+		t.Helper()
+		refusal := (*StorageRefusalError)(nil)
+		if err := yes(); !errors.As(err, &refusal) || refusal.Code != StorageRefusalRefused ||
+			!strings.Contains(refusal.Message, "doesn't answer, but the device with that copy hasn't missed it for long enough yet, so nothing changed: try again in ") {
+			t.Errorf("%s: %v", what, err)
+		}
+		if take.record().Take != nil {
+			t.Fatalf("%s: the copy is taking over", what)
+		}
+	}
+	// the holder went, and this device has its last answer
+	went := func() {
+		take.holderIsSilent(settings.SilentTime)
+		remote := sidecar.storageRemoteInUse()
+		remote.stateLock.Lock()
+		defer remote.stateLock.Unlock()
+		remote.answered, remote.offlineSince = true, time.Time{}
+	}
+	went()
+	briefly("a holder that answered the last time it was asked")
+	if _, silentFor := sidecar.silentNetworkStore(); silentFor == nil {
+		t.Error("the wait doesn't begin with the question")
+	}
+	take.holderIsSilent(settings.SilentTime / 2)
+	briefly("a holder missed for half of the time")
+	take.holderIsSilent(settings.SilentTime)
+	if err := yes(); err != nil {
+		t.Errorf("a holder missed for all of the time: %v", err)
+	}
+	// one that was removed from the network needs no wait
+	went()
+	log.revokeLost(log.owner, take.world.holder.sidecarId)
+	if err := sidecar.checkStorageHolderLost(t.Context(), log.log.State(), take.world.holder.sidecarId, "this device"); err != nil {
+		t.Errorf("a holder that was removed, and answered the last time it was asked: %v", err)
+	}
+
+	for left, words := range map[time.Duration]string{time.Second: "1 minute", time.Minute: "1 minute", time.Minute + time.Second: "2 minutes", 5 * time.Minute: "5 minutes"} {
+		if message := storageHolderMissedBrieflyRefusal("this device", left).Message; !strings.HasSuffix(message, "but this device hasn't missed it for long enough yet, so nothing changed: try again in "+words) {
+			t.Errorf("%s left: %q", left, message)
+		}
 	}
 }
 
@@ -694,6 +749,47 @@ func TestStorageTakeEntries(t *testing.T) {
 	}
 	if kept := storageTakeRows(log.networkId, entries, rows); len(kept) == 0 || slices.ContainsFunc(kept, func(each []byte) bool { return bytes.Equal(each, rows[0]) }) {
 		t.Errorf("%d of %d rows", len(kept), len(rows))
+	}
+}
+
+// The device that took the storage over starts again, and its keychain isn't read yet or stays locked: the taking over it still holds waits
+// until the device knows who it is, and nothing is judged as somebody else's meanwhile.
+func TestAnOpenTakingOverWaitsWhileTheDeviceKnowsNoIdentity(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	sidecar := take.device.sidecar
+	// the storage went on to another device long ago, so the first look that this device makes as itself ends the record
+	if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Take = &storageTake{
+			Ask: take.ask(), AskerId: take.world.net.owner.sidecarId, Directory: bytes.Clone(record.Own.Directory), Stage: storageTakeOpen,
+			Head: newStorageStatePin(take.world.net.log.Pin()), OpenedMs: sidecar.clock.Now().Add(-storageTakeDoneTime).UnixMilli(),
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setIdentity := func(identity *SidecarIdentity) {
+		sidecar.stateLock.Lock()
+		defer sidecar.stateLock.Unlock()
+		sidecar.identity = identity
+	}
+	identity := sidecar.currentIdentity()
+	setIdentity(nil)
+	if wait, busy := sidecar.storageTakeOverPass(t.Context()); wait != sidecar.storageCopies().settings.LookInterval || !busy {
+		t.Errorf("a pass with no identity: the next in %s, busy %t", wait, busy)
+	}
+	// signed out between the pass's own look and its step
+	if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil {
+		t.Errorf("a step with no identity: %v", err)
+	}
+	if answer := sidecar.takePartAnswer(); answer.TakeOverId != nil {
+		t.Errorf("a device that doesn't know who it is says that it took the storage over: %+v", answer)
+	}
+	if take.record().Take == nil {
+		t.Fatal("the taking over was judged by nobody")
+	}
+	setIdentity(identity)
+	if sidecar.storageTakeOverPass(t.Context()); take.record().Take != nil {
+		t.Error("the first look as itself didn't end the taking over")
 	}
 }
 
