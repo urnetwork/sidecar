@@ -21,7 +21,14 @@ import (
 // Has the world's device look at the target as api's newest answer would name it.
 func (self *testDeviceAdmission) look(t *testing.T, memberId Id) {
 	t.Helper()
-	self.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: self.api.target, MemberId: memberId}})
+	self.lookAt(t, SidecarSyncCoreDevice{SidecarId: self.api.target, MemberId: memberId})
+}
+
+// Has the world's device look at devices, as api's newest answer would name them.
+func (self *testDeviceAdmission) lookAt(t *testing.T, devices ...SidecarSyncCoreDevice) {
+	t.Helper()
+	awaitWaitingDevicesPass(t, self.sidecar)
+	self.sidecar.waitingDevices.set(devices)
 	if err := self.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -84,10 +91,7 @@ func TestALaterDeviceNamingAnInviteIsItsMembersToLetIn(t *testing.T) {
 		}
 		world.consentSelf()
 		for range 2 {
-			world.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: world.api.target, MemberId: memberId, InviteId: &inviteId}})
-			if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			world.lookAt(t, SidecarSyncCoreDevice{SidecarId: world.api.target, MemberId: memberId, InviteId: &inviteId})
 		}
 		items := world.pending(t)
 		if !own {
@@ -231,24 +235,45 @@ func TestWaitingDevicesAreLookedAtUpToTheirSetting(t *testing.T) {
 		t.Fatalf("by default %d devices are looked at", count)
 	}
 	world.consentSelf()
-	waiting := &world.sidecar.waitingDevices
-	awaitTestState(t, "the end of the pass the world's authority began", func() bool {
-		waiting.stateLock.Lock()
-		defer waiting.stateLock.Unlock()
-		return !waiting.running
-	})
-	// api names this device too, which asks about nothing, before the one that waits
-	waiting.set([]SidecarSyncCoreDevice{
-		{SidecarId: world.sidecar.currentIdentity().SidecarId, MemberId: world.memberId}, {SidecarId: world.api.target, MemberId: world.memberId},
-	})
+	// the settings are the pass's to read until it ended
+	awaitWaitingDevicesPass(t, world.sidecar)
 	for looked, want := range []int{0, 1} {
 		world.sidecar.settings.WaitingDeviceCount = 1 + looked
-		if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		// api names this device too, which asks about nothing, before the one that waits
+		world.lookAt(t, SidecarSyncCoreDevice{SidecarId: world.sidecar.currentIdentity().SidecarId, MemberId: world.memberId},
+			SidecarSyncCoreDevice{SidecarId: world.api.target, MemberId: world.memberId})
 		if items := world.pending(t); len(items) != want {
 			t.Errorf("%d devices looked at ask %d questions, want %d", 1+looked, len(items), want)
 		}
+	}
+}
+
+// A person lets a device in by its id while a pass, which found nothing asked about it yet, reads it from api: the pass
+// opens no second question, and tells the apps of none, since the one it comes to is answered.
+func TestWaitingDeviceLetInDuringAPassIsNotAskedAbout(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.consentSelf()
+	running, letIn := world.sidecar, false
+	running.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		// the pass's first read, which comes after it looked for a question
+		if !letIn {
+			letIn = true
+			approvalId, err := running.OpenDeviceAdmission(t.Context(), world.api.target, world.memberId)
+			if err == nil {
+				err = running.DecideApproval(t.Context(), approvalId, SidecarDecisionApprove, SidecarActConfirmed, nil)
+			}
+			if err != nil {
+				t.Errorf("the person's own yes: %v", err)
+			}
+		}
+		return world.api.RoundTrip(request)
+	}))
+	world.look(t, world.memberId)
+	if items, posts := world.pending(t), world.api.delta.postsSoFar(); !letIn || len(items) != 0 || len(posts) != 1 {
+		t.Fatalf("let in %t: %d items and %d statements", letIn, len(items), len(posts))
+	}
+	if events := world.events.of(SidecarEventApprovalPending); len(events) != 0 {
+		t.Errorf("the apps are told %d times that a device waits that was let in", len(events))
 	}
 }
 
@@ -258,15 +283,9 @@ func TestWaitingDevicesPassKeepsTheContextItWasAskedUnder(t *testing.T) {
 	type contextKey struct{}
 	world := newTestDeviceAdmission(t)
 	world.consentSelf()
-	waiting := &world.sidecar.waitingDevices
-	ended := func() bool {
-		waiting.stateLock.Lock()
-		defer waiting.stateLock.Unlock()
-		return !waiting.running
-	}
 	// a call during a pass runs under that one's context, and the world's own authority began a pass
-	awaitTestState(t, "the end of the pass the world's authority began", ended)
-	waiting.set([]SidecarSyncCoreDevice{{SidecarId: world.api.target, MemberId: world.memberId}})
+	awaitWaitingDevicesPass(t, world.sidecar)
+	world.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: world.api.target, MemberId: world.memberId}})
 	read := make(chan any, 8)
 	world.sidecar.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		read <- request.Context().Value(contextKey{})
@@ -275,7 +294,7 @@ func TestWaitingDevicesPassKeepsTheContextItWasAskedUnder(t *testing.T) {
 	world.sidecar.ctx = context.WithValue(t.Context(), contextKey{}, "asked")
 	world.sidecar.openWaitingDevices()
 	world.sidecar.ctx = context.WithValue(t.Context(), contextKey{}, "set later")
-	awaitTestState(t, "the pass's end", ended)
+	awaitWaitingDevicesPass(t, world.sidecar)
 	if items := world.pending(t); len(items) != 1 || len(read) == 0 {
 		t.Fatalf("%d items after %d reads of api", len(items), len(read))
 	}
@@ -413,10 +432,7 @@ func TestWaitingDeviceOfNoneOfOurs(t *testing.T) {
 	world := newTestDeviceAdmission(t)
 	world.consentSelf()
 	world.look(t, NewId())
-	world.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: world.sidecar.currentIdentity().SidecarId, MemberId: world.memberId}})
-	if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	world.lookAt(t, SidecarSyncCoreDevice{SidecarId: world.sidecar.currentIdentity().SidecarId, MemberId: world.memberId})
 	world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	world.look(t, world.memberId)
 	if items := world.pending(t); len(items) != 0 {

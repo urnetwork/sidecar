@@ -153,6 +153,11 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	}
 	self.keepCompletedStorageJoin(candidate)
 	self.finishStorageJoinTransition(false)
+	if candidate.HolderId == candidate.joiningSidecarId {
+		// a copy here took over: no other device finds the network's storage before a pass lists it. This one ends here, and
+		// the next by itself is ListenersListInterval away
+		join.signal(false)
+	}
 	return true
 }
 

@@ -133,7 +133,8 @@ type scrubRewritten struct {
 	reasoningCounts map[string]int
 	// a body it needs is not whole here yet: the next pass reads it again
 	unsettled bool
-	// another device's replacement stands where this pass wrote one: the next pass reads it
+	// another device's replacement stands where this pass wrote one, or an erasure took the entry as it wrote: the next pass
+	// reads the one, and erases what this one wrote for the other
 	raced bool
 	// evs's time for the newest push it knew of
 	readMillis int64
@@ -1136,6 +1137,11 @@ func (self *scrubRewritePass) replace(jobs []*scrubRewriteJob, alone []Id) error
 	}
 	for i, job := range jobs {
 		entry, ok := record.reader.Entry(self.vault, job.row.rootId)
+		if ok && entry.State.KeyGone() && entry.State != RecordEntryRedacted {
+			// it was erased as this device wrote, or its days ran out: nothing stands for it, and the next pass erases this too
+			self.result.raced = true
+			continue
+		}
 		if !ok || entry.State != RecordEntryRedacted || entry.Redacted == nil {
 			return fmt.Errorf("%w: %s", errScrubReadBack, job.row.rootId)
 		}

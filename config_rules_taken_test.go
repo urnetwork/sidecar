@@ -7,10 +7,14 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -92,6 +96,141 @@ func TestRulesTakenAtAStartAreNotedOnce(t *testing.T) {
 	// fewer than before is a change too, and nothing is allowed more
 	if taken := world.wakesUnder(testRulesTakenOwn); len(taken) != 2 || !taken[1].Compared || taken[1].GainCount != 0 {
 		t.Errorf("narrower rules: %+v", taken)
+	}
+}
+
+// Answers each version's head as it was first read, as evs's history does: the world's own reader gives every head the
+// policy held last, or none.
+type testRulesTakenHistory struct {
+	next ConfigHeadReader
+
+	stateLock sync.Mutex
+	heads     map[uint64]*ConfigHead
+}
+
+// See ConfigHeadReader.
+func (self *testRulesTakenHistory) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if head := self.heads[configVersion]; head != nil {
+		return head, nil
+	}
+	head, err := self.next.ReadConfigHead(ctx, configVersion, configHeadSha256)
+	if err == nil {
+		self.heads[configVersion] = head
+	}
+	return head, err
+}
+
+// A device whose kept entries don't reach back to a base starts with no log, as one that joins does. The rules it takes
+// then are noted too, once, beside those of the newest head it verified before. A new device's first rules are not, nor
+// the same rules again.
+func TestRulesTakenWithNoLogKeptAreNotedOnce(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	testRulesTakenGains(t)
+	net := world.net
+	version := uint64(1)
+	joiner := newTestConfigJoiner(true)
+	heads := &testRulesTakenHistory{next: world.heads, heads: map[uint64]*ConfigHead{}}
+	// the rules become policy while the device is off, and it starts once api keeps the log from past where it stood
+	starts := func(policy string) *ConfigClient {
+		t.Helper()
+		world.heads.holdPolicy(policy, net.n+1)
+		for range 2 {
+			version += 1
+			net.admitMember(net.owner, testConfigId(fmt.Sprintf("somebody %d", version)), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+			net.fold(net.owner, net.n, version)
+		}
+		world.publish()
+		world.projection.retainFrom(net.log.State().RetentionPoint())
+		settings := DefaultConfigClientSettings()
+		settings.RetainedEntryByteCount = 1
+		client := world.joiningClient(heads, joiner, settings)
+		world.caughtUp(client)
+		return client
+	}
+	for _, when := range []string{"a new device", "a start with the same rules"} {
+		client := starts(testRulesTakenOwn)
+		if taken := client.RulesTaken(); len(taken) != 0 {
+			t.Fatalf("%s notes %+v", when, taken[0])
+		}
+		client.Close()
+	}
+
+	had := version
+	client := starts(testRulesTakenAll)
+	taken := client.RulesTaken()
+	if len(taken) != 1 {
+		t.Fatalf("%d notes", len(taken))
+	}
+	note, base := taken[0], client.State().Base()
+	// no log says when the rules before stood
+	if note.BeforeVersion != had || note.BeforeMs != 0 || note.Version != base.GetConfigVersion() || note.N != base.GetVersion() || note.TimeMs == 0 {
+		t.Errorf("the note: %+v", note)
+	}
+	if !note.Compared || note.GainCount != 1 || len(note.Gains) != 1 || note.Gains[0].Kind != AclPolicyEffectReach {
+		t.Errorf("compared: %+v", note)
+	}
+	client.Close()
+	if kept := starts(testRulesTakenAll).RulesTaken(); len(kept) != 1 || kept[0].Version != note.Version || !kept[0].Compared {
+		t.Errorf("after a start with the same rules: %+v", kept)
+	}
+}
+
+// Refuses the first read of one version's head, and tells of it.
+type testRulesTakenHeadLate struct {
+	next    ConfigHeadReader
+	version uint64
+	refused chan struct{}
+}
+
+// See ConfigHeadReader.
+func (self *testRulesTakenHeadLate) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	if configVersion == self.version {
+		select {
+		case <-self.refused:
+		default:
+			close(self.refused)
+			return nil, ErrConfigHeadUnavailable
+		}
+	}
+	return self.next.ReadConfigHead(ctx, configVersion, configHeadSha256)
+}
+
+// A new device whose first try verified one base's head, and could not read the next one's, had no rules before: the
+// try that stands goes by what the device had before the first, and notes nothing.
+func TestRulesTakenGoByWhatADeviceHadBeforeItsFirstTry(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	net.fold(net.owner, net.n, 2)
+	second := net.n
+	net.admitMember(net.owner, testConfigId("somebody"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.heads.holdPolicy(testRulesTakenAll, net.n)
+	net.fold(net.owner, net.n, 3)
+	world.publish()
+	if point := net.log.State().RetentionPoint(); point != second {
+		t.Fatalf("api keeps the log from %d, not from the base before the newest at %d", point, second)
+	}
+	world.projection.retainFrom(second)
+	// one entry a page, so a start at the base before goes on to the newest
+	world.projection.pageCount = 1
+	joiner := newTestConfigJoiner(false)
+	late := &testRulesTakenHeadLate{next: world.heads, version: 3, refused: make(chan struct{})}
+	client := world.joiningClient(newTestConfigKeyedHeads(late, joiner), joiner, nil)
+	joiner.waitHanded(t, net.n)
+	joiner.hold()
+	select {
+	case <-late.refused:
+	case <-time.After(testConfigJoinTimeout):
+		t.Fatal("no try read the newest base's head")
+	}
+	// that try goes on to its end, and this asks for the next
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Resync: true})
+	if base := world.caughtUp(client).Base(); base.GetConfigVersion() != 3 {
+		t.Fatalf("the device stands on version %d", base.GetConfigVersion())
+	}
+	if taken := client.RulesTaken(); len(taken) != 0 {
+		t.Errorf("a new device's first rules are noted: %+v", taken[0])
 	}
 }
 

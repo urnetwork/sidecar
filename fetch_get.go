@@ -372,7 +372,7 @@ type fetchState struct {
 	// the fetch, and the robots.txt read of it that other fetches may wait for after it has ended
 	sessionHoldCount atomic.Int64
 	language         string
-	// whether the fetch's own time cap ended its context
+	// whether the fetch's own time cap has passed, and not its caller's
 	timedOut func() bool
 	// whether any hop of the page went over plain http
 	insecure bool
@@ -462,13 +462,17 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 	wait := &HarnessWait{Row: "K-68", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
 		On: "the page at " + target.Hostname(), Deadline: call.Began.Add(self.settings.FetchTimeout)}
 	return waitForWork(ctx, self.clock, wait, func(fetchCtx context.Context) (*FetchedPage, error) {
-		return self.getWithin(fetchCtx, ctx, rawUrl, target, open, owned)
+		return self.getWithin(fetchCtx, ctx, wait.Deadline, rawUrl, target, open, owned)
 	})
 }
 
-// The fetch within ctx, which ends at the fetch's time cap or with its caller's own.
-func (self *FetchClient) getWithin(ctx context.Context, callerCtx context.Context, rawUrl string, target *url.URL, open FetchSessionOpener, owned bool) (*FetchedPage, error) {
-	timedOut := func() bool { return ctx.Err() != nil && callerCtx.Err() == nil }
+// The fetch within ctx, which ends at the fetch's time cap, deadline, or with its caller's own.
+func (self *FetchClient) getWithin(ctx context.Context, callerCtx context.Context, deadline time.Time, rawUrl string, target *url.URL, open FetchSessionOpener, owned bool) (*FetchedPage, error) {
+	// By the clock too: ctx ends a moment after the deadline, and what else ends by then, as the robots.txt read at its own
+	// cap, may be heard before it.
+	timedOut := func() bool {
+		return callerCtx.Err() == nil && (ctx.Err() != nil || !self.clock.Now().Before(deadline))
+	}
 	session, err := open(ctx)
 	if err != nil {
 		if timedOut() {

@@ -69,10 +69,7 @@ func (self *EvsClient) awaitFirstKey(ctx context.Context, repoId Id, clock Clock
 func (self *EvsClient) CallWithFirstKey(ctx context.Context, repoId Id, call func() error) error {
 	keyless := self.firstKeyTaken(repoId) != nil
 	err := call()
-	if err == nil || !keyless || !gkmKeyOnItsWay(err) {
-		return err
-	}
-	if _, away := EvsHolderOfflineOf(err); away {
+	if !keyless || !evsFirstKeyOnItsWay(err) {
 		return err
 	}
 	waits, waitErr := self.awaitFirstKey(ctx, repoId, self.clock, self.settings.FirstKeyTimeout)
@@ -83,6 +80,33 @@ func (self *EvsClient) CallWithFirstKey(ctx context.Context, repoId Id, call fun
 		return fmt.Errorf("%w: %w", ErrEvsFirstKeyWaits, err)
 	}
 	return call()
+}
+
+// Waits for this device's first key of the repo before a person's call that is to be made once, within CallWithFirstKey's
+// bound and with its answers. True where this device held no key as it was asked: seconds may have passed, so what the
+// caller read before is to be read again.
+func (self *EvsRepo) awaitRepoKey(ctx context.Context) (bool, error) {
+	client := self.client
+	if client.firstKeyTaken(self.repoId) == nil {
+		return false, nil
+	}
+	return true, client.CallWithFirstKey(ctx, self.repoId, func() error {
+		_, err := client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
+		return err
+	})
+}
+
+// Whether this device holds no key of the repo, asked before a read that goes on without the repo where only that key is
+// missing (evsFirstKeyOnItsWay): one that comes during the read leaves its failure explained.
+func (self *EvsRepo) lacksRepoKey() bool {
+	return self.client.firstKeyTaken(self.repoId) != nil
+}
+
+// Whether a call on a repo of which this device held no key failed for that key alone. A store that is away is no such
+// failure.
+func evsFirstKeyOnItsWay(err error) bool {
+	_, away := EvsHolderOfflineOf(err)
+	return !away && gkmKeyOnItsWay(err)
 }
 
 // A channel closed once the key client may hold its first key of the repo, nil where it holds one already or cannot say.

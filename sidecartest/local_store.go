@@ -16,7 +16,8 @@
 //	             key index rebuilt from what the backend lists. A request while that process is dead fails as a
 //	             connection to a dead holder does, never reaching the disk. The oracle (InspectContext) reads a dead
 //	             holder's store as a power cut would leave it (FakeFs.Durable), on a copy with no faults, so a check
-//	             between a crash and the restart changes nothing on the disk and counts toward no plan's Nth
+//	             between a crash and the restart changes nothing on the disk and counts toward no plan's Nth. A read
+//	             of the oracle's that the holder dies under reads that store too
 //
 // Readings: the clusters keep the fake's ids (meta-1, seg-1), each a backend's "local" or "local-segments" cluster
 // underneath, so a hosted suite's placement reads the same on both engines; a held store's own ids are the backend's
@@ -323,36 +324,36 @@ type fakeBlobLocalEngine struct {
 	clusterId string
 }
 
-func (self *fakeBlobLocalEngine) lookup(ctx context.Context, key string) (blob *fakeBlob, found bool, err error) {
-	err = self.run(ctx, func() error {
-		blob, found, err = self.lookupOnce(ctx, key)
-		return err
+func (self *fakeBlobLocalEngine) lookup(ctx context.Context, key string) (*fakeBlob, bool, error) {
+	blob, err := readFakeBlobsLocal(ctx, self, func() (*fakeBlob, error) {
+		return self.lookupOnce(ctx, key)
 	})
-	return
+	return blob, blob != nil, err
 }
 
-func (self *fakeBlobLocalEngine) lookupOnce(ctx context.Context, key string) (*fakeBlob, bool, error) {
+// The object at key, nil for none.
+func (self *fakeBlobLocalEngine) lookupOnce(ctx context.Context, key string) (*fakeBlob, error) {
 	cluster, err := self.local.backend(ctx, self.clusterId)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	object, err := cluster.Get(context.Background(), key)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer object.Body.Close()
 	body, err := io.ReadAll(object.Body)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	blob := &fakeBlob{body: body, etag: fakeBlobEtag(body), lastModified: object.LastModified}
 	if 0 < len(object.Metadata) {
 		blob.metadata = maps.Clone(object.Metadata)
 	}
-	return blob, true, nil
+	return blob, nil
 }
 
 func (self *fakeBlobLocalEngine) store(ctx context.Context, key string, blob *fakeBlob) error {
@@ -395,12 +396,10 @@ func (self *fakeBlobLocalEngine) removeOnce(ctx context.Context, key string) err
 }
 
 // Every key the backend holds, in order.
-func (self *fakeBlobLocalEngine) keys(ctx context.Context) (keys []string, err error) {
-	err = self.run(ctx, func() error {
-		keys, err = self.keysOnce(ctx)
-		return err
+func (self *fakeBlobLocalEngine) keys(ctx context.Context) ([]string, error) {
+	return readFakeBlobsLocal(ctx, self, func() ([]string, error) {
+		return self.keysOnce(ctx)
 	})
-	return
 }
 
 func (self *fakeBlobLocalEngine) keysOnce(ctx context.Context) ([]string, error) {
@@ -425,17 +424,47 @@ func (self *fakeBlobLocalEngine) keysOnce(ctx context.Context) ([]string, error)
 	}
 }
 
+// Runs one read of the engine's (run). The oracle's that the holder died under, by a purge's crash on its own goroutine,
+// say, begins again, and so reads the dead holder's store as every later one does: a check that runs as the holder dies
+// finds no fault of the store's. Any other caller's fails as run says.
+func readFakeBlobsLocal[R any](ctx context.Context, engine *fakeBlobLocalEngine, read func() (R, error)) (R, error) {
+	for {
+		process := engine.local.livingProcess()
+		// an attempt's own: a crash can leave its goroutine at work after the next one began
+		var result R
+		err := engine.run(ctx, func() error {
+			var err error
+			result, err = read()
+			return err
+		})
+		if err == nil {
+			return result, nil
+		}
+		if process == nil || !process.Dead() || !isInspecting(ctx) {
+			var none R
+			return none, err
+		}
+	}
+}
+
+// The process that has the store, nil while its holder is dead.
+func (self *fakeBlobsLocal) livingProcess() *FakeFsProcess {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.process == nil || self.process.Dead() {
+		return nil
+	}
+	return self.process
+}
+
 // Runs one call on the backend on a goroutine no actor runs, waited for with the cluster's lock and the caller's baton
 // kept: the backend's own barriers pass there without giving the baton up, so a call stays one step of the schedule as
 // the in-memory engine's is, and no other actor waits on the lock where the driver cannot see. A crash on the disk
 // ends that goroutine: the holder's own request then dies with it, and any other caller's fails as a dead holder's
 // connection does.
 func (self *fakeBlobLocalEngine) run(ctx context.Context, call func() error) error {
-	self.local.stateLock.Lock()
-	process := self.local.process
-	self.local.stateLock.Unlock()
 	died := context.Background().Done()
-	if process != nil && !process.Dead() {
+	if process := self.local.livingProcess(); process != nil {
 		// a dead holder's store serves the oracle alone, from its snapshot (backend)
 		died = process.ctx.Done()
 	}

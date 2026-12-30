@@ -134,29 +134,39 @@ func (self *Sidecar) storageMovedWithCopy(ctx context.Context, state *ConfigStat
 	if holderId == nil || storageHolderNow(state, *holderId) != storageHolderNow(state, *own.HolderId) {
 		return answer, nil
 	}
-	if reads, err := copied.logReads(ctx, last); err != nil || !reads {
-		return answer, err
+	another, err := copied.endNamesAnother(ctx, last, state, *own.HolderId)
+	if err != nil {
+		return nil, err
+	}
+	if another {
+		return answer, nil
 	}
 	return nil, nil
 }
 
-// Whether the copy's own log reads as far as the end that last has for it. One that doesn't says nothing for the copy, which may
-// hold what no store has any more.
-func (self *storageCopy) logReads(ctx context.Context, last *storageCopyState) (bool, error) {
+// Whether the copy's own log, at the end that last has for it, names another device than holderId for the network's storage, be it
+// behind holderId (ConfigState.otherStoreDesignations). state says which start of an enclave is the same holder. True also for a
+// log that doesn't read as far as that end: it says nothing for the copy, which may hold what no store has any more.
+func (self *storageCopy) endNamesAnother(ctx context.Context, last *storageCopyState, state *ConfigState, holderId Id) (bool, error) {
 	cluster, err := self.backend.BlobStore().FirstCluster()
 	if err != nil {
 		return false, err
 	}
 	_, held, err := storageExportLog(ctx, last.NetworkId, cluster)
 	if errors.Is(err, ErrStorageExportInvalid) {
-		return false, nil
+		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
 	// a taking over that was cut off may have left entries after that end
-	_, err = held.StateAt(last.pin())
-	return err == nil, nil
+	end, err := held.StateAt(last.pin())
+	if err != nil {
+		return true, nil
+	}
+	return slices.ContainsFunc(end.otherStoreDesignations(holderId), func(named ConfigIndexer) bool {
+		return storageHolderNow(state, named.SidecarId) != storageHolderNow(state, holderId)
+	}), nil
 }
 
 // The device that had the network's storage at position through of the log of state, whose entries this device keeps are

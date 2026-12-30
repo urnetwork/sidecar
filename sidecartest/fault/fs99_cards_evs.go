@@ -177,7 +177,7 @@ func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) e
 	for _, erasure := range erasures {
 		ended := self.successor != "" && erasure.Completion && erasure.EraserSidecarId == self.world.Device(self.successor).SidecarId
 		if erasure.ErasureId != requestId || erasure.EraserSidecarId != eraserId && !ended {
-			return fmt.Errorf("an ERASE of %s by %s: not the request's by its runner", erasure.ErasureId, erasure.EraserSidecarId)
+			return fmt.Errorf("an ERASE of %s by %s: not the request's (%s) by its runner", erasure.ErasureId, erasure.EraserSidecarId, requestId)
 		}
 		// an index pair's ERASE short of the completing one carries no caller bytes
 		if 0 < len(erasure.Note) {
@@ -199,7 +199,7 @@ func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) e
 	}
 	for _, closure := range closures {
 		if closure.ErasureId != requestId || closure.EraserSidecarId != eraserId {
-			return fmt.Errorf("a CLOSURE of %s by %s: not the request's by its runner", closure.ErasureId, closure.EraserSidecarId)
+			return fmt.Errorf("a CLOSURE of %s by %s: not the request's (%s) by its runner", closure.ErasureId, closure.EraserSidecarId, requestId)
 		}
 	}
 	return nil

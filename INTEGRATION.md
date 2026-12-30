@@ -6801,7 +6801,8 @@ A person's bot starts and steers agents inside their enclave, and the reports co
 **Holds**
 
 - The prompt is delivered once, as the bot's words and not as Dana's, with its origin checked outside the container.
-  It starts no turn and spends nothing. The report reaches Dana's thread on every device without waking the bot.
+  It starts one turn of the enclave's agent, which counts against its wake limits, and approves nothing (owner
+  decision 1717). The report reaches Dana's thread on every device without waking the bot.
 - After reading a remote report the bot's next prompt or command into an enclave that reaches the internet waits for
   one approval.
 - A forged or another member's prompt arrives untrusted and taints its receiver. Nothing on the link approves
@@ -18239,11 +18240,12 @@ DESIGN-COMPUTE §22.4.
 For a list whose header offers only a `mailto:` URI, Done queues a plain-text automatic reply from the address the
 list mails, to that URI's address alone, with the URI's subject and body.
 
-**Who:** dana (phone, laptop as her prover host); a list whose List-Unsubscribe holds one `mailto:` URI with
-`subject=unsubscribe` and a `cc` field, and whose From and Reply-To are other addresses.
+**Who:** dana (phone, whose prover has no measure yet, so that it can't send; laptop as her prover host); a list whose
+List-Unsubscribe holds one `mailto:` URI with `subject=unsubscribe` and a `cc` field, and whose From and Reply-To are
+other addresses.
 
 1. Dana chooses Unsubscribe and block and taps Done on her phone: the outbox gains one entry under the decision's key;
-   her laptop sends it.
+   her laptop sends it. A phone that can prove sends it itself (D-SMTP-18; owner decision 1214).
 2. The list's server receives one plain-text message from Dana's address, to the URI's address, subject "unsubscribe",
    with no Cc, and nothing goes to From or Reply-To.
 3. The history reads "Unsubscribe sent"; a bounce from the list's server turns it into "Couldn't unsubscribe".

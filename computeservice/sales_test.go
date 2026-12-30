@@ -532,12 +532,17 @@ func TestComputeSalesCost(t *testing.T) {
 
 // However often a network is asked for, one instance reads it once in RefreshAge; a read that could not tell leaves the
 // next question free, and the older answer standing.
+//
+// The test calls each answer itself and asks no question before the page does: a question's key says that it was set
+// and, QuestionTtl later, that it lapsed, and the engines' workers read the network on either, beside the test's reads.
 func TestComputeSalesOneReadForANetwork(t *testing.T) {
 	world, sales := newTestDirectSales(t)
 	second := newComputeFixture(t, &computeFixtureOptions{sharedWith: world.fixture, catalogStore: world.catalog})
-	sales.require("a priced model", ComputeSalesInference)
-	// it has no model of its own to sell, so it hears of no question before the answer stands
 	second.engine.startSales()
+	world.fixture.engine.sales.answer(sales.networkId)
+	if !controller.ComputeSalesOpen(sales.env, t.Context(), sales.networkId) {
+		t.Fatalf("sales are closed; the broker's reasons: %v", sales.reasons())
+	}
 	answered := sales.stored(sales.networkId).AtMs
 	for _, engine := range []*ComputeEngine{world.fixture.engine, second.engine} {
 		engine.sales.answer(sales.networkId)
@@ -566,9 +571,12 @@ func TestComputeSalesOneReadForANetwork(t *testing.T) {
 	if _, standing, err := sales.redis.Get(t.Context(), ComputeSalesWorkRedisKey(sales.networkId)); err != nil || standing {
 		t.Fatalf("a read that could not tell keeps the next one off: %v", err)
 	}
+	sales.authState.load(sales.networkId, 0)
 	if !controller.ComputeSalesShown(sales.env, t.Context(), sales.networkId) {
 		t.Fatal("the page turned to closed because the broker was slow once")
 	}
+	// the page asked for a newer one
+	sales.await("the next question's answer", func() bool { return answered < sales.stored(sales.networkId).AtMs })
 }
 
 // The log says which service said no and why, once a minute, and never for whom; a store that fails is a no.

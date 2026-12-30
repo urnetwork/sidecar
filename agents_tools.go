@@ -749,7 +749,8 @@ func (self *AgentSendToolResult) text() string {
 
 // The repo thread lives in, among the member's: the caller's inbox ("" for the person, who has none to look in first),
 // the agents repo, the network's Team inbox, and each card's agent repo, at most ThreadRepoSearchCount;
-// ErrAgentThreadAbsent where none holds it, and a card's own error where that card was not given.
+// ErrAgentThreadAbsent where none holds it, a card's own error where that card was not given, and what a repo's read
+// failed with where this device waits for the repo's first key (agentsRepoKeyless).
 func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentName, thread AgentThreadId) (Id, *AgentThreadRead, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {
@@ -775,9 +776,17 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 	for _, view := range views {
 		add(view.Card.AgentRepo)
 	}
+	var keylessErr error
 	for _, repoId := range candidates {
+		repo, _ := client.threadRepo(place, repoId)
+		keyless := agentsRepoKeyless(repo)
 		read, err := client.Thread(ctx, repoId, thread)
 		if errors.Is(err, ErrAgentThreadAbsent) {
+			continue
+		}
+		if keyless && evsFirstKeyOnItsWay(err) {
+			// it may stand in this one, unless another holds it
+			keylessErr = cmp.Or(keylessErr, err)
 			continue
 		}
 		if err != nil {
@@ -790,6 +799,9 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 	if err := left.unread(); err != nil {
 		// it may stand in the repo that card names
 		return Id{}, nil, err
+	}
+	if keylessErr != nil {
+		return Id{}, nil, keylessErr
 	}
 	return Id{}, nil, fmt.Errorf("%w: %s", ErrAgentThreadAbsent, thread)
 }

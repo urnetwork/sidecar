@@ -53,10 +53,10 @@ func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
 // Samples the owner without waiting or calling getters under either lock. Replica registration takes
 // memberReplicaLock before stateLock, including when it installs a fresh replica.
 func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
-	if !self.memberReplicaLock.TryLock() {
+	if !self.memberReplicaLock.TryRLock() {
 		return connectionStatusOwner{}, errConnectionReadMoved
 	}
-	defer self.memberReplicaLock.Unlock()
+	defer self.memberReplicaLock.RUnlock()
 	if !self.stateLock.TryLock() {
 		return connectionStatusOwner{}, errConnectionReadMoved
 	}
@@ -92,7 +92,7 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 }
 
 // The registered member replica, nil where there is none. A registered value that is no replica is not known, so a
-// caller never takes it for none. The caller holds memberReplicaLock.
+// caller never takes it for none. The caller holds memberReplicaLock, as a reader or alone.
 func (self *Sidecar) registeredMemberReplicaWithLock() (*MemberReplica, bool) {
 	if self.memberReplica == nil {
 		return nil, true

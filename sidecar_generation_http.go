@@ -154,7 +154,7 @@ func (self *sidecarHttpGeneration) deviceLimitHold() (retryTime time.Time, refus
 }
 
 // Waits for the poll loop, which ends with the generation's ctx. See sidecarLegGeneration.
-func (self *sidecarHttpGeneration) closeAndWait() {
+func (self *sidecarHttpGeneration) closeAndWait(bool) {
 	started := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

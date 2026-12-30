@@ -95,6 +95,9 @@ type FakeFs struct {
 	processes map[*FakeFsProcess]bool
 	// who holds each store's lock, by the lock's path
 	lockProcesses map[string]*fakeFsLock
+	// AtRead's call, and how many reads begin before it runs
+	atRead      func()
+	atReadCount int
 }
 
 // faults and settings may be nil, for a queue of the disk's own and the defaults.
@@ -131,6 +134,34 @@ func (self *FakeFs) Process(ctx context.Context) *FakeFsProcess {
 // The disk as a process of its own each time, for a test with no process to kill.
 func (self *FakeFs) OpenStorageRoot(directory string) (sidecar.StorageRoot, error) {
 	return self.Process(context.Background()).OpenStorageRoot(directory)
+}
+
+// Runs call once, as the nth read from now begins and before it is served: how a test has a process die under a read.
+func (self *FakeFs) AtRead(nth int, call func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.atRead, self.atReadCount = call, nth
+}
+
+// Runs AtRead's call where this read is the one it waits for, with no lock held.
+func (self *FakeFs) beginRead() {
+	call := func() func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.atRead == nil {
+			return nil
+		}
+		self.atReadCount -= 1
+		if 0 < self.atReadCount {
+			return nil
+		}
+		call := self.atRead
+		self.atRead = nil
+		return call
+	}()
+	if call != nil {
+		call()
+	}
 }
 
 // Cuts the power: every process dies, and the disk keeps what a sync made durable, and the names too where
@@ -339,6 +370,7 @@ func (self *FakeFsProcess) deadWithLock() bool {
 
 // A call that changes nothing, under the disk's lock, by a process that must be alive.
 func (self *FakeFsProcess) read(call func() error) error {
+	self.disk.beginRead()
 	stopIfDead(self.ctx)
 	self.disk.stateLock.Lock()
 	defer self.disk.stateLock.Unlock()

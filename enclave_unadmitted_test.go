@@ -34,6 +34,7 @@ func TestEnclaveNeverLetInIsDeletedOnlyByTheApprovedRequest(t *testing.T) {
 		}},
 		{name: "let in meanwhile", err: ErrEnclaveSettingsConflict, answers: func(world *testKeeperWorld) (*bridge.Signed, error) {
 			world.changeFile(t, func(file *EnclaveSettingsFile) {
+				// the world's own, which its provider knows
 				guestId := testConfigId("admitted guest")
 				file.Incarnations[0].SidecarId, file.Incarnations[0].Step = &guestId, EnclaveStepRunning
 			})
@@ -115,8 +116,8 @@ func TestABrowsersOwnRequestSaysWhatItDoes(t *testing.T) {
 		kind SidecarActionKind
 		says []string
 	}{
-		{kind: SidecarActionEnclaveDelete, says: []string{"1 act: kind_enclave_delete", "1 work_lost: work_lost"}},
-		{kind: SidecarActionEnclaveCreate, says: []string{"1 act: kind_enclave_create", "size: cpu-2", "provider: hippius", "price_per_hour: 120000000"}},
+		{kind: SidecarActionEnclaveDelete, says: []string{"act: kind_enclave_delete", "work_lost: work_lost"}},
+		{kind: SidecarActionEnclaveCreate, says: []string{"act: kind_enclave_create", "size: cpu-2", "provider: hippius", "price_per_hour: 120000000"}},
 	} {
 		request := testComputeApprovalRequest(t, testComputeStored(t, test.kind))
 		facts := approver.ownRequestFacts(t.Context(), request)

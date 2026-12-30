@@ -26,6 +26,8 @@ type testScanDelivery struct {
 	ref    Id
 	refKey *EvsRefKey
 	valid  bool
+	// How many searches it has opened.
+	searchCount int
 }
 
 // A repo whose deliveries are scanned, its source in a member's directory.
@@ -117,18 +119,43 @@ func (self *testScanDelivery) hit(t *testing.T) *SearchHit {
 // Delivers view as a search does, and answers whether its document key may pass matcher.
 func (self *testScanDelivery) delivers(t *testing.T, view *SearchHit, matcher *SecretMatcher, edits ...func(result *SearchToolResult)) bool {
 	t.Helper()
-	engine, session := self.tools.engine, NewId()
+	session := NewId()
+	result, data := self.answer(t, session, self.searched(t, session, view), view, edits...)
+	if !matcher.Matches(data) {
+		t.Fatal("the ordinary check finds nothing in this result, so it proves nothing")
+	}
+	return result.VerifiedSearchDocumentKeys(self.source.host.running, self.tools.networkId, session, data, matcher)
+}
+
+// A finished search of session that found view: its cursor lives and keeps the hit.
+func (self *testScanDelivery) searched(t *testing.T, session Id, view *SearchHit) *searchEngineStream {
+	t.Helper()
+	engine := self.tools.engine
 	lifetime, endLifetime := context.WithCancel(t.Context())
 	stream := &searchEngineStream{engine: engine, session: session, scans: self.scans, more: newSearchEngineMore(), lifetime: lifetime,
 		endLifetime: endLifetime, validScope: []func() bool{func() bool { return self.valid }}}
-	defer stream.Close()
 	cursors := engine.cursors
 	token, err := cursors.open(session, stream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	views := []SearchHit{*view}
-	cursors.noteHits(session, token, views, self.tools.settings.OpenHitCount)
+	cursors.noteHits(session, token, []SearchHit{*view}, self.tools.settings.OpenHitCount)
+	cursors.finish(session, token)
+	id, ok := cursors.cursorId(session, token)
+	if !ok {
+		t.Fatal("the session cannot hold its own cursor's token")
+	}
+	// each search begins a second after the last, whatever the clock's step, and also where its scope has ended already
+	self.searchCount += 1
+	cursors.stateLock.Lock()
+	defer cursors.stateLock.Unlock()
+	cursors.cursors[id].openedAt = cursors.cursors[id].openedAt.Add(time.Duration(self.searchCount) * time.Second)
+	return stream
+}
+
+// The answer of session's search stream, which found view, with its proof, and as it is sent.
+func (self *testScanDelivery) answer(t *testing.T, session Id, stream *searchEngineStream, view *SearchHit, edits ...func(result *SearchToolResult)) (*SearchToolResult, []byte) {
+	t.Helper()
 	result := &SearchToolResult{
 		Hits:     []*SearchToolHit{self.tools.toolHitOf(&SearchToolEnv{Session: session}, view, nil)},
 		Coverage: []*SearchToolCoverage{{RepoId: self.repo.String(), RefId: self.ref.String(), State: self.scan.reason}},
@@ -137,15 +164,12 @@ func (self *testScanDelivery) delivers(t *testing.T, view *SearchHit, matcher *S
 		edit(result)
 	}
 	env := &SearchToolEnv{Session: session, Admit: func(repo Id, path string) bool { return repo == self.repo && path == view.Path }}
-	result.delivery = self.tools.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, views)
+	result.delivery = self.tools.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, []SearchHit{*view})
 	data, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !matcher.Matches(data) {
-		t.Fatal("the ordinary check finds nothing in this result, so it proves nothing")
-	}
-	return result.VerifiedSearchDocumentKeys(self.source.host.running, self.tools.networkId, session, data, matcher)
+	return result, data
 }
 
 // A key the device makes again passes. A key of anything else than the shown path on this ref does not.
@@ -259,5 +283,104 @@ func TestSearchMcpScannedDocumentKeyStandsOnTheRefAsItIsNow(t *testing.T) {
 		if world.delivers(t, view, ordinary) {
 			t.Errorf("after %s: the document key passed", name)
 		}
+	}
+}
+
+// FIND-1. One session finds a file in the repo's index, whose row names no writer, and once the index is off in this
+// device's own scan of the file, which names one. Both hits have one id, and the first is judged a member's and the second
+// the person's own. The proof of each answer stands on what its own search kept, in whatever order the session's cursors
+// are asked, and the id opens as the newest search judged it.
+func TestSearchMcpProofStandsBesideAnotherSearchOfItsSession(t *testing.T) {
+	world, matcher := newTestScanDelivery(t), NewSecretMatcher(nil, nil)
+	memberId, laptopId := testConfigId("dana"), testConfigId("dana's laptop")
+	reader := &SearchTrustReader{MemberId: memberId, MemberOf: func(sidecarId Id) (Id, bool) { return memberId, sidecarId == laptopId }}
+	scanned := world.hit(t)
+	indexed := *scanned
+	scanned.Signer = laptopId
+	scanned.Trust, indexed.Trust = searchTrustOf(scanned, reader), searchTrustOf(&indexed, reader)
+	if scanned.Trust != SearchTrustOwn || indexed.Trust != SearchTrustMember {
+		t.Fatalf("the scan's hit is judged %s and the index's %s", scanned.Trust, indexed.Trust)
+	}
+	session, running, networkId := NewId(), world.source.host.running, world.tools.networkId
+	world.searched(t, session, &indexed)
+	result, data := world.answer(t, session, world.searched(t, session, scanned), scanned)
+	if !matcher.Matches(data) {
+		t.Fatal("the ordinary check finds nothing in this result, so it proves nothing")
+	}
+	// the cursors are a map: each time they are asked is another order of them
+	const askCount = 256
+	refusedCount, falseCount := 0, 0
+	for range askCount {
+		if !result.VerifiedSearchDocumentKeys(running, networkId, session, data, matcher) {
+			refusedCount += 1
+			if !result.ProofEnded() {
+				falseCount += 1
+			}
+		}
+	}
+	if refusedCount != 0 {
+		t.Errorf("the scan's answer was refused %d of %d times beside the index's, %d of them as a secret", refusedCount, askCount, falseCount)
+	}
+	opensAs := func(want SearchTrust) {
+		t.Helper()
+		otherCount := 0
+		for range askCount {
+			if ref, err := world.tools.OpenHit(session, result.Hits[0].HitId); err != nil || ref.trust != want {
+				otherCount += 1
+			}
+		}
+		if otherCount != 0 {
+			t.Errorf("the id opened otherwise than as %s, as the newest search judged it, %d of %d times", want, otherCount, askCount)
+		}
+	}
+	opensAs(SearchTrustOwn)
+	// a search of the session that ends while this answer is on its way takes nothing from its proof
+	world.searched(t, session, &indexed)
+	opensAs(SearchTrustMember)
+	if !result.VerifiedSearchDocumentKeys(running, networkId, session, data, matcher) || result.ProofEnded() {
+		t.Error("a later search of the session ended the proof")
+	}
+	// what other searches keep of the id proves nothing for this one
+	changed := *scanned
+	changed.Trust = SearchTrustMember
+	changed.inexact = true
+	if other, data := world.answer(t, session, world.searched(t, session, scanned), &changed); other.VerifiedSearchDocumentKeys(running, networkId, session, data, matcher) {
+		t.Error("a hit that no search of the session kept so passed")
+	}
+	world.tools.engine.cursors.endSession(session)
+	if result.VerifiedSearchDocumentKeys(running, networkId, session, data, matcher) || !result.ProofEnded() {
+		t.Error("the session ended, and the answer went out, or doesn't say that its proof ended")
+	}
+}
+
+// What a proof rests on can be away for one read and back at the next. The answer refused for that says that its proof
+// ended, so its search begins anew, and is not taken for one that holds a secret. An answer that holds one says nothing
+// of its proof.
+func TestSearchMcpProofAwayForOneReadHasEnded(t *testing.T) {
+	world, matcher := newTestScanDelivery(t), NewSecretMatcher(nil, nil)
+	view, session := world.hit(t), NewId()
+	running, networkId := world.source.host.running, world.tools.networkId
+	awayCount := 0
+	world.scan.view.valid = func() bool {
+		if awayCount == 0 {
+			return true
+		}
+		awayCount -= 1
+		return false
+	}
+	result, data := world.answer(t, session, world.searched(t, session, view), view)
+	awayCount = 1
+	if result.VerifiedSearchDocumentKeys(running, networkId, session, data, matcher) {
+		t.Fatal("an answer went out whose proof did not stand")
+	}
+	if !result.ProofEnded() {
+		t.Error("an answer refused because its proof did not stand reads as one that holds a secret")
+	}
+	if !result.VerifiedSearchDocumentKeys(running, networkId, session, data, matcher) || result.ProofEnded() {
+		t.Error("the proof stands again, and the answer was refused")
+	}
+	result, data = world.answer(t, session, world.searched(t, session, view), view, func(result *SearchToolResult) { result.Hits[0].Snippet = "token=" + testSearchDocumentKey })
+	if result.VerifiedSearchDocumentKeys(running, networkId, session, data, matcher) || result.ProofEnded() {
+		t.Error("an answer with a secret went out, or reads as one whose proof ended")
 	}
 }

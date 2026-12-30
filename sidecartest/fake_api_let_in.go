@@ -1,8 +1,9 @@
 // POST /sidecar/let-in on the fake api (§7.10): which devices of a network whose log is in a local store that log let in,
 // as those devices tell api, by the core's own checks (sidecar.LetInDevice), which server's rows are judged by too. The
-// device that began the network says so before any other. Server's rules of who else may and when, by a person's role and by how long they
-// had no other device, are server's (its sidecar_let_in_model.go): this api holds no member rows, and answers another
-// that no device let in with wait until LetWaitedIn. A device that a compromise parks counts no more until a confirmation
+// device that began the network says so before any other. Server's rules of who else may and when, by a person's role, by the auth key
+// that a computer came by and by how long they had no other device, are server's (its sidecar_let_in_model.go): this api holds no
+// member rows, takes a computer's word that it began the network, whatever its key, and answers another that no device let in with
+// wait until LetWaitedIn. A device that a compromise parks counts no more until a confirmation
 // signed later is handed in.
 
 package sidecartest

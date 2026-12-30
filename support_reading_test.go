@@ -103,11 +103,18 @@ func (self *supportReadingProbeFile) Sync() error {
 
 // Whether the caller runs inside a change of the support state, or inside a read mark, which writes the state by itself.
 func supportStateWriting() bool {
+	return supportCalledFrom("changeStateFor", "markReadIn")
+}
+
+// Whether the caller runs inside one of the named methods of the support client.
+func supportCalledFrom(methods ...string) bool {
 	callers := make([]uintptr, 64)
 	frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
 	for {
 		frame, more := frames.Next()
-		if strings.HasSuffix(frame.Function, ".(*SupportClient).changeStateFor") || strings.HasSuffix(frame.Function, ".(*SupportClient).markReadIn") {
+		if slices.ContainsFunc(methods, func(method string) bool {
+			return strings.HasSuffix(frame.Function, ".(*SupportClient)."+method)
+		}) {
 			return true
 		}
 		if !more {
@@ -685,13 +692,17 @@ func TestSupportEventFetchKeepsOriginalMemberAndCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources := &testSupportSources{host: "support.example"}
-	fixture.client.SetSources(sources.all())
 	service := &testSupportService{events: []*SupportServiceEvent{
 		{Entry: "100001", Seq: 3, Type: "note", Note: "Synthetic response for the opening member."},
 	}}
 	read := false
 	transport := supportReadingEventTransport(func(request *http.Request) (*http.Response, error) {
+		if supportCalledFrom("pass") {
+			// The client's own loop reads the events too, beside the fetch below, and is answered with none. A second
+			// change of the member at once would write one keychain from two enrollments, which a Sidecar's enrollLock never
+			// allows: their keys, binding, token and network record then name different clients, and no generation starts.
+			return httptest.NewRecorder().Result(), nil
+		}
 		if request.URL.Host != "support.example" || request.URL.Path != "/v1/events" ||
 			request.URL.Query().Get("cursor") != "100001.2" {
 			t.Fatal("the fetch did not use the original service cursor")
@@ -702,7 +713,10 @@ func TestSupportEventFetchKeepsOriginalMemberAndCursor(t *testing.T) {
 		fixture.selectPerson(t, fixture.other, 2)
 		return recorder.Result(), nil
 	})
+	// before the sources, which wake the loop that reads it
 	fixture.client.service = newSupportService(&http.Client{Transport: transport}, fixture.client.settings)
+	sources := &testSupportSources{host: "support.example"}
+	fixture.client.SetSources(sources.all())
 	if err := fixture.client.readEvents(owner); !errors.Is(err, ErrSupportUnavailable) || !read {
 		t.Fatalf("the delayed service response survived its writer's scope: %v", err)
 	}

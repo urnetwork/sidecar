@@ -745,14 +745,14 @@ func TestLockedEventLeavesTheOpenSession(t *testing.T) {
 		event  string
 		fields map[string]any
 		state  sidecar.SidecarState
-		// what the open session is told
-		stays, idle bool
+		// what the open session is told; its own end is marked as locked too, and ends it all the same
+		stays, idle, locked bool
 	}{
-		{event: "UserPromptSubmit", state: sidecar.SidecarStateLocked, stays: true},
-		{event: "Stop", state: sidecar.SidecarStateLocked, stays: true, idle: true},
-		{event: "SessionStart", fields: map[string]any{"source": "compact"}, state: sidecar.SidecarStateLocked, stays: true, idle: true},
+		{event: "UserPromptSubmit", state: sidecar.SidecarStateLocked, stays: true, locked: true},
+		{event: "Stop", state: sidecar.SidecarStateLocked, stays: true, idle: true, locked: true},
+		{event: "SessionStart", fields: map[string]any{"source": "compact"}, state: sidecar.SidecarStateLocked, stays: true, idle: true, locked: true},
 		{event: "SessionStart", fields: map[string]any{"source": "startup"}, state: sidecar.SidecarStateLocked},
-		{event: "SessionEnd", state: sidecar.SidecarStateLocked},
+		{event: "SessionEnd", state: sidecar.SidecarStateLocked, locked: true},
 		{event: "SomethingNew", state: sidecar.SidecarStateLocked},
 		{event: "Stop", state: sidecar.SidecarStateOnline},
 	} {
@@ -768,7 +768,7 @@ func TestLockedEventLeavesTheOpenSession(t *testing.T) {
 			t.Fatalf("%s: the event was not seen", c.event)
 		}
 		hook := attachedHookOf(key, noted, payload)
-		if hook.Session != "ours" || hook.Locked != c.stays || hook.End == c.stays || c.stays && (hook.Idle != c.idle || hook.Start) || hook.RecordStart != nil {
+		if hook.Session != "ours" || hook.Locked != c.locked || hook.End == c.stays || c.stays && (hook.Idle != c.idle || hook.Start) || hook.RecordStart != nil {
 			t.Errorf("%s %v while %s tells the open session %+v", c.event, c.fields, c.state, hook)
 		}
 	}

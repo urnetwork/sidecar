@@ -13,9 +13,11 @@
 //	          both still have the start of a log a device's store keeps, api's ending there and evs's config repo a
 //	          tombstone. The holder's own moved answer switches it soonest. It looks itself as well: at a start and a
 //	          foreground, when the holder falls silent, then at the wait a redial takes, when the holder is back, and
-//	          every Storage.Device.ListenersListInterval while it answers. A holder that came back from a copy of its
-//	          store older than the move knows of none, and takes writes that never reach the hosted store. What the device
-//	          had waiting for the held store goes first, as the hosted one has no queue (queueGoesFirst)
+//	          every Storage.Device.ListenersListInterval while it answers. The log reaches api just before the config repo
+//	          reaches evs, and api's answer that names the hosted store has this device look right then: between the two it
+//	          looks again soon (toldWait). A holder that came back from a copy of its store older than the move knows of
+//	          none, and takes writes that never reach the hosted store. What the device had waiting for the held store goes
+//	          first, as the hosted one has no queue (queueGoesFirst)
 //	withdraw  a tier that falls again takes back the merge of an island whose join to the hosted log never came about
 //
 // An island whose network's hosted log is another store's joins that log and merges into it (storage_join_hosted.go).
@@ -37,6 +39,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// The hosted store has the network's log, and the config repo, which follows it at once, isn't there yet.
+var errStorageConfigArrives = errors.New("storage: the hosted store has the network's log, and its config repo is still on the way")
 
 // Withdraws what the plan no longer asks for, and records the move down where one is due (storage_migrate_downgrade.go).
 // The move up is recorded by the person's yes alone, on the page that offers it (StorageMoves.Start). Nil with no error
@@ -182,9 +187,9 @@ func (self *Sidecar) remoteStoreBeforeUpgrade() (StorageStoreRef, *storageRemote
 // Looks whether the store of another device's that this device still uses moved up (the file header's follow row), and
 // answers the wait before the next look; false where this device uses none, or took the hosted store now. Each pass looks
 // while the holder is silent. While it answers a pass looks once its time came, or at once where now, a person having
-// opened the app. Under the join's passLock.
-func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarStorageSettings, interval time.Duration, now bool) (time.Duration, bool) {
-	join := self.storageJoin()
+// opened the app, and soon again while the move has yet to bring the config repo. Under the join's passLock.
+func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings, now bool) (time.Duration, bool) {
+	join, interval := self.storageJoin(), device.ListenersListInterval
 	_, remote := self.remoteStoreBeforeUpgrade()
 	if remote == nil {
 		join.upgradeLookAt = time.Time{}
@@ -204,6 +209,10 @@ func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarS
 	} else if err != nil && ctx.Err() == nil {
 		self.log.Infof("[storage]whether the store another device holds moved up is not known yet: %s", err)
 	}
+	arrives := errors.Is(err, errStorageConfigArrives)
+	if !arrives {
+		join.toldRetry = 0
+	}
 	if _, remote = self.remoteStoreBeforeUpgrade(); remote == nil {
 		join.upgradeLookAt = time.Time{}
 		return 0, false
@@ -215,9 +224,12 @@ func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarS
 		return min(max(least, *silentFor), most, interval), true
 	}
 	wait := interval
-	if err != nil {
+	switch {
+	case arrives:
+		wait = join.toldWait(settings, device)
+	case err != nil:
 		wait = join.nextRetry(settings, interval)
-	} else {
+	default:
 		join.resetRetry()
 	}
 	join.upgradeLookAt = self.clock.Now().Add(wait)
@@ -249,8 +261,7 @@ func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
 		held.Tip.GetVersion() < state.Pin().GetVersion() {
 		return nil
 	}
-	serves, err := self.hostedConfigServed(ctx, held.SignedGenesis)
-	if err != nil || !serves {
+	if serves, err := self.hostedConfigServed(ctx, held.SignedGenesis); err != nil || !serves {
 		return err
 	}
 	if err := self.queueGoesFirst(); err != nil {
@@ -260,8 +271,8 @@ func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
 	return err
 }
 
-// Whether the hosted store serves this device the config repo of signedGenesis's log: one that moved down is a
-// tombstone there, and one still on its way up is arriving.
+// Whether the hosted store serves this device the config repo of signedGenesis's log. One that moved down is a tombstone
+// there. One that has yet to come, or is arriving, is errStorageConfigArrives.
 func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byte) (bool, error) {
 	log, err := NewConfigLog(nil, signedGenesis)
 	if err != nil {
@@ -271,7 +282,17 @@ func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byt
 	if err != nil {
 		return false, err
 	}
-	return self.hostedRepoServed(ctx, repoId)
+	err = self.readHostedRepo(ctx, repoId, true)
+	refusal, refused := EvsErrorOf(err)
+	switch {
+	case !refused:
+		return err == nil, err
+	case refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND:
+		return false, errStorageConfigArrives
+	case refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED:
+		return false, nil
+	}
+	return false, err
 }
 
 // Whether the hosted store serves this device a repo that is to have moved up: one that has not is not there, and one still

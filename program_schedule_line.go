@@ -239,6 +239,18 @@ func (self *programScheduleVersion) asked(request *StoredApprovalRequest) bool {
 	return err == nil
 }
 
+// Whether decision came on a channel on which a person approves a schedule: another of their devices, their presence key, or
+// the asking computer's own harness or unlock, which they gave there themselves. A classifier approves no schedule (§27.9),
+// and neither does the standing yes of a run. Whoever reads a schedule's approval back asks this one list.
+func programScheduleChannel(decision *StoredApprovalDecision) bool {
+	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, ApprovalChannelUnlock:
+		return true
+	}
+	return false
+}
+
 // Whether answer is the signed yes to request of the member whose device asked, by a device that is that member's or was: one
 // that is taken out later takes back no yes, whatever auth still keeps of the time before. It takes the channels that a
 // start takes (approvalVerifyDecision), each by its signer, and a presence key by its row, removed or expired since or not.
@@ -258,15 +270,14 @@ func programScheduleYes(auth RecordAuthView, request *StoredApprovalRequest, ans
 	}
 	decision, err := ParseStoredApprovalDecision(answer.Body)
 	if err != nil || !decision.Binds(request) || protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
-		recordIdOf(decision.Decision.GetRequesterSidecarId()) != requester || recordIdOf(decision.Decision.GetApproverMemberId()) != member {
+		recordIdOf(decision.Decision.GetRequesterSidecarId()) != requester || recordIdOf(decision.Decision.GetApproverMemberId()) != member ||
+		!programScheduleChannel(decision) {
 		return false
 	}
 	own := bytes.Equal(decision.Signed.GetSignerId(), requester[:])
 	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 		ok = !own
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, ApprovalChannelUnlock:
-		ok = own
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 		ok = false
 		if key := config.state.RegisteredKey(decision.Signed.GetWebauthn().GetKeyId()); key != nil && bytes.Equal(key.GetMemberId(), member[:]) {
@@ -277,8 +288,8 @@ func programScheduleYes(auth RecordAuthView, request *StoredApprovalRequest, ans
 			ok = verifyPresenceCountersignatureOf(browser, decision.Signed, ApprovalPurpose, registered) == nil
 		}
 	default:
-		// a classifier approves no schedule (§27.9), and neither does the standing yes of a run
-		ok = false
+		// the asking computer's harness or unlock
+		ok = own
 	}
 	return ok && approvalByFormerDevice(decision.Signed, bridge.SignedType_SIGNED_APPROVAL_DECISION, member, states)
 }

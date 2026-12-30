@@ -1476,7 +1476,8 @@ type AgentPersonInbox struct {
 
 // The person's threads (§20.7's person in a thread): each thread of the member's repos the person wrote in, one to the
 // person's me, or one to every agent, every message of it, newest thread first, within SkillSettings'
-// InboxResultMessageCount and InboxResultByteCount; or the one thread asked for. The person's view shows every text; a
+// InboxResultMessageCount and InboxResultByteCount; or the one thread asked for. The threads of an agent whose repo's
+// first key this device waits for come with the key (agentsRepoKeyless). The person's view shows every text; a
 // caller that may feed a model (ForModel) gets a message that taints withheld, or its text once TaintFirst tainted its
 // runs (Include).
 func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInboxArgs) (*AgentPersonInbox, error) {
@@ -1514,7 +1515,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 			if repo == nil {
 				continue
 			}
-			threadIds, err := self.threadIds(ctx, place, repoId, repo)
+			threadIds, err := self.listedThreadIds(ctx, place, repoId, repo)
 			if err != nil {
 				return nil, err
 			}

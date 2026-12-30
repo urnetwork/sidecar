@@ -63,7 +63,7 @@ func newStorageUpgradeFollowTest(t *testing.T, net *testConfigNet, starting bool
 			return syntheticResponse(request, http.StatusOK, "", nil), nil
 		case strings.HasPrefix(request.URL.Path, "/evs/v1/repos/"):
 			refusal, err := proto.Marshal(&protocol.EvsRefusalReply{Code: follow.config})
-			return syntheticResponse(request, http.StatusConflict, string(refusal), nil), err
+			return syntheticResponse(request, evsRefusalStatuses[follow.config], string(refusal), nil), err
 		}
 		return syntheticResponse(request, http.StatusOK, `{"access_token":"synthetic-service-token","expires_in":900}`, nil), nil
 	}}, testApiClock)
@@ -164,6 +164,8 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 		log       string
 		config    protocol.EvsRefusalCode
 		follows   bool
+		// the move has just begun, so the next look is soon, also while the holder answers
+		soon bool
 	}{
 		"moved up":                         {logStatus: http.StatusOK, log: moved, follows: true},
 		"moved up, no evs client yet":      {starting: true, logStatus: http.StatusOK, log: moved, follows: true},
@@ -172,7 +174,8 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 		"no log":                           {logStatus: http.StatusOK, log: `{"entries":[],"rows":[]}`},
 		"renewed, the log's start alone":   {logStatus: http.StatusOK, log: storageUpgradeFollowTestLog(t, net, started)},
 		"renewed, nothing new in the log":  {logStatus: http.StatusOK, log: moved, config: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED},
-		"its config repo on its way there": {logStatus: http.StatusOK, log: moved, config: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+		"its config repo on its way there": {logStatus: http.StatusOK, log: moved, config: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, soon: true},
+		"its config repo yet to go there":  {logStatus: http.StatusOK, log: moved, config: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, soon: true},
 	} {
 		for _, answers := range []bool{false, true} {
 			func() {
@@ -183,6 +186,9 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 				want := joinDevice.ListenersListInterval
 				if answers {
 					follow.answers(t)
+					if test.soon {
+						want = joinDevice.ListenRetryInterval
+					}
 				} else if !test.follows {
 					want = settings.HolderRetryInterval
 				}
@@ -199,6 +205,51 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 				}
 			}()
 		}
+	}
+}
+
+// The holder hands the network's log to our servers and brings its config repo right after. What has another device look is
+// their answer that the log is there, so its look can fall between the two. It looks again soon, and takes the hosted store
+// as the config repo is there, not ten minutes later. Of a move that broke off there it asks ever more seldom.
+func TestAnotherDeviceTakesTheHostedStoreAsSoonAsTheLogsRepoFollowed(t *testing.T) {
+	net := newStorageJoinTestNet(t, "network just moving up", "store owner")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.owner))
+	between := func(code protocol.EvsRefusalCode) *storageUpgradeFollowTest {
+		follow := newStorageUpgradeFollowTest(t, net, false)
+		follow.logStatus, follow.log, follow.config = http.StatusOK, storageUpgradeFollowTestLog(t, net, net.log.Pin()), code
+		follow.answers(t)
+		return follow
+	}
+	for _, code := range []protocol.EvsRefusalCode{protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING} {
+		follow := between(code)
+		wait, asked, hosted := follow.pass(t)
+		if hosted || asked == 0 {
+			t.Fatalf("%s: before the config repo is there the hosted store is in use %t, and api was asked %d times", code, hosted, asked)
+		}
+		follow.config = storageUpgradeFollowTestServed
+		const soon = 5 * time.Second
+		if soon < wait {
+			t.Errorf("%s: the config repo comes a moment after this look, and the next is in %v", code, wait)
+		}
+		follow.clock.advance(min(wait, soon))
+		if _, _, hosted := follow.pass(t); !hosted {
+			t.Errorf("%s: the hosted store has the log and its config repo, and the device still uses the store at home", code)
+		}
+	}
+
+	follow := between(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	_, joinDevice := follow.device.storageJoinSettings()
+	last, looks := time.Duration(0), 0
+	for ; last < joinDevice.ListenersListInterval && looks < 20; looks += 1 {
+		wait, asked, hosted := follow.pass(t)
+		if hosted || asked != 1 || wait < last || max(2*last, joinDevice.ListenRetryInterval) < wait {
+			t.Fatalf("look %d: the hosted store is in use %t, api asked %d times, the next look in %v after a wait of %v", looks, hosted, asked, wait, last)
+		}
+		last = wait
+		follow.clock.advance(wait)
+	}
+	if last != joinDevice.ListenersListInterval || looks < 2 {
+		t.Errorf("after %d looks at a move that broke off the next is in %v, not in %v", looks, last, joinDevice.ListenersListInterval)
 	}
 }
 

@@ -332,7 +332,9 @@ func (self *CloudWizard) storeEndsSoon(record *CloudStackRecord) bool {
 }
 
 // Whether record's start under way can be gone on with after what progress says of its last run: one that waits, was cut
-// off with its process, or met what passes. Every other one is started anew, with the next number.
+// off with its process, or met what passes or what the person's word ends (storage_holder_other.go). Its machine has
+// proved itself, and our servers are asked again before anything is sent to it. Every other one is started anew, with the
+// next number.
 func (self *CloudWizard) storeStartGoesOn(record *CloudStackRecord, progress cloudCreateProgress) bool {
 	if !self.reopensStore(record) {
 		return false
@@ -343,7 +345,8 @@ func (self *CloudWizard) storeStartGoesOn(record *CloudStackRecord, progress clo
 		}
 	}
 	switch cmp.Or(progress.code, progress.answered) {
-	case "", CloudCodeUnavailable, CloudCodeSignIn, CloudCodeSignInEnded, CloudCodeAccessRemoved, EnclaveStoreRefusedLate, EnclaveStoreRefusedSigner:
+	case "", CloudCodeUnavailable, CloudCodeSignIn, CloudCodeSignInEnded, CloudCodeAccessRemoved, CloudCodeOtherHolder, EnclaveStoreRefusedLate,
+		EnclaveStoreRefusedSigner:
 		return true
 	}
 	return false

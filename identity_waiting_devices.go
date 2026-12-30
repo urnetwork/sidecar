@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Follows the member's devices as api names them, and the authority log, for the devices that wait.
@@ -112,8 +113,7 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		sidecarId := device.SidecarId
-		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: &itemId})
+		self.tellOfAdmission(itemId, device.SidecarId)
 	}
 	return errors.Join(errs...)
 }
@@ -170,6 +170,17 @@ func (self *Sidecar) openInvitedDevices(ctx context.Context, devices []SidecarSy
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: result.ApprovalId})
 	}
 	return nil
+}
+
+// Tells the apps that the item of sidecarId waits for the person, unless they answered it already: a pass looks for an
+// item before it asks api about the device, and the person may name the device and decide meanwhile. A record that can't
+// be read says of no answer.
+func (self *Sidecar) tellOfAdmission(itemId Id, sidecarId Id) {
+	record, err := self.readAlarmRecord()
+	if err == nil && slices.ContainsFunc(record.Items, func(item *sidecarApprovalRecord) bool { return item.ItemId == itemId && item.Decided }) {
+		return
+	}
+	self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: &itemId})
 }
 
 // Whether sidecarId, paired with this device for reach alone, is the one the log names to take the network's store over.

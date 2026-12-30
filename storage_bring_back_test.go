@@ -520,6 +520,24 @@ func TestATakeoutIsPickedAgainAfterARestart(t *testing.T) {
 	phone.expectNothing("cancelled", StorageBringBackErrorNone)
 }
 
+// What goes on after a start runs beside it, on a busy device only as the app closes again. It then leaves the record alone, so
+// the next start still says that the takeout was cut off.
+func TestATakeoutCutOffIsToldWhereTheLastStartWasLate(t *testing.T) {
+	phone := newStorageBackTestPhone(t, nil)
+	directory := t.TempDir()
+	writeStorageBackTestFiles(t, directory, storageBackTestTakeout(t, map[string]string{"Files/notes/a.txt": "first"}, nil))
+	phone.check(storageBackTestFolder(t, directory))
+	phone.sidecar.storageBack().stop()
+	phone.setRecord(func(record *storageBackRecord) { record.Step = storageBackStepBringing })
+	phone.component.Close()
+	phone.sidecar.resumeStorageBack()
+	if record := phone.record(); record.Step != storageBackStepBringing {
+		t.Errorf("a closed app let go of what was coming in: the record is at %q", record.Step)
+	}
+	phone.kill()
+	phone.expectNothing("opened again", StorageBringBackErrorRetry)
+}
+
 // The move of an export's chosen repos: a kill after it was recorded finds it again and records no second one, its end says
 // what came and what stayed, the restored store stays until the person has read that and then goes, and the same export can
 // be picked again for the rest.

@@ -29,6 +29,9 @@ D['D-SMTP-2'] = ("STARTTLS is mandatory; an unauthenticated MX needs the user's 
                  "pin on a host.")
 D['D-SMTP-20'] = ("DATA mode proves every message octet in one-record parts within 2 h, up to `smtp_data_proof_bytes`; larger "
                   "mail gets a DSN.")
+# Phones and ur.io's page prove their own mail (owner decisions 1197, 1214).
+assert D['D-SMTP-18'].startswith('Phones do not prove'), 'SMTP rows moved'
+D['D-SMTP-18'] = "The device a mail is written on sends it, a phone too; a prover host sends what that device can't."
 D['D-SMTP-22'] = "14.5's relation proves the MX's replies and Z1 once, under a hiding key commitment; BDAT bodies stream unopened."
 # §15's fold (2026-11-16): the in-tree fork's two changes and ARC in-house (owner decision 446), and the scripted
 # census's rank-weighted bar (439).

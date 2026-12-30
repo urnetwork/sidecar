@@ -174,7 +174,10 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 	//
 	// The peer can have the new epoch first: it refuses the open, and the refusal still reaches this side at the epoch that the Hello
 	// proved. The first open after a Hello meets that easily, since it starts a new send sequence, and so a new epoch, on the lane that
-	// the Hello let it take (peerLaneOpts). The gate then says that the session moved (streamMovedRetryAfterMs), and the Hello ends here.
+	// the Hello let it take (peerLaneOpts). The peer can also end the proof alone, with nothing of this side's session changed: connect tells
+	// it that this side lost the session that the peer started, a send or a Hello of its own fails, or HelloCacheTimeout passes there first.
+	// This side's Hello would stand for HelloCacheTimeout, and every open under it would be refused. In each case the gate says that the
+	// proof ended (streamProofEndedRetryAfterMs), and the Hello ends here.
 	//
 	// An open that means a pre-admission target is the exception: the peer's gate also closes once its state no longer
 	// admits this side, as a store's does on a device it lets go, and nothing tells this side so, whose own state still
@@ -189,8 +192,8 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 		// the proof of this side's own session ended between its Hello and the open, as a frame at a new epoch ends
 		// it (stream_session.go), at once after the Hello too: the same once more under a fresh Hello
 		verified && errors.As(err, &subprotocolErr) && subprotocolErr.Code == protocol.ErrorCode_ERR_UNAUTHENTICATED:
-		isMoved := rejectErr != nil && rejectErr.RetryAfter == streamMovedRetryAfterMs*time.Millisecond
-		if (request.Restricted && rejectErr != nil || isMoved) && 0 < helloSerial {
+		isProofEnded := rejectErr != nil && rejectErr.RetryAfter == streamProofEndedRetryAfterMs*time.Millisecond
+		if (request.Restricted && rejectErr != nil || isProofEnded) && 0 < helloSerial {
 			self.forgetPeerHello(peerId, helloSerial)
 		}
 		if helloSerial == 0 || self.standingHelloSerial(peerId) != helloSerial {

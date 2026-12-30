@@ -590,6 +590,43 @@ func TestHarnessLimitedUseWaitsUnwatched(t *testing.T) {
 	}
 }
 
+// Nobody watches the run, so the page of the privacy tiers waits for the person, who accepts it on any of their devices
+// (DESIGN-COMPUTE §59.4). It waits up to a day, as every disclosure does (K-1).
+func TestHarnessModelPrivacyWaitsUnwatched(t *testing.T) {
+	asked := func() (*harnessTestWorld, *harnessTestAcks, HarnessAgent, *harnessEventLog) {
+		t.Helper()
+		router := newHarnessScriptedRouter(t)
+		acks := newHarnessTestAcks()
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Acks: acks})
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		router.script(testHarnessLimitedUseCall(ComputeDisclosureIdModelTiers), harnessTextCall("answered"))
+		agent.Prompt(context.Background(), "go", nil)
+		events := log.until(t, HarnessEventUiRequest)
+		if request := events[len(events)-1].UiRequest(); request.Method != HarnessUiDisclosure || request.DisclosureId != ComputeDisclosureIdModelTiers || !request.Unattended {
+			t.Fatalf("the request: %+v", request)
+		}
+		return world, acks, agent, log
+	}
+	_, acks, _, log := asked()
+	acks.acknowledge(ComputeDisclosureIdModelTiers, 1)
+	events := log.until(t, HarnessEventAgentSettled)
+	if last := events[len(events)-1]; harnessStopReason(last) != HarnessStopEnded {
+		words := ""
+		last.Decode("errorMessage", &words)
+		t.Fatalf("after the page was accepted: %q, %s", harnessStopReason(last), words)
+	}
+
+	world, _, agent, log := asked()
+	log.until(t, HarnessEventWait)
+	open := world.harness.RunWaits(agent.Run().Id()).Open
+	if len(open) != 1 || open[0].Row != "K-1" || !open[0].Deadline.Equal(world.clock.Now().Add(24*time.Hour)) {
+		t.Fatalf("the run waits on %+v", open)
+	}
+	agent.Abort()
+	log.until(t, HarnessEventAgentSettled)
+}
+
 // A none model's disclosure in a run no person is attached to stops the run, its stop reason naming the disclosure,
 // and nothing is raised.
 func TestHarnessDisclosureUnattachedStopsNamingIt(t *testing.T) {

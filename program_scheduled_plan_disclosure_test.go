@@ -12,21 +12,10 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
-// A plan whose person allowed it for runs that nobody started, a schedule's among them.
-func newTestScheduledPlanPath(t *testing.T) *testPlanPath {
-	t.Helper()
-	path := newTestPlanPath(t)
-	_, end := path.deviceA.TestSignin(sidecar.DefaultPlanSettings(), path.world.Clock(), false)
-	if err := end.SetBackground(t.Context(), sidecar.SidecarActConfirmed, sidecar.PlanIdGrok, true); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 // The previous personal acknowledgment is still valid on this clock.
 // Only the exact active plan and current standing version may use it.
 func TestScheduledPlanStandingAndPersonal(t *testing.T) {
-	path := newTestScheduledPlanPath(t)
+	path := newTestPlanPath(t)
 	before := len(path.api.Requests())
 	ctx := path.router.ScheduledPlanCall(t, path.request)
 	if len(path.api.Requests()) != before || path.router.Priced() != 0 {
@@ -54,7 +43,7 @@ func TestScheduledPlanStandingAndPersonal(t *testing.T) {
 // A catalog refresh has no registered run or selected model. Even
 // an active occurrence cannot lend it the prior personal consent.
 func TestScheduledPlanRefusesListRefresh(t *testing.T) {
-	path := newTestScheduledPlanPath(t)
+	path := newTestPlanPath(t)
 	before := len(path.api.Requests())
 	ctx := path.router.ScheduledPlanCall(t, path.request)
 	path.world.Advance(24 * time.Hour)

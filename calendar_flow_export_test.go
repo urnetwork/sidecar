@@ -42,6 +42,9 @@ type CalendarFlowWorldArgsForTest struct {
 	// The calendar's links and transport: the test's stand over FakeCalendarServer.
 	Links     CalendarToolLinks
 	Transport *CalendarTransport
+	// The disclosure that the person acknowledged, which links through a connection wait on (§25.12); "" for a world
+	// whose Sidecar has no disclosures.
+	Acknowledged string
 }
 
 // One CF-17 world (see the file header).
@@ -88,13 +91,24 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	// (MAILCAL-M14-01)
 	net := newTestConfigNet(t)
 	installTestMailCalendarAuthority(host, net, net.owner)
-	host.compute.Store(newSidecarComputeComponents(host, []*sidecarComputeRegistration{
+	registrations := []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(harnessMailComponentName, func(_ *Sidecar) (*HarnessMailTools, error) { return mail.tools, nil }, nil),
 		newSidecarComputeRegistration(calendarToolsComponentName, func(_ *Sidecar) (*CalendarTools, error) { return tools, nil }, nil),
 		newSidecarComputeRegistration(calendarComponentName, func(_ *Sidecar) (*CalendarComponent, error) { return component, nil }, nil),
 		// the Harness reads the person's standing instructions through the models component as each run starts
 		testHarnessModelsRegistration(t, net.owner.sidecarId, net.ownerMemberId),
-	}))
+	}
+	if args.Acknowledged != "" {
+		disclosures := newTestDisclosureAckWorld(t)
+		version := disclosures.source.policy.Disclosure(args.Acknowledged).Version
+		if err := disclosures.acks.Ack(t.Context(), testDisclosureConfirmed(args.Acknowledged, version)); err != nil {
+			t.Fatal(err)
+		}
+		registrations = append(registrations, newSidecarComputeRegistration(computeDisclosureComponentName, func(*Sidecar) (*computeDisclosureComponent, error) {
+			return &computeDisclosureComponent{registry: disclosures.registry, acks: disclosures.acks, marks: disclosures.marks, check: disclosures.check}, nil
+		}, nil))
+	}
+	host.compute.Store(newSidecarComputeComponents(host, registrations))
 	t.Cleanup(host.closeComputeComponents)
 	t.Cleanup(host.InstallGate(approval.gate))
 	settings := DefaultHarnessSettings()
@@ -131,7 +145,20 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &CalendarFlowWorldForTest{t: t, approval: approval, mail: mail, harness: harness, model: model, agent: agent, log: harnessCollect(t, agent)}
+	return &CalendarFlowWorldForTest{t: t, approval: approval, mail: mail, harness: harness, model: model, agent: agent, log: testCalendarFlowLog(t, agent)}
+}
+
+// The events of agent alone: who listens to an agent hears those that it launched too (§7.9), and one agent's end would
+// read as the other's.
+func testCalendarFlowLog(t *testing.T, agent HarnessAgent) *harnessEventLog {
+	t.Helper()
+	log := &harnessEventLog{events: make(chan *HarnessEvent, 4096)}
+	t.Cleanup(agent.Subscribe(func(event *HarnessEvent) {
+		if event.Agent == agent.Id().String() {
+			log.events <- event
+		}
+	}))
+	return log
 }
 
 // The ids of the mailbox's unread messages, newest first, as mail_list names them, read in a run of their own.
@@ -152,11 +179,13 @@ func (self *CalendarFlowWorldForTest) MailIds() []string {
 func (self *CalendarFlowWorldForTest) Child() *CalendarFlowWorldForTest {
 	self.t.Helper()
 	parent := self.agent.(*harnessAgent)
+	// each hears of its own change alone: the message that a launched agent ended (§34.8) would come in the middle of that
+	parent.controls.PushChildAnswers = HarnessSwitchOff
 	agent, err := self.harness.startAgent(context.Background(), &HarnessAgentSpec{Model: self.model, Parent: &parent.id}, &harnessAgentStart{parent: parent, depth: 1})
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	return &CalendarFlowWorldForTest{t: self.t, approval: self.approval, mail: self.mail, harness: self.harness, model: self.model, agent: agent, log: harnessCollect(self.t, agent)}
+	return &CalendarFlowWorldForTest{t: self.t, approval: self.approval, mail: self.mail, harness: self.harness, model: self.model, agent: agent, log: testCalendarFlowLog(self.t, agent)}
 }
 
 // How many requests were filed so far.

@@ -883,6 +883,8 @@ type CloudGcpAdapter struct {
 	useCount int
 	// a page's tokens that Google is still to end (cloud_gcp_revoke.go)
 	ended []*cloudGcpSetupToken
+	// the ends at Google that are under way
+	revocations map[*cloudGcpRevocation]bool
 	// the newest whole read of the Billing Catalog (cloud_gcp_rate.go), nil for none
 	catalog *cloudGcpCatalog
 
@@ -969,6 +971,7 @@ func NewCloudGcpAdapter(args *CloudGcpAdapterArgs) (*CloudGcpAdapter, error) {
 		setups:      map[Id]*cloudGcpSetup{},
 		kept:        map[Id]*cloudGcpKept{},
 		openSignIns: map[Id]*cloudGcpOpenSignIn{},
+		revocations: map[*cloudGcpRevocation]bool{},
 		catalogRead: make(chan struct{}, 1),
 	}, nil
 }
@@ -1768,6 +1771,11 @@ func (self *CloudGcpAdapter) BeginSignIn(ctx context.Context, args *CloudSignInB
 	open.exchangeLock.Lock()
 	open.stop = stop
 	open.exchangeLock.Unlock()
+	// an earlier sign-in's end that reaches Google after this one's token came would end that too
+	if err := self.stopRevocations(ctx); err != nil {
+		self.endOpenSignIn(key, nil)
+		return nil, err
+	}
 	start := &CloudSignInStart{Url: signIn.AuthorizationUrl()}
 	start.SetAdapterState(cloudGcpSignInKey(key))
 	return start, nil

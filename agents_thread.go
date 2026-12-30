@@ -859,6 +859,32 @@ func (self *AgentsClient) Threads(ctx context.Context, repoId Id) ([]AgentThread
 	return self.threadIds(ctx, place, repoId, repo)
 }
 
+// A repo that can say whether this device holds a key of it (EvsRepo).
+type agentsKeyedRepo interface {
+	lacksRepoKey() bool
+}
+
+var _ agentsKeyedRepo = (*EvsRepo)(nil)
+
+// Whether this device waits for its first key of repo, as of a session that another device opened a moment ago. Asked
+// before a read over all of the member's repos, which goes on without this one where the read fails for that key alone
+// (evsFirstKeyOnItsWay): one new session hides nothing of the others, and its threads show at the next read once the key
+// came.
+func agentsRepoKeyless(repo AgentsRepoAccess) bool {
+	keyed, ok := repo.(agentsKeyedRepo)
+	return ok && keyed.lacksRepoKey()
+}
+
+// threadIds for a list over the member's repos: none of a repo whose first key this device waits for.
+func (self *AgentsClient) listedThreadIds(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess) ([]AgentThreadId, error) {
+	keyless := agentsRepoKeyless(repo)
+	ids, err := self.threadIds(ctx, place, repoId, repo)
+	if keyless && evsFirstKeyOnItsWay(err) {
+		return nil, nil
+	}
+	return ids, err
+}
+
 // Gives take each thread that the inbox/ of repoIds holds, one at a time, but those that over says it needs no more (nil
 // for none). judge serves the whole pass: a list of a person's runs and an open session's look at its inbox read every
 // thread every second or two, and read the same cards again for each one.

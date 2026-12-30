@@ -36,8 +36,9 @@ func testCalendarFlowSession(t *testing.T, approves bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := sidecar.NewCalendarFlowWorldForTest(t, &sidecar.CalendarFlowWorldArgsForTest{Router: router, Links: stand.links, Transport: stand.transport},
-		computetest.ScriptedModelDefaultName)
+	world := sidecar.NewCalendarFlowWorldForTest(t, &sidecar.CalendarFlowWorldArgsForTest{Router: router, Links: stand.links, Transport: stand.transport,
+		Acknowledged: "connect:google"}, computetest.ScriptedModelDefaultName)
+	// the child works to its parent's deadline, so a note about it follows what the person said (ScriptedMatch.AfterUserText)
 	adds := func(says string, id string, label string, title string, hour int) *computetest.ScriptedTurn {
 		// each names a day, so a word of the Harness's about the time may follow it
 		return &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{AfterUserText: says},
@@ -54,7 +55,7 @@ func testCalendarFlowSession(t *testing.T, approves bool) {
 		later = parked("dinner")
 	}
 	for _, text := range heard {
-		turns = append(turns, &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{UserText: text}, Text: []string{"Understood."}})
+		turns = append(turns, &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{AfterUserText: text}, Text: []string{"Understood."}})
 	}
 	if err := model.Script(append(turns, adds("Add dinner", "dinner", "work", "Dinner", 19), later)...); err != nil {
 		t.Fatal(err)

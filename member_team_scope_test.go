@@ -250,6 +250,28 @@ func TestMemberTeamScopeSaysBusyForAHeldLock(t *testing.T) {
 	}
 }
 
+// A capture and a check of the scope, which every link to another device makes, share the replica with others that look
+// at it: neither is busy for a look, and a run's start beside one still finds its vault's client.
+func TestMemberTeamScopeSharesTheReplicaWithOtherLooks(t *testing.T) {
+	core, _, net, scope := newTestMemberTeamScope(t)
+	core.memberReplicaLock.RLock()
+	captured, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+	isCurrent := scope.Current()
+	core.memberReplicaLock.RUnlock()
+	if err != nil || !captured.Current() || !isCurrent {
+		t.Errorf("beside a look at the replica the capture answered %v and the scope was current: %t", err, isCurrent)
+	}
+	if err := scope.withCurrent(func() error {
+		if !core.memberReplicaLock.TryRLock() {
+			return errors.New("it holds the replica alone")
+		}
+		core.memberReplicaLock.RUnlock()
+		return nil
+	}); err != nil {
+		t.Errorf("a look at the replica during the scope's check: %v", err)
+	}
+}
+
 // What lasts is a refusal and never busy, so a caller that captures again on busy ends at once.
 func TestMemberTeamScopeRefusalsThatLastAreNotBusy(t *testing.T) {
 	core, replica, net, scope := newTestMemberTeamScope(t)

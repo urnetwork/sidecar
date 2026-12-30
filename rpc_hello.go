@@ -13,6 +13,11 @@
 // can't check the HelloResult's. This side may be the later one, so a Hello that fails while connect renews the session
 // waits for the renewal first (ownSessionMoved).
 //
+// A Hello in flight as connect reports that the peer lost its session with this client runs once more the same way, at
+// once. Its answer is not coming: a peer that restarted in between acknowledged the Hello and took the answer, or the
+// rest of its envelopes, along, and no ack error tells of that. Every call and open to the peer joins the Hello in
+// flight, so all of them would wait out DefaultCallTimeout for it.
+//
 // A verified Hello stands for HelloCacheTimeout, until a frame under another C15 key, until a send's ack
 // error (plan-PROTO-small-readings reading 1), or until connect reports that the peer lost its session with
 // this client (QD-1185, rpc_peer_session.go), and the proof of each session it proved ends with that session's epoch
@@ -87,16 +92,18 @@ func (self *Subprotocol) ownHelloFields(peerId connect.Id) *helloFields {
 
 // Whether this side's own session with clientId has left epoch, the one a failed Hello's proof was over, so that the
 // Hello may run again (see the file header). While connect renews a session with clientId, this waits for the end of
-// that, until deadline at most.
+// that, until deadline at most. connect tells of an epoch that establishes always, and of an attempt that fails at most
+// once in a while, so the failure of one it keeps silent about is waited for until deadline.
 func (self *Subprotocol) ownSessionMoved(ctx context.Context, clientId connect.Id, epoch connect.Id, deadline time.Time) bool {
 	changed := make(chan struct{}, 1)
-	remove := self.subscribeMoved(func() {
+	wake := func() {
 		select {
 		case changed <- struct{}{}:
 		default:
 		}
-	})
-	defer remove()
+	}
+	defer self.subscribeMoved(wake)()
+	defer self.client.EncryptionSessionManager().AddEncryptionEventCallback(func(event *connect.EncryptionEvent) { wake() })()
 	var expired <-chan time.Time
 	for {
 		// read ahead of the epoch, so that a renewal which ends between the two shows in the epoch
@@ -301,8 +308,8 @@ func (self *Subprotocol) runHello(ctx context.Context, clientId connect.Id, dead
 }
 
 // One Hello of runHello's. A failure that a move of this side's own session would explain comes with the epoch that the
-// Hello's proof was over: the peer refused it UNAUTHENTICATED or UNAVAILABLE, or its HelloResult's proof was over
-// another session. Any other comes with a zero one.
+// Hello's proof was over: the peer refused it UNAUTHENTICATED or UNAVAILABLE, its HelloResult's proof was over another
+// session, or the peer lost that session before its answer came. Any other comes with a zero one.
 func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, deadline time.Time) (connect.Id, error) {
 	none := connect.Id{}
 	timeout := deadline.Sub(self.clock.Now())
@@ -371,6 +378,10 @@ func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, 
 
 	response, err := self.awaitPending(ctx, pending, deadline, requestId)
 	if err != nil {
+		if code, _ := SubprotocolErrorCode(err); code == protocol.ErrorCode_ERR_UNAVAILABLE {
+			// the peer lost the session the Hello went on
+			return proofEpoch, err
+		}
 		return none, err
 	}
 	switch {

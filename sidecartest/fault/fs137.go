@@ -15,9 +15,9 @@
 //	                       no receiver at any find of its wake hold (§15.6): a temporary failure, nothing opened, the
 //	                       edge holding nothing and nothing deposited. D comes online, its key goes live, and the sender's next retry is 250, the
 //	                       message deposited by D; no open reached E
-//	Fs137DurableDeposit    with D serving, its island's store fails every commit of a deposit's head: the receiver's
-//	                       client waits to retry, and the sender has no reply while nothing stands; the store back, the
-//	                       retry commits, and only then the 250 comes, the message standing; the power to D's store's
+//	Fs137DurableDeposit    with D serving, its island's store fails every commit of a deposit's head: the store tries
+//	                       it again, and the sender has no reply while nothing stands; the store back, the next try
+//	                       commits, and only then the 250 comes, the message standing; the power to D's store's
 //	                       disk is then cut and the store opens again from its directory alone, and the message still
 //	                       stands, whole
 //	Fs137OtherNetwork      a sidecar of another network asks to deposit into the network's mailbox, holding a deposit
@@ -269,14 +269,13 @@ func Fs137DurableDeposit(t testing.TB, tier *mailworld.MailCommunityWorldSetting
 	settings := world.Mail.Settings()
 	stepTimeout := settings.StepTimeout
 
-	// every commit of a deposit's head on D's island fails: the receiver's client waits to retry it, and the sender has
-	// no reply, nothing standing
+	// every commit of a deposit's head on D's island fails: the store tries it again for as long as its push has time, and
+	// the sender has no reply, nothing standing
 	message := fs137Message(world, "durable before its 250")
 	mta := world.Mail.Begin(&mailworld.MailWorldSend{
 		Sender: fs137Sender, Sni: settings.MxHost(), From: fs137From, Recipients: []string{settings.Addresses[0]}, Message: message,
 	})
 	defer mta.Close()
-	before := world.Mail.Clock.PendingTimers()
 	fired, err := world.Faults.Add(&sidecartest.FaultPlan{
 		Op: sidecartest.FaultOpPut, KeyPrefix: evsservice.HeadRepoPrefix(world.Mail.RepoId), Result: sidecartest.FailBeforeApply, Repeat: -1,
 	})
@@ -297,32 +296,21 @@ func Fs137DurableDeposit(t testing.TB, tier *mailworld.MailCommunityWorldSetting
 	case <-time.After(stepTimeout):
 		t.Fatal("the deposit never reached its commit")
 	}
-	// the clock has not moved since the DATA began, so the one new wait is the failed commit's: its client's retry
-	var retryAt time.Time
-	world.Await("the deposit's retry", func() bool {
-		for _, at := range world.Mail.Clock.PendingTimers() {
-			if !slices.ContainsFunc(before, at.Equal) {
-				retryAt = at
-				return true
-			}
-		}
-		return false
-	})
 	select {
 	case answered := <-replies:
 		t.Fatalf("the sender had %s, %v before the deposit committed", answered.reply, answered.err)
 	default:
 	}
-	fs137ExpectStanding(t, world, "while the commit waits on its retry")
+	fs137ExpectStanding(t, world, "while no commit goes through")
 
-	// the store back: the retry commits, and only then the 250 comes
+	// the store back: its next try commits, and only then the 250 comes. The clock stays where it is, for a move past the
+	// push's time would end it, and leave the deposit to its client's retry
 	world.Faults.Clear()
-	world.Mail.Clock.AdvanceTo(retryAt)
 	var answered outcome
 	select {
 	case answered = <-replies:
 	case <-time.After(stepTimeout):
-		t.Fatal("no reply once the deposit's retry was due")
+		t.Fatal("no reply once the store took the deposit's commit")
 	}
 	if answered.err != nil || !answered.reply.Is(250) {
 		t.Fatalf("DATA once the deposit committed: %s, %v", answered.reply, answered.err)

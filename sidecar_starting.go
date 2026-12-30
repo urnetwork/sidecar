@@ -39,6 +39,14 @@ const (
 	sidecarStartWaits
 )
 
+// Where this device's start is, for a screen or a program: what DaemonRpcErrorData.Start and ComputeDisclosureList.Start
+// say. A device without a daemon says it too, as a phone or a page.
+const (
+	DaemonStartRuns = "runs"
+	// The start doesn't get on, or takes longer than one does.
+	DaemonStartWaits = "waits"
+)
+
 // What a read failed with while this device still started. Its text is the failure's own.
 type SidecarStartingError struct {
 	// the start doesn't get on, so the failure is to be shown

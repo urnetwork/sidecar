@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 )
 
 // Bound to this result object, its original encoding and the engine that verified it. None of this crosses the wire.
@@ -25,6 +26,8 @@ type searchMcpDelivery struct {
 	digest    [sha256.Size]byte
 	keyRanges map[[2]int]bool
 	current   func() bool
+	// Whether the proof did not stand when the answer was last checked by it.
+	lapsed atomic.Bool
 }
 
 // One hits array of an answer: the exact bytes the encoding has before its first hit, from the last array's last hit
@@ -294,8 +297,8 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 		refKey := source.heldRefKeys()
 		indexed := []searchMcpDocument{}
 		for _, document := range documents {
-			ref, err := self.OpenHit(sessionId, document.hitId)
-			if err != nil || ref == nil || *ref != document.ref || !self.allowRepo(ref.RepoId) || !admit(ref.RepoId, ref.Path) ||
+			ref := &document.ref
+			if !self.engine.cursors.keepsHit(sessionId, document.hitId, *ref) || !self.allowRepo(ref.RepoId) || !admit(ref.RepoId, ref.Path) ||
 				document.computed && !searchMcpComputes(refKey(ref.RepoId), ref) {
 				return false
 			}
@@ -521,9 +524,11 @@ func (self *SearchAgentsToolResult) ProofEnded() bool {
 	return self != nil && self.delivery.ended()
 }
 
-// Whether what the answer's search read has changed since, so that nothing vouches for its document ids any more.
+// Whether what the answer's search read has changed since, so that nothing vouches for its document ids any more. An answer
+// that verified refused for that has ended whatever is read now: what was away then and is back would leave the refusal
+// with no reason but a secret, which the answer does not hold.
 func (self *searchMcpDelivery) ended() bool {
-	return self != nil && self.current != nil && !self.current()
+	return self != nil && self.current != nil && (self.lapsed.Load() || !self.current())
 }
 
 // Verifies the complete original result before delivery. Exact credentials are always refused, even when
@@ -541,6 +546,10 @@ func (self *searchMcpDelivery) verified(result any, running *Sidecar, networkId 
 			return false
 		}
 	}
-	matches, _ := redactMatchesIn(data, false, true, self.keyRanges)
-	return len(matches) == 0 && self.current()
+	if matches, _ := redactMatchesIn(data, false, true, self.keyRanges); len(matches) != 0 {
+		return false
+	}
+	current := self.current()
+	self.lapsed.Store(!current)
+	return current
 }

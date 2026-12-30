@@ -1750,11 +1750,21 @@ func configKeyLacks(err error) bool {
 
 // The full pass of a joining device (QD-817): the log from the genesis api serves, every base's head judged in full,
 // over as many pages as reach the floor (start), published only once it holds the floor and a base. Until then nothing
-// is published, and VerifiedState answers the state each base being checked lands on.
+// is published, and VerifiedState answers the state each base being checked lands on. A device that stood before and
+// starts with no log, as one whose kept entries don't reach back to a base, comes here too: the rules it takes past
+// api's retention point are noted as applyProjection notes them (D-UI-101).
 func (self *ConfigClient) confirm(ctx context.Context) error {
 	projection, err := self.readProjection(ctx, 0)
 	if err != nil {
 		return err
+	}
+	first, err := configProjectionFirst(projection)
+	if err != nil {
+		return projection.finish(err)
+	}
+	var rules configRulesStart
+	if self.rulesNotes != nil {
+		rules = self.rulesNotes.beforeStart(nil)
 	}
 	started, last, err := self.start(ctx, nil, projection, false)
 	if err = projection.finish(err); err != nil {
@@ -1764,7 +1774,14 @@ func (self *ConfigClient) confirm(ctx context.Context) error {
 		// no base to confirm yet
 		return nil
 	}
+	if rules != nil && 1 < first {
+		rules.note(started)
+	}
 	err = self.publish(started, nil, nil, last.sourceSelection)
+	if rules != nil {
+		rules.compareHeld(started.State())
+		rules.compareRead(started.State())
+	}
 	self.position.Set(started.Pin().GetVersion())
 	return err
 }

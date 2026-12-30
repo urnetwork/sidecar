@@ -332,8 +332,8 @@ func TestFullMirrorReseedsPastADrop(t *testing.T) {
 }
 
 // A mirror first synced once evs has deleted what a drop lists cannot send that content back: it never counts as
-// mirrored, names the first version it lacks content of, sends the versions back without it, and asks evs for it no more
-// than twice: at the first sync, and as it proves the drop, which takes nothing that evs still serves.
+// mirrored, names the first version it lacks content of, sends the versions back without it, and asks evs for it once, at
+// the first sync: what evs still serves of a drop matters to the copies a mirror holds alone.
 func TestEvsMirrorFirstSyncedAfterADropIsNotWhole(t *testing.T) {
 	device := newEvsTestDropDevice(t, true, nil)
 	for _, id := range device.listedOnly {
@@ -341,13 +341,13 @@ func TestEvsMirrorFirstSyncedAfterADropIsNotWhole(t *testing.T) {
 	}
 	asked := device.countsAsked(t)
 	headVersion := uint64(0)
-	for index, what := range []string{"the first sync", "the sync that proves the drop", "a sync after it"} {
+	for _, what := range []string{"the first sync", "the sync that proves the drop", "a sync after it"} {
 		if result, err := device.mirror.Sync(t.Context()); err != nil || result.MissingCount != 0 {
 			t.Fatalf("%s: %+v, %v", what, result, err)
 		}
 		for _, id := range device.listedOnly {
-			if count, want := asked(EvsMirrorSegmentKey(id)), []int{1, 2, 2}[index]; count != want {
-				t.Errorf("%s: evs was asked for a segment it dropped %d times, want %d", what, count, want)
+			if count := asked(EvsMirrorSegmentKey(id)); count != 1 {
+				t.Errorf("%s: evs was asked for a segment it dropped %d times, want 1", what, count)
 			}
 		}
 		coverage, ref := device.covers(t, device.writer.world)

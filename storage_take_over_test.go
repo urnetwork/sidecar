@@ -387,6 +387,83 @@ func TestACopyTakesTheLostDevicesPlaceAcrossKills(t *testing.T) {
 	}
 }
 
+// The device whose copy took over lists the network's storage in the pass after its change of stores, whose last wake is that its
+// new clients stand: the other devices find it nowhere else, and go on asking the lost one until then.
+func TestACopyThatTookOverIsListedAtOnce(t *testing.T) {
+	world, signer := newStorageJoinTestWorld(t), newTestSocketSigner("listener")
+	log := world.net
+	keeper := testConfigDevice{sidecarId: signer.sidecarId, memberId: log.ownerMemberId, key: signer.privateKey}
+	log.admitDevice(log.owner, keeper, 0)
+	world.store.publish(log)
+	take := newStorageTakeTestCopyOf(t, world, keeper, uint64(len(log.entries)))
+	sidecar, socket := take.device.sidecar, newTestListenFixtureIn(t, log.networkId)
+	component, join := sidecar.storageComponent(), sidecar.storageJoin()
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component, socket.component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: log.networkId})
+	if err := sidecar.takeStorageOver(t.Context(), log.owner.sidecarId, take.ask()); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.extendStorageCopy(t.Context(), take.record().Take); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.placeStorageCopy(t.Context(), take.record().Take); err != nil {
+		t.Fatal(err)
+	}
+	// the new clients start, and read the log for a while
+	sidecar.ConfigFollower().args.PrepareStoreJoin = func() (func() error, error) {
+		return func() error {
+			take.device.installFollower(sidecar)
+			return nil
+		}, nil
+	}
+	// the join's loop: each wake is taken and has its pass, then the wait of the last
+	passes := func() (wait time.Duration) {
+		for {
+			select {
+			case <-join.wake:
+				wait = sidecar.storageJoinPass(t.Context())
+			default:
+				return wait
+			}
+		}
+	}
+	join.signal(false)
+	passes()
+	service := component.Service()
+	if service == nil || !sidecar.StorageJoinRebinding() || join.networkListener != nil {
+		t.Fatalf("the change to the copy's store is not under way: the store %v, a listener %v", service, join.networkListener)
+	}
+
+	follower := sidecar.ConfigFollower()
+	client := &ConfigClient{cancel: follower.cancel, position: NewMonitorValue(uint64(0)), settings: DefaultConfigClientSettings()}
+	if err := service.ConfigSequencer().WithNetwork(t.Context(), log.networkId, func(log *ConfigLog) error {
+		client.configLog.Store(log)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gate := &storageAuthTestStates{}
+	gate.install(t, client.State())
+	source := AclContractStateSource(gate)
+	service.states.source.Store(&source)
+	follower.client, follower.storeSelection = client, sidecar.CurrentStore().selection
+	sidecar.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: client.State()})
+	follower.moveTo(SidecarConfigFollowerStanding, "")
+	storageJoinFollowerStanding(sidecar)
+	wait := passes()
+	if sidecar.StorageJoinRebinding() || sidecar.storageTakenOver(take.record().Take) == nil {
+		t.Fatal("the change to the copy's store did not end")
+	}
+	if join.networkListener == nil {
+		t.Fatalf("the network's storage is here, no other device finds it (%q), and the next look is %s away", join.listenReason, wait)
+	}
+	page := testSocketAwait(t, socket.service.pages, "the network's storage at the copy's device")
+	if len(page.Registrations) != 1 || page.Registrations[0].Name != SocketStoreName || page.Registrations[0].AppMode != SocketStoreAppModeNetwork ||
+		!bytes.Equal(page.Registrations[0].StoreGenesis, storageJoinTestGenesis(log)) {
+		t.Fatalf("listed as %+v", page.Registrations)
+	}
+}
+
 // A store that was a full copy opens with its re-seed gate on while the devices may still bring what the copy lacked, so none of
 // its jobs runs without it, after each close too. Any other store opens with it off, and so does this one after BringTime. The
 // store is raw with no end from before the gate goes on until just before it goes off, and the gate stays on where that can't

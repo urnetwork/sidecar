@@ -21,6 +21,30 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 )
 
+// A crash's stacks without what is the program's own: the lines that name a source file, this one's name among them, which
+// has a word of the test's key. What is left has the functions, the labels, the numbers and any text a stack shows.
+func testProviderKeyStacks(stacks string) string {
+	kept := []string{}
+	for _, line := range strings.Split(stacks, "\n") {
+		if !strings.HasPrefix(line, "\t") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+// A run of digits in a test's key is found in the address of any pointer that fmt writes, so a test that looks for the key
+// would fail by chance, and say that it leaked.
+func TestProviderKeyCanariesHoldNoNumber(t *testing.T) {
+	for _, key := range []string{testProviderKeyCanary, testProviderKeyCanaryNext, testProviderKeyCanaryThief, testProviderKeyCanaryWork, testProviderKeyCanaryWork2} {
+		for start := 0; start+providerKeySharedByteCount <= len(key); start += 1 {
+			if run := key[start : start+providerKeySharedByteCount]; strings.Trim(run, "0123456789abcdefABCDEFxX") == "" {
+				t.Errorf("%s: %q may be a part of a number", key, run)
+			}
+		}
+	}
+}
+
 // OWN-2. The key is in no log, record, error, list, file as the server has it, crash or child's environment, after a
 // connect, a call, a provider's refusal that repeats it whole and shortened, a panic and a removal.
 func TestProviderKeyIsSeenByNobody(t *testing.T) {
@@ -73,16 +97,15 @@ func TestProviderKeyIsSeenByNobody(t *testing.T) {
 		// what a program that is started now is given
 		said["a child's environment"] = strings.Join(os.Environ(), "\n")
 		for where, text := range said {
-			has := testProviderKeyShows(text, key) || strings.Contains(text, key[len(key)-4:])
+			part := ""
 			if where == "the server's files" {
 				// a sealed file may hold any few letters, so there only a longer piece is the key's
-				has = false
-				for start := 0; start+12 <= len(key); start++ {
-					has = has || strings.Contains(text, key[start:start+12])
-				}
+				part = testProviderKeyShown(text, key, 12)
+			} else if part = testProviderKeyShown(text, key, providerKeySharedByteCount); part == "" {
+				part = testProviderKeyShown(text, key[len(key)-providerKeyEndByteCount:], providerKeyEndByteCount)
 			}
-			if has {
-				t.Errorf("%s: %s has a part of the key", step, where)
+			if part != "" {
+				t.Errorf("%s: %s has a part of the key: %s", step, where, part)
 			}
 		}
 		if held, err := world.desktop.keys.CustodyCredentials(t.Context()); err != nil || len(held) != 0 {
@@ -129,21 +152,22 @@ func TestProviderKeyIsSeenByNobody(t *testing.T) {
 	func() {
 		defer func() {
 			stacks := make([]byte, 1<<20)
-			said["a crash"] = fmt.Sprintf("panic: %v\n%s", recover(), stacks[:runtime.Stack(stacks, true)])
+			said["a crash"] = fmt.Sprintf("panic: %v\n%s", recover(), testProviderKeyStacks(string(stacks[:runtime.Stack(stacks, true)])))
 		}()
 		panic(failed)
 	}()
 	check("after a panic")
 
-	// a removal that can't be finished says so in the log
+	// a removal that can't be finished is told to who asked, and the next change that tries it again says so in the log
 	world.desktop.repos.deleteErr = errors.New("no connection")
 	if err := world.desktop.keys.Remove(t.Context(), "anthropickey", true); err == nil {
 		t.Error("a deletion that failed was answered as done")
 	} else {
 		said["a removal's error"] = testProviderKeyWritten(err)
 	}
-	if len(lines) == 0 {
-		t.Error("nothing was logged, so no line was looked at")
+	world.desktop.save(t, testProviderKeySave(testProviderKeyCanaryNext))
+	if !slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "was not deleted") }) {
+		t.Errorf("the removal that waits was not logged, so its line was not looked at: %q", lines)
 	}
 	check("after a removal")
 

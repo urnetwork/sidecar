@@ -3,8 +3,8 @@
 // The front door's vectors for the TEE inference path (DESIGN-SECOND-PASS entry 10: D-TEEP-1, TEEP-2): evidence goes
 // through AttestVerifier.Verify as the device's admission calls it, under chutes-e2e-v1, for a TEE provider the policy
 // names beside Chutes, a synthetic one under a neutral slug, whose machine carries two GPUs that a test NRAS attests.
-// The CPU-only vector passes, and so does a machine of one GPU at the policy's floor, whose pass says that the CPU report
-// commits to no GPU report (owner decision 1684). NRAS passes the two GPUs separately, but their profile names no floor
+// The CPU-only vector passes, and so does a machine of one GPU at the policy's floor, whose report the CPU's covers, as
+// every GPU's must be (owner decision 1704). NRAS passes the two GPUs separately, but their profile names no floor
 // and a shape no topology covers, so no combined pass is cached (QD-2142). Each invalid vector is refused at the check
 // that names it: a measurement no profile pins, a
 // TCB level or collateral the policy does not take, a debug TD or GPU, a key the quote does not bind, an instance the

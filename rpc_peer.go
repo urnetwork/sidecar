@@ -358,8 +358,11 @@ func (self *Subprotocol) markPeerVerifiedAs(sourceId connect.Id, clientPublicKey
 			}
 		}
 		sessions[session.slot] = subprotocolProvenSession{epoch: session.epoch, helloSerial: self.helloSerial}
-		if self.sourceIdMovedSessions[sourceId] == session.slot {
-			delete(self.sourceIdMovedSessions, sourceId)
+		if ended := self.sourceIdEndedSessions[sourceId]; ended != nil {
+			delete(ended, session.slot)
+			if len(ended) == 0 {
+				delete(self.sourceIdEndedSessions, sourceId)
+			}
 		}
 		self.sourceIdIdentities[sourceId] = subprotocolPeerIdentity{
 			clientPublicKey: clientPublicKey,
@@ -452,7 +455,26 @@ func (self *Subprotocol) noteHeard(sourceId connect.Id, answer bool) {
 func (self *Subprotocol) forgetPeer(sourceId connect.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.forgetPeerWithLock(sourceId)
+}
+
+// Closes the gate for sourceId at this side alone, whose peer may not know: each session the peer proved is noted, so an open on it is
+// told (sessionEndedUnproved). The caller holds stateLock.
+func (self *Subprotocol) forgetPeerWithLock(sourceId connect.Id) {
+	for slot := range self.sourceIdIdentities[sourceId].sessions {
+		self.noteSessionEndedWithLock(sourceId, slot)
+	}
 	delete(self.sourceIdIdentities, sourceId)
+}
+
+// Notes that this side's gate ended the proof of sourceId's session. The caller holds stateLock.
+func (self *Subprotocol) noteSessionEndedWithLock(sourceId connect.Id, slot subprotocolSessionSlot) {
+	ended := self.sourceIdEndedSessions[sourceId]
+	if ended == nil {
+		ended = map[subprotocolSessionSlot]struct{}{}
+		self.sourceIdEndedSessions[sourceId] = ended
+	}
+	ended[slot] = struct{}{}
 }
 
 // Ends the proof of this side's own session with sourceId only while the Hello that proved it is the one helloSerial
@@ -491,19 +513,20 @@ func (self *Subprotocol) endMovedSessionWithLock(sourceId connect.Id, session su
 	}
 	if proven, has := identity.sessions[session.slot]; has && proven.epoch != session.epoch {
 		self.endSessionWithLock(sourceId, identity, session.slot)
-		self.sourceIdMovedSessions[sourceId] = session.slot
+		self.noteSessionEndedWithLock(sourceId, session.slot)
 		identity, ok = self.sourceIdIdentities[sourceId]
 	}
 	return identity, ok
 }
 
-// Whether a Hello proved sourceId's session at an earlier epoch, and none has since the session moved. An open that the gate refuses for
-// that says so, since its opener can still be at the earlier epoch.
-func (self *Subprotocol) sessionMovedUnproved(sourceId connect.Id, session subprotocolSession) bool {
+// Whether a Hello proved sourceId's session, this side ended that proof, and no Hello has proved the session since. An open that the gate
+// refuses for that says so, since its opener's Hello can still stand: the opener can be at the earlier epoch, or this side can have closed
+// its gate (forgetPeer) for a reason that ended nothing at the opener. An admission that ended, or another key, is not noted.
+func (self *Subprotocol) sessionEndedUnproved(sourceId connect.Id, session subprotocolSession) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	slot, moved := self.sourceIdMovedSessions[sourceId]
-	return moved && session.ok && slot == session.slot
+	_, ended := self.sourceIdEndedSessions[sourceId][session.slot]
+	return ended && session.ok
 }
 
 // endMovedSessionWithLock for a frame the gate passes on other grounds: a frame of an open stream, held to its stream's
@@ -555,7 +578,7 @@ func (self *Subprotocol) identityAdmits(
 	case !ok:
 		return false
 	case !now.Before(identity.expireTime):
-		delete(self.sourceIdIdentities, sourceId)
+		self.forgetPeerWithLock(sourceId)
 		return false
 	case !hasClientPublicKey:
 		return false

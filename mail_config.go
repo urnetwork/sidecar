@@ -470,7 +470,9 @@ type MailConfig struct {
 	// ends the follower, once it started
 	cancel    func()
 	following bool
-	closed    bool
+	// whether the store's subscription stands, so that each change wakes the follower
+	subscribed bool
+	closed     bool
 	// called on the follower's goroutine after each of its Syncs, with that Sync's error; nil outside tests
 	afterFollowerSync func(err error)
 }
@@ -614,7 +616,8 @@ func (self *MailConfig) Close() {
 }
 
 // The follower: a first Sync, the store's subscription, then a Sync at each change it raises and each
-// ResyncInterval, a failure tried again after FollowRetryInterval. It ends with ctx.
+// ResyncInterval, a failure tried again after FollowRetryInterval, or at once where a caller's Sync passes before the
+// subscription stands (Sync). It ends with ctx.
 func (self *MailConfig) run(ctx context.Context) {
 	defer close(self.finished)
 	retryInterval := self.settings.FollowRetryInterval
@@ -628,7 +631,7 @@ func (self *MailConfig) run(ctx context.Context) {
 		}
 	}()
 	for {
-		syncErr := self.Sync(ctx)
+		syncErr := self.syncOnce(ctx)
 		if ctx.Err() != nil {
 			return
 		}
@@ -644,6 +647,11 @@ func (self *MailConfig) run(ctx context.Context) {
 			stop, err := self.store.Follow(ctx, self.wakeFollower)
 			if err == nil {
 				stopFollowing = stop
+				func() {
+					self.stateLock.Lock()
+					defer self.stateLock.Unlock()
+					self.subscribed = true
+				}()
 				// a change between the Sync above and the subscription is read by one more
 				self.wakeFollower()
 			}

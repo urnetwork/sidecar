@@ -146,7 +146,7 @@ func (self *Sidecar) captureMemberTeamScopeFrom(ctx context.Context, expectedMem
 	}
 	owner, err := self.connectionStatusOwner()
 	if errors.Is(err, errConnectionReadMoved) {
-		return nil, memberTeamScopeHeld(&self.memberReplicaLock, &self.stateLock)
+		return nil, memberTeamScopeHeld(self.memberReplicaLock.RLocker(), &self.stateLock)
 	}
 	if err != nil {
 		return nil, ErrMemberTeamScopeRefused
@@ -580,10 +580,10 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return errMemberTeamScopeMoved
 	}
 
-	if !host.memberReplicaLock.TryLock() {
-		return memberTeamScopeHeld(&host.memberReplicaLock)
+	if !host.memberReplicaLock.TryRLock() {
+		return memberTeamScopeHeld(host.memberReplicaLock.RLocker())
 	}
-	defer host.memberReplicaLock.Unlock()
+	defer host.memberReplicaLock.RUnlock()
 	if !host.stateLock.TryLock() {
 		return memberTeamScopeHeld(&host.stateLock)
 	}

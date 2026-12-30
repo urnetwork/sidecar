@@ -407,6 +407,72 @@ func TestUrKeptDeviceIsNamedInStatusAndDoctor(t *testing.T) {
 	}
 }
 
+// Regression test for ur doctor, which said "no longer enrolled in network <id> ()" of a network that started over where
+// nothing opens the old device: over a real daemon it names the sign-in that is left, and no way back.
+func TestUrDoctorNamesTheSignInAfterAStartOverForGood(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		// the network's own key file went too, so its recovery code opens nothing
+		fileGone bool
+	}{
+		"no code and no pass": {},
+		"the key file gone":   {fileGone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 4*urTestTimeout)
+			defer cancel()
+			net := sidecartest.NewNet(ctx, nil)
+			t.Cleanup(net.Close)
+			engines := enginenet.NewEngines(t, net, nil)
+			instance, err := net.StartInstance("start-over", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(instance.Close)
+			networkId, memberId := sidecar.NewId(), sidecar.NewId()
+			engines.Api().SetPersonalOwner(networkId, memberId)
+			if _, err := instance.AddSidecarIn(networkId, nil); err != nil {
+				t.Fatal(err)
+			}
+			var gone []sidecar.Id
+			if testCase.fileGone {
+				bindTestUrRecoveryCode(t, ctx, engines, instance.Sidecar(networkId), memberId)
+				gone = append(gone, networkId)
+			}
+			if err := instance.RestartWithoutKeys(gone...); err != nil {
+				t.Fatal(err)
+			}
+			daemon := startTestUrDaemonWith(t, shortTestDirectory(t), testCallerTable{parent: "bash"}, func(daemon *sidecar.Daemon) {
+				if err := daemon.AddSidecar(networkId, instance.Sidecar(networkId)); err != nil {
+					t.Fatal(err)
+				}
+				network := &urDaemonNetwork{instance: instance.Instance(), daemon: daemon, log: sidecar.NewNoopLogger()}
+				if err := registerUrDaemonMethods(daemon, "test", network, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			})
+			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+			cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y", "y"}}, nil }
+			if code := cli.main(ctx, []string{"ur", "keychain", "start-over"}); code != urExitOk || !strings.Contains(stdout.String(), "the old device is given up") {
+				t.Fatalf("exit %d, %q, %q", code, stdout, stderr)
+			}
+
+			status := &urStatusReply{}
+			if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+				t.Fatal(err)
+			}
+			want := "Not signed in to network " + networkId.String() + ". Run ur login --network=" + networkId.String() + "."
+			if findings := (&urDoctor{cli: cli}).identities(status); len(findings) != 1 || findings[0].message != want {
+				t.Errorf("doctor finds %+v, want %q", findings, want)
+			}
+			// why it names no --undo
+			stderr.Reset()
+			if code := cli.main(ctx, []string{"ur", "keychain", "start-over", "--undo"}); code == urExitOk || !strings.Contains(stderr.String(), errUrUndoNothing.Error()) {
+				t.Errorf("--undo: exit %d, %q", code, stderr)
+			}
+		})
+	}
+}
+
 // What the question says against what the core does, over a real daemon: a start over, taken back with the lost device's
 // own recovery code.
 func TestUrKeychainStartOverCanBeUndone(t *testing.T) {
