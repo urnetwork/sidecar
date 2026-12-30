@@ -4,7 +4,8 @@
 // a .tsv's, whose first row may name its columns, and one of Markdown, whose head row does.
 //
 //	header     told by the content: a first row of names over a column whose other cells are numbers, dates or hold digits.
-//	           Where that can't be told, as in a table of words alone, there is none, and nothing is said of it
+//	           A year is a name over a column that has no years, and a column may have none. Where that can't be told, as in
+//	           a table of words alone, there is none, and nothing is said of it
 //	headless   a first row that is one like the others: its cell is a number or a date, and so are those below it
 //	repeated   a row that holds the header's own word in the header's own column, as where two files were joined
 //	dates      of the first column that has a date in every row, as 2026-12-29 or with a time after it. Other ways to write
@@ -45,6 +46,9 @@ const (
 	// Of a column's cells that have to be numbers, dates or hold digits, for its first to be told from them.
 	toolTableValuedShare = 0.75
 )
+
+// What a cell without a value holds, where it isn't empty.
+var toolTableNothing = map[string]bool{"": true, "-": true, "–": true, "—": true, "?": true, "n/a": true, "na": true, "null": true, "none": true}
 
 var toolTableNumber = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[-+−(]?\s*\p{Sc}?\s*[0-9][0-9.,' ]*\s*(\p{Sc}|%|[A-Z]{3})?\)?$`)
@@ -97,36 +101,11 @@ func ToolTableOf(name string, content []byte) *ToolTable {
 
 // Tells whether the first row names the columns.
 func (self *ToolTable) readHeader(first string) {
-	names, rows := self.Rows[0], self.Rows[1:]
-	valued := func(column int) bool {
-		count, filled := 0, 0
-		for _, row := range rows {
-			if len(row) <= column || row[column] == "" || strings.EqualFold(row[column], names[column]) {
-				continue
-			}
-			if filled += 1; strings.ContainsFunc(row[column], unicode.IsDigit) {
-				count += 1
-			}
-		}
-		return 0 < filled && toolTableValuedShare*float64(filled) <= float64(count)
-	}
-	isHeader, seen := false, map[string]bool{}
-	for column, name := range names {
-		folded := strings.ToLower(name)
-		if ToolTableIsValue(name) && valued(column) {
-			self.Headless = true
-			return
-		}
-		if name == "" || toolTableNameLength < utf8.RuneCountInString(name) || seen[folded] || !strings.ContainsFunc(name, unicode.IsLetter) {
-			return
-		}
-		seen[folded] = true
-		isHeader = isHeader || !strings.ContainsFunc(name, unicode.IsDigit) && valued(column)
-	}
-	if !isHeader {
+	named, told := ToolTableHasHeader(self.Rows)
+	if self.Headless = told && !named; !named {
 		return
 	}
-	self.Header, self.Columns, self.Rows, self.Lines = first, names, rows, self.Lines[1:]
+	self.Header, self.Columns, self.Rows, self.Lines = first, self.Rows[0], self.Rows[1:], self.Lines[1:]
 	for i, row := range self.Rows {
 		if slices.ContainsFunc(self.columnsNamed(row), func(named bool) bool { return named }) {
 			self.Repeated = append(self.Repeated, i)
@@ -134,11 +113,66 @@ func (self *ToolTable) readHeader(first string) {
 	}
 }
 
+// Whether the first of a table's rows names the columns, whatever the table was read from. told is false where its content
+// doesn't tell.
+func ToolTableHasHeader(rows [][]string) (named bool, told bool) {
+	if len(rows) == 0 {
+		return false, false
+	}
+	names, rows := rows[0], rows[1:]
+	// whether enough of what stands below a name is as is says, and something does
+	below := func(column int, is func(cell string) bool) bool {
+		count, filled := 0, 0
+		for _, row := range rows {
+			if len(row) <= column || toolTableNothing[strings.ToLower(row[column])] || strings.EqualFold(row[column], names[column]) {
+				continue
+			}
+			if filled += 1; is(row[column]) {
+				count += 1
+			}
+		}
+		return 0 < filled && toolTableValuedShare*float64(filled) <= float64(count)
+	}
+	holdsDigit := func(cell string) bool { return strings.ContainsFunc(cell, unicode.IsDigit) }
+	hasWord, seen, nameYears := false, map[string]bool{}, map[string]bool{}
+	for _, name := range names {
+		hasWord = hasWord || strings.ContainsFunc(name, unicode.IsLetter)
+	}
+	isHeader, isUntold := false, false
+	for column, name := range names {
+		isYear := hasWord && toolTableIsYear(name) && !slices.ContainsFunc(rows, func(row []string) bool { return column < len(row) && toolTableIsYear(row[column]) })
+		if !isYear && ToolTableIsValue(name) && below(column, holdsDigit) {
+			return false, true
+		}
+		folded := strings.ToLower(name)
+		switch {
+		case isUntold || name == "":
+			continue
+		case toolTableNameLength < utf8.RuneCountInString(name) || seen[folded] || !isYear && !strings.ContainsFunc(name, unicode.IsLetter):
+			isUntold = true
+			continue
+		}
+		seen[folded] = true
+		if isYear {
+			nameYears[name] = true
+		}
+		// flat 4 over flat 5 may be a row like the others, and q1 over 5 isn't
+		isHeader = isHeader || !holdsDigit(name) && below(column, holdsDigit) || holdsDigit(name) && !isYear && below(column, ToolTableIsValue)
+	}
+	// two years in one row are names. One may be a row's own number
+	isHeader = !isUntold && (isHeader || 1 < len(nameYears))
+	return isHeader, isHeader
+}
+
+func toolTableIsYear(cell string) bool {
+	return len(cell) == 4 && (strings.HasPrefix(cell, "19") || strings.HasPrefix(cell, "20")) && !strings.ContainsFunc(cell, func(c rune) bool { return c < '0' || '9' < c })
+}
+
 // Which cells of a row hold the name of their own column.
 func (self *ToolTable) columnsNamed(row []string) []bool {
 	named := []bool{}
 	for column, cell := range row {
-		named = append(named, column < len(self.Columns) && strings.EqualFold(cell, self.Columns[column]))
+		named = append(named, cell != "" && column < len(self.Columns) && strings.EqualFold(cell, self.Columns[column]))
 	}
 	return named
 }
