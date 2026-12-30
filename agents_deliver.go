@@ -15,7 +15,7 @@
 //	          never its from (agentsPlace.personsOwn), starts a turn of it where it is idle (owner decision 1477):
 //	          AgentDelivery.Person
 //	prompt    what a run that the person started asks of their agent on another host with agent_prompt starts one too,
-//	          within the wake limits (CO-23; agentsPlace.personsPrompt): AgentDelivery.Prompt
+//	          within the wake limits (owner decision 1717; agentsPlace.personsPrompt): AgentDelivery.Prompt
 //	harness   a Harness's own runs hold a message until their next request, and only these two to them by name start one
 //	          (agents_harness_inbox.go)
 //	closed    a message to an agent whose run is closed, or whose host is down, waits in the inbox: AgentsClient.Untaken
@@ -823,11 +823,11 @@ func (self *agentsPlace) personsOwn(message *AgentMessageRead) bool {
 }
 
 // Whether message is a prompt that a run the member's person started sent one agent of theirs on another host with
-// agent_prompt (CO-23, DESIGN-COMPUTE §7.10). It is held to what this device verified, as personsOwn is: an untainted run
-// of the member's on an untagged consented device signed the push, neither imported nor under limited use. That a person
-// started the run is said by reply_to, which names their me: only the core writes it, as it writes agent_prompt's message
-// for such a run (resolvePrompt), no tool, shell or hook takes one, and nothing else on a device writes under inbox/
-// (agents_inbox_guard.go). me answers the repo of the person's me, zero for none.
+// agent_prompt (CO-23, owner decision 1717, DESIGN-COMPUTE §7.10). It is held to what this device verified, as personsOwn
+// is: an untainted run of the member's on an untagged consented device signed the push, neither imported nor under limited
+// use. That a person started the run is said by reply_to, which names their me: only the core writes it, as it writes
+// agent_prompt's message for such a run (resolvePrompt), no tool, shell or hook takes one, and nothing else on a device
+// writes under inbox/ (agents_inbox_guard.go). me answers the repo of the person's me, zero for none.
 func (self *agentsPlace) personsPrompt(message *AgentMessageRead, me func() Id) bool {
 	sent := message.Message
 	if sent.Kind != AgentMessageKindMessage && sent.Kind != AgentMessageKindReply || sent.ToAll() || sent.From.Person {

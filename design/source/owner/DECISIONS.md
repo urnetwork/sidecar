@@ -9646,3 +9646,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1715. **When should people be warned that their compute credit is running low?**
     - Answer: “Under $1 (Recommended)”: a compute account is low, and its billing contacts are emailed, when its balance is under 24 hours of its burn, or under $1. It was under $5, which is also the smallest purchase and what Compute Mini's month leaves to spend, so the warning came after the first cent. Large users are still warned early, by the 24 hours. Pay as you go still adds its $5 block once the balance is under $5, whatever the state. DESIGN-COMPUTE.md §9.9 carries it.
     - Statement: the owner's own answer, 2026-12-30.
+
+1717. **Does what an agent asks of the person's agent on another device or cloud computer start a turn there?**
+    - Answer: Yes, where the person started the session that asks: "Have the agent in build1 run the tests and tell me" are the owner's own words (CO-23), and without this they did nothing where that agent was idle. The asking session is untainted and on a device of the person's, which the receiving core reads from the signed push. Such a turn counts against the wake limits, isn't the person's word and approves nothing. The prompt goes through the agent's inbox alone: the command over the management link isn't built in this release. Every other message of an agent waits for the next turn. Amends 1477. DESIGN-COMPUTE.md §7.10 and §20.7 carry it.
+    - Taken by the lead, 2026-12-30.
