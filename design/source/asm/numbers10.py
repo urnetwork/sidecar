@@ -22,7 +22,7 @@ DAYS = {
         1706, 1707, 1708,
     ],
     '2026-12-30': [
-        1709, 1710,
+        1709, 1710, 1711,
     ],
 }
 DATES = {_n: _day for _day, _ns in DAYS.items() for _n in _ns}

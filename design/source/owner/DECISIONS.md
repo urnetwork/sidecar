@@ -9638,3 +9638,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1710. **May a network's API key change its plan from monthly to yearly?**
     - Answer: “Yes, leave it as it is”: `POST /subscription/stripe/plan-change` takes a key with full access, as before. A Team's seats stay closed to API keys.
     - Statement: the owner's own answer, 2026-12-30.
+
+1711. **May an agent undo what a run changed on this device while the network or the storage is away?**
+    - Answer: “Yes, allow offline (Recommended)”: for `run_restore` alone, by the model settings this device last verified. Where the person turned “Not private” off on another device meanwhile, the agent may still get the names, kinds, sizes and hashes of the files that the run changed on this device, never their contents.
+    - Statement: the owner's own answer, 2026-12-30.
