@@ -83,9 +83,22 @@ func newTestInvitedWorld(t *testing.T) *testInvitedWorld {
 	return self
 }
 
+// Waits until no pass runs over the devices that wait: the world's own authority began one, and so does an entry. The
+// Sidecar runs one at a time, so a test that runs one by itself first waits for that one, or both ask about one device.
+func awaitWaitingDevicesPass(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	waiting := &sidecar.waitingDevices
+	awaitTestState(t, "the end of the pass over the devices that wait", func() bool {
+		waiting.stateLock.Lock()
+		defer waiting.stateLock.Unlock()
+		return !waiting.running
+	})
+}
+
 // Has the device look at what api names, and answers the open items of a device that asks to be let in.
 func (self *testInvitedWorld) look() []*SidecarApprovalItem {
 	self.t.Helper()
+	awaitWaitingDevicesPass(self.t, self.sidecar)
 	self.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{self.device})
 	if err := self.sidecar.openWaitingDevicesPass(self.t.Context()); err != nil {
 		self.t.Fatal(err)
