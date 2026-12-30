@@ -248,6 +248,35 @@ func TestWaitingDevicesAreLookedAtUpToTheirSetting(t *testing.T) {
 	}
 }
 
+// A person lets a device in by its id while a pass, which found nothing asked about it yet, reads it from api: the pass
+// opens no second question, and tells the apps of none, since the one it comes to is answered.
+func TestWaitingDeviceLetInDuringAPassIsNotAskedAbout(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.consentSelf()
+	running, letIn := world.sidecar, false
+	running.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		// the pass's first read, which comes after it looked for a question
+		if !letIn {
+			letIn = true
+			approvalId, err := running.OpenDeviceAdmission(t.Context(), world.api.target, world.memberId)
+			if err == nil {
+				err = running.DecideApproval(t.Context(), approvalId, SidecarDecisionApprove, SidecarActConfirmed, nil)
+			}
+			if err != nil {
+				t.Errorf("the person's own yes: %v", err)
+			}
+		}
+		return world.api.RoundTrip(request)
+	}))
+	world.look(t, world.memberId)
+	if items, posts := world.pending(t), world.api.delta.postsSoFar(); !letIn || len(items) != 0 || len(posts) != 1 {
+		t.Fatalf("let in %t: %d items and %d statements", letIn, len(items), len(posts))
+	}
+	if events := world.events.of(SidecarEventApprovalPending); len(events) != 0 {
+		t.Errorf("the apps are told %d times that a device waits that was let in", len(events))
+	}
+}
+
 // The pass runs under the context the Sidecar held when it was asked for, which its own goroutine does not read later: a
 // test's world that set its context after its authority raced that read.
 func TestWaitingDevicesPassKeepsTheContextItWasAskedUnder(t *testing.T) {
