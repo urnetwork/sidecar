@@ -476,6 +476,7 @@ func parseSmtpLookupRrs(chain []byte, maxRrCount int, extraType uint16) ([]*smtp
 			switch {
 			case rrtype == extraType && rrtype == smtpDnsTypeA && len(rr.rdata) == 4:
 			case rrtype == extraType && rrtype == smtpDnsTypeAaaa && len(rr.rdata) == 16:
+			case rrtype == extraType && rrtype == DnsWatchTypeTxt:
 			case rrtype == extraType && rrtype == smtpDnsTypePtr:
 				_, err = parseSmtpDnsCname(rr.rdata)
 			default:

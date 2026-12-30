@@ -21,6 +21,21 @@ import (
 // The authority for hosted names, never the public recursive resolver.
 type mailKeyLookup func(context.Context, string, uint16) ([]string, error)
 
+// No name server of the zone gave any answer. checked holds the records a DNSSEC-validated DoH answer gave instead,
+// which count only where they show the key looked for.
+type mailAuthoritySilentError struct {
+	checked []string
+}
+
+// As a lookup with no answer.
+func (self *mailAuthoritySilentError) Error() string {
+	return ErrMailUnbound.Error()
+}
+
+func (self *mailAuthoritySilentError) Unwrap() error {
+	return ErrMailUnbound
+}
+
 // A reproducible display hash binds approval to one exact before/after pair.
 func mailKeyPreview(row *MailRecord) string {
 	digest := sha256.Sum256([]byte(strings.Join([]string{row.Owner, row.Type, row.Have, row.Want}, "\x00")))
@@ -123,6 +138,10 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 	}
 	if !custom || a.zone != "" {
 		values, err = a.authority(ctx, SmtpDkimKeyName(selector, domain), uint16(dnsmessage.TypeTXT))
+		var silent *mailAuthoritySilentError
+		if errors.As(err, &silent) && len(silent.checked) == 1 && SmtpDkimKeyRecordHolds(silent.checked[0], record.PublicKey) {
+			values, err = silent.checked, nil
+		}
 		if len(values) == 1 && values[0] == mailZoneWildcardTxt {
 			values = nil
 		}

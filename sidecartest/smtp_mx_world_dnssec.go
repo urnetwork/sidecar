@@ -85,7 +85,7 @@ func (self *MxWorld) dnssecAnswerWithLock(zone *mxWorldZone, name string, rrtype
 		return self.denialWithLock(zone, name), !exists
 	}
 	switch rrtype {
-	case dns.TypeA, dns.TypeAAAA, dns.TypePTR:
+	case dns.TypeA, dns.TypeAAAA, dns.TypePTR, dns.TypeTXT:
 		if records := zone.records[name][rrtype]; len(records) != 0 {
 			return self.signedWithLock(zone, records), false
 		}

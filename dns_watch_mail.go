@@ -573,6 +573,10 @@ func dnsWatchChainRr(resource dnsmessage.Resource, extraType uint16) ([]byte, bo
 			return nil, false
 		}
 		rdata = []byte(target)
+	case *dnsmessage.TXTResource:
+		for _, text := range body.TXT {
+			rdata = append(append(rdata, byte(len(text))), text...)
+		}
 	case *dnsmessage.MXResource:
 		exchange, ok := dnsWatchWireName(body.MX)
 		if !ok {

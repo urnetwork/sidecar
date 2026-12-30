@@ -342,6 +342,23 @@ func (self *MxWorld) SetPtr(address netip.Addr, names ...string) {
 	self.addressPtrs[address.Unmap()] = slices.Clone(names)
 }
 
+// name's one TXT record, in strings of at most 255 bytes, replacing any.
+func (self *MxWorld) SetTxt(name string, value string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	name = mxWorldName(name)
+	if zone := self.zoneOfWithLock(name); zone != nil {
+		delete(zone.records[name], dns.TypeTXT)
+		record := &dns.TXT{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: mxWorldTtl}}
+		for 255 < len(value) {
+			record.Txt = append(record.Txt, value[:255])
+			value = value[255:]
+		}
+		record.Txt = append(record.Txt, value)
+		zone.add(record)
+	}
+}
+
 // See smtpedgeservice.SmtpPtrResolver: sidecar.ErrSmtpMxNoSuchDomain for an address with no PTR.
 func (self *MxWorld) LookupPtr(ctx context.Context, address netip.Addr) ([]string, error) {
 	self.stateLock.Lock()

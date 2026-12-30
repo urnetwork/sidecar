@@ -26,6 +26,7 @@ func mailSenderMtaStsTransport(sidecar *Sidecar, api *SidecarApi) http.RoundTrip
 // The lookup of the network's own DKIM records that a new signing key awaits.
 func mailSenderRecordLookup(root string, resolver *MailSenderResolver, clock Clock, timeout time.Duration) mailKeyLookup {
 	authority := newMailAuthority(root, resolver.Doh, clock, timeout)
+	authority.anchors = resolver.Anchors
 	if resolver.DialAuthority != nil {
 		authority.exchange = mailAuthorityExchange(resolver.DialAuthority)
 	}
