@@ -8,11 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // An engine that breaks down under a program that ends with exitCode.
@@ -219,6 +223,83 @@ func TestGoAppsFiftyAtOnceLeaveNothing(t *testing.T) {
 	}
 	close(allOver)
 	testAwaitDone(t, "the goroutines of the Go apps to end", func() bool { return goAppTestGoroutineCount() <= goroutineCount })
+}
+
+// WASM-15: ten thousand writes at once, all in one push and in many while the Go app reads, leave it with every file's
+// last content. It does what a program has to: it reads each file that it is told of, and the folder where it is told to
+// list again.
+func TestGoAppKeepsTheLastOfTenThousandWrites(t *testing.T) {
+	const writeCount, fileCount = 10_000, 3_000
+	for _, pushCount := range []int{1, 100} {
+		world := newGoAppTestWorld(t)
+		device := world.addDevice("laptop", world.host())
+		kept := make(chan map[string]string, 1)
+		sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+			pathContents := map[string]string{}
+			read := func(path string) {
+				answer := program.call("evs.read", map[string]any{"path": "notes/" + path}, "")
+				if answer.code == GoAppCodeNotFound {
+					delete(pathContents, path)
+					return
+				}
+				answer.want(t, "reading "+path, 0)
+				pathContents[path] = answer.content
+			}
+			watch := program.watch(map[string]any{"folder": "notes"})
+			for pathContents["last"] == "" {
+				events := watch.next()
+				if events == nil {
+					return 1
+				}
+				for _, event := range events {
+					switch event.Op {
+					case wire.WatchRescan:
+						clear(pathContents)
+						listing := program.call("evs.list", map[string]any{"path": "notes"}, "")
+						listing.want(t, "listing", 0)
+						entries, _ := listing.head["entries"].([]any)
+						for _, entry := range entries {
+							name, _ := entry.(map[string]any)["name"].(string)
+							read(name)
+						}
+					case wire.WatchRemoved:
+						delete(pathContents, event.Path)
+					default:
+						read(event.Path)
+					}
+				}
+			}
+			kept <- pathContents
+			return 0
+		})
+		device.runWithLeave(sha256)
+		world.awaitFollowers(1)
+
+		last := map[string]string{}
+		push := []*goAppTestVersion{}
+		put := func(path string, content string, removed bool) {
+			push = append(push, &goAppTestVersion{path: "notes-api/notes/" + path, content: content, removed: removed, signerId: device.id, provenance: &EvsPushProvenance{}})
+			last[path] = content
+			if removed {
+				delete(last, path)
+			}
+		}
+		for i := range writeCount {
+			// each file several times, far apart, and some of them gone for good or for a while
+			path := strconv.Itoa(i * 7 % fileCount)
+			put(path, fmt.Sprintf("write %d", i), last[path] != "" && i%11 == 0)
+			if len(push) == writeCount/pushCount {
+				world.storage.putAll(push...)
+				push = nil
+			}
+		}
+		put("last", "done", false)
+		world.storage.putAll(push...)
+		device.awaitState(GoAppStateFinished)
+		if got := <-kept; !maps.Equal(got, last) {
+			t.Errorf("after %d pushes it has %d files, want %d with the last content of each", pushCount, len(got), len(last))
+		}
+	}
 }
 
 var _ GoAppEngine = (*goAppTestBreakingEngine)(nil)
