@@ -368,6 +368,9 @@ func ApplySidecarClientSettings(clientSettings *connect.ClientSettings) {
 	clientSettings.EncryptionSettings.Mode = connect.EncryptionModeRequired
 	clientSettings.EncryptionSettings.ExposeVerifiedPeerClientKey = true
 	clientSettings.EncryptionSettings.GateReceiveOnSignedIdentity = true
+	// what is under way to a peer that restarted is kept and arrives there, instead of ending at once (owner
+	// decisions 691 and 692); a client that dials its exits by hand keeps connect's default
+	clientSettings.EncryptionSettings.KeepSendsOnPeerSessionLoss = true
 	// sessions on X25519MLKEM768 alone (C24; §6.9, D-PROTO-29): a peer without it gets no session, which Required
 	// reports as UNAVAILABLE (ENCRYPTION)
 	clientSettings.EncryptionSettings.KeyExchangeGroups = []tls.CurveID{tls.X25519MLKEM768}

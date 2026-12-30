@@ -320,6 +320,7 @@ func netClientSettings() *connect.ClientSettings {
 	settings.ForwardBufferSettings.IdleTimeout = 1 * time.Second
 	settings.ContractManagerSettings.LegacyCreateContract = false
 	settings.EncryptionSettings.Mode = connect.EncryptionModeRequired
+	settings.EncryptionSettings.KeepSendsOnPeerSessionLoss = true // as the sidecar's own (rpc_subprotocol.go)
 	settings.EncryptionSettings.TlsTimeout = 30 * time.Second
 	return settings
 }

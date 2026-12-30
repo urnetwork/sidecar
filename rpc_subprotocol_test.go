@@ -516,6 +516,9 @@ func TestApplySidecarClientSettings(t *testing.T) {
 		if !settings.EncryptionSettings.GateReceiveOnSignedIdentity {
 			t.Error("C15's receive gate is off")
 		}
+		if !settings.EncryptionSettings.KeepSendsOnPeerSessionLoss {
+			t.Error("a send under way to a peer that restarts ends instead of arriving there")
+		}
 		if settings.DefaultTransferOpts.ForceStream {
 			t.Error("ForceStream stayed on")
 		}
