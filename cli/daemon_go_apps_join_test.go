@@ -28,8 +28,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
-// Answers each notes/in with a notes/out, and tries another folder where the note asks for that. WORD makes another file
-// of it.
+// Answers each notes/in with a notes/out, tries another folder where the note asks for that, and ends at the note "end".
+// WORD makes another file of it.
 const testGoAppJoinProgram = `package main
 
 import (
@@ -80,6 +80,9 @@ func serve() {
 			continue
 		}
 		text, _, err := ur.ReadFile("notes/in")
+		if string(text) == "end" {
+			return
+		}
 		if err == nil {
 			err = answer(string(text))
 		}
@@ -146,10 +149,14 @@ type testGoAppJoinWorld struct {
 	api     *sidecartest.FakeApi
 	running *sidecar.Sidecar
 	evs     *sidecar.EvsClient
-	client  *sidecar.DaemonClient
-	builder *testGoAppFileBuilder
-	key     string
-	repoId  sidecar.Id
+	// the daemon's, which client talks to one call at a time
+	socketPath string
+	client     *sidecar.DaemonClient
+	builder    *testGoAppFileBuilder
+	// the Go app that the methods below are about: its folder's name, its key and its repo
+	name   string
+	key    string
+	repoId sidecar.Id
 	// lets the network's time go on until done, which says what it still sees when not
 	await func(what string, done func() (bool, string))
 	// the generation of the repo's key, nil where the world has no key client to ask
@@ -166,7 +173,15 @@ func testGoAppLimits() map[string]int64 {
 // A computer whose ur daemon is in a network with the hosted storage.
 func newTestGoAppHostedWorld(t *testing.T) *testGoAppJoinWorld {
 	t.Helper()
-	world := newTestUrFollowWorldWithTimeout(t, 1, nil, 20*urTestTimeout)
+	self, _, _ := openTestGoAppHostedWorld(t, 20*urTestTimeout)
+	self.begin()
+	return self
+}
+
+// The same before it has an engine and a Go app, with what it stands on. It ends at timeout.
+func openTestGoAppHostedWorld(t *testing.T, timeout time.Duration) (*testGoAppJoinWorld, *testUrFollowWorld, *enginenet.Engines) {
+	t.Helper()
+	world := newTestUrFollowWorldWithTimeout(t, 1, nil, timeout)
 	engines := enginenet.NewEngines(t, world.net, nil)
 	network := world.networks[0]
 	world.net.Fakes().Quota.SetLimits(connect.Id(network.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: testGoAppLimits()})
@@ -191,8 +206,7 @@ func newTestGoAppHostedWorld(t *testing.T) *testGoAppJoinWorld {
 		}
 		return key.Generation()
 	}
-	self.begin()
-	return self
+	return self, world, engines
 }
 
 // A device that is all the network has: its storage, its keys and its log are its own.
@@ -266,12 +280,20 @@ func (self *testGoAppJoinWorld) begin() {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { engine.Close(context.Background()) })
+	self.builder = &testGoAppFileBuilder{}
+	self.serve(engine, self.builder)
+	self.add(testGoAppJoinName)
+}
+
+// Has the device's daemon serve Go apps that engine runs and builder builds.
+func (self *testGoAppJoinWorld) serve(engine sidecar.GoAppEngine, builder sidecar.GoAppBuilder) {
+	t := self.t
+	t.Helper()
 	apps, err := self.running.GoApps()
 	if err != nil {
 		t.Fatal(err)
 	}
-	self.builder = &testGoAppFileBuilder{}
-	apps.SetHost(&sidecar.GoAppsHost{Engine: engine, Builder: self.builder})
+	apps.SetHost(&sidecar.GoAppsHost{Engine: engine, Builder: builder})
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		if err := daemon.AddSidecar(*self.running.NetworkId(), self.running); err != nil {
 			t.Fatal(err)
@@ -282,14 +304,29 @@ func (self *testGoAppJoinWorld) begin() {
 			}
 		}
 	})
-	if self.client, err = sidecar.DialDaemon(self.ctx, daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version}); err != nil {
-		t.Fatal(err)
+	self.socketPath = daemon.socketPath
+	self.dial()
+}
+
+// Gives the world a session with the daemon of its own.
+func (self *testGoAppJoinWorld) dial() {
+	self.t.Helper()
+	client, err := sidecar.DialDaemon(self.ctx, self.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		self.t.Fatal(err)
 	}
-	t.Cleanup(func() { self.client.Close() })
+	self.client = client
+	self.t.Cleanup(func() { client.Close() })
+}
+
+// Makes the Go app that the methods are about from here on.
+func (self *testGoAppJoinWorld) add(name string) {
+	self.t.Helper()
+	self.name = name
 	self.during("a new Go app", func() error {
 		for {
 			reply := &sidecar.DaemonGoAppsReply{}
-			err := errors.Join(self.client.Call(self.ctx, sidecar.DaemonMethodGoAppsNew, &sidecar.DaemonGoAppsNewParams{Name: testGoAppJoinName}, true, reply), reply.Err())
+			err := errors.Join(self.client.Call(self.ctx, sidecar.DaemonMethodGoAppsNew, &sidecar.DaemonGoAppsNewParams{Name: name}, true, reply), reply.Err())
 			if err == nil {
 				self.key = reply.Key
 				return nil
@@ -303,9 +340,11 @@ func (self *testGoAppJoinWorld) begin() {
 		}
 	})
 	repoText, _, _ := strings.Cut(self.key, ":")
-	if self.repoId, err = sidecar.ParseId(repoText); err != nil {
-		t.Fatal(err)
+	repoId, err := sidecar.ParseId(repoText)
+	if err != nil {
+		self.t.Fatal(err)
 	}
+	self.repoId = repoId
 }
 
 // Runs act, which may wait on the network's clock, while that clock goes on.
@@ -415,7 +454,7 @@ func (self *testGoAppJoinWorld) awaitLog(text string, count int) {
 func (self *testGoAppJoinWorld) note(text string) {
 	self.t.Helper()
 	self.during("the note "+text, func() error {
-		_, err := self.evs.Repo(self.repoId).Write(self.ctx, &sidecar.EvsWriteArgs{Path: testGoAppJoinName + "/notes/in", Content: strings.NewReader(text), Size: int64(len(text))})
+		_, err := self.evs.Repo(self.repoId).Write(self.ctx, &sidecar.EvsWriteArgs{Path: self.name + "/notes/in", Content: strings.NewReader(text), Size: int64(len(text))})
 		return err
 	})
 }
@@ -427,7 +466,7 @@ func (self *testGoAppJoinWorld) answered(text string, answer string) *sidecar.Ev
 	var info *sidecar.EvsFileInfo
 	self.await("the answer to "+text, func() (bool, string) {
 		content := &bytes.Buffer{}
-		read, err := self.evs.Repo(self.repoId).ReadHead(self.ctx, &sidecar.EvsReadArgs{Path: testGoAppJoinName + "/notes/out", Fresh: true, Provenance: true}, content)
+		read, err := self.evs.Repo(self.repoId).ReadHead(self.ctx, &sidecar.EvsReadArgs{Path: self.name + "/notes/out", Fresh: true, Provenance: true}, content)
 		if err != nil {
 			return false, fmt.Sprintf("%v\n%s", err, self.logText())
 		}
@@ -546,7 +585,7 @@ func testGoAppSignsForItself(t *testing.T, newWorld func(t *testing.T) *testGoAp
 	world.note("write to other")
 	world.answer("other", sidecar.GoAppAccessDeny)
 	world.awaitLog(`answered "write to other": `, 1)
-	if _, err := world.evs.Repo(world.repoId).ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: testGoAppJoinName + "/other/a", Fresh: true}, &bytes.Buffer{}); err == nil {
+	if _, err := world.evs.Repo(world.repoId).ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: world.name + "/other/a", Fresh: true}, &bytes.Buffer{}); err == nil {
 		t.Error("a write that the person refused is in the storage")
 	}
 
@@ -600,5 +639,33 @@ func testGoAppSignsForItself(t *testing.T, newWorld func(t *testing.T) *testGoAp
 	})
 	if state := world.page().App.Runs[0].State; state != sidecar.GoAppStateStopped {
 		t.Errorf("after the permission was taken back the run is %s", state)
+	}
+}
+
+// WASM-16: a network's log that takes too long to answer holds up what an ending run says to it, and nothing else: api
+// hears of the end all the same, so it doesn't list the run's client until the client's own time is over. On the code
+// before, one wait was for both.
+func TestDaemonGoAppLeavesApiWhileTheLogIsSlow(t *testing.T) {
+	world := newTestGoAppHostedWorld(t)
+	world.buildAndRun(buildTestGoAppFile(t, testGoAppJoinProgram))
+	world.answer("notes", sidecar.GoAppAccessReadWrite)
+	world.awaitLog("watching", 1)
+	run := world.answered("hello", "WORD hello")
+	networkId := *world.running.NetworkId()
+	world.api.RouteConfigDelta(networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	t.Cleanup(func() { world.api.RouteConfigDelta(networkId, nil) })
+	world.note("end")
+	world.await("the Go app ended", func() (bool, string) {
+		state := world.page().App.Runs[0].State
+		return state == sidecar.GoAppStateFinished, state
+	})
+	if _, runs := world.rows(); testGoAppRow(runs, run.SignerSidecarId).GetRevokedAt() != 0 {
+		t.Fatal("the log answered after all")
+	}
+	if !world.api.ClientRemoved(run.ClientId) {
+		t.Error("api lists the client of a run that ended")
 	}
 }

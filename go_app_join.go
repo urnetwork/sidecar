@@ -499,13 +499,14 @@ func (self *goAppSidecarMember) grantedToken(ctx context.Context, resource strin
 		self.stateLock.Unlock()
 		if err != nil {
 			refusal := sidecarServiceTokenRefusalOf(err)
-			if refusal.final && !refusal.scopeRefused {
-				// api doesn't know the client any more
-				self.lapsed.Store(true)
-			}
-			if !refusal.scopeRefused || !lags {
+			if !lags || !refusal.scopeRefused && !refusal.unadmitted {
+				if refusal.final && !refusal.scopeRefused {
+					// api doesn't know the client any more
+					self.lapsed.Store(true)
+				}
 				return "", nil, err
 			}
+			// api's gate doesn't know yet that the log let the run in, or how far
 		} else if !lags {
 			return token.AccessToken, slices.Clone(token.Scopes), nil
 		}
@@ -526,11 +527,15 @@ func (self *goAppSidecarMember) close() {
 		self.evs.Close()
 	}
 	sidecar := self.network.sidecar
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(self.ctx), self.network.settings.LeaveTimeout)
-	defer cancel()
-	if err := self.revoke(ctx); err != nil {
-		sidecar.log.Infof("[go-app]a run's sidecar ends by itself: %v", err)
+	// each waits for itself: a log that is slow doesn't keep the client with api
+	leave := func(what string, act func(ctx context.Context) error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(self.ctx), self.network.settings.LeaveTimeout)
+		defer cancel()
+		if err := act(ctx); err != nil {
+			sidecar.log.Infof("[go-app]a run's %s ends by itself: %v", what, err)
+		}
 	}
+	leave("sidecar", self.revoke)
 	self.stateLock.Lock()
 	keys := self.keys
 	self.keys = nil
@@ -539,9 +544,7 @@ func (self *goAppSidecarMember) close() {
 		keys.erase()
 	}
 	if self.api != nil {
-		if err := self.api.RemoveClient(ctx, self.identity.ClientId); err != nil {
-			sidecar.log.Infof("[go-app]a run's client ends by itself: %v", err)
-		}
+		leave("client", func(ctx context.Context) error { return self.api.RemoveClient(ctx, self.identity.ClientId) })
 	}
 	self.tokens.clear()
 	if self.instance != nil {

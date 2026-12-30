@@ -973,6 +973,11 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 	if !self.readJson(writer, request, args) {
 		return
 	}
+	if request.Context().Err() != nil {
+		// its caller had given up, so it never went out: net/http sends none
+		http.Error(writer, "", http.StatusServiceUnavailable)
+		return
+	}
 	if args.Signed != nil {
 		message, code, otherId := self.removeSigned(client, args.Signed, args.StorageTo)
 		if message != "" {
