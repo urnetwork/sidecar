@@ -224,7 +224,7 @@ func TestUnitDaemonWaitsForTheApp(t *testing.T) {
 			t.Fatal(err)
 		}
 		daemon := &testUrDaemonProcess{t: t, command: command, lines: bufio.NewScanner(stderr)}
-		daemon.until("another daemon of instance default runs")
+		daemon.until("another daemon serves this instance: this one waits until it ends")
 		return daemon
 	}
 	app := computer.app(path, testAppOldVersion)
