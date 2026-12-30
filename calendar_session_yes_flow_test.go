@@ -84,6 +84,7 @@ func testCalendarFlowSession(t *testing.T, approves bool) {
 	if !approves {
 		selected, outcome, written = nil, sidecar.HarnessParkedDenied, 0
 	}
+	stand.nextSecond()
 	world.Decide(approvalId, selected)
 	for _, agent := range []*sidecar.CalendarFlowWorldForTest{world, child} {
 		resumed := agent.Until(sidecar.HarnessEventCallResumed)
@@ -98,6 +99,7 @@ func testCalendarFlowSession(t *testing.T, approves bool) {
 	}
 
 	// the session's next change
+	stand.nextSecond()
 	world.Prompt("Add dinner on Tuesday.")
 	events := world.Until(sidecar.HarnessEventAgentSettled)
 	world.Idle()
