@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,6 +46,8 @@ type gitMark struct {
 	blobs map[string]EvsGitOid
 	// The files that git keeps as they stand in the worktree, nil where a command writes none.
 	files map[string]*gitDiffSide
+	// The directories in .git of its linked worktrees.
+	worktrees []string
 	// The index was too large to compare, or didn't read.
 	isUnread bool
 }
@@ -60,6 +63,7 @@ func gitMarkOf(ctx context.Context, repository *GitRepository, hasFiles bool) *g
 			mark.refs[ref.Name] = ref.Oid
 		}
 	}
+	mark.worktrees, _ = gitWorktreeDirectories(repository.fileSystem)
 	index, err := repository.worktree.ReadIndex()
 	if err != nil || gitMarkEntryCount < len(index.Entries) {
 		mark.isUnread = true
@@ -131,6 +135,16 @@ func (self *gitChanged) ended(ctx context.Context, repository *GitRepository) {
 	}
 	for _, line := range self.refsText(before, after, settings.HarnessNoteSettings) {
 		say(line)
+	}
+	for _, one := range []struct {
+		how       string
+		has, than []string
+	}{{"made", after.worktrees, before.worktrees}, {"removed", before.worktrees, after.worktrees}} {
+		for _, name := range one.has {
+			if !slices.Contains(one.than, name) {
+				say(one.how + " the worktree " + gitNoteName(path.Base(name)))
+			}
+		}
 	}
 }
 
@@ -455,10 +469,16 @@ func (self *gitChanged) refsText(before *gitMark, after *gitMark, settings *Harn
 // what is said of that already.
 func (self *gitChanged) text(result *GitResult, unsaid string) string {
 	lines := []string{}
-	for _, text := range self.lines {
-		for line := range strings.SplitSeq(text, "\n") {
-			lines = append(lines, "[sidecar] "+line+"\n")
+	if self.command == "init" && result.ExitCode == 0 {
+		// nothing was open before it
+		if folder := gitNoteName(self.folder); strings.HasPrefix(result.Stdout, "Reinitialized ") {
+			return "[sidecar] Nothing was changed: " + folder + " is a Git repository already\n"
+		} else {
+			return "[sidecar] made the Git repository " + folder + ", which has no commit yet\n"
 		}
+	}
+	for _, text := range self.lines {
+		lines = append(lines, harnessOwnLines(text)+"\n")
 	}
 	if len(lines) != 0 || strings.Contains(unsaid, "Nothing was ") {
 		return strings.Join(lines, "")
