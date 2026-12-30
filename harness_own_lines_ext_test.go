@@ -42,13 +42,19 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`tail -n +2 /evs/house/1/a.csv > /evs/house/rows.csv`))("new /evs/house/rows.csv, 2 lines", "  it has no header: line 1 is a row already, ")
 	add(script(`cat /evs/house/1/a.csv /evs/house/2/a.csv > /evs/house/both.csv`))("new /evs/house/both.csv, ", "  line 4 is the header once more, counted as a row: ")
 	// folders, mv, cp and sed's own mistakes
-	add(script(`mkdir /evs/house/attic`))("exit 0, nothing was printed", "the folder /evs/house/attic is empty: it is there for this session, and stays once a file is in it")
+	add(script(`mkdir /evs/house/attic`))("the folder /evs/house/attic is empty: it is there for this session, and stays once a file is in it")
 	add(script(`mkdir /evs/house/attic/a /evs/house/attic/b`))("the folders /evs/house/attic/a, /evs/house/attic/b are empty: ")
 	add(script(`mv /evs/house/keys.md /evs/house/nowhere/keys.md`))("exit 1", "the folder /evs/house/nowhere isn't there")
 	add(script(`cp /evs/house/keys.md /evs/house/nowhere/keys.md`))("the folder /evs/house/nowhere isn't there")
 	add(script(`sed -i 's/Dock 9/Pier 6' /evs/house/keys.md`))("sed: the last / is missing. The form is s/old/new/")
 	add(script(`sed -n '/[a/p' /evs/house/keys.md`))("sed: a [ is never closed. For the character itself, write \\[")
-	add(script(`sed -i 's/anchor/rope/' /evs/house/keys.md`))("Nothing was changed: no line of /evs/house/keys.md fits ")
+	add(script(`sed -i 's/anchor/rope/' /evs/house/keys.md`))("Nothing was changed: no line of /evs/house/keys.md fits s/anchor/rope/")
+	add(script(`sed -i 's/spare keys/rope/; s/locker 9/rope/' /evs/house/keys.md`))("Nothing was changed: no line of /evs/house/keys.md fits s/spare keys/rope/; s/locker 9/rope/. The nearest is line 1: \"spare: ")
+	add(script(`sed -i 's/oil it\nwind it/rope/' /evs/house/log/crane.md`))("Nothing was changed: ", "  1  \"oil it\"", "  2  \"wind it on 4 May 2025\"")
+	// what grep and sed took \d for, and a search for a day's form
+	add(script(`grep -rn 'Pier \d' /evs/house/list.csv`))("\\d is a digit only with grep -P: it stood for the letter d here. Write [0-9]")
+	add(script(`grep -rn 'YYYY-MM-DD' /evs/house/log`))("Nothing holds \"YYYY-MM-DD\", in 2 files searched. The letters stand for themselves. A day or a year stands in 1:", "  /evs/house/log/crane.md:2  \"wind it on 4 May 2025\"", "  none in /evs/house/log/rig.md")
+	add(script(`mv /evs/house/log/crane.md /evs/house/log/2024-01-02-crane.md`))("moved /evs/house/log/crane.md to /evs/house/log/2024-01-02-crane.md", "  the new name brings in 2024-01-02, and its text says 4 May 2025")
 	add(script(`mv /evs/house/keys.md /evs/house/attic/keys.md`))("moved /evs/house/keys.md to /evs/house/attic/keys.md")
 	add(script(`cat /evs/house/keys.md`))("/evs/house/keys.md was moved by this run to /evs/house/attic/keys.md")
 	// what isn't there

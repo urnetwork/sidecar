@@ -2,7 +2,10 @@
 
 package sidecar
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A replacement that fits nothing says so first, and where what it looked for nearly stands.
 func TestAReplacementThatFitsNothingSaysWhatIsNear(t *testing.T) {
@@ -38,5 +41,20 @@ func TestAReplacementThatFitsNothingSaysWhatIsNear(t *testing.T) {
 	})
 	if want := `Nothing was changed: sed left /evs/shed/mast.yml as it was. The nearest is line 4: "- Buy new rope"`; result.Changed != want {
 		t.Errorf("got %q", result.Changed)
+	}
+}
+
+// The nearest line is cut where it is long, and what the person hid is out of it before that.
+func TestTheNearestLineHidesWhatThePersonHid(t *testing.T) {
+	secret := "lantern " + strings.Repeat("k", 600)
+	check := func(text string) string { return strings.ReplaceAll(text, secret, "[hidden]") }
+	for pattern, want := range map[string]string{
+		"the door code is new": `The nearest is line 2: "the door code is [hidden]"`,
+		"door\\nthe door code": "sed takes one line at a time, and that text stands on 2:\n  1  \"at the door\"\n  2  \"the door code is [hidden]\"",
+	} {
+		noter := &harnessShellNoter{seen: &harnessShellSeen{settings: DefaultHarnessShellNoteSettings(), check: check, missed: []string{pattern}}}
+		if got := noter.missed("at the door\nthe door code is " + secret + "\n"); got != want {
+			t.Errorf("%q: got %q, want %q", pattern, got, want)
+		}
 	}
 }
