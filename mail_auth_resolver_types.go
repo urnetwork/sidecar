@@ -12,10 +12,16 @@ import (
 )
 
 type (
-	mailDnsResult        = adns.Result
-	mailDnsError         = adns.DNSError
-	mailDnsTlsa          = adns.TLSA
-	mailDnsTlsaUsage     = adns.TLSAUsage
-	mailDnsTlsaSelector  = adns.TLSASelector
+	// What a lookup says beside its records: whether DNSSEC proves them.
+	mailDnsResult = adns.Result
+	// A lookup that failed: whether the name isn't there, or the answer may come on another try.
+	mailDnsError = adns.DNSError
+	// One TLSA record: the certificate or key that a mail host's TLS has to show (DANE).
+	mailDnsTlsa = adns.TLSA
+	// Which certificate of the chain a TLSA record is about.
+	mailDnsTlsaUsage = adns.TLSAUsage
+	// Whether a TLSA record is about the whole certificate or its key alone.
+	mailDnsTlsaSelector = adns.TLSASelector
+	// How a TLSA record writes what it holds to: as it is, or by its hash.
 	mailDnsTlsaMatchType = adns.TLSAMatchType
 )
