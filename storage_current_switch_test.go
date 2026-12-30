@@ -715,7 +715,6 @@ func TestStorageCurrentSwitchHomeForgetsWhatWentUp(t *testing.T) {
 		holderId, repoId := evsTestId("indexer"), evsTestId("a repo that went up")
 		sidecar, _ := newStorageCurrentTestSidecar(t)
 		sidecar.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, `{}`))
-		sidecar.RefreshCurrentStore()
 		storageCurrentTestDesignate(sidecar, holderId, "nas")
 		if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
 			t.Fatalf("the store at home: %+v", ref)
