@@ -99,6 +99,7 @@ type harnessFirstPlanError struct {
 	planned bool
 }
 
+// What the plan still needs before the first outward act.
 func (self *harnessFirstPlanError) Error() string {
 	missing := harnessReadbackNames(self.missing)
 	if self.planned {
@@ -107,6 +108,7 @@ func (self *harnessFirstPlanError) Error() string {
 	return "write what you understood first: work_plan's " + missing + harnessBeforeFirstPlan
 }
 
+// Counts as errHarnessFirstPass.
 func (self *harnessFirstPlanError) Is(target error) bool { return target == errHarnessFirstPass }
 
 // The members of the private declaration that a plan lacks, in the order its text names them, none once it is whole. A

@@ -341,6 +341,7 @@ type harnessThreadLeft struct {
 	Blocks        bool     `json:"blocks,omitempty"`
 }
 
+// Unfinished work as the tools show it.
 func harnessThreadsLeftOf(views []*HarnessThreadView) []*harnessThreadLeft {
 	left := []*harnessThreadLeft{}
 	for _, view := range views {

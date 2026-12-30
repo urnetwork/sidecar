@@ -14,6 +14,7 @@ import (
 	"strings"
 )
 
+// What a clone or a working copy holds that its remote doesn't.
 type gitUnpushed struct {
 	// Changed and new files that no commit holds.
 	files int
@@ -21,10 +22,12 @@ type gitUnpushed struct {
 	commits int
 }
 
+// The Harness asks for the working copies' part where git is built in.
 func init() {
 	harnessUnpushedCopies = unpushedCopies
 }
 
+// Whether the remote has everything.
 func (self *gitUnpushed) isNone() bool { return self.files == 0 && self.commits == 0 }
 
 // "2 changed files that aren't committed and 1 commit that isn't pushed"
