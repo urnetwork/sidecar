@@ -107,6 +107,48 @@ func TestACopyStaysWhereTheNextHolderWasNamedBeforeItsEnd(t *testing.T) {
 	}
 }
 
+// The device that is named last at a copy's end has the storage there only as long as an earlier one is suspended, whose own end never
+// came into the log. Once that one is back the storage is its again, by an entry that names nobody, and it is what moves to our
+// servers. So the copy may be all that is left of what the other device had.
+func TestACopyStaysWhereAnEarlierHolderStandsBehindItsOwn(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	log, sidecar, earlierId := take.world.net, take.device.sidecar, take.world.holder.sidecarId
+	holder, suspendId := log.device("the next holder", log.ownerMemberId), testConfigId("the suspension").Bytes()
+	log.admitDevice(log.owner, holder, 0)
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: log.header(), Subject: earlierId.Bytes(), SuspendId: suspendId})
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(holder))
+	take.copiedThrough = uint64(len(log.entries))
+	own := *take.record().Own
+	own.HolderId = &holder.sidecarId
+	copied, err := sidecar.openOwnStorageCopy(t.Context(), &own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copied.pass(t.Context(), take.source(), storageCopyTestStands, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := copied.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if indexer, _ := log.log.State().StoreIndexer(); indexer.SidecarId != holder.sidecarId {
+		t.Fatalf("at the copy's end the storage is %s's", indexer.SidecarId)
+	}
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: log.header(), Subject: earlierId.Bytes(), SuspendId: suspendId})
+	take.device.ownIsland(log)
+	take.readThrough = uint64(len(log.entries))
+	sidecar.ConfigFollower().Client().configLog.Store(take.read())
+	state, err := sidecar.verifiedConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexer, _ := state.StoreIndexer(); indexer.SidecarId != earlierId {
+		t.Fatalf("once the earlier holder is back the storage is %s's", indexer.SidecarId)
+	}
+	if answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own); err != nil || answer == nil || answer.State != StorageCopyAhead {
+		t.Errorf("the copy of the later holder's storage: %+v %v", answer, err)
+	}
+}
+
 // A copy whose own log doesn't read, or has less than its record says, stays, whatever the network's log says of its holder: it may
 // hold what no store has any more.
 func TestACopyStaysWhereItsLogSaysNothingOfItsEnd(t *testing.T) {
