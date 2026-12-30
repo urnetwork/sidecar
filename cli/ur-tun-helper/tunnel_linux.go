@@ -1,0 +1,354 @@
+// One tunnel: what is on, and how a Set changes it. Every change is a comparison of what is wanted with what this
+// program put on, so nothing of another program's is ever changed or removed.
+//
+//	addresses  on the tunnel
+//	routes     of the network, in the main table, into the tunnel
+//	default    a table of its own: a default route into the tunnel for IPv4 and one for IPv6, and for each address that
+//	           keeps its own way a throw, which sends its lookup on. Two rules for each family go ahead of the main
+//	           table's: the main table but its default route, then this table
+//	ur's own   sockets are bound to the computer's interface, whose lookup skips the tunnel's route
+
+package main
+
+import (
+	"errors"
+	"net/netip"
+	"os"
+	"slices"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/urnetwork/sidecar/tunhelper"
+)
+
+const (
+	// ur's table and rules, as an ur that runs as root has them, but for the mark ("ur" in its bytes)
+	ownTable      = 0x7572
+	mainFirst     = 32760
+	ownTableAfter = mainFirst + 1
+	// Who put a route or a rule on, for the kernel to keep beside it: this program, and neither ur nor another
+	protocol = 0x76
+)
+
+var (
+	default4 = netip.MustParsePrefix("0.0.0.0/0")
+	default6 = netip.MustParsePrefix("::/0")
+	// The range in which a carrier's or another overlay's wide route may lie around the network's own (§17.4).
+	sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
+)
+
+// A route wider than this is some program's default route, whole or in parts, and reserves nothing.
+const reservingBitCount = 8
+
+// What goes where: into the interface at Index, or, with none, on to the next table (a throw).
+type route struct {
+	Table uint32
+	To    netip.Prefix
+	Index int
+}
+
+// A route the computer has.
+type heldRoute struct {
+	route
+	protocol uint8
+	kind     uint8
+}
+
+// Which table a family's lookups take, and when: the main one without its default route, or the tunnel's.
+type rule struct {
+	Ipv6     bool
+	Priority uint32
+	Table    uint32
+}
+
+type heldRule struct {
+	rule
+	protocol uint8
+}
+
+// What this program asks of the system.
+type kernel interface {
+	// Opens a tunnel, up: its descriptor, its name and its index.
+	open() (*os.File, string, int, error)
+	// Deletes the interface, should its descriptor's last holder have made it stay.
+	remove(index int) error
+	// Puts an address on the interface, or takes it off: EADDRNOTAVAIL where it isn't there.
+	address(index int, address netip.Addr, on bool) error
+	// Puts a route on, or takes it off: EEXIST where one is there, ESRCH where none is.
+	route(route route, on bool) error
+	// Puts a rule on, or takes it off: EEXIST where one is there, ENOENT where none is.
+	rule(rule rule, on bool) error
+	// Every route of every table, and every rule.
+	routes() ([]heldRoute, error)
+	rules() ([]heldRule, error)
+	// Has the system's resolver ask resolver for the names of zones on the interface, or nothing for no zone.
+	names(index int, zones []string, resolver netip.Addr, mdns bool) error
+}
+
+// An open tunnel and what is on.
+type tunnel struct {
+	helper *helper
+	name   string
+	index  int
+	// the lock that says which tunnel carries default traffic, nil while this one doesn't (left_linux.go)
+	carrying *os.File
+
+	addresses []netip.Addr
+	// the last of them comes off first
+	routes []route
+	rules  []rule
+	named  bool
+}
+
+// Opens a tunnel with nothing on it.
+func (self *helper) open() (*tunnel, *os.File, error) {
+	device, name, index, err := self.kernel.open()
+	if err != nil {
+		return nil, nil, err
+	}
+	return &tunnel{helper: self, name: name, index: index}, device, nil
+}
+
+// Makes the tunnel what wanted says, as far as the system and other programs let it.
+func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
+	done := &tunhelper.Done{}
+	held, err := self.helper.kernel.routes()
+	if err != nil {
+		// without the table nothing can be compared: what is on stays, and ur asks again
+		done.FailedCount += 1
+		done.Refuse(tunhelper.ChangeTable, false, err)
+		if wanted.DefaultTraffic {
+			done.DefaultTraffic = tunhelper.DefaultRefused
+		}
+		return done
+	}
+	self.setAddresses(wanted.Addresses, held, done)
+	routes := []route{}
+	for _, to := range wanted.Routes {
+		if self.takenByOther(held, to) {
+			done.LeftCount += 1
+			continue
+		}
+		routes = append(routes, route{Table: unix.RT_TABLE_MAIN, To: to, Index: self.index})
+	}
+	if !wanted.DefaultTraffic || !self.setDefault(routes, held, wanted, done) {
+		self.setRules(nil, nil, done)
+		done.LeftCount += self.setRoutes(routes, held, done)
+		self.letGo()
+	}
+	done.Names = self.setNames(wanted)
+	return done
+}
+
+// Puts routes on, and with them everything else of the computer's traffic, or answers false and says in done why not.
+func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelper.Set, done *tunhelper.Done) bool {
+	has := func(to netip.Prefix) bool {
+		return slices.ContainsFunc(held, func(other heldRoute) bool {
+			return other.Table == unix.RT_TABLE_MAIN && other.kind == unix.RTN_UNICAST && other.To == to && other.Index != self.index
+		})
+	}
+	if !has(default4) {
+		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
+		return false
+	}
+	if !self.carry() {
+		done.DefaultTraffic = tunhelper.DefaultHalfInUse
+		return false
+	}
+	heldRules, err := self.helper.kernel.rules()
+	if err != nil {
+		done.Refuse(tunhelper.ChangeTable, false, err)
+		done.DefaultTraffic = tunhelper.DefaultRefused
+		return false
+	}
+	tried := &tunhelper.Done{}
+	extras := []route{{Table: ownTable, To: default4, Index: self.index}, {Table: ownTable, To: default6, Index: self.index}}
+	for _, address := range wanted.Keep {
+		if address.Is6() && !has(default6) || address.IsUnspecified() || address.IsLoopback() || address.IsMulticast() ||
+			address.IsLinkLocalUnicast() {
+			continue
+		}
+		extras = append(extras, route{Table: ownTable, To: netip.PrefixFrom(address, address.BitLen())})
+	}
+	rules := []rule{}
+	for _, ipv6 := range []bool{false, true} {
+		rules = append(rules, rule{Ipv6: ipv6, Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, rule{Ipv6: ipv6, Priority: ownTableAfter, Table: ownTable})
+	}
+	// the rules last, so nothing meets a table that isn't whole
+	tried.LeftCount = self.setRoutes(slices.Concat(routes, extras), held, tried)
+	self.setRules(rules, heldRules, tried)
+	// IPv4's and IPv6's, or nothing: the traffic of a family that stays out would leave beside the tunnel. A computer with
+	// no IPv6 of its own may refuse IPv6's, and loses nothing by it
+	missingCount := func(ipv6 bool) int {
+		count := 0
+		for _, route := range extras[:2] {
+			if route.To.Addr().Is6() == ipv6 && !slices.Contains(self.routes, route) {
+				count += 1
+			}
+		}
+		for _, rule := range rules {
+			if rule.Ipv6 == ipv6 && !slices.Contains(self.rules, rule) {
+				count += 1
+			}
+		}
+		return count
+	}
+	if 0 < missingCount(false) || 0 < missingCount(true) && has(default6) {
+		// the network's own routes are tried once more without the rest
+		done.Refused = append(done.Refused, slices.DeleteFunc(tried.Refused, func(refusal tunhelper.Refusal) bool {
+			return refusal.What == tunhelper.ChangeRoute
+		})...)
+		done.DefaultTraffic = tunhelper.DefaultRefused
+		return false
+	}
+	done.LeftCount += tried.LeftCount
+	done.FailedCount += tried.FailedCount - missingCount(true)
+	done.Refused = append(done.Refused, tried.Refused...)
+	done.DefaultTraffic = tunhelper.DefaultOn
+	return true
+}
+
+// Whether another interface has to, or a range around it, in any table but those of this computer's own addresses and of
+// default traffic, so that it is left to that one.
+func (self *tunnel) takenByOther(held []heldRoute, to netip.Prefix) bool {
+	return slices.ContainsFunc(held, func(other heldRoute) bool {
+		if other.Table == unix.RT_TABLE_LOCAL || other.Table == ownTable || other.kind != unix.RTN_UNICAST || other.Index == self.index {
+			return false
+		}
+		if sharedSpace.Bits() <= to.Bits() && sharedSpace.Contains(to.Addr()) {
+			// the network's own addresses may lie in a carrier's range: only the very same route is another's
+			return other.To == to
+		}
+		return reservingBitCount <= other.To.Bits() && other.To.Bits() <= to.Bits() && other.To.Contains(to.Addr())
+	})
+}
+
+// Puts exactly wanted on, the last to go on the first to come off. Of what is on already, it puts on again what held no
+// longer has. Answers how many another program has, and notes in done what the system refused, which stays as it was.
+func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.Done) int {
+	leftCount, on := 0, []route{}
+	refuse := func(route route, err error) {
+		what := tunhelper.ChangeRoute
+		if route.Index == 0 {
+			what = tunhelper.ChangeWayRound
+		} else if route.Table == ownTable {
+			what = tunhelper.ChangeDefault
+		}
+		done.FailedCount += 1
+		done.Refuse(what, route.To.Addr().Is6(), err)
+	}
+	for _, held := range slices.Backward(self.routes) {
+		if !slices.Contains(wanted, held) {
+			err := self.helper.kernel.route(held, false)
+			if err == nil || errors.Is(err, unix.ESRCH) {
+				continue
+			}
+			refuse(held, err)
+		}
+		on = slices.Insert(on, 0, held)
+	}
+	for _, route := range wanted {
+		ours := slices.Contains(on, route)
+		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.route == route && other.protocol == protocol }) {
+			continue
+		}
+		err := self.helper.kernel.route(route, true)
+		switch {
+		case ours && (err == nil || errors.Is(err, unix.EEXIST)):
+		case err == nil:
+			on = append(on, route)
+		case errors.Is(err, unix.EEXIST) && route.Table == unix.RT_TABLE_MAIN:
+			leftCount += 1
+		default:
+			refuse(route, err)
+		}
+	}
+	self.routes = on
+	return leftCount
+}
+
+// Puts exactly wanted on, and takes off first what isn't wanted, the last to go on the first. Of what is on already, it
+// puts on again what held no longer has: systemd-networkd takes off, when it starts, every rule that isn't its own.
+func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Done) {
+	on := []rule{}
+	for _, held := range slices.Backward(self.rules) {
+		if !slices.Contains(wanted, held) {
+			err := self.helper.kernel.rule(held, false)
+			if err == nil || errors.Is(err, unix.ENOENT) {
+				continue
+			}
+			done.FailedCount += 1
+			done.Refuse(tunhelper.ChangeRule, held.Ipv6, err)
+		}
+		on = slices.Insert(on, 0, held)
+	}
+	for _, rule := range wanted {
+		ours := slices.Contains(on, rule)
+		if ours && slices.Contains(held, heldRule{rule: rule, protocol: protocol}) {
+			continue
+		}
+		err := self.helper.kernel.rule(rule, true)
+		switch {
+		case ours && (err == nil || errors.Is(err, unix.EEXIST)):
+		case err == nil:
+			on = append(on, rule)
+		default:
+			done.FailedCount += 1
+			done.Refuse(tunhelper.ChangeRule, rule.Ipv6, err)
+		}
+	}
+	self.rules = on
+}
+
+// Puts exactly wanted on the tunnel, but an address that lies where another interface reaches, which would take that
+// host's place.
+func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tunhelper.Done) {
+	refuse := func(address netip.Addr, err error) {
+		done.FailedCount += 1
+		done.Refuse(tunhelper.ChangeAddress, address.Is6(), err)
+	}
+	on := []netip.Addr{}
+	for _, held := range self.addresses {
+		if !slices.Contains(wanted, held) {
+			err := self.helper.kernel.address(self.index, held, false)
+			if err == nil || errors.Is(err, unix.EADDRNOTAVAIL) {
+				continue
+			}
+			refuse(held, err)
+		}
+		on = append(on, held)
+	}
+	for _, address := range wanted {
+		if slices.Contains(on, address) {
+			continue
+		}
+		err := error(unix.EADDRINUSE)
+		if !self.takenByOther(held, netip.PrefixFrom(address, address.BitLen())) {
+			err = self.helper.kernel.address(self.index, address, true)
+		}
+		if err != nil {
+			refuse(address, err)
+			continue
+		}
+		on = append(on, address)
+	}
+	self.addresses = on
+}
+
+// Has the system's resolver ask wanted.Resolver for the names of its zones, and search the link. Answers whether it does.
+func (self *tunnel) setNames(wanted *tunhelper.Set) bool {
+	some := 0 < len(wanted.Zones) || wanted.Mdns
+	if !some && !self.named {
+		return true
+	}
+	self.named = some
+	return self.helper.kernel.names(self.index, wanted.Zones, wanted.Resolver, wanted.Mdns) == nil
+}
+
+// Takes off all that is on, the interface too: whoever holds its descriptor may have made it stay.
+func (self *tunnel) close() {
+	self.setRules(nil, nil, &tunhelper.Done{})
+	self.setRoutes(nil, nil, &tunhelper.Done{})
+	self.letGo()
+	self.helper.kernel.remove(self.index)
+}
