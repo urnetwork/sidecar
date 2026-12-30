@@ -3,9 +3,11 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +339,31 @@ func TestDaemonConnectionReadsWaitOutAChange(t *testing.T) {
 		}
 		if !errors.Is(err, row.err) || refusal != row.refusal || clock.waits != 1 {
 			t.Errorf("%s beside a change answered %+v, refusal %q, %v, after %d waits", row.method, result, refusal, err, clock.waits)
+		}
+	}
+}
+
+// A person who asks ur, or an app over its daemon, for their connections, their services or their calendars has the device
+// fetch a newer signed policy, whatever the answer. The app's own words for the connections it holds ask for none.
+func TestDaemonReadsOfServicesAskForANewerPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	// each read ends at once: this world has no connections and no calendars to read
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	methods := map[string]*DaemonMethod{}
+	for _, method := range slices.Concat(DaemonConnectionMethods(), DaemonCalendarMethods(), DaemonCalendarListMethods(nil)) {
+		methods[method.Name] = method
+	}
+	for name, asks := range map[string]bool{
+		DaemonMethodConnectionsLs: true, DaemonMethodConnectionsServices: true, DaemonMethodConnectionsServicesShown: true,
+		DaemonMethodCalendarLinkLs: true, DaemonMethodCalendarList: true,
+		DaemonMethodConnectionsStatuses: false, DaemonMethodConnectionsReplaceLs: false,
+	} {
+		fixture.installComponents(true, true)
+		_, err := methods[name].Handler(left, &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 1},
+			Params: json.RawMessage("{}"), Sidecar: fixture.core})
+		if fixture.wanted() != asks {
+			t.Errorf("%s asks for a newer policy: %t, want %t (%v)", name, fixture.wanted(), asks, err)
 		}
 	}
 }

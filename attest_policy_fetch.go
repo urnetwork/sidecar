@@ -283,9 +283,9 @@ func (self *ComputePolicyFetcher) fetchPolicies(ctx context.Context) error {
 }
 
 // The fetcher's own schedule, once the policy is wanted (ComputePolicyGate.Want): a pass at once, then one each
-// FetchInterval, until ctx ends. A device that uses neither remote compute, nor a plan, nor support, and was asked to
-// approve nothing whose disclosure it lacks, fetches nothing. Non-positive FetchInterval runs no schedule, leaving fetches
-// to the gate's refreshes.
+// FetchInterval, until ctx ends. A device that uses neither remote compute, nor a plan, nor support, was asked to approve
+// nothing whose disclosure it lacks, and where nobody looks at Connected services or Calendars, fetches nothing.
+// Non-positive FetchInterval runs no schedule, leaving fetches to the gate's refreshes.
 //
 // While a request to approve lacks its disclosure (ComputePolicyGate.NoteUndisclosed), the next pass comes sooner: after
 // FetchMinInterval, then twice as long each time, up to FetchUndisclosedMaxPause, and after FetchMinInterval again once a
