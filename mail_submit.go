@@ -71,6 +71,9 @@ func (self *MailClient) SubmitMessage(ctx context.Context, args *MailSubmitArgs)
 	if err != nil {
 		return nil, err
 	}
+	if err := self.awaitSeat(ctx, mailSeatSend); err != nil {
+		return nil, err
+	}
 	plan, err := self.planSendFrom(ctx, from, "", recipients)
 	if err != nil {
 		return nil, err

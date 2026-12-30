@@ -287,3 +287,197 @@ func TestMailActWithNoRightToTheKeyDoesNotWait(t *testing.T) {
 	default:
 	}
 }
+
+// The new device's mailbox while a send looks at it: it opens nothing until its key is here, as a real one answers.
+type mailSeatTestStore struct {
+	mailStore
+	parts  *mailSeatTestSendParts
+	repoId Id
+}
+
+func (self *mailSeatTestStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if err := self.parts.opens(ctx, self.repoId); err != nil {
+		return nil, 0, err
+	}
+	return self.mailStore.Read(ctx, path, maxByteCount)
+}
+
+func (self *mailSeatTestStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	if err := self.parts.opens(ctx, self.repoId); err != nil {
+		return nil, 0, err
+	}
+	return self.mailStore.ReadBlob(ctx, path, maxByteCount)
+}
+
+func (self *mailSeatTestStore) List(ctx context.Context, directory string) ([]string, error) {
+	if err := self.parts.opens(ctx, self.repoId); err != nil {
+		return nil, err
+	}
+	return self.mailStore.List(ctx, directory)
+}
+
+func (self *mailSeatTestStore) Write(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error) {
+	if err := self.parts.opens(ctx, self.repoId); err != nil {
+		return nil, err
+	}
+	return self.mailStore.Write(ctx, writes)
+}
+
+// The send's parts over that mailbox.
+type mailSeatTestSendParts struct {
+	*mailSendTestParts
+	keys *mailSeatTestKeys
+}
+
+func (self *mailSeatTestSendParts) store(repoId Id) mailStore {
+	return &mailSeatTestStore{mailStore: self.mailSendTestParts.store(repoId), parts: self, repoId: repoId}
+}
+
+// Nil where the repo's key is here, else what a read of it answers.
+func (self *mailSeatTestSendParts) opens(ctx context.Context, repoId Id) error {
+	if _, err := self.keys.CurrentRepoKey(ctx, repoId); err != nil {
+		return fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, err)
+	}
+	return nil
+}
+
+// The world of a new device that sends as ann, whose internet mail queues in the mailbox that it can't open yet.
+func newMailSeatTestSendWorld(t *testing.T) *mailSeatTestWorld {
+	t.Helper()
+	world := newMailSeatTestWorld(t)
+	parts := &mailSeatTestSendParts{
+		mailSendTestParts: &mailSendTestParts{
+			mailClientTestParts: &mailClientTestParts{world: world.mailClientTestWorld},
+			maySend:             map[string]bool{world.device.String() + " " + testMailSendFrom: true},
+			repoOutcomes:        map[Id]MailSendOutcome{},
+			failing:             map[Id]bool{},
+		},
+		keys: world.keys,
+	}
+	func() {
+		world.client.stateLock.Lock()
+		defer world.client.stateLock.Unlock()
+		world.client.partsOverride = parts
+	}()
+	testMailSendBindOutbox(world.mailClientTestWorld, newTestMailOutboxSigner(world.device), testMailOutboxStanding(AbuseStandingStandard, true))
+	return world
+}
+
+// A mail to one address outside the network.
+func testMailSeatDraft() *MailSendArgs {
+	return &MailSendArgs{From: testMailSendFrom, To: []string{"shop@outside.example"}, Subject: "A table for two", Text: "At eight, please."}
+}
+
+// Whether result is one mail queued, and the mailbox holds just that one.
+func (self *mailSeatTestWorld) queuedOne(result *MailSendResult) bool {
+	self.t.Helper()
+	return result != nil && len(result.Recipients) == 1 && result.Recipients[0].Outcome == MailSendQueued &&
+		len(testMailSendOutbox(self.t, self.mailClientTestWorld)) == 1
+}
+
+// A person whose phone was let in a moment ago and who sends a mail at once is ahead of the device that gives the phone the
+// keys: the mailbox's, which seals the sent copy and the queue, and mailcfg's, which names the envelope's sender. The send
+// waits for both, asks the person once they are here, and goes once. Without the wait it spent the person's yes and
+// answered that nobody knows whether the mail went, though none had.
+func TestMailSendWaitsForAJustEnrolledDevicesKey(t *testing.T) {
+	message := []byte("From: " + testMailSendFrom + "\r\nTo: shop@outside.example\r\nSubject: A table for two\r\n" +
+		"Message-ID: <synthetic@mail.example>\r\n\r\nAt eight, please.\r\n")
+	for name, send := range map[string]func(ctx context.Context, client *MailClient) (*MailSendResult, error){
+		"a draft": func(ctx context.Context, client *MailClient) (*MailSendResult, error) {
+			return client.Send(ctx, testMailSeatDraft())
+		},
+		"a mail program's message": func(ctx context.Context, client *MailClient) (*MailSendResult, error) {
+			return client.SubmitMessage(ctx, &MailSubmitArgs{Message: message, Recipients: []string{"shop@outside.example"}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := newMailSeatTestSendWorld(t)
+			asked, ran := world.gate.counts()
+			var result *MailSendResult
+			done := world.start(func(ctx context.Context, client *MailClient) error {
+				var err error
+				result, err = send(ctx, client)
+				return err
+			})
+			world.keys.take(world.mailboxId)
+			select {
+			case err := <-done:
+				t.Fatalf("the send did not wait for mailcfg's key: %v", err)
+			default:
+			}
+			if actions, _ := world.gate.counts(); actions != asked {
+				t.Fatal("the person was asked for a mail that this device can't write yet")
+			}
+			world.seat()
+			if err := world.end(done); err != nil {
+				t.Fatalf("the send once the keys came: %v", err)
+			}
+			if actions, runs := world.gate.counts(); actions != asked+1 || runs != ran+1 {
+				t.Errorf("the person was asked %d times and the mail went %d times", actions-asked, runs-ran)
+			}
+			if !world.queuedOne(result) {
+				t.Errorf("the send answered %+v", result)
+			}
+		})
+	}
+}
+
+// Past its bound a send says that mail is being set up here, and not that the mail may have gone. Nobody was asked for a
+// yes, and the same mail goes once the key is here.
+func TestMailSendPastItsBoundSaysMailIsBeingSetUp(t *testing.T) {
+	world := newMailSeatTestSendWorld(t)
+	asked, _ := world.gate.counts()
+	done := world.start(func(ctx context.Context, client *MailClient) error {
+		_, err := client.Send(ctx, testMailSeatDraft())
+		return err
+	})
+	world.clock.Advance(world.client.settings.SeatTimeout)
+	err := world.end(done)
+	if !errors.Is(err, ErrMailUnbound) || !EvsKeyWaits(err) || errors.Is(err, ErrMailSendUncertain) ||
+		!strings.HasPrefix(err.Error(), "mail is still being set up on this device") {
+		t.Fatalf("a send with no key answered %v", err)
+	}
+	if actions, _ := world.gate.counts(); actions != asked || len(testMailSendOutbox(t, world.mailClientTestWorld)) != 0 {
+		t.Fatalf("a send with no key asked the person %d times", actions-asked)
+	}
+	world.keys.take(world.mailboxId)
+	world.seat()
+	if result, err := world.client.Send(t.Context(), testMailSeatDraft()); err != nil || !world.queuedOne(result) {
+		t.Fatalf("the same mail once the keys are here: %+v, %v", result, err)
+	}
+}
+
+// A send waits for no key where it would keep nothing in the mailbox, as in a grace that holds it read-only, nor for one
+// that a store which is away can't give, of which the gate tells.
+func TestMailSendWaitsForNoKeyThatChangesNothing(t *testing.T) {
+	waited := func(world *mailSeatTestWorld) bool {
+		select {
+		case <-world.clock.armed:
+			return true
+		default:
+			return false
+		}
+	}
+	world := newMailSeatTestSendWorld(t)
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grace := *binding
+	grace.Grace = func() *MailGrace { return &MailGrace{Kind: StorageGraceKindChosen, Hosted: true} }
+	world.client.Bind(&grace)
+	result, err := world.client.Send(t.Context(), testMailSeatDraft())
+	if err != nil || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendInternetWaits || waited(world) {
+		t.Errorf("a send in a grace: %+v, %v", result, err)
+	}
+
+	world = newMailSeatTestSendWorld(t)
+	func() {
+		world.repos.stateLock.Lock()
+		defer world.repos.stateLock.Unlock()
+		world.repos.failKey = fmt.Errorf("%w: %w", ErrGkmUnavailable, &EvsHolderOfflineError{Holder: "nas", Err: ErrStorageHolderOffline})
+	}()
+	if result, err := world.client.Send(t.Context(), testMailSeatDraft()); waited(world) {
+		t.Errorf("a send waited for a key from a store that is away: %+v, %v", result, err)
+	}
+}
