@@ -28,11 +28,16 @@ var testDisclosureWantIds = []string{"import:enclave", "enclave:hippius"}
 type testDisclosureWantSource struct {
 	*testAttestMemorySource
 	askedCount atomic.Int64
+	// Called for each, before the answer; nil for nothing.
+	onAsked func()
 }
 
 // See ComputePolicySource.
 func (self *testDisclosureWantSource) Policy(ctx context.Context, version uint64) ([]byte, []byte, error) {
 	self.askedCount.Add(1)
+	if self.onAsked != nil {
+		self.onAsked()
+	}
 	return self.testAttestMemorySource.Policy(ctx, version)
 }
 
