@@ -49,6 +49,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi) (*GkmGroupClientArgs, e
 		Clock:                  self.statementClock(),
 		Log:                    self.log,
 		clockRead:              self.statementClockRead,
+		deviceClock:            self.clock,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
 }

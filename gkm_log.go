@@ -21,7 +21,8 @@
 //	         word, so the wait ends OtherLogWait after the first refusal under that log, whatever gkm says then: the next
 //	         flow raises the alarm, or the follow-up does without one (followOtherLog). What is left of the wait at each
 //	         refusal is kept beside the records with that refusal's time, so a restart begins no new one, and a clock that
-//	         stands before that time ends it. Another log has a wait of its own
+//	         stands before that time ends it. It is this device's own clock, never the one that shows api's time, which an
+//	         answer of api's may set back a second at any moment. Another log has a wait of its own
 
 package sidecar
 
@@ -282,7 +283,7 @@ const gkmOtherLogWaitByteCount = 1 + sha256.Size + 8 + 8
 // can't be read or kept is over, so that the alarm never hangs on it.
 func (self *gkmGroupManager) noteOtherLog(log []byte) bool {
 	client := self.client
-	now := client.clock.Now()
+	now := client.deviceClock.Now()
 	self.otherLogLock.Lock()
 	defer self.otherLogLock.Unlock()
 	if self.otherLogAlarmed[string(log)] {
@@ -341,7 +342,7 @@ func (self *gkmGroupManager) keptOtherLogWait(log []byte, now time.Time) (time.D
 
 // When the wait ends, and whether it still stands with the alarm to come.
 func (self *gkmGroupManager) otherLogEnds() (ends time.Time, waits bool) {
-	now := self.client.clock.Now()
+	now := self.client.deviceClock.Now()
 	self.otherLogLock.Lock()
 	defer self.otherLogLock.Unlock()
 	if self.otherLogWait == nil || self.otherLogAlarmed[string(self.otherLogWait.log)] {
@@ -384,9 +385,9 @@ func (self *gkmGroupManager) followOtherLog() {
 			if !waits {
 				return
 			}
-			if client.waitUntil(ctx, ends.Add(-client.settings.OtherLogWait/gkmOtherLogWaitPartCount)) != nil ||
+			if gkmWaitUntil(ctx, client.deviceClock, ends.Add(-client.settings.OtherLogWait/gkmOtherLogWaitPartCount)) != nil ||
 				!client.runHintItem(ctx, func() { self.syncOtherLog(ctx, ends) }) ||
-				client.waitUntil(ctx, ends) != nil ||
+				gkmWaitUntil(ctx, client.deviceClock, ends) != nil ||
 				!client.runHintItem(ctx, self.endOtherLog) {
 				return
 			}
@@ -402,7 +403,7 @@ func (self *gkmGroupManager) syncOtherLog(ctx context.Context, ends time.Time) {
 	client := self.client
 	syncCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := ClockAfterFuncAt(client.clock, ends, cancel)
+	stop := ClockAfterFuncAt(client.deviceClock, ends, cancel)
 	defer stop()
 	client.logFlowError("other log", client.SyncRepo(syncCtx, self.repoId))
 }
@@ -413,7 +414,7 @@ func (self *gkmGroupManager) syncOtherLog(ctx context.Context, ends time.Time) {
 func (self *gkmGroupManager) endOtherLog() {
 	client := self.client
 	log := func() []byte {
-		now := client.clock.Now()
+		now := client.deviceClock.Now()
 		self.otherLogLock.Lock()
 		defer self.otherLogLock.Unlock()
 		if self.otherLogWait == nil || 0 < self.otherLogWait.left(now) {

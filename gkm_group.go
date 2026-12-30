@@ -35,6 +35,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hpke"
 	"crypto/rand"
@@ -203,6 +204,8 @@ type GkmGroupClientArgs struct {
 	Log   Logger
 	// Whether Clock shows api's time by now, false until an answer of api's has set it. Nil is a clock that is right.
 	clockRead func() bool
+	// This device's own clock, where Clock shows api's time, which any answer of api's moves either way. Nil is Clock.
+	deviceClock Clock
 	// Foreground-only hosts park the actual hint work between operations.
 	beforeWork sidecarWorkWait
 }
@@ -217,6 +220,8 @@ type GkmGroupClient struct {
 	lateAsks   *GkmLateAsks
 	rebindLock sync.Mutex
 	rebindWake chan struct{}
+	// this device's own clock, which the wait for a coming repo's keys goes by (gkm_log.go)
+	deviceClock Clock
 
 	// who waits for a repo's next held generation; its own lock
 	generationWaits gkmGenerationWaits
@@ -296,6 +301,7 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 		args:               args,
 		settings:           settings,
 		clock:              clockOrReal(args.Clock),
+		deviceClock:        clockOrReal(cmp.Or(args.deviceClock, args.Clock)),
 		log:                loggerOrDefault(args.Log),
 		lateAsks:           NewGkmLateAsks(settings),
 		repoIdManagers:     map[Id]*gkmGroupManager{},
@@ -612,12 +618,17 @@ func (self *GkmGroupClient) wait(ctx context.Context, delay time.Duration) error
 // Waits until the clock reaches at, the wait set for that time itself (QD-1425), or until ctx ends, answering as wait
 // does. A time already reached waits for nothing.
 func (self *GkmGroupClient) waitUntil(ctx context.Context, at time.Time) error {
-	if !self.clock.Now().Before(at) || ctx.Err() != nil {
+	return gkmWaitUntil(ctx, self.clock, at)
+}
+
+// waitUntil on clock.
+func gkmWaitUntil(ctx context.Context, clock Clock, at time.Time) error {
+	if !clock.Now().Before(at) || ctx.Err() != nil {
 		return ctx.Err()
 	}
 	select {
 	case <-ctx.Done():
-	case <-ClockAfterAt(self.clock, at):
+	case <-ClockAfterAt(clock, at):
 	}
 	// select takes either of its ready cases at random: the time's wait taken as ctx ended answers the end
 	return ctx.Err()
