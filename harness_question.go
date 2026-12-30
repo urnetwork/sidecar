@@ -35,9 +35,11 @@ const (
 	harnessQuestionDescriptionCharCount = 200
 	// What a question that nobody answered comes back with, whatever it asked. A model took its own recommendation, given
 	// back to it, for its person's yes, and deleted a folder of theirs.
-	harnessQuestionNoAnswer = "Nobody is there to answer. Nothing was decided, and none of your options was chosen. " +
-		"Do what your person's own message asks. Whatever goes beyond it and can't be undone, or deletes, overwrites, sends, " +
-		"publishes, pays, shares or gives rights, stays undone: leave it, go on with the rest, and name the open question in your last message."
+	harnessQuestionNoAnswer = "Nobody is there to answer. Nothing was decided, and none of your options was chosen. Don't ask this again. " +
+		"Do all the rest that your person asked now. " +
+		"If you asked for a fact, it is still unknown: look for it in files you haven't read, and write no guess into their files. " +
+		"What they didn't ask for and can't be undone, or deletes, overwrites, sends, publishes, pays, shares or gives rights, stays undone: " +
+		"name the open question in your last message."
 	// How every refused question begins, so that no model takes one for asked.
 	harnessQuestionNotAsked     = "Not asked, so your person has no question from you"
 	harnessQuestionStartsPrompt = "sidecarQuestionStartsPrompt"
