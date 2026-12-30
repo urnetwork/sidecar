@@ -1507,6 +1507,10 @@ func (self *sessionPageRead) partRange(ctx context.Context, part *protocol.Sessi
 		}
 		anyRewritten = anyRewritten || rewritten
 		if rewritten && !bytes.Equal(blob.PartSha256[:], part.GetSha256()) {
+			if int(blob.Count) != len(blobIds) {
+				// rewritten by itself, since another piece never comes: the part is whole for nobody
+				return nil, ErrSessionPartGone
+			}
 			// a redaction rewrote the piece and not its node yet
 			return nil, ErrSessionPartAway
 		}
