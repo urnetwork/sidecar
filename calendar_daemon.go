@@ -254,7 +254,10 @@ func DaemonCalendarListMethods(backends *DaemonCalendarListBackends) []*DaemonMe
 				if pid <= 0 {
 					return nil, errDaemonCalendarCallerUnread
 				}
-				call.Sidecar.wantConnectionServices()
+				// agents and programs read events too, on schedules of their own, so a read alone brings no fetch forward
+				if gate := call.Sidecar.connectionServicesGate(); gate != nil {
+					gate.Want()
+				}
 				tools, err := toolsOf(call.Sidecar)
 				if err != nil {
 					return nil, err

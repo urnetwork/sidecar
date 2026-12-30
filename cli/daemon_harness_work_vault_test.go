@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"strings"
 	"testing"
 
@@ -219,8 +220,9 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// an ordinary stop closes no run: the registry names it still, as it was, and nothing here puts it back
-	// (DESIGN-COMPUTE 20.7)
+	// an ordinary stop closes no run: the registry names it still, and nothing here puts it back (DESIGN-COMPUTE 20.7).
+	// All of it is as it was but for the working folder: nothing was in it, so it went with the stop, and the entry says
+	// that in the place of its name, by which the agent hears of no lost files (harness_workspace_reopen.go)
 	marker, err = store.Open(name)
 	if err != nil {
 		t.Fatalf("the restarted writer no longer holds its open run: %v", err)
@@ -229,8 +231,17 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	if err := errors.Join(err, marker.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(kept, saved) {
-		t.Fatalf("the restart changed the open run's entry: %d bytes, %d before", len(kept), len(saved))
+	savedFields, keptFields := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if err := errors.Join(json.Unmarshal(saved, &savedFields), json.Unmarshal(kept, &keptFields)); err != nil {
+		t.Fatal(err)
+	}
+	if folder, left := string(savedFields["workspace"]), string(keptFields["workspace"]); !strings.HasPrefix(folder, `"ur-harness-`) || left != `"empty"` {
+		t.Fatalf("the run's working folder was %s, and after the restart its entry says %s", folder, left)
+	}
+	delete(savedFields, "workspace")
+	delete(keptFields, "workspace")
+	if !maps.EqualFunc(keptFields, savedFields, func(a json.RawMessage, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+		t.Fatalf("the restart changed the open run's entry: %s, and before %s", kept, saved)
 	}
 	harness, err = restarted.Harness()
 	if err != nil {

@@ -808,6 +808,27 @@ func (self *MailClient) smtpEnabledLocally() bool {
 	return self.enabledLocally && !self.networkOff
 }
 
+// Whether this device sends its member's internet mail: it enabled mail itself, or it is an app with its own core, a
+// phone's, a computer's or ur.io's page, and the network's mail is on, since an app has no act of its own to enable it
+// where another device did and every device proves what is written on it (D-SMTP-18). ur's daemon waits for its own
+// `ur mail enable`. Mail turned off here or for the network ends both.
+func (self *MailClient) smtpSendsHere() bool {
+	app := false
+	switch self.Profile() {
+	case MailHostProfileAndroid, MailHostProfileIos, MailHostProfilePage:
+		app = true
+	}
+	if self.sidecar != nil {
+		// every app's host names a foreground policy, and the daemon's none
+		_, hosted := self.sidecar.host.(SidecarForegroundHost)
+		app = app || hosted
+	}
+	if app {
+		return self.Enabled()
+	}
+	return self.smtpEnabledLocally()
+}
+
 // Starts the sending workers only for a consented member device with a prover and its own mailbox, and keeps why none
 // run where they do not (MailClientSenderStatus): the gate this device does not pass, or the error the composition
 // answered, which the next pass asks again.
@@ -832,11 +853,11 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		if state == nil {
 			return Id{}, Id{}, "mail has nothing to work on yet"
 		}
-		if !self.smtpEnabledLocally() {
+		if !self.smtpSendsHere() {
 			if !self.Enabled() {
 				return Id{}, Id{}, "mail is off"
 			}
-			return Id{}, Id{}, "mail was enabled on another device: ur mail enable on this one sends from it"
+			return Id{}, Id{}, MailSenderNotEnabledHere
 		}
 		memberId, ok := mailMemberOf(state, self.sidecarId)
 		if !ok {
