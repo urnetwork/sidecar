@@ -70,7 +70,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
 		},
-		Temporary: temporary, Commands: commands, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+		Temporary: temporary, Commands: commands, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
 	end := &sidecar.HarnessScriptEnd{Temporary: temporary, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	end.Status = status

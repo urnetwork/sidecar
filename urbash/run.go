@@ -27,6 +27,8 @@ type Args struct {
 	IsFile bool
 	// The bundled commands by name, each callable with or without `ur` in front, and rg.
 	Commands map[string]bash.Command
+	// Tells a table's header for calc, as sidecar.ToolTableHasHeader. See calc.Args.
+	HasHeader func(rows [][]string) (named bool, told bool)
 	// Says more of a command there is none of.
 	Missing func(name string) string
 	// The person's name in the network and the device's, for whoami and hostname.
@@ -67,8 +69,15 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	evsFiles := NewEvsFiles(args.Evs, settings, args.Now, stop)
-	commands := map[string]bash.Command{}
+	calc := calcCommand(args.HasHeader)
+	commands := map[string]bash.Command{"calc": calc}
 	for name, command := range args.Commands {
+		if name == "calc" {
+			continue
+		}
+		if name == "ur" {
+			command = withCalc(command, calc)
+		}
 		commands[name] = func(ctx context.Context, call *bash.Call) int {
 			defer evsFiles.Forget()
 			return command(ctx, call)
@@ -98,6 +107,9 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
+	if status == bash.StatusUsage && err == nil {
+		_, _ = io.WriteString(stderr, calcHint(script))
+	}
 	if dropped := evsFiles.Drop(); 0 < dropped {
 		text := "changes weren't"
 		if dropped == 1 {
