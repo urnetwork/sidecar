@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -78,8 +79,8 @@ func (self *harnessToolReader) listed(object map[string]any, name string) []any 
 }
 
 // ask_person: an empty withdraw is none, and a why beside the questions is only the model's own, since the person reads
-// the questions alone. A label that a card has no room for stands whole in the line below it (harnessQuestionLongLabel).
-// What a question says is never touched.
+// the questions alone. A label that a card has no room for stands whole in the line below it (harnessQuestionLongLabel). A
+// last option Other is the one that each card ends with. What a question says is never touched.
 func harnessAskPersonForms(reader *harnessToolReader, object map[string]any) {
 	for _, name := range []string{"withdraw", "why"} {
 		if value, given := object[name]; given && (value == nil || harnessToolEmpty(value)) {
@@ -102,6 +103,14 @@ func harnessAskPersonForms(reader *harnessToolReader, object map[string]any) {
 	for _, item := range reader.listed(object, "questions") {
 		question, _ := item.(map[string]any)
 		options, _ := question["options"].([]any)
+		if last := len(options) - 1; 2 <= last && !harnessRecommends(question, last) {
+			option, _ := options[last].(map[string]any)
+			if label, _ := option["label"].(string); strings.EqualFold(harnessQuestionLabelKey(label), "Other") {
+				options = options[:last]
+				question["options"] = options
+				reader.note(`without the option "Other", which every question has: your person can write an answer of their own`)
+			}
+		}
 		for _, item := range options {
 			option, _ := item.(map[string]any)
 			label, _ := option["label"].(string)
@@ -115,6 +124,16 @@ func harnessAskPersonForms(reader *harnessToolReader, object map[string]any) {
 			}
 		}
 	}
+}
+
+// Whether a question recommends its option at, or something that isn't the place of one.
+func harnessRecommends(question map[string]any, at int) bool {
+	recommended := question["recommended"]
+	if recommended == nil {
+		return false
+	}
+	number, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(recommended)))
+	return err != nil || number == at
 }
 
 // evs_repos: a word picks repositories by their names.
@@ -260,6 +279,26 @@ func harnessGitForms(reader *harnessToolReader, object map[string]any) {
 	if words, ok := object["args"].([]any); ok && 1 < len(words) && words[0] == reader.tool.name {
 		object["args"] = slices.Delete(words, 0, 1)
 		reader.note(`"args" without the program's name`)
+	}
+	words, _ := object["args"].([]any)
+	for at := 1; at < len(words) && words[0] == "clone"; at += 1 {
+		// an address and a flag in one word, which no repository's name is
+		text, _ := words[at].(string)
+		address, flags, both := strings.Cut(text, " --")
+		if !both || !isEvsPlaceText(address) {
+			continue
+		}
+		split, err := harnessUrWords("--" + flags)
+		if err != nil {
+			return
+		}
+		list := []any{strings.TrimSpace(address)}
+		for _, word := range split {
+			list = append(list, word)
+		}
+		object["args"] = slices.Concat(words[:at], list, words[at+1:])
+		reader.note(`the address and its flags as words of their own`)
+		return
 	}
 }
 

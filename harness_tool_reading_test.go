@@ -297,6 +297,9 @@ func TestToolReadingOfRecordedCalls(t *testing.T) {
 			{args: `{"args":"commit -m 'two words'"}`, want: `{"args":["commit","-m","two words"]}`, note: `"args" as the words of its line`},
 			{args: `{"args":["git","status"]}`, want: `{"args":["status"]}`, note: `"args" without the program's name`},
 			{args: `{"args":"[\"status\"]"}`, want: `{"args":["status"]}`, note: `"args" from the JSON in its text`},
+			{args: `{"args":["clone","ur://lantern --branch main","lamp"]}`, want: `{"args":["clone","ur://lantern","--branch","main","lamp"]}`, note: `the address and its flags as words of their own`},
+			{args: `{"args":["clone","team plans --branch"]}`},
+			{args: `{"args":["commit","-m","/evs/lantern --amend"]}`},
 			{args: `{"args":["status"]}`},
 		}},
 	} {

@@ -149,6 +149,43 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 	}
 }
 
+// Every card ends with an answer of the person's own. A last option Other is that one, so the call isn't refused for it, and
+// the places of the others stay. One that stands before others, that is recommended or that leaves one choice is refused.
+func TestHarnessAskPersonLeavesOutOther(t *testing.T) {
+	reader := NewToolArguments(HarnessToolAskPerson, []byte(harnessAskPersonSchema), false)
+	ask := func(labels string, more string) []byte {
+		options := []string{}
+		for _, label := range strings.Split(labels, ",") {
+			options = append(options, fmt.Sprintf(`{"label":%q,"description":"A choice"}`, label))
+		}
+		return []byte(`{"questions":[{"question":"What did you use?","header":"Eggs","options":[` + strings.Join(options, ",") + `]` + more + `}]}`)
+	}
+	for _, one := range []struct {
+		labels, more, want string
+	}{
+		{labels: "Flour,Vinegar,Other", want: "Flour,Vinegar"}, {labels: "Flour,Vinegar,Milk, other: ", more: `,"recommended":1`, want: "Flour,Vinegar,Milk"},
+		{labels: "Flour,Other,Vinegar"}, {labels: "Flour,Other"}, {labels: "Flour,Vinegar,Other", more: `,"recommended":2`}, {labels: "Flour,Vinegar,Other", more: `,"recommended":"Other"`},
+	} {
+		reading := reader.Read(ask(one.labels, one.more))
+		questions, err := decodeHarnessQuestions(reading.Arguments())
+		if one.want == "" {
+			if reading.Refusal() == "" && !errors.Is(err, ErrHarnessQuestionInvalid) {
+				t.Errorf("%s%s was taken: %+v", one.labels, one.more, questions)
+			}
+			continue
+		}
+		labels := []string{}
+		for _, question := range questions {
+			for _, option := range question.Options {
+				labels = append(labels, option.Label)
+			}
+		}
+		if err != nil || strings.Join(labels, ",") != one.want || !strings.Contains(reading.Note(), `without the option "Other"`) {
+			t.Errorf("%s asks %q, %v, and says %q", one.labels, labels, err, reading.Note())
+		}
+	}
+}
+
 // A card has room for 12 characters of a title. The tool fits a longer one, so the model loses no turn to it, and the
 // question and its choices, by which the person decides, are never cut.
 func TestHarnessAskPersonFitsALongTitle(t *testing.T) {
