@@ -32,6 +32,9 @@
 //	         back from an older copy of its store still takes writes to a repo that left it
 //	deletes  the DELETE of a repo itself (§11.12) goes out once the log took its deletion, and goes the same way, though the
 //	         log names no such repo any more: a hosted store that never had it says nothing of what the holder still holds
+//	restores a restore (§11.12) that evs is asked for before the log is, whose repo the log has as deleted, goes that way
+//	         too: the holder keeps a deleted repo until nobody can restore it any more (storage_upgrade_clean.go). Where no
+//	         holder answers this device, the repo is still moving, and not beyond restoring
 //	keys     a key group's call goes where its repo is, which the hosted evs says before each one until it serves the repo:
 //	         gkm's own answers do not tell. The hosted gkm refuses a group whose repo is not there as it refuses one of no
 //	         right (403), answers an arriving repo from the keys that came so far, and the holder's gkm names no move
@@ -682,8 +685,9 @@ func (self *storageFollowTransport) askHostedMoved(sidecar *Sidecar, store Stora
 	if !absent || !sidecar.logNamesCallRepo(request, repoId) {
 		return response, nil
 	}
-	if storageFollowedDelete(request, repoId) {
-		// evs answers the deletion of a repo that it holds, deleted already or not, so this is the earlier answer
+	if storageFollowedDelete(request, repoId) || sidecar.restoresDeletedRepo(request, repoId) {
+		// evs answers the deletion of a repo that it holds, deleted already or not, and its restore, so this is the earlier
+		// answer
 		response.Body.Close()
 		return nil, sidecar.stillMoving(store)
 	}
@@ -764,11 +768,12 @@ func (self *storageFollowTransport) stillArriving(
 		if stands {
 			follow.setStanding(repoId, true)
 		}
-		return arrives || !stands && sidecar.repoLeftOnIsland(repoId), false, nil
+		return arrives || !stands && sidecar.repoLeftOnIsland(repoId, false), false, nil
 	}
 	if key != "" && response.StatusCode == http.StatusNotFound {
 		repoId, err := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath))
-		if err != nil || follow.isStanding(repoId) || sidecar.logNamesStoreIndexer() || !sidecar.repoLeftOnIsland(repoId) {
+		if err != nil || follow.isStanding(repoId) || sidecar.logNamesStoreIndexer() ||
+			!sidecar.repoLeftOnIsland(repoId, sidecar.restoresDeletedRepo(request, repoId)) {
 			return false, false, nil
 		}
 		if _, stands := self.arrives(sidecar, request.Context(), repoId); stands {
@@ -810,8 +815,8 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 			return false, false, nil
 		}
 	}
-	deletes := !keys && storageFollowedDelete(request, repoId)
-	store, over, named := sidecar.storeLeftByLog(repoId, deletes)
+	deleted := !keys && (storageFollowedDelete(request, repoId) || sidecar.restoresDeletedRepo(request, repoId))
+	store, over, named := sidecar.storeLeftByLog(repoId, deleted)
 	if !named {
 		return false, false, nil
 	}
@@ -857,8 +862,9 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 	if over || made || follow.hasLanded(store, repoId) {
 		return false, false, nil
 	}
-	if deletes {
-		// a repo that is there never answers its own deletion so, and one that the log marks deleted serves no read to ask by
+	if deleted {
+		// a repo that is there never answers its own deletion so, nor its restore, and one that the log marks deleted serves no
+		// read to ask by
 		return true, false, sidecar.followStoreOfAbsentRepo(store)
 	}
 	served, err := self.serves(sidecar, request.Context(), repoId)
@@ -876,12 +882,12 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 }
 
 // The network store whose holder the verified log still names, on a device that uses the hosted store, where the log names
-// repoId as well, for a call that deletes the repo also as one deleted already; over is whether that store's move up is known
-// to have ended. False for none, and for this device's own.
-func (self *Sidecar) storeLeftByLog(repoId Id, deletes bool) (store StorageStoreRef, over bool, named bool) {
+// repoId as well, for a call that deletes or restores the repo (deleted) also as one deleted already; over is whether that
+// store's move up is known to have ended. False for none, and for this device's own.
+func (self *Sidecar) storeLeftByLog(repoId Id, deleted bool) (store StorageStoreRef, over bool, named bool) {
 	state, err := self.verifiedConfigState()
 	identity := self.currentIdentity()
-	if err != nil || identity == nil || !storageFollowedRepoStands(state.Repo(repoId)) && !(deletes && state.Repo(repoId) != nil) {
+	if err != nil || identity == nil || !storageFollowedRepoStands(state.Repo(repoId)) && !(deleted && state.Repo(repoId) != nil) {
 		return StorageStoreRef{}, false, false
 	}
 	indexer, designated := state.StoreIndexer()
@@ -1077,9 +1083,10 @@ func (self *Sidecar) repoMovedDown(
 }
 
 // logNamesRepo for a call on the repo. The DELETE of the repo itself goes out once the log took the repo's deletion, for the
-// content that the deleted row still names: a store that never held it does not answer for the one that does.
+// content that the deleted row still names: a store that never held it does not answer for the one that does. Nor does it
+// for the restore of a deleted one.
 func (self *Sidecar) logNamesCallRepo(request *http.Request, repoId Id) bool {
-	if self.logNamesRepo(repoId) {
+	if self.logNamesRepo(repoId) || self.restoresDeletedRepo(request, repoId) {
 		return true
 	}
 	if !storageFollowedDelete(request, repoId) {
@@ -1100,6 +1107,16 @@ func storageFollowedDelete(request *http.Request, repoId Id) bool {
 func storageFollowedRestore(request *http.Request) bool {
 	key := storageFollowedCall(request.Method, request.URL.Path)
 	return key != "" && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, key+"/restore")
+}
+
+// Whether a call is the restore of a repo that the log has as deleted, and not for good: evs is asked for it before the log
+// is.
+func (self *Sidecar) restoresDeletedRepo(request *http.Request, repoId Id) bool {
+	if !storageFollowedRestore(request) {
+		return false
+	}
+	state, err := self.verifiedConfigState()
+	return err == nil && storageSecondDeleted(state.Repo(repoId)) && !state.Repo(repoId).GetDeletion().GetNow()
 }
 
 // Whether a repo's row names content that has to be somewhere: one there, and not deleted.
