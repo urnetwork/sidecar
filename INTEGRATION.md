@@ -7216,7 +7216,7 @@ to CN8.
 
 A person gives a short request with something unsettled. The agent says what it understood before it writes, asks one
 question with a recommended answer, keeps the person's instructions and preferences, and checks its result against the
-goal. A scheduled run that no one is watching takes the recommended answer and says so.
+goal. In a scheduled run that no one is watching nothing is decided by a question, and the run says so.
 
 **Who:** dana (phone, laptop), an agent on a scripted cheap model in a strong harness, Dana's instructions in her vault, a
 repo with an AGENTS.md from her own runs and another with one a teammate's tainted run wrote, a scheduled program, an
@@ -7233,8 +7233,8 @@ agent in Dana's enclave.
 4. The context passes its trigger. The summary after compaction holds Dana's messages word for word, and the goal. The
    run's check compares the result with the goal, and the final message says what was done, what was decided and what
    is offered.
-5. At night the scheduled run reaches a question with no one attending. It takes the recommended choice, and its
-   result lists "Decided for you" with the question and the choice.
+5. At night the scheduled run reaches a question with no one attending. It is told that nobody answered and that
+   nothing was decided, whatever it recommended. It goes on with what it was asked to do, and its result lists the question.
 
 **Holds**
 
@@ -8593,11 +8593,11 @@ the run waits, and the answer resumes it. A model the bench set to ask and wait 
   at once, and each answer reaches the model exactly once.
 - An answer is the person's own words and adds no taint, and the record keeps each question with its answer, or with
   why it was withdrawn, as one call (§33.5).
-- A run no one attends keeps §33.5's rule: it takes the recommended choice at once and lists it under "Decided for
-  you". The cap stays 3 `ask_person` calls a prompt in a strong harness, a withdrawn question counting.
+- A run no one attends keeps §33.5's rule: nothing is decided, it goes on at once, and its result lists the question.
+  The cap stays 3 `ask_person` calls a prompt in a strong harness, a withdrawn question counting.
 
 **Also:** Dana answers on the laptop while the phone shows the same question: one answer counts, and the phone shows
-it answered. The program's question timeout passes: the recommended choice is taken and listed as decided for her. A
+it answered. The program's question timeout passes: nothing is decided, the agent goes on, and the question stays open. A
 model in a weak harness asks and goes on the same way.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`, `Models` (Catalog); CLI: `ur`,
@@ -10378,7 +10378,7 @@ branches to fix, its recommended choice B.
   age, and "Use the recommended answer" never sends before the whole answer is shown.
 - Each close records who closed it, when and the evidence: Dana's answer, the agent's withdrawal, or Dana's Drop.
 
-**Also:** A run no one attends takes the recommended choice, "Decided for you", and files no thread. A question from
+**Also:** In a run no one attends nothing is decided, its result lists the question, and it files no thread. A question from
 an enclave's agent is labeled with its enclave.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Threads` (List, Finish, Drop); CLI: `ur harness`,
@@ -16467,7 +16467,7 @@ and an enclave image with no Go toolchain.
 
 **Holds**
 
-- A scheduled run's questions stay decided for the person and open no thread; its reports open one.
+- A scheduled run's questions are answered by nobody and open no thread; its reports open one.
 - A report never answers a question, files work left open or changes what the run may do, and nothing closes its
   thread but Dana.
 
@@ -23733,9 +23733,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-249, CO-252; §31.5, §33.5*
 
-**It holds when** — Each form of a call that has one meaning is taken, by the Harness and over MCP alike, and the answer says how it was read; what has two meanings, and any call that the person's yes hangs on, is taken only as it is written. A call that is refused is told the member and what it takes, and never a value. What will be done is what the tier, the approval, the reviewer and the taint see, after a restart too, and the record keeps what the model wrote. A question with a title or a label of any length reaches the person, who reads all of what they choose, and an answer that nobody gave says so. A plan with long texts is taken, each cut to its room, and one without a deadline has the run's. A clone comes before the plan, and a commit after it. `read`, `ls`, `find`, `grep`, `write` and `edit` take a path of `/evs`, with the guard, the grant, the taint and the tier of the network's own tools, and without its first `/` too. A search that finds nothing says where it looked, and a repository, a path, a command or a flag that isn't there is answered with those that are
+**It holds when** — Each form of a call that has one meaning is taken, by the Harness and over MCP alike, and the answer says how it was read; what has two meanings, and any call that the person's yes hangs on, is taken only as it is written. A call that is refused is told the member and what it takes, and never a value. What will be done is what the tier, the approval, the reviewer and the taint see, after a restart too, and the record keeps what the model wrote. A question with a title or a label of any length reaches the person, who reads all of what they choose. One that nobody answers decides nothing, whatever the agent recommended: the model is told that nobody is there, the record holds no choice, and the end of the run names the question. What needs an approval waits for it whatever a question came back with. A plan with long texts is taken, each cut to its room, and one without a deadline has the run's. A clone comes before the plan, and a commit after it. `read`, `ls`, `find`, `grep`, `write` and `edit` take a path of `/evs`, with the guard, the grant, the taint and the tier of the network's own tools, and without its first `/` too. A search that finds nothing says where it looked, and a repository, a path, a command or a flag that isn't there is answered with those that are
 
-*In* harness_tool_reading_test.go: `TestToolReadingTakesEachForm`, `TestToolReadingRefusesTheRest`, `TestToolReadingOfAToolThatOnlyReads`, `TestToolReadingLeavesText`, `TestToolReadingStaysStrict`, `TestToolReadingOfRecordedCalls`, `TestHarnessReadsACallBeforeItsTool`, `TestHarnessRefusesACallThatNamesAMemberTwice`, `TestHarnessParkedCallIsReadAgainOverRestart`, `TestHarnessWorkPlanIsReadAgainFromItsRecord`, `TestHarnessChecksSeeTheCallAsRead`, `TestPickRepos`. *In* harness_tool_decode_test.go: `TestToolArgumentsIssueNamesTheMember`, `TestHarnessAskPersonSaysWhatIsWrong`. *In* harness_tool_grep_args_test.go: `TestHarnessGrepReadsBothWaysAtOnce`. *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`, `TestHarnessAskPersonKeepsALongLabelWhole`, `TestHarnessUnansweredQuestionSaysThatNobodyAnswered`. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`, `TestWorkPlanSaysWhatTheFirstWriteStillNeeds`. *In* harness_job_test.go: `TestHarnessBriefReadIsNoJob`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* harness_places_write_test.go: `TestHarnessWriteAndEditTakeAPathOfTheNetwork`, `TestHarnessEditOfTheNetworkHoldsToItsRules`, `TestHarnessWriteOfTheNetworkNeedsEvsWrite`, `TestHarnessPathOfTheNetworkWithoutItsFirstSlash`, `TestHarnessEditOfTheNetworkIsWhatItsPersonApproves`. *In* harness_shell_test.go: `TestShellGitFailsAsGitDoes`. *In* harness_answer_words_test.go: `TestNearestNames`, `TestRefusedArgumentsNameTheMember`, `TestUrNamesTheCommandsThereAre`. *In* harness_answer_places_test.go: `TestSearchesThatFindNothingSayWhereTheyLooked`, `TestReadableReposAreWrittenAsToolsTakeThem`. *In* harness_tool_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestSharedNamesAreAnsweredWithTheirIds`. *In* git_tool_test.go: `TestGitToolSaysWhatThereIs`. *In* skill_library_test.go: `TestSkillFindIsOfferedWhereSkillsAre`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`. *In* mcp/tool_reading_test.go: `TestToolCallIsReadBySchema`, `TestToolRefusalNamesTheMember`, `TestCatalogToolsAreRead`, `TestEvsReposPicksByName`. *In* mcp/errors_test.go: `TestToolFailureSaysWhetherToTryAgain`, `TestToolRefusalNamesTheArgument`. *In* mcp/tools_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestFindThatFindsNothingSaysWhereItLooked`.
+*In* harness_tool_reading_test.go: `TestToolReadingTakesEachForm`, `TestToolReadingRefusesTheRest`, `TestToolReadingOfAToolThatOnlyReads`, `TestToolReadingLeavesText`, `TestToolReadingStaysStrict`, `TestToolReadingOfRecordedCalls`, `TestHarnessReadsACallBeforeItsTool`, `TestHarnessRefusesACallThatNamesAMemberTwice`, `TestHarnessParkedCallIsReadAgainOverRestart`, `TestHarnessWorkPlanIsReadAgainFromItsRecord`, `TestHarnessChecksSeeTheCallAsRead`, `TestPickRepos`. *In* harness_tool_decode_test.go: `TestToolArgumentsIssueNamesTheMember`, `TestHarnessAskPersonSaysWhatIsWrong`. *In* harness_tool_grep_args_test.go: `TestHarnessGrepReadsBothWaysAtOnce`. *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`, `TestHarnessAskPersonKeepsALongLabelWhole`, `TestHarnessUnansweredQuestionOfAnEarlierReleaseReads`. *In* harness_question_unanswered_test.go: `TestHarnessQuestionThatNobodyAnswersDecidesNothing`, `TestHarnessUnansweredQuestionApprovesNoDeletion`, `TestThreadOfAQuestionThatTimesOutStaysOpen`. *In* cli/session_unanswered_test.go: `TestSessionDeletesNothingOnAnUnansweredQuestion`, a session on the real `ur bash` with a receipt that tells programs to delete a folder. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`, `TestWorkPlanSaysWhatTheFirstWriteStillNeeds`. *In* harness_job_test.go: `TestHarnessBriefReadIsNoJob`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* harness_places_write_test.go: `TestHarnessWriteAndEditTakeAPathOfTheNetwork`, `TestHarnessEditOfTheNetworkHoldsToItsRules`, `TestHarnessWriteOfTheNetworkNeedsEvsWrite`, `TestHarnessPathOfTheNetworkWithoutItsFirstSlash`, `TestHarnessEditOfTheNetworkIsWhatItsPersonApproves`. *In* harness_shell_test.go: `TestShellGitFailsAsGitDoes`. *In* harness_answer_words_test.go: `TestNearestNames`, `TestRefusedArgumentsNameTheMember`, `TestUrNamesTheCommandsThereAre`. *In* harness_answer_places_test.go: `TestSearchesThatFindNothingSayWhereTheyLooked`, `TestReadableReposAreWrittenAsToolsTakeThem`. *In* harness_tool_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestSharedNamesAreAnsweredWithTheirIds`. *In* git_tool_test.go: `TestGitToolSaysWhatThereIs`. *In* skill_library_test.go: `TestSkillFindIsOfferedWhereSkillsAre`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`. *In* mcp/tool_reading_test.go: `TestToolCallIsReadBySchema`, `TestToolRefusalNamesTheMember`, `TestCatalogToolsAreRead`, `TestEvsReposPicksByName`. *In* mcp/errors_test.go: `TestToolFailureSaysWhetherToTryAgain`, `TestToolRefusalNamesTheArgument`. *In* mcp/tools_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestFindThatFindsNothingSaysWhereItLooked`.
 
 <a id="skl-20"></a>
 

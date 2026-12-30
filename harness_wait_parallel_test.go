@@ -843,9 +843,9 @@ func TestHarnessParallelNestedKeys(t *testing.T) {
 	}
 }
 
-// A question that waited past its timeout is decided in a later message, and the prompt that hears of it lists the
-// decision at its end, mid-turn or as the follow-up that resumes the run.
-func TestHarnessParallelQuestionTimeoutListsItsDecision(t *testing.T) {
+// Of a question that waited past its timeout a later message says that nobody answered, and the prompt that hears of it
+// lists the question at its end, mid-turn or as the follow-up that resumes the run.
+func TestHarnessParallelQuestionTimeoutListsTheQuestion(t *testing.T) {
 	for _, working := range []bool{true, false} {
 		settings := DefaultHarnessSettings()
 		settings.QuestionTimeout = settings.Deadline.Default / 2
@@ -876,20 +876,20 @@ func TestHarnessParallelQuestionTimeoutListsItsDecision(t *testing.T) {
 			log.until(t, HarnessEventQueueUpdate)
 			close(held.release)
 		}
-		var decisions []HarnessQuestionDecision
+		var unanswered []HarnessQuestionDecision
 		for _, event := range log.until(t, HarnessEventAgentSettled) {
 			if event.Type == HarnessEventAgentEnd {
-				event.Decode(harnessQuestionDecisionsMember, &decisions)
+				event.Decode(harnessQuestionUnansweredMember, &unanswered)
 			}
 		}
 		calls := world.router.made()
 		messages := calls[len(calls)-1].Messages
-		if len(calls) != 3 || !strings.Contains(messages[len(messages)-1].Text(), "Decided for you: How should the report be delivered?: Text") {
+		if len(calls) != 3 || !strings.HasSuffix(messages[len(messages)-1].Text(), "No answer came in time to: How should the report be delivered?\n"+harnessQuestionNoAnswer) {
 			t.Fatalf("working=%t: the model heard %q in call %d", working, messages[len(messages)-1].Text(), len(calls))
 		}
-		if len(decisions) != 1 || decisions[0].Source != HarnessQuestionTimeout ||
-			decisions[0].Text() != "Decided for you: How should the report be delivered?: Text" {
-			t.Fatalf("working=%t: the prompt listed %+v", working, decisions)
+		if len(unanswered) != 1 || unanswered[0].Source != HarnessQuestionTimeout ||
+			unanswered[0].Text() != "Nobody answered, so nothing was decided: How should the report be delivered?" {
+			t.Fatalf("working=%t: the prompt listed %+v", working, unanswered)
 		}
 	}
 }

@@ -206,17 +206,29 @@ func TestHarnessAskPersonKeepsALongLabelWhole(t *testing.T) {
 	}
 }
 
-// SKL-19. An answer that nobody gave says so, and that its choice is the model's own. A record of an earlier release, whose
-// answer didn't say it, still reads.
-func TestHarnessUnansweredQuestionSaysThatNobodyAnswered(t *testing.T) {
+// SKL-19. A record of an earlier release, which took the agent's own recommendation where nobody answered, still reads, and
+// the model is told no choice of it. A person's own answer reads as it did.
+func TestHarnessUnansweredQuestionOfAnEarlierReleaseReads(t *testing.T) {
+	questions, err := decodeHarnessQuestions([]byte(testHarnessAskArguments))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, source := range []HarnessQuestionSource{HarnessQuestionUnattended, HarnessQuestionTimeout, HarnessQuestionPerson} {
-		resolution := &HarnessQuestionResolution{Id: NewId(), Source: source, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}
-		text := resolution.toolResult().Text
-		if strings.Contains(text, "nobody answered") != (source != HarnessQuestionPerson) || !strings.Contains(text, `"choices":[1]`) {
+		request := HarnessQuestionRequest{Id: NewId(), Questions: questions, Attended: source != HarnessQuestionUnattended}
+		record := &harnessQuestionRecord{Request: request, Resolution: request.recommend(testHarnessTime, source)}
+		if source == HarnessQuestionPerson {
+			record.Resolution.Decisions = nil
+		}
+		if !record.validResolution() || len(record.Resolution.Answers[0].Choices) != 1 {
+			t.Errorf("a record of an answer by %s is refused: %+v", source, record.Resolution)
+		}
+		text := record.Resolution.toolResult().Text
+		if strings.Contains(text, harnessQuestionNoAnswer) != (source != HarnessQuestionPerson) || strings.Contains(text, `"choices":[0]`) != (source == HarnessQuestionPerson) {
 			t.Errorf("an answer by %s reads %s", source, text)
 		}
-		if !resolution.answered(text) || !resolution.answered(`{"source":"`+string(source)+`","answers":[{"question":0,"choices":[1]}]}`) || resolution.answered(`{"source":"`+string(source)+`","answers":[{"question":0,"choices":[0]}]}`) {
-			t.Errorf("a record of an answer by %s doesn't read", source)
+		earlier := `{"source":"` + string(source) + `","answers":[{"question":0,"choices":[0]}]}`
+		if !record.Resolution.answered(text) || !record.Resolution.answered(earlier) || record.Resolution.answered(strings.Replace(earlier, "[0]", "[1]", 1)) {
+			t.Errorf("what the model was told of an answer by %s doesn't read", source)
 		}
 	}
 }
@@ -275,7 +287,7 @@ func TestHarnessAskPersonCapsAndFollowUp(t *testing.T) {
 				}
 			case HarnessEventAgentEnd:
 				var notes []HarnessQuestionDecision
-				event.Decode("decided_for_you", &notes)
+				event.Decode(harnessQuestionUnansweredMember, &notes)
 				decisions = len(notes)
 			}
 		}

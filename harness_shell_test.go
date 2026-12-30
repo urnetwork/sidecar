@@ -12,7 +12,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A shell whose script is ur's commands with a semicolon between them, and "cat <path>" of the one repository.
+// A shell whose script is ur's commands with a semicolon between them, and "cat <path>", "save <path> <word>" and "remove
+// <path>" in the one repository.
 type testHarnessShell struct {
 	repoId Id
 
@@ -40,9 +41,13 @@ func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScri
 				continue
 			}
 			end.Stdout += string(reply.Content)
-		case "save":
+		case "save", "remove":
+			change := &ScriptChange{Path: words[1], Remove: words[0] == "remove"}
+			if !change.Remove {
+				change.Content = []byte(words[2])
+			}
 			reply := &ScriptSaveReply{}
-			if err := script.Files(ctx, DaemonMethodScriptSave, &ScriptSaveParams{RepoId: self.repoId, Changes: []*ScriptChange{{Path: words[1], Content: []byte(words[2])}}}, reply); err != nil {
+			if err := script.Files(ctx, DaemonMethodScriptSave, &ScriptSaveParams{RepoId: self.repoId, Changes: []*ScriptChange{change}}, reply); err != nil {
 				return end, err
 			}
 			if reply.Refusal != nil {
