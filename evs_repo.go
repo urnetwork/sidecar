@@ -494,6 +494,11 @@ type EvsExportArgs struct {
 	Dir string
 	// The refs' name bytes; nil exports every branch and tag, main first, but those LeftOut names (evs_export_refs.go).
 	RefNames [][]byte
+	// Sees each push of a ref of files, its sealed metadata opened, before any of its files is written; an error ends the
+	// export. Nil sees none.
+	provenance func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error
+	// The most that all versions of a ref's files may hold together (errEvsExportTooLarge); non-positive sets no limit.
+	maxByteCount int64
 }
 
 // What Export wrote: each ref's git name and tip, and each ref it did not write with why.

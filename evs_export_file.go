@@ -57,6 +57,9 @@ const evsCommitterDomain = "@ur.invalid"
 // repository or a file under a name an export writes.
 var ErrEvsExport = errors.New("evs: export")
 
+// An export whose files hold more than its caller takes (EvsExportArgs.maxByteCount).
+var errEvsExportTooLarge = fmt.Errorf("%w: its versions hold more than it may read", ErrEvsExport)
+
 // One path of a state: its raw names, mode and blob.
 type evsExportPath struct {
 	names [][]byte
@@ -638,7 +641,7 @@ func (self *evsGitObjectWriter) writeErasedStub(change *EvsCheckedChange) (EvsGi
 // row): every change is judged with its entry, a directory's delta against the rows this replay follows, and one this
 // device ignores is not applied. It is alarmed prefix_rule and reported in EvsExportedRef.Ignored, as 8.5 reports a
 // refused version, never left out in silence. A set this device cannot read refuses the export.
-func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWriter, head *EvsVerifiedHead, gitRef string) (*EvsExportedRef, []*evsExportNote, error) {
+func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWriter, head *EvsVerifiedHead, gitRef string, args *EvsExportArgs) (*EvsExportedRef, []*evsExportNote, error) {
 	judge, err := self.prefixJudge()
 	if err != nil {
 		return nil, nil, err
@@ -665,6 +668,7 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 		}
 	}
 	var tip *EvsGitOid
+	heldByteCount := uint64(0)
 	notes := []*evsExportNote{}
 	// format 2's pointers and stubs, decided before any commit is written (evs_export_format2.go)
 	var scan *evsExportFormat2
@@ -702,6 +706,16 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 		fieldsKey, err := keys.manifest(ctx, push.GetGeneration())
 		if err != nil {
 			return nil, nil, err
+		}
+		if args != nil && args.provenance != nil {
+			metadata, err := EvsOpenMetadata(fieldsKey, payload.SealedMetadata)
+			if err != nil {
+				self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+				return nil, nil, err
+			}
+			if err := args.provenance(ctx, head.RefId, statement, metadata); err != nil {
+				return nil, nil, err
+			}
 		}
 		if err := logins.note(payload.Changes, pathKey, fieldsKey); err != nil {
 			self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
@@ -806,6 +820,9 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			}
 			if err := self.admitContent(ctx, evsContentRead, string(bytes.Join(pathNames, []byte("/")))); err != nil {
 				return nil, nil, err
+			}
+			if heldByteCount += entry.GetPaddedSize(); args != nil && 0 < args.maxByteCount && uint64(args.maxByteCount) < heldByteCount {
+				return nil, nil, errEvsExportTooLarge
 			}
 			withheld, err := logins.take(change, pathNames, entry, fieldsKey)
 			if err != nil {

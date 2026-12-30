@@ -138,6 +138,9 @@ type GitSettings struct {
 	// GIT-M13-07's tool and ur git (§13.6). The most of a command's text, stdout and stderr together, the git tool and
 	// git.run return: 256 KiB, the cut said at its end.
 	OutputByteCount int
+	// The most that the versions of a repository of files hold together, for an agent's git to read them as commits: 64 MiB,
+	// read whole for each command. Non-positive sets no limit.
+	FilesHistoryByteCount int64
 	// The most distinct command names the daemon counts as unsupported: 256. A name past them is not counted, so the
 	// counts stay a small local file whatever an agent types.
 	UnsupportedNameCount int
@@ -271,6 +274,7 @@ func DefaultGitSettings() *GitSettings {
 		HistorySlopCount:      5,
 
 		OutputByteCount:          256 * 1024,
+		FilesHistoryByteCount:    64 * 1024 * 1024,
 		UnsupportedNameCount:     256,
 		UnsupportedNameByteCount: 64,
 
