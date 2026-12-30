@@ -280,22 +280,70 @@ func TestAnEnclavesDiskOpensOnceOurServersHaveItsStart(t *testing.T) {
 			if otherId == (Id{}) {
 				return
 			}
+			// without the person's word another yes asks our servers again, and the disk stays closed
+			told := len(api.told)
+			if _, err := world.currentWizard().unlockStore(t.Context(), world.first.StackId, nil); CloudErrorCode(err) != c.code || len(api.told) == told ||
+				api.named.HolderId != otherId || world.written != nil || len(world.opens) != 0 {
+				t.Fatalf("a second yes: our servers were told %d times and have %s, the disk was opened %d times: %v",
+					len(api.told)-told, api.named.HolderId, len(world.opens), err)
+			}
 			// the device is lost too, by the person's word, and the same yes opens the disk
-			world.admit.sidecar.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
-				if succession != nil || !slices.Equal(signInIds, []Id{otherId}) {
-					t.Errorf("signed out %v with %+v", signInIds, succession)
-				}
-				api.removed = append(api.removed, signInIds...)
-				return nil
-			}
-			if err := world.admit.sidecar.endStorageOtherHolder(t.Context(), otherId, nil); err != nil {
-				t.Fatal(err)
-			}
+			world.otherHolderLost(otherId)
 			result, err = world.currentWizard().unlockStore(t.Context(), world.first.StackId, nil)
 			if err != nil || world.written == nil || api.named.HolderId != world.enrolled.SidecarId {
 				t.Fatalf("after the word our servers have %s: %+v, %v", api.named.HolderId, result, err)
 			}
+			world.requireOpen(result, err, 2)
 		}()
+	}
+}
+
+// The person's word that holderId, by which our servers refused, is lost too: it is signed out there.
+func (self *testReopenCloud) otherHolderLost(holderId Id) {
+	self.t.Helper()
+	self.admit.sidecar.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+		if succession != nil || !slices.Equal(signInIds, []Id{holderId}) {
+			self.t.Errorf("signed out %v with %+v", signInIds, succession)
+		}
+		self.servers.removed = append(self.servers.removed, signInIds...)
+		return nil
+	}
+	if err := self.admit.sidecar.endStorageOtherHolder(self.t.Context(), holderId, nil); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// A start in the background, as every app has it, that our servers refuse by another device: the page says so, and after the
+// person's word the start goes on where it was (tellEnclaveStart). Its computer has proved itself, and isn't started again.
+func TestAnEnclavesStartGoesOnAfterTheWordOnTheOtherHolder(t *testing.T) {
+	world := newTestReopenCloud(t)
+	otherId := NewId()
+	world.servers.named = StorageHolderNamed{HolderId: otherId}
+	world.cloudRestarts("second")
+	press := func() {
+		t.Helper()
+		if _, err := world.currentWizard().unlockStore(t.Context(), world.first.StackId, func(run func(context.Context)) bool {
+			run(t.Context())
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	press()
+	if status, err := world.currentWizard().EnclaveStore(t.Context()); err != nil || !status.Locked || status.Running || status.Code != CloudCodeOtherHolder {
+		t.Fatalf("the refused start: %+v, %v", status, err)
+	}
+	if world.written != nil || len(world.opens) != 0 || world.servers.named.HolderId != otherId {
+		t.Fatalf("the disk was opened %d times, and our servers have %s", len(world.opens), world.servers.named.HolderId)
+	}
+	world.otherHolderLost(otherId)
+	press()
+	if restarts := world.adapter.count("restart"); restarts != 1 {
+		t.Fatalf("the computer was started %d times", restarts)
+	}
+	world.requireOpen(&CloudCreateResult{Record: world.stackRecord(t, world.first.StackId)}, nil, 2)
+	if len(world.opens) != 1 {
+		t.Fatalf("%d openings", len(world.opens))
 	}
 }
 
