@@ -247,6 +247,9 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	// every line was counted, so the whole file has passed
 	workspace.names.noteDigest(held, info, digest.Sum(nil))
 	workspace.names.localActivity(ctx, callId, held, 2)
+	if call, ok := HarnessCallFromContext(ctx); ok {
+		call.runCounts().read(harnessWrittenChange{held: held})
+	}
 	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
 }
 

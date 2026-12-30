@@ -486,6 +486,7 @@ func (self *HarnessRun) emitResolved(approvalId Id) {
 		if status.State == ApprovalStatusPending {
 			resolved.State = HarnessApprovalOutdated
 		}
+		self.countDecision(approvalId, status)
 		automatic := 0 < len(status.Channels)
 		for _, channel := range status.Channels {
 			resolved.Channels = append(resolved.Channels, harnessApprovalChannelName(channel))
@@ -504,6 +505,22 @@ func (self *HarnessRun) emitResolved(approvalId Id) {
 	}
 	self.setCard(approvalId, false)
 	self.emit(self.agentId, NewHarnessApprovalResolvedEvent(resolved))
+}
+
+// Counts the person's decision of an approval. One that this device's check made alone is none of theirs, and one that ended
+// without a decision or was taken back is no answer.
+func (self *HarnessRun) countDecision(approvalId Id, status *ApprovalStatus) {
+	if len(status.Channels) != 0 && !slices.ContainsFunc(status.Channels, func(channel protocol.ApprovalChannel) bool {
+		return channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO
+	}) {
+		return
+	}
+	switch status.State {
+	case ApprovalStatusApproved, ApprovalStatusSpent, ApprovalStatusUncertain:
+		self.runCounts().decided(approvalId, true)
+	case ApprovalStatusDenied:
+		self.runCounts().decided(approvalId, false)
+	}
 }
 
 // The installed §16.6 gate's inbox and ledger, as a Harness run waits on them.

@@ -87,8 +87,16 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	if script.Watch != nil {
 		watch = scriptWatch{watch: script.Watch, say: script.Say}
 	}
+	var opened func(place *urbash.Place, isOpen bool)
+	if script.Opened != nil {
+		opened = func(place *urbash.Place, isOpen bool) {
+			if repoId, err := sidecar.ParseId(place.Repo.Id); err == nil {
+				script.Opened(sidecar.EvsPlace{RepoId: repoId, Ref: place.Ref, Path: place.Path}, isOpen)
+			}
+		}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch, Say: script.Say, Folders: folders,
+		Watch: watch, Say: script.Say, Opened: opened, Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {

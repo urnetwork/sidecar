@@ -276,6 +276,7 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 		return nil, err
 	}
 	call.commandStarted.Store(true)
+	call.runCounts().hide()
 	call.keepForAttempt(process)
 	go capture.own(process, self.clock)
 	if room == nil {

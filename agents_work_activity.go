@@ -51,6 +51,8 @@ type AgentWorkMember struct {
 	LastActive   time.Time
 	Attention    []AgentWorkAttention
 	Progress     *AgentWorkProgress
+	// What its run did so far, with that of its sub-agents, nil from a writer that says nothing of it.
+	Counts *AgentWorkCounts
 	// Authenticated status work for older native writers or a current fallback.
 	Work *AgentWorkSnapshot
 }
@@ -66,6 +68,8 @@ type AgentWorkActivity struct {
 	Oldest         *AgentWorkAttention `json:"oldest,omitempty"`
 	DevicesOffline int                 `json:"devices_offline"`
 	OfflineDevices []Id                `json:"offline_devices,omitempty"`
+	// What the run did so far in plain numbers, nil from an older writer.
+	Counts *AgentWorkCounts `json:"counts,omitempty"`
 }
 
 // A projection of the given run. Callers supply the run's authoritative entry
@@ -109,6 +113,8 @@ func ProjectAgentWorkRun(runId Id, entryAgentId Id, members []AgentWorkMember, r
 			view.LastActive = member.LastActive
 		}
 		if member.AgentId == entryAgentId && member.RunId == runId && !member.External {
+			// the entry agent's counts have those of its sub-agents in them
+			view.Counts = member.Counts.copy()
 			entryProgress = member.Progress
 			if entryProgress == nil && agentStatusWorkValid(member.Work, DefaultAgentWorkSettings()) {
 				entryProgress = member.Work.Progress
@@ -608,12 +614,23 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 	}
 	attention := &AgentWorkAttention{Kind: kind, Id: targetId}
 	entryId := native.agent.workEntryAgent().id
+	answered := func() {}
+	if kind == AgentWorkAttentionApproval {
+		answered = native.agent.run.runCounts().waits(targetId)
+	}
 	if native.operation != nil {
-		return native.operation.wait(label, attention, entryId)
+		resume := native.operation.wait(label, attention, entryId)
+		return func() {
+			answered()
+			resume()
+		}
 	}
 	wait := native.agent.beginWorkOperation(label, true)
 	wait.wait(label, attention, entryId)
-	return wait.finish
+	return func() {
+		answered()
+		wait.finish()
+	}
 }
 
 // Only the admitted stream interval is work. Infer can refuse before it
@@ -833,6 +850,7 @@ func (self *harnessAgent) workMember(at time.Time) (AgentWorkMember, time.Durati
 	entry := self.workEntryAgent()
 	member, own, total := entry.workActivity.member(self.id, at)
 	member.RunId, member.ScopeRunId = self.run.Id(), entry.run.Id()
+	member.Counts = self.run.runCounts().numbers()
 	if self.harness.waits != nil {
 		for _, wait := range self.harness.RunWaits(member.RunId).Open {
 			wait.DurationMs = max(int64(0), at.Sub(wait.Started).Milliseconds())
@@ -867,7 +885,7 @@ func (self *Harness) WorkActivity(agentId Id, runId Id) (AgentWorkActivity, erro
 	return AgentWorkActivity{
 		Busy: member.Busy, Activity: member.Activity, LastActive: member.LastActive,
 		RunningCount: member.RunningCount, Waits: member.Waits,
-		NeedsYou: len(attention), Oldest: attention.oldest(),
+		NeedsYou: len(attention), Oldest: attention.oldest(), Counts: member.Counts,
 	}, nil
 }
 

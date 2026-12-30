@@ -130,6 +130,8 @@ type HarnessRun struct {
 	personInputs []string
 	// what it was told of its changes that nobody else has (harness_copies_unpushed.go)
 	copiesTold harnessCopiesTold
+	// what it did so far, in numbers (harness_run_counts.go)
+	counts *harnessRunCounts
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.
@@ -149,6 +151,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		approvals:      args.Approvals,
 		autoVerdicts:   args.AutoVerdicts,
 		emit:           args.Emit,
+		counts:         &harnessRunCounts{},
 	}
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId

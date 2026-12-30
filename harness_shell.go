@@ -73,6 +73,8 @@ type HarnessScript struct {
 	Watch HarnessScriptWatch
 	// Hears what we say of its changes, which is no part of its output.
 	Say func(text string)
+	// Hears that a file of the network is open now, and that it is closed again.
+	Opened func(place EvsPlace, isOpen bool)
 }
 
 type HarnessScriptAnswer struct {
@@ -222,10 +224,16 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
 		// one line, whatever a name in it holds
 		Say: func(text string) { seen.noteSaid(HarnessSanitizeLine(text)) },
+		Opened: func(place EvsPlace, isOpen bool) {
+			if !scriptIsGitPath(place.Path) {
+				call.runCounts().opened(harnessWrittenChange{place: place}, isOpen)
+			}
+		},
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
 			if err == nil {
 				call.wroteSaved(params, result)
+				call.readScripted(params, result)
 			}
 			return err
 		},

@@ -201,6 +201,9 @@ func (self *HarnessCall) wrotePlace(place EvsPlace, byteCount int64, removed boo
 	if self == nil || self.agent == nil {
 		return
 	}
+	if !removed {
+		self.runCounts().wrote(harnessWrittenChange{place: place})
+	}
 	written := &self.agent.written
 	written.stateLock.Lock()
 	defer written.stateLock.Unlock()
@@ -510,10 +513,16 @@ func (self *harnessAgent) writtenPlaces(name string) []int64 {
 func (self *HarnessCall) wroteSaved(params any, result any) {
 	saved, isSave := params.(*ScriptSaveParams)
 	reply, isAnswer := result.(*ScriptSaveReply)
-	if !isSave || !isAnswer || reply.Refusal != nil || reply.Copied {
+	if !isSave || !isAnswer || reply.Refusal != nil {
 		return
 	}
 	for _, change := range saved.Changes {
-		self.wrotePlace(EvsPlace{RepoId: saved.RepoId, Path: change.Path}, int64(len(change.Content)), change.Remove)
+		place := EvsPlace{RepoId: saved.RepoId, Path: change.Path}
+		if !reply.Copied {
+			self.wrotePlace(place, int64(len(change.Content)), change.Remove)
+		} else if !change.Remove {
+			// it is in the agent's copy of the repository, and the record has it once it is pushed
+			self.runCounts().wrote(harnessWrittenChange{place: place})
+		}
 	}
 }

@@ -119,6 +119,8 @@ type AgentStatus struct {
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
 	// What the run's own check found when it last ended, nil while it works and for a harness that checks nothing.
 	Check *AgentStatusCheck `json:"check,omitempty"`
+	// What the run did so far in plain numbers, nil from a writer that says nothing of it.
+	Counts *AgentWorkCounts `json:"counts,omitempty"`
 }
 
 // The status as its file's bytes, in §20.6's field order.
@@ -134,6 +136,7 @@ type agentStatusWire struct {
 	Work      json.RawMessage   `json:"work,omitempty"`
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
 	Check     *AgentStatusCheck `json:"check,omitempty"`
+	Counts    json.RawMessage   `json:"counts,omitempty"`
 }
 
 // The optional member's overhead in a status whose earlier fields are present.
@@ -207,6 +210,13 @@ func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, er
 		wire.Work = work
 	}
 	wire.Check = status.Check
+	if status.Counts != nil {
+		counts, err := json.Marshal(status.Counts)
+		if err != nil || !status.Counts.valid() || status.RunId == (Id{}) {
+			return nil, ErrAgentStatusInvalid
+		}
+		wire.Counts = counts
+	}
 	encoded := bytes.Buffer{}
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
@@ -289,6 +299,10 @@ func ParseAgentStatus(data []byte, settings *SkillSettings) (*AgentStatus, error
 			return nil, fmt.Errorf("%w: check", ErrAgentStatusInvalid)
 		}
 		status.Check = wire.Check
+	}
+	if status.RunId != (Id{}) {
+		// counts of a later version are none here, and take nothing from the rest
+		status.Counts = readAgentWorkCounts(wire.Counts)
 	}
 	if workByteCount != 0 {
 		if status.RunId == (Id{}) || json.Unmarshal(wire.Work, &status.Work) != nil || !agentStatusWorkValid(status.Work, workSettings) {
@@ -378,7 +392,7 @@ func agentStatusWorkItemsValid(items *agentWorkItemSummary, settings *AgentWorkS
 // writer's base status and as much of its work as fits that limit.
 func encodeCompatibleAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, error) {
 	base := *status
-	base.Work, base.WorkWaits, base.Check = nil, nil, nil
+	base.Work, base.WorkWaits, base.Check, base.Counts = nil, nil, nil, nil
 	base.Deadline, base.FirstPass = time.Time{}, ""
 	data, err := EncodeAgentStatus(&base, settings)
 	if err != nil {
@@ -397,6 +411,13 @@ func encodeCompatibleAgentStatus(status *AgentStatus, settings *SkillSettings) (
 		checked.Check = status.Check
 		if encoded, err := EncodeAgentStatus(&checked, settings); err == nil {
 			base, data = checked, encoded
+		}
+	}
+	if status.Counts != nil {
+		counted := base
+		counted.Counts = status.Counts
+		if encoded, err := EncodeAgentStatus(&counted, settings); err == nil {
+			base, data = counted, encoded
 		}
 	}
 	waits := status.WorkWaits
@@ -1186,6 +1207,9 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			status.Stopped = native.wasStopped()
 			// a run that ended since the note says so in this write
 			status.Check = native.statusCheck(status.RunId, self.settings)
+			if status.Counts = nil; member.RunId == status.RunId && status.RunId != (Id{}) {
+				status.Counts = member.Counts
+			}
 			native.noteStatusClock(&status)
 			native.projectWorkSnapshot(snapshot, now)
 			if member.RunId == status.RunId && status.RunId != (Id{}) {

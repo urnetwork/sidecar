@@ -719,6 +719,9 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		self.noteRefusedChange(result)
 	} else if result.writtenPath != "" {
 		self.written.wroteHeld(result.writtenPath)
+		if held, err := harnessWorkspacePath(result.writtenPath); err == nil {
+			self.run.runCounts().wrote(harnessWrittenChange{held: held})
+		}
 		self.runMemory(self.run.runId).wroteHeld(result.writtenPath, self.workspace)
 	}
 	changes, isKnown := self.written.changes()

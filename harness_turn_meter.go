@@ -56,9 +56,11 @@ type HarnessTurnMeter struct {
 	Changed     []string `json:"changed,omitempty"`
 	ChangedMore int      `json:"changedMore,omitempty"`
 	// How many it moved and how many it deleted, which are none of them.
-	MovedCount       int                 `json:"movedCount,omitempty"`
-	DeletedCount     int                 `json:"deletedCount,omitempty"`
-	Reopened         bool                `json:"reopened,omitempty"`
+	MovedCount   int  `json:"movedCount,omitempty"`
+	DeletedCount int  `json:"deletedCount,omitempty"`
+	Reopened     bool `json:"reopened,omitempty"`
+	// What the run did so far, for its views once it is opened again. The model isn't told.
+	Counts           *AgentWorkCounts    `json:"counts,omitempty"`
 	CostLimitNanoUsd uint64              `json:"costLimitNanoUsd,omitempty"`
 	Turn             uint64              `json:"turn"`
 	ContextTokens    *uint64             `json:"contextTokens,omitempty"`
@@ -106,6 +108,9 @@ func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 		meter.StallCount < 0 || meter.StallTool != "" && !harnessPlainName(meter.StallTool) ||
 		meter.ChangedMore < 0 || meter.MovedCount < 0 || meter.DeletedCount < 0 || slices.ContainsFunc(meter.Changed, func(name string) bool { return !harnessPlainName(name) }) {
 		return nil
+	}
+	if !meter.Counts.valid() {
+		meter.Counts = nil
 	}
 	switch meter.StallKind {
 	case "", harnessStallRefused, harnessStallFailed, harnessStallUnanswered, harnessStallSame:
@@ -505,8 +510,10 @@ type harnessMeterAccounting struct {
 	hedges       uint64
 	hedgeNanoUsd uint64
 	started      time.Time
-	turns        uint64
-	usage        InferUsage
+	// What the run did up to its last settled turn, nil where its journal says nothing of it.
+	counts *AgentWorkCounts
+	turns  uint64
+	usage  InferUsage
 }
 
 // Adds available token counts and charge, saturating at their maximum.
@@ -651,6 +658,9 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 				if settled.Parallel != nil && meter.turns <= settled.Turn {
 					meter.previous = settled.Parallel
 				}
+				if settled.Counts != nil {
+					meter.counts = settled.Counts
+				}
 				meter.turns = max(meter.turns, settled.Turn)
 				meter.hedges = max(meter.hedges, settled.Hedges)
 				meter.hedgeNanoUsd = max(meter.hedgeNanoUsd, settled.HedgeNanoUsd)
@@ -686,6 +696,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 		Hedges:   meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
 		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,
 		RunOutputTokens: meter.usage.OutputTokens, RunNanoUsd: meter.usage.ChargeNanoUsd,
+		Counts: self.run.runCounts().settled(),
 	}
 	policy := self.amplifier.policy
 	settled.WorkingShare = policy.MeterShare
