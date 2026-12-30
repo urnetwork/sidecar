@@ -1863,6 +1863,74 @@ func TestReadTakesASealAnewOnceItsPartIsFoundNowhere(t *testing.T) {
 	}
 }
 
+// A reader settles on a record that is said to be missing: it never asks for it again. A log page or a seal that the store
+// did not answer for says nothing of the record, so the reply ends as any that evs could not finish, and the next has it.
+func TestReadSaysNoRecordMissingWhileTheStoreDoesNotAnswer(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	fixture.pageOutPushInParts()
+	repoId, refId := fixture.check.repoId, fixture.check.refId
+	newEngine := func() *EvsEngine {
+		t.Helper()
+		engine, err := NewEvsEngine(fixture.ctx, host, fixture.settings, fixture.engine.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+		return engine
+	}
+	kept := newEngine()
+	before, err := kept.readLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageKey := LogPageKey(repoId, refId, 0)
+	requireAskedAgain := func(label string, engine *EvsEngine, unansweredKey string, version uint64, part uint32) {
+		t.Helper()
+		if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+			Op: sidecartest.FaultOpGet, KeyPrefix: unansweredKey, Result: sidecartest.FailBeforeApply,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		body, err := proto.Marshal(&protocol.EvsReadRequest{
+			RefId: refId.Bytes(), PinVersion: fixture.head().Version(),
+			Pushes: []*protocol.EvsReadPush{{PushId: before.Entries[version-1].PushId.Bytes(), Version: version, Part: part}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func() *bytes.Reader {
+			return bytes.NewReader(fixture.requestOn(engine, http.MethodPost, "/read", fixture.token(fixture.check.signerId), body).Body.Bytes())
+		}
+		frames := sidecar.NewEvsReadFrames(read())
+		for {
+			frame, err := frames.Next()
+			if err == nil {
+				if frame.GetObject().GetMissing() {
+					t.Errorf("%s: the record is said to be missing", label)
+				}
+				continue
+			}
+			var refusal *sidecar.EvsError
+			if !errors.As(err, &refusal) || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE {
+				t.Errorf("%s: the reply ended with %v", label, err)
+			}
+			break
+		}
+		again, err := io.ReadAll(read())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply := decodeReadFrames(t, again); len(reply.objects) != 1 || reply.objects[0].GetMissing() {
+			t.Errorf("%s: the next read has %d records", label, len(reply.objects))
+		}
+	}
+	requireAskedAgain("the log page", newEngine(), pageKey, 2, 0)
+	requireAskedAgain("the seal", newEngine(), PlaceBatchKey(before.Entries[0].Place), 1, 1)
+	fixture.moveLogPageAwayAndBack(before)
+	requireAskedAgain("the log page read anew", kept, pageKey, 2, 0)
+}
+
 // DESIGN-DETAILS 9.2.2's leaf row: a fold records where each folded change sits in its statement's list, and the read
 // finds that same change by it: a sealed push's part from 1, a one-part push's list under changes_root part 0, and an
 // inline list's part 0 and the change's index plus 1 (QD-633); a removal's marker takes its removing change's place,

@@ -358,13 +358,18 @@ func (self *readAttempt) streamPushRecord(stream *readStream, readPush *protocol
 	pushId := readPush.GetPushId()
 	number := uint64(readPush.GetPart())
 	push, err := self.pushes.at(readPush.GetVersion())
-	if err != nil || push.entry.PushId != sidecar.Id(pushId) {
+	if err == nil && push.entry.PushId != sidecar.Id(pushId) {
 		return stream.missing(kind, pushId, number)
 	}
-	if 0 < number {
-		if err := self.pushes.readRecord(push); err != nil || uint64(len(push.sealParts)) < number {
-			return stream.missing(kind, pushId, number)
-		}
+	if err == nil && 0 < number {
+		err = self.pushes.readRecord(push)
+	}
+	if err != nil && !readFindsNothing(err) {
+		stream.fail("record_read_failed", err)
+		return false
+	}
+	if err != nil || uint64(len(push.sealParts)) < number {
+		return stream.missing(kind, pushId, number)
 	}
 	var recordBytes []byte
 	err = self.pushes.readPlaced(push, int(number), func(place *protocol.EvsPlace) (err error) {
