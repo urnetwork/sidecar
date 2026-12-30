@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -185,6 +188,49 @@ func TestProgramScheduleOffAndReplacement(t *testing.T) {
 	}
 	if len(w.gate.presented) != 1 {
 		t.Fatal("off or stale edit filed an approval")
+	}
+}
+
+// The phone pauses a schedule before it has read that the laptop turned it off. The row on the phone says that its change was
+// overtaken, when it was made and by which device, until the schedule is set anew. The laptop's row says nothing of it.
+func TestProgramScheduleListSaysThatAChangeWasOvertaken(t *testing.T) {
+	w, sheet, _, _ := newTestScheduleSheet(t)
+	filed := w.approve(w.review(w.request()))
+	_, body := w.schedule(filed.ScheduleId)
+	if _, err := sheet.Unschedule(t.Context(), w.program.Id); err != nil {
+		t.Fatal(err)
+	}
+	phone := newTestStandingDevice(t, w.records, w.records.device(true))
+	phone.program = w.program
+	w.records.clock.Advance(time.Minute)
+	paused := proto.Clone(body).(*protocol.ProgramScheduleBody)
+	paused.Replaces, paused.State = filed.ScheduleEntryId.Bytes(), 2
+	testRecordAppend(t, phone.record, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindProgramSchedule, Source: sidecar.RecordSourceApprover, NoSession: true, Body: paused, LogId: &w.records.vaultId,
+	})
+	if err := phone.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	made := w.records.clock.Now()
+	phoneSheet, _, _ := testScheduleSheetOf(phone)
+	row := func(label string, sheet *sidecar.ProgramSchedules, state string) *sidecar.ProgramListSchedule {
+		t.Helper()
+		rows, err := sheet.List(t.Context())
+		if err != nil || len(rows) != 1 || rows[0].State != state {
+			t.Fatalf("%s: %+v, %v", label, rows, err)
+		}
+		return rows[0]
+	}
+	if told := row("the phone", phoneSheet, "off").Overtaken; told == nil || told.Device != w.device.sidecarId.String() || !told.Time.Equal(made.Truncate(time.Millisecond)) {
+		t.Fatalf("the phone's row says %+v of its change of %s", told, made)
+	}
+	if told := row("the laptop", sheet, "off").Overtaken; told != nil {
+		t.Fatalf("the laptop's row says %+v", told)
+	}
+	w.records.clock.Advance(time.Minute)
+	phone.approve(phone.review(phone.request()))
+	if told := row("the phone, set anew", phoneSheet, "active").Overtaken; told != nil {
+		t.Fatalf("the phone still says %+v", told)
 	}
 }
 

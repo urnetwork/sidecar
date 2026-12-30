@@ -619,6 +619,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		ids[recordIdOf(head.body.GetProgramId())] = true
 	}
 	now := self.clock.Now()
+	overtaken := view.catalog.overtakenChanges(record.writer.sidecarId, view.history.heads)
 	rows := []*ProgramListSchedule{}
 	for id := range ids {
 		_, head, err := view.catalog.selectProgram(id, record.writer.sidecarId, view.vaultId)
@@ -629,7 +630,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		scheduleId := recordIdOf(body.GetScheduleId())
 		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
 			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
-			LastResult:     view.history.templateResult(head, &self.standing.program),
+			LastResult: view.history.templateResult(head, &self.standing.program), Overtaken: overtaken[scheduleId],
 			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
 		if 0 < body.GetLastTimeMillis() {
 			row.LastTime = time.UnixMilli(body.GetLastTimeMillis()).UTC()
