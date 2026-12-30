@@ -76,6 +76,7 @@ func TestSearchesThatFindNothingSayWhereTheyLooked(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %s: %v", name, args, err)
 		}
+		testHarnessAnswer(name, result)
 		if strings.Contains(result.Text, "secret plans") {
 			t.Errorf("%s %s names a repository that it may not read: %q", name, args, result.Text)
 		}

@@ -109,7 +109,7 @@ func newTestHitToolEnv(t *testing.T) *testHitToolEnv {
 			env.search.giveHit(searchEnv.Session, hitId, ref)
 			// every hit a stub here: its id and its open, no path, field or name
 			result.Hits = append(result.Hits, &sidecar.SearchToolHit{
-				HitId: hitId, RepoId: ref.RepoId.String(), Doc: sidecar.SearchToolDoc{Type: "file", Key: "00"}, Version: ref.Version,
+				HitId: hitId, Repo: "id:" + ref.RepoId.String(), Doc: sidecar.SearchToolDoc{Type: "file", Key: "00"}, Version: ref.Version,
 				Match: "possible", Partition: "current", Trust: "untrusted", Source: "index", Stub: true,
 				Open: &sidecar.SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"hit": hitId}},
 			})

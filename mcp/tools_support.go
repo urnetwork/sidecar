@@ -282,7 +282,7 @@ func addSupportTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, mcpSupportError(err)
 		}
-		out := &mcpSupportSendOut{Outcome: answer.Outcome, ClientRef: answer.ClientRef, Entry: answer.Entry, Manifest: sidecar.SupportToolManifestOf(answer.Manifest)}
+		out := &mcpSupportSendOut{Outcome: answer.Outcome, ClientRef: sidecar.ToolIdTextOf(answer.ClientRef), Entry: answer.Entry, Manifest: sidecar.SupportToolManifestOf(answer.Manifest)}
 		if answer.ApprovalId != nil {
 			out.ApprovalId = answer.ApprovalId.String()
 		}

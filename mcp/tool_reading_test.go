@@ -37,7 +37,7 @@ func TestToolCallIsReadBySchema(t *testing.T) {
 	}
 	sunk := env.sink.sunk()
 	if len(sunk) != 1 || !bytes.Contains(sunk[0].arguments, []byte(`"Size":"1"`)) || !bytes.Contains(sunk[0].result, []byte(`"call_read"`)) {
-		t.Errorf("the sink has %s", sunk)
+		t.Errorf("the sink has %+v", sunk)
 	}
 }
 

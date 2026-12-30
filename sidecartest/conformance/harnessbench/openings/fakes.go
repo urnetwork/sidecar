@@ -321,6 +321,10 @@ var toolFakes = map[string]*toolFake{
 			fakeObject{"repo": "notes", "path": "/evs/notes", "id": fakeId(fakeNotes), "kind": "vault", "write": true, "url": "ur://plum-home/id:" + fakeId(fakeNotes), "ref_mode": "file"}},
 			"store": fakeObject{"mode": "hosted", "reachable": true, "queued": 0, "full": false}}
 	}},
+	// the skills of these runs are read by skill_read, and nobody here wrote one of their own
+	"skill_find": {source: "skills", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
+		return fakeObject{"text": "No skill fits. Go on without one."}
+	}},
 	"evs_rg": {source: "evs:rg", trust: mcp.McpTrustMember, data: func(*fakeCall) fakeObject {
 		return fakeObject{"text": "/evs/notes/todo.md:1:- order lamp oil\n", "exit_code": 0}
 	}},

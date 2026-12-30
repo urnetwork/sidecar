@@ -629,4 +629,18 @@ func TestAgentsToolsAnswerWhatEveryToolTakes(t *testing.T) {
 	if _, err := env.tools.Close(ctx, fix.caller("fix"), &AgentCloseToolArgs{Thread: sent.Thread}); err != nil {
 		t.Errorf("a thread's own id: %v", err)
 	}
+	// each of the tools as a model calls it, the text of a Harness and the members of MCP
+	for _, one := range []struct{ name, args string }{
+		{name: AgentToolRegister, args: `{"name":"fix"}`}, {name: AgentToolSummary, args: `{"text":"Reads the plan."}`}, {name: AgentToolList, args: `{}`},
+		{name: AgentToolFind, args: `{"task":"who reads the plan"}`}, {name: AgentToolBroadcast, args: `{"body":"The plan is read."}`},
+		{name: AgentToolSend, args: `{"to":"helper","body":"Thanks."}`}, {name: AgentToolInbox, args: `{}`}, {name: AgentToolClose, args: `{"thread":"` + sent.Thread + `"}`},
+	} {
+		answer, err := env.tools.Call(ctx, one.name, fix.caller("fix"), []byte(one.args), HarnessUntrustedText)
+		if err != nil {
+			t.Errorf("%s %s: %v", one.name, one.args, err)
+			continue
+		}
+		testHarnessAnswer(one.name, &HarnessToolResult{Text: answer.Text})
+		testHarnessAnswerData(t, one.name, answer.Data)
+	}
 }

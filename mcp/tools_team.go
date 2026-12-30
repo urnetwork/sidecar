@@ -368,7 +368,7 @@ func mcpAclGrants(network McpTeamNetwork, state *sidecar.ConfigState, action pro
 			PortsLimited: grant.PortsLimited,
 		}
 		if 0 < len(grant.SourceRuleId) {
-			listed.SourceRuleId = hex.EncodeToString(grant.SourceRuleId)
+			listed.SourceRuleId = sidecar.ToolIdTextOf(hex.EncodeToString(grant.SourceRuleId))
 		}
 		for _, granted := range grant.Actions {
 			listed.Actions = append(listed.Actions, sidecar.AclActionName(granted))

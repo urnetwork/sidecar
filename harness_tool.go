@@ -688,6 +688,9 @@ func harnessExecuteToolCall(ctx context.Context, call *HarnessCall, spec *Harnes
 	details, keep := harnessToolDetails(spec, result.Details)
 	result.Details = details
 	result.Text = call.usedBeforeNote() + result.Text
+	if spec.observe != nil {
+		spec.observe(call, args, result)
+	}
 	return &harnessToolCallResult{taintJob: taintJob, result: result, keep: keep, files: call.files.Swap(nil)}, nil
 }
 

@@ -381,6 +381,19 @@ func TestSkillFindIsOfferedWhereSkillsAre(t *testing.T) {
 	skills.SetHost(host)
 }
 
+// SKL-20. skill_find answers in words, with a skill's name to read it by.
+func TestSkillFindAnswersInWords(t *testing.T) {
+	skills, network, _ := newTestSkills(t)
+	network.putOwn("hedge-trimming", "Trim it in March.", network.me, &EvsPushProvenance{})
+	for want, args := range map[string]*SkillFindArgs{"Read one with its name": {Needed: "hedge trimming"}, "Trim it in March.": {Name: "hedge-trimming"}} {
+		text, _, err := skills.Answer(t.Context(), NewId(), args)
+		if err != nil || !strings.Contains(text, want) {
+			t.Errorf("%+v: %q, %v", args, text, err)
+		}
+		testHarnessAnswer(HarnessToolSkillFind, &HarnessToolResult{Text: text})
+	}
+}
+
 type testHarnessSkills struct{ held *Skills }
 
 func (self testHarnessSkills) skills() (*Skills, error) { return self.held, nil }
