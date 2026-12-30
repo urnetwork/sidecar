@@ -4631,7 +4631,9 @@ named     an Owner's confirmed choice of another store indexer (`ur indexer add 
           SetStoreIndexer) signs two designations in one act, with one presence check: the new device's with store,
           then the old one's without, its services kept, or its retirement where it runs none. The new one is an
           Owner's own consented daemon: never a member's device, a paired one or an app's, and no enclave on either
-          side. The choice moves nothing yet, and choosing the old holder again before the move starts takes it back
+          side. The statement itself moves nothing, and it is all the yes the move needs (§7.9's handoff row; owner
+          decision 1593): the device named begins it by itself (who, below). Choosing the old holder again before that
+          takes it back
 first     the network's first store indexer signs one designation, and the store it takes over is the designating
           device's island, which becomes the network store in place and is held there until it is taken, over
           restarts and an upgrade too. The one named is an Owner's own daemon, which the designating device may have
