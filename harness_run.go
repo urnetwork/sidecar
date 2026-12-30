@@ -130,6 +130,8 @@ type HarnessRun struct {
 	personInputs []string
 	// what it was told of its changes that nobody else has (harness_copies_unpushed.go)
 	copiesTold harnessCopiesTold
+	// the new repositories it asked the person for (harness_tool_repository.go)
+	repositoriesAsked harnessRepositoriesAsked
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.

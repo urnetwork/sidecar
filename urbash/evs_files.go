@@ -320,13 +320,32 @@ func (self *EvsFiles) find(ctx context.Context, operation string, name string) (
 func (self *EvsFiles) findNew(ctx context.Context, operation string, name string) (*Place, placeKind, error) {
 	place, kind, err := self.find(ctx, operation, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		if strings.Contains(strings.Trim(name, "/"), "/") {
-			err = pathError(operation, name, self.writable(&Place{}))
-		} else {
-			err = pathError(operation, name, fs.ErrPermission)
-		}
+		err = pathError(operation, name, self.repoAbsent(ctx, name))
 	}
 	return place, kind, err
+}
+
+// Why nothing can be made at a name whose repository isn't there.
+func (self *EvsFiles) repoAbsent(ctx context.Context, name string) error {
+	repo, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
+	if at := strings.LastIndexByte(repo, '@'); 0 < at {
+		repo = repo[:at]
+	}
+	shown, err := self.shownNames(ctx)
+	if err != nil {
+		return err
+	}
+	repos := []string{}
+	for name, one := range shown {
+		if !one.Locked && one.ReadOnly == "" {
+			repos = append(repos, name)
+		}
+	}
+	slices.Sort(repos)
+	if teller, ok := self.evs.(AbsentTeller); ok {
+		return &bash.Refusal{Text: teller.RepoAbsent(repo, repos)}
+	}
+	return &bash.Refusal{Text: "there is no repository " + repo}
 }
 
 func (self *EvsFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
@@ -614,9 +633,7 @@ func isGitPath(path string) bool { return path == gitName || strings.HasPrefix(p
 // Why a place can't be changed, nil where it can.
 func (self *EvsFiles) writable(place *Place) error {
 	switch {
-	case place.Repo == nil:
-		return &bash.Refusal{Text: "a repository is made by the person, with ur repo create"}
-	case place.Path == "" || place.Repo.Locked:
+	case place.Repo == nil || place.Path == "" || place.Repo.Locked:
 		return fs.ErrPermission
 	case isTooLong(place.Path):
 		return bash.ErrNameTooLong
@@ -650,10 +667,10 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 	case !writes:
 		return self.read(ctx, place, name)
 	case kind == kindFolder && place.Path == "":
-		if place.Repo != nil && !place.Repo.Locked {
-			return nil, pathError("open", name, bash.ErrIsDirectory)
+		if place.Repo != nil && place.Repo.Locked {
+			return nil, pathError("open", name, fs.ErrPermission)
 		}
-		return nil, pathError("open", name, self.writable(place))
+		return nil, pathError("open", name, bash.ErrIsDirectory)
 	case kind == kindFolder:
 		return nil, pathError("open", name, bash.ErrIsDirectory)
 	}
@@ -1308,7 +1325,7 @@ func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Versi
 func (self *EvsFiles) Mkdir(ctx context.Context, name string) error {
 	place, kind, err := self.find(ctx, "mkdir", name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return pathError("mkdir", name, self.writable(&Place{}))
+		return pathError("mkdir", name, self.repoAbsent(ctx, name))
 	}
 	if err != nil {
 		return err
@@ -1341,7 +1358,7 @@ func (self *EvsFiles) Remove(ctx context.Context, name string) error {
 	}
 	if err := self.writable(place); err != nil {
 		if place.Repo != nil && place.Path == "" && !place.Repo.Locked {
-			err = &bash.Refusal{Text: "a repository is removed by the person, with ur evs delete"}
+			err = &bash.Refusal{Text: "a repository is removed by the person alone: ur evs delete " + place.Repo.Id}
 		}
 		return pathError("remove", name, err)
 	}

@@ -495,6 +495,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionCalendarWrite,
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
 	SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange,
+	SidecarActionRepositoryCreate,
 	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
 	SidecarActionPublish, SidecarActionListen, SidecarActionForward, SidecarActionExpose, SidecarActionEgressChange,
 	SidecarActionAccessRequest, SidecarActionSupportSend,
@@ -700,6 +701,7 @@ var approvalLineForms = map[string]approvalLineForm{
 	"git_push:DeviceActionFields.target":            {id: ApprovalLineRepository},
 	"given_folder_change:DeviceActionFields.target": {id: ApprovalLineFolder},
 	"assistant_use:DeviceActionFields.target":       {id: ApprovalLineAssistant},
+	"repository_create:DeviceActionFields.target":   {id: ApprovalLineRepository},
 
 	// what others may reach: kinds 1 to 5 and 15
 	"CanonicalAction.port": {id: ApprovalLinePort},

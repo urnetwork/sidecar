@@ -63,6 +63,11 @@ func newFakeEvs() *fakeEvs {
 	return evs
 }
 
+// See AbsentTeller.
+func (self *fakeEvs) RepoAbsent(name string, repos []string) string {
+	return "no repository " + name + " beside " + strings.Join(repos, ", ")
+}
+
 // Somebody else's push of one file.
 func (self *fakeEvs) put(repoId string, name string, content string) {
 	self.stateLock.Lock()
@@ -273,14 +278,18 @@ func TestScriptsOverEvs(t *testing.T) {
 			stderr: "ls: cannot open directory '/evs/passwords': Permission denied\ncat: /evs/passwords: Permission denied\ncat: /evs/passwords/secret: Permission denied\ngrep: /evs/passwords: Permission denied\n"},
 		{script: "ls /evs/twin", status: 2, stderr: "ls: cannot access '/evs/twin': there are 2 of this name: twin~91c0, twin~91c1\n"},
 		{script: "mv todo.md /evs/new/a; cp todo.md /evs/new/b; echo x > /evs/new/c; mkdir /evs/new/d; mkdir -p /evs/new/d/e; ls", stdout: "2026\ntodo.md\n",
-			stderr: "mv: cannot move 'todo.md' to '/evs/new/a': a repository is made by the person, with ur repo create\n" +
-				"cp: cannot create regular file '/evs/new/b': a repository is made by the person, with ur repo create\n" +
-				"bash: line 1: /evs/new/c: a repository is made by the person, with ur repo create\n" +
-				"mkdir: cannot create directory '/evs/new/d': a repository is made by the person, with ur repo create\n" +
-				"mkdir: cannot create directory '/evs/new': a repository is made by the person, with ur repo create\n"},
+			stderr: "mv: cannot move 'todo.md' to '/evs/new/a': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"cp: cannot create regular file '/evs/new/b': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"bash: line 1: /evs/new/c: no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"mkdir: cannot create directory '/evs/new/d': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"mkdir: cannot create directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\n"},
 		{script: "mkdir /evs/new; echo $?; rm -rf /evs/notes; echo $?; ls; touch /evs/x; mv todo.md /evs/y; ls", stdout: "1\n1\n2026\ntodo.md\n2026\ntodo.md\n",
-			stderr: "mkdir: cannot create directory '/evs/new': a repository is made by the person, with ur repo create\nrm: cannot remove '/evs/notes': a repository is removed by the person, with ur evs delete\n" +
-				"touch: cannot touch '/evs/x': Permission denied\nmv: cannot move 'todo.md' to '/evs/y': Permission denied\n"},
+			stderr: "mkdir: cannot create directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\nrm: cannot remove '/evs/notes': a repository is removed by the person alone: ur evs delete 3f2a000000000000\n" +
+				"touch: cannot touch '/evs/x': no repository x beside notes, twin~91c0, twin~91c1\nmv: cannot move 'todo.md' to '/evs/y': no repository y beside notes, twin~91c0, twin~91c1\n"},
+		// a whole folder too, and the root is a folder like another
+		{script: "mv 2026 /evs/old; echo x > /evs; rm -r /evs/plum/none; ls", stdout: "2026\ntodo.md\n",
+			stderr: "mv: cannot move '2026' to '/evs/old': no repository old beside notes, twin~91c0, twin~91c1\nbash: line 1: /evs: Is a directory\n" +
+				"rm: cannot remove '/evs/plum/none': No such file or directory\n"},
 		{script: "echo x > none/a; echo x > todo.md/a; cat todo.md/a; ln -s todo.md l; echo $?", stdout: "1\n",
 			stderr: "bash: line 1: none/a: No such file or directory\nbash: line 1: todo.md/a: Not a directory\ncat: todo.md/a: Not a directory\nln: failed to create symbolic link 'l': Operation not supported\n"},
 	} {

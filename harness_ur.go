@@ -165,7 +165,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 		words = words[1:]
 	}
 	if !help || len(words) > 0 {
-		if err := harnessUrRefusal(words); err != nil {
+		if err := self.urRefusal(ctx, words); err != nil {
 			return nil, err
 		}
 	}

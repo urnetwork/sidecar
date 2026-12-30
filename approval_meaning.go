@@ -117,6 +117,10 @@ const (
 	// A file in a folder that the person gave their agents: what was in it is gone, or the file is.
 	ApprovalNoteDoesGivenFolderReplace = "does_given_folder_replace"
 	ApprovalNoteDoesGivenFolderDelete  = "does_given_folder_delete"
+	// A new repository that an agent asks for, and what it is for.
+	ApprovalNoteDoesMakeRepository  = "does_make_repository"
+	ApprovalNoteDoesRepositoryFiles = "does_repository_files"
+	ApprovalNoteDoesRepositoryGit   = "does_repository_git"
 )
 
 // The English sentences by id.
@@ -195,6 +199,9 @@ var approvalMeaningSentences = map[string]string{
 
 	ApprovalNoteDoesGivenFolderReplace: "Approving replaces what is in this file now. Sidecar keeps no copy of it.",
 	ApprovalNoteDoesGivenFolderDelete:  "Approving deletes this file. Sidecar keeps no copy of it.",
+	ApprovalNoteDoesMakeRepository:     "An agent asks for a new, empty repository. Only you and your agents can open it.",
+	ApprovalNoteDoesRepositoryFiles:    "It is for files, and each one is saved as it is written.",
+	ApprovalNoteDoesRepositoryGit:      "It is for Git, with commits and branches.",
 }
 
 // The note of an id of what approving does.
@@ -410,6 +417,11 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		change, err := parseGivenFolderChange(action.GetDeviceAction())
 		add(ApprovalNoteDoesGivenFolderDelete, err == nil && change.Deletes)
 		add(ApprovalNoteDoesGivenFolderReplace, len(ids) == 0)
+	case SidecarActionRepositoryCreate:
+		create, err := parseRepositoryCreate(action.GetDeviceAction())
+		add(ApprovalNoteDoesMakeRepository, true)
+		add(ApprovalNoteDoesRepositoryGit, err == nil && create.Git)
+		add(ApprovalNoteDoesRepositoryFiles, err == nil && !create.Git)
 	}
 	notes := make([]*ApprovalNote, 0, len(ids))
 	for _, id := range ids {

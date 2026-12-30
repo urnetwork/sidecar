@@ -530,7 +530,9 @@ var testCompatRules = []struct {
 			command, _, _ := strings.Cut(line, ": ")
 			return testCompatRepository().MatchString(line) && (strings.HasPrefix(wanted, command+": ") || testCompatRepository().ReplaceAllString(line, "Permission denied") == wanted)
 		}
-		ours.Stdout, ours.Stderr = testCompatLines(want.Stdout, ours.Stdout, same), testCompatLines(want.Stderr, ours.Stderr, same)
+		// the line beside the output says which command makes one
+		stdout, stderr := testCompatWithout(ours.Stdout, testCompatMakes()), testCompatWithout(ours.Stderr, testCompatMakes())
+		ours.Stdout, ours.Stderr = testCompatLines(want.Stdout, stdout, same), testCompatLines(want.Stderr, stderr, same)
 	}},
 	{why: "it offers to report a command that is missing", settle: func(_ string, _ *compat.Answer, ours *compat.Answer) {
 		ours.Stderr = strings.ReplaceAll(ours.Stderr, "Tell URnetwork which commands were missing? Only their names: ur bash --missing=on\n", "")
@@ -555,8 +557,9 @@ var (
 	testCompatMail       = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:^|[\s/])mail/?$`) })
 	testCompatNumber     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d+`) })
 	testCompatRepository = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`a repository is (?:made by the person, with ur repo create|removed by the person, with ur evs delete)`)
+		return regexp.MustCompile(`(?:there is no repository|a repository is removed by the person) [^\n]*`)
 	})
+	testCompatMakes = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`ur repo create .* makes it$`) })
 )
 
 // A text without the lines that a pattern finds.

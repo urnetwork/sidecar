@@ -51,6 +51,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "calendar list", usage: "--from <time> --to <time>", tool: CalendarToolList},
 		{name: "web-search", usage: "<query>... [--objective <text>] [--mode <mode>]", tool: WebSearchToolName},
 		{name: "git", usage: "<subcommand> [arguments]", tool: HarnessToolGit},
+		{name: "repo create", usage: "<name> [--git]", tool: HarnessToolRepoCreate, positionals: "name"},
 		{name: "jj", usage: "<subcommand> [arguments]", tool: HarnessToolJj},
 		{name: "threads", usage: "[--where <place>]", tool: "threads_list"},
 		{name: "models show", usage: "<name>", tool: inferModelsListToolName},
@@ -147,6 +148,16 @@ func harnessUrWords(line string) ([]string, error) {
 	return words, nil
 }
 
+// harnessUrRefusal for this agent: it asks its person for a repository where it has the command for it.
+func (self *harnessAgent) urRefusal(ctx context.Context, words []string) error {
+	if 1 < len(words) && words[0] == "repo" && words[1] == "create" {
+		if _, _, asks := self.commandTool(ctx, harnessUrCommand{tool: HarnessToolRepoCreate}); asks {
+			return nil
+		}
+	}
+	return harnessUrRefusal(words)
+}
+
 // Returns an explicit refusal for a person's command or a typed boundary. Check this before matching a
 // shorter command, so models set cannot be treated as models and no control action can be delegated.
 func harnessUrRefusal(words []string) error {
@@ -159,7 +170,7 @@ func harnessUrRefusal(words []string) error {
 	}
 	switch words[0] {
 	case "approve", "approvals", "secrets", "redact", "redactions", "connect", "provider-key", "install", "setup", "doctor":
-		return errors.New("Only the person can run that command.")
+		return harnessPersonAlone(words[0])
 	case "bash":
 		return errors.New("Use the bash tool in an enclave.")
 	case "ssh":
@@ -169,11 +180,11 @@ func harnessUrRefusal(words []string) error {
 	}
 	switch name {
 	case "repo create":
-		return errors.New("Only your person makes a repository: ask them for it. They press New repository in the app under Storage, or run " +
-			strings.Join(append([]string{"ur"}, words[:min(len(words), 3)]...), " ") + ".")
+		// for an agent that can't ask for one (harnessAgent.urRefusal)
+		return errors.New("nothing was made: " + RepoAbsentNote(strings.Join(words[2:min(len(words), 3)], ""), RepoMakerPerson, slices.Contains(words[2:], "--git")))
 	case "models set", "program share", "settings confirm", "agents revoke",
 		"agents team", "agents ask", "agents asked", "agents answer", "agents answers", "agents use", "agents share", "agents end":
-		return errors.New("Only the person can run that command.")
+		return harnessPersonAlone(name)
 	case "agents send", "agents broadcast", "agents prompt", "agents launch":
 		return fmt.Errorf("Use the agent_%s tool.", words[1])
 	case "service call", "calendar add", "calendar update", "calendar delete", "support send", "harness run", "harness continue", "enclave create", "enclave start", "enclave stop", "enclave delete":

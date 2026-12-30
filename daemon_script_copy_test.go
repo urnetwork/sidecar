@@ -17,17 +17,69 @@ import (
 type scriptGitNetwork struct {
 	harnessDesignNetwork
 	gitId Id
+	// one that was made for Git and holds nothing yet, and how often that was asked
+	emptyId Id
+	asked   int
+	// those that say no mode, as an empty one does
+	unset map[Id]bool
+}
+
+func (self *scriptGitNetwork) madeForGit(ctx context.Context) map[Id]bool {
+	self.asked += 1
+	return map[Id]bool{self.emptyId: true}
 }
 
 func (self *scriptGitNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
 	remotes := map[Id]EvsRepoRemote{}
 	for repoId := range kinds {
 		remotes[repoId] = EvsRepoRemote{Url: "ur://test/id:" + repoId.String(), RefMode: "file"}
+		if self.unset[repoId] {
+			remotes[repoId] = EvsRepoRemote{Url: remotes[repoId].Url}
+		}
 	}
 	if _, ok := kinds[self.gitId]; ok {
 		remotes[self.gitId] = EvsRepoRemote{Url: "ur://test/id:" + self.gitId.String(), RefMode: scriptRefModeGit}
 	}
 	return remotes
+}
+
+// A repository that was made for Git counts as one before anything is in it, so what is written there first goes into a
+// working copy, for a script and for the Harness's own tools. Where a repository says itself what it holds, nobody asks
+// what it was made for.
+func TestEmptyRepositoryMadeForGit(t *testing.T) {
+	network := newHarnessTestNetwork()
+	emptyId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	plainId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	made := &scriptGitNetwork{harnessDesignNetwork: network, emptyId: emptyId, unset: map[Id]bool{emptyId: true, plainId: true}}
+	files := &scriptFiles{network: made, clock: RealClock{}, settings: DefaultScriptSettings(), copies: t.TempDir()}
+	for _, repo := range files.repos(t.Context()).Repos {
+		if repo.Git != (repo.RepoId == emptyId) {
+			t.Errorf("the list has %+v", repo)
+		}
+	}
+	if made.asked != 1 {
+		t.Errorf("a list of two asked %d times", made.asked)
+	}
+	change := func(repoId Id) string {
+		saved, err := files.save(t.Context(), &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: "a.md", Content: []byte("words\n")}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Refusal == nil {
+			return ""
+		}
+		return saved.Refusal.Kind
+	}
+	if empty, plain := change(emptyId), change(plainId); empty != ScriptUncopied || plain == ScriptUncopied {
+		t.Errorf("a change is answered with %q where Git was said, and %q where nothing was", empty, plain)
+	}
+	if empty, plain := harnessRepoMode(t.Context(), made, emptyId), harnessRepoMode(t.Context(), made, plainId); empty != scriptRefModeGit || plain != "" {
+		t.Errorf("the tools take them as %q and %q", empty, plain)
+	}
+	made.unset, made.asked = nil, 0
+	if mode := harnessRepoMode(t.Context(), made, emptyId); mode != scriptRefModeFile || made.asked != 0 || files.isGit(t.Context(), emptyId) {
+		t.Errorf("once it holds files it is %q, after %d questions", mode, made.asked)
+	}
 }
 
 // A git repo's folder is its main branch until something is changed there. Then it is a working copy on this device: what
@@ -49,7 +101,7 @@ func TestScriptChangesAGitRepoInItsWorkingCopy(t *testing.T) {
 		}
 		return string(reply.Content)
 	}
-	if repos := files.repos().Repos; len(repos) != 1 || !repos[0].Git || repos[0].ReadOnly != "" {
+	if repos := files.repos(t.Context()).Repos; len(repos) != 1 || !repos[0].Git || repos[0].ReadOnly != "" {
 		t.Errorf("the repo: %+v", repos)
 	}
 	if head, config := read(".git/HEAD"), read(".git/config"); head != "ref: refs/heads/main\n" || !strings.Contains(config, "url = ") {

@@ -156,6 +156,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	agentId := call.AgentId()
 	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
+	files.maker = call.agent.repoMaker(ctx)
 	if !harnessCopyAway(call) {
 		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
 			copied, err := harnessCopyOf(harnessCallContext(ctx, call), self.harness.network, repoId)
@@ -281,7 +282,7 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 	var reply any
 	switch method {
 	case DaemonMethodScriptRepos:
-		reply = self.repos()
+		reply = self.repos(ctx)
 	case DaemonMethodScriptList:
 		in := &ScriptPlace{}
 		reply, err = serve(in, func() (any, error) { return self.list(ctx, in) })
@@ -392,7 +393,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 	refuse := func(text string) (*HarnessScriptAnswer, bool, error) {
 		return &HarnessScriptAnswer{Stderr: harnessBoundToolRefusal(text, self.harness.settings.ToolRefusalByteCount), Status: 1}, false, nil
 	}
-	if err := harnessUrRefusal(words); err != nil {
+	if err := self.urRefusal(ctx, words); err != nil {
 		return refuse(err.Error())
 	}
 	words = harnessScriptGitWords(ctx, words)

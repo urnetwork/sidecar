@@ -312,6 +312,7 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	// the assistant reads from then on (owner decision 1597)
 	SidecarActionAssistantUse:      false,
 	SidecarActionGivenFolderChange: true,
+	SidecarActionRepositoryCreate:  true,
 }
 
 // A push of updates to one repository, as its request carries it.
@@ -343,6 +344,9 @@ func TestUnlockJudgesEveryKindOfAction(t *testing.T) {
 		}
 		if kind == SidecarActionGivenFolderChange {
 			action = testGivenFolderAction(t, true).Action
+		}
+		if kind == SidecarActionRepositoryCreate {
+			action = testRepositoryCreateAction(t, true).Action
 		}
 		if act := approvalUnlockAct(action); takes && act == "" {
 			t.Errorf("kind %d has no words for a prompt", kind)

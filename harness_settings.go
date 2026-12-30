@@ -342,6 +342,8 @@ type HarnessSettings struct {
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
 	ParkedCallCount int
+	// The most new repositories one run asks the person for (harness_tool_repository.go): 5. A request past it is refused.
+	RepositoryAskCount int
 	// The most cards one call puts to a person because what their yes rested on changed before it was used, the first
 	// included: 3. Past them the call is refused.
 	ChangedAskCount int
@@ -669,6 +671,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ParkedCallTimeout:       24 * time.Hour,
 		LostCallTimeout:         7 * 24 * time.Hour,
 		ParkedCallCount:         64,
+		RepositoryAskCount:      5,
 		ChangedAskCount:         3,
 		ParkedResultByteCount:   50 * 1024,
 

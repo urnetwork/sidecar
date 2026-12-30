@@ -640,7 +640,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if result.ExitCode == 0 && !parsed.jj {
 		notes += unsaid.line
 		if !isCopy {
-			notes += self.placeNote(parsed, worktree)
+			notes += self.placeNote(call, parsed, worktree)
 		}
 		if parsed.Command == "status" {
 			notes += self.besideNote(ctx, workspace, worktree)

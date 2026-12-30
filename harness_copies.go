@@ -77,7 +77,7 @@ func harnessCopiesOf(workspace *harnessWorkspace) []Id {
 }
 
 // Who writes a repository's commits, as EvsRepoRemotes says it, for one of files alone too. A repository that this device
-// hasn't opened yet is opened for it, and "" is one that has no commit, or that can't be reached now.
+// hasn't opened yet is opened for it, and "" is one that has no commit and wasn't made for Git, or can't be reached now.
 func harnessRepoMode(ctx context.Context, network harnessDesignNetwork, repoId Id) string {
 	kind := network.RepoKind(repoId)
 	if !EvsRepoKindHasRemote(kind) {
@@ -91,7 +91,36 @@ func harnessRepoMode(ctx context.Context, network harnessDesignNetwork, repoId I
 		// only for what the client learns of it
 		_, _ = repo.List(ctx, &EvsReadArgs{})
 	}
-	return mode()
+	if held := mode(); held != "" {
+		return held
+	}
+	if harnessMadeForGit(ctx, network)[repoId] {
+		return scriptRefModeGit
+	}
+	return ""
+}
+
+// A network that knows which repositories their person made for Git, which one with nothing in it doesn't show.
+type harnessGitMadeNetwork interface {
+	madeForGit(ctx context.Context) map[Id]bool
+}
+
+func (self *harnessSidecarNetwork) madeForGit(ctx context.Context) map[Id]bool {
+	setup, err := self.sidecar.GitHostSetup()
+	if err != nil {
+		return nil
+	}
+	repoIds, _ := setup.RepositoriesForGit(ctx)
+	return repoIds
+}
+
+// The network's repositories that were made for Git, nil for a network that doesn't know. Only one without a mode is
+// asked for: what a repository holds says more.
+func harnessMadeForGit(ctx context.Context, network harnessDesignNetwork) map[Id]bool {
+	if made, ok := network.(harnessGitMadeNetwork); ok {
+		return made.madeForGit(ctx)
+	}
+	return nil
 }
 
 // Opens the working copy of a repository in a workspace, nil for none. Set where the bundled git is part of the build.

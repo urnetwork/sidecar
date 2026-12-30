@@ -186,6 +186,8 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// the request it waited for last, nil for none (harness_tool_repository.go)
+	asked *harnessAskedRequest
 	// The action a parked call made again asked its approval for, nil otherwise. A tool that seals part of its action
 	// presents this one where it would do the same, since no seal repeats its bytes.
 	parkedAction *StoredCanonicalAction

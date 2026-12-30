@@ -170,9 +170,9 @@ func (self *scriptFiles) copyMade(ctx context.Context, repoId Id) (*ScriptCopyRe
 	return &ScriptCopyReply{}, nil
 }
 
-func (self *scriptFiles) isGit(repoId Id) bool {
-	remote := self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId]
-	return remote.RefMode == scriptRefModeGit
+func (self *scriptFiles) isGit(ctx context.Context, repoId Id) bool {
+	mode := self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId].RefMode
+	return mode == scriptRefModeGit || mode == "" && harnessMadeForGit(ctx, self.network)[repoId]
 }
 
 // Whether a path is .git or below it.
@@ -183,7 +183,7 @@ func scriptIsGitPath(name string) bool {
 // The copy a place is read from: a git repo's for all of its files, and any repo's for what is in .git. nil where evs
 // itself is read.
 func (self *scriptFiles) copyFor(ctx context.Context, place *ScriptPlace) (scriptCopy, error) {
-	if place.Ref != "" || !scriptIsGitPath(place.Path) && !self.isGit(place.RepoId) {
+	if place.Ref != "" || !scriptIsGitPath(place.Path) && !self.isGit(ctx, place.RepoId) {
 		return nil, nil
 	}
 	return self.openCopy(ctx, place.RepoId)

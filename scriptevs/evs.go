@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -31,9 +33,28 @@ type Evs struct {
 	Ask func(ctx context.Context, count int) error
 
 	repos []*sidecar.ScriptRepo
+	// Who makes a repository that the caller misses, and which ones it was told of.
+	maker sidecar.RepoMaker
+	// The commands of a pipe run side by side.
+	absentLock sync.Mutex
+	absent     []string
 }
 
-var _ urbash.Evs = (*Evs)(nil)
+var (
+	_ urbash.Evs          = (*Evs)(nil)
+	_ urbash.AbsentTeller = (*Evs)(nil)
+)
+
+// See urbash.AbsentTeller. What the caller can do about it is said once for each name.
+func (self *Evs) RepoAbsent(name string, repos []string) string {
+	self.absentLock.Lock()
+	defer self.absentLock.Unlock()
+	if !slices.Contains(self.absent, name) {
+		self.absent = append(self.absent, name)
+		self.Say(sidecar.RepoAbsentNote(name, self.maker, false))
+	}
+	return sidecar.RepoAbsentText(name, repos)
+}
 
 func (self *Evs) Confirm(ctx context.Context, count int) error {
 	return self.Ask(ctx, count)
@@ -66,7 +87,7 @@ func (self *Evs) Repos(ctx context.Context) ([]*urbash.Repo, error) {
 		if err := self.Call(ctx, sidecar.DaemonMethodScriptRepos, &sidecar.ScriptPlace{Network: self.Network}, reply); err != nil {
 			return nil, err
 		}
-		self.repos = reply.Repos
+		self.repos, self.maker = reply.Repos, reply.Maker
 	}
 	repos := []*urbash.Repo{}
 	for _, repo := range self.repos {

@@ -33,6 +33,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -129,6 +130,19 @@ func (self *harnessParkedError) Error() string {
 	return fmt.Sprintf("the call is parked on approval %s", self.ApprovalId)
 }
 
+// What the call's answer says beside what it waits for, "" for what every such answer says.
+func (self *harnessParkedError) notice() string {
+	if self.Kind != SidecarActionRepositoryCreate || self.Action == nil {
+		return ""
+	}
+	create, err := parseRepositoryCreate(self.Action.Action.GetDeviceAction())
+	if err != nil {
+		return ""
+	}
+	return "There is no repository " + create.Name + " yet: your person was asked for it. Go on with what doesn't need it. You hear when they answer. " +
+		"If you end before that, say in your last message that " + create.Name + " waits for their yes"
+}
+
 // What the call waits for, and of what.
 func (self *harnessParkedError) need() (HarnessCallNeed, string) {
 	switch {
@@ -169,6 +183,8 @@ type HarnessParkedCall struct {
 	Outcome     HarnessParkedOutcome `json:"outcome,omitempty"`
 	// it ended, and nothing says whether it ran
 	isUnknown bool
+	// what its answer says in the place of harnessParkedNotice, "" for that
+	notice string
 }
 
 // The row a parked approval of kind waits under (Appendix K): an enclave's create, egress or delete K-54, a budget
@@ -457,7 +473,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		pending:       pending, cancel: cancel,
 		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn, Need: need, NeedOf: needOf,
-			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
+			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires, notice: parked.notice()},
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, human: call.human, tier: call.tier,
 		approvalIds: threadApprovalIds(nil, []Id{parked.ApprovalId}),
 		action:      parked.Action, facts: parked.facts,
@@ -493,7 +509,7 @@ func (self *HarnessParkedCall) answer() *harnessParkedAnswer {
 		Parked    Id     `json:"parked"`
 		WaitingOn string `json:"waiting_on"`
 		Notice    string `json:"notice"`
-	}{Parked: self.Id, WaitingOn: self.WaitingOn, Notice: harnessParkedNotice}
+	}{Parked: self.Id, WaitingOn: self.WaitingOn, Notice: cmp.Or(self.notice, harnessParkedNotice)}
 	text, _ := json.Marshal(answer)
 	details, _ := json.Marshal(self)
 	return &harnessParkedAnswer{text: string(text), details: details}
@@ -602,6 +618,15 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 					return
 				}
 				continue
+			}
+			if tool, answers := entry.tool.(harnessAnsweredTool); answers {
+				if text, isDone := tool.answered(ctx, approvalId, entry.action); isDone {
+					self.settle(ctx, entry, HarnessParkedRan, text)
+					return
+				} else if text != "" {
+					self.settle(ctx, entry, HarnessParkedDenied, text)
+					return
+				}
 			}
 			self.settle(ctx, entry, HarnessParkedDenied, fmt.Sprintf("the person %s it, so it did not run", status.State))
 			return

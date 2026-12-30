@@ -82,7 +82,9 @@ func DaemonScriptMethods(settings *ScriptSettings) []*DaemonMethod {
 	copyMethod.Long = true
 	return []*DaemonMethod{
 		copyMethod,
-		method(DaemonMethodScriptRepos, func(_ context.Context, files *scriptFiles, _ json.RawMessage) (any, error) { return files.repos(), nil }),
+		method(DaemonMethodScriptRepos, func(ctx context.Context, files *scriptFiles, _ json.RawMessage) (any, error) {
+			return files.repos(ctx), nil
+		}),
 		method(DaemonMethodScriptList, func(ctx context.Context, files *scriptFiles, params json.RawMessage) (any, error) {
 			return scriptServe(ctx, params, files.list)
 		}),
@@ -142,7 +144,7 @@ func (self *scriptFiles) copy(ctx context.Context, params *ScriptCopyParams) (*S
 		return nil, err
 	}
 	reply := &ScriptCopyReply{Directory: filepath.Join(self.copies, params.RepoId.String())}
-	if self.isGit(params.RepoId) {
+	if self.isGit(ctx, params.RepoId) {
 		copied, err := self.openCopy(ctx, params.RepoId)
 		if err != nil {
 			return nil, err
