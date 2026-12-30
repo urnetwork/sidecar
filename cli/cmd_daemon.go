@@ -1412,6 +1412,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.FileDocuments = filedoc.NewTools(nil)
 	settings.Ingest.Scrub.Environment = urEnviron
+	settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()
 	// a Community network's held store runs evs and gkm in this process (storageengines)
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
@@ -1777,7 +1778,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	})
 	// §16.7's restore points, which ingest and run_restore share, and which each network's executed drops reach
 	// (MCP-M10-01's restore_drop.go)
-	restorePoints := mcp.NewRestorePoints(&mcp.RestorePointsArgs{Clock: settings.Clock, Ingest: settings.Ingest, Log: log})
+	restorePoints := mcp.NewRestorePoints(&mcp.RestorePointsArgs{Clock: settings.Clock, Ingest: settings.Ingest, Log: log, GitLocalOnly: settings.Evs.GitLocalOnly})
 	if urlsErr != nil {
 		network.noSidecar = urlsErr.Error()
 		log.Warningf("[ur]%s", urlsErr)

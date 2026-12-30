@@ -171,6 +171,27 @@ func TestInAppDaemonWaitsForASidecarThatClosesLate(t *testing.T) {
 	}
 }
 
+// Where the programs of the app's process leave outside the VPN, both of the daemon's gits read this computer alone.
+func TestInAppDaemonsGitReachesNoNetworkOutsideTheVpn(t *testing.T) {
+	for _, leaves := range []bool{true, false} {
+		if daemon := (&urInAppDaemon{args: &sidecar.InAppDaemonArgs{ProgramsLeaveVpn: leaves}}); daemon.programsLeaveVpn() != leaves {
+			t.Errorf("an app whose programs leave outside the VPN is %t, and the daemon says otherwise", leaves)
+		}
+	}
+	if (*urInAppDaemon)(nil).programsLeaveVpn() {
+		t.Error("ur's git reaches no network")
+	}
+	source, err := os.ReadFile("cmd_daemon.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()", "GitLocalOnly: settings.Evs.GitLocalOnly})"} {
+		if strings.Count(string(source), line) != 1 {
+			t.Errorf("the daemon is without %q", line)
+		}
+	}
+}
+
 // Everything that closes has the one moment, however late it begins.
 func TestInAppCloseHasOneBound(t *testing.T) {
 	daemon := &urInAppDaemon{cancel: func() {}, done: make(chan struct{})}
