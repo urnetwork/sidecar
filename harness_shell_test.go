@@ -163,6 +163,21 @@ func TestShellIsHeldAsTheToolsAre(t *testing.T) {
 	}
 }
 
+// SKL-19. What a script prints is in its answer as it is. <, > and & came as \u003c, \u003e and \u0026, and a model that wrote
+// back what it had read wrote those.
+func TestShellAnswersWithWhatWasPrinted(t *testing.T) {
+	shell, network, repo := newTestHarnessShell()
+	repo.put("sign.html", "<b>Potter & Daughter</b>", network.identity.SidecarId, &EvsPushProvenance{})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec()}, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil)
+	world.router.script(harnessToolsCall(shellCall("s", "cat sign.html")), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "read the sign")
+	harnessAwaitIdle(t, agent)
+	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); !strings.Contains(answer, `"stdout":"<b>Potter & Daughter</b>"`) {
+		t.Errorf("the script's answer is %s", answer)
+	}
+}
+
 // The guard taints the run, write-ahead, and marks a read of the vault private.
 func TestShellGuardTaintsTheRun(t *testing.T) {
 	shell, network, _ := newTestHarnessShell()

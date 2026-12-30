@@ -224,7 +224,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 // The result as the model reads it, fenced where something untrusted went into it, and refused where it holds one of the
 // daemon's own credentials.
 func (self *harnessShellTool) text(result *harnessShellResult, guard *harnessShellGuard) (string, error) {
-	encoded, err := json.Marshal(result)
+	encoded, err := harnessPiMarshal(result)
 	if err != nil {
 		return "", err
 	}
