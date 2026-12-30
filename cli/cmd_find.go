@@ -34,7 +34,9 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		From    string `json:"from,omitempty"`
 		// a repo's files as every tool names them
 		Places bool `json:"places,omitempty"`
-	}{Network: urOptionString(options, "--network"), Places: true}
+		// what is near a search in vain is for a person's eyes, and nothing in a pipe
+		Near bool `json:"near,omitempty"`
+	}{Network: urOptionString(options, "--network"), Places: true, Near: cli.stdoutIsTerminal != nil && cli.stdoutIsTerminal()}
 	params.Query = strings.Join(urOptionStrings(options, "<words>"), " ")
 	params.Pattern = urOptionString(options, "--pattern")
 	if params.Pattern == "" && strings.ContainsAny(params.Query, "*?[") {
@@ -81,6 +83,9 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	for _, gap := range out.Coverage {
 		fmt.Fprintln(cli.stderr, urSearchSafe(gap))
+	}
+	for line := range strings.Lines(out.Near) {
+		fmt.Fprintln(cli.stderr, urSearchSafe(strings.TrimSuffix(line, "\n")))
 	}
 	return nil
 }

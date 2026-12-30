@@ -44,8 +44,9 @@ type rgSearch struct {
 	partMatches int
 	isContext   bool
 
-	out    *bufio.Writer
-	failed bool
+	out     *bufio.Writer
+	failed  bool
+	watched *watchedSearch
 }
 
 // Says what went wrong with a file, which goes on with the others.
@@ -134,6 +135,7 @@ func Rg(ctx context.Context, call *Call) int {
 	}
 
 	matched, searched, printed, stats := false, false, false, rgStats{}
+	defer func() { self.watched.end(matched) }()
 	between := ""
 	switch {
 	case args.mode != rgLines || args.quiet:
@@ -319,6 +321,9 @@ func (self *rgSearch) compile(ctx context.Context) (*regex, error) {
 	}
 	if len(patterns) == 0 {
 		return nil, nil
+	}
+	if !args.inverts && !args.quiet && !args.multiline {
+		self.watched = call.watchSearch(&Search{Patterns: patterns, Fixed: args.fixed, Places: args.paths})
 	}
 	how := regexArgs{kind: regexRust, lines: true, words: args.words, whole: args.whole, bytes: args.noUnicode, dotAll: args.multiline && args.dotAll, ctx: ctx, settings: call.Settings}
 	build := func(kind regexKind) (*regex, error) {
@@ -580,6 +585,7 @@ func (self *rgSearch) search(ctx context.Context, file *rgFile, printer *rgPrint
 		return false, err
 	}
 	defer source.Close()
+	self.watched.file(file.name)
 	peeked := bufio.NewReaderSize(source, rgBufferByteCount)
 	reader, decoded := io.Reader(peeked), false
 	first, _ := peeked.Peek(3)
@@ -770,6 +776,7 @@ func (self *rgCore) take(text []byte, matches [][]int) bool {
 	}
 	hits := part.matched
 	if part.matched = part.matched != self.args.inverts; !part.matched {
+		self.watched.line(int(part.line), plain)
 		goesOn := !self.args.stopsOnNonmatch || !self.hasMatched || self.isMultiline
 		switch {
 		case 0 < self.afterLeft:
@@ -793,6 +800,7 @@ func (self *rgCore) take(text []byte, matches [][]int) bool {
 		return false
 	}
 	self.hasMatched = true
+	self.watched.end(true)
 	if self.isGap(part) {
 		self.printer.gap()
 	}

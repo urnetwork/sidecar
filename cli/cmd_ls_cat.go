@@ -92,7 +92,7 @@ func runUrBashCommand(name string) func(ctx context.Context, cli *urCli, args []
 var urGuessedCommands = map[string]string{
 	"runs": "ur harness runs", "agents list": "ur agents ls", "repos": "ur repo ls", "repo list": "ur repo ls",
 	"tls publish": "ur bridge public-tls", "publish": "ur bridge public-tls", "skills": "ur skillhub", "skill": "ur skillhub",
-	"evs list": "ur ls", "evs cat": "ur cat", "evs read": "ur cat", "networks": "ur status",
+	"evs list": "ur ls", "evs history": "ur evs log", "evs cat": "ur cat", "evs read": "ur cat", "networks": "ur status",
 	"search-web": "ur web-search", "websearch": "ur web-search", "logs": "ur harness runs",
 }
 

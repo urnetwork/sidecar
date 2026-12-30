@@ -62,7 +62,7 @@ func (self *harnessGnuGrepTool) Schema() []byte { return []byte(harnessGnuGrepSc
 func (self *harnessGnuGrepTool) Execute(ctx context.Context, callId string, input []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	// Native dispatch uses the Pi codec's normalized arguments. The codec keeps the last value for duplicate keys.
 	if harnessGrepHasArgvMember(input) {
-		tool := &harnessRgTool{harness: self.harness, settings: self.settings, search: self.search}
+		tool := &harnessRgTool{harness: self.harness, settings: self.settings, search: self.search, near: true}
 		result, err := tool.settled(ctx, func() (*HarnessToolResult, error) { return tool.grep(ctx, input, self.gnu) })
 		if err != nil {
 			return nil, err

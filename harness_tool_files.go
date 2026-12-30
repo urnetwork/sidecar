@@ -391,6 +391,8 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		return nil, fmt.Errorf("%w: the workspace itself is no file", ErrHarnessWorkspacePath)
 	}
 	note := harnessNewFolderNote(ctx, workspace, held)
+	change := &harnessChange{path: held}
+	settings := DefaultHarnessNoteSettings()
 	err = workspace.withMutation(held, func() error {
 		// Classify the file that actually stands at the front of the
 		// write queue. An earlier snapshot may predate another write.
@@ -412,6 +414,13 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 				}
 			}
 		}
+		if change.stood = kind == 3; change.stood {
+			// a document of another kind isn't its text
+			if data, _, err := workspace.ReadFile(held, settings.ContentByteCount); err == nil && string(content) == write.Content {
+				change.before = settings.text(data)
+			}
+		}
+		change.after = settings.text(content)
 		harnessKeepReviewBase(ctx, workspace, held)
 		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
 			return err
@@ -421,6 +430,11 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	})
 	if err != nil {
 		return nil, err
+	}
+	if change.stood {
+		note += "\n" + harnessChangedText([]*harnessChange{change}, 0, settings, harnessRunOf(ctx).checkedText)
+	} else if lines := change.checked(harnessRunOf(ctx).checkedText).tableLines(settings); 0 < len(lines) {
+		note += "\n" + strings.Join(lines, "\n")
 	}
 	return &HarnessToolResult{Text: "Successfully wrote to " + held + note, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
@@ -679,6 +693,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	// what each text below calls the file
 	edit.Path = held
 	var details []byte
+	changed, settings := "", DefaultHarnessNoteSettings()
 	err = workspace.withMutation(held, func() error {
 		data, _, err := workspace.ReadFile(held, workspace.CapByteCount())
 		if err != nil {
@@ -695,6 +710,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		workspace.names.localActivity(ctx, callId, held, 3)
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
+		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after))}}, 0, settings, harnessRunOf(ctx).checkedText)
 		return nil
 	})
 	if err != nil {
@@ -702,7 +718,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	}
 	return &HarnessToolResult{
 		writtenPath: edit.Path,
-		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
+		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.\n%s", len(edit.Edits), edit.Path, changed),
 		Details:     details,
 		Trust:       HarnessToolTrusted,
 	}, nil

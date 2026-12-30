@@ -99,7 +99,8 @@ func (self *harnessCallResult) stall() string {
 	case self.isError:
 		return harnessStallFailed
 	}
-	if shell, ok := self.shellResult(); ok && (shell.ExitCode != 0 || shell.TimedOut) && strings.TrimSpace(shell.Stdout) == "" {
+	// a search that found nothing and is told what is near got an answer
+	if shell, ok := self.shellResult(); ok && (shell.ExitCode != 0 || shell.TimedOut) && strings.TrimSpace(shell.Stdout+shell.Near) == "" {
 		return harnessStallFailed
 	}
 	if self.toolCall.Name == HarnessToolAskPerson {

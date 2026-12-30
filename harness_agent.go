@@ -194,9 +194,12 @@ type harnessAgent struct {
 	// /tmp of its scripts where that isn't the workspace, as its shell keeps it (harness_shell.go), nil before the first.
 	shellFiles any
 	// Whether it started on a model that runs on this device (harness_local_text.go).
-	onDevice   bool
-	cacheBurst *harnessCacheBurst
-	lease      *harnessSessionLease
+	onDevice bool
+	// What its run did so far, for what its calls say (harness_run_memory.go), under stateLock.
+	runDone      *harnessRunMemory
+	runDoneRunId Id
+	cacheBurst   *harnessCacheBurst
+	lease        *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
 	warmHead *harnessCacheHead
 	// Open while an answer still comes, closed once the head its call leaves is kept or given up.

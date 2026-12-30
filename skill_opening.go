@@ -533,8 +533,14 @@ var skillHarnessEnds = []string{HarnessStopEnded, HarnessStopMaxTurns, HarnessSt
 // second command, is judged by the text it printed.
 var skillReadCommand = []string{"ur", "skills", "read"}
 
-// Whether a command's result, the bash tool's JSON, says it failed or printed nothing.
+// How a command ended, as the bash tool says it to a model (harness_shell_text.go): at the start where it printed nothing.
+var skillCommandEnd = &lazyRegexp{expression: `(?m)^\[sidecar\] (?:exit (\d+)|stopped at its time limit)`}
+
+// Whether a command's result, the bash tool's text or its JSON, says it failed or printed nothing.
 func skillCommandFailed(text string) bool {
+	if end := skillCommandEnd.get().FindStringSubmatchIndex(text); end != nil {
+		return end[0] == 0 || end[2] != -1 && text[end[2]:end[3]] != "0"
+	}
 	var result struct {
 		ExitCode *int   `json:"exit_code"`
 		Stdout   string `json:"stdout"`

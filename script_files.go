@@ -191,6 +191,8 @@ type scriptFiles struct {
 	agentId *Id
 	// Where the caller's working copies are (daemon_script_copy.go), "" for a device that keeps none.
 	copies string
+	// Notes what an agent's script read and changed, nil for a caller that asks for no such notes.
+	seen *harnessShellSeen
 }
 
 const scriptReads = protocol.AclAction_ACL_ACTION_READ

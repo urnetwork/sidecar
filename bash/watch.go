@@ -1,0 +1,172 @@
+package bash
+
+import (
+	"io/fs"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// A search that a command of a script begins: grep, rg or find by a name.
+type Search struct {
+	// As they were given: patterns, or the globs of find's -name.
+	Patterns []string
+	// They are looked for as they are.
+	Fixed bool
+	// They are globs, and the names of files are looked at.
+	Names bool
+	// A | in a pattern stands for itself, since grep has no -E.
+	PlainBars bool
+	// What is searched, by whole names, "-" for standard input. None for a search that was given none.
+	Places []string
+}
+
+// Hears what a search reads that doesn't fit, in the order it is read.
+type SearchWatch interface {
+	// A file whose name or lines are looked at next, by its whole name, "-" for standard input. A folder's ends with /.
+	File(name string)
+	// A line that doesn't fit, valid until the call returns.
+	Line(number int, line []byte)
+	// The search is over, and whether it found anything.
+	End(found bool)
+}
+
+// Hears what a script's commands look for and move, for a caller that says more of it than they do: they print what they
+// always print. Safe for concurrent use.
+type Watch interface {
+	// Nil for a search that needn't be heard.
+	Search(search *Search) SearchWatch
+	// A file or a folder that mv moved, by its whole names.
+	Moved(from string, to string)
+	// A place of a line, valid until the call returns, that sed -i replaced in a file.
+	Replaced(name string, number int, line []byte, start int, end int)
+	// A file that sed -i left as it was. commands are its replacements as they were given, "" where it did more than that.
+	Unchanged(name string, commands string)
+	// Commands that didn't run, since one before them in their && failed: how many ran, and how many the script has. Only
+	// of a script that does nothing but list commands.
+	Skipped(ranCount int, count int)
+	// Nothing of the script ran, since the quote or bracket on a line of it is never closed. text is what follows it there.
+	Unclosed(mark string, line int, text string)
+}
+
+// How many commands a script lists, 0 for one that does more than list them: a loop, a condition, ||, a function, a command
+// within another.
+func listedCount(text string) int {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, statement := range file.Stmts {
+		listed := listedCountOf(statement)
+		if listed == 0 {
+			return 0
+		}
+		count += listed
+	}
+	return count
+}
+
+func listedCountOf(statement *syntax.Stmt) int {
+	if statement.Negated || statement.Background || statement.Coprocess {
+		return 0
+	}
+	switch command := statement.Cmd.(type) {
+	case *syntax.CallExpr:
+		isPlain := 0 < len(command.Args)
+		syntax.Walk(statement, func(node syntax.Node) bool {
+			switch node.(type) {
+			case *syntax.CmdSubst, *syntax.ProcSubst:
+				isPlain = false
+			}
+			return isPlain
+		})
+		if isPlain {
+			return 1
+		}
+	case *syntax.BinaryCmd:
+		if command.Op == syntax.AndStmt || command.Op == syntax.Pipe {
+			if left, right := listedCountOf(command.X), listedCountOf(command.Y); 0 < left && 0 < right {
+				return left + right
+			}
+		}
+	}
+	return 0
+}
+
+// Says of a script's end what its own output doesn't.
+func (self *script) watchEnd(text string, lineCount int, mistake *syntaxMistake) {
+	watch := self.shell.watch
+	switch {
+	case watch == nil || self.depth != 0:
+	case mistake != nil && lineCount == 0 && mistake.mark != 0:
+		after, _, _ := strings.Cut(text[min(mistake.markAt+1, len(text)):], "\n")
+		watch.Unclosed(string(mistake.mark), 1+strings.Count(text[:min(mistake.markAt, len(text))], "\n"), after)
+	case mistake == nil:
+		if count, ran := listedCount(text), int(self.named.Load()); ran < count {
+			watch.Skipped(ran, count)
+		}
+	}
+}
+
+// The watch of one search of a command, which hears nothing once the search has found something.
+type watchedSearch struct {
+	call  *Call
+	watch SearchWatch
+}
+
+// Begins to watch a search, nil where nobody does.
+func (self *Call) watchSearch(search *Search) *watchedSearch {
+	if self.shell == nil || self.shell.watch == nil {
+		return nil
+	}
+	// the command keeps its own names for them
+	places := []string{}
+	for _, place := range search.Places {
+		if place != "-" {
+			place = self.Path(place)
+		}
+		places = append(places, place)
+	}
+	search.Places = places
+	watch := self.shell.watch.Search(search)
+	if watch == nil {
+		return nil
+	}
+	return &watchedSearch{call: self, watch: watch}
+}
+
+func (self *watchedSearch) file(name string) {
+	if self == nil || self.watch == nil {
+		return
+	}
+	if name != "-" {
+		name = self.call.Path(name)
+	}
+	self.watch.File(name)
+}
+
+// file, for a name of a walk.
+func (self *watchedSearch) entry(name string, info fs.FileInfo) {
+	if self == nil || self.watch == nil {
+		return
+	}
+	if name = self.call.Path(name); info != nil && info.IsDir() {
+		name = strings.TrimSuffix(name, "/") + "/"
+	}
+	self.watch.File(name)
+}
+
+func (self *watchedSearch) line(number int, line []byte) {
+	if self != nil && self.watch != nil {
+		self.watch.Line(number, line)
+	}
+}
+
+// Something was found, or the search is over without.
+func (self *watchedSearch) end(found bool) {
+	if self != nil && self.watch != nil {
+		self.watch.End(found)
+		self.watch = nil
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"math"
 	"regexp/syntax"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -165,6 +166,11 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 			return nil, err
 		}
 	}
+	nearTool, nearArgs := *self, args.rgArgs
+	// -s asks for no messages either
+	nearTool.nearAccess, nearArgs.Quiet = access, args.Quiet || args.NoMessages
+	hasBar := args.PatternMode == rgGnuBasic && slices.ContainsFunc(patterns, func(pattern string) bool { return strings.Contains(strings.ReplaceAll(pattern, `\|`, ""), "|") })
+	near := nearTool.nearOf(ctx, patterns, args.PatternMode == rgGnuFixed, hasBar, &nearArgs, plan)
 	pipe := &output.harnessRgPipeOutput
 	printer := newRgPrintGnuOutput(ctx, args, patterns, compiled, harnessGnuGrepContextRequested(argv), gnu,
 		func(text []byte) ([]byte, error) { return self.redact(ctx, text) },
@@ -185,9 +191,12 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 			}
 			return rgPrintLineAccept
 		})
-	err = harnessGnuGrepWalk(ctx, root, args, search.walk, fileLimit, readRemaining, filter, printer, output, plan, &pipe)
+	err = harnessGnuGrepWalk(ctx, root, args, search.walk, fileLimit, readRemaining, filter, printer, output, plan, &pipe, near)
 	if err != nil {
 		return nil, err
+	}
+	if printer.exitCode(output.failed) == 1 {
+		nearTool.sayNear(ctx, near, output)
 	}
 	if plan != nil {
 		if err := plan.usable(ctx); err != nil {
@@ -197,7 +206,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	}
 	result := harnessGnuGrepResult(output, printer.exitCode(output.failed), args.Quiet)
 	if access != nil {
-		if err := self.withheld(ctx, access, result.Text+result.diagnostics, output); err != nil {
+		if err := self.withheld(ctx, access, result.Text+result.diagnostics+result.near, output); err != nil {
 			return nil, err
 		}
 	}
@@ -277,7 +286,7 @@ func harnessGnuGrepContextRequested(argv []string) bool {
 // Effective -L -m0 checks an open through the same lease without admitting a file body. root opens the workspace for a
 // walk with no plan of its own.
 func harnessGnuGrepWalk(ctx context.Context, root func(context.Context, rgWalkOptions) (rgWalkDirectory, error), args *rgGnuArgs, walk rgWalkSettings,
-	fileLimit int64, readRemaining int64, cliFilter func(rgWalkCandidate) bool, printer *rgPrintGnuOutput, output *harnessRgOutput, plan *rgWalkPlan, pipe **harnessRgPipeOutput,
+	fileLimit int64, readRemaining int64, cliFilter func(rgWalkCandidate) bool, printer *rgPrintGnuOutput, output *harnessRgOutput, plan *rgWalkPlan, pipe **harnessRgPipeOutput, near *harnessRgNear,
 ) error {
 	namesOnly := args.MaxCount != nil && *args.MaxCount == 0
 	if !namesOnly && readRemaining == 0 {
@@ -328,6 +337,7 @@ func harnessGnuGrepWalk(ctx context.Context, root func(context.Context, rgWalkOp
 		if directory != nil {
 			if args.Mode != rgArgsModeFilesWithoutMatch && args.Mode != rgArgsModeCount {
 				if _, skipped := directory.ref.candidates.excludes(ctx, file.Path, false); skipped {
+					near.rules(directory, file)
 					return true
 				}
 			}
@@ -382,6 +392,11 @@ func harnessGnuGrepWalk(ctx context.Context, root func(context.Context, rgWalkOp
 		_, terminal = printer.printFile(content, rgPrintLineOptions{Path: file.DisplayPath, PrefixPath: file.PrefixPath})
 		if terminal != nil || !printer.continuing() {
 			return false
+		}
+		if printer.counts.Matched {
+			near = nil
+		} else if *pipe != &output.untrusted {
+			near.read(file.DisplayPath, content)
 		}
 		return namesOnly || output.afterRead(readRemaining)
 	}
@@ -531,6 +546,7 @@ func harnessGnuGrepResult(output *harnessRgOutput, status int, quiet bool) *Harn
 	if status == 1 && output.failed && !output.apart {
 		result.Text = strings.TrimSuffix(result.Text, harnessRgNoMatch) + "exit 1\n"
 	}
+	output.addNear(result)
 	return result
 }
 

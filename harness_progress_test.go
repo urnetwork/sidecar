@@ -181,6 +181,9 @@ func TestHarnessProgressIsAChangeOrANewAnswer(t *testing.T) {
 	refused.isError, refused.refused = true, HarnessRefusedCallArguments
 	failed := result("read", `{"path":"a"}`, "nothing at a", nil)
 	failed.isError = true
+	near := func(args string, words string) *harnessCallResult {
+		return result(HarnessToolUrBash, args, "[sidecar] exit 1, nothing was printed\n[sidecar] "+words, &harnessShellResult{ExitCode: 1, Near: words})
+	}
 	history := DefaultHarnessSettings().ProgressHistoryCount
 	progress := newHarnessProgress(0)
 	for _, test := range []struct {
@@ -198,6 +201,8 @@ func TestHarnessProgressIsAChangeOrANewAnswer(t *testing.T) {
 		{name: "a refusal", result: refused, changes: 3},
 		{name: "a failure", result: failed, changes: 3},
 		{name: "a script that failed without a word of its output", result: result(HarnessToolUrBash, `{"command":"four"}`, "no such file", &harnessShellResult{ExitCode: 1, Stderr: "no such file"}), changes: 3},
+		{name: "a search that found nothing and says what is near", result: near(`{"command":"grep mast /evs"}`, "nearest: masts"), changes: 3, is: true},
+		{name: "another with the same near it", result: near(`{"command":"grep masst /evs"}`, "nearest: masts"), changes: 3},
 		{name: "one that failed after it changed a file", result: result(HarnessToolUrBash, `{"command":"five"}`, "no such folder", &harnessShellResult{ExitCode: 1, Stderr: "no such folder"}), changes: 4, is: true},
 		{name: "a question that nobody answered", result: result(HarnessToolAskPerson, `{"questions":[1]}`, "nobody", &HarnessQuestionResolution{Source: HarnessQuestionUnattended}), changes: 4},
 		{name: "a question that somebody answered", result: result(HarnessToolAskPerson, `{"questions":[2]}`, "the blue one", &HarnessQuestionResolution{Source: HarnessQuestionPerson}), changes: 4, is: true},

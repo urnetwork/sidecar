@@ -23,6 +23,7 @@ type testRun struct {
 	answer  func(words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error)
 	git     bool
 	last    any
+	watch   *testWatch
 	// The agent's workspace, nil for none on a disk.
 	workspace *sidecar.HarnessScriptWorkspace
 }
@@ -68,7 +69,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 
 func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	self.t.Helper()
-	end, err := shell{}.RunScript(self.t.Context(), &sidecar.HarnessScript{
+	script := &sidecar.HarnessScript{
 		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Workspace: self.workspace,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
 		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
@@ -78,7 +79,11 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 			}
 			return self.answer(words, stdin)
 		},
-	})
+	}
+	if self.watch != nil {
+		script.Watch = self.watch
+	}
+	end, err := shell{}.RunScript(self.t.Context(), script)
 	if end != nil {
 		self.last = end.Temporary
 	}
@@ -150,5 +155,63 @@ func TestShellHasRg(t *testing.T) {
 	end, err := run.run(`cat /evs/notes/a.txt | rg -n 'la.p'; rg -l wick /evs/notes; ur rg wick`)
 	if err != nil || end.Stdout != "2:lamp\n/evs/notes/a.txt\nok\n" || strings.Join(run.commands, ",") != "rg wick" {
 		t.Errorf("%+v, %v, commands %v", end, err, run.commands)
+	}
+}
+
+// Hears what a script's commands look for and move.
+type testWatch struct {
+	heard []string
+}
+
+func (self *testWatch) Search(search *sidecar.HarnessScriptSearch) sidecar.HarnessScriptSearchWatch {
+	if search.Names {
+		self.heard = append(self.heard, "names aren't heard")
+		return nil
+	}
+	self.heard = append(self.heard, fmt.Sprintf("search %q in %q", search.Patterns, search.Places))
+	return self
+}
+func (self *testWatch) File(name string) { self.heard = append(self.heard, name) }
+func (self *testWatch) Line(number int, line []byte) {
+	self.heard = append(self.heard, fmt.Sprintf("%d %s", number, line))
+}
+func (self *testWatch) End(found bool) {
+	self.heard = append(self.heard, fmt.Sprintf("found %t", found))
+}
+func (self *testWatch) Moved(from string, to string) {
+	self.heard = append(self.heard, from+" to "+to)
+}
+func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
+	self.heard = append(self.heard, fmt.Sprintf("%s:%d %s for %s", name, number, line[start:end], line))
+}
+
+// The Harness hears a script's searches and moves by the names that the network's files have.
+func TestShellIsHeard(t *testing.T) {
+	watch := &testWatch{}
+	run := &testRun{t: t, watch: watch}
+	if _, err := run.run("cd /evs/notes; grep -r torch .; find . -name torch; mv a.txt b.txt; mv b.txt /tmp/c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`search ["torch"] in ["/evs/notes"]`, "/evs/notes/a.txt", "1 wick", "2 lamp", "found false", "names aren't heard", "/evs/notes/a.txt to /evs/notes/b.txt"}
+	if len(watch.heard) < len(want) || strings.Join(watch.heard[:len(want)], "\n") != strings.Join(want, "\n") {
+		t.Errorf("heard\n%s", strings.Join(watch.heard, "\n"))
+	}
+}
+
+// A command's error names the command once, whether its own words do or not.
+func TestShellNamesACommandOnce(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	for said, want := range map[string]string{
+		"mail: it isn't ready":    "ur mail: it isn't ready\n",
+		"it isn't ready":          "ur mail: it isn't ready\n",
+		"ur mail: it isn't ready": "ur mail: it isn't ready\n",
+		"ur mail takes a folder":  "ur mail takes a folder\n",
+	} {
+		run.answer = func([]string, *string) (*sidecar.HarnessScriptAnswer, error) {
+			return &sidecar.HarnessScriptAnswer{Stderr: said, Status: 1}, nil
+		}
+		if end, err := run.run("ur mail list"); err != nil || end.Stderr != want || end.Status != 1 {
+			t.Errorf("%q: %+v, %v", said, end, err)
+		}
 	}
 }

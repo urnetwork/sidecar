@@ -311,7 +311,7 @@ func harnessBashOutcome(run *HarnessRun, outcome *harnessEnclaveProcessOutcome) 
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: string(text), Details: text, Trust: HarnessToolUntrusted}, nil
+	return &HarnessToolResult{answerKind: harnessAnswerCommand, Text: string(text), Details: text, Trust: HarnessToolUntrusted}, nil
 }
 
 // The result's JSON, its text as the command wrote it: no HTML escapes, each invalid UTF-8 sequence one U+FFFD.

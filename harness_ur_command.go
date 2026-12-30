@@ -24,6 +24,8 @@ type harnessUrCommand struct {
 	tool        string
 	positionals string
 	input       string
+	// One thing of many that its tool does, so that the tool's own name never stands for it.
+	isPart bool
 }
 
 // Collects both parts of the command name before considering a single-word name.
@@ -35,7 +37,8 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "ls", usage: "[path]", tool: "ls", positionals: "path"},
 		{name: "open", usage: "<path or words>", tool: "find", positionals: "pattern"},
 		{name: "search", usage: "<words>", tool: "search", positionals: "query"},
-		{name: "evs read", usage: "<path>", tool: "evs_read", positionals: "path"},
+		{name: "calc", usage: "'<Excel formula>' [table] [--by <columns>] (or a table in stdin)", tool: HarnessToolUrBash, input: "command", isPart: true},
+		{name: "evs read", usage: "<path> [--version <n>]", tool: "evs_read", positionals: "path"},
 		{name: "evs list", usage: "<path>", tool: "evs_list", positionals: "path"},
 		{name: "evs history", usage: "<path>", tool: "evs_history", positionals: "path"},
 		{name: "evs write", usage: "<path> [--base-version <n>] (contents in stdin)", tool: "evs_write", positionals: "path", input: "content"},
@@ -82,6 +85,17 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "support ls", tool: HarnessToolSupportList},
 		{name: "support read", usage: "<entry>", tool: HarnessToolSupportRead, positionals: "entry"},
 	}
+}
+
+// The words of a command that a terminal knows by another name (CO-253).
+func harnessUrSameWords(words []string) []string {
+	switch {
+	case 0 < len(words) && words[0] == "cat":
+		return append([]string{"evs", "read"}, words[1:]...)
+	case 1 < len(words) && words[0] == "evs" && words[1] == "log":
+		return append([]string{"evs", "history"}, words[2:]...)
+	}
+	return words
 }
 
 // A stable help line that never includes untrusted input.
@@ -226,6 +240,16 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 		}
 		fields[field] = target
 		fields["limit"] = harness.settings.OpenCardCount
+	case self.name == "calc":
+		// the script shell has calc, which reads the network's files there by the rules of any script
+		if len(words) == 0 {
+			return nil, invalid
+		}
+		script := "ur calc " + harnessTerminalLine(words)
+		if stdin != nil {
+			script = "printf %s " + harnessTerminalLine([]string{*stdin}) + " | " + script
+		}
+		fields["command"] = script
 	case self.name == "models show":
 		if len(words) != 1 || words[0] == "" || strings.HasPrefix(words[0], "-") {
 			return nil, invalid

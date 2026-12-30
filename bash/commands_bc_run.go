@@ -7,89 +7,20 @@ import (
 	"math"
 	"math/big"
 	"strings"
+
+	"github.com/urnetwork/sidecar/decimal"
 )
 
-// bc's numbers, with as many places as they have or as scale gives.
-type decimal struct {
-	value *big.Int
-	scale int
-}
-
-func power10(count int) *big.Int {
-	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(count)), nil)
-}
-
-func wholeDecimal(value int64) decimal { return decimal{value: big.NewInt(value)} }
-
-// The number with so many places, those past them cut off.
-func (self decimal) to(scale int) decimal {
-	if self.scale == scale {
-		return self
-	}
-	if self.scale < scale {
-		return decimal{value: new(big.Int).Mul(self.value, power10(scale-self.scale)), scale: scale}
-	}
-	return decimal{value: new(big.Int).Quo(self.value, power10(self.scale-scale)), scale: scale}
-}
-
-func (self decimal) compare(other decimal) int {
-	scale := max(self.scale, other.scale)
-	return self.to(scale).value.Cmp(other.to(scale).value)
-}
-
-func (self decimal) add(other decimal) decimal {
-	scale := max(self.scale, other.scale)
-	return decimal{value: new(big.Int).Add(self.to(scale).value, other.to(scale).value), scale: scale}
-}
-
-func (self decimal) negate() decimal {
-	return decimal{value: new(big.Int).Neg(self.value), scale: self.scale}
-}
-
-func (self decimal) multiply(other decimal, scale int) decimal {
-	whole := decimal{value: new(big.Int).Mul(self.value, other.value), scale: self.scale + other.scale}
-	return whole.to(min(whole.scale, max(scale, self.scale, other.scale)))
-}
-
-// The quotient with so many places. other isn't 0.
-func (self decimal) divide(other decimal, scale int) decimal {
-	above, below := self.value, other.value
-	if places := scale + other.scale - self.scale; 0 <= places {
-		above = new(big.Int).Mul(above, power10(places))
-	} else {
-		below = new(big.Int).Mul(below, power10(-places))
-	}
-	return decimal{value: new(big.Int).Quo(above, below), scale: scale}
-}
-
-func (self decimal) remainder(other decimal, scale int) decimal {
-	places := max(self.scale, other.scale+scale)
-	return self.add(self.divide(other, scale).multiply(other, places).negate()).to(places)
-}
-
-// How many digits it has before the point, 1 for none, and in all.
-func (self decimal) wholeDigitCount() int {
-	return len(self.digits()) - self.scale
-}
-
-// Its digits without a sign, one at least before the point.
-func (self decimal) digits() string {
-	digits := new(big.Int).Abs(self.value).String()
-	if len(digits) <= self.scale {
-		digits = strings.Repeat("0", self.scale-len(digits)+1) + digits
-	}
-	return digits
-}
-
-func (self decimal) String() string {
-	if self.value.Sign() == 0 {
+// A number as bc writes it: without a 0 before its point.
+func bcText(number decimal.Number) string {
+	if number.Value.Sign() == 0 {
 		return "0"
 	}
-	digits, sign := self.digits(), ""
-	if self.value.Sign() < 0 {
+	digits, sign := number.Digits(), ""
+	if number.Value.Sign() < 0 {
 		sign = "-"
 	}
-	whole, fraction := digits[:len(digits)-self.scale], digits[len(digits)-self.scale:]
+	whole, fraction := digits[:len(digits)-number.Scale], digits[len(digits)-number.Scale:]
 	if fraction == "" {
 		return sign + whole
 	}
@@ -99,16 +30,16 @@ func (self decimal) String() string {
 const bcDigits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 // The number in another base, as bc writes it: from 17 on each digit is a number of its own after a space.
-func (self decimal) in(base int) string {
-	if base == 10 || self.value.Sign() == 0 {
-		return self.String()
+func bcTextIn(number decimal.Number, base int) string {
+	if base == 10 || number.Value.Sign() == 0 {
+		return bcText(number)
 	}
 	out := strings.Builder{}
-	if self.value.Sign() < 0 {
+	if number.Value.Sign() < 0 {
 		out.WriteByte('-')
 	}
-	unit := power10(self.scale)
-	whole, fraction := new(big.Int).QuoRem(new(big.Int).Abs(self.value), unit, new(big.Int))
+	unit := decimal.Power10(number.Scale)
+	whole, fraction := new(big.Int).QuoRem(new(big.Int).Abs(number.Value), unit, new(big.Int))
 	width := len(fmt.Sprint(base - 1))
 	radix := big.NewInt(int64(base))
 	if base <= 16 {
@@ -126,7 +57,7 @@ func (self decimal) in(base int) string {
 			fmt.Fprintf(&out, " %0*d", width, digits[i])
 		}
 	}
-	if self.scale == 0 {
+	if number.Scale == 0 {
 		return out.String()
 	}
 	out.WriteByte('.')
@@ -150,7 +81,7 @@ func (self decimal) in(base int) string {
 }
 
 // A number as it was typed, read in a base. A digit too large for the base counts as its largest, but where it stands alone.
-func parseDecimal(text string, base int) decimal {
+func parseBcNumber(text string, base int) decimal.Number {
 	text, negative := strings.CutPrefix(text, "-")
 	whole, fraction, _ := strings.Cut(text, ".")
 	read := func(digits string, alone bool) *big.Int {
@@ -171,25 +102,25 @@ func parseDecimal(text string, base int) decimal {
 		}
 		return value
 	}
-	number := decimal{value: read(whole, true)}
+	number := decimal.Number{Value: read(whole, true)}
 	if fraction != "" {
 		over := new(big.Int).Exp(big.NewInt(int64(base)), big.NewInt(int64(len(fraction))), nil)
-		number = number.add(decimal{value: read(fraction, false)}.divide(decimal{value: over}, len(fraction)))
+		number = number.Add(decimal.Number{Value: read(fraction, false)}.Divide(decimal.Number{Value: over}, len(fraction)))
 	}
 	if negative {
-		return number.negate()
+		return number.Negate()
 	}
 	return number
 }
 
 type bcArray struct {
-	values map[int]decimal
+	values map[int]decimal.Number
 }
 
 // What a function's call put away, to be put back when it returns.
 type bcSaved struct {
 	parameter bcParameter
-	value     decimal
+	value     decimal.Number
 	has       bool
 	elements  *bcArray
 }
@@ -213,12 +144,12 @@ type bcMachine struct {
 	read func() string
 
 	inputBase, outputBase, scale int
-	last                         decimal
-	values                       map[string]decimal
+	last                         decimal.Number
+	values                       map[string]decimal.Number
 	arrays                       map[string]*bcArray
 	functions                    map[string]*bcFunction
 
-	stack []decimal
+	stack []decimal.Number
 	// The arrays that are given to a call as they are, by their names.
 	arguments []string
 	frames    []bcFrame
@@ -240,20 +171,20 @@ func (self *bcMachine) fail(address int, format string, values ...any) {
 	self.failed = true
 }
 
-func (self *bcMachine) push(value decimal) { self.stack = append(self.stack, value) }
+func (self *bcMachine) push(value decimal.Number) { self.stack = append(self.stack, value) }
 
-func (self *bcMachine) pop() decimal {
+func (self *bcMachine) pop() decimal.Number {
 	if len(self.stack) == 0 {
-		return wholeDecimal(0)
+		return decimal.Whole(0)
 	}
 	value := self.stack[len(self.stack)-1]
 	self.stack = self.stack[:len(self.stack)-1]
 	return value
 }
 
-func (self *bcMachine) top() decimal {
+func (self *bcMachine) top() decimal.Number {
 	if len(self.stack) == 0 {
-		return wholeDecimal(0)
+		return decimal.Whole(0)
 	}
 	return self.stack[len(self.stack)-1]
 }
@@ -277,27 +208,27 @@ func (self *bcMachine) print(text string, broken bool) {
 	}
 }
 
-func (self *bcMachine) variable(name string) decimal {
+func (self *bcMachine) variable(name string) decimal.Number {
 	switch name {
 	case "ibase":
-		return wholeDecimal(int64(self.inputBase))
+		return decimal.Whole(int64(self.inputBase))
 	case "obase":
-		return wholeDecimal(int64(self.outputBase))
+		return decimal.Whole(int64(self.outputBase))
 	case "scale":
-		return wholeDecimal(int64(self.scale))
+		return decimal.Whole(int64(self.scale))
 	case "last":
-		if self.last.value == nil {
-			return wholeDecimal(0)
+		if self.last.Value == nil {
+			return decimal.Whole(0)
 		}
 		return self.last
 	}
 	if value, ok := self.values[name]; ok {
 		return value
 	}
-	return wholeDecimal(0)
+	return decimal.Whole(0)
 }
 
-func (self *bcMachine) assign(address int, name string, value decimal) {
+func (self *bcMachine) assign(address int, name string, value decimal.Number) {
 	most := map[string]int64{"ibase": int64(len(bcDigits)), "obase": math.MaxInt32, "scale": math.MaxInt32}[name]
 	least := map[string]int64{"ibase": 2, "obase": 2}[name]
 	if name == "last" {
@@ -308,10 +239,10 @@ func (self *bcMachine) assign(address int, name string, value decimal) {
 		self.values[name] = value
 		return
 	}
-	number := value.to(0).value
+	number := value.To(0).Value
 	set := least
 	switch {
-	case value.value.Sign() < 0:
+	case value.Value.Sign() < 0:
 		self.report("warning", address, "negative %s, set to %d", name, least)
 	case number.Cmp(big.NewInt(least)) < 0:
 		self.report("warning", address, "%s too small, set to %d", name, least)
@@ -334,7 +265,7 @@ func (self *bcMachine) assign(address int, name string, value decimal) {
 func (self *bcMachine) array(name string) *bcArray {
 	array := self.arrays[name]
 	if array == nil {
-		array = &bcArray{values: map[int]decimal{}}
+		array = &bcArray{values: map[int]decimal.Number{}}
 		self.arrays[name] = array
 	}
 	return array
@@ -343,8 +274,8 @@ func (self *bcMachine) array(name string) *bcArray {
 // The most elements GNU's array has.
 const bcElementCount = 16777215
 
-func (self *bcMachine) index(address int, name string, value decimal) (int, bool) {
-	number := value.to(0).value
+func (self *bcMachine) index(address int, name string, value decimal.Number) (int, bool) {
+	number := value.To(0).Value
 	if number.Sign() < 0 || !number.IsInt64() || bcElementCount < number.Int64() {
 		self.fail(address, "Array %s subscript out of bounds.", name)
 		return 0, false
@@ -352,14 +283,14 @@ func (self *bcMachine) index(address int, name string, value decimal) (int, bool
 	return int(number.Int64()), true
 }
 
-func (self *bcMachine) element(name string, at int) decimal {
+func (self *bcMachine) element(name string, at int) decimal.Number {
 	if value, ok := self.array(name).values[at]; ok {
 		return value
 	}
-	return wholeDecimal(0)
+	return decimal.Whole(0)
 }
 
-func (self *bcMachine) setElement(address int, name string, at int, value decimal) {
+func (self *bcMachine) setElement(address int, name string, at int, value decimal.Number) {
 	array := self.array(name)
 	if _, ok := array.values[at]; !ok {
 		if !self.grow(address, 1) {
@@ -380,11 +311,11 @@ func (self *bcMachine) grow(address int, count int) bool {
 	return true
 }
 
-func bcTruth(yes bool) decimal {
+func bcTruth(yes bool) decimal.Number {
 	if yes {
-		return wholeDecimal(1)
+		return decimal.Whole(1)
 	}
-	return wholeDecimal(0)
+	return decimal.Whole(0)
 }
 
 // Runs the steps of one line. It answers whether bc ends with them.
@@ -404,33 +335,33 @@ func (self *bcMachine) run(steps []bcStep) (ends bool) {
 		self.current.at += 1
 		switch step.operation {
 		case 'B', 'J', 'Z':
-			if step.operation == 'J' || (self.pop().value.Sign() != 0) == (step.operation == 'B') {
+			if step.operation == 'J' || (self.pop().Value.Sign() != 0) == (step.operation == 'B') {
 				self.current.at = step.target
 			}
 		case '0', '1':
-			self.push(wholeDecimal(int64(step.operation - '0')))
+			self.push(decimal.Whole(int64(step.operation - '0')))
 		case 'K':
 			base := self.inputBase
 			if 0 < len(self.frames) {
 				base = self.current.base
 			}
-			if step.value.value == nil || step.base != base {
-				step.value, step.base = parseDecimal(step.text, base), base
+			if step.value.Value == nil || step.base != base {
+				step.value, step.base = parseBcNumber(step.text, base), base
 			}
 			self.push(step.value)
 		case 'k':
 			self.arguments = append(self.arguments, step.text)
-			self.push(wholeDecimal(0))
+			self.push(decimal.Whole(0))
 		case 'l':
 			self.push(self.variable(step.text))
 		case 's':
 			self.assign(step.to, step.text, self.top())
 		case 'i', 'd':
-			change := wholeDecimal(1)
+			change := decimal.Whole(1)
 			if step.operation == 'd' {
-				change = wholeDecimal(-1)
+				change = decimal.Whole(-1)
 			}
-			self.assign(step.to, step.text, self.variable(step.text).add(change))
+			self.assign(step.to, step.text, self.variable(step.text).Add(change))
 		case 'L':
 			if at, ok := self.index(step.to, step.text, self.pop()); ok {
 				self.push(self.element(step.text, at))
@@ -442,12 +373,12 @@ func (self *bcMachine) run(steps []bcStep) (ends bool) {
 				self.push(value)
 			}
 		case 'A', 'M':
-			change := wholeDecimal(1)
+			change := decimal.Whole(1)
 			if step.operation == 'M' {
-				change = wholeDecimal(-1)
+				change = decimal.Whole(-1)
 			}
 			if at, ok := self.index(step.to, step.text, self.pop()); ok {
-				self.setElement(step.to, step.text, at, self.element(step.text, at).add(change))
+				self.setElement(step.to, step.text, at, self.element(step.text, at).Add(change))
 			}
 		case 'D':
 			self.push(self.top())
@@ -459,7 +390,7 @@ func (self *bcMachine) run(steps []bcStep) (ends bool) {
 			self.pop()
 		case 'W', 'P':
 			value := self.pop()
-			self.print(value.in(self.outputBase), true)
+			self.print(bcTextIn(value, self.outputBase), true)
 			if step.operation == 'W' {
 				self.print("\n", true)
 			}
@@ -471,12 +402,12 @@ func (self *bcMachine) run(steps []bcStep) (ends bool) {
 		case 'h':
 			return true
 		case 'n':
-			self.push(self.pop().negate())
+			self.push(self.pop().Negate())
 		case '!':
-			self.push(bcTruth(self.pop().value.Sign() == 0))
+			self.push(bcTruth(self.pop().Value.Sign() == 0))
 		case '=', '#', '<', '>', '{', '}':
 			right := self.pop()
-			order := self.pop().compare(right)
+			order := self.pop().Compare(right)
 			self.push(bcTruth(map[byte]bool{'=': order == 0, '#': order != 0, '<': order < 0, '>': 0 < order, '{': order <= 0, '}': 0 <= order}[step.operation]))
 		case '+', '-', '*', '/', '%', '^':
 			right := self.pop()
@@ -522,13 +453,8 @@ func (self *bcMachine) fits(address int, digitCount int64) bool {
 	return true
 }
 
-// How many digits a number has, near enough.
-func (self decimal) size() int64 {
-	return max(int64(float64(self.value.BitLen())*math.Log10(2)), int64(self.scale)) + 1
-}
-
-func (self *bcMachine) reckon(step *bcStep, left decimal, right decimal) {
-	size := left.size() + right.size()
+func (self *bcMachine) reckon(step *bcStep, left decimal.Number, right decimal.Number) {
+	size := left.Size() + right.Size()
 	if step.operation == '/' || step.operation == '%' {
 		size += int64(self.scale)
 	}
@@ -537,87 +463,114 @@ func (self *bcMachine) reckon(step *bcStep, left decimal, right decimal) {
 	}
 	switch step.operation {
 	case '+':
-		self.push(left.add(right))
+		self.push(left.Add(right))
 	case '-':
-		self.push(left.add(right.negate()))
+		self.push(left.Add(right.Negate()))
 	case '*':
-		self.push(left.multiply(right, self.scale))
+		self.push(left.Multiply(right, self.scale))
 	case '/', '%':
-		if right.value.Sign() == 0 {
+		if right.Value.Sign() == 0 {
 			self.fail(step.to, "%s", map[byte]string{'/': "Divide by zero", '%': "Modulo by zero"}[step.operation])
 			return
 		}
 		if step.operation == '/' {
-			self.push(left.divide(right, self.scale))
+			self.push(left.Divide(right, self.scale))
 		} else {
-			self.push(left.remainder(right, self.scale))
+			self.push(left.Remainder(right, self.scale))
 		}
 	case '^':
 		self.raise(step, left, right)
 	}
 }
 
-func (self *bcMachine) raise(step *bcStep, base decimal, exponent decimal) {
-	if exponent.scale != 0 {
+func (self *bcMachine) raise(step *bcStep, base decimal.Number, exponent decimal.Number) {
+	if exponent.Scale != 0 {
 		self.report("warning", step.to, "non-zero scale in exponent")
 	}
-	count := exponent.to(0).value
+	count := exponent.To(0).Value
 	if count.Sign() == 0 {
-		self.push(wholeDecimal(1))
+		self.push(decimal.Whole(1))
 		return
 	}
 	times := new(big.Int).Abs(count)
-	if base.value.Sign() == 0 || base.value.CmpAbs(big.NewInt(1)) == 0 && base.scale == 0 {
+	if base.Value.Sign() == 0 || base.Value.CmpAbs(big.NewInt(1)) == 0 && base.Scale == 0 {
 		// 0 and 1 stay small, however often
 		times = new(big.Int).SetUint64(2 - uint64(times.Bit(0)))
 	}
-	size := new(big.Int).Mul(times, big.NewInt(base.size()))
+	size := new(big.Int).Mul(times, big.NewInt(base.Size()))
 	if !size.IsInt64() || int64(self.call.Settings.DigitCount) < size.Int64() {
 		self.fail(step.to, "exponent too large in raise")
 		return
 	}
-	value := decimal{value: new(big.Int).Exp(base.value, times, nil), scale: base.scale * int(times.Int64())}
+	value := decimal.Number{Value: new(big.Int).Exp(base.Value, times, nil), Scale: base.Scale * int(times.Int64())}
 	if count.Sign() < 0 {
-		if value.value.Sign() == 0 {
+		if value.Value.Sign() == 0 {
 			self.fail(step.to, "divide by zero")
 			return
 		}
-		if !self.fits(step.to, value.size()+int64(self.scale)) {
+		if !self.fits(step.to, value.Size()+int64(self.scale)) {
 			return
 		}
-		self.push(wholeDecimal(1).divide(value, self.scale))
+		self.push(decimal.Whole(1).Divide(value, self.scale))
 		return
 	}
-	self.push(value.to(min(value.scale, max(self.scale, base.scale))))
+	self.push(value.To(min(value.Scale, max(self.scale, base.Scale))))
 }
 
 func (self *bcMachine) special(step *bcStep) {
 	switch step.text {
 	case "length":
 		value := self.pop()
-		count := value.wholeDigitCount() + value.scale
-		if value.scale != 0 && value.wholeDigitCount() == 1 && value.to(0).value.Sign() == 0 {
-			count = value.scale
+		count := value.WholeDigitCount() + value.Scale
+		if value.Scale != 0 && value.WholeDigitCount() == 1 && value.To(0).Value.Sign() == 0 {
+			count = value.Scale
 		}
-		self.push(wholeDecimal(int64(count)))
+		self.push(decimal.Whole(int64(count)))
 	case "scale":
-		self.push(wholeDecimal(int64(self.pop().scale)))
+		self.push(decimal.Whole(int64(self.pop().Scale)))
 	case "read":
-		self.push(parseDecimal(self.read(), self.inputBase))
+		self.push(parseBcNumber(self.read(), self.inputBase))
 	case "sqrt":
 		value := self.pop()
-		scale := max(self.scale, value.scale)
+		scale := max(self.scale, value.Scale)
 		switch {
-		case value.value.Sign() < 0:
+		case value.Value.Sign() < 0:
 			self.fail(step.to, "Square root of a negative number")
-		case value.value.Sign() == 0:
-			self.push(wholeDecimal(0))
-		case value.compare(wholeDecimal(1)) == 0:
-			self.push(wholeDecimal(1))
-		case self.fits(step.to, value.size()+2*int64(scale)):
-			self.push(decimal{value: new(big.Int).Sqrt(value.to(2 * scale).value), scale: scale})
+		case value.Value.Sign() == 0:
+			self.push(decimal.Whole(0))
+		case value.Compare(decimal.Whole(1)) == 0:
+			self.push(decimal.Whole(1))
+		case self.fits(step.to, value.Size()+2*int64(scale)):
+			self.push(decimal.Number{Value: new(big.Int).Sqrt(value.To(2 * scale).Value), Scale: scale})
 		}
 	}
+}
+
+// The functions of -l by their names.
+func (self *bcMachine) library(name string, values []decimal.Number) (result decimal.Number, err error) {
+	x := values[len(values)-1]
+	functions := &decimal.Functions{Scale: self.scale, DigitCount: self.call.Settings.DigitCount}
+	switch name {
+	case "e":
+		result, err = functions.Exponential(self.ctx, x)
+	case "l":
+		if result, err = functions.Logarithm(self.ctx, x); err == decimal.ErrNotPositive {
+			// GNU's answers its least number
+			return decimal.Number{Value: new(big.Int).Mul(new(big.Int).Sub(big.NewInt(1), decimal.Power10(self.scale)), decimal.Power10(self.scale)), Scale: self.scale}, nil
+		}
+	case "s":
+		result, err = functions.Sine(self.ctx, x)
+	case "c":
+		result, err = functions.Cosine(self.ctx, x)
+	case "a":
+		result, err = functions.Arctangent(self.ctx, x)
+	case "j":
+		result, err = functions.Bessel(self.ctx, values[0], x)
+	}
+	if err == decimal.ErrTooLarge {
+		err = errHoldLimit
+	}
+	return result, err
 }
 
 // Calls a function: its parameters take the values on the stack, and its own variables begin at 0.
@@ -674,7 +627,7 @@ func (self *bcMachine) enter(step *bcStep) {
 			if !self.grow(address, len(from.values)) {
 				break
 			}
-			copied := &bcArray{values: make(map[int]decimal, len(from.values))}
+			copied := &bcArray{values: make(map[int]decimal.Number, len(from.values))}
 			for at, value := range from.values {
 				copied.values[at] = value
 			}

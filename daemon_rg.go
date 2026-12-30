@@ -18,10 +18,16 @@ func DaemonRgMethod() *DaemonMethod {
 		if call.Sidecar == nil {
 			return nil, ErrSidecarSearchUnavailable
 		}
-		var args RgArgs
-		if err := json.Unmarshal(call.Params, &args); err != nil {
+		params := struct {
+			RgArgs
+			// The answer goes to a terminal.
+			Near bool `json:"near,omitempty"`
+		}{}
+		if err := json.Unmarshal(call.Params, &params); err != nil {
 			return nil, ErrSearchToolArguments
 		}
+		args := params.RgArgs
+		args.Near = params.Near
 		access, err := rgNetworkAccess(ctx, &harnessSidecarNetwork{sidecar: call.Sidecar}, call.Sidecar.clock)
 		if err != nil {
 			return nil, err

@@ -32,7 +32,7 @@ func newHarnessPlaceWriteTestWorld(t *testing.T, tools ...string) *harnessPlaceW
 func newHarnessPlaceWriteTestWorldOf(t *testing.T, args *HarnessArgs, tools ...string) *harnessPlaceWriteTestWorld {
 	network := newTestHarnessNamedNetwork("workshop", "choir", "lantern")
 	specs := map[string]*HarnessToolSpec{}
-	for _, name := range []string{"read", "write", "edit", HarnessToolEvsRead, HarnessToolEvsWrite, HarnessToolEvsList} {
+	for _, name := range []string{"read", "write", "edit", HarnessToolEvsRead, HarnessToolEvsWrite, HarnessToolEvsList, HarnessToolEvsHistory, "ls"} {
 		specs[name] = harnessToolSpecs[name]
 	}
 	args.Network = network
