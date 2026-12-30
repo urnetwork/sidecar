@@ -42,7 +42,7 @@ const (
 )
 
 // Where the service writes what it does (serve). Wintun's own lines, which name the adapter, go to log's, which goes nowhere.
-var logger = log.New(io.Discard, "", log.LstdFlags|log.LUTC)
+var logger = log.New(io.Discard, "", log.LstdFlags)
 
 // Why the system didn't do what it was asked, where that is no fault.
 var (
