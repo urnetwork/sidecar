@@ -163,8 +163,9 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 	}
 	hit := group.Top[0]
 
-	// search proves the claim's document id to the answer's secret check. search_agents has no such proof, so its hit
-	// names exactly that document, or leaves the id out exactly where the check takes it for a secret (QD-2160).
+	// The answer's secret check takes most document ids for a secret, whichever form it reads them in. search and
+	// search_agents both prove the claim's id to it, which this device's own ref key makes again from the entry's place,
+	// so both name the document, whatever the id of this run reads as (QD-2160).
 	var found sidecar.SearchToolResult
 	callDaemonVaultClaimTool(t, world.ctx, client, "search", &sidecar.SearchToolArgs{Query: "sandpiper", Repos: []string{vault.String()}, WaitMs: &wait}, &found)
 	if len(found.Hits) != 1 || found.Hits[0].Kind != "claim" || found.Hits[0].RepoId != vault.String() || found.Hits[0].Ref != stream.String() ||
@@ -172,15 +173,6 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 		t.Fatalf("search did not name the signed claim's document: %+v", found)
 	}
 	wantDoc := found.Hits[0].Doc
-	matcher, err := reader.SecretMatcher()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if doc, err := json.Marshal(wantDoc); err != nil {
-		t.Fatal(err)
-	} else if matcher.Matches(doc) {
-		wantDoc.Key = ""
-	}
 	if hit.Kind != "claim" || hit.Match != "confirmed" || hit.Stub || hit.Trust != "own" || hit.Doc != wantDoc ||
 		hit.RepoId != vault.String() || hit.Network != pair.networkId.String() ||
 		hit.Ref != stream.String() || hit.Version != copy.Version || (hit.Source != "content" && hit.Source != "index") ||
