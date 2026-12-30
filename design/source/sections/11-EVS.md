@@ -2065,6 +2065,8 @@ fresh       a git session, over git-remote-ur or a mount's own http or ssh front
             those the store lists as moved since replayed, so another device's new branch is there with no hint; a
             front that cannot read the store serves what the device last read, and ssh says so; on a device that knows it is
             out of the network it serves nothing then, as git-remote-ur does, and says why
+            a read that the device that keeps the store began to answer and didn't end, as when it restarts, goes once
+            more, from where it was cut for long ranges, before git hears of it
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
