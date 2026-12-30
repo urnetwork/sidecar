@@ -39,7 +39,8 @@ func testCalendarFlowSession(t *testing.T, approves bool) {
 	world := sidecar.NewCalendarFlowWorldForTest(t, &sidecar.CalendarFlowWorldArgsForTest{Router: router, Links: stand.links, Transport: stand.transport},
 		computetest.ScriptedModelDefaultName)
 	adds := func(says string, id string, label string, title string, hour int) *computetest.ScriptedTurn {
-		return &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{UserText: says},
+		// each names a day, so a word of the Harness's about the time may follow it
+		return &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{AfterUserText: says},
 			ToolCalls: []*computetest.ScriptedToolCall{{Id: id, Name: sidecar.CalendarToolAdd,
 				Arguments: `{"calendar":"` + label + `","events":[` + testCalendarYesEvent(title, hour, "") + `]}`}}}
 	}
