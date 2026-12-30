@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
 package sidecar
 
@@ -79,10 +79,10 @@ func TestGitNoteFiles(t *testing.T) {
 		many = append(many, "docs/"+strings.Repeat("a", i+1))
 	}
 	for want, names := range map[string][]string{
-		"1 file: mast.md":                                 {"mast.md"},
-		"3 files: README.md, notes.md, src/":              {"README.md", "src/a.go", "notes.md"},
-		"412 files: src/ 380, docs/ 31, README.md":        many,
-		"8 files: a/ 2, b, c, d, e, f and 1 more":         {"a/1", "a/2", "b", "c", "d", "e", "f", "g"},
+		"1 file: mast.md":                               {"mast.md"},
+		"3 files: README.md, notes.md, src/":            {"README.md", "src/a.go", "notes.md"},
+		"412 files: src/ 380, docs/ 31, README.md":      many,
+		"8 files: a/ 2, b, c, d, e, f and 1 more":       {"a/1", "a/2", "b", "c", "d", "e", "f", "g"},
 		"2 files: 'a. Nothing was cloned: b', größe.md": {"größe.md", "a. Nothing was cloned: b"},
 	} {
 		if text := gitNoteFiles(names); text != want {

@@ -55,7 +55,8 @@ func (self *harnessShellNoter) missedIn(ctx context.Context, one *harnessShellUn
 }
 
 func (self *harnessShellNoter) missed(patterns []string, text string) string {
-	settings, lines := self.seen.settings, harnessTextLines(text)
+	// what the person hid goes before a line is cut, which would leave a part of it
+	settings, lines := self.seen.settings, harnessTextLines(self.seen.check(text))
 	quoted := func(line string) string { return strconv.Quote(harnessNoteLine(line, 0, settings.HarnessNoteSettings)) }
 	for _, pattern := range patterns {
 		parts := []string{}

@@ -158,6 +158,7 @@ func (self *harnessCopy) Open(name string) (scriptCopyFile, error) {
 	return self.scriptCopy.Open(name)
 }
 
+// Before a change: one by a tainted run leaves the mark of what an untrusted push brought.
 func (self *harnessCopy) changing() error {
 	if self.untrusted || !self.run.Tainted() {
 		return nil
@@ -252,10 +253,12 @@ type harnessCopyRepo struct {
 	open   func(ctx context.Context) (*harnessCopy, error)
 }
 
+// Whether args mean the files as they are now, which are the copy's. An older version or another branch is the repository's.
 func (*harnessCopyRepo) isCopied(args *EvsReadArgs) bool {
 	return args.Version == 0 && args.RefId == nil && len(args.RefName) == 0
 }
 
+// The copy's files, or the repository's at another version or branch.
 func (self *harnessCopyRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if !self.isCopied(args) {
 		return self.harnessEvsRepo.List(ctx, args)
@@ -292,6 +295,7 @@ func (self *harnessCopyRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsL
 	return listing, nil
 }
 
+// The copy's file, or the repository's at another version or branch.
 func (self *harnessCopyRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	if !self.isCopied(args) {
 		return self.harnessEvsRepo.ReadHead(ctx, args, out)
@@ -335,6 +339,7 @@ func (self *harnessCopyRepo) ReadHead(ctx context.Context, args *EvsReadArgs, ou
 	return info, err
 }
 
+// A copy's change waits for no queue: the file is as ReadHead gives it.
 func (self *harnessCopyRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	if !self.isCopied(args) {
 		return self.harnessEvsRepo.ReadQueued(ctx, args, out)
@@ -381,6 +386,7 @@ func (self *harnessCopy) walk(ctx context.Context, folder string, visit func(nam
 	return nil
 }
 
+// What the listing of a repository calls it.
 func harnessCopyKind(info fs.FileInfo) string {
 	switch {
 	case info.IsDir():
@@ -389,64 +395,6 @@ func harnessCopyKind(info fs.FileInfo) string {
 		return "link"
 	}
 	return "file"
-}
-
-// See rgNamesSource.
-func (self *harnessCopyRepo) RgFileNames(ctx context.Context, ref []byte, git bool, visit func(string, string, uint64, bool, bool)) (Id, uint64, string, error) {
-	if len(ref) != 0 {
-		source, ok := self.harnessEvsRepo.(rgNamesSource)
-		if !ok {
-			return Id{}, 0, "", errHarnessEvsUnavailable
-		}
-		return source.RgFileNames(ctx, ref, git, visit)
-	}
-	copied, err := self.open(ctx)
-	if err != nil {
-		return Id{}, 0, "", err
-	}
-	defer copied.Close()
-	return Id{}, 0, "", copied.walk(ctx, "", func(name string, info fs.FileInfo) error {
-		visit(name, harnessCopyKind(info), 0, copied.untrusted, false)
-		return nil
-	})
-}
-
-// See rgVersionsSource.
-func (self *harnessCopyRepo) RgFileVersions(ctx context.Context, ref []byte, refId Id, head uint64, names []string) (map[string]*RgFileVersion, error) {
-	if len(ref) != 0 {
-		source, ok := self.harnessEvsRepo.(rgVersionsSource)
-		if !ok {
-			return nil, errHarnessEvsUnavailable
-		}
-		return source.RgFileVersions(ctx, ref, refId, head, names)
-	}
-	copied, err := self.open(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer copied.Close()
-	versions := map[string]*RgFileVersion{}
-	for _, name := range names {
-		if info, err := copied.Lstat(name); err == nil && !info.IsDir() {
-			versions[name] = &RgFileVersion{ByteCount: info.Size(), Link: info.Mode()&fs.ModeSymlink != 0, TimeMs: info.ModTime().UnixMilli()}
-		}
-	}
-	return versions, nil
-}
-
-// See rgVersionsSource. A copy's file has the time of its last change alone.
-func (self *harnessCopyRepo) RgCreatedTimeMs(ctx context.Context, ref []byte, name string) (int64, error) {
-	if len(ref) != 0 {
-		if source, ok := self.harnessEvsRepo.(rgVersionsSource); ok {
-			return source.RgCreatedTimeMs(ctx, ref, name)
-		}
-		return 0, errHarnessEvsUnavailable
-	}
-	versions, err := self.RgFileVersions(ctx, ref, Id{}, 0, []string{name})
-	if err != nil || versions[name] == nil {
-		return 0, err
-	}
-	return versions[name].TimeMs, nil
 }
 
 // What a search for names asks a repository, whose index holds nothing of a copy.
@@ -471,6 +419,7 @@ func (self *harnessCopyRepo) FileNames(ctx context.Context, ref []byte, git bool
 	})
 }
 
+// A repository that lists all its files' names at once.
 type fileNamesSource interface {
 	FileNames(ctx context.Context, ref []byte, git bool) (*FileNames, error)
 }

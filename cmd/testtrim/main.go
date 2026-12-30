@@ -5,9 +5,11 @@
 //	go test -c -vet=off -overlay <overlay.json> -o <program> <package folder>
 //
 // Kept are the wanted files, and from there each file that declares a name which a kept one uses, or a method that one
-// calls or that an interface of the package may ask of a kept type. Build tags count for nothing: a file is needed or not
-// whatever it says it is built for. A file too few is told by the build, which then lacks a name. What was left out is counted, and named with its
-// tests in <overlay.json>.left-out: a test that isn't in the program didn't run, and has not passed.
+// calls or that an interface of the package may ask of a kept type. So is a file whose init sets up the package itself and
+// names nothing of the tests', or gives a value to a variable of a kept file: no name tells of it, and a test would hang or
+// fail without it. Build tags count for nothing: a file is needed or not whatever it says it is built for. A file too few is
+// told by the build, which then lacks a name. What was left out is counted, and named with its tests in
+// <overlay.json>.left-out: a test that isn't in the program didn't run, and has not passed.
 //
 // Without -vet=off the go command reads the whole package a second time. No file of the package is changed.
 //
@@ -58,6 +60,8 @@ type testFile struct {
 	// Its tests, the names that it uses and doesn't declare, and those that it calls or reads of something.
 	tests, uses, selects map[string]bool
 	hasTestMain          bool
+	// What the init functions name, by a selector or without, and what they give a value to. Nil where there is none.
+	inits, initSets map[string]bool
 	// It is of the package's second one, <name>_test, which has what the first one's test files export by a selector.
 	isOutside bool
 }
@@ -176,6 +180,9 @@ func (self *testPackage) read(path string) error {
 					self.methods[of] = append(self.methods[of], &testMethod{name: name, file: file})
 				}
 				continue
+			case name == "init":
+				file.readInit(declared)
+				continue
 			case name == "TestMain":
 				file.hasTestMain = true
 			case strings.HasPrefix(name, "Test"):
@@ -205,6 +212,28 @@ func (self *testPackage) read(path string) error {
 		file.uses[name.Name] = true
 	}
 	return nil
+}
+
+func (self *testFile) readInit(declared *ast.FuncDecl) {
+	if self.inits == nil {
+		self.inits, self.initSets = map[string]bool{}, map[string]bool{}
+	}
+	ast.Inspect(declared.Body, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.Ident:
+			self.inits[node.Name] = true
+		case *ast.AssignStmt:
+			for _, set := range node.Lhs {
+				switch set := set.(type) {
+				case *ast.Ident:
+					self.initSets[set.Name] = true
+				case *ast.SelectorExpr:
+					self.initSets[set.Sel.Name] = true
+				}
+			}
+		}
+		return true
+	})
 }
 
 func (self *testPackage) declare(name string, file *testFile) {
@@ -269,8 +298,30 @@ func (self *testPackage) want(wanted []string) error {
 
 // Keeps what the kept files need, until nothing more is.
 func (self *testPackage) follow() {
-	for self.followNames() || self.followMethods() {
+	for self.followNames() || self.followMethods() || self.followInits() {
 	}
+}
+
+func (self *testPackage) followInits() bool {
+	hasMore := false
+	for _, file := range self.files {
+		if file.inits == nil || self.kept[file] {
+			continue
+		}
+		isForTests, isAsked := false, false
+		for name := range file.inits {
+			for _, isOutside := range []bool{false, true} {
+				declaring := self.declaring[testName{name: name, isOutside: isOutside}]
+				isForTests = isForTests || len(declaring) != 0
+				isAsked = isAsked || file.initSets[name] && slices.ContainsFunc(declaring, func(other *testFile) bool { return self.kept[other] })
+			}
+		}
+		if !isForTests || isAsked {
+			self.keep(file)
+			hasMore = true
+		}
+	}
+	return hasMore
 }
 
 func (self *testPackage) followNames() bool {

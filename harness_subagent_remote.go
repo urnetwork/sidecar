@@ -128,6 +128,8 @@ func (self *Harness) StartRemoteSubagent(ctx context.Context, start *HarnessRemo
 	if start == nil || start.Asker == nil || start.On == "" || start.Model == "" || start.Task == "" || start.Authorize == nil {
 		return nil, ErrHarnessSubagentInvalid
 	}
+	// an agent's words aren't ours there either
+	task := harnessQuoteOwnLines(start.Task)
 	asker := start.Asker.clone()
 	runs := []Id{}
 	if asker.RunId != nil {
@@ -150,7 +152,7 @@ func (self *Harness) StartRemoteSubagent(ctx context.Context, start *HarnessRemo
 	if err != nil {
 		return nil, err
 	}
-	fields := &protocol.SendFields{Text: start.Task, Model: start.Model,
+	fields := &protocol.SendFields{Text: task, Model: start.Model,
 		Budget: &protocol.BudgetFields{Period: approvalComputeBudgetPeriodRun, Amount: budget.capNanoUsd}}
 	if asker.AgentId != nil {
 		fields.Budget.AgentId = asker.AgentId.Bytes()
@@ -169,7 +171,7 @@ func (self *Harness) StartRemoteSubagent(ctx context.Context, start *HarnessRemo
 		target: target, reach: reach, budget: budget, finished: make(chan struct{}),
 		watch: newHarnessRemoteWatch(self.clock, 0)}
 	use := &harnessRemoteSubagentUse{action: action,
-		run: func(ctx context.Context) error { return subagent.start(ctx, start.Model, start.Task) },
+		run: func(ctx context.Context) error { return subagent.start(ctx, start.Model, task) },
 		// the call that asked went away while its use was taken: nobody would ever wait on the run
 		undo: func() { subagent.Stop(context.WithoutCancel(ctx)) }}
 	if err := use.authorize(ctx, start.Authorize); err != nil {
@@ -722,6 +724,7 @@ func (self *HarnessRemoteSubagent) Steer(ctx context.Context, text string, follo
 	if err := self.marksHold(); err != nil {
 		return err
 	}
+	text = harnessQuoteOwnLines(text)
 	fields := &protocol.SendFields{TargetAgentId: self.child.registration.Agent.Bytes(), Text: text, Mode: harnessRemoteSteerMode}
 	if followUp {
 		fields.Mode = approvalComputeSendModeFollowUp

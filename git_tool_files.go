@@ -38,6 +38,8 @@ var gitFilesReads = []string{"log", "show", "diff", "grep"}
 // The flags of a status that prints nothing of a worktree without changes.
 var gitShortStatusFlags = []string{"-s", "--short", "--porcelain", "--porcelain=v1", "--porcelain=v2", "-z"}
 
+// Answers git for a repository of files, whose every change is already saved: its history for a command that reads, what git
+// says where nothing is left to do, or why git can't do more there.
 func (self *GitTool) filesAnswer(ctx context.Context, call *HarnessCall, repoId Id, prefix string, parsed *GitParsedArgs) (*HarnessToolResult, error) {
 	network := self.harness.network
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())

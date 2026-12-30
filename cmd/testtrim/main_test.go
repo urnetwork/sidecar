@@ -14,19 +14,22 @@ import (
 )
 
 // A package whose tests need each other's files by a function, a type, a method of a test's type, called or for an
-// interface, and one of the package's.
+// interface, one of the package's, and by what is set up before any test: the package, and a variable of theirs.
 func newTestPackage(t *testing.T) string {
 	t.Helper()
 	folder := t.TempDir()
 	for name, text := range map[string]string{
 		"go.mod":         "module shed\n\ngo 1.24\n",
-		"shed.go":        "package shed\n\ntype Shed struct{ lamps int }\n\ntype Tallier interface{ Tally() int }\n",
-		"lamp_test.go":   "package shed\n\nimport \"testing\"\n\nfunc TestLamp(t *testing.T) {\n\tif newWorld().shed.count() != 2 {\n\t\tt.Error(\"no lamps\")\n\t}\n}\n",
+		"shed.go":        "package shed\n\ntype Shed struct{ lamps int }\n\ntype Tallier interface{ Tally() int }\n\nvar isLit bool\n\nfunc Light() { isLit = true }\n",
+		"light_test.go":  "package shed\n\nfunc init() { Light() }\n",
+		"given_test.go":  "package shed_test\n\nimport \"shed\"\n\nfunc init() { shed.OilForTest = func() int { return 3 } }\n",
+		"note_test.go":   "package shed\n\nfunc init() { note(twine) }\n\nfunc note(string) {}\n\nconst twine = \"red\"\n",
+		"lamp_test.go":   "package shed\n\nimport \"testing\"\n\nfunc TestLamp(t *testing.T) {\n\tif newWorld().shed.count() != 2 || !isLit || OilForTest() != 3 {\n\t\tt.Error(\"no lamps\")\n\t}\n}\n",
 		"world_test.go":  "package shed\n\ntype world struct{ shed *Shed }\n\nvar _ Tallier = (*world)(nil)\n\nfunc newWorld() *world {\n\tself := &world{}\n\tself.fill()\n\treturn self\n}\n",
 		"fill_test.go":   "package shed\n\nfunc (self *world) fill() { self.shed = &Shed{lamps: 2} }\n",
 		"tally_test.go":  "package shed\n\nfunc (self *world) Tally() int { return 2 }\n",
 		"count_test.go":  "package shed\n\nfunc (self *Shed) count() int { return self.lamps }\n",
-		"export_test.go": "package shed\n\nvar LampsForTest = 2\n",
+		"export_test.go": "package shed\n\nvar LampsForTest = 2\n\nvar OilForTest func() int\n",
 		"out_test.go":    "package shed_test\n\nimport (\n\t\"testing\"\n\n\t\"shed\"\n)\n\nfunc TestOut(t *testing.T) {\n\tif shed.LampsForTest != 2 {\n\t\tt.Error(\"no lamps\")\n\t}\n}\n",
 		"rope_test.go":   "package shed\n\nimport \"testing\"\n\nfunc TestRope(t *testing.T) { t.Error(\"not wanted\") }\n\nfunc TestTwine(t *testing.T) {}\n",
 		"ladder_test.go": "package shed\n\nfunc (self *ladder) count() int { return 3 }\n\ntype ladder struct{}\n",
@@ -45,7 +48,7 @@ func TestTrimKeepsWhatATestNeeds(t *testing.T) {
 		folder := newTestPackage(t)
 		overlay := filepath.Join(t.TempDir(), "overlay.json")
 		stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
-		if status := run(append([]string{folder, overlay}, wanted...), stdout, stderr); status != 0 || !strings.HasPrefix(stdout.String(), "left out: 2 test files with 2 tests, ") {
+		if status := run(append([]string{folder, overlay}, wanted...), stdout, stderr); status != 0 || !strings.HasPrefix(stdout.String(), "left out: 3 test files with 2 tests, ") {
 			t.Fatalf("%d %s%s", status, stdout, stderr)
 		}
 		data, err := os.ReadFile(overlay)
@@ -65,11 +68,11 @@ func TestTrimKeepsWhatATestNeeds(t *testing.T) {
 				names = append(names, name)
 			}
 		}
-		if slices.Sort(names); !slices.Equal(names, []string{"ladder_test.go", "rope_test.go"}) {
+		if slices.Sort(names); !slices.Equal(names, []string{"ladder_test.go", "note_test.go", "rope_test.go"}) {
 			t.Errorf("%s: left out %v", wanted, names)
 		}
 		left, err := os.ReadFile(overlay + ".left-out")
-		if err != nil || !strings.HasSuffix(string(left), "\nladder_test.go: \nrope_test.go: TestRope TestTwine\n") {
+		if err != nil || !strings.HasSuffix(string(left), "\nladder_test.go: \nnote_test.go: \nrope_test.go: TestRope TestTwine\n") {
 			t.Errorf("the list: %s, %v", left, err)
 		}
 		command := exec.CommandContext(t.Context(), "go", "test", "-vet=off", "-overlay", overlay, "-v", ".")

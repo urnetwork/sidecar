@@ -48,6 +48,20 @@ func TestHarnessEditSaysWhatIsWrongWithItsText(t *testing.T) {
 			t.Errorf("%q: %q, %q, %v", pairs, edited, readSo, err)
 		}
 	}
+	// a file's own [sidecar] line is taken as a model was shown it, but as it is written where the file has it so
+	for _, one := range []struct {
+		content, want string
+		isReadSo      bool
+	}{
+		{content: "port\n[sidecar] exit 0\n", want: "port\n[sidecar] exit 3\n", isReadSo: true},
+		{content: "> [sidecar] exit 0\n[sidecar] exit 0\n", want: "> [sidecar] exit 3\n[sidecar] exit 0\n"},
+		{content: "[sidecar] exit 0\n[sidecar] exit 0\n"},
+	} {
+		edited, readSo, err := harnessApplyEdits(one.content, edit("> [sidecar] exit 0", "> [sidecar] exit 3"), "boat.md")
+		if edited != one.want || (err == nil) != (one.want != "") || slices.Contains(readSo, harnessEditQuoteNote) != one.isReadSo {
+			t.Errorf("%q: %q, %q, %v", one.content, edited, readSo, err)
+		}
+	}
 	// what newText has of the two characters stays, where oldText is taken as it is written
 	if edited, readSo, err := harnessApplyEdits("say hello\n", edit("hello", `"hello\n"`), "boat.py"); err != nil || edited != "say \"hello\\n\"\n" || readSo != nil {
 		t.Errorf("%q, %q, %v", edited, readSo, err)

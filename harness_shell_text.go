@@ -13,43 +13,16 @@
 //
 // What was printed comes first, as it is. How it ended stands there where it failed, printed nothing or wrote to standard
 // error, whose lines follow. Then what we say of it: each of our lines begins with [sidecar] or stands indented below one
-// that does, and a line of a program or a file that begins so is quoted, so that none can pass for ours. The UI and the
-// record have the members by themselves.
+// that does, and a line of a program or a file that begins so is quoted, so that none can pass for ours
+// (harness_own_lines.go). The UI and the record have the members by themselves.
 
 package sidecar
 
 import (
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 )
-
-const harnessOwnLinePrefix = "[sidecar]"
-
-var harnessOwnLinePattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` + regexp.QuoteMeta(harnessOwnLinePrefix) + `)`)
-})
-
-// text of a program or a file, each line of it that looks like one of ours quoted.
-func harnessQuoteOwnLines(text string) string {
-	if !strings.Contains(text, harnessOwnLinePrefix) {
-		return text
-	}
-	return harnessOwnLinePattern().ReplaceAllString(text, "${1}> ${2}")
-}
-
-// What we say, of one line or more, marked as ours. A line that begins with a blank belongs to the one above it.
-func harnessOwnLines(note string) string {
-	lines := strings.Split(note, "\n")
-	for i, line := range lines {
-		if i == 0 || line != "" && line[0] != ' ' {
-			lines[i] = harnessOwnLinePrefix + " " + line
-		}
-	}
-	return strings.Join(lines, "\n")
-}
 
 // What a command printed, how it ended ("exit 1") where that has to be said, and what we say of it.
 type harnessPrintedText struct {
@@ -75,7 +48,7 @@ func (self *harnessPrintedText) text() string {
 		parts = append(parts, harnessOwnLines(self.End))
 	}
 	if self.Stderr != "" {
-		parts = append(parts, harnessQuoteOwnLines(self.Stderr))
+		parts = append(parts, harnessQuoteBelowOwnLine(self.Stderr))
 	}
 	for _, note := range self.Notes {
 		if note != "" {

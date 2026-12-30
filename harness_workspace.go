@@ -498,7 +498,7 @@ func (self *harnessWorkspace) walkFS() fs.FS {
 	if self.container != nil {
 		return self.container
 	}
-	return harnessListedFS{self.root.FS()}
+	return harnessListedFS{FS: self.root.FS()}
 }
 
 // All that the workspace holds, the working copies too.
@@ -527,6 +527,7 @@ type harnessListedFS struct {
 	fs.FS
 }
 
+// The root's entries leave out the folder of the working copies.
 func (self harnessListedFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	entries, err := fs.ReadDir(self.FS, name)
 	if name == "." {
@@ -535,12 +536,16 @@ func (self harnessListedFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return entries, err
 }
 
+// See fs.StatFS.
 func (self harnessListedFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(self.FS, name) }
 
+// See fs.ReadLinkFS.
 func (self harnessListedFS) Lstat(name string) (fs.FileInfo, error) { return fs.Lstat(self.FS, name) }
 
+// See fs.ReadLinkFS.
 func (self harnessListedFS) ReadLink(name string) (string, error) { return fs.ReadLink(self.FS, name) }
 
+// See fs.ReadFileFS.
 func (self harnessListedFS) ReadFile(name string) ([]byte, error) { return fs.ReadFile(self.FS, name) }
 
 // Restore the absence of a file created by a slice or a child whose work is

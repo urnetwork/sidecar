@@ -341,6 +341,7 @@ type harnessThreadLeft struct {
 	Blocks        bool     `json:"blocks,omitempty"`
 }
 
+// Unfinished work as the tools show it.
 func harnessThreadsLeftOf(views []*HarnessThreadView) []*harnessThreadLeft {
 	left := []*harnessThreadLeft{}
 	for _, view := range views {
@@ -380,7 +381,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, err
 	}
-	spec := &HarnessLaunchSpec{Deadline: time.Time(in.Deadline), AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
+	spec := &HarnessLaunchSpec{Deadline: time.Time(in.Deadline), AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: harnessQuoteOwnLines(in.Instructions), Tools: in.Tools, Where: in.Where}
 	if in.Budget != nil {
 		spec.Budget = &HarnessBudget{DayNanoUsd: harnessNanoUsdOf(in.Budget.Day), MonthNanoUsd: harnessNanoUsdOf(in.Budget.Month),
 			RunNanoUsd: harnessNanoUsdOf(in.Budget.Run)}
@@ -454,6 +455,8 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 		}
 	}
 	origin := HarnessRunOrigin(call.Run().Id(), caller.id, !typed && call.Run().Tainted()).workOf(caller)
+	// an agent's words aren't ours, whatever they were copied from
+	in.Text = harnessQuoteOwnLines(in.Text)
 	mode := in.Mode
 	switch mode {
 	case "", harnessAgentPromptModePrompt:

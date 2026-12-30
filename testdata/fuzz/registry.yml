@@ -552,3 +552,11 @@ rows:
       - {name: FuzzWord, package: filedoc}
       - {name: FuzzPicture, package: filedoc}
       - {name: FuzzPdf, package: filedoc}
+
+  - id: shell-scripts
+    spec: "DESIGN-COMPUTE.md 61.5 (INTEGRATION.md SHL-22): FuzzScript and FuzzSplicedScript, random scripts run by ur bash over files in memory, each ending by itself within its limits and by no panic of ours or of the interpreter's"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzScript, package: bash, seeds: [testdata/compat]}
+      - {name: FuzzSplicedScript, package: bash, seeds: [testdata/compat]}

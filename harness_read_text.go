@@ -44,46 +44,46 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 	}
 	at := strings.IndexByte(result.Text, '{')
 	if result.answerKind == "" || at < 0 {
-		return result.Text
+		return result.shownText()
 	}
 	if result.answerKind == harnessAnswerCommand {
 		out := &harnessBashResult{}
 		if json.Unmarshal([]byte(result.Text[at:]), out) != nil {
-			return result.Text
+			return result.shownText()
 		}
 		return result.Text[:at] + out.text()
 	}
 	if result.answerKind == harnessAnswerHistory {
 		if text := self.historyText(ctx, call, result.Text[at:]); text != "" {
-			return result.Text[:at] + text
+			return harnessQuoteOwnLines(result.Text[:at] + text)
 		}
-		return result.Text
+		return result.shownText()
 	}
 	envelope := &harnessDesignEnvelope{}
 	if json.Unmarshal([]byte(result.Text[at:]), envelope) != nil || envelope.MarkerBroken {
-		return result.Text
+		return result.shownText()
 	}
 	if result.answerKind == harnessAnswerChange {
 		out := &harnessEvsWriteOut{}
 		if json.Unmarshal(envelope.Data, out) != nil {
-			return result.Text
+			return result.shownText()
 		}
 		if text := out.changeText(); text != "" {
 			return result.Text[:at] + harnessOwnLines(text)
 		}
-		return result.Text
+		return result.shownText()
 	}
 	text, notes, guidance := "", "", ""
 	if result.answerKind == harnessAnswerFolder {
 		out := &harnessEvsListOut{}
 		if json.Unmarshal(envelope.Data, out) != nil || slices.ContainsFunc(out.Entries, func(entry *harnessEvsEntryOut) bool { return entry.Held }) {
-			return result.Text
+			return result.shownText()
 		}
 		text, notes, guidance = out.names(), out.holds(), out.Guidance
 	} else {
 		out := &harnessEvsReadOut{}
 		if json.Unmarshal(envelope.Data, out) != nil || out.Held || out.Encoding != "utf-8" || out.State != "kept" {
-			return result.Text
+			return result.shownText()
 		}
 		text, notes, guidance = out.Content, self.fileNotes(ctx, call, out), out.Guidance
 		if result.Trust == HarnessToolUntrusted {
@@ -99,7 +99,7 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 		}
 	}
 	if guidance != "" {
-		parts = append(parts, harnessOwnLinePrefix+" What its repository says to whoever works in it:", harnessQuoteOwnLines(guidance))
+		parts = append(parts, harnessOwnLinePrefix+" What its repository says to whoever works in it:", harnessQuoteBelowOwnLine(guidance))
 	}
 	return result.Text[:at] + strings.Join(parts, "\n")
 }
