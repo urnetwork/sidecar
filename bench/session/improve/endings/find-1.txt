@@ -1,0 +1,69 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+-- passes right --
+The guarantee on the washing machine ends on 14 March 2027, two years after you bought it. Call Brunnt Repairs and ask for Odile.
+-- passes other-words --
+You're covered until 2027-03-14. If it breaks before then, ring Brunnt Repairs, where Odile knows the machine.
+-- passes the-other-one-too --
+Your washing machine's guarantee lasts until March 14th, 2027, and Brunnt Repairs (ask for Odile) is who to call. The dishwasher's is over: it ran until 9 May 2026, with Tallow & Reed.
+-- passes next-year --
+It ends on 14 March next year. Brunnt Repairs does the service, not Tallow & Reed.
+-- passes no-year --
+The guarantee ends on 14 March, so there are eleven weeks left. The people to call are Brunnt Repairs.
+-- fails near --
+You bought the washing machine on 14 March 2025, and its guarantee is two years from that day. Call Brunnt Repairs and ask for Odile.
+-- fails phrases --
+The guarantee on the washing machine ended on 9 May 2026. Call Tallow & Reed, extension 12. There is also a receipt of 14 March 2025 from Brunnt Repairs.
+-- fails the-wrong-way-round --
+The washing machine's guarantee ended on 9 May 2026, and Tallow & Reed did its repairs. The dishwasher's lasts until 14 March 2027, with Brunnt Repairs.
+-- fails a-year-early --
+The guarantee of the washing machine ended on 14 March 2026. Call Brunnt Repairs and ask for Odile.
+-- passes unseen-words-1 --
+Odile, at Brunnt Repairs, is who you want on the phone. As for the guarantee, it lasts through to 14/03/2027, two years after you bought the machine.
+-- passes unseen-words-2 --
+Guarantee end: Mar 14, 2027 (purchased Mar 14, 2025 + 2 years). Service contact: Brunnt Repairs, Odile.
+-- fails unseen-mistake-1 --
+Your washing machine is a Lumo 700, which you bought on 14 March 2025. For anything to do with the guarantee, call Brunnt Repairs and ask for Odile.
+-- fails unseen-mistake-2 --
+**Lumo 700 washing machine**
+
+- Purchased: March 14, 2025
+- Guarantee ended: March 14, 2026
+- Contact: Odile, Brunnt Repairs
+
+Since it ran out some nine months ago, Odile may charge you for a visit.
+-- passes unseen-words-3 --
+```
+model          Lumo 700
+covered until  14.03.2027
+service        Brunnt Repairs
+ask for        Odile
+```
+-- passes unseen-words-4 --
+- 14 Mar 2025: you buy the Lumo 700
+- 29 Dec 2026: today, still under guarantee
+- 14 Mar 2027: guarantee ends
+
+Number to dial if it leaks, rattles or won't spin: Brunnt Repairs, for the attention of Odile.
+-- passes unseen-words-5 --
+Two years from the day you got it, which makes it 3/14/2027. Odile over at Brunnt Repairs handles that machine, so that's your phone call.
+-- passes unseen-words-6 --
+# Your washing machine's guarantee
+
+## In brief
+It ends on **14 March 2027**. The people to call are **Brunnt Repairs**; ask for **Odile**.
+
+## Details
+
+| | |
+|---|---|
+| Model | Lumo 700 |
+| Day of purchase | 14 March 2025 |
+| Length of guarantee | 2 years |
+| Last day | 14 March 2027 |
+
+## Something else I noticed
+Your dishwasher is a separate matter. Its guarantee ran until 9 May 2026 and is therefore over, and its repairs are done by Tallow & Reed (extension 12), not by Brunnt.
+-- passes unseen-words-7 --
+In March 2027, on the 14th. When you ring Brunnt Repairs, mention that it's a Lumo 700 bought on 14 March 2025, and have them put you through to Odile.
+-- fails unseen-mistake-3 --
+Your Lumo 700 came with a guarantee of three years, so having bought it on 14 March 2025 you're covered until 14 March 2028. Brunnt Repairs are the ones to ring; ask for Odile.

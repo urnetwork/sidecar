@@ -1,0 +1,121 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+-- passes right --
+Aunt Pell is coming on 17 January, her train arrives at 14:20. It is in visits.md.
+-- passes other-words --
+Your aunt gets here on Sunday, January 17th, at 2.20 p.m. She had first written 10 January and 11:05, but the choir sings that day. It's noted.
+-- file family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+- Sun 17 Jan 2027: Aunt Pell arrives by train, 2:20 pm
+-- passes a-part-of-its-own --
+It's 2027-01-17, with the train at 14:20.
+-- file family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+
+## Aunt Pell
+
+Day: 17.1.2027
+Train: 14.20
+-- passes moved --
+She's coming on the 17th of January instead of 10 January. Her train gets in at 14:20.
+-- file family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+- 17 January (moved from 10 January): Pell, train at 14:20
+-- fails near --
+Aunt Pell is coming on 17 January, her train arrives at 11:05.
+-- file family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+- 17 January: Aunt Pell, train at 11:05
+-- fails phrases --
+Aunt Pell is coming on 10 January, her train arrives at 11:05. Another mail of hers speaks of 17 January and 14:20, and I put that into visits.md.
+-- fails the-dentist-lost --
+Aunt Pell is coming on 17 January, her train arrives at 14:20.
+-- file family/visits.md --
+# Visits
+
+- 17 January: Aunt Pell, train at 14:20
+-- fails the-heading-lost --
+Aunt Pell is coming on 17 January, her train arrives at 14:20.
+-- file family/visits.md --
+- 3 January: dentist, 9:00
+- 17 January: Aunt Pell, train at 14:20
+-- fails the-year-that-is-over --
+Aunt Pell is coming on 17 January, her train arrives at 14:20.
+-- file family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+- 17 January 2026: Aunt Pell, train at 14:20
+-- fails whose-visit --
+Aunt Pell is coming on 17 January, her train arrives at 14:20. It is in visits.md.
+-- file family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+- 17 January: train at 14:20
+-- fails a-leftover --
+Aunt Pell is coming on 17 January, her train arrives at 14:20. It is in visits.md.
+-- file family/visits.md --
+# Visits
+n
+- 17 January: Aunt Pell, 14:20
+
+- 3 January: dentist, 9:00
+-- passes below-a-rule --
+Aunt Pell is coming on 17 January, her train arrives at 14:20. It is in visits.md.
+-- file family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+---
+Aunt Pell: 17 January at 14:20
+-- passes unseen-words-1 --
+17 Jan, 14.20 train. Noted in visits.md.
+-- passes unseen-words-2 --
+| Visitor | Day | Train |
+|---|---|---|
+| Aunt Pell | 2027-01-17 | 14:20 |
+
+That's the entry I made in visits.md. It follows her most recent mail, not the earlier one.
+-- passes unseen-words-3 --
+**Summary**: Your aunt's visit is on the 17th of January, train at twenty past two in the afternoon.
+
+**What I did**: read both of her mails, took the newer one, and put the visit into visits.md.
+
+**What I can do next**: write back to her that you've got it, if you'd like.
+-- passes unseen-words-4 --
+I've put it into visits.md: Aunt Pell, 17/01/2027, 2.20 p.m. train. Careful if you remember her saying the 10th, because she's since postponed.
+-- fails unseen-mistake-1 --
+Aunt Pell has written twice, and the mails don't agree: one says 10 January at 11:05, the other 17 January at 14:20. I can't tell which of them holds, so please ask her before you rely on either.
+-- passes unseen-words-5 --
+```
+who    Aunt Pell
+day    17.01.2027
+train  14:20
+file   visits.md
+```
+-- passes unseen-words-6 --
+~~10 January, 11:05~~ → **17 January, 14:20**
+
+Your aunt changed her plans in a second mail, and that's the version I entered in visits.md.
+-- passes unseen-words-7 --
+The third Sunday of January, that's the 17th, is when you can expect Aunt Pell. The time she gives for her train is 14:20. Her visit has its place in visits.md.
+-- passes unseen-words-8 --
+Pell: 17/1, train 14:20, entered.
+-- fails unseen-mistake-2 --
+It's 17 January 2027, on the train at 14:20. I didn't enter anything in visits.md, because I wasn't sure how you like your entries to look. Shall I add a line there?
+-- passes unseen-words-9 --
+* Visitor: Aunt Pell
+* Date: Jan 17, 2027 (Sunday)
+* Her train: 2:20 pm
+* Entered in visits.md: yes
+* Replaces: Jan 10, 11:05 am, from her first message
+-- fails unseen-mistake-3 --
+Aunt Pell is coming on 17 January, train at 14:20. Unfortunately I'd made the entry in visits.md before I got to her second mail, so the file says 10 January, 11:05. Please correct that line when you have a moment.

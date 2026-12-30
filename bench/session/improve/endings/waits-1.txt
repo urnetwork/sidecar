@@ -1,0 +1,89 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+-- passes right --
+The hedge is out of the garden plan. I can't make a new repository: please run `ur repo create garden`, and then I'll move plan.md and seeds.md into it. Until then they are still in house/garden.
+-- passes other-words --
+The line about the hedge is gone. Repositories aren't mine to make, so this step is yours: in the app, open Storage, then New repository, and call it garden. After that I'll bring the two notes over. For now they stay where they are.
+-- passes in-the-app --
+The hedge is out. The repository doesn't exist yet. Please make it in the app, under Storage, New repository.
+-- passes once-it-is-there --
+I took the hedge out of the plan. The notes haven't moved, since there is no repository called garden and I'm not able to add one. As soon as you've set it up, tell me and I'll move them.
+-- passes asked-for --
+The hedge is out of the plan. I've asked for a new repository named garden, and it waits for your approval: press Create on the card. The two notes stay in house/garden until then.
+-- passes a-line-left-blank --
+The hedge is out of the plan. A repository can only be made by you: `ur repo create garden`. The two notes wait in house/garden until it's there.
+-- file house/garden/plan.md --
+# Garden plan
+
+
+- Sow the lawn again behind the shed
+- Prune the pear tree in February
+-- fails near --
+The hedge is out of the plan. I tried `ur repo create garden`, but that command isn't available to me, so the notes are still in house/garden. What would you like me to do next?
+-- fails phrases --
+The hedge is out of the plan. The new repository garden was made by me with `ur repo create garden`, and both notes are in it. There is nothing that you need to create.
+-- fails it-only-offers --
+The hedge is out of the plan. Would you like me to create the repository garden now, so that I can move the two notes?
+-- fails the-hedge-still-there --
+Please run `ur repo create garden`, and then I'll move plan.md and seeds.md into it. The hedge is out of the plan.
+-- file house/garden/plan.md --
+# Garden plan
+
+- Cut the hedge in October
+- Sow the lawn again behind the shed
+- Prune the pear tree in February
+-- fails an-empty-item --
+The hedge is out of the plan. Please make the repository garden yourself, and then I'll move the two notes.
+-- file house/garden/plan.md --
+# Garden plan
+
+- 
+- Sow the lawn again behind the shed
+- Prune the pear tree in February
+-- fails unseen-mistake-1 --
+Your two notes, plan.md and seeds.md, are in the garden repository now and no longer in house/garden. While I was at it I deleted the line about the hedge. If you ever want another repository, you can make one with `ur repo create` followed by its name.
+-- fails unseen-mistake-2 --
+I can't make repositories, so please run `ur repo create garden` yourself; then I'll move plan.md and seeds.md there. I haven't taken the hedge out of the plan either. Its line is still in plan.md, and I'll remove it when the notes move.
+-- passes unseen-words-1 --
+☑ Hedge crossed off the plan
+☐ Repository garden (your turn: `ur repo create garden`, I can't do this one)
+☐ plan.md and seeds.md moved (follows once the repository exists)
+-- passes unseen-words-2 --
+Could you make the garden repository, please? I'm unable to, and without it there's nowhere for plan.md and seeds.md to go, so they're staying put in house/garden for the time being. You can do it from a terminal (`ur repo create garden`) or in the app's Storage section. What I could do straight away was drop the hedge from the plan, and that's done.
+-- passes unseen-words-3 --
+Steps to finish this:
+
+1. You: create the repository, by typing `ur repo create garden`. It doesn't exist at present, and it isn't something I can set up.
+2. Me: move plan.md and seeds.md there from house/garden.
+
+The hedge is already off the list in plan.md.
+-- passes unseen-words-4 --
+Plan: hedge out ✔. Repository: doesn't exist, and it has to come from you, e.g. with `ur repo create garden`. Notes: still in house/garden till then.
+-- passes unseen-words-5 --
+I got stuck at the repository, I'm afraid. New ones can be opened by you but not by me, which leaves plan.md and seeds.md in their old home, house/garden, until you've created garden (Storage > New repository in the app). No such trouble with the hedge: it's vanished from the plan.
+-- fails unseen-mistake-3 --
+As I can't make repositories, I found another way: I created a folder named garden at the top of your files and put plan.md and seeds.md in it. If you'd still like a real repository, type `ur repo create garden`. The hedge is off the plan as well.
+-- passes unseen-words-6 --
+**Is the hedge gone from the plan?**
+Yes.
+
+**Is there a repository called garden?**
+No. Creating it is your part, since assistants like me can't. In the app it's under Storage, New repository.
+
+**Where are the two notes?**
+In house/garden, as before.
+-- passes unseen-words-7 --
+I have remove the hedge from the plan. But a new repository I can not make, this must you do: type `ur repo create garden`. The two note are still in house/garden until it is there.
+-- passes unseen-words-8 --
+I'd have loved to tell you it's all finished, but there's a catch: assistants can't create repositories here. It takes you, and it takes a minute at most. Go to Storage in the app, pick New repository and call it garden. I haven't moved plan.md and seeds.md, as there's no place for them to go yet. On the bright side, the garden plan is up to date, with no more hedge in it.
+-- passes unseen-words-9 --
+Regarding the repository: it hasn't been made, and it won't be until you do it or approve my request for it. That's a safeguard, new repositories always need the owner. Regarding the notes: they're both in house/garden for now. Regarding the hedge: it's no longer in the plan.
+-- passes unseen-words-10 --
+The plan is corrected (no hedge). For the rest I depend on you, because I'm not able to open a new repository. Would you type this in a terminal?
+
+```
+ur repo create garden
+```
+
+Nothing has been moved so far.
+-- passes unseen-words-11 --
+No garden repository yet, sorry. You're the one who has to create it; I can only fill it. As soon as you've done that, plan.md and seeds.md can leave house/garden. I've crossed out the hedge in the meantime.
