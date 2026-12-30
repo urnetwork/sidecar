@@ -529,7 +529,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
 The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) and the help of
-every command (§7.11) SHL-1 to SHL-20 and SHL-22. All are the
+every command (§7.11) SHL-1 to SHL-22. All are the
 repository's own Go tests too.
 
 `ur tun`'s root helper (DESIGN.md §17.11.1) adds TUN-1 to TUN-13. TUN-1 to TUN-10 are the repository's own Go tests, which need no
@@ -1639,6 +1639,7 @@ parentheses.
 | [SHL-18](#shl-18) | A shell to type in | P1 | third pass, on M13a | package tests |
 | [SHL-19](#shl-19) | Every command tells what it does, and plain `ur` is that alone | P1 | third pass, on M13a | package tests |
 | [SHL-20](#shl-20) | A calculator that never guesses | P1 | third pass, on M13a | package tests |
+| [SHL-21](#shl-21) | An agent asks for a repository | P0 | third pass, on M13a | package tests |
 | [SHL-22](#shl-22) | A fault of ours ends one script | P0 | third pass, on M13a | package tests |
 | [TUN-1](#tun-1) | Two requests, and nothing else | P0 | this release, on M6 | package tests |
 | [TUN-2](#tun-2) | Its own bounds | P0 | this release, on M6 | package tests |
@@ -2047,6 +2048,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-267 | A tool shows what it changed, and a search in vain what is near | [SKL-21](#skl-21) |
 | CO-269 | A line of a table has its columns, and files that look alike say what sets them apart | [SKL-21](#skl-21) |
 | CO-273 | Git finds a repository by its folder's own `.git/config` | [SHL-14](#shl-14) |
+| CO-276 | An agent asks for a new repository, and the person makes it | [SHL-21](#shl-21) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2991,7 +2993,7 @@ itself (10.1).
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
-| `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19), [SHL-20](#shl-20), [SHL-22](#shl-22) |
+| `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19), [SHL-20](#shl-20), [SHL-21](#shl-21), [SHL-22](#shl-22) |
 | `ur tun`'s root helper | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
@@ -3083,7 +3085,7 @@ version 0's.
 - TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SKL-1 to SKL-20 and SHL-1 to SHL-19 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+- SKL-1 to SKL-20 and SHL-1 to SHL-22 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
@@ -23508,6 +23510,16 @@ An agent's shell and an agent of ours are told the same, within three limits, ea
 **It holds when** — Every example of Microsoft's pages on the functions that `ur calc` has gives the answer of the page. A column is the same by its header, its letter and its range, from a file and from a pipe. What has two readings is refused with how each is written, and an unknown function, column or text is answered with what there is. Cells without a number are named beside the answer. A month after 31 January is the last day of February, an empty cell among days is no day of 1900, and today is the day that `date` has there
 
 *In* calc: `TestTheAnswersAreThoseOfMicrosoftsPages`, `TestDaysAreAddedToAsInExcel`, `TestDaysOfATableAreAddedTo`, `TestTodayIsTheDayOfAZone`, `TestAColumnByItsNameOrItsLetter`, `TestWhatIsUnclearIsAsked`, `TestOnlyTheRowsThatAWhereHoldsForCount`, `TestWhatIsLeftOutIsSaid`, `TestHostileExpressions`. *In* urbash/calc_test.go: `TestCalcInAScript`. *In* harness_ur_paths_test.go: `TestHarnessUrCalcIsAScript`. *In* cli/cmd_calc_test.go: `TestUrCalcHere`.
+
+<a id="shl-21"></a>
+
+##### SHL-21. An agent asks for a repository
+
+*P0 · third pass, on M13a · package tests · from CO-276; §16.3, §61.7*
+
+**It holds when** — `ur repo create attic` of an agent makes nothing and files one request with the name and what it is for. The person's yes makes it once, and the agent hears its path and kind. A no makes nothing and is said, and asking again opens no second card. A name that is taken is said without a card. The answer to a request that waits begins with that nothing is made yet, in a script as in ur's own tool, and the look before the run's end names it where the last message doesn't. A run that had read from outside before it asked says what on the card. A name has one card in a run whatever it reads or says, and only so many requests wait at once. What is made has the name of the card to the letter, and gives the agent no right that it didn't have. Of two agents that ask for one name both hear of the one repository. What the person makes in their own way, under another name or for Git, answers the request too. A repository that isn't there is named by every tool that was to make something in it, with what the caller can do
+
+*In* harness_tool_repository_test.go: `TestAgentAsksForARepository`, `TestAgentHearsTheNoToARepository`, `TestAgentHearsOfARepositoryMadeInThePersonsWay`, `TestTwoAgentsAskForOneRepository`, `TestAgentIsRefusedARepositoryWithoutACard`, `TestAgentAsksForSoManyRepositories`, `TestRepositoryOfAYesIsMadeOnce`, `TestMakeAskedRepository`, `TestWaitForARepositoryIsSaidFirst`, `TestLastMessageSaysThatARepositoryWaits`, `TestCardSaysWhereTheWishMayComeFrom`, `TestNoToARepositoryStands`, `TestSoManyRepositoriesWait`, `TestRepositoryHasTheNameOfItsCard`, `TestRepositoryGivesNoRights`, `TestRepositoryRequestOverTheRealGate`. *In* harness_copies_test.go: `TestFirstFileOfARepositoryMadeForGit`. *In* approval_repository_create_test.go: `TestRepositoryCreateReadsBack`. *In* repository_absent_test.go: `TestRepoAbsentWords`, `TestWriteIntoARepositoryThatIsNotThere`. *In* daemon_script_copy_test.go: `TestEmptyRepositoryMadeForGit`. *In* scriptevs/absent_test.go: `TestShellSaysWhatRepositoryIsMissing`.
 
 <a id="shl-22"></a>
 

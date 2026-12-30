@@ -4,11 +4,12 @@
 //
 //	facts     once a prompt, before a run ends by itself: the person's words again, and what is open by the record of its
 //	          calls and by the files as they are now, never a guess at what the person wanted. A last message with no word
-//	          in it; a change that was refused, that failed or that fitted nothing, with that file as it was
-//	          (harness_open_facts.go); work that isn't pushed; and a file for the person that stands in the agent's own
-//	          folder alone. A change that the person was asked about is no such fact: their no stands. A run with nothing
-//	          open pays nothing. One that was told in the middle of its work, since its message had no word in it, is told
-//	          once more at its end, of what is new since
+//	          in it; a repository that waits for the person's yes and that the last message says nothing of
+//	          (harness_repository_waits.go); a change that was refused, that failed or that fitted nothing, with that
+//	          file as it was (harness_open_facts.go); work that isn't pushed; and a file for the person that stands in the
+//	          agent's own folder alone. A change that the person was asked about is no such fact: their no stands. A run
+//	          with nothing open pays nothing. One that was told in the middle of its work, since its message had no word in
+//	          it, is told once more at its end, of what is new since
 //	weighed   behind them, and in words of its own, what may be as the person meant it: that is to be held against their
 //	          words, and none of it is an order
 //	guard     a run that a guard ends, its turn cap, a loop or turns that brought nothing, gets one more message to say where
@@ -189,7 +190,9 @@ func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMes
 		facts = append(facts, harnessEmptyFact+reader)
 	}
 	open := self.openFacts(ctx)
-	facts = append(append(facts, open.wrong...), open.failed...)
+	facts = append(facts, open.wrong...)
+	facts = append(facts, self.repositoriesUnsaidFacts(answer)...)
+	facts = append(facts, open.failed...)
 	if unpushed := self.unpushed(ctx); len(unpushed) != 0 {
 		facts = append(facts, unpushed...)
 		self.run.copiesTold.told()

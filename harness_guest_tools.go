@@ -88,6 +88,8 @@ var harnessGuestTools = map[string]bool{
 	HarnessToolGoBuild: false, HarnessToolGoRun: false,
 	// the folders of the person's phone
 	HarnessToolFolderList: false, HarnessToolFolderRead: false, HarnessToolFolderWrite: false, HarnessToolFolderDelete: false,
+	// asks the person for a repository of theirs
+	HarnessToolRepoCreate: false,
 }
 
 // The tools that write where others can read it, refused for a guest with ErrHarnessGuestOut. git and jj do by a push.

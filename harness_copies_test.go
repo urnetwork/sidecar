@@ -22,6 +22,24 @@ type testCopiesNetwork struct {
 	*testHarnessNamedNetwork
 	boatId Id
 	boat   harnessEvsRepo
+	// Whether boat was made for Git and holds nothing yet; nil where that isn't asked.
+	isEmpty func() bool
+}
+
+func (self *testCopiesNetwork) madeForGit(ctx context.Context) map[Id]bool {
+	return map[Id]bool{self.boatId: self.isEmpty != nil}
+}
+
+func (self *testCopiesNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+	remotes := self.testHarnessNamedNetwork.EvsRepoRemotes(kinds)
+	if remote, ok := remotes[self.boatId]; ok && self.isEmpty != nil {
+		remote.RefMode = scriptRefModeGit
+		if self.isEmpty() {
+			remote.RefMode = ""
+		}
+		remotes[self.boatId] = remote
+	}
+	return remotes
 }
 
 func (self *testCopiesNetwork) EvsRepo(repoId Id) harnessEvsRepo {
@@ -259,6 +277,29 @@ func TestWriteIntoACopyOnAnOldVersion(t *testing.T) {
 	}
 	if written := agent.call(HarnessToolEvsWrite, map[string]any{"path": "/evs/boat/README.md", "content": "new\n", "base_version": 1}); !strings.Contains(written, `"status":"unpushed"`) {
 		t.Errorf("a write on the newest version: %q", written)
+	}
+}
+
+// The first file of an empty repository that was made for Git goes into the working copy, by evs_write as by any tool: saved
+// by itself it would make the repository one of files for good. An agent without git hears why it can't begin one.
+func TestFirstFileOfARepositoryMadeForGit(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.world.mode = protocol.EvsRefMode_EVS_REF_GIT
+	writer.server.know("notes.md")
+	world := newTestCopiesWorldOn(t, writer, "boat", &HarnessArgs{}, nil)
+	world.network.isEmpty = func() bool { return world.version() == 0 }
+	file := map[string]any{"path": "/evs/boat/notes.md", "content": "Oars.\n", "base_version": 0}
+	if refused := world.worker("without git", HarnessToolEvsWrite).call(HarnessToolEvsWrite, file); !strings.Contains(refused, errHarnessCopyFirst.Error()) || world.version() != 0 {
+		t.Errorf("without git, at version %d: %q", world.version(), refused)
+	}
+	agent := world.worker("first")
+	if written := agent.call(HarnessToolEvsWrite, file); !strings.Contains(written, `"status":"unpushed"`) || world.version() != 0 {
+		t.Errorf("the first file, at version %d: %q", world.version(), written)
+	}
+	agent.git("-C", "/evs/boat", "add", "notes.md")
+	agent.git("-C", "/evs/boat", "commit", "-m", "Begin")
+	if pushed := agent.git("-C", "/evs/boat", "push"); !strings.Contains(pushed, "main -> main") || world.version() != 1 {
+		t.Errorf("the first push, at version %d: %q", world.version(), pushed)
 	}
 }
 

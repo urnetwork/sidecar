@@ -35,6 +35,12 @@ type Evs interface {
 	Confirm(ctx context.Context, count int) error
 }
 
+// An Evs that knows its network's words for a repository that isn't there.
+type AbsentTeller interface {
+	// Why nothing can be made in a repository called name. repos is what those are called that something can be made in.
+	RepoAbsent(name string, repos []string) string
+}
+
 // A change was made to a file after the script read it, so that nothing was saved over it.
 var ErrChanged = errors.New("someone changed it since it was read, so it wasn't saved")
 

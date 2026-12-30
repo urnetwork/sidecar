@@ -100,6 +100,27 @@ func TestNamesThatAreNearEachOther(t *testing.T) {
 	}
 }
 
+// An agent that can ask its person for a repository is told to, with the command, and in no other words beside those.
+func TestAMissingRepositoryCanBeAskedFor(t *testing.T) {
+	_, _, _, phone, _ := newTestGitRepositories(t)
+	spec := *harnessToolSpecs[HarnessToolRepoCreate]
+	spec.New = func(harness *Harness) (HarnessTool, error) {
+		return &harnessRepoCreateTool{harness: harness, setup: func() (*GitHostSetup, error) { return phone.setup, nil }}, nil
+	}
+	world := newTestNoteWorldWith(t, &spec)
+	world.router.script(harnessTextCall("Done."))
+	harnessPromptIdle(t, world.agent, "Move it all to a new repository called attic.")
+	harnessAwaitIdle(t, world.agent)
+	answer, result := world.answer(t, "mkdir", func(script *testNoteScript) {
+		script.end.Status, script.end.Stderr = 1, "mkdir: no\n"
+		script.script.Watch.Failed("mkdir", []string{"/evs/attic"}, `there is no repository "attic". There is one: shed`)
+	})
+	if want := "Nothing under /evs was changed\n" + RepoAbsentNote("attic", RepoMakerAsked, false); result.Changed != want ||
+		!strings.Contains(answer, "\n[sidecar] Your person makes a new repository, and ur repo create attic asks them for it. ") {
+		t.Errorf("got %q in %s", result.Changed, answer)
+	}
+}
+
 // A file that a command didn't find is answered with those of its name, or with what the folder on its way holds, once a run.
 func TestAMissingFileSaysWhatThereIs(t *testing.T) {
 	world := newTestNoteWorld(t)

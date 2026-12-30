@@ -141,6 +141,7 @@ var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
 	{key: "CanonicalAction.kind", number: 34, name: "git_push", source: "DESIGN-THIRD-PASS.md entry 6, CO-191"},
 	{key: "CanonicalAction.kind", number: 35, name: "assistant_use", source: "owner decision 1597"},
 	{key: "CanonicalAction.kind", number: 36, name: "given_folder_change", source: "DESIGN-COMPUTE.md section 16.3"},
+	{key: "CanonicalAction.kind", number: 37, name: "repository_create", source: "DESIGN-COMPUTE.md section 16.3, CO-276"},
 }
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
@@ -566,6 +567,7 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionGitPush, name: "SIDECAR_ACTION_KIND_GIT_PUSH"},
 		{kind: SidecarActionAssistantUse, name: "SIDECAR_ACTION_KIND_ASSISTANT_USE"},
 		{kind: SidecarActionGivenFolderChange, name: "SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE"},
+		{kind: SidecarActionRepositoryCreate, name: "SIDECAR_ACTION_KIND_REPOSITORY_CREATE"},
 	}
 	for _, c := range kindCases {
 		value, ok := protocol.SidecarActionKind_value[c.name]

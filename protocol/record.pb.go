@@ -215,6 +215,7 @@ const (
 	SidecarActionKind_SIDECAR_ACTION_KIND_GIT_PUSH              SidecarActionKind = 34 // one push to an outside git host (CO-191)
 	SidecarActionKind_SIDECAR_ACTION_KIND_ASSISTANT_USE         SidecarActionKind = 35 // an outside assistant's use of the private tools (owner decision 1597)
 	SidecarActionKind_SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE   SidecarActionKind = 36 // an agent replaces or deletes a file in a folder that the person gave (COMPUTE 16.3)
+	SidecarActionKind_SIDECAR_ACTION_KIND_REPOSITORY_CREATE     SidecarActionKind = 37 // a new repository that an agent asks for (COMPUTE 16.3, CO-276)
 )
 
 // Enum value maps for SidecarActionKind.
@@ -257,6 +258,7 @@ var (
 		34: "SIDECAR_ACTION_KIND_GIT_PUSH",
 		35: "SIDECAR_ACTION_KIND_ASSISTANT_USE",
 		36: "SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE",
+		37: "SIDECAR_ACTION_KIND_REPOSITORY_CREATE",
 	}
 	SidecarActionKind_value = map[string]int32{
 		"SIDECAR_ACTION_KIND_UNSPECIFIED":              0,
@@ -296,6 +298,7 @@ var (
 		"SIDECAR_ACTION_KIND_GIT_PUSH":                 34,
 		"SIDECAR_ACTION_KIND_ASSISTANT_USE":            35,
 		"SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE":      36,
+		"SIDECAR_ACTION_KIND_REPOSITORY_CREATE":        37,
 	}
 )
 
@@ -12004,7 +12007,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"#APPROVAL_EARLIER_EVIDENCE_NO_RESULT\x10\x01\x12'\n" +
 	"#APPROVAL_EARLIER_EVIDENCE_UNCERTAIN\x10\x02\x12)\n" +
 	"%APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY\x10\x03\x12\"\n" +
-	"\x1eAPPROVAL_EARLIER_EVIDENCE_DONE\x10\x04*\xab\v\n" +
+	"\x1eAPPROVAL_EARLIER_EVIDENCE_DONE\x10\x04*\xd6\v\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIDECAR_ACTION_KIND_PUBLISH\x10\x01\x12\x1e\n" +
@@ -12043,7 +12046,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"&SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE\x10!\x12 \n" +
 	"\x1cSIDECAR_ACTION_KIND_GIT_PUSH\x10\"\x12%\n" +
 	"!SIDECAR_ACTION_KIND_ASSISTANT_USE\x10#\x12+\n" +
-	"'SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE\x10$*[\n" +
+	"'SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE\x10$\x12)\n" +
+	"%SIDECAR_ACTION_KIND_REPOSITORY_CREATE\x10%*[\n" +
 	"\vSidecarRisk\x12\x1c\n" +
 	"\x18SIDECAR_RISK_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SIDECAR_RISK_NORMAL\x10\x01\x12\x15\n" +

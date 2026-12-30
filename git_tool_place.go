@@ -48,7 +48,7 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	places := harnessPlacesOf(context.Background(), network, self.harness.clock.Now())
 	repoId, err := places.RepoId(argv[at])
 	if command == "init" && errors.Is(err, ErrRepoNameUnknown) {
-		return nil, ErrGitInitNeedsPerson
+		return nil, gitInitAbsent(call, places, argv[at])
 	}
 	if elsewhere := (*EvsPlaceNetworkError)(nil); command == "clone" && errors.As(err, &elsewhere) && elsewhere.Own != "" {
 		text := "nothing was cloned: no network here is called " + harnessListedNames([]string{elsewhere.Given})

@@ -161,6 +161,7 @@ func testApprovalPageForms(t *testing.T) map[string]*StoredCanonicalAction {
 	forms["assistant_use"] = testApprovalAssistantUse(t, true, AssistantAreas...)
 	forms["assistant_use_reads"] = testApprovalAssistantUse(t, false, AssistantAreaMail)
 	forms["given_folder_change"], forms["given_folder_change_deletes"] = testGivenFolderAction(t, false), testGivenFolderAction(t, true)
+	forms["repository_create_files"], forms["repository_create_git"] = testRepositoryCreateAction(t, false), testRepositoryCreateAction(t, true)
 	return forms
 }
 

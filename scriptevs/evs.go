@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,9 +33,33 @@ type Evs struct {
 
 	stateLock sync.Mutex
 	repos     []*sidecar.ScriptRepo
+	// Who makes a repository that the caller misses, and which ones it was told of.
+	maker sidecar.RepoMaker
+	// The commands of a pipe run side by side.
+	absentLock sync.Mutex
+	absent     []string
 }
 
-var _ urbash.Evs = (*Evs)(nil)
+var (
+	_ urbash.Evs          = (*Evs)(nil)
+	_ urbash.AbsentTeller = (*Evs)(nil)
+)
+
+// See urbash.AbsentTeller. What the caller can do about it is said once for each name.
+func (self *Evs) RepoAbsent(name string, repos []string) string {
+	self.stateLock.Lock()
+	maker := self.maker
+	self.stateLock.Unlock()
+	self.absentLock.Lock()
+	defer self.absentLock.Unlock()
+	if !slices.Contains(self.absent, name) {
+		self.absent = append(self.absent, name)
+		if note := sidecar.RepoAbsentNote(name, maker, false); note != "" {
+			self.Say(note)
+		}
+	}
+	return sidecar.RepoAbsentText(name, repos)
+}
 
 func (self *Evs) Confirm(ctx context.Context, count int) error {
 	return self.Ask(ctx, count)
@@ -67,14 +92,14 @@ func (self *Evs) known() []*sidecar.ScriptRepo {
 	return self.repos
 }
 
-func (self *Evs) keep(repos []*sidecar.ScriptRepo) {
+func (self *Evs) keep(repos []*sidecar.ScriptRepo, maker sidecar.RepoMaker) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.repos = repos
+	self.repos, self.maker = repos, maker
 }
 
 // Asks for the repositories again when they are next looked for, as a shell that stays open does for each command.
-func (self *Evs) Forget() { self.keep(nil) }
+func (self *Evs) Forget() { self.keep(nil, "") }
 
 func (self *Evs) Repos(ctx context.Context) ([]*urbash.Repo, error) {
 	known := self.known()
@@ -84,7 +109,7 @@ func (self *Evs) Repos(ctx context.Context) ([]*urbash.Repo, error) {
 			return nil, err
 		}
 		known = reply.Repos
-		self.keep(known)
+		self.keep(known, reply.Maker)
 	}
 	repos := []*urbash.Repo{}
 	for _, repo := range known {

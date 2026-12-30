@@ -80,6 +80,8 @@ func (self *ApprovalRender) instead() *ApprovalNote {
 		return approvalNoteSaying(ApprovalNoteInsteadRulesFile, "Another device can approve this, or change the file yourself.")
 	case SidecarActionComputeBudgetRaise:
 		return approvalNoteSaying(ApprovalNoteInsteadBudget, "Another device can approve this, or raise the budget yourself in a terminal: ur compute budget raise.")
+	case SidecarActionRepositoryCreate:
+		return approvalNoteSaying(ApprovalNoteInsteadRepository, "Another device can approve this, or make the repository yourself in a terminal: ur repo create.")
 	}
 	if self.Kind == SidecarActionGitRepositoryUse && len(self.Meanings) != 0 && self.Meanings[0].Id == ApprovalNoteDoesGitList {
 		return approvalNoteSaying(ApprovalNoteInsteadGitList, "Another device can approve this, or add the repository yourself in Settings.")
@@ -110,6 +112,7 @@ var approvalSubjectLines = map[SidecarActionKind][]string{
 	SidecarActionGitPush:                {"push.repository"},
 	SidecarActionAssistantUse:           {"assistant.name"},
 	SidecarActionGivenFolderChange:      {"file.path"},
+	SidecarActionRepositoryCreate:       {"repository.name"},
 	SidecarActionProgramShare:           {"share.name"},
 	SidecarActionProgramSchedule:        {"schedule.name"},
 	SidecarActionThreadsFinish:          {"items[0].repository"},

@@ -79,8 +79,6 @@ type evsState struct {
 	sessionFolders *MadeFolders
 	// The names that the script's mkdir made.
 	newFolders []string
-	// The first repository that the script wanted to change something in and that isn't there.
-	absentRepo string
 	// How many files that were there the script has replaced or removed, and whether the person allowed many.
 	replacedCount int
 	confirmed     bool
@@ -355,38 +353,27 @@ func (self *EvsFiles) findNew(ctx context.Context, operation string, name string
 	return place, kind, err
 }
 
-// How many repositories are named where one isn't there.
-const namedRepoCount = 4
-
-// Why nothing is made in a repository that isn't there: that it isn't, and which are.
+// Why nothing is made at a name whose repository isn't there: that it isn't and, where evs tells it, which ones are.
 func (self *EvsFiles) noRepository(ctx context.Context, name string) error {
-	first, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
-	text := "there is no repository " + strconv.Quote(first)
+	repo, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
+	if at := strings.LastIndexByte(repo, '@'); 0 < at {
+		repo = repo[:at]
+	}
 	shown, err := self.shownNames(ctx)
 	if err != nil {
 		return err
 	}
-	self.stateLock.Lock()
-	if self.absentRepo == "" {
-		self.absentRepo = first
+	repos := []string{}
+	for name, one := range shown {
+		if !one.Locked && one.ReadOnly == "" {
+			repos = append(repos, name)
+		}
 	}
-	self.stateLock.Unlock()
-	names := slices.Sorted(maps.Keys(shown))
-	switch {
-	case len(names) == 1:
-		text += ". There is one: " + names[0]
-	case namedRepoCount < len(names):
-		text += fmt.Sprintf(". There are %d: %s and %d more", len(names), strings.Join(names[:namedRepoCount], ", "), len(names)-namedRepoCount)
-	case 1 < len(names):
-		text += fmt.Sprintf(". There are %d: %s", len(names), strings.Join(names, ", "))
+	slices.Sort(repos)
+	if teller, ok := self.evs.(AbsentTeller); ok {
+		return &bash.Refusal{Text: teller.RepoAbsent(repo, repos)}
 	}
-	return &bash.Refusal{Text: text}
-}
-
-func (self *evsState) absentRepository() string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.absentRepo
+	return &bash.Refusal{Text: "there is no repository " + strconv.Quote(repo)}
 }
 
 // See bash.ReasonFiles.
@@ -686,9 +673,7 @@ func isGitPath(path string) bool { return path == gitName || strings.HasPrefix(p
 // Why a place can't be changed, nil where it can.
 func (self *EvsFiles) writable(place *Place) error {
 	switch {
-	case place.Repo == nil:
-		return &bash.Refusal{Text: "a repository is made by the person, with ur repo create"}
-	case place.Path == "" || place.Repo.Locked:
+	case place.Repo == nil || place.Path == "" || place.Repo.Locked:
 		return fs.ErrPermission
 	case isTooLong(place.Path):
 		return bash.ErrNameTooLong
@@ -722,10 +707,10 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 	case !writes:
 		return self.read(ctx, place, name)
 	case kind == kindFolder && place.Path == "":
-		if place.Repo != nil && !place.Repo.Locked {
-			return nil, pathError("open", name, bash.ErrIsDirectory)
+		if place.Repo != nil && place.Repo.Locked {
+			return nil, pathError("open", name, fs.ErrPermission)
 		}
-		return nil, pathError("open", name, self.writable(place))
+		return nil, pathError("open", name, bash.ErrIsDirectory)
 	case kind == kindFolder:
 		return nil, pathError("open", name, bash.ErrIsDirectory)
 	}
@@ -1489,7 +1474,7 @@ func (self *EvsFiles) Remove(ctx context.Context, name string) error {
 	}
 	if err := self.writable(place); err != nil {
 		if place.Repo != nil && place.Path == "" && !place.Repo.Locked {
-			err = &bash.Refusal{Text: "a repository is removed by the person, with ur evs delete"}
+			err = &bash.Refusal{Text: "a repository is removed by the person alone: ur evs delete " + place.Repo.Id}
 		}
 		return pathError("remove", name, err)
 	}

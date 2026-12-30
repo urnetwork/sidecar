@@ -167,7 +167,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	}
 	words = harnessUrSameWords(words)
 	if !help || len(words) > 0 {
-		if err := harnessUrRefusal(words); err != nil {
+		if err := self.urRefusal(ctx, words); err != nil {
 			return nil, err
 		}
 	}

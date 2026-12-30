@@ -65,7 +65,13 @@ func (self *harnessAgent) unpushed(ctx context.Context) []string {
 // (harness_thread_check.go), and saved as a clone's is once the session ends (thread_workspace.go).
 func (self *harnessAgent) withUnpushed(ctx context.Context, checks harnessOutcome) harnessOutcome {
 	if lines := self.unpushed(ctx); len(lines) != 0 {
-		checks.detail = strings.TrimPrefix(checks.detail+"\n"+strings.Join(lines, "\n"), "\n")
+		return checks.noting(strings.Join(lines, "\n"))
 	}
 	return checks
+}
+
+// The check with a line more for the person.
+func (self harnessOutcome) noting(text string) harnessOutcome {
+	self.detail = strings.TrimPrefix(self.detail+"\n"+text, "\n")
+	return self
 }

@@ -131,7 +131,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		// preflight rebuilds the canonical action before anything leaves.
 		switch request.Kind {
 		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush,
-			SidecarActionGivenFolderChange:
+			SidecarActionGivenFolderChange, SidecarActionRepositoryCreate:
 			outcome, err := self.authorize(ctx, request, call)
 			var parked *harnessParkedError
 			if errors.As(err, &parked) {
@@ -285,6 +285,9 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			return nil, fmt.Errorf("%w: approval %s waits for a person", ErrHarnessApprovalUnavailable, pending.ApprovalId)
 		}
 		approvalId := pending.ApprovalId
+		if loopCall != nil {
+			loopCall.asked = &harnessAskedRequest{approvalId: approvalId, action: request.Action}
+		}
 		if action.earlier != nil && 0 < len(step.awayIds) {
 			self.openActs.show(approvalId, step.awayIds)
 		}

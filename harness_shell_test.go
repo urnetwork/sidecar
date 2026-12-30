@@ -177,7 +177,7 @@ func TestShellIsHeldAsTheToolsAre(t *testing.T) {
 		return string(encoded)
 	}
 	if said := text("a", "listeners; models set; save .claude/skills/x/SKILL.md hello; save notes.txt hello"); !strings.Contains(said, "No such command in this run") ||
-		!strings.Contains(said, "Only the person") || !strings.Contains(said, "instructions for agents") || len(repo.written()) != 1 {
+		!strings.Contains(said, "only your person runs ur models set") || !strings.Contains(said, "instructions for agents") || len(repo.written()) != 1 {
 		t.Errorf("%d writes, and the model reads %s", len(repo.written()), said)
 	}
 	if write := repo.written()[0]; write.Writes[0].Path != "notes.txt" || write.AgentId == nil {

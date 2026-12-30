@@ -470,6 +470,8 @@ type harnessShellNoter struct {
 	memory *harnessRunMemory
 	// The agent's workspace as the script had it, nil for none.
 	workspace *HarnessScriptWorkspace
+	// Who makes a repository that the script missed.
+	maker RepoMaker
 
 	// What was read for searches by name.
 	inside []*harnessShellRead

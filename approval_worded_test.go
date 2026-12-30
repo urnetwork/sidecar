@@ -80,7 +80,7 @@ func TestApprovalPageWorded(t *testing.T) {
 			}
 		}
 		device := slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview, SidecarActionGitRepositoryUse,
-			SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionRepositoryCreate, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if device && (field.Name == "device_action.title" || field.Name == "device_action.target" || strings.HasPrefix(field.Name, "device_action.lines[")) {
 				// English around values, which TestApprovalLinesOfDeviceActions, TestApprovalLinesOfGitHosts and

@@ -257,7 +257,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		// a script ended at a command that waits: the command parks, and not the script, which would do its work twice
 		answer := self.harness.parked.park(self, stopped.call, stopped.spec, stopped.tool, stopped.toolCall, stopped.parked)
 		run.registerRead(stopped.text)
-		result.text = stopped.text + answer.text
+		result.text = answer.first + stopped.text + answer.text
 		result.details = answer.details
 		result.isReceipt = true
 		result.untrusted = run.Tainted()
@@ -266,7 +266,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 		// §34.6: the call answers at once, and its result comes as a message once the person decides
 		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
-		result.text = answer.text
+		result.text = answer.first + answer.text
 		result.details = answer.details
 		result.isReceipt = true
 		return result

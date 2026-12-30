@@ -154,7 +154,7 @@ func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
 	return session, &urbash.Args{
 		Evs: evs, Mail: &urScriptMail{cli: self, network: place.network}, Temporary: place.temporary, Dir: place.dir, Env: environment,
 		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
-		Say: say, MakeRepo: "ur repo create", Name: place.name, Words: place.words, IsFile: place.isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
+		Say: say, Name: place.name, Words: place.words, IsFile: place.isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}
 }
 

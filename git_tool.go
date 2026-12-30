@@ -117,14 +117,6 @@ func (self *gitWhichWorktreeError) Error() string {
 	return errGitToolWhichWorktree.Error()
 }
 
-// A word of a command as a shell and a person read it: in quotation marks where it holds more than a name does.
-func gitWord(word string) string {
-	if gitNoteName(word) == word {
-		return word
-	}
-	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
-}
-
 // Counts as errGitToolWhichWorktree.
 func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
 
@@ -662,7 +654,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	if result.ExitCode == 0 && !parsed.jj {
 		if !isCopy {
-			notes += self.placeNote(parsed, worktree)
+			notes += self.placeNote(call, parsed, worktree)
 		}
 		if parsed.Command == "status" || parsed.Command == "clone" && worktree != "." {
 			notes += self.besideNote(ctx, workspace, worktree)

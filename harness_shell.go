@@ -190,6 +190,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	agentId := call.AgentId()
 	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId, seen: seen,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
+	files.maker = RepoMakerTold
 	files.held = func(ctx context.Context, params *ScriptSaveParams) *ScriptRefusal {
 		return call.agent.heldSave(ctx, newHarnessQuietLook(self.harness.network, self.harness.clock, guard), seen, params)
 	}
@@ -265,7 +266,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	if end != nil {
 		result = &harnessShellResult{ExitCode: end.Status, TimedOut: end.TimedOut, Stdout: end.Stdout, Stderr: end.Stderr}
 		noter := &harnessShellNoter{look: newHarnessQuietLook(self.harness.network, self.harness.clock, guard), places: harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()), seen: seen, script: in.Command, stdout: end.Stdout,
-			stderr: end.Stderr, status: end.Status, agentId: agentId, memory: memory, workspace: workspace}
+			stderr: end.Stderr, status: end.Status, agentId: agentId, memory: memory, workspace: workspace, maker: call.agent.repoMaker(ctx)}
 		notes := noter.notes(ctx)
 		result.Said, result.Changed, result.Near, result.Files = seen.saidText(), notes.changed, notes.near, notes.files
 	}
@@ -350,7 +351,7 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 	var reply any
 	switch method {
 	case DaemonMethodScriptRepos:
-		reply = self.repos()
+		reply = self.repos(ctx)
 	case DaemonMethodScriptList:
 		in := &ScriptPlace{}
 		reply, err = serve(in, func() (any, error) {
@@ -562,7 +563,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 	refuse := func(text string) (*HarnessScriptAnswer, bool, error) {
 		return &HarnessScriptAnswer{Stderr: harnessBoundToolRefusal(text, self.harness.settings.ToolRefusalByteCount), Status: 1}, false, nil
 	}
-	if err := harnessUrRefusal(words); err != nil {
+	if err := self.urRefusal(ctx, words); err != nil {
 		return refuse(err.Error())
 	}
 	words = harnessScriptGitWords(ctx, harnessHelpWords(harnessUrSameWords(words)))

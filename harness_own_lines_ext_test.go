@@ -46,6 +46,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`mkdir /evs/house/attic/a /evs/house/attic/b`))("the folders /evs/house/attic/a, /evs/house/attic/b are empty: ")
 	add(script(`mv /evs/house/keys.md /evs/house/nowhere/keys.md`))("exit 1", "the folder /evs/house/nowhere isn't there")
 	add(script(`cp /evs/house/keys.md /evs/house/nowhere/keys.md`))("the folder /evs/house/nowhere isn't there")
+	add(script(`mv /evs/house/keys.md /evs/plum/`))("Nothing was moved: /evs/house/keys.md is where it was, ", "A new repository is made by your person alone. ")
 	add(script(`sed -i 's/Dock 9/Pier 6' /evs/house/keys.md`))("sed: the last / is missing. The form is s/old/new/")
 	add(script(`sed -n '/[a/p' /evs/house/keys.md`))("sed: a [ is never closed. For the character itself, write \\[")
 	add(script(`sed -i 's/anchor/rope/' /evs/house/keys.md`))("Nothing was changed: no line of /evs/house/keys.md fits s/anchor/rope/")

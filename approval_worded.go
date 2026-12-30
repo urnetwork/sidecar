@@ -123,6 +123,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesAssistantsOpen: true, ApprovalNoteDoesAssistantsWho: true,
 	ApprovalNoteDoesPushAgain: true, ApprovalNoteActUnconfirmed: true, ApprovalNoteActUnconfirmedSimilar: true,
 	ApprovalNoteDoesGivenFolderReplace: true, ApprovalNoteDoesGivenFolderDelete: true,
+	ApprovalNoteDoesMakeRepository: true, ApprovalNoteDoesRepositoryFiles: true, ApprovalNoteDoesRepositoryGit: true, ApprovalNoteInsteadRepository: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
 	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
 	ApprovalNoteDoesExpose: true, ApprovalNoteDoesExposeInternet: true, ApprovalNoteDoesExposeUnnamed: true,

@@ -334,7 +334,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions,
 		// TestApprovalLinesOfGitHosts, and approval_lines_program_test.go)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionRepositoryCreate, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -886,6 +886,8 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: testApprovalAssistantUse(t, false, AssistantAreaFiles).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}},
 		{action: testGivenFolderAction(t, false).Action, want: []string{ApprovalNoteDoesGivenFolderReplace}},
 		{action: testGivenFolderAction(t, true).Action, want: []string{ApprovalNoteDoesGivenFolderDelete}},
+		{action: testRepositoryCreateAction(t, false).Action, want: []string{ApprovalNoteDoesMakeRepository, ApprovalNoteDoesRepositoryFiles}},
+		{action: testRepositoryCreateAction(t, true).Action, want: []string{ApprovalNoteDoesMakeRepository, ApprovalNoteDoesRepositoryGit}},
 		{action: kind(SidecarActionPublish, nil), want: []string{}},
 		{action: kind(SidecarActionPublish, func(action *protocol.CanonicalAction) { action.Host = AssistantLabel(Id{7}, Id{8}) }),
 			want: []string{ApprovalNoteDoesAssistantsOpen, ApprovalNoteDoesAssistantsWho}},

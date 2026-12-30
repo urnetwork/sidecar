@@ -11,6 +11,10 @@
 //	        that nothing was made for leaves the list with the next new name after RepositoryGiveUpWindow
 //	list    the names, and beside them every other git repository this device can open, by its title in the team's
 //	        directory, or by its id alone. A deleted one leaves its name free
+//	kind    a repository holds files or git history by what comes first. The person may say that it is for Git, which stands
+//	        in the list until then: what their agents write there goes into a working copy from the start
+//	asked   an agent asks for one, and the person's yes makes it as asked (harness_tool_repository.go; CO-276). They may
+//	        make it in their own way instead. The row keeps which request it answers
 //	team    in a team the directory shows a repository only where the person said so. Otherwise it holds the private
 //	        marker, without the name, or a note in the person's vault keeps the choice until there is a directory
 //	        (git_repository_unshown.go)
@@ -67,6 +71,8 @@ type GitRepositoryView struct {
 	Folder string `json:"folder"`
 	// Whether the person named it, and so made it.
 	Own bool `json:"own,omitempty"`
+	// Whether the person made it for Git. What it holds says so by itself once something is in it.
+	Git bool `json:"git,omitempty"`
 	// Whether the team's directory shows it.
 	Team bool `json:"team,omitempty"`
 	// "write", "read", or "" where this device can't open it.
@@ -105,8 +111,12 @@ type DaemonGitRepositoriesParams struct {
 type DaemonGitRepositoriesCreateParams struct {
 	Network string `json:"network,omitempty"`
 	Name    string `json:"name"`
+	// Whether it is for Git.
+	Git bool `json:"git,omitempty"`
 	// Whether the team's directory shows it.
 	Team bool `json:"team,omitempty"`
+	// The request of an agent that it answers in the person's own way, which then no longer waits for a yes.
+	ApprovalId *Id `json:"approval,omitempty"`
 }
 
 // What either answers.
@@ -171,6 +181,9 @@ type gitRepositoryName struct {
 	SidecarId Id     `json:"sidecar_id"`
 	AskedMs   int64  `json:"asked_ms"`
 	MadeMs    int64  `json:"made_ms,omitempty"`
+	Git       bool   `json:"git,omitempty"`
+	// The agent's request that it answers, by its key (gitRepositoryRequestKey), "" for none.
+	Request string `json:"request,omitempty"`
 }
 
 // The names a file holds, none for no file.
@@ -185,7 +198,7 @@ func parseGitRepositoryNames(content []byte, settings *GitHostSettings) (*gitRep
 	keys, repoIds := map[string]bool{}, map[Id]bool{}
 	for _, row := range names.Repositories {
 		if row == nil || !gitRepositoryNameValid(row.Name, settings) || row.RepoId == (Id{}) || row.SidecarId == (Id{}) ||
-			keys[gitRepositoryKey(row.Name)] || repoIds[row.RepoId] {
+			row.Request != "" && !givenFolderHashHolds(row.Request) || keys[gitRepositoryKey(row.Name)] || repoIds[row.RepoId] {
 			return nil, ErrGitHostAccessInvalid
 		}
 		keys[gitRepositoryKey(row.Name)], repoIds[row.RepoId] = true, true
@@ -279,13 +292,26 @@ type GitRepositoryMakeArgs struct {
 	// Their own act.
 	Confirmed bool
 	Name      string
+	// Whether it is for Git.
+	Git bool
 	// Whether the team's directory shows it. Teammates then ask for access there.
 	Team bool
+	// See gitRepositoryName.Request.
+	request string
 }
 
 // Makes a repository, or finishes one of that name that this device began. With ErrGitRepositoryTaken and
 // ErrGitRepositoryElsewhere the answer is the repository that has the name.
 func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositoryMakeArgs) (*GitRepositoryView, error) {
+	made, err := self.makeRepository(ctx, args)
+	if err == nil && self.made != nil {
+		self.made(ctx, made.Name, args.request)
+	}
+	return made, err
+}
+
+// See MakeRepository.
+func (self *GitHostSetup) makeRepository(ctx context.Context, args *GitRepositoryMakeArgs) (*GitRepositoryView, error) {
 	if args == nil || !args.Confirmed {
 		return nil, ErrGitHostUnconfirmed
 	}
@@ -316,7 +342,7 @@ func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositor
 	if err != nil {
 		return nil, err
 	}
-	row, resumed, err := self.reserveRepository(ctx, memberId, name)
+	row, resumed, err := self.reserveRepository(ctx, memberId, name, args)
 	if err != nil {
 		if errors.Is(err, ErrGitRepositoryTaken) || errors.Is(err, ErrGitRepositoryElsewhere) {
 			return self.namedView(row, nil), err
@@ -358,9 +384,31 @@ func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositor
 	return made, nil
 }
 
+// The repository with the name, or the one that answers the request of that key; nil for none. One that isn't finished
+// yet is among them.
+func (self *GitHostSetup) repositoryNamed(ctx context.Context, name string, request string) (*GitRepositoryView, error) {
+	names, err := self.repositoryNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range names.Repositories {
+		if request == "" && gitRepositoryKey(row.Name) != gitRepositoryKey(name) || request != "" && row.Request != request {
+			continue
+		}
+		standing, err := self.network.standing(row.RepoId)
+		if err != nil {
+			return nil, err
+		}
+		if standing != gitRepositoryDeleted {
+			return self.namedView(row, nil), nil
+		}
+	}
+	return nil, nil
+}
+
 // Takes name for this device's next repository, or its own that is unfinished: the row to go on with, and whether it was
 // begun before. With ErrGitRepositoryTaken and ErrGitRepositoryElsewhere it's the row that has the name.
-func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, name string) (*gitRepositoryName, bool, error) {
+func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, name string, args *GitRepositoryMakeArgs) (*gitRepositoryName, bool, error) {
 	me, err := self.sealer.host.self()
 	if err != nil {
 		return nil, false, err
@@ -395,7 +443,11 @@ func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, na
 			}
 			if row.SidecarId == me.SidecarId {
 				// asked for again now, so no other device takes the name while this one goes on
-				row.AskedMs = now.UnixMilli()
+				row.AskedMs, row.Git, row.Request = now.UnixMilli(), args.Git, args.request
+				if args.request != "" {
+					// a card said the name, and what it said is made, to the letter
+					row.Name = name
+				}
 				reserved, resumed = row, true
 				return nil
 			}
@@ -412,7 +464,7 @@ func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, na
 		if self.settings.RepositoryCount <= len(names.Repositories) {
 			return ErrGitHostMaxCount
 		}
-		reserved = &gitRepositoryName{Name: name, RepoId: NewEvsRepoId(), SidecarId: me.SidecarId, AskedMs: now.UnixMilli()}
+		reserved = &gitRepositoryName{Name: name, RepoId: NewEvsRepoId(), SidecarId: me.SidecarId, AskedMs: now.UnixMilli(), Git: args.Git, Request: args.request}
 		names.Repositories = append(names.Repositories, reserved)
 		return nil
 	})
@@ -461,6 +513,21 @@ func (self *GitHostSetup) RepositoryNames(ctx context.Context) (map[Id]string, e
 		byId[row.RepoId] = row.Name
 	}
 	return byId, nil
+}
+
+// The repositories that the person made for Git, whether or not something is in them.
+func (self *GitHostSetup) RepositoriesForGit(ctx context.Context) (map[Id]bool, error) {
+	names, err := self.repositoryNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repoIds := map[Id]bool{}
+	for _, row := range names.Repositories {
+		if row.Git {
+			repoIds[row.RepoId] = true
+		}
+	}
+	return repoIds, nil
 }
 
 // The person's names, none where they gave none.
@@ -531,7 +598,7 @@ func (self *GitHostSetup) Repositories(ctx context.Context) (*GitRepositoriesVie
 // A repository the person named, open nil where this device doesn't open it.
 func (self *GitHostSetup) namedView(row *gitRepositoryName, open *gitRepositoryOpen) *GitRepositoryView {
 	view := self.view(row.RepoId, row.Name, open)
-	view.Own, view.MadeMs, view.Unfinished = true, row.MadeMs, row.MadeMs == 0
+	view.Own, view.Git, view.MadeMs, view.Unfinished = true, row.Git, row.MadeMs, row.MadeMs == 0
 	if me, err := self.sealer.host.self(); view.Unfinished && err == nil && me.SidecarId != row.SidecarId {
 		view.Device = cmp.Or(self.names()[row.SidecarId], row.SidecarId.String())
 	}

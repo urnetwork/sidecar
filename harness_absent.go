@@ -4,9 +4,9 @@
 // nobody has made was told "Not a directory", tried twelve more ways, and left the rest of what was asked undone.
 //
 //	repository  a change in one that isn't there: that nothing was changed and the files are where they were. Where the
-//	            person's words have its name or ask for a new one, that only they make one, by which command, once the rest is done. Where one that
-//	            there is has nearly that name, which it is, and else which there are: a name that the model made up is nothing
-//	            to ask the person for. The second time it is only refused as before
+//	            person's words have its name or ask for a new one, who makes one, by which command, while the rest is done
+//	            (repository_absent.go). Where one that there is has nearly that name, which it is, and else which there are:
+//	            a name that the model made up is nothing to ask the person for. The second time it is only refused as before
 //	file        one that a command didn't find: the files of that name that there are, the nearest first, else what the
 //	            folder on its way holds. What the run itself moved or deleted is told by that (harness_run_memory.go)
 //	nothing     a script that was to change something of the person's and saved nothing says so
@@ -92,8 +92,7 @@ func (self *harnessShellNoter) missingRepository(name string) string {
 	case len(repos) != 0 && !isAsked:
 		return "Your person named no repository \"" + HarnessSanitizeLine(name) + "\", and only they make one. Use one that there is: " + harnessNoteNames(repos, settings)
 	}
-	return "A new repository is made by your person alone. Do all the rest of what they asked now. Then ask them in your last message to run: ur repo create " +
-		harnessNoteWord(HarnessSanitizeLine(name))
+	return RepoAbsentNote(name, self.maker, false)
 }
 
 // Whether two names are one but for capitals, what joins their words, an ending or a slip of a letter or two. Another number is

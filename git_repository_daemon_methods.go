@@ -5,7 +5,8 @@
 //
 //	git_repositories.list    their names, and every other git repository this device opens. It changes nothing
 //	git_repositories.create  makes one. The same name again finishes one that was cut short. A Confirm method, a
-//	                         person's act from control
+//	                         person's act from control. With an approval it is the person's own answer to an agent that
+//	                         asks for one: under another name, for Git, or shown to the team
 //
 // Their names, params and reply are in git_repositories.go, for the apps that call them and link no daemon.
 //
@@ -51,7 +52,12 @@ func DaemonGitRepositoryMethods() []*DaemonMethod {
 		method(DaemonMethodGitRepositoriesCreate, true, func() any { return &DaemonGitRepositoriesCreateParams{} },
 			func(ctx context.Context, call *DaemonCall, setup *GitHostSetup, params any, reply *DaemonGitRepositoriesReply) (err error) {
 				made := params.(*DaemonGitRepositoriesCreateParams)
-				reply.Repository, err = setup.MakeRepository(ctx, &GitRepositoryMakeArgs{Confirmed: call.Confirmed, Name: made.Name, Team: made.Team})
+				args := &GitRepositoryMakeArgs{Confirmed: call.Confirmed, Name: made.Name, Git: made.Git, Team: made.Team}
+				if made.ApprovalId != nil {
+					reply.Repository, err = call.Sidecar.MakeAskedRepository(ctx, *made.ApprovalId, args)
+				} else {
+					reply.Repository, err = setup.MakeRepository(ctx, args)
+				}
 				return err
 			}),
 	}

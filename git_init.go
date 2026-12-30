@@ -24,8 +24,8 @@ import (
 )
 
 // init of a new repo for anybody but the person in their own shell. The person makes one, and the agent takes its address.
-var ErrGitInitNeedsPerson = errors.New("nothing was made: a new repository is made by your person alone. Go on with what doesn't need it, " +
-	"and in your last message ask them to make it, with ur repo create and its name")
+var ErrGitInitNeedsPerson = errors.New("nothing was made: git init makes no new repository of your person's. ur repo create and its name does, " +
+	"once they say yes. Do all the rest of the work now, everything that doesn't need it")
 
 // Makes a new general repo on a network for init; nil refuses every one.
 type GitCreateRepo func(ctx context.Context, network string) (Id, error)

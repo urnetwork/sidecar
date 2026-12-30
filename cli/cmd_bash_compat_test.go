@@ -552,7 +552,9 @@ var testCompatRules = []struct {
 			command, _, _ := strings.Cut(line, ": ")
 			return testCompatRepository().MatchString(line) && (strings.HasPrefix(wanted, command+": ") || testCompatRepository().ReplaceAllString(line, "Permission denied") == wanted)
 		}
-		ours.Stdout, ours.Stderr = testCompatLines(want.Stdout, ours.Stdout, same), testCompatLines(want.Stderr, ours.Stderr, same)
+		// the line beside the output says which command makes one
+		stdout, stderr := testCompatWithout(ours.Stdout, testCompatMakes()), testCompatWithout(ours.Stderr, testCompatMakes())
+		ours.Stdout, ours.Stderr = testCompatLines(want.Stdout, stdout, same), testCompatLines(want.Stderr, stderr, same)
 	}},
 	{why: "the shell says what is missing or still empty, after the command's own words", settle: func(_ string, _ *compat.Answer, ours *compat.Answer) {
 		ours.Stderr = testCompatWithout(ours.Stderr, testCompatBeside())
@@ -583,8 +585,9 @@ var (
 		return regexp.MustCompile(`^bash: (?:the folders? .*/evs/.* (?:is empty: it is|are empty: they are) there for this script, .*|.*/.* isn't there|ur repo create .* makes the repository .*|sed: .*(?:\. The form is s.*|write \\\[))$`)
 	})
 	testCompatRepository = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`there is no repository "[^"]*"\. There (?:is one|are \d+): .*|a repository is removed by the person, with ur evs delete`)
+		return regexp.MustCompile(`(?:there is no repository|a repository is removed by the person) [^\n]*`)
 	})
+	testCompatMakes = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`ur repo create .* makes it$`) })
 )
 
 // A text without the lines that a pattern finds.

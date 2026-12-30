@@ -1,10 +1,14 @@
 // ur repo: a person's own git repositories in URnetwork, by name (DESIGN §11.11, "A new repository"; owner decision
 // 1176), over the root's git_repositories methods, which the apps' Storage page calls too:
 //
-//	ur repo create <name> [--team] [--json] [--network=<net>]    makes one, and says how to clone it or fill it
-//	ur repo ls [--json] [--network=<net>]                        each by name, with its address
+//	ur repo create <name> [--git] [--team] [--json] [--network=<net>]    makes one, and says how to clone it or fill it
+//	ur repo ls [--json] [--network=<net>]                                each by name, with its address
 //
-// Typing create is the person's yes, so it asks nothing. The daemon refuses it to an agent's program. The same name
+// A repository holds files or git history by what comes into it first. --git says so before that, for the working copies
+// that agents then have of it (harness_copies.go).
+//
+// Typing create is the person's yes, so it asks nothing. The daemon refuses it to an agent's program, whose own ur repo
+// create asks the person (harness_tool_repository.go). The same name
 // again finishes a repository that was cut short, and never makes a second one. The address and the folder to clone
 // into are the daemon's; a teammate chose a team repository's title, so every line goes out through HarnessSanitizeLine.
 
@@ -24,9 +28,9 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name: "repo",
-		usage: "  ur repo create <name> [--team] [--json] [--network=<net>]\n" +
+		usage: "  ur repo create <name> [--git] [--team] [--json] [--network=<net>]\n" +
 			"  ur repo ls [--json] [--network=<net>]",
-		summary: "make a git repository in URnetwork, and list yours; --team shows it to your team, whose members can then ask you for access",
+		summary: "make a git repository in URnetwork, and list yours; --git says that it is for commits, not for single files; --team shows it to your team, whose members can then ask you for access",
 		run:     runUrRepo,
 	})
 }
@@ -46,7 +50,7 @@ func runUrRepo(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return printUrRepos(cli, reply.View, asJson)
 	}
-	params := &sidecar.DaemonGitRepositoriesCreateParams{Network: network, Name: urOptionString(options, "<name>"), Team: urOptionBool(options, "--team")}
+	params := &sidecar.DaemonGitRepositoriesCreateParams{Network: network, Name: urOptionString(options, "<name>"), Git: urOptionBool(options, "--git"), Team: urOptionBool(options, "--team")}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGitRepositoriesCreate, params, true, reply); err != nil {
 		return err
 	}

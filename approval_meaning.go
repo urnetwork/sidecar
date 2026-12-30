@@ -131,6 +131,10 @@ const (
 	ApprovalNoteDoesExpose         = "does_expose"
 	ApprovalNoteDoesExposeInternet = "does_expose_internet"
 	ApprovalNoteDoesExposeUnnamed  = "does_expose_unnamed"
+	// A new repository that an agent asks for, and what it is for.
+	ApprovalNoteDoesMakeRepository  = "does_make_repository"
+	ApprovalNoteDoesRepositoryFiles = "does_repository_files"
+	ApprovalNoteDoesRepositoryGit   = "does_repository_git"
 )
 
 // The English sentences by id.
@@ -208,9 +212,12 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGivenFolderReplace: "Approving replaces what is in this file now. Sidecar keeps no copy of it.",
 	ApprovalNoteDoesGivenFolderDelete:  "Approving deletes this file. Sidecar keeps no copy of it.",
 
-	ApprovalNoteDoesExpose:         "The devices your network's policy allows can reach what is named here, through the device named here.",
-	ApprovalNoteDoesExposeInternet: "The devices your network's policy allows can reach the internet through the device named here.",
-	ApprovalNoteDoesExposeUnnamed:  "The request doesn't say which machine this port is on. It can be any machine that the device named here reaches.",
+	ApprovalNoteDoesExpose:          "The devices your network's policy allows can reach what is named here, through the device named here.",
+	ApprovalNoteDoesExposeInternet:  "The devices your network's policy allows can reach the internet through the device named here.",
+	ApprovalNoteDoesExposeUnnamed:   "The request doesn't say which machine this port is on. It can be any machine that the device named here reaches.",
+	ApprovalNoteDoesMakeRepository:  "An agent asks for a new, empty repository. Only you and your agents can open it.",
+	ApprovalNoteDoesRepositoryFiles: "It is for files, and each one is saved as it is written.",
+	ApprovalNoteDoesRepositoryGit:   "It is for Git, with commits and branches.",
 }
 
 // The note of an id of what approving does.
@@ -428,6 +435,11 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		change, err := parseGivenFolderChange(action.GetDeviceAction())
 		add(ApprovalNoteDoesGivenFolderDelete, err == nil && change.Deletes)
 		add(ApprovalNoteDoesGivenFolderReplace, len(ids) == 0)
+	case SidecarActionRepositoryCreate:
+		create, err := parseRepositoryCreate(action.GetDeviceAction())
+		add(ApprovalNoteDoesMakeRepository, true)
+		add(ApprovalNoteDoesRepositoryGit, err == nil && create.Git)
+		add(ApprovalNoteDoesRepositoryFiles, err == nil && !create.Git)
 	}
 	notes := make([]*ApprovalNote, 0, len(ids))
 	for _, id := range ids {

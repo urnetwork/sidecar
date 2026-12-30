@@ -40,8 +40,6 @@ type Args struct {
 	Say func(text string)
 	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
 	Folders *MadeFolders
-	// The command that makes a repository where the caller is who makes them, "" for any other.
-	MakeRepo string
 	// The person's name in the network and the device's, for whoami and hostname.
 	User string
 	Host string
@@ -77,10 +75,6 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		_, _ = io.WriteString(bashArgs.Stderr, calcHint(script))
 	}
 	status = max(status, args.drop(evsFiles, bashArgs.Stderr, "script"))
-	if absent := evsFiles.absentRepository(); args.Say != nil && args.MakeRepo != "" && absent != "" {
-		quoted := bash.ShownName(absent)
-		args.Say(args.MakeRepo + " " + quoted + " makes the repository " + quoted)
-	}
 	if args.Say != nil && err == nil {
 		if text := emptyFoldersText(evsFiles.emptyFolders(ctx, emptyFolderCount), args.Folders != nil); text != "" {
 			args.Say(text)
