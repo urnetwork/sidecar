@@ -82,7 +82,9 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur tun [--network=<name>] [--default-egress=<on_off>] [--route-local=<on_off>]",
 			"  ur tun down",
-			"  ur tun helper [install | remove] [--for=<account>] [--yes] [--dry-run]",
+			"  ur tun helper",
+			"  ur tun helper install [--for=<account>] [--yes] [--dry-run]",
+			"  ur tun helper remove [--for=<account>] [--yes] [--dry-run]",
 			"  ur tun ip [<ip> | auto] [--device=<device>] [--network=<name>]",
 		}, "\n"),
 		summary: "carry the network's private addresses through an OS tun (Linux, macOS, Windows)",
