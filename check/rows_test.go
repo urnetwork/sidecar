@@ -358,6 +358,14 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
+		row: "hygiene", item: "a name that only a fork in third_party/ has, in a file that builds off js, which no project outside compiles (§4.7, QD-193)",
+		rule: (*repository).forkOnlyFindings,
+		plantedTests: []string{
+			"TestHygieneFailsOnATypeOnlyAForkHas", "TestHygieneFailsOnAMethodOnlyAForkHas",
+			"TestHygieneFailsOnAForkOnlyNameUnderAnAlias",
+		},
+	},
+	{
 		row: "hygiene", item: "go and tool lines other than §4.7's",
 		rule:         (*repository).moduleLineFindings,
 		plantedTests: []string{"TestHygieneFailsOnAnotherGoLine", "TestHygieneFailsOnAnExtraToolLine"},

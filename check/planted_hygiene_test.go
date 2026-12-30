@@ -71,6 +71,32 @@ func TestHygieneAllowsTheForkReplaces(t *testing.T) {
 	wantFindings(t, fixture.open().replaceFindings(t))
 }
 
+// A project outside links upstream's mox, whose dns package has no Result; a file for js alone may name the fork's.
+func TestHygieneFailsOnATypeOnlyAForkHas(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("planted.go", "package sidecar\n\nimport \"github.com/mjl-/mox/dns\"\n\nvar planted dns.Result\n\nvar plantedDomain dns.Domain\n")
+	fixture.write("planted_js.go", "package sidecar\n\nimport \"github.com/mjl-/mox/dns\"\n\nvar plantedJs dns.Result\n")
+	fixture.write("planted_page.go", "//go:build js && !sidecar_http\n\npackage sidecar\n\nimport \"github.com/mjl-/mox/dns\"\n\nvar plantedPage dns.TLSA\n")
+	wantFindings(t, fixture.open().forkOnlyFindings(t), "planted.go:5: only the fork in third_party/ has Result")
+}
+
+func TestHygieneFailsOnAMethodOnlyAForkHas(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("evsservice/planted.go", "package evsservice\n\nimport (\n\t\"net\"\n\n\t\"github.com/emersion/go-smtp\"\n)\n\nfunc planted(server *smtp.Server, conn net.Conn) error {\n\treturn server.ServeConn(conn, smtp.ServeConnOptions{})\n}\n")
+	wantFindings(t, fixture.open().forkOnlyFindings(t),
+		"evsservice/planted.go:10: only the fork in third_party/ has ServeConn,",
+		"evsservice/planted.go:10: only the fork in third_party/ has ServeConnOptions",
+	)
+}
+
+// Another package's method of the same name is no fork's.
+func TestHygieneFailsOnAForkOnlyNameUnderAnAlias(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("planted.go", "package sidecar\n\nimport moxdns \"github.com/mjl-/mox/dns\"\n\nfunc planted() error {\n\treturn &moxdns.DNSError{}\n}\n")
+	fixture.write("planted_program.go", "package sidecar\n\ntype plantedProgram struct{}\n\nfunc (self *plantedProgram) ServeConn() {}\n\nfunc plantedServe(program *plantedProgram) {\n\tprogram.ServeConn()\n}\n")
+	wantFindings(t, fixture.open().forkOnlyFindings(t), "planted.go:6: only the fork in third_party/ has DNSError")
+}
+
 func TestHygieneFailsOnAMovedForkReplace(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.edit("go.mod", "replace @glog@ => ../glog\n", "replace @glog@ => ../glog\n\nreplace github.com/emersion/go-smtp => ./third_party/go-smtp-v0.25.0\n")

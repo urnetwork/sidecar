@@ -96,7 +96,14 @@ The same modules as `../go-smtp`, with the same paths: `./third_party/mox`
 in `sidecar/go.mod`, `../third_party/mox` in `sidecar/cli`,
 `sidecar/smtpproof` and `sidecar/mlsinterop`, and
 `../sidecar/third_party/mox` (one level further up in the nested sdk modules)
-in server, sn and the four sdk modules. upstream's API is a superset of this
-subset's, so the release fixture, which builds without replaces, still
-builds. Offering either change upstream is an outward action for the
-owner.
+in server, sn and the four sdk modules. A project outside that requires
+sidecar's or the sdk's published module links upstream instead, as the
+release fixture does, which builds without replaces. Upstream has every name
+of this subset but the six that `dns/adns.go` adds: `Result`, `DNSError`,
+`TLSA`, `TLSAUsage`, `TLSASelector` and `TLSAMatchType`. So no file outside
+this directory uses those off js: the root names adns's types itself
+(`sidecar/mail_auth_resolver_types.go`), and `sidecar/check`'s
+`forkOnlyNames` holds it to that. A name added here goes into that table.
+Such a project gets the same checks and answers, and also what the first
+three changes above take out: prometheus, and the list's memory and size.
+Offering any change upstream is an outward action for the owner.

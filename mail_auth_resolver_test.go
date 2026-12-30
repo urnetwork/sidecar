@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	moxdns "github.com/mjl-/mox/dns"
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/urnetwork/sidecar"
@@ -26,7 +25,7 @@ import (
 
 // Whether err is mox's not found, and whether its temporary.
 func testMailDnsErrorKind(err error) (notFound bool, temporary bool) {
-	var dnsError *moxdns.DNSError
+	var dnsError *mailDnsError
 	if !errors.As(err, &dnsError) {
 		return false, false
 	}

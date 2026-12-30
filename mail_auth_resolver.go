@@ -189,20 +189,20 @@ func (self *MailAuthResolver) lookup(ctx context.Context, name string, qType dns
 func mailAuthDnsError(err error, answer *mailDnsAnswer) error {
 	switch {
 	case err == nil && answer.empty():
-		return &moxdns.DNSError{Err: "no such record", IsNotFound: true}
+		return &mailDnsError{Err: "no such record", IsNotFound: true}
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrMailAuthLookupRefused):
-		return &moxdns.DNSError{UnwrapErr: err, Err: err.Error()}
+		return &mailDnsError{UnwrapErr: err, Err: err.Error()}
 	}
-	return &moxdns.DNSError{UnwrapErr: err, Err: err.Error(), IsTemporary: true}
+	return &mailDnsError{UnwrapErr: err, Err: err.Error(), IsTemporary: true}
 }
 
 // Each TXT record as one string, its character-strings joined.
-func (self *MailAuthResolver) LookupTXT(ctx context.Context, name string) ([]string, moxdns.Result, error) {
+func (self *MailAuthResolver) LookupTXT(ctx context.Context, name string) ([]string, mailDnsResult, error) {
 	answer, err := self.lookup(ctx, name, dnsmessage.TypeTXT)
 	if err := mailAuthDnsError(err, answer); err != nil {
-		return nil, moxdns.Result{}, err
+		return nil, mailDnsResult{}, err
 	}
 	texts := []string{}
 	for _, record := range answer.records {
@@ -210,12 +210,12 @@ func (self *MailAuthResolver) LookupTXT(ctx context.Context, name string) ([]str
 			texts = append(texts, strings.Join(txt.TXT, ""))
 		}
 	}
-	return texts, moxdns.Result{}, nil
+	return texts, mailDnsResult{}, nil
 }
 
 // network ip asks A and AAAA at once, ip4 A and ip6 AAAA. Any address answers; with none, a temporary failure of
 // either is the error, else not found.
-func (self *MailAuthResolver) LookupIP(ctx context.Context, network string, host string) ([]net.IP, moxdns.Result, error) {
+func (self *MailAuthResolver) LookupIP(ctx context.Context, network string, host string) ([]net.IP, mailDnsResult, error) {
 	types := []dnsmessage.Type{}
 	switch network {
 	case "ip":
@@ -225,7 +225,7 @@ func (self *MailAuthResolver) LookupIP(ctx context.Context, network string, host
 	case "ip6":
 		types = []dnsmessage.Type{dnsmessage.TypeAAAA}
 	default:
-		return nil, moxdns.Result{}, &moxdns.DNSError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
+		return nil, mailDnsResult{}, &mailDnsError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
 	}
 	answers := make([]*mailDnsAnswer, len(types))
 	errs := make([]error, len(types))
@@ -240,7 +240,7 @@ func (self *MailAuthResolver) LookupIP(ctx context.Context, network string, host
 	var failure error
 	for index := range types {
 		if err := mailAuthDnsError(errs[index], answers[index]); err != nil {
-			var dnsError *moxdns.DNSError
+			var dnsError *mailDnsError
 			if failure == nil || (errors.As(err, &dnsError) && !dnsError.IsNotFound) {
 				failure = err
 			}
@@ -256,13 +256,13 @@ func (self *MailAuthResolver) LookupIP(ctx context.Context, network string, host
 		}
 	}
 	if len(ips) == 0 {
-		return nil, moxdns.Result{}, failure
+		return nil, mailDnsResult{}, failure
 	}
-	return ips, moxdns.Result{}, nil
+	return ips, mailDnsResult{}, nil
 }
 
 // LookupIP's addresses for network ip.
-func (self *MailAuthResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, moxdns.Result, error) {
+func (self *MailAuthResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, mailDnsResult, error) {
 	ips, result, err := self.LookupIP(ctx, "ip", host)
 	if err != nil {
 		return nil, result, err
@@ -275,7 +275,7 @@ func (self *MailAuthResolver) LookupIPAddr(ctx context.Context, host string) ([]
 }
 
 // LookupIP's addresses for network ip, as text.
-func (self *MailAuthResolver) LookupHost(ctx context.Context, host string) ([]string, moxdns.Result, error) {
+func (self *MailAuthResolver) LookupHost(ctx context.Context, host string) ([]string, mailDnsResult, error) {
 	ips, result, err := self.LookupIP(ctx, "ip", host)
 	if err != nil {
 		return nil, result, err
@@ -288,10 +288,10 @@ func (self *MailAuthResolver) LookupHost(ctx context.Context, host string) ([]st
 }
 
 // MX records, each host absolute.
-func (self *MailAuthResolver) LookupMX(ctx context.Context, name string) ([]*net.MX, moxdns.Result, error) {
+func (self *MailAuthResolver) LookupMX(ctx context.Context, name string) ([]*net.MX, mailDnsResult, error) {
 	answer, err := self.lookup(ctx, name, dnsmessage.TypeMX)
 	if err := mailAuthDnsError(err, answer); err != nil {
-		return nil, moxdns.Result{}, err
+		return nil, mailDnsResult{}, err
 	}
 	exchanges := []*net.MX{}
 	for _, record := range answer.records {
@@ -299,18 +299,18 @@ func (self *MailAuthResolver) LookupMX(ctx context.Context, name string) ([]*net
 			exchanges = append(exchanges, &net.MX{Host: mx.MX.String(), Pref: mx.Pref})
 		}
 	}
-	return exchanges, moxdns.Result{}, nil
+	return exchanges, mailDnsResult{}, nil
 }
 
 // The PTR names of an address given as text, each absolute.
-func (self *MailAuthResolver) LookupAddr(ctx context.Context, address string) ([]string, moxdns.Result, error) {
+func (self *MailAuthResolver) LookupAddr(ctx context.Context, address string) ([]string, mailDnsResult, error) {
 	ip, err := netip.ParseAddr(address)
 	if err != nil {
-		return nil, moxdns.Result{}, &moxdns.DNSError{UnwrapErr: ErrMailAuthLookupRefused, Err: "not an address"}
+		return nil, mailDnsResult{}, &mailDnsError{UnwrapErr: ErrMailAuthLookupRefused, Err: "not an address"}
 	}
 	answer, err := self.lookup(ctx, mailReverseName(ip), dnsmessage.TypePTR)
 	if err := mailAuthDnsError(err, answer); err != nil {
-		return nil, moxdns.Result{}, err
+		return nil, mailDnsResult{}, err
 	}
 	names := []string{}
 	for _, record := range answer.records {
@@ -318,7 +318,7 @@ func (self *MailAuthResolver) LookupAddr(ctx context.Context, address string) ([
 			names = append(names, ptr.PTR.String())
 		}
 	}
-	return names, moxdns.Result{}, nil
+	return names, mailDnsResult{}, nil
 }
 
 // An address's absolute reverse name, in in-addr.arpa or ip6.arpa.
@@ -344,41 +344,41 @@ func mailReverseName(ip netip.Addr) string {
 
 // TLSA records at _<port>._<protocol>.<host>, host absolute; a record too short to hold its three fields is passed
 // over.
-func (self *MailAuthResolver) LookupTLSA(ctx context.Context, port int, protocol string, host string) ([]moxdns.TLSA, moxdns.Result, error) {
+func (self *MailAuthResolver) LookupTLSA(ctx context.Context, port int, protocol string, host string) ([]mailDnsTlsa, mailDnsResult, error) {
 	answer, err := self.lookup(ctx, "_"+strconv.Itoa(port)+"._"+protocol+"."+host, mailDnsTypeTlsa)
 	if err := mailAuthDnsError(err, answer); err != nil {
-		return nil, moxdns.Result{}, err
+		return nil, mailDnsResult{}, err
 	}
-	records := []moxdns.TLSA{}
+	records := []mailDnsTlsa{}
 	for _, record := range answer.records {
 		unknown, ok := record.Body.(*dnsmessage.UnknownResource)
 		if !ok || len(unknown.Data) < 3 {
 			continue
 		}
-		records = append(records, moxdns.TLSA{
-			Usage: moxdns.TLSAUsage(unknown.Data[0]), Selector: moxdns.TLSASelector(unknown.Data[1]),
-			MatchType: moxdns.TLSAMatchType(unknown.Data[2]), CertAssoc: append([]byte{}, unknown.Data[3:]...),
+		records = append(records, mailDnsTlsa{
+			Usage: mailDnsTlsaUsage(unknown.Data[0]), Selector: mailDnsTlsaSelector(unknown.Data[1]),
+			MatchType: mailDnsTlsaMatchType(unknown.Data[2]), CertAssoc: append([]byte{}, unknown.Data[3:]...),
 		})
 	}
-	return records, moxdns.Result{}, nil
+	return records, mailDnsResult{}, nil
 }
 
 // Refused: no check looks up a port.
 func (self *MailAuthResolver) LookupPort(ctx context.Context, network string, service string) (int, error) {
-	return 0, &moxdns.DNSError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
+	return 0, &mailDnsError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
 }
 
 // Refused: no check follows a CNAME by itself, and the records a lookup keeps already follow the answer's.
-func (self *MailAuthResolver) LookupCNAME(ctx context.Context, host string) (string, moxdns.Result, error) {
-	return "", moxdns.Result{}, &moxdns.DNSError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
+func (self *MailAuthResolver) LookupCNAME(ctx context.Context, host string) (string, mailDnsResult, error) {
+	return "", mailDnsResult{}, &mailDnsError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
 }
 
 // Refused: no check looks up NS.
-func (self *MailAuthResolver) LookupNS(ctx context.Context, name string) ([]*net.NS, moxdns.Result, error) {
-	return nil, moxdns.Result{}, &moxdns.DNSError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
+func (self *MailAuthResolver) LookupNS(ctx context.Context, name string) ([]*net.NS, mailDnsResult, error) {
+	return nil, mailDnsResult{}, &mailDnsError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
 }
 
 // Refused: no check looks up SRV.
-func (self *MailAuthResolver) LookupSRV(ctx context.Context, service string, protocol string, name string) (string, []*net.SRV, moxdns.Result, error) {
-	return "", nil, moxdns.Result{}, &moxdns.DNSError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
+func (self *MailAuthResolver) LookupSRV(ctx context.Context, service string, protocol string, name string) (string, []*net.SRV, mailDnsResult, error) {
+	return "", nil, mailDnsResult{}, &mailDnsError{UnwrapErr: ErrMailAuthLookupRefused, Err: ErrMailAuthLookupRefused.Error()}
 }

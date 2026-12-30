@@ -151,8 +151,14 @@ root repeats one:
 - server, sn and the four sdk modules: `../sidecar/third_party/go-smtp`, one
   level further up in the nested sdk modules.
 
+A project outside that requires sidecar's or the sdk's published module links
+upstream instead, so a Go program built on either doesn't receive mail itself:
+its device ends each incoming session before it answers, no mail is taken, and
+the sending server tries again. A mail program that sends through it gets
+upstream's BDAT handling, without the second change above.
+
 `sidecar/check`'s hygiene rule fails a module whose replace is missing or
-points elsewhere. Once upstream holds all three changes, delete this
-directory, the replaces and the interface assertion in `mail_smtp_serve.go`.
-The sessions' mapping of a bare postmaster stays, since upstream's parser then
-hands them the bare form.
+points elsewhere, and a use of a name that only this fork has. Once upstream
+holds all three changes, delete this directory, the replaces and the interface
+assertion in `mail_smtp_serve.go`. The sessions' mapping of a bare postmaster
+stays, since upstream's parser then hands them the bare form.
