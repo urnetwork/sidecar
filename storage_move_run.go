@@ -285,6 +285,9 @@ func (self StorageMoveView) LogStep(stage StorageMoveStage) string {
 const (
 	// Between two tries where something is missing that nothing announces.
 	storageMoveRetryInterval = 30 * time.Second
+	// Between the first two tries where the other device or the connection is away. It doubles up to
+	// storageMoveRetryInterval: a computer that restarts is back within the half minute.
+	storageMoveBackInterval = time.Second
 	// Between two looks at whether the Team is paid, and at what is left to clean. A page that opens, the app that comes to
 	// the front and each answer of the plan's limits ask at once.
 	storageMoveSlowInterval = 15 * time.Minute
@@ -1245,6 +1248,8 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 	}
 	// since when the hosted store hasn't heard of the payment, zero for no such thing
 	var unheardSince time.Time
+	// the wait before the next look for a device or a connection that is away
+	backInterval := storageMoveBackInterval
 	for job.ctx.Err() == nil {
 		migration, err := engine.Get(job.migrationId)
 		if err != nil {
@@ -1309,12 +1314,20 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 		if wait != StorageMoveWaitNone {
 			self.told(job.ctx, job, migration, false)
 			interval := storageMoveRetryInterval
-			if wait == StorageMoveWaitPayment {
+			switch wait {
+			case StorageMoveWaitPayment:
 				interval = storageMoveSlowInterval
+			case StorageMoveWaitDevice, StorageMoveWaitConnection:
+				interval = backInterval
+				backInterval = min(2*backInterval, storageMoveRetryInterval)
 			}
-			self.await(job, interval)
+			if self.await(job, interval) {
+				// something came back, and may not be ready yet
+				backInterval = storageMoveBackInterval
+			}
 			continue
 		}
+		backInterval = storageMoveBackInterval
 		if after, err := engine.Get(job.migrationId); err == nil && after.State == migration.State && after.Stage == migration.Stage &&
 			(!after.home() || after.Home.Elsewhere || after.Home.Stage == migration.Home.Stage) {
 			// not paid yet, something left to clean, or the first device not done
@@ -1328,8 +1341,8 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 	}
 }
 
-// Waits until something may have changed, or for interval, 0 for a change alone.
-func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) {
+// Waits until something may have changed, which it reports, or for interval, 0 for a change alone.
+func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) (woken bool) {
 	var after <-chan time.Time
 	if 0 < interval {
 		after = self.sidecar.clock.After(interval)
@@ -1337,7 +1350,25 @@ func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) {
 	select {
 	case <-job.ctx.Done():
 	case <-job.wake:
+		return true
 	case <-after:
+	}
+	return false
+}
+
+// The device that holds the store in use answers again: a move that waits for something that was away looks at once.
+func (self *StorageMoves) holderAnswers() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.job == nil {
+		return
+	}
+	switch self.job.view.WaitsFor {
+	case StorageMoveWaitDevice, StorageMoveWaitConnection, StorageMoveWaitServer:
+		select {
+		case self.job.wake <- struct{}{}:
+		default:
+		}
 	}
 }
 

@@ -4462,6 +4462,8 @@ order     a repo's history is read to the mover's mirror while the store still t
           repo left behind afterwards has its reservation given back before the mover's clients switch: the hosted
           store then answers for it 409 MOVED naming the island. A reservation that the hosted store does not take now
           holds nothing up, since the repo's arrival asks for it again
+away      a move that finds the other device or the connection away waits and goes on by itself: it looks again after
+          1 s, doubling to 30 s, and at once as the holder of the store in use answers again
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
           at the held store's moved answer, or once api serves the log of the Genesis that device already trusts,
           never on the holder's silence alone: api's log reaches what that device verified, and evs serves it the
