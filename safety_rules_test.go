@@ -8,6 +8,7 @@ package sidecar
 // bound; and no field 70 outside §27.4's kinds.
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -171,5 +172,22 @@ func TestSafetyAutoFieldsSecretAndHiddenText(t *testing.T) {
 	second, err := deterministic.Marshal(SafetyAutoFields(SidecarActionTaintedSend, facts, settings))
 	if err != nil || string(first) != string(second) {
 		t.Errorf("field 70 differs between two builds of the same facts: %v", err)
+	}
+}
+
+// A calendar write on a daemon that can't read its own credentials names secret too, since none of them could be looked for
+// in the event's text: with no rule named, the automatic check could let a tainted run's write through.
+func TestCalendarSecretRuleHoldsWithUnreadCredentials(t *testing.T) {
+	tools, err := newSidecarCalendarTools(testComputeSidecar())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := tools.secrets()
+	if !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("a daemon whose keychain is locked reads its credentials: %v", err)
+	}
+	auto := SafetyAutoFields(SidecarActionCalendarWrite, &SafetyAutoFacts{Text: "Lunch", Secrets: secrets}, nil)
+	if !slices.Equal(safetyAutoRules(auto), []SafetyRule{SafetyRuleSecret}) {
+		t.Errorf("a write whose text was held to no credential names %v", safetyAutoRules(auto))
 	}
 }
