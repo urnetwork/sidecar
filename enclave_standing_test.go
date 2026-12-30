@@ -214,3 +214,53 @@ func TestEnclaveStandingView(t *testing.T) {
 		}
 	}
 }
+
+// A source that lets a keeper start an agents' enclave, which the shipped one keeps for the network's mail indexer.
+type testKeptSource struct{ *testStandingSource }
+
+func (self *testKeptSource) AuthorizeEnclaveStart(ctx context.Context, target EnclaveLifecycleTarget, review EnclaveLaunchReview, mode uint32, key [sha256.Size]byte) error {
+	if mode != EnclaveStartKeeper || review.Incarnation <= target.Incarnation {
+		return ErrSidecarGateDenied
+	}
+	return nil
+}
+
+// A kept enclave that its seller lost: its keeper's start that the broker holds as failed is asked for again by the next
+// pass, under the next number and a keeper's own key.
+func TestEnclaveKeptStartIsAskedForAgain(t *testing.T) {
+	room := newTestFirstStart(t)
+	room.stopsAt = testFirstStopAsked
+	if stopped, err := room.start(testFirstSpec); !stopped {
+		t.Fatal(err)
+	}
+	room.boot()
+	id, store := room.listed().EnclaveId, room.launch.store
+	ran, deviceId := room.net.incarnation("the room that was lost"), room.net.sponsorDevice.sidecarId
+	room.net.mustPost(room.net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, room.net.enclaveAdmission(ran, room.net.member, id))
+	room.net.mustPost(room.net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE, room.net.revocation(ran, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	read, err := store.Read(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.File.Keeper = &deviceId
+	read.File.Incarnations[0].Step, read.File.Incarnations[0].SidecarId = EnclaveStepRunning, &ran.sidecarId
+	if _, err := store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	held := room.rooms[EvsKeyId(id)]
+	held.State, held.Failure = protocol.EnclaveState_ENCLAVE_STATE_FAILED, EnclaveFailureLost
+	controls, host := room.controls(), &daemonEnclaveKeeper{}
+	provisioner := room.launch.host.(*EnclaveProvisioner)
+	provisioner.EnclaveProvisionSource = &testKeptSource{provisioner.EnclaveProvisionSource.(*testStandingSource)}
+	ctx := host.housekeeping(t.Context(), func() bool { return true }, nil)
+	room.does = testFirstShowsFailed
+	for _, want := range []uint64{2, 3} {
+		if err := controls.Housekeep(ctx); err == nil || room.asked[len(room.asked)-1] != want {
+			t.Fatalf("the pass that is to ask for %d: asked for %v, %v", want, room.asked, err)
+		}
+		file := room.file(id)
+		if last := file.Incarnations[len(file.Incarnations)-1]; last.Incarnation != want || !enclaveKeeperStarted(last) {
+			t.Fatalf("the settings hold %+v after the start of %d", last, want)
+		}
+	}
+}
