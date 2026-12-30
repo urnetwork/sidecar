@@ -25,7 +25,7 @@ import (
 
 // Whether err is mox's not found, and whether its temporary.
 func testMailDnsErrorKind(err error) (notFound bool, temporary bool) {
-	var dnsError *mailDnsError
+	var dnsError *sidecar.MailDnsErrorForTest
 	if !errors.As(err, &dnsError) {
 		return false, false
 	}
