@@ -103,6 +103,8 @@ type testCloudGcpWorld struct {
 	stackId  sidecar.Id
 	stack    *sidecar.CloudGcpStackForTest
 	device   *testCloudGcpDevice
+	// what an adapter's calls go through, nil for the fake's own
+	transport http.RoundTripper
 }
 
 // A world with one stack's names and one device, nothing made yet.
@@ -500,11 +502,15 @@ func (self *testCloudGcpWorld) adapterDeviceOf(t *testing.T, settings *sidecar.C
 	}
 	credentials := sidecar.NewCloudCredentialStore(secrets)
 	sidecarId := sidecar.NewId()
+	transport := self.transport
+	if transport == nil {
+		transport = self.fake.Transport()
+	}
 	adapter, err := sidecar.NewCloudGcpAdapter(&sidecar.CloudGcpAdapterArgs{
 		Keyring: keyring, Credentials: credentials,
 		SidecarId:     func() (sidecar.Id, error) { return sidecarId, nil },
 		Clock:         self.clock,
-		HttpClient:    &http.Client{Transport: self.fake.Transport()},
+		HttpClient:    &http.Client{Transport: transport},
 		MtlsTransport: self.fake.MtlsTransport,
 		RedirectUri:   testCloudGcpRedirectUri,
 		Browser:       browser,

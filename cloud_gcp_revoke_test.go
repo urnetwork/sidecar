@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -235,6 +236,78 @@ func TestCloudGcpPageTokenOfAStacksOwnSignInEndsWithIt(t *testing.T) {
 	device.ended(t, 2)
 }
 
+// A way to Google on which a revocation waits: came has one element for each that set out, and left one for each that Google
+// answered or that was given up. They go on once open is closed.
+type testCloudGcpSlowRevocations struct {
+	to   http.RoundTripper
+	came chan struct{}
+	open chan struct{}
+	left chan struct{}
+}
+
+func (self *testCloudGcpSlowRevocations) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != "/revoke" {
+		return self.to.RoundTrip(request)
+	}
+	defer func() { self.left <- struct{}{} }()
+	self.came <- struct{}{}
+	select {
+	case <-self.open:
+		return self.to.RoundTrip(request)
+	case <-request.Context().Done():
+		return nil, request.Context().Err()
+	}
+}
+
+// A page left a setup and its person signs in again while Google is still being asked to end the first token: that ask,
+// which would end the new token too, is stopped, and is made once the new sign-in is over, whether a token came or not.
+func TestCloudGcpPageTokenIsNotEndedByAnEarlierOnesEnd(t *testing.T) {
+	for name, next := range map[string]func(t *testing.T, device *testCloudGcpAdapterDevice, start *sidecar.CloudSignInStart, goOn func()){
+		"signed in again": func(t *testing.T, device *testCloudGcpAdapterDevice, start *sidecar.CloudSignInStart, goOn func()) {
+			redirect, err := device.world.fake.Approve(start.Url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			goOn()
+			answer, err := json.Marshal(map[string]string{"redirect_url": redirect, "project": testCloudGcpProject})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := device.adapter.EndSignIn(t.Context(), start, string(answer)); err != nil {
+				t.Fatalf("the sign-in after a setup that was left: %v", err)
+			}
+			if count := device.world.fake.Revocations(); count != 0 {
+				t.Fatalf("%d tokens were ended beside a setup that runs", count)
+			}
+			device.adapter.LeaveSetup(sidecar.Id{})
+		},
+		"left at Google's page": func(t *testing.T, device *testCloudGcpAdapterDevice, start *sidecar.CloudSignInStart, goOn func()) {
+			goOn()
+			if count := device.world.fake.Revocations(); count != 0 {
+				t.Fatalf("%d tokens were ended beside an open sign-in", count)
+			}
+			device.adapter.LeaveSignIn(start)
+		},
+	} {
+		func() {
+			t.Log(name)
+			world := newTestCloudGcpWorld(t)
+			slow := &testCloudGcpSlowRevocations{to: world.fake.Transport(), came: make(chan struct{}, 8), open: make(chan struct{}), left: make(chan struct{}, 8)}
+			world.transport = slow
+			device := world.adapterDeviceOf(t, nil, true)
+			device.signIn(t, sidecar.Id{})
+			device.adapter.LeaveSetup(sidecar.Id{})
+			<-slow.came
+			start := device.beginSignIn(t, sidecar.Id{})
+			next(t, device, start, func() {
+				close(slow.open)
+				<-slow.left
+			})
+			device.ended(t, 1)
+		}()
+	}
+}
+
 // A page's sign-in says whose it is, and is none where Google doesn't say it or hasn't confirmed the address. An app's asks
 // for no address: nobody but the app sees its way back.
 func TestCloudGcpPageSignInNamesItsPerson(t *testing.T) {
@@ -246,16 +319,14 @@ func TestCloudGcpPageSignInNamesItsPerson(t *testing.T) {
 	device.adapter.LeaveSetup(stackId)
 	_, err := device.adapter.SignedInAs(t.Context(), stackId)
 	testCloudGcpRefusedWith(t, "after the setup", err, sidecar.CloudCodeSignIn)
+	testCloudGcpAwaitRevocations(t, device.world.fake, 1)
 
-	for _, c := range []struct {
+	for i, c := range []struct {
 		person     string
 		isVerified bool
 	}{{person: ""}, {person: "sam@gcp.example"}, {person: "sam@gcp.example\nproject", isVerified: true}, {person: strings.Repeat("s", 250) + "@gcp.example", isVerified: true}} {
 		device.world.fake.SetPerson(c.person, c.isVerified)
-		start, err := device.adapter.BeginSignIn(t.Context(), &sidecar.CloudSignInBeginArgs{Cloud: sidecar.CloudGcp})
-		if err != nil {
-			t.Fatal(err)
-		}
+		start := device.beginSignIn(t, sidecar.Id{})
 		redirect, err := device.world.fake.Approve(start.Url)
 		if err != nil {
 			t.Fatal(err)
@@ -266,8 +337,13 @@ func TestCloudGcpPageSignInNamesItsPerson(t *testing.T) {
 		}
 		_, err = device.adapter.EndSignIn(t.Context(), start, string(answer))
 		testCloudGcpRefusedWith(t, fmt.Sprintf("%.20q", c.person), err, sidecar.CloudCodeSignIn)
+		if !strings.Contains(err.Error(), "whose account") {
+			t.Fatalf("%.20q is refused for something else: %v", c.person, err)
+		}
 		_, err = device.adapter.SignedInAs(t.Context(), stackId)
 		testCloudGcpRefusedWith(t, "nothing is kept of it", err, sidecar.CloudCodeSignIn)
+		// Google ends the account's other tokens with it, so the app below signs in only once the page's last one is ended
+		testCloudGcpAwaitRevocations(t, device.world.fake, i+2)
 	}
 
 	app := device.world.adapterDevice(t, nil)

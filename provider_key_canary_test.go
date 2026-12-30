@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -22,19 +21,28 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 )
 
-// The numbers of a stack's text: arguments, offsets and addresses, whose digits are nobody's letters.
-var testProviderKeyStackNumbers = regexp.MustCompile(`0x[0-9a-f]+`)
-
 // A crash's stacks without what is the program's own: the lines that name a source file, this one's name among them, which
-// has a word of the test's key, and the numbers. What is left has the functions, the labels and any text a stack shows.
+// has a word of the test's key. What is left has the functions, the labels, the numbers and any text a stack shows.
 func testProviderKeyStacks(stacks string) string {
 	kept := []string{}
 	for _, line := range strings.Split(stacks, "\n") {
 		if !strings.HasPrefix(line, "\t") {
-			kept = append(kept, testProviderKeyStackNumbers.ReplaceAllString(line, "0x"))
+			kept = append(kept, line)
 		}
 	}
 	return strings.Join(kept, "\n")
+}
+
+// A run of digits in a test's key is found in the address of any pointer that fmt writes, so a test that looks for the key
+// would fail by chance, and say that it leaked.
+func TestProviderKeyCanariesHoldNoNumber(t *testing.T) {
+	for _, key := range []string{testProviderKeyCanary, testProviderKeyCanaryNext, testProviderKeyCanaryThief, testProviderKeyCanaryWork, testProviderKeyCanaryWork2} {
+		for start := 0; start+providerKeySharedByteCount <= len(key); start += 1 {
+			if run := key[start : start+providerKeySharedByteCount]; strings.Trim(run, "0123456789abcdefABCDEFxX") == "" {
+				t.Errorf("%s: %q may be a part of a number", key, run)
+			}
+		}
+	}
 }
 
 // OWN-2. The key is in no log, record, error, list, file as the server has it, crash or child's environment, after a
@@ -89,16 +97,15 @@ func TestProviderKeyIsSeenByNobody(t *testing.T) {
 		// what a program that is started now is given
 		said["a child's environment"] = strings.Join(os.Environ(), "\n")
 		for where, text := range said {
-			has := testProviderKeyShows(text, key) || strings.Contains(text, key[len(key)-4:])
+			part := ""
 			if where == "the server's files" {
 				// a sealed file may hold any few letters, so there only a longer piece is the key's
-				has = false
-				for start := 0; start+12 <= len(key); start++ {
-					has = has || strings.Contains(text, key[start:start+12])
-				}
+				part = testProviderKeyShown(text, key, 12)
+			} else if part = testProviderKeyShown(text, key, providerKeySharedByteCount); part == "" {
+				part = testProviderKeyShown(text, key[len(key)-providerKeyEndByteCount:], providerKeyEndByteCount)
 			}
-			if has {
-				t.Errorf("%s: %s has a part of the key", step, where)
+			if part != "" {
+				t.Errorf("%s: %s has a part of the key: %s", step, where, part)
 			}
 		}
 		if held, err := world.desktop.keys.CustodyCredentials(t.Context()); err != nil || len(held) != 0 {

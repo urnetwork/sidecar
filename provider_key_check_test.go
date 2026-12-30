@@ -494,7 +494,7 @@ func TestProviderKeyErrorTextHoldsNoKey(t *testing.T) {
 		"the key beginning sk-a":                       "the key beginning [removed]",
 		`{"key":"` + key + `"}`:                        "[removed]",
 		"Authorization:Bearer " + key[4:30] + " is no": "Authorization:Bearer [removed] is no",
-		"own-key-0123 is unknown":                      "[removed] is unknown",
+		"own-key-01gh is unknown":                      "[removed] is unknown",
 		"max_tokens is\r\nrequired\x00":                "max_tokens is required",
 		"":                                             "",
 		strings.Repeat("word ", 200):                   strings.TrimSpace(strings.Repeat("word ", 60)),
