@@ -432,7 +432,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		return nil, err
 	}
 	if change.stood {
-		note += "\n" + harnessChangedText([]*harnessChange{change}, settings, harnessRunOf(ctx).checkedText)
+		note += "\n" + harnessChangedText([]*harnessChange{change}, 0, settings, harnessRunOf(ctx).checkedText)
 	} else if lines := change.checked(harnessRunOf(ctx).checkedText).tableLines(settings); 0 < len(lines) {
 		note += "\n" + strings.Join(lines, "\n")
 	}
@@ -710,7 +710,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		workspace.names.localActivity(ctx, callId, held, 3)
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
-		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after))}}, settings, harnessRunOf(ctx).checkedText)
+		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after))}}, 0, settings, harnessRunOf(ctx).checkedText)
 		return nil
 	})
 	if err != nil {

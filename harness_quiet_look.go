@@ -11,7 +11,7 @@ import (
 	"context"
 	"errors"
 	"path"
-	"strings"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -78,22 +78,55 @@ func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace,
 		info.Provenance.MarksLimitedUse() && !self.guard.call.run.LimitedUse() {
 		return nil
 	}
-	return &harnessShellRead{place: place, version: scriptVersionOf(info), content: content.Bytes()}
+	read := &harnessShellRead{place: place, version: scriptVersionOf(info), content: content.Bytes()}
+	if info.Provenance != nil {
+		read.agentId = info.Provenance.AgentId
+	}
+	return read
+}
+
+// A version of a file as it may be shown, without its text where that isn't ours to look at here.
+func (self *harnessQuietLook) version(ctx context.Context, place harnessShellPlace, version uint64, agentId Id, check func(text string) string) *harnessFileVersion {
+	held := &harnessFileVersion{version: version}
+	read := self.read(ctx, place, version)
+	if read == nil {
+		return held
+	}
+	text := check(string(read.content))
+	held.text, held.time = &text, ToolMillisText(read.version.TimeMillis)
+	held.isOwn = read.agentId != nil && *read.agentId == agentId
+	return held
 }
 
 // The other names in a file's folder, nil where they aren't known.
 func (self *harnessQuietLook) beside(ctx context.Context, place harnessShellPlace) []string {
-	folder := strings.TrimPrefix(path.Dir(place.path), ".")
-	if self.guard.admitPath(ctx, place.repoId, evsContentName, folder) != nil {
+	folder := place
+	folder.path = path.Dir(place.path)
+	names := self.names(ctx, folder)
+	return slices.DeleteFunc(names, func(name string) bool { return name == path.Base(place.path) })
+}
+
+// The names in a folder, a folder's with / at its end. None for one that isn't there, nil where they aren't known.
+func (self *harnessQuietLook) names(ctx context.Context, place harnessShellPlace) []string {
+	if place.path == "." {
+		place.path = ""
+	}
+	if self.guard.admitPath(ctx, place.repoId, evsContentName, place.path) != nil {
 		return nil
 	}
-	reply, err := self.files.list(withEvsContentGuard(ctx, self.guard), &ScriptPlace{RepoId: place.repoId, Ref: place.ref, Path: folder})
-	if err != nil || reply.Refusal != nil {
+	reply, err := self.files.list(withEvsContentGuard(ctx, self.guard), &ScriptPlace{RepoId: place.repoId, Ref: place.ref, Path: place.path})
+	if err != nil {
+		return nil
+	}
+	if reply.Refusal != nil {
+		if reply.Refusal.Kind == ScriptAbsent {
+			return []string{}
+		}
 		return nil
 	}
 	names := []string{}
 	for _, entry := range reply.Entries {
-		if entry.Generated || entry.Name == path.Base(place.path) {
+		if entry.Generated {
 			continue
 		}
 		name := entry.Name
@@ -115,6 +148,10 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	defer cancel()
 	place := harnessShellPlace{repoId: plan.repoId, path: plan.path}
 	change := &harnessChange{path: plan.file, stood: plan.base != 0, version: plan.base, removed: plan.remove}
+	memory := (*harnessRunMemory)(nil)
+	if call := look.guard.call; call.agent != nil {
+		memory = call.agent.runMemory(call.run.runId)
+	}
 	switch {
 	case plan.remove:
 	case change.stood:
@@ -125,7 +162,14 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	default:
 		change.after, change.beside = settings.text(plan.content), look.beside(ctx, place)
 	}
-	text := harnessChangedText([]*harnessChange{change}, settings.HarnessNoteSettings, look.guard.call.run.checkedText)
+	shown := *change
+	if file := memory.file(change.path); file != nil {
+		if shown.isOwn = file.isMade; file.version != 0 {
+			shown.version = file.version
+		}
+	}
+	memory.changed([]*harnessChange{change})
+	text := harnessChangedText([]*harnessChange{&shown}, 0, settings.HarnessNoteSettings, look.guard.call.run.checkedText)
 	if matcher, err := look.network.ResultMatcher(); err != nil || matcher([]byte(text)) {
 		// the file is written, whatever this would have said
 		return ""

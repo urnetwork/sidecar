@@ -17,16 +17,16 @@ func TestHarnessEvsWriteSaysWhatItChanged(t *testing.T) {
 	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 	network.names = map[Id]string{repoId: "shed"}
 	own := &EvsPushProvenance{State: EvsProvenanceVerified}
-	repo.put("list.csv", "who,place\nOrin,Quay 3\nPell,Mill 7\n", network.identity.SidecarId, own)
+	repo.put("list.csv", "who,oars\nOrin,2\nPell,4\n", network.identity.SidecarId, own)
 	for _, one := range []struct {
 		name, args, want string
 	}{
-		{HarnessToolEvsWrite, `{"path":"/evs/shed/list.csv","content":"who,place\nOrin,Quay 5\nPell,Mill 7\n","base_version":3}`,
-			"changed /evs/shed/list.csv: 1 line changed (columns who,place)\n  2 - Orin,Quay 3\n  2 + Orin,Quay 5"},
+		{HarnessToolEvsWrite, `{"path":"/evs/shed/list.csv","content":"who,oars\nOrin,3\nPell,4\n","base_version":3}`,
+			"changed /evs/shed/list.csv: 1 line changed (columns who,oars)\n  2 - Orin,2\n  2 + Orin,3\nversion 3 of it is kept: ur evs read /evs/shed/list.csv --version 3"},
 		{HarnessToolEvsWrite, `{"path":"/evs/shed/more.csv","content":"Orin,1\nPell,2\n","base_version":0}`,
-			"new /evs/shed/more.csv, 2 lines. Beside it: list.csv\n  its first row isn't a header: Orin,1"},
+			"new /evs/shed/more.csv, 2 lines\n  its first row isn't a header: Orin,1\n/evs/shed now holds 2 files: list.csv, more.csv"},
 		{HarnessToolEvsDelete, `{"path":"/evs/shed/list.csv","base_version":4}`,
-			"deleted /evs/shed/list.csv. Version 4 of it is kept: ur evs read /evs/shed/list.csv --version 4"},
+			"deleted /evs/shed/list.csv\nversion 4 of it is kept: ur evs read /evs/shed/list.csv --version 4"},
 	} {
 		result, err := world.call(t, one.name, one.args)
 		if err != nil {
@@ -52,10 +52,10 @@ func TestHarnessEvsWriteShowsNoStrangersText(t *testing.T) {
 	repo.put("a.md", "a stranger's words\n", NewId(), &EvsPushProvenance{State: EvsProvenanceVerified, Tainted: true})
 	for _, reads := range []bool{false, true} {
 		if reads {
+			repo.put("a.md", "a stranger's words\n", NewId(), &EvsPushProvenance{State: EvsProvenanceVerified, Tainted: true})
 			if _, err := world.call(t, HarnessToolEvsRead, `{"path":"/evs/shed/a.md"}`); err != nil {
 				t.Fatal(err)
 			}
-			repo.put("a.md", "a stranger's words\n", NewId(), &EvsPushProvenance{State: EvsProvenanceVerified, Tainted: true})
 		}
 		if world.run.Tainted() != reads {
 			t.Fatalf("tainted: %t", world.run.Tainted())
@@ -65,7 +65,7 @@ func TestHarnessEvsWriteShowsNoStrangersText(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := &harnessEvsWriteOut{}
-		if harnessDesignTestEnvelope(t, result, out); out.Changed != "changed /evs/shed/a.md, 1 line now" || strings.Contains(result.Text, "stranger") {
+		if harnessDesignTestEnvelope(t, result, out); out.Changed != "changed /evs/shed/a.md, 1 line now\nversion 3 of it is kept: ur evs read /evs/shed/a.md --version 3" || strings.Contains(result.Text, "stranger") {
 			t.Errorf("read before: %t: %s", reads, result.Text)
 		}
 	}
