@@ -135,15 +135,7 @@ func (self *searchCursorTable) heldHit(session Id, hitId string) (*searchHeldHit
 	self.sweep()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	var newest *searchCursor
-	for _, cursor := range self.cursors {
-		if cursor.session != session || cursor.hits[hitId] == nil || cursor.stream.scopeEnded() {
-			continue
-		}
-		if newest == nil || newest.openedAt.Before(cursor.openedAt) {
-			newest = cursor
-		}
-	}
+	newest := self.newestHolderWithLock(session, hitId)
 	if newest == nil {
 		return nil, false
 	}
