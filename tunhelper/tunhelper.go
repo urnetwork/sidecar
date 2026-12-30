@@ -75,8 +75,11 @@ type Hello struct {
 type Welcome struct {
 	Protocol int `json:"protocol"`
 	Build    int `json:"build"`
-	// The tunnel's interface, as the system named it.
+	// The tunnel's interface, as the system named it. Empty where one was asked for and the system opened none: the
+	// helper ends then.
 	Device string `json:"device,omitempty"`
+	// The system's error number for that, 0 where it gave none.
+	Errno int `json:"errno,omitempty"`
 	// The helper answers only an ur that URnetwork signed, and this one isn't: nothing was opened, and it ends.
 	Refused bool `json:"refused,omitempty"`
 }
