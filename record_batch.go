@@ -15,7 +15,9 @@
 // the same plan again after a backoff. A refusal that spends the push id (1 to 127) drops the plan and its entries wait
 // for a new one, with a new push id, slot id and key indexes, and the same signed bytes: key_slot_id and key_index lie
 // outside the signed header, so nothing is signed again (D-MCP-10, §16.8). A refusal of the paths (REF_MODE,
-// PATH_CONFLICT) re-reads the stream's counter first. A commit acknowledges the chain's journal records, writes the
+// PATH_CONFLICT) re-reads the stream's counter first. A path epoch that moved under a plan (412 PATH_EPOCH, or while the
+// plan was read) refuses nothing of what it carries: the pass makes a new plan in the new epoch at once, as every other
+// sender retokens (DESIGN-DETAILS 9.2.5), so a cut-over is no failure to whoever waits for a flush. A commit acknowledges the chain's journal records, writes the
 // stream's counter and drops the plan, in that order, so a kill between leaves a plan whose retry answers the commit
 // again, or one naming a seq already acknowledged, which reads as committed.
 //
@@ -658,9 +660,9 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			progressed, err := self.pumpLog(ctx, logId, force)
+			progressed, err := recordSendPastPathEpochs(ctx, logId, force, self.pumpLog)
 			if err == nil && !progressed {
-				progressed, err = self.pumpHeldBodies(ctx, logId, force)
+				progressed, err = recordSendPastPathEpochs(ctx, logId, force, self.pumpHeldBodies)
 			}
 			if err != nil {
 				self.noteHold(ctx, RecordHoldPush, logId, err)
@@ -677,6 +679,33 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// How many path epochs one send of a log is planned again past, as EvsSettings.PushRebuildCount bounds every other push.
+const recordPathEpochRetryCount = 8
+
+// Whether err says that the ref's path epoch moved under a plan, whose push then never commits, since an epoch only rises.
+// Not where an earlier send of the same push may have committed: that one is asked about under its own push id.
+func recordPathEpochMoved(err error) bool {
+	var unsettled *evsUnsettledPushError
+	if err == nil || errors.As(err, &unsettled) {
+		return false
+	}
+	code, refused := RecordStreamRefusalCode(err)
+	return errors.Is(err, errEvsPlanEpochMoved) || (refused && code == protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH)
+}
+
+// One send of logId by send, a pumpLog or pumpHeldBodies, made again at once each time the path epoch moved under it: a
+// removed device's vault is mapped to new tokens within a second of the removal, which is when the entry that says so is
+// written.
+func recordSendPastPathEpochs(ctx context.Context, logId Id, force bool, send func(ctx context.Context, logId Id, force bool) (bool, error)) (bool, error) {
+	for moved := 0; ; moved += 1 {
+		// what a moved epoch refused was due, whatever the backoff its refusal set
+		progressed, err := send(ctx, logId, force || 0 < moved)
+		if ctx.Err() != nil || recordPathEpochRetryCount <= moved || !recordPathEpochMoved(err) {
+			return progressed, err
+		}
+	}
 }
 
 // Whether logId holds anything on its way to evs.
@@ -927,7 +956,7 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		progress, err := self.pumpLog(ctx, logId, true)
+		progress, err := recordSendPastPathEpochs(ctx, logId, true, self.pumpLog)
 		if err != nil {
 			return err
 		}

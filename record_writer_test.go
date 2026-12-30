@@ -161,8 +161,10 @@ type testRecordStreamsTap struct {
 	loseNextOutcome bool
 	// repos that take no push while evs answers all else, each log's push being its own
 	refusedRepoIds map[sidecar.Id]bool
-	pushes         []*sidecar.RecordStreamPush
-	deposits       []*sidecar.RecordStreamDeposit
+	// what the next pushes are answered with, one each in turn, before any reaches evs again
+	refusals []error
+	pushes   []*sidecar.RecordStreamPush
+	deposits []*sidecar.RecordStreamDeposit
 	// what the device does while a push of it is under way, nil for nothing
 	pushing func(repoId sidecar.Id)
 	// what happens in the world just before a listing of a repo's streams answers, nil for nothing
@@ -200,6 +202,25 @@ func (self *testRecordStreamsTap) setRepoRefused(repoId sidecar.Id, refused bool
 	self.refusedRepoIds[repoId] = refused
 }
 
+// Has the next pushes answered with refusals, one each in turn, and none after them.
+func (self *testRecordStreamsTap) refuseNext(refusals ...error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refusals = refusals
+}
+
+// The answer to the push under way in place of evs's own, nil for none.
+func (self *testRecordStreamsTap) nextRefusal() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.refusals) == 0 {
+		return nil
+	}
+	refusal := self.refusals[0]
+	self.refusals = self.refusals[1:]
+	return refusal
+}
+
 // Whether a listing gets no answer now.
 func (self *testRecordStreamsTap) isStalled() bool {
 	self.stateLock.Lock()
@@ -230,6 +251,9 @@ func (self *testRecordStreamsTap) Append(ctx context.Context, repoId sidecar.Id,
 	}()
 	if self.isDown() || self.refusesRepo(repoId) {
 		return nil, errTestRecordEvsDown
+	}
+	if err := self.nextRefusal(); err != nil {
+		return nil, err
 	}
 	if self.pushing != nil {
 		self.pushing(repoId)
