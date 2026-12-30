@@ -35,6 +35,9 @@ func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScri
 		switch words[0] {
 		case "cd":
 			folder = words[1]
+		case "crash":
+			end.Crash, end.Status, end.Stderr = words[1], 70, "a fault in the shell\n"
+			return end, nil
 		case "cat":
 			reply := &ScriptReadReply{}
 			if err := script.Files(ctx, DaemonMethodScriptRead, &ScriptReadParams{ScriptPlace: ScriptPlace{RepoId: self.repoId, Path: words[1]}}, reply); err != nil {
@@ -126,6 +129,23 @@ func TestShellCommandWaitsForThePersonAlone(t *testing.T) {
 	defer stateLock.Unlock()
 	if looks != 1 || approval.effect.count() != 1 {
 		t.Errorf("the script's first command ran %d times, and the one that waited %d", looks, approval.effect.count())
+	}
+}
+
+// A script that ended by a fault in the shell itself is an answer like any other, and the log has the place of the fault.
+func TestShellCrashIsLogged(t *testing.T) {
+	shell, network, _ := newTestHarnessShell()
+	log := &testLineLogger{}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec()}, &HarnessArgs{Network: network, Log: log})
+	agent := world.agent(t, nil)
+	world.router.script(harnessToolsCall(shellCall("s", "crash place.go:7")), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "look")
+	harnessAwaitIdle(t, agent)
+	if encoded, err := json.Marshal(world.router.made()[1]); err != nil || !strings.Contains(string(encoded), "a fault in the shell") {
+		t.Errorf("the model reads %s, %v", encoded, err)
+	}
+	if said := log.text(); !strings.Contains(said, "a script ended by a fault in ur bash itself: place.go:7") {
+		t.Errorf("the log has %q", said)
 	}
 }
 

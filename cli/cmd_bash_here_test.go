@@ -256,6 +256,26 @@ func TestUrBashNotesWhatIsMissing(t *testing.T) {
 	}
 }
 
+type testCrashingInput struct{}
+
+func (testCrashingInput) Read([]byte) (int, error) { panic("kiln") }
+
+// A fault in ur bash itself ends its script and not ur: one line says so and names the file that has the place, with
+// nothing of the script in it.
+func TestUrBashOutlivesAPanic(t *testing.T) {
+	_, socketPath := startTestScriptDaemon(t)
+	cli, stdout, stderr := newTestUrCli(socketPath)
+	cli.settings.ScriptTemporary, cli.stdin = t.TempDir(), testCrashingInput{}
+	code := cli.main(t.Context(), []string{"ur", "bash", "echo before; cat; echo after"})
+	name := filepath.Join(filepath.Dir(socketPath), urDaemonLogDirectoryName, urScriptCrashFileName)
+	if code != bash.StatusCrashed || stdout.String() != "before\n" || stderr.String() != "ur bash: "+(&bash.CrashError{}).Error()+". What failed is in "+name+"\n" {
+		t.Errorf("exit %d, %q, said %q", code, stdout, stderr)
+	}
+	if report, err := os.ReadFile(name); err != nil || !strings.Contains(string(report), "testCrashingInput") || strings.Contains(string(report), "kiln") {
+		t.Errorf("the report is %q, %v", report, err)
+	}
+}
+
 // ur ls and ur cat are ur bash's, by an address or a folder of the network.
 func TestUrLsAndCat(t *testing.T) {
 	for _, one := range []struct {

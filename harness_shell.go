@@ -75,6 +75,8 @@ type HarnessScriptEnd struct {
 	HarnessScriptAnswer
 	Temporary any
 	TimedOut  bool
+	// What failed where the shell itself did, for the log: nothing of the script is in it. "" for a script that ran.
+	Crash string
 }
 
 // Runs scripts. Safe for concurrent use.
@@ -190,6 +192,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	})
 	if end != nil {
 		call.agent.shellTemporary(end.Temporary)
+		if end.Crash != "" {
+			self.harness.log.Errorf("[harness]a script ended by a fault in ur bash itself: %s", end.Crash)
+		}
 	}
 	parked := stopped.Load()
 	if err != nil && parked == nil {

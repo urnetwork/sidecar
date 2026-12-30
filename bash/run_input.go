@@ -3,6 +3,7 @@
 package bash
 
 import (
+	"context"
 	"io"
 	"os"
 )
@@ -11,7 +12,7 @@ const copiesOwnInput = true
 
 // A script's own standard input as a file, which the interpreter then takes as it is. Of any other reader it would make a
 // pipe that nobody else can tell from a command's.
-func openOwnInput(stdin io.Reader) (io.Reader, error) {
+func openOwnInput(ctx context.Context, stdin io.Reader) (io.Reader, error) {
 	if file, ok := stdin.(*os.File); ok {
 		return file, nil
 	}
@@ -21,7 +22,10 @@ func openOwnInput(stdin io.Reader) (io.Reader, error) {
 	}
 	go func() {
 		// it ends with the input, or with the reader once the script is over
-		_, _ = io.Copy(writer, stdin)
+		_ = Guard(ctx, func() error {
+			_, err := io.Copy(writer, stdin)
+			return err
+		})
 		_ = writer.Close()
 	}()
 	return reader, nil

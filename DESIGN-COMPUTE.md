@@ -26717,6 +26717,7 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
 - **What any command reads marks the whole run,** as one tool call would (§7.6).
 - **No secret here.** A stand-in is filled only in an enclave (§37.16), so a script that holds one is refused and names `--enclave`.
 - **Limits, all settings:** 60 seconds, 1 MB of output of which the model sees the ends, 64 MB of memory on a phone, and nothing left running after it ends.
+- **A fault of ours ends that script alone** (found while building). It ends with status 70 and one line, whether it came in a command, in a pipe or in a background job, and our Harness, the daemon and the terminal go on. The log has the place of the fault, and nothing of the script.
 
 ### 61.6 `--enclave`
 
@@ -26772,6 +26773,7 @@ All decided by the owner on 2026-12-28 (CO-231, CO-232).
 | Many small writes make many pushes | `buffer`, which the tool's own description names for work on several files |
 | `rm -rf` in the wrong place | 61.3's limit, and history |
 | Our small tools differ from GNU's | each is tested against the real one over the same inputs |
+| A fault of the interpreter itself, in a pipe or a background job, still ends the whole process, since the library starts those by itself | a copy of ours with our guard in those three places, not made yet |
 | The interpreter is one person's project | BSD-licensed, about 24,000 lines, pinned and copied in as our other third-party code is |
 
 ### 61.11 Alternatives considered
