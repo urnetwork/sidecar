@@ -17,11 +17,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
+	connectprotocol "github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -731,6 +733,15 @@ func TestARefusedHelloWaitsForARenewalUntilItsDeadline(t *testing.T) {
 			renewing.Store(false)
 			a.moveSessions()
 		}},
+		{name: "connect tells that the renewal failed", end: func(a *testRpcSide, renewing *atomic.Bool) {
+			renewing.Store(false)
+			// a ClientHello without a body, which ends the attempt of the responder's session that it opens: the word of a
+			// failure is all that connect gives then
+			a.subprotocol.client.EncryptionSessionManager().DeliverEncryptedControl(connect.NewId(), 1, &connectprotocol.EncryptedControl{
+				ControlType: connectprotocol.EncryptedControlType_EncryptedControlHandshake,
+				Payload:     []byte{0x16, 0x03, 0x01, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00},
+			})
+		}},
 		{name: "the deadline comes first", end: func(a *testRpcSide, renewing *atomic.Bool) {
 			a.clock.Advance(a.settings.DefaultCallTimeout)
 		}},
@@ -765,8 +776,15 @@ func TestARefusedHelloWaitsForARenewalUntilItsDeadline(t *testing.T) {
 			default:
 			}
 			c.end(a, renewing)
-			if code, _ := SubprotocolErrorCode(<-failed); code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
-				t.Errorf("the refusal reads %s", code)
+			guard, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+			defer cancel()
+			select {
+			case err := <-failed:
+				if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
+					t.Errorf("the refusal reads %s", code)
+				}
+			case <-guard.Done():
+				t.Fatalf("%s: the Hello waits on", c.name)
 			}
 			if hellos := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); hellos != 1 {
 				t.Errorf("%d Hellos", hellos)
