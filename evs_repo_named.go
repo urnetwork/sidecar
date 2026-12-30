@@ -58,17 +58,23 @@ var (
 	ErrEvsPlaceFolder = errors.New("a path that ends with / is a folder: name the file, as /evs/<repository>/<folder>/<file>")
 )
 
-// An address of a network that isn't this session's.
+// An address of a network that isn't this session's, or of none.
 type EvsPlaceNetworkError struct {
 	// This session's network, as an address begins.
 	Own string
+	// The repository of this network that the address may have meant, as a path, "" for none.
+	Here string
 }
 
 func (self *EvsPlaceNetworkError) Error() string {
 	if self.Own == "" {
-		return "that address is another network's, and this session's network can't be told now"
+		return "that address isn't known to be of this session's network, which can't be told now"
 	}
-	return "that address is another network's: this session's begins with " + self.Own + "/"
+	text := "that address isn't of this session's network, whose addresses begin with " + self.Own + "/"
+	if self.Here != "" {
+		text += ": " + self.Here + " is a repository of it"
+	}
+	return text
 }
 
 // Whether err says what is wrong with the place a caller named, in words it may read.
@@ -281,6 +287,10 @@ func (self *EvsPlaces) repoNamed(text string, isWhole bool) (Id, error) {
 		return Id{}, err
 	}
 	found := evsNamedIds(called, text)
+	if name, ok := strings.CutPrefix(text, repoIdPrefix); ok && len(found) == 0 && evsNameStands(name) {
+		// a name where an id is written, which it can't be taken for
+		found = evsNamedIds(called, name)
+	}
 	if len(found) == 0 {
 		if at := strings.LastIndexByte(text, '~'); 0 <= at {
 			// what ur bash shows for one of a name
@@ -363,7 +373,9 @@ func (self *EvsPlaces) placeOf(text string, isWhole bool) (*EvsPlace, error) {
 	if address, ok := strings.CutPrefix(text, gitRemoteScheme); ok {
 		network, inside, _ := strings.Cut(address, "/")
 		networkId, err := ParseId(strings.TrimPrefix(network, repoIdPrefix))
-		if self.networkId == (Id{}) || !(err == nil && networkId == self.networkId || self.isNetwork != nil && self.isNetwork(network)) {
+		// <net>, as a usage line has it, can only be the session's own, since no network's name holds it
+		isOwn := err == nil && networkId == self.networkId || self.isNetwork != nil && self.isNetwork(network) || strings.HasPrefix(network, "<") && strings.HasSuffix(network, ">")
+		if self.networkId == (Id{}) || !isOwn {
 			if called, calledErr := self.called(); inside == "" && err != nil && calledErr == nil && len(evsCalledIds(called, network)) != 0 {
 				// a repository's name alone, since a network alone is no place
 				return self.placeNamed(network, isWhole)
@@ -371,6 +383,10 @@ func (self *EvsPlaces) placeOf(text string, isWhole bool) (*EvsPlace, error) {
 			refusal := &EvsPlaceNetworkError{}
 			if self.networkId != (Id{}) {
 				refusal.Own = gitRemoteScheme + self.networkId.String()
+			}
+			if err != nil {
+				// no id of a network, but a word such as net, or the repository's name twice
+				refusal.Here = self.hereNamed(inside, network)
 			}
 			return nil, refusal
 		}
@@ -383,6 +399,25 @@ func (self *EvsPlaces) placeOf(text string, isWhole bool) (*EvsPlace, error) {
 		return nil, ErrEvsPlaceMail
 	}
 	return place, err
+}
+
+// The first of texts that names a repository which the caller can read, as a path.
+func (self *EvsPlaces) hereNamed(texts ...string) string {
+	called, err := self.called()
+	if err != nil {
+		return ""
+	}
+	for _, text := range texts {
+		name, _, _ := strings.Cut(strings.TrimPrefix(text, repoIdPrefix), "/")
+		ids := evsCalledIds(called, name)
+		if len(ids) != 1 {
+			continue
+		}
+		if _, readable := self.kinds()[ids[0]]; readable {
+			return self.Path(ids[0], "")
+		}
+	}
+	return ""
 }
 
 // A path inside a repository as EVS has it: no empty name, no ., and nothing above the root.
