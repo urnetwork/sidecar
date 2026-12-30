@@ -62,7 +62,13 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 // The network, and its first device, whose replica isn't open yet.
 func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	return newTestMemberVaultNetworkWithin(t, 5*urTestTimeout)
+}
+
+// newTestMemberVaultNetwork for a test that may take timeout.
+func newTestMemberVaultNetworkWithin(t *testing.T, timeout time.Duration) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)

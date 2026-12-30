@@ -23606,7 +23606,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It is told of its own writes, marked `Own`, so two parts of one app that share a folder each hear the other, and with `SkipOwn` it isn't. A withdrawn permission ends the watch with an error.
 
-*In* go_app_watch_test.go: `TestGoAppFollowsAFolder`, `TestGoAppHearsItsOwnWritesMarked`, `TestGoAppGoesOnFromTheVersionItHandled`, `TestGoAppIsToldToListAgain`, `TestGoAppWatchEndsWithItsPermission`.
+*In* go_app_watch_test.go: `TestGoAppFollowsAFolder`, `TestGoAppHearsItsOwnWritesMarked`, `TestGoAppGoesOnFromTheVersionItHandled`, `TestGoAppIsToldToListAgain`, `TestGoAppWatchEndsWithItsPermission`; cli/daemon_go_apps_watch_test.go: `TestDaemonGoAppFollowsWhatAnotherDeviceWrites`.
 
 <a id="wasm-16"></a>
 
@@ -23626,7 +23626,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
 
-*In* cli/daemon_go_apps_join_test.go: `TestDaemonGoAppSignsForItselfInTheNetwork`, `TestDaemonGoAppSignsForItselfInItsDevicesStorage`.
+*In* cli/daemon_go_apps_checks_hooks_test.go: `TestDaemonGoAppReachesNothingBehindABridgeWithoutChecks`, `TestDaemonGoAppReachesNothingInItsDevicesStorageWithoutChecks`; cli/daemon_go_apps_join_test.go: `TestDaemonGoAppSignsForItselfInTheNetwork`, `TestDaemonGoAppSignsForItselfInItsDevicesStorage`.
 
 <a id="wasm-18"></a>
 
