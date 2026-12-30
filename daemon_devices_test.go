@@ -635,20 +635,24 @@ func TestDevicesRefuseThroughTheDaemon(t *testing.T) {
 		t.Error("an api that doesn't answer refused a device")
 	}
 
-	for name, edit := range map[string]func(){
-		"one that only reads": func() {
+	// in this order: the second takes this device's row away, which the first edits
+	for _, c := range []struct {
+		name string
+		edit func()
+	}{
+		{name: "one that only reads", edit: func() {
 			world.editRow(world.selfId, func(row *bridge.SidecarRow) {
 				row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
 			})
-		},
-		"one that waits itself": func() {
+		}},
+		{name: "one that waits itself", edit: func() {
 			world.authority.edit(func() { delete(world.authority.sidecars, world.selfId) })
-		},
+		}},
 	} {
-		edit()
+		c.edit()
 		transport := answerWith(http.StatusOK, `{}`)
 		if reply, rpcErr := refuse(phoneId, true, transport); rpcErr == nil || transport.requestCount() != 0 {
-			t.Errorf("%s: %+v after %d requests", name, reply, transport.requestCount())
+			t.Errorf("%s: %+v after %d requests", c.name, reply, transport.requestCount())
 		}
 	}
 }
