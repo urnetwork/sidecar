@@ -1,4 +1,4 @@
-//go:build (unix || windows) && !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build unix && !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 package sidecar
 

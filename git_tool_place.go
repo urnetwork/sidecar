@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The repository that a clone or an init of the git tool names, however the call writes it, as its address (CO-253): read
 // right after the arguments and before anything is judged by them, so that the tier, the gate and what the person reads see
