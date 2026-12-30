@@ -222,9 +222,13 @@ func (self *condition) term() bool {
 	return self.words[self.at-1] != ""
 }
 
-// A whole number as test takes it, with spaces around it.
+func parseTestNumber(word string) (int64, error) {
+	return strconv.ParseInt(strings.TrimPrefix(strings.Trim(word, " \t\n\r\v\f"), "+"), 10, 64)
+}
+
+// A whole number as test takes it, with spaces around it. Fails, which judge catches, at any other word.
 func (self *condition) number(word string) int64 {
-	value, err := strconv.ParseInt(strings.TrimPrefix(strings.Trim(word, " \t\n\r\v\f"), "+"), 10, 64)
+	value, err := parseTestNumber(word)
 	if err != nil {
 		if self.program {
 			digits := strings.TrimLeft(strings.Trim(word, " \t\n\r\v\f"), "+-")
@@ -349,8 +353,12 @@ func (self *condition) unaryTest(letter byte, word string) bool {
 	case 'n':
 		return word != ""
 	case 't':
-		number := self.number(word)
-		return self.call.shell.isTerminal(self.call, number)
+		if self.program {
+			return self.call.shell.isTerminal(self.call, self.number(word))
+		}
+		// to bash a word that is no number is no terminal either
+		number, err := parseTestNumber(word)
+		return err == nil && self.call.shell.isTerminal(self.call, number)
 	case 'o':
 		return self.option != nil && self.option(word)
 	case 'v':
