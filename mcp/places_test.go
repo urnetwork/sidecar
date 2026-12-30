@@ -65,16 +65,26 @@ func TestEvsWritesNameOnePlace(t *testing.T) {
 		t.Errorf("evs_write: %+v", written)
 	}
 	start := env.general.String()[:8]
-	for tool, arguments := range map[string]map[string]any{
-		"evs_write":  {"path": "/evs/family@draft/new.md", "content": "x", "base_version": 0},
-		"evs_delete": {"path": "/evs/" + start + "/new.md", "base_version": 1},
+	env.evs.repos[env.general].children["2026"] = []string{"visits.md"}
+	for _, one := range []struct {
+		tool, want string
+		arguments  map[string]any
+	}{
+		{tool: "evs_write", want: "main version", arguments: map[string]any{"path": "/evs/family@draft/new.md", "content": "x", "base_version": 0}},
+		{tool: "evs_write", want: "ends with / is a folder", arguments: map[string]any{"path": "/evs/family/drafts/", "content": "x", "base_version": 0}},
+		{tool: "evs_delete", want: "never the start of one", arguments: map[string]any{"path": "/evs/" + start + "/new.md", "base_version": 1}},
+		{tool: "evs_delete", want: "ends with / is a folder", arguments: map[string]any{"path": "/evs/family/2026/", "base_version": 1}},
+		{tool: "evs_delete", want: "a deletion takes one file", arguments: map[string]any{"path": "/evs/family/2026", "base_version": 1}},
 	} {
-		if response := env.callTool(conn, "2025-11-25", tool, arguments); response.Error == nil {
-			t.Errorf("%s %v answered %s", tool, arguments, response.Result)
-		}
+		wantMcpError(t, env.callTool(conn, "2025-11-25", one.tool, one.arguments), McpCodeInvalidArguments, one.want)
 	}
 	if len(env.evs.repos[env.general].writes) != 1 {
-		t.Error("a write went to a branch, or a deletion by the start of an id")
+		t.Error("a write went to a branch or a folder, or a deletion to one or by the start of an id")
+	}
+	// without its first /, a path that names its repository means the same
+	testViewData(t, env.callTool(conn, "2025-11-25", "evs_write", map[string]any{"path": "evs/family/slash.md", "content": "hello", "base_version": 0}), written)
+	if written.Path != "/evs/family/slash.md" {
+		t.Errorf("evs_write: %+v", written)
 	}
 }
 

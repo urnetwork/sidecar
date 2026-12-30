@@ -344,6 +344,7 @@ func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harne
 	if admission != nil && allowed {
 		if schema, offered := admission.schemas[call.Name]; offered {
 			reading := harnessReadCall(schema, tool, spec, call, limit)
+			self.readPlace(ctx, reading)
 			call.reading = reading
 			issue := reading.Refusal()
 			if issue == "" {

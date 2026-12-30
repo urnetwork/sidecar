@@ -240,7 +240,7 @@ func (self *harnessParkedCalls) restored(ctx context.Context, agent *harnessAgen
 		return entry
 	}
 	tool, spec, ok := agent.toolSet.tool(asked.Name)
-	agent.readAgain(asked)
+	agent.readAgain(ctx, asked)
 	args, _, err := harnessJobArguments(asked)
 	if err != nil {
 		return entry

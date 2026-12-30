@@ -7,7 +7,10 @@
 package sidecar
 
 import (
+	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -43,8 +46,59 @@ func harnessReadCall(schema *harnessToolSchema, tool HarnessTool, spec *HarnessT
 	return reader.Read(call.Arguments)
 }
 
+// The tools of the workspace that go to the network's files for a path of /evs, and whether /evs itself is one for them.
+var harnessPlaceTools = map[string]bool{"read": false, "write": false, "edit": false, "ls": true, "find": true, "grep": true}
+
+// ur_bash's own folder, which no other tool sees, and what a tool of the workspace says to a path in it.
+const (
+	harnessShellFolder        = "/tmp"
+	harnessShellFolderRefusal = `"path" is in ur_bash's own folder ` + harnessShellFolder + `, which no other tool sees. Use ur_bash there, a path of your workspace here, or /evs/<repository>/<path> for a file that your person finds.`
+)
+
+// Reads the path of a tool of the workspace that is one of /evs but for its first /, evs/<repository>/<file>, as the
+// network's: a write there would else tell the model that the file is written, and its person would have none. Only where
+// it names a repository of theirs, and where the workspace holds nothing so named. What the agent may do there is for the
+// tool that it goes to.
+func (self *harnessAgent) readPlace(ctx context.Context, reading *ToolReading) {
+	takesRoot, ok := harnessPlaceTools[reading.name]
+	if !ok || reading.refusal != "" || self.harness.network == nil || self.harness.clock == nil {
+		return
+	}
+	value, _ := readHarnessToolSchemaJSON(reading.args)
+	object, _ := value.(map[string]any)
+	path, _ := object["path"].(string)
+	if _, _, scripts := self.toolSet.tool(HarnessToolUrBash); scripts && (path == harnessShellFolder || strings.HasPrefix(path, harnessShellFolder+"/")) {
+		reading.refusal = harnessShellFolderRefusal
+		return
+	}
+	rooted := evsPlaceRooted(path)
+	if rooted == path {
+		return
+	}
+	place, err := harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()).Place("", rooted)
+	isOne := errors.Is(err, ErrRepoNameShared) || errors.Is(err, ErrEvsPlaceMail) || err == nil && (place.RepoId != (Id{}) || takesRoot)
+	if !isOne {
+		return
+	}
+	names := strings.SplitN(strings.TrimPrefix(rooted, "/"), "/", 3)
+	if workspace := self.checkingWorkspace(); workspace != nil {
+		if _, _, err := workspace.Stat(strings.Join(names[:min(2, len(names))], "/")); err == nil {
+			return
+		}
+	}
+	if err != nil {
+		reading.refusal = harnessDesignCheckedError(self.harness.network, err).Error()
+		return
+	}
+	object["path"] = rooted
+	if args, err := harnessToolReadingJson(object); err == nil {
+		reading.args = args
+		reading.notes = append(reading.notes, `"path" as one of /evs, your person's network`)
+	}
+}
+
 // Reads a call of the record again, by the declaration that the agent's tool has now.
-func (self *harnessAgent) readAgain(call *HarnessPiToolCall) {
+func (self *harnessAgent) readAgain(ctx context.Context, call *HarnessPiToolCall) {
 	tool, spec, ok := self.toolSet.tool(call.Name)
 	if !ok {
 		return
@@ -54,6 +108,7 @@ func (self *harnessAgent) readAgain(call *HarnessPiToolCall) {
 		return
 	}
 	call.reading = harnessReadCall(compileHarnessToolSchema(shape), tool, spec, call, self.harness.settings.ToolRefusalByteCount)
+	self.readPlace(ctx, call.reading)
 }
 
 // The tools whose declaration is the same in every Harness, for those that read a recorded call and hold no tools.

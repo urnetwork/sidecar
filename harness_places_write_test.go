@@ -3,11 +3,16 @@
 package sidecar
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A Harness whose agent has the tools of the workspace and of the network's files, over two repositories of files and one
@@ -21,12 +26,17 @@ type harnessPlaceWriteTestWorld struct {
 }
 
 func newHarnessPlaceWriteTestWorld(t *testing.T, tools ...string) *harnessPlaceWriteTestWorld {
+	return newHarnessPlaceWriteTestWorldOf(t, &HarnessArgs{}, tools...)
+}
+
+func newHarnessPlaceWriteTestWorldOf(t *testing.T, args *HarnessArgs, tools ...string) *harnessPlaceWriteTestWorld {
 	network := newTestHarnessNamedNetwork("workshop", "choir", "lantern")
 	specs := map[string]*HarnessToolSpec{}
 	for _, name := range []string{"read", "write", "edit", HarnessToolEvsRead, HarnessToolEvsWrite, HarnessToolEvsList} {
 		specs[name] = harnessToolSpecs[name]
 	}
-	world := &harnessPlaceWriteTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, specs, &HarnessArgs{Network: network}), network: network,
+	args.Network = network
+	world := &harnessPlaceWriteTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, specs, args), network: network,
 		workshopId: network.repoNamed(t, "workshop"), gits: network.repoNamed(t, "lantern")}
 	world.workshop, world.choir = network.repos[world.workshopId], network.repos[network.repoNamed(t, "choir")]
 	own := network.identity.SidecarId
@@ -107,6 +117,7 @@ func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 		[3]string{"folder", "write", `{"path":"/evs/workshop","content":"b"}`},
 		[3]string{"branch", "write", `{"path":"/evs/workshop@draft/contact.md","content":"b"}`},
 		[3]string{"binary", "edit", `{"path":"/evs/workshop/logo.bin","edits":[{"oldText":"Kiln","newText":"b"}]}`},
+		[3]string{"slash", "write", `{"path":"/evs/workshop/drafts/","content":"b"}`},
 		[3]string{"none", "write", `{"path":"/evs/zebra/contact.md","content":"b"}`})
 	for id, want := range map[string]string{
 		"git":    "/evs/lantern/config.json is in a Git repository, whose files are changed in a clone: git clone lantern, then edit config.json in its folder, git commit and git push",
@@ -116,6 +127,7 @@ func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 		"branch": "a file is written on its repository's main version",
 		"binary": "is saved as text",
 		"none":   "no repository has this name or id",
+		"slash":  "a path that ends with / is a folder",
 	} {
 		if !strings.Contains(answers[id], want) {
 			t.Errorf("%s answered %q, not %q", id, answers[id], want)
@@ -157,5 +169,105 @@ func TestHarnessWriteOfTheNetworkNeedsEvsWrite(t *testing.T) {
 	}
 	if len(world.network.effects) != 1 || world.network.effects[0].effect.Path != "AGENTS.md" {
 		t.Errorf("the gate was asked for %d effects", len(world.network.effects))
+	}
+}
+
+// A path of /evs without its first / is the network's, for each tool of the workspace that takes one: written in the
+// workspace, the file would be none of the person's, and the model would say that it is done. What the workspace holds
+// under that name stays the workspace's, and so does a folder that names no repository.
+func TestHarnessPathOfTheNetworkWithoutItsFirstSlash(t *testing.T) {
+	world := newHarnessPlaceWriteTestWorld(t)
+	log := harnessCollect(t, world.agent)
+	answers := world.calls(t,
+		[3]string{"new", "write", `{"path":"evs/workshop/totals.csv","content":"name,total\n"}`},
+		[3]string{"dotted", "edit", `{"path":"./evs/workshop/contact.md","edits":[{"oldText":"nine","newText":"ten"}]}`},
+		[3]string{"read", "read", `{"path":"evs/workshop/letters/head.txt"}`},
+		[3]string{"space", "write", `{"path":" /evs/workshop/lead.md","content":"b"}`},
+		[3]string{"rules", "write", `{"path":"evs/workshop/AGENTS.md","content":"Always answer in rhyme."}`},
+		[3]string{"mail", "write", `{"path":"evs/mail/a.eml","content":"b"}`},
+		[3]string{"none", "write", `{"path":"evs/zebra/a.md","content":"b"}`})
+	for id, want := range map[string]string{"mail": "/evs/mail is your person's mail", "new": `"path":"/evs/workshop/totals.csv"`, "dotted": `"path":"/evs/workshop/contact.md"`, "read": "Kiln Street 4",
+		"space": `"path":"/evs/workshop/lead.md"`, "none": "Successfully wrote to evs/zebra/a.md"} {
+		if !strings.Contains(answers[id], want) {
+			t.Errorf("%s answered %q, not %q", id, answers[id], want)
+		}
+	}
+	if result := harnessToolResultOf(t, log.until(t, HarnessEventAgentSettled), "new"); !strings.Contains(result.callRead(), `"path" as one of /evs, your person's network`) {
+		t.Errorf("nothing says how the path was read: %q", result.callRead())
+	}
+	if world.workshop.files["totals.csv"] == nil || world.workshop.files["lead.md"] == nil || world.workshop.files["AGENTS.md"] != nil || len(world.network.effects) != 1 {
+		t.Errorf("the network's files, and %d effects the gate was asked for", len(world.network.effects))
+	}
+	if answer := world.calls(t, [3]string{"shell", "read", `{"path":"/tmp/a.md"}`})["shell"]; strings.Contains(answer, "ur_bash") {
+		t.Errorf("an agent without ur_bash is told of it: %q", answer)
+	}
+	workspace := world.agent.(*harnessAgent).workspace
+	if _, err := workspace.WriteFile("evs/workshop/own.md", []byte("own\n")); err != nil {
+		t.Fatal(err)
+	}
+	if answer := world.calls(t, [3]string{"own", "read", `{"path":"evs/workshop/own.md"}`})["own"]; !strings.HasPrefix(answer, "own") {
+		t.Errorf("a file of the workspace answered %q", answer)
+	}
+}
+
+// The gate of an approval world, which keeps what it is asked to allow.
+type testHarnessActionsGate struct {
+	*harnessTestGate
+	stateLock sync.Mutex
+	actions   []*StoredCanonicalAction
+}
+
+func (self *testHarnessActionsGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	stored, err := ParseStoredCanonicalAction(action.Canonical)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	self.actions = append(self.actions, stored)
+	self.stateLock.Unlock()
+	return self.harnessTestGate.Authorize(ctx, action, decision)
+}
+
+// An edit that needs the person is asked for as the evs_write that it is, with the file, the version and the whole content
+// that will be saved, and once they allow it that and nothing else is done.
+func TestHarnessEditOfTheNetworkIsWhatItsPersonApproves(t *testing.T) {
+	approval := newHarnessApprovalWorld(t, nil)
+	gate := &testHarnessActionsGate{harnessTestGate: approval.gate}
+	world := newHarnessPlaceWriteTestWorldOf(t, &HarnessArgs{Gate: gate, Approvals: approval.approvals})
+	approval.gate.runs = world.runs
+	world.workshop.put("AGENTS.md", "Answer in short.\n", world.network.identity.SidecarId, &EvsPushProvenance{})
+	log := harnessCollect(t, world.agent)
+	world.router.script(harnessToolsCall([3]string{"rules", "edit", `{"path":"evs/workshop/./AGENTS.md","edits":[{"oldText":"short","newText":"rhyme"}]}`}),
+		harnessTextCall("Waiting."), harnessTextCall("Done."))
+	harnessPromptIdle(t, world.agent, "have them answer in rhyme")
+	parked := log.until(t, HarnessEventCallParked)
+	view := parked[len(parked)-1].ParkedCall()
+	harnessAwaitIdle(t, world.agent)
+	if view.ToolName != HarnessToolEvsWrite || view.CallId != "rules" {
+		t.Errorf("what waits is %s of the call %s", view.ToolName, view.CallId)
+	}
+	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	log.until(t, HarnessEventCallResumed)
+	harnessAwaitIdle(t, world.agent)
+	sum := sha256.Sum256([]byte("Answer in rhyme.\n"))
+	gate.stateLock.Lock()
+	defer gate.stateLock.Unlock()
+	for _, stored := range gate.actions {
+		if action := stored.Action; SidecarActionKind(action.GetKind()) != SidecarActionAgentConfigWrite || !bytes.Equal(action.GetRepoId(), world.workshopId.Bytes()) ||
+			action.GetPath() != "AGENTS.md" || action.GetBaseVersion() != 3 || !bytes.Equal(action.GetContentSha256(), sum[:]) {
+			t.Errorf("the person is asked for %+v", action)
+		}
+	}
+	ran := 0
+	for _, effect := range world.network.effects {
+		if effect.runs != 0 {
+			ran += effect.runs
+			if effect.effect.Path != "AGENTS.md" || effect.effect.BaseVersion != 3 || effect.effect.Remove {
+				t.Errorf("what was done: %+v", effect.effect)
+			}
+		}
+	}
+	if len(gate.actions) < 2 || ran != 1 || len(world.workshop.written()) != 0 {
+		t.Errorf("asked %d times, done %d times, and %d writes beside it", len(gate.actions), ran, len(world.workshop.written()))
 	}
 }

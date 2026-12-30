@@ -1243,6 +1243,8 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 		return nil, ErrEvsPlaceRepo
 	case place.Ref != "" && place.Ref != harnessEvsMainRef:
 		return nil, ErrEvsPlaceRef
+	case place.Path != "" && EvsPlaceIsFolder(in.Repo, in.Path):
+		return nil, ErrEvsPlaceFolder
 	}
 	path, err := harnessEvsPath(place.Path, false)
 	if err != nil {
@@ -1454,6 +1456,11 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	repo, err := harnessEvsRepoOf(network, plan.repoId)
 	if err != nil {
 		return nil, err
+	}
+	if plan.remove {
+		if err := EvsRemovesFile(ctx, repo, plan.path); err != nil {
+			return nil, harnessEvsError(err)
+		}
 	}
 	_, agentId := call.Run().commandOrigin()
 	// the run's taint as this call finds it, before anything is written: what the push's provenance seals (QD-042)

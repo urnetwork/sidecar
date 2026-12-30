@@ -171,6 +171,25 @@ func TestHarnessEvsWriteNamesOneFileOfTheMainVersion(t *testing.T) {
 	}
 }
 
+// A deletion takes one file, by its own name: a folder would take what a person's approval guards with it.
+func TestHarnessEvsDeleteTakesNoFolder(t *testing.T) {
+	world := newHarnessPlacesTestWorld(t)
+	for args, want := range map[string]error{
+		`{"path":"/evs/family/2026","base_version":3}`: ErrEvsDeleteFolder, `{"path":"/evs/family/2026/","base_version":3}`: ErrEvsPlaceFolder,
+		`{"path":"/evs/family/visits.md/","base_version":3}`: ErrEvsPlaceFolder, `{"repo":"/evs/family/2026/","path":"","base_version":3}`: ErrEvsPlaceFolder,
+	} {
+		if _, err := world.call(t, HarnessToolEvsDelete, args); !errors.Is(err, want) {
+			t.Errorf("%s: %v; want %v", args, err, want)
+		}
+	}
+	if len(world.familyFiles.writes) != 0 {
+		t.Error("a folder was deleted")
+	}
+	if _, err := world.call(t, HarnessToolEvsDelete, `{"path":"/evs/family/visits.md","base_version":3}`); err != nil {
+		t.Errorf("a file: %v", err)
+	}
+}
+
 // read and ls of a path of the network go the way of evs_read and evs_list, where the agent holds those.
 func TestHarnessReadAndLsTakeThePathsOfTheNetwork(t *testing.T) {
 	world := newHarnessPlacesTestWorld(t)

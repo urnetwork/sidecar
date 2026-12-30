@@ -169,6 +169,9 @@ func (self *fakeMcpEvsRepo) List(ctx context.Context, args *sidecar.EvsReadArgs)
 	if err := self.listErrs[args.Path]; err != nil {
 		return nil, err
 	}
+	if self.children[args.Path] == nil && args.Path != "" && !self.isFolder(args.Path) {
+		return nil, sidecar.ErrEvsPathAbsent
+	}
 	listing := &sidecar.EvsListing{Path: args.Path, HeadVersion: 9}
 	for _, name := range self.children[args.Path] {
 		entry := &sidecar.EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE}
@@ -178,6 +181,16 @@ func (self *fakeMcpEvsRepo) List(ctx context.Context, args *sidecar.EvsReadArgs)
 		listing.Entries = append(listing.Entries, entry)
 	}
 	return listing, nil
+}
+
+// Whether a file stands under path. The caller holds the lock.
+func (self *fakeMcpEvsRepo) isFolder(path string) bool {
+	for name := range self.files {
+		if strings.HasPrefix(name, path+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (self *fakeMcpEvsRepo) History(ctx context.Context, args *sidecar.EvsReadArgs) (*sidecar.EvsHistory, error) {

@@ -86,8 +86,11 @@ func mcpEvsWritePlace(call *McpCall, repo string, path string, isWhole bool) (*s
 	if err != nil {
 		return nil, err
 	}
-	if place.Ref != "" {
+	switch {
+	case place.Ref != "":
 		return nil, mcpPlaceError(sidecar.ErrEvsPlaceRef)
+	case sidecar.EvsPlaceIsFolder(repo, path):
+		return nil, mcpPlaceError(sidecar.ErrEvsPlaceFolder)
 	}
 	return place, nil
 }

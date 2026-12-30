@@ -230,6 +230,7 @@ var (
 	errMcpEvsNoVersion   = NewMcpError(McpCodeFailedPrecondition, "nothing stands at that path in that version: evs_history lists its versions", false)
 	errMcpEvsFile        = NewMcpError(McpCodeInvalidArguments, "a file stands at that path: evs_read reads it", false)
 	errMcpEvsFolder      = NewMcpError(McpCodeInvalidArguments, "a folder stands at that path: evs_list lists it", false)
+	errMcpEvsNoFolder    = NewMcpError(McpCodeInvalidArguments, sidecar.ErrEvsDeleteFolder.Error(), false)
 	errMcpEvsConflict    = NewMcpError(McpCodeFailedPrecondition, "the path moved past base_version: read it again and write on its version", false)
 	errMcpEvsBaseKept    = NewMcpError(McpCodeFailedPrecondition, "the queued change you wrote on wasn't saved: the store refused it or has a newer version. It no longer waits: its content is kept on this device, and the person decides about it in Storage. Read the path again and write on its version", false)
 	errMcpEvsQueueFull   = NewMcpError(McpCodeUnavailable, "nothing was written: the store's holder is away, and this device has no more room for changes that wait for it. The person can make room in Storage", true)
@@ -343,6 +344,8 @@ func mcpEvsError(err error) error {
 	}
 	var conflict *sidecar.EvsPathConflictError
 	switch {
+	case errors.Is(err, sidecar.ErrEvsDeleteFolder):
+		return errMcpEvsNoFolder
 	case errors.Is(err, sidecar.ErrHarnessVersionHeld):
 		return errMcpEvsHeld
 	case errors.Is(err, sidecar.ErrHarnessHoldUnavailable):
@@ -1128,6 +1131,11 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 			return nil, errMcpEvsQueuedBase
 		}
 		return mcpEvsWriteOutward(ctx, call, network, repoId, path, base, basePushId, content, remove, message, versioning, agentLabel, agentId, tainted, limitedUse)
+	}
+	if remove {
+		if err := sidecar.EvsRemovesFile(ctx, repo, path); err != nil {
+			return nil, mcpEvsError(err)
+		}
 	}
 	// through Write, which on Community the write queue holds while the holder is away or behind a change waiting
 	// (the header's community row); the plan takes the version's setting from this one on its own read of the path

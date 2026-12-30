@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // What the evs tools answer where a call's path holds no such thing (DESIGN-COMPUTE §31.5): evs_read lists a folder, and a
-// path that nothing stands at is answered with what stands near it.
+// path that nothing stands at is answered with what stands near it. evs_delete removes a file and never a folder.
 package sidecar
 
 import (
@@ -16,6 +16,25 @@ var (
 	// The path or its version isn't there, which evs doesn't tell apart.
 	errHarnessEvsNoVersion = errors.New("nothing stands at that path in that version: evs_history lists its versions")
 )
+
+// A deletion of a folder, which would take every file in it, those that a person's approval guards among them.
+var ErrEvsDeleteFolder = errors.New("a folder stands at that path, and a deletion takes one file: name each file, which evs_list shows")
+
+// Refuses the removal of a folder. A store that can't be asked now tells nothing, and the removal then fails or waits as any
+// other does.
+func EvsRemovesFile(ctx context.Context, repo interface {
+	List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error)
+}, path string) error {
+	_, err := repo.List(ctx, &EvsReadArgs{Path: path})
+	isFile, _ := EvsOtherKind(err)
+	switch {
+	case err == nil:
+		return ErrEvsDeleteFolder
+	case isFile, errors.Is(err, ErrEvsPathAbsent), errors.Is(err, ErrEvsHolderOffline):
+		return nil
+	}
+	return err
+}
 
 // What evs_read says over the list of a folder that it was asked to read.
 const harnessEvsFolderNote = "a folder, whose files evs_read reads by their paths"

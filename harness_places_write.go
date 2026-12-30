@@ -154,6 +154,8 @@ func harnessPlaceFile(places *EvsPlaces, network harnessDesignNetwork, path stri
 		return nil, ErrEvsPlaceRef
 	case place.Path == "":
 		return nil, errHarnessPlaceFolder
+	case EvsPlaceIsFolder("", path):
+		return nil, ErrEvsPlaceFolder
 	}
 	kind, readable := places.kinds()[place.RepoId]
 	if readable && EvsRepoKindHasRemote(kind) && network.EvsRepoRemotes(map[Id]protocol.RepoKind{place.RepoId: kind})[place.RepoId].RefMode == scriptRefModeGit {

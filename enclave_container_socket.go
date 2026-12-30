@@ -810,6 +810,9 @@ func (self *EnclaveContainerSocket) writeRefusal(ctx context.Context, message *e
 	arguments, ok := harnessToolTexts(params["arguments"], "repo", "path")
 	repo, repoOk := arguments["repo"]
 	written, writtenOk := arguments["path"]
+	if repo == "" {
+		written = evsPlaceRooted(written)
+	}
 	// a path of /evs or an address names its repo itself
 	if !ok || !writtenOk || !repoOk && !isEvsPlaceText(written) {
 		return "a write or a delete names its repo and its path, each a string"
