@@ -123,6 +123,20 @@ func TestProviderKeyPageStands(t *testing.T) {
 		}
 	}
 
+	suspendId := testConfigId("page suspension").Bytes()
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: world.net.header(), Subject: identity.SidecarId.Bytes(), SuspendId: suspendId,
+	})
+	if providerKeyPageStands(world.catchUp(), identity, me, nowMs) {
+		t.Error("a suspended page stands")
+	}
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{
+		Header: world.net.header(), Subject: identity.SidecarId.Bytes(), SuspendId: suspendId,
+	})
+	if !providerKeyPageStands(world.catchUp(), identity, me, nowMs) {
+		t.Error("a page whose suspension ended doesn't stand")
+	}
+
 	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 		Header: world.net.header(), SidecarId: identity.SidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 	})

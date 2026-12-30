@@ -58,6 +58,12 @@ func TestRedactionKeyReachesThePage(t *testing.T) {
 		t.Fatal("the person's act didn't share the key")
 	}
 	repoId := laptop.repos.created[0]
+	// a browser that isn't let in yet is refused, and joins by the same store once it is, with no reload
+	world.withdraw(member, page.id)
+	if _, err := page.keys.sync(t.Context(), false); err == nil {
+		t.Fatal("a browser that isn't let in read the key's record")
+	}
+	world.consent(member, page.id)
 	if merged := testRedactionDecisions(t, laptop, page); !merged.missing || merged.redacted || page.hides(t, "violet-lantern") {
 		t.Fatalf("a browser with no key took a decision: %+v", merged)
 	}
