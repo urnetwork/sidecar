@@ -720,15 +720,16 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
 	edits := played(editFrom, 3)
-	// ls's own answer on the new agent's empty workspace, then the run's status line
+	// ls's own answer on the new agent's empty workspace, with where else to look, then the run's status line
 	const emptyListing = "(empty directory)"
-	if listing := resultOf(edits[1], "ls-1"); !strings.HasPrefix(listing, emptyListing+"\n") {
+	listing, _, hasLine := strings.Cut(resultOf(edits[1], "ls-1"), "\n[sidecar] turn ")
+	if !strings.HasPrefix(listing, emptyListing) || !hasLine {
 		t.Fatalf("the request before the edit carried %q for the listing", listing)
 	}
 	if accepted := resultOf(edits[2], "edit-1"); !strings.HasPrefix(accepted, "Accepted drop of ls-1.") {
 		t.Fatalf("context_edit answered %q", accepted)
 	}
-	if stub := resultOf(edits[2], "ls-1"); !strings.HasPrefix(stub, fmt.Sprintf("[ls result, %d bytes dropped]", len(emptyListing))) ||
+	if stub := resultOf(edits[2], "ls-1"); !strings.HasPrefix(stub, fmt.Sprintf("[ls result, %d bytes dropped]", len(listing))) ||
 		strings.Contains(stub, emptyListing) {
 		t.Fatalf("the request after the edit carried %q for the listing", stub)
 	}
