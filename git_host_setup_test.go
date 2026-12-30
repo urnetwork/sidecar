@@ -438,7 +438,8 @@ func TestGitHostSetupBroughtKey(t *testing.T) {
 }
 
 // No part of a private key stands in a log line, an error, what a page is given or a stored file, whatever goes wrong
-// with the key: a file that doesn't read, a store that takes nothing, a copy this device can't open, a host that refuses.
+// with the key: a file that doesn't read, a store that takes nothing, a copy this device can't open, a host that refuses,
+// and a key that the person removed.
 func TestGitHostKeyInNoWords(t *testing.T) {
 	world, _, phone, laptop := newTestGitHostSetup(t)
 	// it joins as the key is saved, so it has no copy
@@ -497,7 +498,21 @@ func TestGitHostKeyInNoWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	texts := append(world.everything(), page, []byte(said.text()), []byte(fmt.Sprintf("%+v %#v %+v", list, list.Keys[0], list.Keys[0].Record)))
+	texts := append(world.everything(), page, []byte(fmt.Sprintf("%+v %#v %+v", list, list.Keys[0], list.Keys[0].Record)))
+	// the person removes it: what is left in the store, the page after it, and what they hear who still ask for it
+	if err := phone.setup.RemoveKey(ctx, true, entry.KeyId); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = phone.setup.Signer(ctx, entry.KeyId)
+	note(err)
+	note(phone.setup.RemoveKey(ctx, true, entry.KeyId))
+	if list, err = phone.setup.List(ctx); err != nil || len(list.Keys) != 0 {
+		t.Fatalf("after the removal: %+v, %v", list, err)
+	}
+	if page, err = json.Marshal(list); err != nil {
+		t.Fatal(err)
+	}
+	texts = append(append(texts, world.everything()...), page, []byte(said.text()))
 	for _, secret := range [][]byte{private.Seed(), file[len(file)/2 : len(file)/2+24]} {
 		for _, form := range []string{string(secret), hex.EncodeToString(secret), base64.StdEncoding.EncodeToString(secret), base64.RawURLEncoding.EncodeToString(secret), fmt.Sprint(secret)} {
 			for _, text := range texts {
