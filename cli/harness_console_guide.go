@@ -28,8 +28,50 @@ Say what you want done, and your agent picks the tools
 const urHarnessConsoleShortGuide = "Get more from your AI · /guide\n" +
 	"Say what you want done · it asks before it mails someone new, publishes or buys\n"
 
+const (
+	// Where the explanations begin.
+	urHarnessGuideTopicColumns = 30
+	// The narrowest console that keeps the topics in a column of their own.
+	urHarnessGuideTableColumns = 64
+)
+
+// A row's topic, its explanation and its place.
+func urHarnessConsoleGuideRow(line string) (topic string, explanation string, place string) {
+	start := urHarnessGuideTopicColumns
+	if strings.HasPrefix(line, "  Mentor ") {
+		start = 28
+	}
+	explanation, place, _ = strings.Cut(line[start:], "  ")
+	return strings.TrimSpace(line[:start]), explanation, strings.TrimLeft(place, " ")
+}
+
+// The row with its topic in a column of its own, and beside it the explanation and the place in as many lines as they
+// take.
+func urHarnessConsoleGuideTableRow(document *strings.Builder, line string, columns int) {
+	topic, explanation, place := urHarnessConsoleGuideRow(line)
+	before, text := "  "+topic, ""
+	write := func() {
+		document.WriteString(before + strings.Repeat(" ", urHarnessGuideTopicColumns-urHarnessConsoleColumns(before)) + text + "\n")
+		before, text = "", ""
+	}
+	add := func(space string, unit string) {
+		if text != "" && columns < urHarnessGuideTopicColumns+urHarnessConsoleColumns(text+space+unit) {
+			write()
+		}
+		if text != "" {
+			text += space
+		}
+		text += unit
+	}
+	for word := range strings.FieldsSeq(explanation) {
+		add(" ", word)
+	}
+	add("  ", place)
+	write()
+}
+
 // Reflows each overflowing row at word boundaries using the Console's cell widths. Two spaces keep a row's topic, its
-// explanation and its place apart.
+// explanation and its place apart, and where there is room the topics stand in a column of their own.
 func urHarnessConsoleGuideDocument(columns int) string {
 	columns = max(1, columns)
 	var document strings.Builder
@@ -40,21 +82,20 @@ func urHarnessConsoleGuideDocument(columns int) string {
 			continue
 		}
 
+		if strings.HasPrefix(line, "  ") && urHarnessGuideTableColumns <= columns {
+			urHarnessConsoleGuideTableRow(&document, line, columns)
+			continue
+		}
+
 		var units []string
 		// The units that begin a part of a row of topics.
 		parts := map[int]bool{}
 		switch {
 		case strings.HasPrefix(line, "  "):
-			// Keep the signed row spacing when the guide reflows.
-			explanationStart := 30
-			if strings.HasPrefix(line, "  Mentor ") {
-				explanationStart = 28
-			}
-			topic := strings.TrimSpace(line[:explanationStart])
-			explanation, destination, _ := strings.Cut(line[explanationStart:], "  ")
+			topic, explanation, place := urHarnessConsoleGuideRow(line)
 			units = append([]string{topic}, strings.Fields(explanation)...)
 			parts[1], parts[len(units)] = true, true
-			units = append(units, strings.TrimLeft(destination, " "))
+			units = append(units, place)
 		case strings.Contains(line, " · "):
 			// Each key and its action fit together independently of the separators.
 			for shortcut := range strings.SplitSeq(line, " · ") {

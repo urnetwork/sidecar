@@ -77,7 +77,7 @@ func TestUrHarnessConsoleGuideKeepsSignedWideText(t *testing.T) {
 // Each signed row stays intact if it fits or reflows in its original reading order.
 func TestUrHarnessConsoleGuideReflowsInReadingOrder(t *testing.T) {
 	wideRows := strings.Split(strings.TrimSuffix(urHarnessConsoleGuideDocument(132), "\n"), "\n")
-	for _, columns := range []int{131, 120, 80, 40, 32} {
+	for _, columns := range []int{131, 120, 80, 64, 63, 40, 32} {
 		document := urHarnessConsoleGuideDocument(columns)
 		if !strings.HasSuffix(document, "\n") {
 			t.Fatalf("at %d columns the document has no final line feed", columns)
@@ -107,8 +107,17 @@ func TestUrHarnessConsoleGuideReflowsInReadingOrder(t *testing.T) {
 				row := nextRow()
 				// two spaces part a topic from its explanation and that from its place
 				rest, found := strings.CutPrefix(remaining, strings.Join(strings.Fields(row), " "))
-				if row == "" || !found || strings.TrimSpace(row) != row || (rest != "" && rest[0] != ' ') {
+				if row == "" || !found || strings.TrimRight(row, " ") != row || (rest != "" && rest[0] != ' ') {
 					t.Fatalf("at %d columns row %q does not continue %q", columns, row, remaining)
+				}
+				// where there is room, the topics have a column of their own
+				isTopic, inTable := strings.HasPrefix(wideRow, "  "), 64 <= columns
+				isFirst := remaining == strings.Join(strings.Fields(wideRow), " ")
+				switch {
+				case isTopic && inTable && isFirst && (!strings.HasPrefix(row, wideRow[:28]) || row[29] != ' ' || row[30] == ' '),
+					isTopic && inTable && !isFirst && (strings.TrimSpace(row[:30]) != "" || row[30] == ' '),
+					(!isTopic || !inTable) && strings.TrimSpace(row) != row:
+					t.Fatalf("at %d columns row %q is out of its column", columns, row)
 				}
 				remaining = strings.TrimPrefix(rest, " ")
 			}

@@ -182,7 +182,7 @@ func TestUrHarnessConsoleScrollbackKeepsGuidePositionOnResize(t *testing.T) {
 		t.Fatalf("guide anchor %+v, want signed byte offset %d", position, want)
 	}
 	setup.size.columns = 80
-	if row := setup.layout().rows[0]; !strings.HasPrefix(row, "Coordinate across harnesses") || !strings.Contains(row, "machines") {
+	if row := setup.layout().rows[0]; !strings.HasPrefix(row, "  Coordinate across harnesses") || !strings.Contains(row, "machines") {
 		t.Fatalf("resize hid the anchored guide text in %q", row)
 	}
 	if setup.scrollback.anchor != position || !setup.scrollback.reading {
