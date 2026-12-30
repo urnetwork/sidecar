@@ -547,6 +547,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.watchMailBlocks(run)()
 	defer self.startListRules(run)()
 	defer self.startSpamModel(run)()
+	defer self.startSeatHint(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
 	recordsWake := run.recordsWake
 	if self.settings.Profile.MayIndex() && run.env != nil && run.env.Subprotocol != nil {

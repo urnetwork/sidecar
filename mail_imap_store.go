@@ -814,8 +814,8 @@ func (self *MailClient) invalidateMonth(repoId Id, month MailYearMonth) {
 	self.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
 }
 
-// IDLE's hint: a revision that rises at each message this device's ingest writes, and a channel that closes at the
-// next.
+// IDLE's hint: a revision that rises at each message this device's ingest writes, and once as the keys of the member's
+// mail reach a device enrolled a moment ago (startSeatHint), and a channel that closes at the next.
 func (self *MailClient) ImapHints() (uint64, chan struct{}) {
 	return self.imapHints.Get()
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -237,6 +238,69 @@ func TestMailActsWaitForAJustEnrolledDevicesKey(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+// MAIL-6: an app that opens with its person's phone, let in a moment ago, lists the mail before the phone holds its keys,
+// and is refused. The hint that has it list again comes with the last key, no clock moving: no message that this device
+// writes would raise one, and the app's own look is half a minute away.
+func TestMailListsLookAgainOnceAJustEnrolledDevicesKeysAreHere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newMailSeatTestSendWorld(t)
+		client := world.client
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			client.runGeneration(&mailComponentRun{ctx: ctx, cancel: cancel})
+		}()
+		defer func() {
+			cancel()
+			<-ended
+		}()
+		list := func() error {
+			_, err := client.ListSelected(ctx, &MailInboxSelect{Inboxes: true}, nil)
+			return err
+		}
+		synctest.Wait()
+		revision, looksAgain := client.ImapHints()
+		if err := list(); !errors.Is(err, ErrGkmUnavailable) {
+			t.Fatalf("before the keys the inboxes list with %v", err)
+		}
+
+		world.seat()
+		synctest.Wait()
+		if now, _ := client.ImapHints(); now != revision {
+			t.Errorf("with the key of mailcfg alone the lists are told to look again, at %d after %d", now, revision)
+		}
+		world.keys.take(world.mailboxId)
+		synctest.Wait()
+		select {
+		case <-looksAgain:
+		default:
+			t.Error("the keys are here, and nothing tells the lists to look again")
+		}
+		if err := list(); err != nil {
+			t.Errorf("with the keys the inboxes list with %v", err)
+		}
+	})
+}
+
+// A device that holds its keys as its app opens tells its lists nothing.
+func TestMailListsAreToldNothingWhereTheKeysAreHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newMailSeatTestWorld(t)
+		world.seat()
+		world.keys.take(world.mailboxId)
+		revision, _ := world.client.ImapHints()
+		ctx, cancel := context.WithCancel(t.Context())
+		stop := world.client.startSeatHint(&mailComponentRun{ctx: ctx, cancel: cancel})
+		synctest.Wait()
+		stop()
+		cancel()
+		if now, _ := world.client.ImapHints(); now != revision {
+			t.Errorf("the lists are told to look again, at %d after %d", now, revision)
+		}
+	})
 }
 
 // Past its bound the act says that mail is being set up, having asked nobody for a yes and written nothing.

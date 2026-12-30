@@ -21,7 +21,7 @@
 //	            grace that holds the mailbox read-only, since it keeps nothing there, nor for a store that is away, which
 //	            the gate tells of
 //	who asks    the acts a person or an agent asks for. The component's own passes and the lists an app keeps on screen
-//	            do not wait: they look again when something changes
+//	            do not wait: they look again when something changes, the coming of the keys among it (startSeatHint)
 package sidecar
 
 import (
