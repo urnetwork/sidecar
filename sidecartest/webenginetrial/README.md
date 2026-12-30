@@ -16,7 +16,7 @@ npm install --ignore-scripts --save-exact esbuild@0.28.2   # in <work>/tools
 node trial.mjs selftest <work>                             # no browser
 node trial.mjs serve <work> & node standin.mjs             # the cases against a stand-in for the engine; no browser
 node trial.mjs run <work> chrome cases=policy,download,load,digits               # first, with each file: which one is fit at all
-node trial.mjs run <work> chrome file=general cases=policy,download,load,digits
+node trial.mjs run <work> chrome "file=general&cases=policy,download,load,digits"
 node trial.mjs run <work> chrome                           # or edge
 node trial.mjs run <work> chrome build=asyncify            # the build for browsers without JSPI
 node trial.mjs run <work> chrome file=general              # the apps' file
