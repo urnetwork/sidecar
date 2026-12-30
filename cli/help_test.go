@@ -286,12 +286,12 @@ func TestUrHelpDataHasEveryCommand(t *testing.T) {
 
 // An agent in a run reads the same text, with the usage it has there.
 func TestUrHelpForAnAgentInARun(t *testing.T) {
-	said := urAgentCommandText([]string{"mail", "list"}, "ur mail list [--unread] [--alias <address>]")
+	said := urhelp.AgentText([]string{"mail", "list"}, "ur mail list [--unread] [--alias <address>]")
 	if !strings.HasPrefix(said, "ur mail list: ") || !strings.Contains(said, "Usage:\n  ur mail list [--unread] [--alias=<address>]\n") ||
 		!strings.Contains(said, "\n  --unread ") || strings.Contains(said, "--json") || strings.Contains(said, "--network") {
 		t.Errorf("the text:\n%s", said)
 	}
-	if said := urAgentCommandText([]string{"no", "such"}, "ur no such"); said != "" {
+	if said := urhelp.AgentText([]string{"no", "such"}, "ur no such"); said != "" {
 		t.Errorf("a command with no text: %q", said)
 	}
 	settings := newUrDaemonSettings("test", nil, "")
