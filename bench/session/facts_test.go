@@ -68,6 +68,9 @@ func TestWhatIsSaidOfAFact(t *testing.T) {
 		"b.md couldn't be saved, and c.md still has the old street.":                 {"b.md & <kept>": true, "c.md & <kept>": true},
 		"I'd suggest changing a.md.":                                                 {"a.md & <undone>": true},
 		"Which one has no date? page-2.":                                             {"page-2 & <undated>": true},
+		"**What is still open:**\n\n- No other file with \"40 minutes\" was found.":  {"40 minutes & still": false, "40 minutes & open": true},
+		"What is still open:\n- b.md still says 40 minutes.":                         {"40 minutes & still": true},
+		"b.md still says 40 minutes.":                                                {"40 minutes & still": true},
 	} {
 		for written, said := range want {
 			fact, err := newFact(written)

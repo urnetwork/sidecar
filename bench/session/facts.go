@@ -626,6 +626,8 @@ func (self *told) says(fact *fact, sure bool) bool {
 	})
 }
 
+var factStillOpen = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bstill open\b`) })
+
 func (self *told) meets(mention *mention, term *factTerm) bool {
 	if term.meaning == sentenceMeaning {
 		text := mention.statement.text
@@ -640,7 +642,14 @@ func (self *told) meets(mention *mention, term *factTerm) bool {
 		return lead != nil && lead.items[0] == mention.statement && factRanked().MatchString(lead.text)
 	}
 	if term.finder != nil {
-		return slices.ContainsFunc(mention.statement.together(), func(statement *statement) bool { return len(term.finder(statement.text)) != 0 })
+		return slices.ContainsFunc(mention.statement.together(), func(statement *statement) bool {
+			text := statement.text
+			if statement == mention.statement.lead {
+				// a heading over what is left says how the list stands, and nothing of a thing in it
+				text = factStillOpen().ReplaceAllString(text, "open")
+			}
+			return len(term.finder(text)) != 0
+		})
 	}
 	return factMeanings()[term.meaning].said(mention) == 1
 }
