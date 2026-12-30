@@ -6,11 +6,14 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -32,6 +35,13 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: world.net.networkId}, clock: world.clock}
 	client.configLog.Store(world.net.log)
+	// it holds the network's access policy, which is where the page has the role from and the question its lines
+	head, err := testConfigHead(t, world.net).WithFile(ConfigHeadTagsPath, testConfigMarshal(t, &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{{Name: "ci", AtomId: world.ci.Bytes()}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := world.net.log.State().Base()
+	client.localHead.Store(&configClientLocalHead{version: base.GetConfigVersion(), chain: [sha256.Size]byte(base.GetConfigHeadSha256()), head: head})
 	t.Cleanup(world.sidecar.setAuthority(&ConfigAuthority{client: client}))
 	saver := &testHarnessSaver{t: t, key: key}
 	saver.on(world.sidecar)
@@ -73,11 +83,13 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveTeamAuthKey}) {
 		t.Errorf("asked for %v", saver.asked)
 	}
-	// the sheet is the key origin's own, where nothing else says which network the devices join
-	said := saver.facts[len(saver.facts)-1]
-	if network := slices.IndexFunc(said, func(line *ApprovalLine) bool { return line.Id == HarnessSaveFactNetwork }); network < 0 ||
-		!slices.ContainsFunc(said[network].Values, func(value *ApprovalNoteValue) bool { return value.Text == world.net.networkId.String() }) {
-		t.Errorf("the question doesn't name the network: %v", testFactTexts(said))
+	// the sheet is the key origin's own, where nothing else says who comes in and which network they join: without the core's
+	// lines it asks nobody (owner decision 1463)
+	said := testFactTexts(saver.facts[len(saver.facts)-1])
+	for _, line := range []string{"act: auth_key_lets_in", "tag: tag:ci", "key_devices: 3", fmt.Sprintf("until: %d", now.Add(2*24*time.Hour).UnixMilli()), "key_name: CI runners", "network: " + world.net.networkId.String()} {
+		if !slices.Contains(said, line) {
+			t.Errorf("the question doesn't say %q: %q", line, said)
+		}
 	}
 	authKey, err := ParseAuthKey(made.AuthKey, nil)
 	if err != nil || authKey.Bearer() != bearer || made.AuthKeyId != (Id{4}) || len(ended) != 0 {
