@@ -677,6 +677,41 @@ func TestPushFenceAfterArrivalEndsTheAttempt(t *testing.T) {
 	fixture.requireCommitted(fixture.push(later), 2)
 }
 
+// A fence raised on a clock days ahead of evs's ends every push of its ref for as long as evs's clock stands before it.
+// Raised again at evs's time, it still ends one that came before it, and the next one commits on the head that stood.
+func TestPushAfterAFenceOfAClockAheadWaitsForOneOfEvssTime(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	first := fixture.plan()
+	fixture.create(first, "a")
+	fixture.requireCommitted(fixture.push(first), 1)
+	paid := fixture.paidContext()
+	ahead := NewHeadStore(fixture.clock.WithOffset(60*24*time.Hour), fixture.host.ClockCheck, nil, fixture.engine.settings, sidecar.NewNoopLogger())
+	if _, err := ahead.RaiseFence(paid, fixture.cluster, fixture.check.repoId, fixture.check.refId); err != nil {
+		t.Fatal(err)
+	}
+	requireEnded := func(when string, path string) {
+		t.Helper()
+		plan := fixture.plan()
+		fixture.create(plan, path)
+		recorder := fixture.push(plan)
+		requireRefusal(t, recorder, http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+		if refusalOf(t, recorder).GetOutcome() != protocol.EvsPushOutcome_EVS_PUSH_OUTCOME_UNKNOWN || fixture.head().Version() != 1 {
+			t.Fatalf("%s: a fenced push is no unknown outcome, or moved the head to %d", when, fixture.head().Version())
+		}
+	}
+	requireEnded("at the fence", "b")
+	fixture.clock.Advance(time.Hour)
+	requireEnded("an hour on", "c")
+	if _, err := fixture.engine.heads.RaiseFence(paid, fixture.cluster, fixture.check.repoId, fixture.check.refId); err != nil {
+		t.Fatal(err)
+	}
+	requireEnded("before the fence at evs's time", "d")
+	fixture.clock.Advance(time.Second)
+	next := fixture.plan()
+	fixture.create(next, "e")
+	fixture.requireCommitted(fixture.push(next), 2)
+}
+
 // A ctx carrying a write class, for a test's own writes through the engine's budgeted store.
 func (self *pushFixture) paidContext() context.Context {
 	grant, err := self.host.Budget.AdmitP1(self.ctx, "meta-1", connect.Id(self.check.networkId), sidecar.WriteCost{ImmediateByteCount: 1})
