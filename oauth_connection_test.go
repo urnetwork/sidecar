@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -29,10 +30,15 @@ var updateConnectionGoldens = flag.Bool("update-connection-goldens", false, "rew
 // The goldens' directory.
 const testConnectionGoldenDirectory = "testdata/oauth/connection"
 
+// Built in, since the page's Worker has no disk to open them from.
+//
+//go:embed testdata/oauth/definitions
+var testConnectionDefinitionFixtures embed.FS
+
 // A definition fixture of testdata/oauth/definitions/, parsed.
 func testConnectionDefinition(t testing.TB, id string) *ServiceDefinition {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "oauth", "definitions", id+".json"))
+	raw, err := testConnectionDefinitionFixtures.ReadFile("testdata/oauth/definitions/" + id + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
