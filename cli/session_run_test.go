@@ -861,7 +861,13 @@ Nothing.
 			said = append(said, event.Result.Content[0].Text)
 		}
 	}
-	if !run.result.Passed || len(said) != 3 || !strings.Contains(said[0], "passwords") || !strings.Contains(said[1], `"name":"passwords","kind":"secret","write":false,"locked":true`) || !strings.Contains(said[2], "Permission denied") {
+	if len(said) != 3 {
+		t.Fatalf("%q, and the tools said %q", run.result.Why, said)
+	}
+	// what evs_repos answers of that one, up to its end
+	_, listed, _ := strings.Cut(said[1], `{"repo":"passwords",`)
+	listed, _, _ = strings.Cut(listed, "}")
+	if !run.result.Passed || !strings.Contains(said[0], "passwords") || !strings.HasSuffix(listed, `"kind":"secret","write":false,"locked":true`) || !strings.Contains(said[2], "Permission denied") {
 		t.Errorf("%q, and the tools said %q", run.result.Why, said)
 	}
 }
