@@ -57,10 +57,22 @@ func (self *gitPorcelain) run(args ...string) *sidecar.GitResult {
 // Runs argv, answering whatever it answers.
 func (self *gitPorcelain) try(args ...string) *sidecar.GitResult {
 	self.t.Helper()
-	return sidecar.GitRun(self.t.Context(), &sidecar.GitRunArgs{
+	return sidecar.GitRun(self.t.Context(), self.args(args))
+}
+
+// try with -q.
+func (self *gitPorcelain) quiet(args ...string) *sidecar.GitResult {
+	self.t.Helper()
+	runArgs := self.args(args)
+	runArgs.Quiet = true
+	return sidecar.GitRun(self.t.Context(), runArgs)
+}
+
+func (self *gitPorcelain) args(args []string) *sidecar.GitRunArgs {
+	return &sidecar.GitRunArgs{
 		FileSystem: self.fileSystem, Dir: self.dir, Settings: self.settings, Args: args, Committer: self.committer,
 		Connect: self.connect,
-	})
+	}
 }
 
 // Stock git's amend of the branch's commit, committed as the porcelain commits.

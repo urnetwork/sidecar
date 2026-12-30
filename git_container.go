@@ -249,7 +249,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	personWanted := false
 	var fetch string
 	result, err := gitContainerExchange(life, role, spec, self.settings, func(files GitFileSystem) *GitResult {
-		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj,
+		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args, Quiet: parsed.Quiet, Jj: parsed.jj,
 			Committer: &GitCommitter{ClientId: identity.ClientId, Name: name}, AgentId: agent, RunTainted: true,
 			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 				return self.remote(ctx, call, network.sidecar, hold, dir, remote)

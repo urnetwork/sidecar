@@ -53,6 +53,8 @@ type GitRunArgs struct {
 	Settings   *GitSettings
 	// argv after `git`: the command and its arguments.
 	Args []string
+	// Prints nothing where the command ends well, as git does for -q. Warnings stay.
+	Quiet bool
 	// Args are ur jj's (jj_run.go), over the same repository.
 	Jj bool
 	// Resolves a remote's <net> to its network's evs client and the run's taint, refusing a repo the agent may not
@@ -202,6 +204,17 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 	held.givenPaths = map[string]string{}
 	held.opened = func(repository *GitRepository) { opened = append(opened, repository) }
 	err := run(ctx, &held, settings, rest, out)
+	if args.Quiet && err == nil && out.exitCode == 0 {
+		out.stdout.Reset()
+		warnings := []string{}
+		for line := range strings.Lines(out.stderr.String()) {
+			if strings.HasPrefix(line, "warning: ") {
+				warnings = append(warnings, line)
+			}
+		}
+		out.stderr.Reset()
+		out.stderr.WriteString(strings.Join(warnings, ""))
+	}
 	for _, repository := range opened {
 		// a command a full disk stopped has said so, and what comes here would only meet the same disk
 		if !reads && !gitDiskFull(err) {
@@ -874,11 +887,19 @@ func gitRunSwitch(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 	return err
 }
 
-// checkout <branch>, checkout -- <path>..., or checkout <path>, a name no branch takes.
+// checkout [-b] <branch> [<start>], checkout -- <path>..., or checkout <path>, a name no branch takes.
 func gitRunCheckout(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
-	names, err := gitRunPaths(rest, func(arg string) (bool, error) { return false, nil })
+	create := false
+	names, err := gitRunPaths(rest, func(arg string) (bool, error) {
+		create = create || arg == "-b"
+		return arg == "-b", nil
+	})
 	if err != nil {
 		return err
+	}
+	if create && !rest.paths {
+		// what switch -c does, and as git says it
+		return gitRunSwitch(ctx, args, settings, &gitArgs{args: append([]string{"-c"}, names...)}, out)
 	}
 	repository, err := gitRunOpen(ctx, args, settings)
 	if err != nil {

@@ -5984,7 +5984,7 @@ scan        for §36's scanner alone, never an agent's tool: a read-only scan of
 | `commit` | `-m` (repeatable), `-a`, `--amend` (unpushed commits only), keeping the commit's extra headers, such as jj's change id, except signatures and a legacy encoding (D-JJ-6), `--allow-empty` |
 | `log` | `-n`, `--oneline`, `--stat`, `--format` with `%H %h %s %an %ad %cr`, `<rev>`, `-- <path>` |
 | `show` | a commit, `<rev>:<path>` |
-| `branch`, `switch`, `checkout`, `restore` | create, list, delete; `switch -c`; `checkout <branch>`, `checkout -- <path>`; `restore [--staged] <path>` |
+| `branch`, `switch`, `checkout`, `restore` | create, list, delete; `switch -c`, and `checkout -b`, which is the same; `checkout <branch>`, `checkout -- <path>`; `restore [--staged] <path>` |
 | `reset` | `--soft`, `--mixed`, `--hard` (the worktree is a temp workspace, so `--hard` loses only unpushed work, and says so first) |
 | `merge` | fast-forward and three-way, with diff3 conflict markers in text files; a binary conflict keeps both versions as `<path>.ours` and `<path>.theirs` for the agent to choose; `--abort` |
 | `stash` | `push`, `pop`, `list`, `drop` |
@@ -5993,6 +5993,8 @@ scan        for §36's scanner alone, never an agent's tool: a read-only scan of
 | `worktree` | `add [-b <branch>] [--detach] <path> [<commit-ish>]`, `list [--porcelain]`, `remove [--force]`, in stock git's own layout; a linked worktree shares its repository's store and its untrusted mark (Q-JJ-7) |
 | `grep` | fixed strings and RE2 regular expressions, `-n`, `-i`, `-l`, paths |
 | Not supported | `rebase`, `cherry-pick`, `revert`, `bisect`, `blame`, `submodule`, `lfs`, hooks, filters, `config` beyond `user.*` reads; each answers "not supported by ur git; supported: …" so the agent changes approach instead of retrying |
+
+With `-q`, where stock git takes it, a command that ends well prints nothing.
 
 ### 13.6 The agent's tool
 
