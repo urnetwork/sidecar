@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -161,6 +162,43 @@ func TestAclPolicyEditRemovesRolesAndRanges(t *testing.T) {
 	}
 	if roles := built("member", "/20"); len(roles) != 4 || roles[3].BuiltIn != "member" || !strings.HasSuffix(roles[3].Range, "/20") {
 		t.Errorf("the members' range is %+v", roles[len(roles)-1])
+	}
+}
+
+// A policy that says something this release doesn't know is changed by no edit, of a role or of anything else: a change
+// that was worked out without it could undo what a later release wrote.
+func TestAclPolicyEditChangesNoPolicyOfALaterRelease(t *testing.T) {
+	source := testAclRolesPolicy()
+	edits := map[string]*AclPolicyEdit{
+		"add a role": {Act: AclPolicyEditRoleAdd, Role: &AclOwnRole{Id: testConfigId("a new role"), Name: "Ops", Group: "group:ops"}},
+		"change a role": {Act: AclPolicyEditRoleSet, RoleId: &testAclRoleId,
+			Role: &AclOwnRole{Id: testAclRoleId, Name: "Nights", Group: "group:night", Range: "16.0/24"}},
+		"remove a role":   {Act: AclPolicyEditRoleRemove, RoleId: &testAclRoleOtherId},
+		"change a range":  {Act: AclPolicyEditRoleRange, BuiltIn: "admin", Range: "32.0/22"},
+		"add a person":    {Act: AclPolicyEditPersonAdd, Group: "group:night", Email: "ivy@team.example"},
+		"remove a person": {Act: AclPolicyEditPersonRemove, Group: "group:night", Email: "sam@team.example"},
+	}
+	for name, later := range map[string][2]string{
+		"a block":              {`"tagOwners":`, `"laterBlock": {}, "tagOwners":`},
+		"a word of a role":     {`"group": "group:night",`, `"group": "group:night", "laterWord": 1,`},
+		"a built-in role":      {`"builtIn": "admin"`, `"builtIn": "later"`},
+		"a way to use a thing": {`"allow": ["dial"]`, `"allow": ["dial", "later"]`},
+	} {
+		if strings.Count(source, later[0]) != 1 {
+			t.Fatalf("%s: the policy has no single %s", name, later[0])
+		}
+		document := strings.Replace(source, later[0], later[1], 1)
+		for act, edit := range edits {
+			if edited, err := ApplyAclPolicyEdits([]byte(document), []*AclPolicyEdit{edit}); edited != nil || !errors.Is(err, ErrAclPolicyUnknownWord) {
+				t.Errorf("%s of a later release, %s: %+v, %v", name, act, edited, err)
+			}
+		}
+	}
+	// each of them changes the policy without that word
+	for act, edit := range edits {
+		if edited := testAclEdit(t, source, edit); edited.Document == nil || string(edited.Document) == source {
+			t.Errorf("%s changes nothing: %+v", act, edited.Refusals)
+		}
 	}
 }
 

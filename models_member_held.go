@@ -6,9 +6,10 @@
 // the person to confirm, at the values that count until then. It is sealed in the network's local
 // state, which signing out and leaving the network remove, and it names the member, the vault, the store and the version it is of.
 //
-// ReadOnDevice alone uses it, for the standing instructions of a start, for a model on the device and for whether a prompt's work is
-// reviewed and by which model, and only while the store doesn't answer (store_answers.go). Every other reader of the file, a remote
-// model's check among them, reads it from the vault or refuses.
+// ReadOnDevice uses it, for the standing instructions of a start, for a model on the device and for whether a prompt's work is
+// reviewed and by which model, and only while the store doesn't answer (store_answers.go). ReadStoreAway uses it for an agent's restore of
+// what a run changed on this device, which needs no network (DESIGN 16.7), also where the store's front answers that the store is down.
+// Every other reader of the file, a remote model's check among them, reads it from the vault or refuses.
 // A copy is refused that is of another member, vault or store, whose writer the newest verified state no longer takes the file from, or
 // that is older than a version this device has verified, wherever the copy comes from.
 //
@@ -215,11 +216,34 @@ func (self *MemberHarnessConfig) ReadOnDevice(ctx context.Context) (*MemberHarne
 	if err != nil || defaults != nil {
 		return defaults, err
 	}
-	return self.readOrHeld(ctx, place, func(ctx context.Context) (*MemberHarnessConfigRead, error) { return self.readAt(ctx, place) })
+	return self.readOrHeld(ctx, place, false, func(ctx context.Context) (*MemberHarnessConfigRead, error) { return self.readAt(ctx, place) })
 }
 
-// read's answer, or the copy where the store gave none. Without a copy that could stand in, the answer is waited for as anywhere else.
-func (self *MemberHarnessConfig) readOrHeld(ctx context.Context, place *memberHarnessConfigPlace, read func(ctx context.Context) (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
+// ReadOnDevice, and by the copy too where all that came is the word of the store's front that the store is down. See the file header.
+func (self *MemberHarnessConfig) ReadStoreAway(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	place, defaults, err := self.place()
+	if err != nil || defaults != nil {
+		return defaults, err
+	}
+	return self.readOrHeld(ctx, place, true, func(ctx context.Context) (*MemberHarnessConfigRead, error) { return self.readAt(ctx, place) })
+}
+
+// Whether err ended operation with nothing but the word that the store can't be reached. A refusal, and a connection that isn't safe, are
+// answers.
+func storeWasAway(operation context.Context, answers *storeAnswers, err error) bool {
+	saysAway := func(err error) bool { return harnessStoreAway(err) && !storeConnectionUnsafe(err) }
+	if refusal := answers.refused(); refusal != nil && !saysAway(refusal) {
+		return false
+	}
+	if operation.Err() != nil {
+		return errors.Is(context.Cause(operation), errStoreLate)
+	}
+	return saysAway(err)
+}
+
+// read's answer, or the copy where the store gave none, and with orAway also where only its front said that it is down. Without a copy that
+// could stand in, the answer is waited for as anywhere else.
+func (self *MemberHarnessConfig) readOrHeld(ctx context.Context, place *memberHarnessConfigPlace, orAway bool, read func(ctx context.Context) (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
 	held := self.args.held
 	if held == nil || !storeTellsNoAnswer {
 		return read(ctx)
@@ -237,18 +261,23 @@ func (self *MemberHarnessConfig) readOrHeld(ctx context.Context, place *memberHa
 		return copied, nil
 	}
 	var answer *MemberHarnessConfigRead
-	isSilent, err := askStore(ctx, held.clock, held.offlineAfter, func(ctx context.Context) (err error) {
+	isAway := false
+	isSilent, err := askStoreJudged(ctx, held.clock, held.offlineAfter, func(ctx context.Context) (err error) {
 		answer, err = read(ctx)
 		return err
+	}, func(operation context.Context, answers *storeAnswers, err error) bool {
+		isAway = orAway && storeWasAway(operation, answers, err)
+		return storeWasSilent(operation, answers, err)
 	})
 	switch {
 	case err == nil:
 		held.silence.end()
 		return answer, nil
-	case !isSilent:
+	case isSilent:
+		held.silence.begin(held.clock.Now(), held.silenceTimeout)
+	case !isAway:
 		return nil, err
 	}
-	held.silence.begin(held.clock.Now(), held.silenceTimeout)
 	// what another read may have learned meanwhile counts
 	if copied, ok = held.load(ctx, place, self.settings); ok {
 		return copied, nil

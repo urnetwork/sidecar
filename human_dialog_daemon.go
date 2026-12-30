@@ -181,7 +181,7 @@ func (self *DaemonHumanInputs) HumanInputFor(owner *Sidecar) *HumanInput {
 		self.owner, self.identity, self.broker = nil, nil, nil
 		return nil, retired
 	}()
-	retired.endRuns()
+	retired.EndRuns()
 	if broker != nil {
 		return broker
 	}

@@ -677,17 +677,14 @@ type testAgentsMembers struct {
 	fix         *sidecar.AgentRegistration
 }
 
-// The members' daemons, before is called ahead of the first agent.
-func newTestAgentsMembers(t *testing.T, before func(members *testAgentsMembers)) *testAgentsMembers {
+// The members' daemons.
+func newTestAgentsMembers(t *testing.T) *testAgentsMembers {
 	t.Helper()
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, true)
 	members := &testAgentsMembers{t: t, world: world, owner: pairs[0].writer, other: pairs[0].reader}
 	testAgentsFileRepos(t, engines, members.owner)
 	testAgentsFileRepos(t, engines, members.other)
 	testDaemonGkmRepoReader(t, world, members.owner, members.other, testAgentsConfigRepo(t, world, members.owner))
-	if before != nil {
-		before(members)
-	}
 	register := func(device *sidecar.Sidecar, name string) (*sidecar.AgentsClient, *sidecar.AgentRegistration) {
 		t.Helper()
 		client, err := device.AgentsClient()
@@ -729,50 +726,57 @@ func (self *testAgentsMembers) ask(body string) *sidecar.AgentSendResult {
 	return sent
 }
 
-// Another member's agent writes to this member's, which no run reads now: the daemon reads it into the inbox by itself,
-// as another's word.
-func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
-	members := newTestAgentsMembers(t, nil)
-	world := members.world
-	const body = "may I use your limiter?"
-	sent := members.ask(body)
+// Asker's message to fix, which the owner's daemon reads into fix's inbox by itself, as another's word.
+func (self *testAgentsMembers) askUntilRead(body string) *sidecar.AgentSendResult {
+	self.t.Helper()
+	sent := self.ask(body)
 	for {
-		thread, err := members.ownerClient.Thread(world.ctx, members.fix.InboxRepoId, sent.Message.Thread)
+		thread, err := self.ownerClient.Thread(self.world.ctx, self.fix.InboxRepoId, sent.Message.Thread)
 		if err == nil && len(thread.Messages) != 0 {
 			if len(thread.Messages) != 1 || thread.Messages[0].Message.Body != body {
-				t.Fatalf("the inbox holds %d messages", len(thread.Messages))
+				self.t.Fatalf("the inbox holds %d messages", len(thread.Messages))
 			}
 			trust := thread.Messages[0].Trust
-			if !trust.Deposited || trust.Trusted() || !trust.Taints() || trust.Sender.SidecarId != members.other.Identity().SidecarId {
-				t.Fatalf("another member's message reads as %+v", trust)
+			if !trust.Deposited || trust.Trusted() || !trust.Taints() || trust.Sender.SidecarId != self.other.Identity().SidecarId {
+				self.t.Fatalf("another member's message reads as %+v", trust)
 			}
-			return
+			return sent
 		}
-		if world.ctx.Err() != nil {
-			t.Fatalf("the message is not in the inbox: %v", err)
+		if self.world.ctx.Err() != nil {
+			self.t.Fatalf("the message is not in the inbox: %v", err)
 		}
-		testPassStep(world.ctx, world.net.Clock(), time.Second)
+		testPassStep(self.world.ctx, self.world.net.Clock(), time.Second)
 	}
 }
 
+// Another member's agent writes to this member's, which no run reads now: the daemon reads it into the inbox by itself,
+// as another's word.
+func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
+	newTestAgentsMembers(t).askUntilRead("may I use your limiter?")
+}
+
 // A message whose sender lost the right to send between the sending and the reading is not read: the daemon refuses it
-// for good and takes it off the repo.
+// for good and takes it off the repo. The sender's first message, sent with the right, is read.
 func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) {
-	var barriers *sidecartest.BarrierDriver
-	var passSite string
 	const consumeSite = "agents_deposit.consume.after"
-	members := newTestAgentsMembers(t, func(members *testAgentsMembers) {
-		barriers = members.world.net.Barriers()
-		passSite = sidecartest.BarrierSite("agents_deposit.pass.before", members.owner.Identity().SidecarId.String())
-		for _, site := range []string{passSite, consumeSite} {
-			if err := barriers.Arm(site, "", 0); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
+	members := newTestAgentsMembers(t)
 	world := members.world
+	barriers := world.net.Barriers()
+	passSite := sidecartest.BarrierSite("agents_deposit.pass.before", members.owner.Identity().SidecarId.String())
+	// the watch takes up its next pass by the clock
+	awaitHeld := func(site string) error {
+		defer passTestTime(world.ctx, world.net)()
+		return barriers.AwaitHeld(world.ctx, site, "")
+	}
+	// a pass reads the agents' cards before it is held, and the daemon's first ones know no agent
+	read := members.askUntilRead("may I use your limiter?")
+
 	// the daemon's own reading, held before it judges anybody
-	if err := barriers.AwaitHeld(world.ctx, passSite, ""); err != nil {
+	if err := barriers.Arm(passSite, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	sent := members.ask("and may I change it?")
+	if err := awaitHeld(passSite); err != nil {
 		t.Fatal(err)
 	}
 	isHeld := true
@@ -785,12 +789,15 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 		}
 	}
 	defer release()
-	sent := members.ask("may I use your limiter?")
+	// the first message is off the repo by now, so the next to be taken off is the second
+	if err := barriers.Arm(consumeSite, "", 0); err != nil {
+		t.Fatal(err)
+	}
 	lose(members)
 	members.follow(members.owner)
 	release()
 
-	if err := barriers.AwaitHeld(world.ctx, consumeSite, ""); err != nil {
+	if err := awaitHeld(consumeSite); err != nil {
 		t.Fatalf("the daemon did not take the message off the repo: %v", err)
 	}
 	if err := barriers.Release(consumeSite); err != nil {
@@ -800,8 +807,8 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(threads) != 0 {
-		t.Fatalf("the inbox holds %d threads, the message's among them: %t", len(threads), slices.Contains(threads, sent.Message.Thread))
+	if !slices.Equal(threads, []sidecar.AgentThreadId{read.Message.Thread}) {
+		t.Fatalf("the inbox holds %d threads, the refused message's among them: %t", len(threads), slices.Contains(threads, sent.Message.Thread))
 	}
 	left, err := members.ownerClient.IngestDeposits(world.ctx, &sidecar.AgentIngestArgs{Own: true, Me: true})
 	if err != nil {

@@ -845,7 +845,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 				return false, fmt.Errorf("%w: %w", ErrApprovalRefused, err)
 			}
 		}
-		if approvalPersonAlone(SidecarActionKind(request.Action.Action.GetKind())) && !approvalPersonDecision(decision) {
+		if approvalPersonAloneOn(request.Action.Action) && !approvalPersonDecision(decision) {
 			return false, fmt.Errorf("%w: this action needs the person's own decision", ErrApprovalRefused)
 		}
 		if !decision.Binds(request) {

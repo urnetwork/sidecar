@@ -41,7 +41,7 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 	if SafetyRuleUntrustedTarget != 19 || SafetyRuleUntrustedTarget.String() != "untrusted_target" {
 		t.Fatal("expected the verdict-only rule at 19")
 	}
-	if SafetyRule(0).Known() || SafetyRule(20).Known() {
+	if SafetyRule(0).Known() || SafetyRule(21).Known() {
 		t.Error("a rule §27.7 does not give reads as known")
 	}
 	for _, kind := range safetyAutoKinds {
@@ -52,14 +52,17 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 	if uint32(SafetyRuleOtherMember) != approvalComputeAutoRuleFirst || uint32(SafetyRuleHiddenText) != approvalComputeAutoRuleLast ||
 		uint32(SafetyRulePrivateData) != approvalComputeAutoRulePrivateData || uint32(SafetyRuleAttachment) != approvalComputeAutoRuleAttachment ||
 		uint32(SafetyRuleHarnessRun) != approvalComputeAutoRuleHarnessRun || uint32(SafetyRuleFloor) != approvalComputeAutoRuleFloor ||
-		uint32(SafetyRuleSecret) != approvalComputeAutoRuleSecret {
+		uint32(SafetyRuleSecret) != approvalComputeAutoRuleSecret || uint32(SafetyRuleFirstInSession) != approvalComputeAutoRuleFirstInSession {
 		t.Error("the rules' numbers differ from CACL's checks of field 70")
 	}
 	if safetyAutoBasisTaint != approvalComputeAutoBasisTaint || safetyAutoBasisAlways != approvalComputeAutoBasisAlways {
 		t.Error("the bases differ from CACL's")
 	}
-	for rule := SafetyRuleOtherMember; rule <= SafetyRuleUntrustedTarget; rule += 1 {
+	for rule := SafetyRuleOtherMember; rule <= SafetyRuleFirstInSession; rule += 1 {
 		inAction := rule <= SafetyRuleHiddenText
+		if rule.InAction(SidecarActionCalendarWrite) != (inAction || rule == SafetyRuleFirstInSession) {
+			t.Errorf("%s in a kind-25 action: %v", rule, rule.InAction(SidecarActionCalendarWrite))
+		}
 		if rule.InAction(SidecarActionFetchUnlistedUrl) != inAction {
 			t.Errorf("%s in a kind-23 action: %v", rule, rule.InAction(SidecarActionFetchUnlistedUrl))
 		}

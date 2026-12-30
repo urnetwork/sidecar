@@ -62,9 +62,11 @@ const (
 	// A DNS record: a write takes the place of every value its name and type had, and a delete leaves none of them.
 	ApprovalNoteDoesSetRecord    = "does_set_record"
 	ApprovalNoteDoesDeleteRecord = "does_delete_record"
-	// A budget, and a calendar's events.
-	ApprovalNoteDoesRaiseBudget = "does_raise_budget"
-	ApprovalNoteDoesWriteEvents = "does_write_events"
+	// A budget, and a calendar's events: those whose switch is on, and for a session's first change to an account whose
+	// service asks for one, that a yes to all of them holds for the session's further changes (calendar_session_yes.go).
+	ApprovalNoteDoesRaiseBudget     = "does_raise_budget"
+	ApprovalNoteDoesWriteEvents     = "does_write_events"
+	ApprovalNoteDoesCalendarSession = "does_calendar_session"
 	// How a device reaches the internet from then on, and what else that asks of it.
 	ApprovalNoteDoesInternetOpen   = "does_internet_open"
 	ApprovalNoteDoesInternetExits  = "does_internet_exits"
@@ -150,6 +152,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesSendReviewed:    "The reviewer didn't pass this. If you approve, it still needs any other approval it usually needs.",
 	ApprovalNoteDoesRaiseBudget:     "Up to the new budget can be spent after this.",
 	ApprovalNoteDoesWriteEvents:     "Approving writes the events whose switch is on, and none of the others.",
+	ApprovalNoteDoesCalendarSession: "If every switch is on, your yes also holds for the rest of this session on this calendar account. An event with other people in it still waits for you each time.",
 	ApprovalNoteDoesInternetOpen:    "This device can reach the internet through URnetwork again.",
 	ApprovalNoteDoesInternetExits:   "This device reaches the internet only through the exits named here.",
 	ApprovalNoteDoesInternetKept:    "It has to keep its internet access through URnetwork turned on.",
@@ -320,6 +323,7 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesRaiseBudget, true)
 	case SidecarActionCalendarWrite:
 		add(ApprovalNoteDoesWriteEvents, true)
+		add(ApprovalNoteDoesCalendarSession, approvalAsksSessionYes(action))
 	case SidecarActionEgressChange:
 		mode := bridge.BridgeEgressMode(action.GetEgressMode())
 		says := map[bridge.BridgeEgressMode]string{

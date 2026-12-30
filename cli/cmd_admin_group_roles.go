@@ -159,7 +159,7 @@ var urGroupRoleReasonTexts = map[string]string{
 	sidecar.DirectoryRoleWaits:      "another change of this role or of the admins waits for signatures: ur admin changes",
 	sidecar.DirectoryRoleSignatures: "without them the team would ask fewer signatures, so an Owner or Admin decides",
 	sidecar.DirectoryRoleOwner:      "they are an Owner, whom no group changes",
-	sidecar.DirectoryRoleOther:      "another of their groups stands for a built-in role that comes first",
+	sidecar.DirectoryRoleOther:      "they have a built-in role that comes first, or another of their groups stands for one",
 }
 
 func urGroupRoleText(role *sidecar.DirectoryRole) string {

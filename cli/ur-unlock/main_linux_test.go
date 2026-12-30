@@ -336,7 +336,9 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
 		strings.Count(policy, "$(login). ") != 7 || strings.Count(policy, " the device $(device), remove it from your network and $(folders). ") != 1 || strings.Count(policy, "$(device). ") != 1 ||
-		strings.Count(policy, " the network $(network)") != 10 || strings.Count(policy, " make a key that lets $(devices) into the network $(network) without asking anybody. ") != 1 || strings.Count(policy, " another device into the network $(network), the one whose $(mark). ") != 1 ||
+		strings.Count(policy, " the network $(network)") != 11 || strings.Count(policy, " make a key that lets $(devices) into the network $(network) without asking anybody. ") != 1 || strings.Count(policy, " another device into the network $(network), the one whose $(mark). ") != 1 ||
+		// a login as root in an enclave, which names the cloud computer, its network and what the login does there
+		strings.Count(policy, " log in as root to your cloud computer $(computer) in the network $(network), and $(act). Root can change everything there. ") != 1 ||
 		strings.Count(policy, " into the folder $(folder), as files that any program on this computer can read. ") != 2 ||
 		strings.Count(policy, ", with all your saved logins and their passwords, into the folder ") != 1 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||

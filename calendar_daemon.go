@@ -86,6 +86,7 @@ func DaemonCalendarMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				sidecar.wantConnectionServices()
 				return answer(sidecar.CalendarLinks(ctx))
 			},
 		},
@@ -253,6 +254,7 @@ func DaemonCalendarListMethods(backends *DaemonCalendarListBackends) []*DaemonMe
 				if pid <= 0 {
 					return nil, errDaemonCalendarCallerUnread
 				}
+				call.Sidecar.wantConnectionServices()
 				tools, err := toolsOf(call.Sidecar)
 				if err != nil {
 					return nil, err

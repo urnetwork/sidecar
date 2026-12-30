@@ -2,6 +2,7 @@ package sidecartest
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -78,6 +79,47 @@ func TestAPartWhoseStorageWentOnKeepsTheOnlyCopy(t *testing.T) {
 				}
 				if state := world.repoState(world.source); state != want {
 					t.Fatalf("the source is %s, wanted %s", state, want)
+				}
+				if _, err := engine.Get(world.migrationId); !errors.Is(err, sidecar.ErrStorageMigrationUnknown) {
+					t.Fatalf("the part's record: %v", err)
+				}
+			}()
+		}
+	}
+}
+
+// This device had the repo closed and brought nothing yet, and another device of the person's went on with the part under
+// its id, opened the repo at the other store and was lost before the source was freed. This one's record says nothing of
+// that. It frees the source, as its part goes on and as the network's storage has gone on to a third store.
+func TestAPartWhoseRepoAnotherDeviceOpenedFreesItsSource(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		for _, wentOn := range []bool{false, true} {
+			func() {
+				defer nameTestCase(t, fmt.Sprintf("down %t, the storage went on %t", down, wentOn))()
+				world := newPartWorld(t, down)
+				world.arriveError = errors.New("the other store answers nothing")
+				engine, records := world.stoppedPart(storagePartKillArrival), world.records
+				world.arriveError, world.records = nil, NewFakeStore().Root()
+				world.stoppedPart(sidecar.StorageMigrateBarrierActivate)
+				if source, other := world.repoState(world.source), world.repoState(world.destination); source != protocol.EvsRepoState_EVS_REPO_MOVING ||
+					other != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+					t.Fatalf("the source is %s and the other store %s", source, other)
+				}
+				world.records = records
+				if !wentOn {
+					part, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+					if err != nil {
+						t.Fatal(err)
+					}
+					world.checkMoved(part, migrateWorldPaths())
+					return
+				}
+				if err := world.settle(engine, world.destinationStore()); err != nil {
+					t.Fatal(err)
+				}
+				if source, other := world.repoState(world.source), world.repoState(world.destination); source != protocol.EvsRepoState_EVS_REPO_MOVED ||
+					other != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+					t.Fatalf("after it the source is %s and the other store %s", source, other)
 				}
 				if _, err := engine.Get(world.migrationId); !errors.Is(err, sidecar.ErrStorageMigrationUnknown) {
 					t.Fatalf("the part's record: %v", err)

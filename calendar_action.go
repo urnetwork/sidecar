@@ -91,6 +91,8 @@ type CalendarWriteActionArgs struct {
 	// API host its calls reach, field 51's host for a link that keeps no URL; nil and empty for caldav.
 	Connection *CalendarConnectionAccount
 	Host       string
+	// The session's first change to this account, whose service asks for the person's yes to it (calendar_session_yes.go).
+	FirstInSession bool
 	// The daemon's credentials, for field 70's secret rule; nil holds the rule.
 	Secrets SafetySecretMatcher
 	// Nil reads the defaults.
@@ -295,7 +297,24 @@ func CalendarWriteAction(args *CalendarWriteActionArgs) (*StoredCanonicalAction,
 		CalendarTarget:   target,
 		CalendarName:     calendarName,
 	}
-	for _, event := range args.Events {
+	if action.CalendarEvents, err = calendarEventActions(args.Events); err != nil {
+		return nil, err
+	}
+	reachesPeople := calendarActionReachesPeople(args.Events)
+	action.Auto = SafetyAutoFields(SidecarActionCalendarWrite, &SafetyAutoFacts{
+		OutwardInAnyRun: reachesPeople,
+		ReachesPeople:   reachesPeople,
+		FirstInSession:  args.FirstInSession,
+		Text:            calendarActionText(args.Events),
+		Secrets:         args.Secrets,
+	}, args.Safety)
+	return NewCanonicalAction(action)
+}
+
+// The events as the action holds them, a change's with its values before.
+func calendarEventActions(events []*CalendarActionEvent) ([]*protocol.CalendarEventAction, error) {
+	actions := []*protocol.CalendarEventAction{}
+	for _, event := range events {
 		if event == nil || event.Event == nil {
 			return nil, fmt.Errorf("%w: a calendar write's event missing", ErrCanonicalActionInvalid)
 		}
@@ -306,16 +325,9 @@ func CalendarWriteAction(args *CalendarWriteActionArgs) (*StoredCanonicalAction,
 			}
 			eventAction.Before = calendarActionFields(event.Before)
 		}
-		action.CalendarEvents = append(action.CalendarEvents, eventAction)
+		actions = append(actions, eventAction)
 	}
-	reachesPeople := calendarActionReachesPeople(args.Events)
-	action.Auto = SafetyAutoFields(SidecarActionCalendarWrite, &SafetyAutoFacts{
-		OutwardInAnyRun: reachesPeople,
-		ReachesPeople:   reachesPeople,
-		Text:            calendarActionText(args.Events),
-		Secrets:         args.Secrets,
-	}, args.Safety)
-	return NewCanonicalAction(action)
+	return actions, nil
 }
 
 // The same normalized event fields bind the approval and the readback.
