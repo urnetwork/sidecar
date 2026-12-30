@@ -204,14 +204,19 @@ type ConnectionEntry struct {
 // This device as a keeper of its member's connections: a consented device of the member its admission names, and for
 // a change one that is not read_only.
 func (self *ConnectionStore) member(change bool) (*deviceSealSelf, Id, error) {
-	me, err := self.sealer.host.self()
+	return self.memberBy(self.sealer, change)
+}
+
+// member, by the host of sealer, which one kind of record may have for itself.
+func (self *ConnectionStore) memberBy(sealer *DeviceSealer, change bool) (*deviceSealSelf, Id, error) {
+	me, err := sealer.host.self()
 	if err != nil {
 		return nil, Id{}, err
 	}
 	if me.MemberId == nil {
 		return nil, Id{}, ErrConnectionRefused
 	}
-	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
+	consented, err := sealer.host.consented(me.SidecarId, *me.MemberId)
 	if err != nil {
 		return nil, Id{}, err
 	}
