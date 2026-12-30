@@ -336,6 +336,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 
 // Only eligible callers' own request threads have controls. The ordinary
 // agent reader still enforces first-version-only and verified card bindings.
+// A session whose repo's first key this device waits for shows its runs once
+// the key came, and hides no other session's meanwhile (agentsRepoKeyless).
 func (self *attachedVault) cards(ctx context.Context, offers []*attachedOffer) ([]*attachedCard, error) {
 	repoIds, err := agentsMemberRepos(ctx, self.agents, self.place)
 	if err != nil {
@@ -350,7 +352,8 @@ func (self *attachedVault) cards(ctx context.Context, offers []*attachedOffer) (
 	}
 	readCard := self.agents.cardReader(ctx, place)
 	cards := []*attachedCard{}
-	err = self.agents.eachThread(ctx, place, self.agents.threadJudge(ctx, place, readCard), repoIds, nil, func(thread *AgentThreadRead) {
+	judge := self.agents.threadJudge(ctx, place, readCard)
+	take := func(thread *AgentThreadRead) {
 		if self.personRepoId == (Id{}) {
 			// the first run's reader finds the person for all of them (see person)
 			self.personName, self.personRepoId = self.agents.personRepo(ctx, place, readCard)
@@ -358,9 +361,14 @@ func (self *attachedVault) cards(ctx context.Context, offers []*attachedOffer) (
 		if card, err := self.card(ctx, thread, offers); err == nil {
 			cards = append(cards, card)
 		}
-	})
-	if err != nil {
-		return nil, err
+	}
+	for _, repoId := range repoIds {
+		repo, _ := self.agents.threadRepo(place, repoId)
+		keyless := agentsRepoKeyless(repo)
+		err := self.agents.eachThread(ctx, place, judge, []Id{repoId}, nil, take)
+		if err != nil && !(keyless && evsFirstKeyOnItsWay(err)) {
+			return nil, err
+		}
 	}
 	slices.SortFunc(cards, func(a, b *attachedCard) int {
 		if a.SentMs != b.SentMs {
