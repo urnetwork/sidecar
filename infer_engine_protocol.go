@@ -90,12 +90,11 @@ type inferEngineLoadSettings struct {
 	OpeningMaxCount              int     `json:"opening_max_count,omitempty"`
 	OpeningMinByteCount          int     `json:"opening_min_byte_count,omitempty"`
 	OpeningMinFreeMemoryFraction float64 `json:"opening_min_free_memory_fraction,omitempty"`
-	// The model's chat template, in place of the one in its file (infer_engine_template.go); empty for the file's.
-	Template string `json:"template,omitempty"`
+	inferEngineModelText
 }
 
-// What a load configures of settings' bounds, for instances engines on backend whose model has template.
-func newInferEngineLoadSettings(settings *InferSettings, backend string, maxTokenCount int64, instances int, template string) *inferEngineLoadSettings {
+// What a load configures of settings' bounds, for instances engines on backend whose model has modelText.
+func newInferEngineLoadSettings(settings *InferSettings, backend string, maxTokenCount int64, instances int, modelText inferEngineModelText) *inferEngineLoadSettings {
 	return &inferEngineLoadSettings{
 		Backend:                      backend,
 		MaxTokenCount:                maxTokenCount,
@@ -103,7 +102,7 @@ func newInferEngineLoadSettings(settings *InferSettings, backend string, maxToke
 		OpeningMaxCount:              settings.EngineOpeningMaxCount,
 		OpeningMinByteCount:          settings.EngineOpeningMinByteCount,
 		OpeningMinFreeMemoryFraction: settings.EngineOpeningMinFreeMemoryFraction,
-		Template:                     template,
+		inferEngineModelText:         modelText,
 	}
 }
 

@@ -24,13 +24,15 @@ type InferEngineTurnsForTest struct {
 	Tools json.RawMessage
 }
 
-// Request as ur-engine would be sent it and would give it to LiteRT-LM (inferEngineRequestOf, inferEngineConversationOf).
-func NewInferEngineTurnsForTest(request *InferRequest) (*InferEngineTurnsForTest, error) {
+// Request as ur-engine would be sent it and would give it to LiteRT-LM (inferEngineRequestOf, inferEngineConversationOf), for
+// a model of controlTokens, as its manifest would name them.
+func NewInferEngineTurnsForTest(request *InferRequest, controlTokens []string) (*InferEngineTurnsForTest, error) {
 	if request == nil {
 		return nil, errors.New("the engine's turns: a request")
 	}
 	taken, runMark := inferEngineRequestOf(request)
-	system, history, last, err := inferEngineConversationOf(taken.Messages)
+	defuser := newInferEngineDefuser(controlTokens)
+	system, history, last, err := inferEngineConversationOf(taken.Messages, defuser)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +44,7 @@ func NewInferEngineTurnsForTest(request *InferRequest) (*InferEngineTurnsForTest
 	}
 	converted := &InferEngineTurnsForTest{System: system, Turns: encoded}
 	if 0 < len(taken.Tools) {
-		if converted.Tools, err = inferEngineToolsJson(taken.Tools); err != nil {
+		if converted.Tools, err = inferEngineToolsJson(taken.Tools, defuser); err != nil {
 			return nil, err
 		}
 	}

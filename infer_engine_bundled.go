@@ -143,7 +143,7 @@ func (self *inferBundledHost) Load(modelPath string, settingsJson string) (int64
 	if err := self.roomFor(modelPath); err != nil {
 		return 0, err
 	}
-	settings := newInferEngineLoadSettings(self.helper.settings, loadSettings.Backend, loadSettings.MaxTokenCount, 1, loadSettings.Template)
+	settings := newInferEngineLoadSettings(self.helper.settings, loadSettings.Backend, loadSettings.MaxTokenCount, 1, loadSettings.inferEngineModelText)
 	if self.phone {
 		settings.OpeningMaxCount = self.helper.settings.EngineOpeningPhoneMaxCount
 	}

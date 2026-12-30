@@ -285,6 +285,9 @@ type InferManifestModel struct {
 	// The chat template that the engine writes its conversations by (infer_engine_template.go), in place of the one in its
 	// file; absent leaves the file's.
 	Template *InferManifestTemplate `json:"template,omitempty"`
+	// The tokens and marks that mean something to the model in a conversation, such as </tool_response>. Each is broken in
+	// every text that the model is sent (infer_engine_defuse.go).
+	ControlTokens []string `json:"control_tokens,omitempty"`
 	// Decode rates measured on reference devices.
 	DecodeRates []*InferDecodeRate `json:"decode_rates"`
 }
@@ -556,6 +559,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	}
 	if self.Template != nil && !self.Template.valid() {
 		return fault("a chat template without a name of its own and a pin")
+	}
+	if !inferManifestControlTokensValid(self.ControlTokens) {
+		return fault("control tokens that aren't each once, of 3 to 64 plain characters, or more than 256 of them")
 	}
 	names := map[string]bool{}
 	for _, file := range self.Files {

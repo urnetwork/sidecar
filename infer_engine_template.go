@@ -22,6 +22,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 //go:embed infer_engine_template
@@ -40,6 +41,32 @@ var inferManifestTemplateNamePattern = &lazyRegexp{expression: `^[a-z0-9][a-z0-9
 // Whether it names a template and pins it.
 func (self *InferManifestTemplate) valid() bool {
 	return len(self.Name) <= 64 && inferManifestTemplateNamePattern.MatchString(self.Name) && inferManifestSha256Pattern().MatchString(self.Sha256)
+}
+
+// Whether each of tokens is there once, short and without a space or a line's end.
+func inferManifestControlTokensValid(tokens []string) bool {
+	seen := map[string]bool{}
+	for _, token := range tokens {
+		if len(token) < 3 || 64 < len(token) || seen[token] || strings.ContainsFunc(token, func(c rune) bool { return c <= ' ' || '~' < c }) {
+			return false
+		}
+		seen[token] = true
+	}
+	return len(tokens) <= 256
+}
+
+// What the release says of a model's text beyond its file, as each load is given it.
+type inferEngineModelText struct {
+	// The model's chat template, in place of the one in its file; empty for the file's.
+	Template string `json:"template,omitempty"`
+	// What is broken in every text that the model is sent (infer_engine_defuse.go).
+	ControlTokens []string `json:"control_tokens,omitempty"`
+}
+
+// The same of a model that this build's manifest lists.
+func inferEngineModelTextOf(local *InferLocalModel) (inferEngineModelText, error) {
+	template, err := inferReleaseTemplate(local.template)
+	return inferEngineModelText{Template: template, ControlTokens: local.controlTokens}, err
 }
 
 // The text of the template that this build carries and template pins; "" for none, which leaves the model file's own.

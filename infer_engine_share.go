@@ -147,6 +147,8 @@ type inferEngineInstance struct {
 	history   [sha256.Size]byte
 	// what it has read once for conversations to start from
 	openings *inferEngineOpenings
+	// what breaks the model's control tokens
+	defuser *inferEngineDefuser
 	// when a call last held it, on the pool's count
 	used uint64
 }
@@ -173,15 +175,16 @@ type inferEnginePool struct {
 	instances []*inferEngineInstance
 	// counts calls, for least recently used
 	count uint64
-	// the chat template of the model's conversations, empty for its file's
+	// the chat template of the model's conversations, empty for its file's, and what breaks its control tokens
 	template string
+	defuser  *inferEngineDefuser
 }
 
 // A pool over models, one engine each, loaded with settings.
 func newInferEnginePool(models []inferEngineModel, settings *inferEngineLoadSettings) *inferEnginePool {
-	pool := &inferEnginePool{template: settings.Template}
+	pool := &inferEnginePool{template: settings.Template, defuser: newInferEngineDefuser(settings.ControlTokens)}
 	for _, model := range models {
-		pool.instances = append(pool.instances, &inferEngineInstance{model: model, openings: newInferEngineOpenings(model, settings)})
+		pool.instances = append(pool.instances, &inferEngineInstance{model: model, openings: newInferEngineOpenings(model, settings), defuser: pool.defuser})
 	}
 	return pool
 }

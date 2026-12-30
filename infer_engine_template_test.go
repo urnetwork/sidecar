@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -170,7 +171,7 @@ func TestInferLoadsTakeTheModelsTemplate(t *testing.T) {
 	host := newTestInferHost(device, "Apple A18 Pro GPU")
 	manifest, settings := testInferManifest(), DefaultInferSettings()
 	template.Sha256 = testInferSha256(string(data))
-	manifest.Model("gemma-4-e2b").Template = template
+	manifest.Model("gemma-4-e2b").Template, manifest.Model("gemma-4-e2b").ControlTokens = template, []string{"<|turn>"}
 	router, err := newInferRouter(&inferRouterArgs{Settings: settings, Manifest: manifest, Checker: &testInferPassChecker{}})
 	if err != nil {
 		t.Fatal(err)
@@ -183,8 +184,8 @@ func TestInferLoadsTakeTheModelsTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	testInferDrain(t, events)
-	if loads, _, _, _ := host.taken(); len(loads) != 1 || loads[0].settings.Template != string(data) {
-		t.Errorf("the app was given %d loads without the template", len(loads))
+	if loads, _, _, _ := host.taken(); len(loads) != 1 || loads[0].settings.Template != string(data) || !slices.Equal(loads[0].settings.ControlTokens, []string{"<|turn>"}) {
+		t.Errorf("the app was given %d loads without the template and the control tokens", len(loads))
 	}
 }
 

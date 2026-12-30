@@ -93,6 +93,8 @@ type testSessionStandInModel struct {
 	Weights *testSessionStandInFetched `json:"weights"`
 	// The chat template of the model's maker; nil where the maker's own weights file has it.
 	Template *testSessionStandInFetched `json:"template,omitempty"`
+	// What is broken in every text that the model is sent, as a manifest would name it.
+	ControlTokens []string `json:"control_tokens"`
 	// The server's own names for the sampling, without thinking and with it.
 	Sampling         json.RawMessage `json:"sampling"`
 	ThinkingSampling json.RawMessage `json:"thinking_sampling"`
@@ -346,7 +348,7 @@ func (self *testSessionStandIn) body(call *sidecar.InferCall) (map[string]any, e
 	if request.Schema != nil {
 		return nil, errors.New("nothing here answers by a schema")
 	}
-	taken, err := sidecar.NewInferEngineTurnsForTest(request)
+	taken, err := sidecar.NewInferEngineTurnsForTest(request, self.model.ControlTokens)
 	if err != nil {
 		return nil, err
 	}

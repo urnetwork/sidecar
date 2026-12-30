@@ -142,7 +142,7 @@ func TestAgentsCallsGoOnWithOneMessage(t *testing.T) {
 	notes, held := []string{}, 0
 	for i, request := range requests {
 		read, _ := inferEngineRequestOf(request)
-		_, history, last, err := inferEngineConversationOf(read.Messages)
+		_, history, last, err := inferEngineConversationOf(read.Messages, newInferEngineDefuser(nil))
 		if err != nil {
 			t.Fatal(err)
 		}

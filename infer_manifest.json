@@ -164,6 +164,31 @@
         "name": "gemma-4.jinja",
         "sha256": "572707bbee3074d3c033306e502d6b812e76136268fd2c96b705ea55d7a3038f"
       },
+      "control_tokens": [
+        "<pad>",
+        "<eos>",
+        "<bos>",
+        "<unk>",
+        "<|tool>",
+        "<tool|>",
+        "<|tool_call>",
+        "<tool_call|>",
+        "<|tool_response>",
+        "<tool_response|>",
+        "<|\"|>",
+        "<|think|>",
+        "<|channel>",
+        "<channel|>",
+        "<|turn>",
+        "<turn|>",
+        "<|image>",
+        "<|audio>",
+        "<|image|>",
+        "<|audio|>",
+        "<image|>",
+        "<audio|>",
+        "<|video|>"
+      ],
       "decode_rates": [
         {
           "device": "Galaxy S26 Ultra",
@@ -215,6 +240,31 @@
         "name": "gemma-4.jinja",
         "sha256": "572707bbee3074d3c033306e502d6b812e76136268fd2c96b705ea55d7a3038f"
       },
+      "control_tokens": [
+        "<pad>",
+        "<eos>",
+        "<bos>",
+        "<unk>",
+        "<|tool>",
+        "<tool|>",
+        "<|tool_call>",
+        "<tool_call|>",
+        "<|tool_response>",
+        "<tool_response|>",
+        "<|\"|>",
+        "<|think|>",
+        "<|channel>",
+        "<channel|>",
+        "<|turn>",
+        "<turn|>",
+        "<|image>",
+        "<|audio>",
+        "<|image|>",
+        "<|audio|>",
+        "<image|>",
+        "<audio|>",
+        "<|video|>"
+      ],
       "decode_rates": [
         {
           "device": "Galaxy S26 Ultra",
