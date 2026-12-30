@@ -192,7 +192,11 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId, seen: seen,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
 	files.held = func(ctx context.Context, params *ScriptSaveParams) *ScriptRefusal {
-		return call.agent.heldSave(ctx, newHarnessQuietLook(self.harness.network, self.harness.clock, guard), seen, params)
+		look := newHarnessQuietLook(self.harness.network, self.harness.clock, guard)
+		if refusal := call.agent.heldSave(ctx, look, seen, params); refusal != nil {
+			return refusal
+		}
+		return call.agent.oddSave(ctx, look, seen, in.Command, params)
 	}
 	if !harnessCopyAway(call) {
 		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {

@@ -1,10 +1,12 @@
 package scriptevs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -145,6 +147,38 @@ func InNumbers(say func(text string)) func(lines *bash.NumberLines) {
 		if text := sidecar.HarnessNumberLinesText(lines.Count, lines.LineCount, lines.Command); text != "" {
 			say(text)
 		}
+	}
+}
+
+// Has the changes of a script that an agent wrote looked at before they are saved, and say told what is odd in them
+// (harness_odd_change.go).
+func (self *Evs) LookForOdd(script string, say func(text string)) {
+	repoOf := func(ctx context.Context, repoId sidecar.Id) *urbash.Repo {
+		repos, _ := self.Repos(ctx)
+		for _, repo := range repos {
+			if repo.Id == repoId.String() {
+				return repo
+			}
+		}
+		return &urbash.Repo{Id: repoId.String()}
+	}
+	odd := &sidecar.ScriptOddLook{
+		Script: script,
+		Name: func(ctx context.Context, repoId sidecar.Id, change *sidecar.ScriptChange) string {
+			return path.Join("/evs", cmp.Or(strings.ReplaceAll(repoOf(ctx, repoId).Name, "/", "-"), repoId.String()), change.Path)
+		},
+		Read: func(ctx context.Context, repoId sidecar.Id, change *sidecar.ScriptChange) (string, bool) {
+			before := &strings.Builder{}
+			version, err := self.Read(ctx, &urbash.Place{Repo: repoOf(ctx, repoId), Path: change.Path}, before)
+			return before.String(), err == nil && version.Number == change.BaseVersion
+		},
+	}
+	self.Look = func(ctx context.Context, params *sidecar.ScriptSaveParams) *sidecar.ScriptRefusal {
+		refusal, text := odd.Of(ctx, params)
+		if text != "" {
+			say(text)
+		}
+		return refusal
 	}
 }
 

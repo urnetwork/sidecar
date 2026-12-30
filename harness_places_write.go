@@ -160,6 +160,9 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	placed := &harnessPlaceWrite{tool: write, spec: writeSpec}
 	if edit != nil {
 		edited, before, after, err := edit.apply(ctx, file, data)
+		if err == nil {
+			err = edit.oddChange(self, file, before, after, looked.result.Trust == HarnessToolUntrusted)
+		}
 		if err != nil && looked.result.Trust == HarnessToolUntrusted {
 			err = harnessEditErrorOutside(err)
 		}

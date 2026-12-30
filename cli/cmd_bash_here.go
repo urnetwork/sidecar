@@ -117,7 +117,7 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 		environment = map[string]string{"HOME": "/tmp", "PATH": "/usr/bin", "LANG": "C.UTF-8"}
 	}
 	// a script is an agent's or a person's from its start to its end
-	sign, left := self.agentSign(ctx), &sidecar.HarnessLeftNumbers{}
+	sign, left, isOdd := self.agentSign(ctx), &sidecar.HarnessLeftNumbers{}, false
 	args := &urbash.Args{
 		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
 		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
@@ -126,9 +126,13 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 	if sign != "" {
 		args.Left = scriptevs.LeftNumbers(left.Add)
 		args.InNumbers = scriptevs.InNumbers(say)
+		evs.LookForOdd(script, func(text string) {
+			say(text)
+			isOdd = true
+		})
 	}
 	status, err := urbash.Run(ctx, args, script)
-	self.sayLeftNumbers(left, sign)
+	self.sayLeftNumbers(left, sign, isOdd)
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
 		fmt.Fprintf(self.stderr, "ur bash: %s%s\n", err, self.keepScriptCrash(crash))
 	} else if err != nil && ctx.Err() == nil {
@@ -147,15 +151,21 @@ func (self *urCli) agentSign(ctx context.Context) string {
 	return sidecar.AgentSignOf(ctx, self.getenv, processes, self.pid)
 }
 
-// Says which places the replacements of an agent's script left, and to a person who typed it why that was.
-func (self *urCli) sayLeftNumbers(left *sidecar.HarnessLeftNumbers, sign string) {
+// Says which places the replacements of an agent's script left, and to a person who typed it why that was, or why a change was
+// looked at.
+func (self *urCli) sayLeftNumbers(left *sidecar.HarnessLeftNumbers, sign string, isOdd bool) {
 	texts := left.Texts(func(text string) string { return text }, sidecar.DefaultHarnessNoteSettings())
 	for _, text := range texts {
 		fmt.Fprintf(self.stderr, "bash: %s\n", text)
 	}
-	if len(texts) != 0 {
-		fmt.Fprintf(self.stderr, "bash: a number is replaced whole here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", sign)
+	what := "a change is looked at first"
+	switch {
+	case len(texts) != 0:
+		what = "a number is replaced whole"
+	case !isOdd:
+		return
 	}
+	fmt.Fprintf(self.stderr, "bash: %s here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", what, sign)
 }
 
 // Under <state>/log, the last fault of ur bash itself at this computer's terminals.

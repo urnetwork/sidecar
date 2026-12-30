@@ -255,6 +255,54 @@ func TestUrBashReplacesWholeNumbersForAnAgent(t *testing.T) {
 	}
 }
 
+// SHL-23. In an agent's session a line of the network that would become the one beside it stays, with the two commands that go
+// on, and each does what its words say. One that becomes another item is changed, and said. A person's has the real sed.
+func TestUrBashLooksAtAnAgentsChangeFirst(t *testing.T) {
+	const plan, both = "# Boat\n\n- Tar the hull\n- Mend the net\n", "- Mend the net"
+	const sign = "bash: a change is looked at first here, since CODEX_THREAD_ID is set, so an agent started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself\n"
+	run := func(isAgent bool, script string) (code int, plan string, stderr string) {
+		daemon, socketPath := startTestScriptDaemon(t)
+		daemon.files["plan.md"] = "# Boat\n\n- Tar the hull\n- Mend the net\n"
+		cli, _, errors := newTestUrCli(socketPath)
+		cli.settings.ScriptTemporary = t.TempDir()
+		cli.getenv = func(name string) string {
+			if isAgent && name == "CODEX_THREAD_ID" {
+				return "1"
+			}
+			return ""
+		}
+		code = cli.main(t.Context(), []string{"ur", "bash", script})
+		return code, daemon.files["plan.md"], errors.String()
+	}
+	const twice, another = "sed -i 's/- Tar.*/- Mend the net/' /evs/notes/plan.md", "sed -i 's/- Tar.*/- Buy rope/' /evs/notes/plan.md"
+	code, held, said := run(true, twice)
+	out, again := "sed -i '3d' /evs/notes/plan.md", `sed -i '3c\- Mend the net' /evs/notes/plan.md`
+	want := `bash: /evs/notes/plan.md wasn't changed: line 3, "- Tar the hull", would say the same as line 4, "- Mend the net", which then stands there twice` +
+		"\nTo take line 3 out: " + out + "\nTo have the other one twice all the same: " + again + "\n"
+	if code == 0 || held != plan || !strings.HasPrefix(said, want) || !strings.HasSuffix(said, sign) {
+		t.Errorf("the same line: exit %d, %q\n%s\nwant\n%s", code, held, said, want+sign)
+	}
+	for _, one := range []struct {
+		script  string
+		isAgent bool
+		want    string
+		said    string
+	}{
+		{script: out, isAgent: true, want: strings.Replace(plan, "- Tar the hull\n", "", 1)},
+		{script: again, isAgent: true, want: strings.Replace(plan, "- Tar the hull", both, 1)},
+		{script: another, isAgent: true, want: strings.Replace(plan, "Tar the hull", "Buy rope", 1),
+			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: sed -i '3i\- Tar the hull' /evs/notes/plan.md` + "\n" + sign},
+		{script: another + `; sed -i '3i\- Tar the hull' /evs/notes/plan.md 2> /dev/null`, isAgent: true, want: strings.Replace(plan, "hull\n", "hull\n- Buy rope\n", 1),
+			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: sed -i '3i\- Tar the hull' /evs/notes/plan.md` + "\n" + sign},
+		{script: twice, want: strings.Replace(plan, "- Tar the hull", both, 1)},
+		{script: another, want: strings.Replace(plan, "Tar the hull", "Buy rope", 1)},
+	} {
+		if code, held, said := run(one.isAgent, one.script); code != 0 || held != one.want || said != one.said {
+			t.Errorf("%s, an agent %t: exit %d, %q\n%s\nwant %q\n%s", one.script, one.isAgent, code, held, said, one.want, one.said)
+		}
+	}
+}
+
 // A chain that ends at a process without a parent.
 type testRootedProcesses struct{ *testCallerProcesses }
 
