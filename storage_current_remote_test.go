@@ -2429,6 +2429,88 @@ func TestStorageExportLeavesAStoreThatIsNotInUseAlone(t *testing.T) {
 	}
 }
 
+// A store of this device's own whose export does what the test says.
+type storageExportTestStoreOwn struct {
+	StorageHeld
+	export func() (*StorageExportResult, error)
+}
+
+func (self *storageExportTestStoreOwn) Standing() bool {
+	return true
+}
+
+func (self *storageExportTestStoreOwn) Export(context.Context, *StorageHeldExportArgs) (*StorageExportResult, error) {
+	return self.export()
+}
+
+// A device that is named the network's holder closes its store and opens it again. An export asked for in between waits for
+// it, one that the closing cut is made of the store that is open then, once, and one whose store stands says what it failed
+// on. None says that this device doesn't hold the storage.
+func TestStorageExportWaitsForItsOwnStoreToOpenAgain(t *testing.T) {
+	errCut, errDisk := errors.New("the store closed"), errors.New("the disk doesn't answer")
+	for _, c := range []struct {
+		name string
+		// the store is closed as the export is asked for, and not by its first read
+		closed bool
+		// what the store that is open again answers
+		again   error
+		want    error
+		exports int
+	}{
+		{name: "asked while it is closed", closed: true, exports: 1},
+		{name: "cut by the closing", exports: 2},
+		{name: "cut by the closing, and failed after it", again: errDisk, want: errDisk, exports: 2},
+		{name: "failed on a store that stands", closed: true, again: errDisk, want: errDisk, exports: 1},
+	} {
+		t.Log(c.name)
+		net := newStorageJoinTestNet(t, "network of a store that opens again", "owner")
+		device := newStorageExportTestDevice(t, net, net.owner, newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{status: http.StatusNotFound}))
+		storageCurrentTestDesignate(device, net.owner.sidecarId, "desk")
+		component, exports, made := &storageComponent{sidecar: device}, 0, &StorageExportResult{}
+		opened := &storageExportTestStoreOwn{export: func() (*StorageExportResult, error) {
+			exports += 1
+			if c.again != nil {
+				return nil, c.again
+			}
+			return made, nil
+		}}
+		opensAgain := func() {
+			reconciled := make(chan struct{})
+			component.stateLock.Lock()
+			component.service, component.reconciled = nil, reconciled
+			component.stateLock.Unlock()
+			time.AfterFunc(50*time.Millisecond, func() {
+				component.stateLock.Lock()
+				defer component.stateLock.Unlock()
+				component.service, component.reconciled = opened, nil
+				close(reconciled)
+			})
+		}
+		if c.closed {
+			opensAgain()
+		} else {
+			component.service = &storageExportTestStoreOwn{export: func() (*StorageExportResult, error) {
+				exports += 1
+				opensAgain()
+				return nil, errCut
+			}}
+		}
+		leg := &sidecarConnectLeg{}
+		if err := leg.addComponent(component); err != nil {
+			t.Fatal(err)
+		}
+		device.leg = leg
+		folder, err := NewStorageDirFolder(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := device.StorageExport(t.Context(), folder, nil)
+		if !errors.Is(err, c.want) || c.want == nil && result != made || exports != c.exports {
+			t.Errorf("the export: %+v, %v, asked %d times", result, err, exports)
+		}
+	}
+}
+
 // §11.12's store row: the store another device holds is asked for whole by an Owner's consented device alone, for one
 // snapshot of it, and a member's device refuses itself before it asks; neither writes to the folder.
 func TestStorageExportAsksTheHolderForAnOwnerAlone(t *testing.T) {
