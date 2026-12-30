@@ -157,13 +157,6 @@ type DaemonRpcErrorData struct {
 	SessionUnchecked *SessionUncheckedError `json:"session_unchecked,omitempty"`
 }
 
-// DaemonRpcErrorData.Start's values.
-const (
-	DaemonStartRuns = "runs"
-	// The start doesn't get on, or takes longer than one does.
-	DaemonStartWaits = "waits"
-)
-
 // The reasons of a use refused for want of an acceptance, and for a privacy tier that is off.
 const (
 	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
