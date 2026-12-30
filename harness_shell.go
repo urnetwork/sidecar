@@ -65,6 +65,8 @@ type HarnessScript struct {
 	Timeout   time.Duration
 	// The most bytes that standard output and standard error keep, each: its first and last half.
 	OutputByteCount int
+	// Hears what its commands look for and move.
+	Watch HarnessScriptWatch
 }
 
 type HarnessScriptAnswer struct {
@@ -125,6 +127,10 @@ type harnessShellResult struct {
 	TimedOut bool   `json:"timed_out,omitempty"`
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr,omitempty"`
+	// What the shell says beside them (harness_shell_notes.go).
+	Changed string `json:"changed,omitempty"`
+	Near    string `json:"near,omitempty"`
+	Files   string `json:"files,omitempty"`
 }
 
 // A script that ended at a command which waits for the person: the command's own call, to be parked in the script's place.
@@ -155,8 +161,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	}
 	settings := self.harness.settings
 	guard := &harnessShellGuard{network: self.harness.network, call: call}
+	seen := &harnessShellSeen{settings: DefaultHarnessShellNoteSettings(), check: call.run.checkedText}
 	agentId := call.AgentId()
-	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId,
+	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId, seen: seen,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
 	if named, ok := self.harness.network.(harnessNamedNetwork); ok {
 		names, err := named.repoNames(ctx)
@@ -171,7 +178,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace,
 		Text:      in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
-		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount,
+		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
 			if err == nil {
@@ -200,6 +207,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	result := &harnessShellResult{}
 	if end != nil {
 		result = &harnessShellResult{ExitCode: end.Status, TimedOut: end.TimedOut, Stdout: end.Stdout, Stderr: end.Stderr}
+		noter := &harnessShellNoter{look: newHarnessQuietLook(self.harness.network, self.harness.clock, guard), places: harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()), seen: seen, script: in.Command, stdout: end.Stdout}
+		notes := noter.notes(ctx)
+		result.Changed, result.Near, result.Files = notes.changed, notes.near, notes.files
 	}
 	text, err := self.text(result, guard)
 	if err != nil {
@@ -226,13 +236,20 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 // The result as the model reads it, fenced where something untrusted went into it, and refused where it holds one of the
 // daemon's own credentials.
 func (self *harnessShellTool) text(result *harnessShellResult, guard *harnessShellGuard) (string, error) {
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return "", err
-	}
 	matcher, err := self.harness.network.CredentialMatcher()
 	if err != nil {
 		return "", errHarnessDesignMatcher
+	}
+	for _, note := range []*string{&result.Changed, &result.Near, &result.Files} {
+		if matcher([]byte(*note)) {
+			// what the script did stands, and is answered without it
+			*note = ""
+		}
+	}
+	// a model writes back what it read, so <, > and & stand as they are
+	encoded, err := harnessPiMarshal(result)
+	if err != nil {
+		return "", err
 	}
 	for _, text := range []string{string(encoded), result.Stdout, result.Stderr} {
 		if matcher([]byte(text)) {
@@ -273,16 +290,28 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 		reply = self.repos()
 	case DaemonMethodScriptList:
 		in := &ScriptPlace{}
-		reply, err = serve(in, func() (any, error) { return self.list(ctx, in) })
+		reply, err = serve(in, func() (any, error) {
+			reply, err := self.list(ctx, in)
+			self.seen.noteList(in, reply)
+			return reply, err
+		})
 	case DaemonMethodScriptStat:
 		in := &ScriptStatParams{}
 		reply, err = serve(in, func() (any, error) { return self.stat(ctx, in) })
 	case DaemonMethodScriptRead:
 		in := &ScriptReadParams{}
-		reply, err = serve(in, func() (any, error) { return self.read(ctx, in) })
+		reply, err = serve(in, func() (any, error) {
+			reply, err := self.read(ctx, in)
+			self.seen.noteRead(in, reply)
+			return reply, err
+		})
 	case DaemonMethodScriptSave:
 		in := &ScriptSaveParams{}
-		reply, err = serve(in, func() (any, error) { return self.save(ctx, in) })
+		reply, err = serve(in, func() (any, error) {
+			reply, err := self.save(ctx, in)
+			self.seen.noteSave(in, reply)
+			return reply, err
+		})
 	default:
 		return errScriptParams
 	}
@@ -307,30 +336,35 @@ type harnessShellGuard struct {
 var _ evsContentGuard = (*harnessShellGuard)(nil)
 
 func (self *harnessShellGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
-	repoId := repo.repoId
+	if agent := self.call.agent; agent != nil && use == evsContentWrite {
+		if err := agent.firstPlanMissing(agent.deadlineSnapshot(agent.harness.clock.Now())); err != nil {
+			return err
+		}
+	}
+	marks, err := self.judge(ctx, repo.repoId, use, path)
+	if err != nil || !marks {
+		return err
+	}
+	return self.call.mark(ctx, HarnessMarkPrivate)
+}
+
+// Refuses what the table refuses, and answers whether what it admits marks the run private.
+func (self *harnessShellGuard) judge(ctx context.Context, repoId Id, use evsContentUse, path string) (marks bool, err error) {
 	operation := harnessRepoRead
 	switch use {
 	case evsContentName:
 		operation = harnessRepoList
 	case evsContentWrite:
 		operation = harnessRepoWrite
-		if agent := self.call.agent; agent != nil {
-			if err := agent.firstPlanMissing(agent.deadlineSnapshot(agent.harness.clock.Now())); err != nil {
-				return err
-			}
-		}
 	case evsContentWhole, evsContentUnnamed:
 		if self.network.RepoKind(repoId) != protocol.RepoKind_REPO_KIND_GENERAL {
-			return errHarnessDesignNotAllowed
+			return false, errHarnessDesignNotAllowed
 		}
 	}
 	if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, self.network, repoId, operation, path)}); err != nil {
-		return err
+		return false, err
 	}
-	if use != evsContentName && harnessPrivateRepo(self.network.RepoKind(repoId)) {
-		return self.call.mark(ctx, HarnessMarkPrivate)
-	}
-	return nil
+	return use != evsContentName && harnessPrivateRepo(self.network.RepoKind(repoId)), nil
 }
 
 func (self *harnessShellGuard) taintContent(ctx context.Context) error {

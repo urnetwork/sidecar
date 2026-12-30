@@ -572,6 +572,8 @@ type harnessEvsWriteOut struct {
 	PushId     string `json:"push_id,omitempty"`
 	QueueId    string `json:"queue_id,omitempty"`
 	QueueCount int    `json:"queue_count,omitempty"`
+	// What it changed, from the version it was made on (harness_changed.go).
+	Changed string `json:"changed,omitempty"`
 }
 
 // The queued change a write names as its base, nil for none: its queue_id, bare or as `queued:<id>`.
@@ -1496,7 +1498,8 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			harnessEvsActivity(ctx, call, network, plan.repoId, "", plan.path, written.PathVersion, kind)
 		}
 		result.Meter(int64(len(plan.content)))
-		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: written.PathVersion, PushId: written.PushId.String()}, nil)
+		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: written.PathVersion, PushId: written.PushId.String(),
+			Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
 	}
 	if !errors.Is(err, ErrEvsGitRef) {
 		return nil, harnessEvsError(err)
@@ -1524,5 +1527,6 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		return nil, harnessEvsError(err)
 	}
 	result.Meter(int64(len(plan.content)))
-	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: committed.PathVersion, PushId: committed.PushId.String()}, nil)
+	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: committed.PathVersion, PushId: committed.PushId.String(),
+		Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
 }

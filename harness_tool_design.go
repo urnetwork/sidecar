@@ -406,11 +406,13 @@ func harnessDesignCheckedError(network harnessDesignNetwork, err error) error {
 }
 
 // The Harness's clock's now, for §8's checks.
-func (self *harnessDesignTool) now() time.Time {
+func (self *harnessDesignTool) now() time.Time { return self.clock().Now() }
+
+func (self *harnessDesignTool) clock() Clock {
 	if self.harness == nil {
-		return clockOrReal(nil).Now()
+		return clockOrReal(nil)
 	}
-	return self.harness.clock.Now()
+	return clockOrReal(self.harness.clock)
 }
 
 // Registers one DESIGN tool, name, for both profiles, built in, as harnessDesignTool over its Harness; left out of a

@@ -636,6 +636,12 @@ DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is
 
 > CO-253: "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29)
 
+> CO-267: "go ahead with all of these. the search offering nearby matches with stats on how much they match would be very useful given we likely have that data from the search pass" (2026-12-30), on three proposals: show what just changed; never answer for the person; suggest the next step
+
+> CO-268: "i want our first goal to be to get bolt to 100% success on the tasks with general tool fixes, and then we can do the brnchmarks with gemma. using broken tools for the benchmarks is just a waste of time" (2026-12-30)
+
+> CO-269: "understood but i want us to try to get as close to 100% as possible. i do think that the more we clean up the output and improve the tools, the better the model will get. for example on the choir year, if this is from a search output, perhaps we need to make sure we include the column headers in the search output" (2026-12-30)
+
 **Status.** Drafted 2026-12-28. No code is changed and nothing paid has run. The owner has decided every question (CO-220), six of them against the recommendation: Q-SKL-1, 2, 3, 5, 7 and 8. All three parts are in sidecar's first release.
 
 ### Summary
