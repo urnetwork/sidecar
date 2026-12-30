@@ -13,3 +13,6 @@ func harnessLiftThread(thread uintptr) func() { return nil }
 
 // No thread is lowered here, the first one neither.
 func harnessMainThread() bool { return false }
+
+// Raises nothing: no thread is lowered here.
+func harnessRaiseThread() {}
