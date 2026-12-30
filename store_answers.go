@@ -43,6 +43,21 @@ func storeWasSilent(operation context.Context, answers *storeAnswers, err error)
 	return storeDidNotAnswer(err)
 }
 
+// Whether err may have ended operation without an answer, for a question that then waits and lets nothing go on. A build that can't tell a
+// call without an answer from every other failure (storeTellsNoAnswer) counts each call that failed on its way.
+func storeMayBeSilent(operation context.Context, answers *storeAnswers, err error) bool {
+	if storeTellsNoAnswer {
+		return storeWasSilent(operation, answers, err)
+	}
+	if _, refused := EvsErrorOf(err); refused || answers.refused() != nil {
+		return false
+	}
+	if operation.Err() != nil {
+		return errors.Is(context.Cause(operation), errStoreLate)
+	}
+	return storeSilent(err)
+}
+
 // That the store lately gave no answer, which the steps of a start and of a turn share, so that only one of them waits for it. A nil one
 // notes nothing.
 type storeSilence struct {

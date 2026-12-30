@@ -107,7 +107,8 @@ func (self *Harness) sendRun(ctx context.Context, runId Id) error {
 	if isUnsent, err := reader.runUnsent(runId); err != nil || !isUnsent {
 		return nil
 	}
-	isSilent, err := askStore(ctx, self.clock, self.settings.SessionClaimTimeout, func(ctx context.Context) error { return sender.runSent(ctx, runId) })
+	isSilent, err := askStoreJudged(ctx, self.clock, self.settings.SessionClaimTimeout, func(ctx context.Context) error { return sender.runSent(ctx, runId) },
+		storeMayBeSilent)
 	if err == nil || !isSilent {
 		return nil
 	}
