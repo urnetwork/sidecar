@@ -610,6 +610,107 @@ func TestHeadCheckRotationShowsARefForkWithinCeilExchanges(t *testing.T) {
 	}
 }
 
+// Both ways, an item keeps its turn until the peer has compared it. A request that comes again, whose first answer its
+// sender's gate refused, is answered by the same refs, and the next request by the next ones. An exchange that came to
+// nothing is made up for by the next, so a fork among its refs still shows within ceil(refs/16) exchanges that ended.
+func TestHeadCheckRefsKeepTheirTurnUntilCompared(t *testing.T) {
+	world := newTestHeadCheckWorldOf(t, 10)
+	a := world.add(testMainChain, 10, nil)
+	b := world.add(testMainChain, 10, nil)
+	repoId, groupId := NewId(), NewId()
+	const refCount, forkedIndex = 40, 20
+	for i := range refCount {
+		refId := Id{0x10, byte(i)}
+		head := &protocol.RefHead{RepoId: repoId.Bytes(), RefId: refId.Bytes(), Version: 7, Chain: testHeadDigest("ref", uint64(i))}
+		a.source.refs[[2]Id{repoId, refId}] = HeadCheckRef{Head: head, GroupId: groupId}
+		forked := proto.CloneOf(head)
+		if i == forkedIndex {
+			forked.Chain = testHeadDigest("forked ref", uint64(i))
+		}
+		b.source.refs[[2]Id{repoId, refId}] = HeadCheckRef{Head: forked, GroupId: groupId}
+	}
+	refsOf := func(refs []*protocol.RefHead) (indexes []int) {
+		for _, ref := range refs {
+			indexes = append(indexes, int(ref.RefId[1]))
+		}
+		return indexes
+	}
+	window := func(start int) (indexes []int) {
+		for i := range HeadCheckMaxListCount {
+			indexes = append(indexes, (start+i)%refCount)
+		}
+		return indexes
+	}
+	exchange := func() error {
+		_, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId))
+		return errors.Join(err, b.subprotocol.AwaitHeadCheckResponders(t.Context()))
+	}
+	if err := exchange(); err != nil {
+		t.Fatal(err)
+	}
+
+	// b serves nothing for one exchange, which so holds a's second window alone
+	env := b.subprotocol.headCheck.Load().env
+	b.detach()
+	if _, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId)); err == nil {
+		t.Fatal("an exchange with a peer that serves none ended well")
+	}
+	detach, err := b.subprotocol.AttachHeadCheck(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(detach)
+	if forks := b.alarmsOf(SidecarHeadAlarmFork); len(forks) != 0 {
+		t.Fatalf("%d forks before the ref was compared", len(forks))
+	}
+	if err := exchange(); err != nil {
+		t.Fatal(err)
+	}
+	if forks := b.alarmsOf(SidecarHeadAlarmFork); len(forks) != 1 {
+		t.Errorf("%d forks at the second exchange that ended", len(forks))
+	}
+	sent := a.sentHeadChecks(t)
+	if len(sent) != 3 {
+		t.Fatalf("a sent %d head checks", len(sent))
+	}
+	for i, start := range []int{0, HeadCheckMaxListCount, HeadCheckMaxListCount} {
+		if refs := refsOf(sent[i].Refs); !slices.Equal(refs, window(start)) {
+			t.Errorf("message %d carries the refs %v, not %v", i, refs, window(start))
+		}
+	}
+
+	// b's half: the attach above started its lists anew, and the exchange since took the first window
+	peer, ok := b.subprotocol.PeerIdentity(Id(a.clientId))
+	if !ok {
+		t.Fatal("b holds no Hello of a's")
+	}
+	body, err := proto.Marshal(sent[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, row := range []struct {
+		requestId uint64
+		start     int
+	}{{requestId: 7, start: 16}, {requestId: 7, start: 16}, {requestId: 8, start: 32}, {requestId: 8, start: 32}, {requestId: 9, start: 8}} {
+		answer, err := b.subprotocol.headCheck.Load().handleHeadCheck(t.Context(), &SubprotocolRequest{
+			SourceId: Id(a.clientId), Peer: peer, MessageType: protocol.MessageType_HEAD_CHECK, RequestId: row.requestId, Body: body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := &protocol.HeadCheckResult{}
+		if err := proto.Unmarshal(answer, result); err != nil {
+			t.Fatal(err)
+		}
+		if refs := refsOf(result.Refs); !slices.Equal(refs, window(row.start)) {
+			t.Errorf("answer %d carries the refs %v, not %v", i, refs, window(row.start))
+		}
+	}
+	if err := b.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // More vetoes than a message carries take turns, so a peer hears of each: one left out would let it go along with a
 // recovery this device vetoed.
 func TestHeadCheckRotatesItsVetoes(t *testing.T) {
