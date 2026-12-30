@@ -102,6 +102,16 @@ func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
 
 // A caller holding the list lock can also update earlier question cards.
 func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
+	spans := self.spansWithLock(text)
+	if len(spans) == 0 {
+		return text, 0
+	}
+	out, matches := scrubApply(text, spans)
+	return out, len(matches)
+}
+
+// Where text holds a value that the projection masks, and its marker.
+func (self scrubHistory) spansWithLock(text []byte) []scrubSpan {
 	spans := []scrubSpan{}
 	for _, candidate := range scrubFindCandidates(text, false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock) {
 		// a window finds the entry of one epoch, and the value's deciding entry may stand under another
@@ -127,11 +137,7 @@ func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 		}
 		spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: rule, class: candidate.class, marker: self.markerWithLock(rule, candidate.value)})
 	}
-	if len(spans) == 0 {
-		return text, 0
-	}
-	out, matches := scrubApply(text, spans)
-	return out, len(matches)
+	return spans
 }
 
 // An earlier question's surrounding text may contain a later redaction.

@@ -107,6 +107,9 @@ type SessionPage struct {
 	// The device whose merge brought the run in and vouches for its writer, nil for any other run
 	// (record_merge_vouched.go).
 	VouchedBy *Id `json:"vouched_by,omitempty"`
+	// How often this device's list took a redaction since it started: a view that has seen another count draws the run again
+	// (DESIGN-COMPUTE §37.11).
+	RedactedCount int `json:"redacted_count,omitempty"`
 }
 
 // The other run a run continues, and the node it goes on from.
@@ -176,6 +179,9 @@ type SessionPartRange struct {
 	Offset int64  `json:"offset"`
 	Data   []byte `json:"data"`
 	Size   int64  `json:"size"`
+	// How many bytes of the part Data stands for, 0 for its own length: a value redacted in it is its marker, and one that
+	// begins in the range stands whole in it, so the next range is read from Offset and Count.
+	Count int64 `json:"count,omitempty"`
 	// A piece not on this device leaves the part's own digest unchecked (the file header's parts row).
 	WholeUnread bool `json:"whole_unread,omitempty"`
 }
