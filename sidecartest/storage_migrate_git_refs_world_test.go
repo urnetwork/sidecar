@@ -367,7 +367,7 @@ func (self *gitRefsWorld) migrate() *gitRefsMove {
 	move.configure = func(args *sidecar.StorageMigrationEngineArgs) {
 		client := args.Client
 		args.Client = func(ctx context.Context, ref sidecar.StorageStoreRef) (*sidecar.EvsClient, error) {
-			if ref.Mode == sidecar.StorageModeHosted {
+			if ref.HolderId != nil && *ref.HolderId == move.sourceHolderId {
 				return source, nil
 			}
 			return client(ctx, ref)
@@ -390,7 +390,7 @@ func (self *gitRefsWorld) migrate() *gitRefsMove {
 func (self *gitRefsMove) finish(chains map[sidecar.Id][]byte, answerCount func(run int) int) {
 	self.t.Helper()
 	self.answerCount = answerCount(0)
-	migration, err := self.engine.Start(self.ctx, self.migrationId, self.holderId, sidecar.SidecarActConfirmed)
+	migration, err := self.engine.Start(self.ctx, self.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	for run := 1; err != nil; run += 1 {
 		if 400 < run {
 			self.t.Fatalf("the move after %d runs: %v", run, err)
@@ -597,7 +597,7 @@ func TestStorageMigrateTakesPushesWhileItListsGitRefs(t *testing.T) {
 			during.make(world)
 			move := world.migrate()
 			isDone := move.duringList(low, at, func() { during.push(world) })
-			migration, err := move.engine.Start(move.ctx, move.migrationId, move.holderId, sidecar.SidecarActConfirmed)
+			migration, err := move.engine.Start(move.ctx, move.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 			if err != nil {
 				t.Fatalf("the move: %v", err)
 			}
