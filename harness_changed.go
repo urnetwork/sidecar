@@ -82,6 +82,8 @@ type harnessChange struct {
 	isLast, isFolderGone bool
 	// The caller wrote it itself in this run, and what it held was no version of the person's.
 	isOwn bool
+	// What the file was called before the run, where the run had moved it here. version is of that one.
+	origin string
 	// The files that the caller had read before it wrote this one, with what is to be said of each.
 	readPaths []string
 	// The tables that earlier calls of the run read, for a table that was written without a look at any.
@@ -233,6 +235,11 @@ func harnessKeptLine(changes []*harnessChange, isHead bool) string {
 		return ""
 	}
 	first := kept[0]
+	if first.origin != "" {
+		moved := *first
+		moved.path = first.origin
+		first = &moved
+	}
 	read := fmt.Sprintf("ur evs read %s --version %d", harnessNoteWord(first.path), first.version)
 	if len(kept) == 1 && !isHead {
 		return fmt.Sprintf("version %d of it is kept: %s", first.version, read)
@@ -427,8 +434,11 @@ func (self *harnessChange) outsideWords() string {
 }
 
 func (self *harnessChange) ownWords() string {
-	if self.isOwn {
+	switch {
+	case self.isOwn:
 		return ", which this run had put there"
+	case self.origin != "" && self.removed && self.movedTo == "":
+		return ", your person's, which was " + self.origin + " before this run"
 	}
 	return ""
 }

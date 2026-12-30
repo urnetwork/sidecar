@@ -738,7 +738,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 		// what the run found, and not what it made of it since
 		one := *change
 		if file := self.memory.file(change.path); file != nil {
-			if one.isOwn = file.isMade; file.version != 0 {
+			if one.isOwn, one.origin = file.isMade, file.origin; file.version != 0 {
 				one.version = file.version
 			}
 		}

@@ -16234,9 +16234,9 @@ budget it is; each strength's prompt names them; a weak harness's early stops ar
 that sets the weak model's no-progress limit to 34 and a cost stop of 3 times the typical cost for the strong one.
 
 1. The strong-harness run's first meter line reads `turn 1 of 100`; the weak one's `turn 1 of 1,000`.
-2. The strong run makes four turns that change nothing and show nothing new, `git` refused in three of them for one
-   reason: the model's line ends `the last 4 turns changed nothing and showed nothing new: git failed 3 times for the same
-   reason. At 10 the run stops`, and the person's meter reads `no progress 4 of 10`. The next turn is a script that changes a
+2. The strong run makes five turns that change nothing and show nothing new, `git` refused in three of them for one
+   reason: the model's line ends `the last 5 turns changed nothing and showed nothing new: git failed 3 times for the same
+   reason. At 10 the run stops`, and the person's meter reads `no progress 5 of 10`. The next turn is a script that changes a
    file and prints nothing: both lines drop it. Twelve such scripts in a row, each with another change, never stop the run.
 3. Its spend nears the cost stop: once that is the smallest of its limits, the meter reads
    `budget left $2.10 (cost stop)`; at it the run stops and offers to continue, another model or a local one.

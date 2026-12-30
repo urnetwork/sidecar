@@ -35,6 +35,22 @@ func TestRunMemoryKeepsWhatTheRunFound(t *testing.T) {
 	if made := memory.file("/evs/shed/c.md"); made == nil || !made.isMade || made.isGone {
 		t.Errorf("%+v", made)
 	}
+	// what stood before the run is the person's wherever the run puts it
+	memory.changed([]*harnessChange{{path: "/evs/shed/new/f.md", stood: true, version: 6, removed: true, movedTo: "/evs/shed/old/f.md"}})
+	memory.changed([]*harnessChange{{path: "/evs/shed/old/f.md", stood: true, version: 1, removed: true, movedTo: "/evs/shed/old/g.md"}})
+	if moved := memory.file("/evs/shed/old/g.md"); moved == nil || moved.isMade || moved.version != 6 || moved.origin != "/evs/shed/new/f.md" {
+		t.Errorf("%+v", moved)
+	}
+	if movedCount, deletedCount := memory.goneCounts(); movedCount != 2 || deletedCount != 1 {
+		t.Errorf("%d moved, %d deleted", movedCount, deletedCount)
+	}
+	memory.changed([]*harnessChange{{path: "/evs/shed/old/g.md", stood: true, version: 1, removed: true}})
+	if got, want := memory.goneText("/evs/shed/old/g.md"), "/evs/shed/old/g.md was deleted by this run. It was /evs/shed/new/f.md before, and version 6 of that is kept: ur evs read /evs/shed/new/f.md --version 6"; got != want {
+		t.Errorf("got %s", got)
+	}
+	memory.files = slices.DeleteFunc(memory.files, func(file *harnessRemembered) bool {
+		return strings.HasSuffix(file.name, "f.md") || strings.HasSuffix(file.name, "g.md")
+	})
 	if tables := memory.tablesRead(); len(tables) != 1 || tables[0].name != "/evs/shed/b.csv" {
 		t.Errorf("%d tables", len(tables))
 	}

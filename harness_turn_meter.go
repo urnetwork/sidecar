@@ -53,8 +53,11 @@ type HarnessTurnMeter struct {
 	StallCount int    `json:"stallCount,omitempty"`
 	// The files that the session changed so far, on the turn that changed one more: the last of them by name, and how many
 	// others. Reopened says that the session goes on from its record, which has none of those before.
-	Changed          []string            `json:"changed,omitempty"`
-	ChangedMore      int                 `json:"changedMore,omitempty"`
+	Changed     []string `json:"changed,omitempty"`
+	ChangedMore int      `json:"changedMore,omitempty"`
+	// How many it moved and how many it deleted, which are none of them.
+	MovedCount       int                 `json:"movedCount,omitempty"`
+	DeletedCount     int                 `json:"deletedCount,omitempty"`
 	Reopened         bool                `json:"reopened,omitempty"`
 	CostLimitNanoUsd uint64              `json:"costLimitNanoUsd,omitempty"`
 	Turn             uint64              `json:"turn"`
@@ -101,7 +104,7 @@ func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 	if json.Unmarshal(raw, meter) != nil || meter.Turn == 0 || meter.ElapsedMs < 0 || meter.Stalled < 0 || meter.StallLimit < 0 ||
 		meter.PromptTurn < 0 || meter.TurnCap < 0 || !meter.Clock.valid() || !meter.Parallel.valid() ||
 		meter.StallCount < 0 || meter.StallTool != "" && !harnessPlainName(meter.StallTool) ||
-		meter.ChangedMore < 0 || slices.ContainsFunc(meter.Changed, func(name string) bool { return !harnessPlainName(name) }) {
+		meter.ChangedMore < 0 || meter.MovedCount < 0 || meter.DeletedCount < 0 || slices.ContainsFunc(meter.Changed, func(name string) bool { return !harnessPlainName(name) }) {
 		return nil
 	}
 	switch meter.StallKind {
@@ -201,8 +204,20 @@ func (self *HarnessTurnMeter) elapsedText() string {
 
 // The files changed so far, empty on a turn that changed no other one.
 func (self *HarnessTurnMeter) changedText() string {
+	gone := []string{}
+	if self.MovedCount != 0 {
+		gone = append(gone, harnessCounted(self.MovedCount, "file", "files")+" moved")
+	}
+	if self.DeletedCount != 0 && len(gone) == 0 {
+		gone = append(gone, harnessCounted(self.DeletedCount, "file", "files")+" deleted")
+	} else if self.DeletedCount != 0 {
+		gone = append(gone, fmt.Sprintf("%d deleted", self.DeletedCount))
+	}
 	if len(self.Changed) == 0 && self.ChangedMore == 0 {
-		return ""
+		if len(gone) == 0 {
+			return ""
+		}
+		return "so far: " + strings.Join(gone, ", ")
 	}
 	since := "changed so far: "
 	if self.Reopened {
@@ -218,12 +233,13 @@ func (self *HarnessTurnMeter) changedText() string {
 	default:
 		names = append(names, fmt.Sprintf("%d files", self.ChangedMore))
 	}
-	return since + harnessReadbackNames(names)
+	return strings.Join(append([]string{since + harnessReadbackNames(names)}, gone...), ", ")
 }
 
 // Why the run may stop soon, from the second turn in a row that brought nothing, and always on the last before it does.
 func (self *HarnessTurnMeter) stallText() string {
-	if self.Stalled <= 0 || self.StallLimit <= 0 || self.Stalled < 2 && self.Stalled < self.StallLimit-1 {
+	// from half of the way to the stop on: a run that ends well often ends with a look or two at what it has seen
+	if self.Stalled <= 0 || self.StallLimit <= 0 || self.Stalled*2 < self.StallLimit && self.Stalled < self.StallLimit-1 {
 		return ""
 	}
 	text := fmt.Sprintf("the last %d turns changed nothing and showed nothing new", self.Stalled)
@@ -721,7 +737,9 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 // that the model reads: one made for the count alone would use them up.
 func (self *harnessAgent) tellChanged(ctx context.Context, meter *HarnessTurnMeter) {
 	if meter != nil {
-		meter.Changed, meter.ChangedMore, meter.Reopened = self.changedSoFar(ctx)
+		soFar := self.changedSoFar(ctx)
+		meter.Changed, meter.ChangedMore, meter.Reopened = soFar.names, soFar.more, soFar.reopened
+		meter.MovedCount, meter.DeletedCount = soFar.movedCount, soFar.deletedCount
 	}
 }
 

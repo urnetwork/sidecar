@@ -16,6 +16,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -34,38 +35,61 @@ type HarnessChangedFiles struct {
 	Unnamed bool `json:"unnamed,omitempty"`
 	// Nothing was changed, and a change was tried.
 	None bool `json:"none,omitempty"`
+	// The person's files that it moved, each as "a to b", and those that it deleted. None of them is among the others. Kept
+	// is whether each that was deleted has a version that can be read again.
+	Moved       []string `json:"moved,omitempty"`
+	MovedMore   int      `json:"movedMore,omitempty"`
+	Deleted     []string `json:"deleted,omitempty"`
+	DeletedMore int      `json:"deletedMore,omitempty"`
+	Kept        bool     `json:"kept,omitempty"`
 }
 
 // The files in one line, "" for none.
 func (self *HarnessChangedFiles) Text() string {
-	if self == nil || len(self.Names) == 0 && self.More == 0 {
-		if self != nil && self.None {
-			return "Nothing was changed in this run."
-		}
+	if self == nil {
 		return ""
 	}
-	files := []string{}
-	for _, name := range self.Names {
-		files = append(files, HarnessSanitizeLine(name))
+	list := func(names []string, more int) string {
+		if len(names) == 0 {
+			return harnessCounted(more, "file", "files")
+		}
+		files := []string{}
+		for _, name := range names {
+			files = append(files, HarnessSanitizeLine(name))
+		}
+		if more != 0 {
+			files = append(files, fmt.Sprintf("%d more", more))
+		}
+		return strings.Join(files, ", ")
 	}
-	if self.More == 1 {
-		files = append(files, "1 more")
-	} else if self.More != 0 {
-		files = append(files, fmt.Sprintf("%d more", self.More))
-	}
-	text := "Changed in this run: " + strings.Join(files, ", ")
-	if len(self.Names) == 0 {
-		text = strings.TrimSuffix(text, " more")
-		if self.More == 1 {
-			text += " file"
-		} else {
-			text += " files"
+	said := []string{}
+	for _, one := range []struct {
+		how   string
+		names []string
+		more  int
+	}{{"Changed in this run", self.Names, self.More}, {"Moved", self.Moved, self.MovedMore}, {"Deleted", self.Deleted, self.DeletedMore}} {
+		if count := len(one.names) + one.more; count != 0 {
+			if len(said) == 0 && one.how != "Changed in this run" {
+				one.how += " in this run"
+			}
+			said = append(said, one.how+": "+list(one.names, one.more))
 		}
 	}
-	if self.Unnamed {
-		text += ". A command may have changed others"
+	switch {
+	case len(said) == 0 && self.None:
+		return "Nothing was changed in this run."
+	case len(said) == 0:
+		return ""
 	}
-	return text + "."
+	if count := len(self.Deleted) + self.DeletedMore; self.Kept && count == 1 {
+		said = append(said, "Its last version is kept")
+	} else if self.Kept && count != 0 {
+		said = append(said, "Their last versions are kept")
+	}
+	if self.Unnamed {
+		said = append(said, "A command may have changed others")
+	}
+	return strings.Join(said, ". ") + "."
 }
 
 // Notes a change that its tool refused, with no word of the person's in it.
@@ -249,13 +273,41 @@ func (self *harnessAgent) changedInPrompt(ctx context.Context) *HarnessChangedFi
 	if len(changed) == 0 || count <= 0 {
 		return nil
 	}
-	files := &HarnessChangedFiles{Names: []string{}, Unnamed: isUnnamed}
-	for _, name := range self.changeNames(ctx, changed[max(0, len(changed)-count):]) {
-		// the person's own files, so any name of one line stands
-		if name = self.run.checkedText(HarnessSanitizeLine(name)); name != "" {
-			files.Names = append(files.Names, name)
+	files, memory := &HarnessChangedFiles{Unnamed: isUnnamed, Kept: true}, self.runMemory(self.run.runId)
+	names, moved, deleted := []string{}, []string{}, []string{}
+	for _, name := range self.changeNames(ctx, changed) {
+		file := memory.file(name)
+		if file == nil || !file.isGone && (file.origin == "" || file.isEdited) {
+			names = append(names, name)
+		}
+		switch {
+		case file == nil || !file.isGone && file.origin == "":
+		case file.isGone && file.isMade:
+			// it made it and took it away
+		case file.isGone && file.movedTo == "":
+			deleted, files.Kept = append(deleted, cmp.Or(file.origin, name)), files.Kept && file.version != 0
+		case !file.isGone && !slices.ContainsFunc(moved, func(held string) bool { return strings.HasSuffix(held, " to "+name) }):
+			moved = append(moved, file.origin+" to "+name)
+		case file.isGone && memory.file(file.movedTo) == nil:
+			moved = append(moved, name+" to "+file.movedTo)
 		}
 	}
-	files.More = len(changed) - len(files.Names)
+	shown := func(names []string) ([]string, int) {
+		held := []string{}
+		for _, name := range names[max(0, len(names)-count):] {
+			// the person's own files, so any name of one line stands
+			if name = self.run.checkedText(HarnessSanitizeLine(name)); name != "" {
+				held = append(held, name)
+			}
+		}
+		return held, len(names) - len(held)
+	}
+	files.Names, files.More = shown(names)
+	files.Moved, files.MovedMore = shown(moved)
+	files.Deleted, files.DeletedMore = shown(deleted)
+	files.Kept = files.Kept && len(deleted) != 0
+	if len(names)+len(moved)+len(deleted) == 0 && !isUnnamed {
+		return nil
+	}
 	return files
 }

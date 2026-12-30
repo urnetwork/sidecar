@@ -228,7 +228,7 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	}
 	shown := *change
 	if file := memory.file(change.path); file != nil {
-		if shown.isOwn = file.isMade; file.version != 0 {
+		if shown.isOwn, shown.origin = file.isMade, file.origin; file.version != 0 {
 			shown.version = file.version
 		}
 	}

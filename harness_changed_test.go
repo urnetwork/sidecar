@@ -41,6 +41,9 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 			want: "deleted /evs/shed/a.md\nnothing is left in /evs/shed\nversion 2 of it is kept: ur evs read /evs/shed/a.md --version 2"},
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, version: 2, removed: true, isLast: true, isFolderGone: true, isOwn: true},
 			want: "deleted /evs/shed/a.md, which this run had put there\nthe folder /evs/shed is gone with it"},
+		// moved there by the run, it is still the person's
+		{change: &harnessChange{path: "/evs/shed/old/a.md", stood: true, version: 2, removed: true, origin: "/evs/shed/a.md"},
+			want: "deleted /evs/shed/old/a.md, your person's, which was /evs/shed/a.md before this run\nversion 2 of it is kept: ur evs read /evs/shed/a.md --version 2"},
 		// what is odd about what is left
 		{change: testChange("/evs/shed/a.md", "- lamp\n- rope\n\n- oar\n", "- lamp\n- \n\n- lamp\n"),
 			want: "changed /evs/shed/a.md: 2 lines changed\n  line 2 is still there, with nothing left on it but \"- \"\n  2 - \"- rope\"\n  2 + \"- \"\n  4 - \"- oar\"\n  4 + \"- lamp\"" + kept},

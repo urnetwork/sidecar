@@ -115,28 +115,49 @@ func (self *harnessWritten) tellAgain() {
 // The files that the session changed so far, for the status line of the turn that changed one more: the last of them by
 // name and how many others there are. Nothing for a turn that changed no other file, and nothing where all of them are the
 // turn's own, which its results name. A name that isn't plain is counted.
-func (self *harnessAgent) changedSoFar(ctx context.Context) (names []string, more int, reopened bool) {
+func (self *harnessAgent) changedSoFar(ctx context.Context) *harnessChangedSoFar {
 	written := &self.written
 	changed, reopened := func() ([]harnessWrittenChange, bool) {
 		written.stateLock.Lock()
 		defer written.stateLock.Unlock()
 		count, before := len(written.changed), written.lineCount
 		written.lineCount = count
-		if count < 2 || count <= written.toldCount || before == 0 {
+		if before == 0 {
+			// the results of the turn that changed the first ones name them all
+			written.toldCount = count
+		}
+		if count < 2 || count <= written.toldCount {
 			return nil, false
 		}
 		written.toldCount = count
 		return written.changed[:len(written.changed):len(written.changed)], written.reopened
 	}()
+	soFar := &harnessChangedSoFar{reopened: reopened}
 	if len(changed) == 0 {
-		return nil, 0, false
+		return soFar
 	}
-	for _, name := range self.changeNames(ctx, changed[max(0, len(changed)-max(0, self.harness.settings.MeterChangedCount)):]) {
-		if self.run.plainName(name) {
-			names = append(names, name)
+	memory, standing := self.runMemory(self.run.runId), []string{}
+	for _, name := range self.changeNames(ctx, changed) {
+		// one that isn't there is told by its count, and so is one that was moved and not changed
+		if file := memory.file(name); file == nil || !file.isGone && (file.origin == "" || file.isEdited) {
+			standing = append(standing, name)
 		}
 	}
-	return names, len(changed) - len(names), reopened
+	for _, name := range standing[max(0, len(standing)-max(0, self.harness.settings.MeterChangedCount)):] {
+		if self.run.plainName(name) {
+			soFar.names = append(soFar.names, name)
+		}
+	}
+	soFar.more = len(standing) - len(soFar.names)
+	soFar.movedCount, soFar.deletedCount = memory.goneCounts()
+	return soFar
+}
+
+type harnessChangedSoFar struct {
+	names                    []string
+	more                     int
+	movedCount, deletedCount int
+	reopened                 bool
 }
 
 // The files of changed as tools and people name them, "" for one that has no name now.

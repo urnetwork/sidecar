@@ -3146,15 +3146,15 @@ The model's:
 ```text
 [sidecar] turn 6 of 30 | 1 of 60 min
 [sidecar] turn 19 of 30 | context 17K of 32.8K | 4 of 60 min | changed so far: /evs/boat/tides.md, /evs/boat/list.csv and 3 more
-[sidecar] turn 23 of 30 | budget left $8.16 (run) | 12 of 60 min · first pass 3 of 5 · about 9 min for it | the last 4 turns changed nothing and showed nothing new: git failed 3 times for the same reason. At 10 the run stops
+[sidecar] turn 23 of 30 | budget left $8.16 (run) | 12 of 60 min · first pass 3 of 5 · about 9 min for it | the last 5 turns changed nothing and showed nothing new: git failed 3 times for the same reason. At 10 the run stops
 ```
 
 - `turn 6 of 30` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one.
 - `context` stands there once more than half of the window is used.
 - `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which, where one is known, and where the bench set a cost stop, that one when it is the smallest, `budget left $2.10 (cost stop)`. An agent opened with a budget of its own for a day or a month is held to it as its run is to the run's: the call's worst case is held before the call goes, in the UTC period, the agent's children's calls among it, whatever room the default budget has, and a raise its person approves lifts it until the period ends. A local model has none, nor a plan's (§30).
 - `12 of 60 min · first pass 3 of 5 · about 9 min for it` is the run's clock: the time used of its deadline, counted from the person's request, in place of the time elapsed, and its phase, here the first pass with its items whose checks pass and the corrected estimate for the rest. A first pass with nothing to count yet leaves the time alone. The bench may set a model to see the phase alone.
-- `changed so far` stands there on a turn that changed one more file where an earlier turn changed one too, since the turn's own results name what it changed: the last 3 by name, and how many others. They are the files of the network that the session's calls wrote, moved or removed, and those of the workspace that a file tool wrote. A session that goes on from its record says `changed since this session was opened again`.
-- `the last 4 turns changed nothing and showed nothing new` stands there from the second such turn in a row, with what most of their calls came to, and the number at which the run stops. **Progress** is a change by the session's own record of what it changed, one of a script in silence too, or an answer that the prompt hasn't had. A refusal, a failure, a question that nobody answered, an old answer and the Harness's own notice of repeated calls are none, and none of them sets the count back.
+- `changed so far` stands there on a turn that changed one more file where an earlier turn changed one too, since the turn's own results name what it changed: the last 3 by name, and how many others, and how many files were moved and deleted, which are none of them: `changed so far: a.md, 4 files moved, 2 deleted`. They are the files of the network that the session's calls wrote, and those of the workspace that a file tool wrote. A session that goes on from its record says `changed since this session was opened again`.
+- `the last 5 turns changed nothing and showed nothing new` stands there from half of the way to the stop on, since a run that ends well often ends with a look at what it has seen, with what most of their calls came to, and the number at which the run stops. **Progress** is a change by the session's own record of what it changed, one of a script in silence too, or an answer that the prompt hasn't had. A refusal, a failure, a question that nobody answered, an old answer and the Harness's own notice of repeated calls are none, and none of them sets the count back.
 - So every limit that can end a run is on the line before it binds (§42.11, IC-35).
 - A file's name and a tool's are somebody's text on a line that is sidecar's word. One that isn't plain, with a space or a mark of a sentence in it, and one that holds a value kept from models, is counted and not shown.
 - The line is the Harness's own text, trusted, 10 to 20 tokens on most turns. It never says what to do: the phase names where the run is, and the strong harness's prompt says what each phase asks (§35.8). The record keeps its numbers with the result it ends (§24.4).
@@ -15735,6 +15735,9 @@ guard     a run that its turn cap, a loop or turns without progress ended gets o
           template's program, which reports by itself (`GuardAnswerCount`, 1)
 changed   whatever the model says, `agent_end` names the files that the prompt changed, up to 10 and how many
           more, and the terminal shows them: "Changed in this run: /evs/boat/oars.md, /evs/boat/tides.md."
+          What was moved and what was deleted is told apart, by the names that the person knows: "Moved: ...
+          Deleted: ... Their last versions are kept." A file that the run moved stays the person's: its deletion
+          names what it was called before the run, with the version that is kept
           Where a command ran that may have changed files without naming them, the line says so
 never     the check files threads and never tells the agent to run a git action; it never loops: one follow-up
           at most, and a thread it can't decide, a repository it can't read or a remote it can't reach, is
@@ -20433,7 +20436,7 @@ Every limit that can end a run is shown before it binds (IC-35):
 ```text
 turns       the model's line (§7.4) shows the turn's cap: `turn 12 of 100` in a strong harness, `turn 12 of 1,000` in a
             weak one, an agent's own setting where it has one
-progress    from the second turn in a row that changed nothing and showed nothing new, the line says so, what
+progress    from half of the limit on in turns that changed nothing and showed nothing new, the line says so, what
             most of the calls came to, and at how many the run stops, and drops it at the next turn that
             brings something
 cost stop   where the bench set a cost stop, the meter's budget names it when it is the smallest of the

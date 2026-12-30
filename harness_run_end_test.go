@@ -186,6 +186,66 @@ func TestHarnessGuardsEndHasALastMessage(t *testing.T) {
 	}
 }
 
+// HSTR-3. What a prompt moved and deleted is told apart from what it changed, each by the name that its person knows. A file
+// that it made and took away is no news.
+func TestHarnessEndTellsMovedFromDeleted(t *testing.T) {
+	world := newTestNoteWorld(t)
+	own := world.network.identity.SidecarId
+	for _, name := range []string{"a.md", "b.md", "c.md", "d.md"} {
+		world.repo.put(name, "one lamp\n", own, &EvsPushProvenance{})
+	}
+	var bases = map[string]uint64{}
+	world.answer(t, "read", func(script *testNoteScript) {
+		for _, name := range []string{"a.md", "b.md", "c.md", "d.md"} {
+			_, bases[name] = script.read(world.repoId, name)
+		}
+	})
+	moved := func(script *testNoteScript, from string, to string) {
+		script.script.Watch.Moved("/evs/shed/"+from, "/evs/shed/"+to)
+		script.save(world.repoId, &ScriptChange{Path: from, Remove: true, BaseVersion: bases[from]}, &ScriptChange{Path: to, Content: []byte("one lamp\n")})
+	}
+	removed := func(script *testNoteScript, name string) {
+		_, base := script.read(world.repoId, name)
+		script.save(world.repoId, &ScriptChange{Path: name, Remove: true, BaseVersion: base})
+	}
+	steps := []func(script *testNoteScript){
+		func(script *testNoteScript) {
+			moved(script, "a.md", "old/a.md")
+			moved(script, "b.md", "old/b.md")
+			script.save(world.repoId, &ScriptChange{Path: "new.md", Content: []byte("draft\n")})
+		},
+		func(script *testNoteScript) {
+			for _, name := range []string{"old/b.md", "c.md", "new.md"} {
+				removed(script, name)
+			}
+			script.save(world.repoId, &ScriptChange{Path: "d.md", Content: []byte("two lamps\n"), BaseVersion: bases["d.md"]})
+		},
+	}
+	world.shell.run = func(script *testNoteScript) {
+		step := steps[0]
+		steps = steps[1:]
+		step(script)
+	}
+	log := harnessCollect(t, world.agent)
+	world.router.script(harnessToolsCall(shellCall("m1", "mv")), harnessToolsCall(shellCall("m2", "rm")), harnessTextCall("Done."))
+	harnessPromptIdle(t, world.agent, "Tidy the shed.")
+	changed := &HarnessChangedFiles{}
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		if event.Type == HarnessEventAgentEnd {
+			event.Decode(harnessChangedFilesMember, changed)
+		}
+	}
+	harnessAwaitIdle(t, world.agent)
+	want := "Changed in this run: /evs/shed/d.md. Moved: /evs/shed/a.md to /evs/shed/old/a.md. Deleted: /evs/shed/b.md, /evs/shed/c.md. Their last versions are kept."
+	if got := changed.Text(); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	made := world.router.made()
+	if line := testHarnessAskToolText(t, made[len(made)-1], "m2"); !strings.Contains(line, "changed so far: /evs/shed/d.md, 2 files moved, 2 deleted") || !strings.Contains(line, "which was /evs/shed/b.md before this run") {
+		t.Errorf("the model reads %s", line)
+	}
+}
+
 // HSTR-3. The end of a prompt names the files that it changed, not those of the prompt before, and the person reads them in
 // one line.
 func TestHarnessEndNamesTheChangedFiles(t *testing.T) {
@@ -217,10 +277,13 @@ func TestHarnessEndNamesTheChangedFiles(t *testing.T) {
 	for want, changed := range map[string]*HarnessChangedFiles{
 		"":                                 {},
 		"Nothing was changed in this run.": {None: true},
-		"Changed in this run: tides.md, 12 more.":                           {Names: []string{"tides.md"}, More: 12},
-		"Changed in this run: 1 file.":                                      {More: 1},
-		"Changed in this run: 2 files. A command may have changed others.":  {More: 2, Unnamed: true},
-		"Changed in this run: tides.md. A command may have changed others.": {Names: []string{"tides.md"}, Unnamed: true},
+		"Changed in this run: tides.md, 12 more.":                                                         {Names: []string{"tides.md"}, More: 12},
+		"Changed in this run: 1 file.":                                                                    {More: 1},
+		"Changed in this run: 2 files. A command may have changed others.":                                {More: 2, Unnamed: true},
+		"Changed in this run: tides.md. A command may have changed others.":                               {Names: []string{"tides.md"}, Unnamed: true},
+		"Moved in this run: a.md to old/a.md, 3 more. Deleted: b.md, c.md. Their last versions are kept.": {Moved: []string{"a.md to old/a.md"}, MovedMore: 3, Deleted: []string{"b.md", "c.md"}, Kept: true},
+		"Changed in this run: d.md. Deleted: b.md. Its last version is kept.":                             {Names: []string{"d.md"}, Deleted: []string{"b.md"}, Kept: true},
+		"Deleted in this run: b.md.":                                                                      {Deleted: []string{"b.md"}},
 	} {
 		if got := changed.Text(); got != want {
 			t.Errorf("got %q, want %q", got, want)
