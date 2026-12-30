@@ -3486,7 +3486,7 @@ itself (10.1).
 | | What it means | Tests |
 |---|---|---:|
 | P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 293 |
-| P1 | every other use case, at its milestone | 309 |
+| P1 | every other use case, at its milestone | 303 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
