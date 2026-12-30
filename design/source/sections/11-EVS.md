@@ -2084,8 +2084,10 @@ first key   a device given a repo a moment ago holds no key of it until another 
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
             waits the same way for the first key of their vault, whose instructions it reads. So does what a person
             opens, saves, erases or drops of a repo in an app: the call is made again once the key comes, and past
-            the bound the app is told what is waited for. With the store away no key can come, and the app is told of
-            the store at once
+            the bound the app is told what is waited for. A task a person sends to a harness session waits so for the
+            key of the repo it is written to; an agent's own harness_run fails at once. The person's lists over many
+            repos (runs, threads, the agents' graph) go on without a repo whose first key is awaited, and show it at
+            the next read. With the store away no key can come, and the app is told of the store at once
 new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free
