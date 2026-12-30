@@ -45,8 +45,6 @@ const (
 
 // What a conversation opens with.
 type inferEngineConversationConfig struct {
-	// The chat template that every turn is written by; empty for the one in the model's file.
-	Template string
 	// The system text, every system message's text joined.
 	System string
 	// The messages before the one sent, a JSON array of inferEngineMessage; nil for none.
@@ -68,8 +66,6 @@ type inferEngineSendArgs struct {
 	MaxOutput int
 	// auto, none, required or a tool's name; tools mode only.
 	ToolChoice string
-	// The message goes on with the next one sent: it is read, and nothing is answered.
-	Open bool
 }
 
 // One chunk of a streamed answer: a delta of its text or reasoning, or whole tool calls, which the engine parses before
@@ -422,7 +418,6 @@ var inferEngineWindowFullPattern = &lazyRegexp{expression: `(?i)context window i
 // the engine never takes it.
 func inferEngineHistoryHash(config *inferEngineConversationConfig, turns []*inferEngineMessage) ([sha256.Size]byte, error) {
 	encoded, err := json.Marshal(struct {
-		Template string                `json:"template"`
 		System   string                `json:"system"`
 		Mode     inferEngineMode       `json:"mode"`
 		Tools    json.RawMessage       `json:"tools"`
@@ -430,7 +425,7 @@ func inferEngineHistoryHash(config *inferEngineConversationConfig, turns []*infe
 		Thinking bool                  `json:"thinking"`
 		Sampling *InferSampling        `json:"sampling"`
 		Turns    []*inferEngineMessage `json:"turns"`
-	}{Template: config.Template, System: config.System, Mode: config.Mode, Tools: config.Tools, Schema: config.Schema, Thinking: config.Thinking, Sampling: config.Sampling, Turns: turns})
+	}{System: config.System, Mode: config.Mode, Tools: config.Tools, Schema: config.Schema, Thinking: config.Thinking, Sampling: config.Sampling, Turns: turns})
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}

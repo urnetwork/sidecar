@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -184,24 +183,6 @@ type testInferLiteRtCopies struct {
 	before string
 	after  string
 	turns  string
-	// whether the model has a running state, which a copy goes on from and nothing can be left out of, and whether the next
-	// message sent stays open
-	running bool
-	pending bool
-	// the conversations whose last message is open, and whether the template leaves out what ends one
-	open    map[uintptr]bool
-	unended bool
-}
-
-// What conversation reads for a message of text.
-func (self *testInferLiteRtCopies) rendered(conversation uintptr, text string) string {
-	if self.open[conversation] {
-		if self.unended {
-			return text
-		}
-		return text + self.after
-	}
-	return self.before + text + self.after
 }
 
 // Loads conversation's context.
@@ -243,7 +224,6 @@ func (self *testInferLiteRtCopies) model() *inferEngineLiteRtModel {
 		conversationConfigSetDecoding: func(config uintptr, enable bool) int32 { return ok() },
 		conversationConfigSetThinking: func(config uintptr, thinkingConfig uintptr) int32 { return ok() },
 		conversationConfigSetMessages: func(config uintptr, messagesJson string) int32 { configTurns = self.turns; return ok() },
-		conversationConfigSetTemplate: func(config uintptr, template string) int32 { return ok() },
 		conversationCreate: func(engine uintptr, config uintptr, out *uintptr) int32 {
 			self.next += 1
 			*out = self.next
@@ -257,16 +237,11 @@ func (self *testInferLiteRtCopies) model() *inferEngineLiteRtModel {
 			self.next += 1
 			*out = self.next
 			self.shared[*out], self.read[*out] = self.shared[conversation], self.read[conversation]
-			if self.open[conversation] {
-				self.open[*out] = true
-			}
 			return ok()
 		},
 		conversationRender: func(conversation uintptr, messageJson string, out **byte) int32 {
-			rendered = append([]byte(self.rendered(conversation, turns[conversation]+text(messageJson))), 0)
+			rendered = append([]byte(self.before+turns[conversation]+text(messageJson)+self.after), 0)
 			*out = &rendered[0]
-			// the library takes what it renders for the whole of a message, or its last part
-			delete(self.open, conversation)
 			return ok()
 		},
 		conversationGetTokenCount: func(conversation uintptr, out *uintptr) int32 {
@@ -276,19 +251,11 @@ func (self *testInferLiteRtCopies) model() *inferEngineLiteRtModel {
 		},
 		conversationSendStream: func(conversation uintptr, messageJson string, extraContext uintptr, args uintptr, callback uintptr, callbackData uintptr) int32 {
 			self.load(conversation)
-			whole := self.read[conversation] + self.rendered(conversation, text(messageJson))
-			delete(self.open, conversation)
-			if self.pending {
-				whole = strings.TrimSuffix(whole, self.after)
-				self.open[conversation] = true
-			}
+			whole := self.read[conversation] + self.before + text(messageJson) + self.after
 			shared := self.texts[self.loaded]
 			same := 0
 			for same < min(len(shared), len(whole)) && shared[same] == whole[same] {
 				same += 1
-			}
-			if self.running {
-				same = len(self.read[conversation])
 			}
 			self.reads = append(self.reads, whole[same:])
 			if len(self.read[conversation]) < len(shared) {
@@ -300,8 +267,7 @@ func (self *testInferLiteRtCopies) model() *inferEngineLiteRtModel {
 			go backend.chunk(callbackData, 1)
 			return ok()
 		},
-		optionalArgsCreate:        func(out *uintptr) int32 { self.pending = false; return ok() },
-		optionalArgsSetPending:    func(args uintptr, pending bool) int32 { self.pending = pending; return ok() },
+		optionalArgsCreate:        func(out *uintptr) int32 { return ok() },
 		optionalArgsSetMaxOutput:  func(args uintptr, maxOutputTokens int32) int32 { return ok() },
 		optionalArgsSetToolChoice: func(args uintptr, toolChoiceJson string) int32 { return ok() },
 		optionalArgsDelete:        func(args uintptr) {},
@@ -381,70 +347,6 @@ func TestInferLiteRtCopiesReadOnlyTheirOwn(t *testing.T) {
 	opening.close()
 	if count := len(library.deleted); count != 5 {
 		t.Errorf("%d conversations were deleted, want three copies and the opening's two", count)
-	}
-}
-
-// With a model that has a running state, the opening is read up to where a first message goes on, and no further, and each
-// copy goes on from there: it reads its own message alone, and what it has read holds nothing of the reader's or of
-// another copy's. A text that could be one token with the opening's end, and a template that doesn't render in parts as it
-// says, leave the conversation to be opened the plain way.
-func TestInferLiteRtCopiesOfARunningStateStartAtTheOpeningsEnd(t *testing.T) {
-	newLibrary := func() *testInferLiteRtCopies {
-		return &testInferLiteRtCopies{t: t, shared: map[uintptr]int{}, read: map[uintptr]string{}, before: "<rules><user>", after: "<model>", loaded: -1, running: true, open: map[uintptr]bool{}}
-	}
-	message := func(text string) json.RawMessage {
-		message, err := inferEngineLiteRtUserMessage(text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return message
-	}
-	config := &inferEngineConversationConfig{Template: "{% if is_appending_to_prefill %}", System: "rules", Tools: json.RawMessage("[]"), Mode: inferEngineModeTools}
-	library := newLibrary()
-	opening, err := library.model().opening(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer opening.close()
-	if err := opening.read(); err != nil {
-		t.Fatal(err)
-	}
-	for i, text := range []string{"one", "two", "three"} {
-		conversation, err := opening.copy(config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		first, err := opening.first(config, message(text))
-		if err != nil {
-			t.Fatal(err)
-		}
-		usage, err := conversation.send(first, &inferEngineSendArgs{}, func(chunk *inferEngineChunk) {})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if (usage.CachedTokens == 0) != (i == 0) {
-			t.Errorf("copy %d says that it reused %d tokens", i, usage.CachedTokens)
-		}
-		handle := conversation.(*inferEngineLiteRtConversation).conversation
-		if held, want := library.read[handle], "<rules><user>"+text+"<model>"; held != want {
-			t.Errorf("copy %d holds %q, want %q", i, held, want)
-		}
-	}
-	if want := []string{"<rules><user>", "one<model>", "two<model>", "three<model>"}; !slices.Equal(library.reads, want) {
-		t.Errorf("the engine read %q, want %q", library.reads, want)
-	}
-	if _, err := opening.first(config, message("\nfour")); !errors.Is(err, errInferEngineOpeningUnfit) {
-		t.Errorf("a text that starts with a line's end answered %v", err)
-	}
-	library = newLibrary()
-	library.unended = true
-	other, err := library.model().opening(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.close()
-	if err := other.read(); !errors.Is(err, errInferEngineOpeningUnfit) {
-		t.Errorf("a template that leaves a message's end out answered %v", err)
 	}
 }
 
