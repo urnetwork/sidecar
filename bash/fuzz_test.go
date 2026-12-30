@@ -73,7 +73,8 @@ func FuzzScript(f *testing.F) {
 		f.Fatal(err)
 	}
 	// what these tests found
-	for _, script := range []string{`awk '%'`, `awk -v IGNORECASE=1 '=='`, "f()()a", "()a | cat"} {
+	for _, script := range []string{`awk '%'`, `awk -v IGNORECASE=1 '=='`, "f()()a", "()a | cat", "[[ -t a ]]",
+		`x=1; echo ${x@a$x} | cat`, `x="0000";${0@Q}${0@a}${0@a}${0@a}"${0@a}"${0@a$${}`} {
 		f.Add(script)
 	}
 	isFuzzing := flag.Lookup("test.fuzz").Value.String() != ""
