@@ -1,0 +1,24 @@
+ur jj restore: put files back as another change has them
+
+By itself it gives up all that you changed in the current change. ur jj undo
+brings that back.
+
+Options:
+  --from <rev>  take the files from here; what the change was built on if left
+      out, or the current change with --into
+  --into <rev>  the change to put them in; the current one if left out
+  -c <rev>  take back what this change did, in that change; goes without the
+      other two
+  <path>  only this file or folder; everything if left out
+
+Examples:
+  ur jj restore porch.md
+      gives up the changes to one file
+  ur jj restore --from main docs
+      docs as it is in main
+  ur jj restore -c qpv build
+      what one change did in build
+
+See also:
+  ur jj abandon
+  ur jj undo

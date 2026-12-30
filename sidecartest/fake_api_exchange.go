@@ -58,7 +58,8 @@ const (
 	fakeApiStrictExpRefusedText = "A sidecar token cannot call this route."
 )
 
-// The audiences a service token may name (§7.8; sockets', QD-1029; compute's, CSRV-M12-03). The api's is never one.
+// The audiences a service token may name, server's serviceAudiences (§7.8; sockets', QD-1029; compute's, CSRV-M12-03;
+// feedback's, support's service). The api's is never one.
 var fakeApiServiceAudiences = map[string]bool{
 	"evs":      true,
 	"gkm":      true,

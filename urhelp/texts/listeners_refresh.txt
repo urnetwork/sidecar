@@ -1,0 +1,16 @@
+ur listeners refresh: ask devices for their lists anew
+
+A list can be some hours old. This asks at once: one device, or this one and
+all of your other devices, and says how many didn't answer.
+
+Options:
+  <device>  one device, by its name or id; all of yours if left out
+
+Examples:
+  ur listeners refresh
+      all of your devices
+  ur listeners refresh dana-laptop
+      one of them
+
+See also:
+  ur listeners

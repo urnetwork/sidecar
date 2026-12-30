@@ -1,0 +1,27 @@
+ur support send: write to support, after your yes
+
+URnetwork's support team and those who work for it, as its notice names them,
+read what you send, so ur asks you first, and once more where it looks as if
+there is a secret in it. It goes out as soon as support can be reached. What an
+agent writes waits for your approval.
+
+Options:
+  <text>  the message, in quotes
+  --re=<id>  the matter that it is about; a new one if left out
+  --kind=<k>  what it is: bug, feature, question, praise, security, other or review;
+      if left out support decides
+  --logs  with this computer's log, which holds no text of yours; ur support logs
+      shows it
+  --attach=<file>  a text, PNG or JPEG file, three at most; again for each
+
+Examples:
+  ur support send "How do I move my mail to a new laptop?" --kind=question
+      asks a question
+  ur support send "It still happens after the update" --re=100171 --logs
+      goes on with a matter, with the log
+  ur support send "The button is cut off" --kind=bug --attach=screen.png
+      with a picture
+
+See also:
+  ur support logs
+  ur support show

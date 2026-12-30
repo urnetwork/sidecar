@@ -75,54 +75,164 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", true); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("the devices' agents, live: %v", err)
 	}
+	// a person's own ur harness ls lists the device, and opens no link to it however live it reads
+	for _, live := range []bool{false, true} {
+		if list, err := core.DaemonHarnessSnapshot(t.Context(), "", live); err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Id != name || list.Harnesses[0].Live {
+			t.Errorf("the person's own list, live %t: %v, %v", live, list, err)
+		}
+	}
 	if count.Load() != 0 {
 		t.Errorf("%d dials", count.Load())
 	}
 }
 
-// An enclave's tools go past the scope on a computer that runs ur as they do in an app (owner decision 1664): what follows
-// it asks whether the run is live again. They stop there for a device that was removed.
-func TestMemberTeamScopeOfEnclaveToolsWithoutAReplica(t *testing.T) {
-	core, _, net, _ := newTestMemberTeamScope(t)
-	testConsentRowsRepo(net, net.owner, "enclave tools vault", protocol.RepoKind_REPO_KIND_VAULT)
-	core.settings = testDefaultSettings()
-	core.settings.Harness = DefaultHarnessSettings()
-	store, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
-		Self:      func() (Id, error) { return net.owner.sidecarId, nil },
-		Authority: func() (MemberHarnessConfigAuthority, error) { return NewMemberHarnessConfigAuthority(net.log.State()) },
-		Vault:     func(Id) MemberHarnessConfigVault { return (&EvsClient{}).Repo(NewId()) },
+// THR-1, THR-16. A thread of the member's own enclave says which one, and the person's choice on it goes there, with no
+// member replica as with one: ur threads and the desktop's app read them over ur daemon. Another device of the member's
+// and another member's enclave have no such name.
+func TestMemberTeamScopeNamesAThreadsEnclaveWithoutAReplica(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	enclave, incarnation := NewEnclaveId(), net.incarnation("studio incarnation 3")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclave))
+	other, otherDevice := net.consentedMember("another sponsor")
+	foreign := net.incarnation("another member's incarnation")
+	net.mustPost(otherDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(foreign, other, NewEnclaveId()))
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	errDialed := errors.New("the fixture was dialed")
+	dialed, unread := []string{}, false
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			if unread {
+				return nil, errRemoteHarnessUnread
+			}
+			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclave, SidecarId: incarnation.sidecarId, Incarnation: 3, State: "running"}}, nil
+		},
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) { return nil, nil },
+		Manage: func(_ context.Context, target RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+			dialed = append(dialed, target.Name)
+			return nil, errDialed
+		},
+		launch: func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error) {
+			return nil, errDialed
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
-		newSidecarComputeRegistration(sidecarModelsComponentName, func(*Sidecar) (*sidecarModels, error) {
-			return &sidecarModels{sidecar: core, enclaves: store}, nil
-		}, nil),
-	}))
-	asked := func() int {
-		count := 0
-		tools, err := core.EnclaveTools(t.Context(), NewId(), NewId(), func(context.Context) bool {
-			count += 1
-			return true
-		}, func(context.Context, RunTaintReason) error { return nil })
-		if tools != nil || !errors.Is(err, ErrSidecarGateDenied) {
-			t.Fatalf("the tools of an unknown run: %v", err)
+	defer detach()
+	threads := &harnessSidecarThreads{sidecar: core}
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: core}}
+	// harness_run with on, from a session under ur mcp (DESIGN-MCP §51.11): what it names, or why there is none
+	helper := func(on string) string {
+		target, _, err := harness.remoteSubagentTarget(t.Context(), on)
+		var refused *HarnessRemoteSubagentError
+		if errors.As(err, &refused) {
+			return refused.Code
 		}
-		return count
+		if err != nil {
+			t.Fatalf("a helper on %s: %v", on, err)
+		}
+		return target.Name
 	}
-	if count := asked(); count < 2 {
-		t.Fatalf("with a member replica the run was asked %d times", count)
+	appHelpers := map[string]string{"desktop": "", "device:" + desktop.sidecarId.String(): ""}
+	for _, replica := range []bool{true, false} {
+		if !replica {
+			requireTestDaemonMemberScope(t, core, net.member)
+		}
+		for on, want := range map[string]string{"enclave:studio": "enclave:studio", "enclave:sudio": HarnessRemoteSubagentUnknown,
+			net.sponsorDevice.sidecarId.String(): HarnessRemoteSubagentHere} {
+			if got := helper(on); got != want {
+				t.Errorf("with a member replica %t, a helper on %s: %s, want %s", replica, on, got, want)
+			}
+		}
+		// the person approves the start itself, so a computer that runs ur names another device as an app does
+		for on, want := range appHelpers {
+			if got := helper(on); replica {
+				appHelpers[on] = got
+			} else if got != want {
+				t.Errorf("with no member replica, a helper on %s: %s, want %s as in an app", on, got, want)
+			}
+		}
+		// an enclave that can't be looked up now is not one that the person doesn't have
+		unread = true
+		if got := helper("enclave:studio"); got != HarnessRemoteSubagentUnavailable {
+			t.Errorf("with a member replica %t, a helper in the enclave while the enclaves can't be read: %s, want %s", replica, got, HarnessRemoteSubagentUnavailable)
+		}
+		unread = false
+		for device, want := range map[Id]string{incarnation.sidecarId: "studio", foreign.sidecarId: "", desktop.sidecarId: ""} {
+			if name := threads.threadEnclaveName(t.Context(), device); name != want {
+				t.Errorf("with a member replica %t, a thread's enclave is named %q, want %q", replica, name, want)
+			}
+		}
+		dialed = nil
+		if _, err := threads.threadAct(t.Context(), incarnation.sidecarId, NewId(), &HarnessRemoteThread{Run: NewId(), Choice: &ThreadChoice{}}); !errors.Is(err, errDialed) ||
+			!slices.Equal(dialed, []string{"enclave:studio"}) {
+			t.Errorf("with a member replica %t, a choice on the enclave's thread dialed %q: %v", replica, dialed, err)
+		}
 	}
-	requireTestDaemonMemberScope(t, core, net.ownerMemberId)
-	if count := asked(); count < 2 {
-		t.Fatalf("without one the run was asked %d times", count)
+	dialed = nil
+	if _, err := threads.threadAct(t.Context(), desktop.sidecarId, NewId(), &HarnessRemoteThread{Run: NewId(), Choice: &ThreadChoice{}}); err == nil || len(dialed) != 0 {
+		t.Errorf("with no member replica, a choice on another device's thread dialed %q: %v", dialed, err)
 	}
-	tablet := net.device("owner's tablet", net.ownerMemberId)
-	net.admitDevice(net.owner, tablet, 0)
-	net.mustPost(tablet, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-	if count := asked(); count != 1 {
-		t.Fatalf("on a removed device the run was asked %d times", count)
+}
+
+// An enclave's tools go past the scope on a computer that runs ur as they do in an app (owner decision 1664): what follows
+// it asks whether the run is live again. They stop there for a device that was removed, and once the daemon's generation has
+// ended.
+func TestMemberTeamScopeOfEnclaveToolsWithoutAReplica(t *testing.T) {
+	for end, over := range map[string]func(core *Sidecar, net *testConfigNet){
+		"a removed device": func(_ *Sidecar, net *testConfigNet) {
+			tablet := net.device("owner's tablet", net.ownerMemberId)
+			net.admitDevice(net.owner, tablet, 0)
+			net.mustPost(tablet, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		},
+		"an ended generation": func(core *Sidecar, _ *testConfigNet) { core.generationRefused(core.Identity().Generation) },
+	} {
+		t.Log(end)
+		core, _, net, _ := newTestMemberTeamScope(t)
+		testConsentRowsRepo(net, net.owner, "enclave tools vault", protocol.RepoKind_REPO_KIND_VAULT)
+		core.settings = testDefaultSettings()
+		core.settings.Harness = DefaultHarnessSettings()
+		store, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+			Self:      func() (Id, error) { return net.owner.sidecarId, nil },
+			Authority: func() (MemberHarnessConfigAuthority, error) { return NewMemberHarnessConfigAuthority(net.log.State()) },
+			Vault:     func(Id) MemberHarnessConfigVault { return (&EvsClient{}).Repo(NewId()) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+			newSidecarComputeRegistration(sidecarModelsComponentName, func(*Sidecar) (*sidecarModels, error) {
+				return &sidecarModels{sidecar: core, enclaves: store}, nil
+			}, nil),
+		}))
+		asked := func() int {
+			count := 0
+			tools, err := core.EnclaveTools(t.Context(), NewId(), NewId(), func(context.Context) bool {
+				count += 1
+				return true
+			}, func(context.Context, RunTaintReason) error { return nil })
+			if tools != nil || !errors.Is(err, ErrSidecarGateDenied) {
+				t.Fatalf("the tools of an unknown run: %v", err)
+			}
+			return count
+		}
+		if count := asked(); count < 2 {
+			t.Fatalf("with a member replica the run was asked %d times", count)
+		}
+		requireTestDaemonMemberScope(t, core, net.ownerMemberId)
+		if count := asked(); count < 2 {
+			t.Fatalf("without one the run was asked %d times", count)
+		}
+		if scope, err := core.captureEnclaveCommandScope(t.Context(), net.ownerMemberId); err != nil || !scope.Current() {
+			t.Fatalf("the scope behind a command or a continued run in an enclave: %v", err)
+		}
+		over(core, net)
+		if count := asked(); count != 1 {
+			t.Fatalf("with %s the run was asked %d times", end, count)
+		}
+		if scope, err := core.captureEnclaveCommandScope(t.Context(), net.ownerMemberId); scope != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Fatalf("the scope with %s: %v", end, err)
+		}
 	}
 }
 
@@ -157,6 +267,43 @@ func TestEnclaveCommandScopeIsTheMembersOwn(t *testing.T) {
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	refused("a removed device", own, net.member)
+}
+
+// The names behind which the daemon's form stands, and an agent's own list there: another device is left out of it.
+func TestRemoteHarnessScopeWithoutAReplica(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	memberId, ok := configRowMember(core.MemberReplica().follower.VerifiedState().SidecarRow(devices.local.device))
+	if !ok {
+		t.Fatal("the fixture has no member")
+	}
+	if list, _, _, err := core.remoteHarnessTargets(t.Context(), ""); err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Id != name {
+		t.Fatalf("an agent's list with a member replica: %v", err)
+	}
+	dials := count.Load()
+	requireTestDaemonMemberScope(t, core, memberId)
+	for selected, want := range map[string]string{"enclave:studio": "enclave:studio", "": remoteHarnessEnclavesAlone} {
+		capture, reads := core.internalHarnessScope(selected)
+		if scope, err := capture(t.Context(), memberId); err != nil || !scope.Current() || reads != want {
+			t.Errorf("the scope behind %q, which selects %q: %v", selected, reads, err)
+		}
+	}
+	capture, _ := core.internalHarnessScope(name)
+	if scope, err := capture(t.Context(), memberId); scope != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Errorf("the scope behind another device: %v", err)
+	}
+	if list, _, _, err := core.remoteHarnessTargets(t.Context(), name); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Errorf("another device named by an agent: %v", err)
+	}
+	list, targets, _, err := core.remoteHarnessTargets(t.Context(), "")
+	if err != nil || len(list.Harnesses) != 0 || len(targets) != 0 || !slices.Contains(list.NotBuilt, "devices") {
+		t.Errorf("an agent's list without one: %v, %v", list, err)
+	}
+	if session, err := core.openRemoteHarness(t.Context(), name, Id{}); session != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Errorf("another device opened: %v", err)
+	}
+	if count.Load() != dials {
+		t.Errorf("%d dials", count.Load()-dials)
+	}
 }
 
 // A program's export stops at the scope without a member replica: what follows it reads the vault's rights again. The

@@ -35,7 +35,7 @@ func TestMemberReplicaAppSignsConfirmedConfig(t *testing.T) {
 	app(core)
 	// the one that starts its network runs on the account's client for that time, and its replica outlasts it
 	record, _ := core.networkRecordOf(net.networkId)
-	record.Child = false
+	record.Child, record.ParentClientId = false, Id{}
 	secrets := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
 	if err := errors.Join(core.instance.RecordNetwork(record), secrets.Put(sidecarNetworkStartName, []byte{sidecarNetworkStartReturns})); err != nil {
 		t.Fatal(err)
@@ -177,6 +177,50 @@ func TestMemberReplicaOpensItsFollowerByItsHostsLog(t *testing.T) {
 			if kept := replica.follower.settings.ConfigClient.RetainFullTail; kept != retain {
 				t.Errorf("a host that keeps the whole log %t follows with one that keeps it %t", retain, kept)
 			}
+		})
+	}
+}
+
+// An app that a person paired hosts its network's approval gate from the first replica on and goes on hosting it once the
+// device uses another store, which opens its replica anew: without it no mail, name or agent's act could be approved there
+// until the app started again. A page that only signed in hosts none before or after.
+func TestMemberReplicaHostsTheGateAfterAStoreJoin(t *testing.T) {
+	for _, browserSignIn := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			instance, enrollment := newTestEnrolledInstance(t)
+			policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
+			local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, policy)
+			awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
+			record, ok := local.networkRecordOf(enrollment.networkId)
+			if !ok {
+				t.Fatal("the fixture's instance keeps no record of its network")
+			}
+			record.Child, record.ParentClientId = true, NewId()
+			if err := local.instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+			replica, err := local.openMemberReplica(t.Context(), browserSignIn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			require := func(when string) {
+				t.Helper()
+				if hosts := replica.follower.args.HostApprovals; hosts == browserSignIn {
+					t.Errorf("a page's sign-in %t: the replica hosts the gate %t %s", browserSignIn, hosts, when)
+				}
+				if !replica.follower.settings.TrustFirstUse {
+					t.Errorf("a page's sign-in %t: the replica takes no first log %s", browserSignIn, when)
+				}
+			}
+			require("at first")
+			if err := local.retireMemberReplicaForJoin(replica)(); err != nil {
+				t.Fatal(err)
+			}
+			first := replica
+			if replica = local.MemberReplica(); replica == nil || replica == first {
+				t.Fatal("no replica of the store that was joined")
+			}
+			require("after the join")
 		})
 	}
 }

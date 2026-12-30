@@ -40,6 +40,8 @@ type testContentRuns struct {
 	unknown    bool
 	tainted    bool
 	limitedUse bool
+	// their harness's model calls aren't checked against the limited_use mark
+	unheld bool
 	// how much of what the caller asked for had reached it when the first taint came
 	out        *bytes.Buffer
 	heldAtMark int
@@ -64,6 +66,13 @@ func (self *testContentRuns) markProcessRuns(ctx context.Context, processes []ru
 
 func (self *testContentRuns) processRunsProvenance(ctx context.Context, processes []runProcess) (bool, bool, bool) {
 	return !self.unknown, self.tainted, self.limitedUse
+}
+
+func (self *testContentRuns) processRunsHeld(ctx context.Context, processes []runProcess) (bool, error) {
+	if self.unheld {
+		return true, ErrShellServiceModel
+	}
+	return !self.unknown, nil
 }
 
 // A call's guard over runs and a network that holds the repos of kinds.
@@ -126,11 +135,15 @@ func newTestContentWorld(t *testing.T) *evsTestWorld {
 // newTestContentWorld, by a tainted run or by none: each push says which.
 func newTestContentWorldBy(t *testing.T, tainted bool) *evsTestWorld {
 	t.Helper()
+	return newTestContentWorldOf(t, &protocol.EvsProvenance{Tainted: tainted})
+}
+
+// newTestContentWorld, each push of which says provenance.
+func newTestContentWorldOf(t *testing.T, provenance *protocol.EvsProvenance) *evsTestWorld {
+	t.Helper()
 	world := newEvsTestWorld(t)
 	push := func(changes ...*evsTestChange) {
-		sealed, err := EvsSealMetadata(evsTestKeys(t, world.repoId, world.generation).manifest, &protocol.EvsSealedMetadata{
-			Provenance: &protocol.EvsProvenance{Tainted: tainted},
-		})
+		sealed, err := EvsSealMetadata(evsTestKeys(t, world.repoId, world.generation).manifest, &protocol.EvsSealedMetadata{Provenance: provenance})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,6 +208,53 @@ func TestContentGuardTaintsBeforeAnUntrustedByte(t *testing.T) {
 	}
 	if gone.taints != 0 {
 		t.Errorf("%d taints for a caller whose runs nobody can name", gone.taints)
+	}
+}
+
+// A file that a run with the limited_use mark wrote marks an agent's runs before a byte of it is given, and stays with ur
+// where the harness's model calls aren't checked against the mark (DESIGN-COMPUTE §25.10), also in a tainted run.
+func TestContentGuardGivesTheLimitedUseMark(t *testing.T) {
+	world := newTestContentWorldOf(t, &protocol.EvsProvenance{LimitedUse: true})
+	kinds := map[Id]protocol.RepoKind{world.repoId: protocol.RepoKind_REPO_KIND_GENERAL}
+	repo := world.reader(t, world.signer.sidecarId).client.Repo(world.repoId)
+	for _, test := range []struct {
+		name  string
+		runs  *testContentRuns
+		taint bool
+		want  error
+		marks []string
+	}{
+		{name: "a harness at the gateway", runs: &testContentRuns{under: true}, marks: []string{RunMarkLimitedUse}},
+		{name: "the same, tainted", runs: &testContentRuns{under: true}, taint: true, marks: []string{RunMarkLimitedUse}},
+		{name: "a harness with its own login", runs: &testContentRuns{under: true, unheld: true}, want: ErrShellServiceModel},
+		{name: "the same, tainted", runs: &testContentRuns{under: true, unheld: true}, taint: true, want: ErrShellServiceModel},
+		{name: "a harness with no run", runs: &testContentRuns{under: true, unknown: true}, want: ErrShellServiceModel},
+		{name: "a person", runs: &testContentRuns{unheld: true}},
+	} {
+		guard := newTestContentGuard(test.runs, kinds)
+		ctx := withEvsContentGuard(t.Context(), guard)
+		if test.taint {
+			if err := guard.taintContent(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, want := &bytes.Buffer{}, ""
+		for range 2 {
+			if _, err := repo.ReadHead(ctx, &EvsReadArgs{Path: "src/a.go"}, out); !errors.Is(err, test.want) {
+				t.Errorf("%s: %v", test.name, err)
+			}
+			if test.want == nil {
+				want += "package a // two\n"
+			}
+		}
+		if out.String() != want || !slices.Equal(test.runs.marks, test.marks) {
+			t.Errorf("%s: %q, marks %v", test.name, out, test.runs.marks)
+		}
+	}
+	out := &bytes.Buffer{}
+	failing := &testContentRuns{under: true, refuse: errors.New("the run file does not write")}
+	if _, err := repo.ReadHead(withEvsContentGuard(t.Context(), newTestContentGuard(failing, kinds)), &EvsReadArgs{Path: "src/a.go"}, out); !errors.Is(err, failing.refuse) || out.Len() != 0 {
+		t.Errorf("a mark that failed gave %d bytes, %v", out.Len(), err)
 	}
 }
 
@@ -709,7 +769,9 @@ func TestDaemonDispatchKeepsTheRules(t *testing.T) {
 		},
 		"mail.vault.get": nil, "status": nil, "harness.events": nil, "a.method.with.no.row": nil,
 	} {
-		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		// as ur registers it: an export ends when the disk holds it, which on a busy one takes longer than a call may
+		isLong := name == "evs.export"
+		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Long: isLong, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			ran[name] += 1
 			if name == "harness.events" && runs.under && (runs.taints == 0 || !slices.Equal(runs.marks, []string{"private"})) {
 				t.Errorf("harness.events ran at %d taints and marks %v", runs.taints, runs.marks)
@@ -995,7 +1057,7 @@ func TestContentGuardIsLeftAsideByTheseAlone(t *testing.T) {
 	want := []string{
 		"daemon_content_guard.go admitContent", // the mail settings the table itself asks
 		"evs_config_head.go",                   // the config head's own files
-		"evs_content_guard.go trustsVersion",   // a push's provenance
+		"evs_content_guard.go versionPush",     // a push's provenance
 		"evs_local_serve.go ReplayFollowed",    // a replay, which fills the disk; AdmitCaller asks before a caller has it
 		"evs_local_serve.go ServeGit",          // the same, after it asked
 		"skill_library.go PersonRepoNames",     // the person's names of their repositories, as evs_repos gives them

@@ -1,0 +1,25 @@
+ur storage restore: bring your network back when all its devices are gone
+
+On a new computer, with an export and your 12 recovery words. It signs this
+computer in, checks the export, says how old it is and what is lost, and asks
+before it restores it. This computer can read and write 72 hours later, and all
+other devices lose their access. By itself it says how far that is.
+
+Options:
+  <dir>  the export's folder
+  --device  sign in with a code on another device, for a computer without a
+      browser
+  --cancel  stop it; the same export goes on with it
+  --give-up  delete what a stopped one wrote
+  --start-new  start with new, empty storage instead
+
+Examples:
+  ur storage restore /Volumes/backup/plum
+      from an export on a disk
+  ur storage restore
+      how far it is, and going on with it
+
+See also:
+  ur storage export
+  ur storage import
+  ur login

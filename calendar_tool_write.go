@@ -20,8 +20,9 @@
 //	          an occurrence's write is checked, flagged and approved as that instance, as it leaves it and as it stood,
 //	          and reaches people where its series or any override of it has attendees
 //	tiers     in an untainted run with no attendee before or after the write: W, written at once through the link's
-//	          client, each event one of the agent's AgentWriteMaxCount an AgentWriteWindow; in a tainted run, and for
-//	          any event with attendees in any run: kind 25, its CanonicalAction built at version 5 (CalendarWriteAction)
+//	          client, each event one of the agent's AgentWriteMaxCount an AgentWriteWindow; in a tainted run, for any
+//	          event with attendees in any run, and for a session's first change to an account whose service asks for the
+//	          person's yes to it (calendar_session_yes.go): kind 25, its CanonicalAction built at version 5 (CalendarWriteAction)
 //	          and filed through the run's gate before anything is written, a URL its text carries that §22.5's rule does
 //	          not admit kept and flagged. A gate that answers at once, MCP's, leaves the batch pending under its
 //	          request's id (approval_id), the same call again spending the decision. Its effect is the calendar
@@ -49,9 +50,9 @@ import (
 
 // The writes' descriptions, §23.8's text for calendar_add and its prose for the other two.
 const (
-	calendarAddDescription    = "Add events to the person's calendar. Name the mail message each event came from. Once you have read mail or calendar events, the whole batch waits for approval before anything is written; an event with attendees always waits for approval, since the calendar sends them invitations."
-	calendarUpdateDescription = "Change events in the person's calendar, each by its uid as calendar_list names it. For a recurring event name the occurrence (its start) or series: true for the whole series. Once you have read mail or calendar events, the whole batch waits for approval; a change to an event with attendees always waits, since the calendar mails them."
-	calendarDeleteDescription = "Remove events from the person's calendar, each by its uid as calendar_list names it. For a recurring event name the occurrence (its start) or series: true for the whole series. Once you have read mail or calendar events, the whole batch waits for approval; removing an event with attendees always waits, since the calendar mails them."
+	calendarAddDescription    = "Add events to the person's calendar. Name the mail message each event came from. The first change in a session may wait for approval, and once you have read mail or calendar events every batch does, before anything is written; an event with attendees always waits for approval, since the calendar sends them invitations."
+	calendarUpdateDescription = "Change events in the person's calendar, each by its uid as calendar_list names it. For a recurring event name the occurrence (its start) or series: true for the whole series. The first change in a session may wait for approval, and once you have read mail or calendar events every batch does; a change to an event with attendees always waits, since the calendar mails them."
+	calendarDeleteDescription = "Remove events from the person's calendar, each by its uid as calendar_list names it. For a recurring event name the occurrence (its start) or series: true for the whole series. The first change in a session may wait for approval, and once you have read mail or calendar events every batch does; removing an event with attendees always waits, since the calendar mails them."
 )
 
 // An event's fields in calendar_add's schema, §23.8's, which calendar_update's fields take too.
@@ -818,8 +819,30 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 			}
 		}()
 	}
+	if env.asksSessionYes(ctx, tool, call) {
+		actions, err := calendarEventActions(actionEvents)
+		if err != nil {
+			return nil, err
+		}
+		if yes := self.sessionYesOf(env, entries, call); yes.presents(env, actions) {
+			answers := []CalendarEventAnswer{}
+			for _, item := range live {
+				answers = append(answers, *item.answer)
+			}
+			answer, err := self.writeOutward(ctx, env, call, live, actionEvents, result, true, yes)
+			if !errors.Is(err, ErrApprovalSessionYes) {
+				return answer, err
+			}
+			// the person said yes meanwhile, to the change of another agent of the session: this one goes on as any other
+			for i, item := range live {
+				*item.answer = answers[i]
+			}
+			result.Outward = false
+			env.Tainted = env.Tainted || env.taintedNow != nil && env.taintedNow()
+		}
+	}
 	if env.Tainted || env.scheduledCalendarReview(ctx, tool, call) || calendarActionReachesPeople(actionEvents) || env.readerValues != nil && env.readerValues(call.entry.Link.Label, call.entry.RepoId.String(), call.host) {
-		return self.writeOutward(ctx, env, call, live, actionEvents, result)
+		return self.writeOutward(ctx, env, call, live, actionEvents, result, false, nil)
 	}
 	if err := self.takeWrites(env.AgentId, len(live)); err != nil {
 		for _, item := range live {
@@ -870,8 +893,10 @@ func (self *CalendarTools) writeNow(ctx context.Context, client CalendarClient, 
 }
 
 // Kind 25: the action built and filed through the run's gate before anything is written; each event answered by the
-// outcome the gate came to.
-func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEnv, call *calendarToolCall, live []*calendarWriteItem, actionEvents []*CalendarActionEvent, result *CalendarWriteResult) (*HarnessToolResult, error) {
+// outcome the gate came to. first has it ask for the person's yes to the session's first change, which yes names to the
+// gate: ErrApprovalSessionYes, with nothing written, where that was given already.
+func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEnv, call *calendarToolCall, live []*calendarWriteItem, actionEvents []*CalendarActionEvent, result *CalendarWriteResult,
+	first bool, yes *calendarSessionYes) (*HarnessToolResult, error) {
 	if env.Authorize == nil {
 		return nil, errCalendarToolNoGate
 	}
@@ -894,15 +919,16 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	secrets, _ := self.secrets()
 	stored, err := CalendarWriteAction(&CalendarWriteActionArgs{
-		Link:       call.entry.Link,
-		RepoId:     call.entry.RepoId,
-		Connection: call.account,
-		Host:       call.host,
-		Calendar:   calendarName,
-		Audience:   audience,
-		Events:     actionEvents,
-		Secrets:    secrets,
-		Safety:     self.safety,
+		Link:           call.entry.Link,
+		RepoId:         call.entry.RepoId,
+		Connection:     call.account,
+		Host:           call.host,
+		FirstInSession: first,
+		Calendar:       calendarName,
+		Audience:       audience,
+		Events:         actionEvents,
+		Secrets:        secrets,
+		Safety:         self.safety,
 	})
 	if err != nil {
 		return nil, err
@@ -926,13 +952,17 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 			effect = nativeEffect
 		}
 	}
-	outcome, err := env.Authorize(ctx, &HarnessAuthorizeRequest{
+	request := &HarnessAuthorizeRequest{
 		Kind:           SidecarActionCalendarWrite,
 		Action:         stored,
 		PolicyRisk:     risk,
 		AgentAskedRisk: risk,
 		Effect:         effect,
-	})
+	}
+	if yes != nil {
+		request.SessionYes = yes
+	}
+	outcome, err := env.Authorize(ctx, request)
 	pending := &ApprovalPendingError{}
 	if errors.As(err, &pending) {
 		// a gate that answers at once (MCP's): the batch waits on the person, each event pending, nothing written; the

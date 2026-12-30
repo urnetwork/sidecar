@@ -1,0 +1,21 @@
+ur acl rule ask: let somebody ask for access, and say who decides
+
+Adds a rule by which people may ask. Nothing is open until an approver says yes,
+and then only for a time.
+
+Options:
+  --approver=<approver>    who decides: an email, group:<name>, autogroup:admin,
+      or autogroup:self for the person themselves; may be given more than once
+  --approvers=<count>      how many of them have to say yes; 1 if left out
+  --max-expiry=<duration>  the longest that access may last once given: 30m, 12h,
+      7d or none; 30 days if left out
+
+Examples:
+  ur acl rule ask --src=group:ops --dst=tag:db --allow=ssh --approver=group:qa
+      ops may ask to sign in to the databases, and one of qa decides
+  ur acl rule ask --src=tag:ci --dst=tag:db --allow=dial --approver=group:ops
+      build machines may ask, and somebody of ops decides
+
+See also:
+  ur approve
+  ur acl rule add

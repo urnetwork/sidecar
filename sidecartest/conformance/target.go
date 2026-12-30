@@ -157,6 +157,16 @@ func (self *targetBinder) Union(ctx context.Context, network sidecar.GatewayRunN
 				union.Marks = append(union.Marks, mark)
 			}
 		}
+		if len(marks) == 0 {
+			continue
+		}
+		session, err := runs.Session(runId)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(union.LimitedSessions, session) {
+			union.LimitedSessions = append(union.LimitedSessions, session)
+		}
 	}
 	return union, nil
 }

@@ -1,0 +1,15 @@
+ur burner logins: your saved logins, without what they hold
+
+One line for each: its id, what it is called, its address, and whether it has a
+password, a code, notes or a passkey. No value is shown.
+
+Examples:
+  ur burner logins
+      every login
+  ur burner logins --json
+      the same, for a program
+
+See also:
+  ur burner password
+  ur burner done
+  ur burner trash

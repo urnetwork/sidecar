@@ -455,6 +455,7 @@ func printUrRecordLogStatus(cli *urCli, reply *urRecordLogStatusReply) {
 	for _, hidden := range reply.Hidden {
 		if 0 < hidden.EntryCount {
 			cli.printf("%d entries were erased by %s, which this device could not check: they are hidden, not deleted\n", hidden.EntryCount, hidden.EraserSidecarId)
+			cli.printf("  to show them again or keep them erased: ur record show-again --log=%s\n", reply.LogId)
 		}
 		if 0 < hidden.ShownCount {
 			cli.printf("%d entries were erased by %s, which this device could not check: something acts on them, so they stay shown\n", hidden.ShownCount, hidden.EraserSidecarId)

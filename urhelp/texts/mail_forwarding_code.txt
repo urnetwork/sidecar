@@ -1,0 +1,17 @@
+ur mail forwarding code: enter the code, and forwarding is on
+
+The code came to the address that you named with ur mail forwarding to. It
+counts for an hour and for five tries; after that ask for another.
+
+Options:
+  <code>  the six digits
+
+Examples:
+  ur mail forwarding code 482913
+      forwarding starts
+  ur mail forwarding code 482913 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur mail forwarding to
+  ur mail forwarding

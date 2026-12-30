@@ -25,14 +25,14 @@ const urScriptMailPageCount = 200
 func (self *urScriptMail) Addresses(ctx context.Context) ([]string, error) {
 	ids, burners := &urIdListReply{}, &urBurnerListReply{}
 	params := &urMailNetworkParams{Network: self.network}
-	if err := self.cli.callDaemon(ctx, urMethodIdList, params, false, ids); err != nil {
+	if err := self.cli.callForScript(ctx, urMethodIdList, params, ids); err != nil {
 		return nil, err
 	}
 	addresses := []string{}
 	for _, id := range ids.Addresses {
 		addresses = append(addresses, id.Address)
 	}
-	if err := self.cli.callDaemon(ctx, urMethodBurnerList, params, false, burners); err != nil {
+	if err := self.cli.callForScript(ctx, urMethodBurnerList, params, burners); err != nil {
 		return nil, err
 	}
 	for _, burner := range burners.Burners {
@@ -50,7 +50,7 @@ func (self *urScriptMail) Messages(ctx context.Context, address string, cursor s
 	} else {
 		params.BurnerLabels = []string{address}
 	}
-	if err := self.cli.callDaemon(ctx, urMethodMailList, params, false, page); err != nil {
+	if err := self.cli.callForScript(ctx, urMethodMailList, params, page); err != nil {
 		return nil, "", err
 	}
 	messages := []*urbash.Message{}
@@ -62,7 +62,7 @@ func (self *urScriptMail) Messages(ctx context.Context, address string, cursor s
 
 func (self *urScriptMail) Read(ctx context.Context, id string) ([]byte, error) {
 	reply := &urMailReadReply{}
-	if err := self.cli.callDaemon(ctx, urMethodMailRead, &urMailReadParams{Network: self.network, Id: id}, false, reply); err != nil {
+	if err := self.cli.callForScript(ctx, urMethodMailRead, &urMailReadParams{Network: self.network, Id: id}, reply); err != nil {
 		return nil, err
 	}
 	text := &strings.Builder{}

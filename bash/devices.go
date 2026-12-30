@@ -55,7 +55,7 @@ func (self *script) noteAt(number int) *note {
 	self.noteLock.Lock()
 	defer self.noteLock.Unlock()
 	if number < 0 || len(self.notes) <= number {
-		return &note{source: self.name, line: 1}
+		return &note{source: self.name, line: 1, typed: self.typed}
 	}
 	return self.notes[number]
 }
@@ -67,11 +67,16 @@ func (self *script) place() *note {
 	if made := self.current.Load(); made != nil {
 		return made
 	}
-	return &note{source: self.name, line: 1}
+	return &note{source: self.name, line: 1, typed: self.typed}
 }
 
 // What bash says before a message about a place: what is run, and the line.
-func (self *note) before() string { return fmt.Sprintf("%s: line %d: ", self.source, self.line) }
+func (self *note) before() string {
+	if self.typed {
+		return self.source + ": "
+	}
+	return fmt.Sprintf("%s: line %d: ", self.source, self.line)
+}
 
 // The value of a device, which the interpreter copies into the word around it.
 type deviceValue struct {

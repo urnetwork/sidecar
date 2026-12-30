@@ -33,15 +33,15 @@ func testAttestProductionRelease(deny ...string) *ComputePolicyProductionRelease
 	}
 }
 
-// The first policy's change set with a GPU in the TEE provider's machines, and its disclosure saying whose word puts it
-// there.
+// The first policy's change set with a GPU in the TEE provider's machines, all of it each model's.
 func testAttestGpuChanges() *ComputePolicyChangeSet {
 	changes := testAttestFirstChanges()
 	changes.Roots.NvidiaNras = []string{testAttestMeasured("nras certificate", 32)}
 	profile := changes.Providers[0].Profiles[0]
-	profile.GpuModel, profile.GpuCount = "b200", 1
-	english := changes.Disclosures[0].Disclosure.Locales[0]
-	english.Exposed = append(english.Exposed, attestGpuPlacementNote("teetest").Text)
+	testAttestGiveCard(profile, "1.2.1")
+	for _, model := range changes.Providers[0].Models {
+		model.GpuCount = 1
+	}
 	return changes
 }
 
@@ -404,15 +404,16 @@ func TestPolicyBuilderProductionReleaseCarriesThePendingAuditLine(t *testing.T) 
 	}
 }
 
-// A TEE provider whose machines have GPUs that only its word puts there says so in its disclosure: its English text
-// carries the sentence the apps show beside its models. A machine that names no GPU is not signed at all, whatever the
-// others and the text say: nothing would check the GPU its models run on, and nothing would say so.
-func TestPolicyBuilderProductionReleaseSaysWhatNoGpuCheckShows(t *testing.T) {
+// A TEE provider's disclosure says what is true of its machines' GPUs in the words that the apps show beside its models,
+// the driver's hole and that others have cards in the same machine, and neither once it isn't true. A machine of Chutes'
+// that names no GPU is not signed at all, whatever the others and the text say: nothing would check the GPU its models
+// run on.
+func TestPolicyBuilderProductionReleaseSaysWhatIsTrueOfTheGpus(t *testing.T) {
 	clock := newTestAttestClock(testAttestNow)
 	legacy := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock})
 	production := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock, ProductionRelease: testAttestProductionRelease("FixtureOnlyAlias")})
-	sentence := attestGpuPlacementNote("teetest").Text
-	build := func(says string, gpuCounts ...uint32) []byte {
+	// what the one place that builds may do, without the rule that only Chutes' own lines name an old driver
+	document := func(says []string, driver string, modelCount uint32, gpuCounts ...uint32) []byte {
 		t.Helper()
 		changes := testAttestReleaseChanges()
 		provider := changes.Providers[0]
@@ -420,45 +421,69 @@ func TestPolicyBuilderProductionReleaseSaysWhatNoGpuCheckShows(t *testing.T) {
 		for index, gpuCount := range gpuCounts {
 			profile := testAttestBuildProfile(fmt.Sprintf("teetest-2026.12.%d", index+1), ComputePolicyReviewReproduced, "")
 			if 0 < gpuCount {
-				profile.GpuModel, profile.GpuCount = "b200", gpuCount
+				testAttestGiveCard(profile, "1.2.1")
+				profile.GpuCount, profile.GpuTopology = gpuCount, attestGpuTopologyMpt
 			}
 			provider.Profiles = append(provider.Profiles, profile)
 		}
-		english := changes.Disclosures[0].Disclosure.Locales[0]
-		english.Exposed = slices.DeleteFunc(english.Exposed, func(item string) bool { return item == sentence })
-		if says != "" {
-			english.Exposed = append(english.Exposed, says)
+		for _, model := range provider.Models {
+			model.GpuCount = modelCount
 		}
+		english := changes.Disclosures[0].Disclosure.Locales[0]
+		english.Exposed = append(english.Exposed, says...)
 		built, err := legacy.Build(&ComputePolicyBuildArgs{Changes: changes})
 		if err != nil {
 			t.Fatalf("the synthetic policy did not build: %v", err)
 		}
-		return built.Document
+		for _, profile := range built.Policy.Providers[0].Profiles {
+			if 0 < profile.GpuCount {
+				profile.GpuDriverMin = driver
+			}
+		}
+		encoded, err := computePolicyCanonical(built.Policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
 	}
-	if _, err := production.CheckSignable(build(sentence+" Synthetic text.", 1)); err != nil {
-		t.Errorf("with the sentence: %v", err)
+	const repaired, old = "595.112.13", "595.91.07"
+	driver, shared := attestGpuDriverNote("teetest").Text, attestGpuSharedNote().Text
+	for name, whole := range map[string][]byte{
+		"nothing to say":        document(nil, repaired, 8, 8),
+		"an old driver":         document([]string{driver + " Synthetic text."}, old, 8, 8),
+		"others' cards":         document([]string{shared}, repaired, 1, 8),
+		"both":                  document([]string{shared, driver}, old, 1, 8),
+		"one of two shared out": document([]string{shared}, repaired, 1, 1, 8),
+	} {
+		if _, err := production.CheckProductionRelease(whole); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	for _, test := range []struct {
 		name     string
 		document []byte
 		says     string
 	}{
-		{name: "without it", document: build("", 1), says: "inference:teetest"},
-		{name: "another provider's", document: build(attestGpuPlacementNote("chutes").Text, 1), says: "inference:teetest"},
-		{name: "no GPU, unsaid", document: build("", 0), says: "teetest-2026.12.1 names no GPU"},
-		{name: "no GPU, with the sentence", document: build(sentence, 0), says: "teetest-2026.12.1 names no GPU"},
-		{name: "one machine with a GPU and one with none", document: build(sentence, 1, 0), says: "teetest-2026.12.2 names no GPU"},
+		{name: "an old driver, unsaid", document: document(nil, old, 8, 8), says: "does not say what is true of its machines"},
+		{name: "another provider's driver", document: document([]string{attestGpuDriverNote("chutes").Text}, old, 8, 8), says: "does not say what is true of its machines"},
+		{name: "a driver that has the repair", document: document([]string{driver}, repaired, 8, 8), says: "says what is not true of its machines"},
+		{name: "others' cards, unsaid", document: document([]string{driver}, old, 1, 8), says: "Other customers may use other graphics cards"},
+		{name: "others' cards in no machine", document: document([]string{shared}, repaired, 8, 8), says: "says what is not true of its machines"},
+		{name: "one machine with a GPU and one with none", document: document(nil, repaired, 1, 1, 0), says: "teetest-2026.12.2 names no GPU"},
+		{name: "no GPU", document: document(nil, repaired, 0, 0), says: "teetest-2026.12.1 names no GPU"},
 	} {
-		for check, run := range map[string]func([]byte) (*ComputePolicy, error){"signing": production.CheckSignable, "publishing": production.CheckProductionRelease} {
-			if policy, err := run(test.document); policy != nil || !errors.Is(err, errComputePolicyProductionGpu) || !errors.Is(err, ErrComputePolicyBuildRefused) ||
-				!strings.Contains(err.Error(), test.says) {
-				t.Errorf("%s, %s: %v, wanted %q", check, test.name, err, test.says)
-			}
+		if policy, err := production.CheckProductionRelease(test.document); policy != nil || !errors.Is(err, errComputePolicyProductionGpu) || !errors.Is(err, ErrComputePolicyBuildRefused) ||
+			!strings.Contains(err.Error(), test.says) {
+			t.Errorf("%s: %v, wanted %q", test.name, err, test.says)
 		}
 	}
+	// signing asks the same
+	if _, err := production.CheckSignable(document(nil, repaired, 1, 8)); !errors.Is(err, errComputePolicyProductionGpu) {
+		t.Errorf("signed without the sentence: %v", err)
+	}
 	for _, disclosure := range testDisclosureFixture(t) {
-		if disclosure.Id == "inference:chutes" && !computePolicyExposes(disclosure, attestGpuPlacementNote("chutes").Text) {
-			t.Error("Chutes' own draft leaves the sentence out")
+		if disclosure.Id == "inference:chutes" && !computePolicyExposes(disclosure, attestGpuDriverNote("chutes").Text) {
+			t.Error("Chutes' own draft leaves the driver's sentence out")
 		}
 	}
 }
@@ -475,7 +500,6 @@ func TestPolicyBuilderAuditLineChangesTakeANewVersion(t *testing.T) {
 	dropped := func(change string, version uint32, revision uint32) *ComputePolicyChangeSet {
 		disclosure := testAttestBuildDisclosure("inference:teetest", version, revision, 14, "teetest one")
 		disclosure.Locales[0].Summary = "Synthetic test text, teetest audited."
-		disclosure.Locales[0].Exposed = append(disclosure.Locales[0].Exposed, attestGpuPlacementNote("teetest").Text)
 		return &ComputePolicyChangeSet{Disclosures: []*ComputePolicyDisclosureChange{{Change: change, Disclosure: disclosure}}}
 	}
 	_, err = legacy.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: dropped(ComputePolicyDisclosureWords, 1, 1)})
@@ -547,7 +571,7 @@ func TestPolicyBuilderLabelMovesTakeANewVersion(t *testing.T) {
 
 	fact := relabeled()
 	factText := testAttestBuildDisclosure("inference:teetest", 2, 0, 14, "teetest measured")
-	factText.Locales[0].Exposed = append(factText.Locales[0].Exposed, ComputePolicyExternalAuditLine, attestGpuPlacementNote("teetest").Text)
+	factText.Locales[0].Exposed = append(factText.Locales[0].Exposed, ComputePolicyExternalAuditLine)
 	fact.Disclosures = []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact, Disclosure: factText}}
 	second, err := legacy.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: fact})
 	if err != nil {
@@ -563,7 +587,7 @@ func TestPolicyBuilderLabelMovesTakeANewVersion(t *testing.T) {
 
 	// a provider whose label stays, or one new to the policy, needs no disclosure change
 	unchanged := testAttestReleaseChanges().Providers[0]
-	unchanged.Models = append(unchanged.Models, &ComputePolicyModel{Model: "test-model-8b", ProviderModelId: "chute-test-0002"})
+	unchanged.Models = append(unchanged.Models, &ComputePolicyModel{Model: "test-model-8b", ProviderModelId: "chute-test-0002", GpuCount: unchanged.Models[0].GpuCount})
 	if _, err := legacy.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{unchanged}}}); err != nil {
 		t.Errorf("a provider replaced at its own label: %v", err)
 	}

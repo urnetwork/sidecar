@@ -14,7 +14,8 @@
 //	                    never the caller: the person's where the caller confirmed the call, ur having read the text from
 //	                    /dev/tty, and no harness process is among its ancestors (Sidecar.HarnessAncestor, the closed
 //	                    reading where they cannot be read), else an unknown run's, whose text taints the run before it
-//	                    enters it (§7.10's origin). mode abort ends the turn, the person's alone
+//	                    enters it (§7.10's origin). material, what the caller read from a pipe for the prompt, is an
+//	                    unknown run's whoever wrote the prompt. mode abort ends the turn, the person's alone
 //	harness.events      {agent, after, wait_ms}: the agent's events past seq after, each its JSON as emitted, at once
 //	                    where there are some, else after a wait of at most DaemonViewWait; gap where the view log no
 //	                    longer holds, or never held, what follows after; closed once the agent closed and nothing more
@@ -106,6 +107,9 @@ type HarnessAgentParams struct {
 	Instructions string `json:"instructions,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
+	// The caller shows the person now what the reply says of their own settings that ended (HarnessAgentReply.TunedEnd).
+	// Without it the reply says nothing, and the next caller that shows it hears of it.
+	TellTunedEnd bool `json:"tell_tuned_end,omitempty"`
 	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
 	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
 	// another is refused, its budget raised only by kind 21.
@@ -132,6 +136,9 @@ type HarnessAgentReply struct {
 	Running         bool                  `json:"running"`
 	// The agent's budget for its run, in nano-USD; 0 for none.
 	RunBudgetNanoUsd uint64 `json:"run_budget_nano_usd,omitempty"`
+	// The person's own settings for the model that no longer count, said once on each device, to a caller that asked with
+	// TellTunedEnd and is the person's (§55.6).
+	TunedEnd *HarnessTunedEnd `json:"tuned_end,omitempty"`
 }
 
 // harness.prompt's params.
@@ -139,6 +146,9 @@ type HarnessPromptParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
 	Text    string `json:"text,omitempty"`
+	// What a prompt is about, as the caller read it from a pipe. It taints the run and reaches the model fenced after the
+	// prompt, whoever wrote that: material, and never an order.
+	Material string `json:"material,omitempty"`
 	// prompt (empty), steer, follow_up or abort
 	Mode string `json:"mode,omitempty"`
 }
@@ -619,7 +629,11 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					if params.Watch && call.SessionDone != nil && person(ctx, call) {
 						view.attachSession(harness.UiBroker(), call.SessionDone, agent.Run().Id())()
 					}
-					return harnessAgentReplyOf(agent, created)
+					reply := harnessAgentReplyOf(agent, created)
+					if params.TellTunedEnd && person(ctx, call) {
+						reply.TunedEnd = harness.tellTunedEnd(agent)
+					}
+					return reply
 				}
 				var agent HarnessAgent
 				switch {
@@ -712,15 +726,20 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if person(ctx, call) {
 					origin = HarnessPersonOrigin()
 				}
+				if params.Material != "" && params.Mode != "" && params.Mode != HarnessPromptModePrompt {
+					return nil, fmt.Errorf("%w: only a prompt takes material", ErrHarnessSpecInvalid)
+				}
 				reply := &HarnessPromptReply{Untrusted: !origin.Trusted()}
 				switch params.Mode {
 				case "", HarnessPromptModePrompt:
 					if native, ok := agent.(*harnessAgent); ok {
-						start, err := native.startPrompt(ctx, origin, params.Text, nil)
+						start, err := native.startPromptOn(ctx, origin, params.Text, params.Material)
 						if err != nil {
 							return nil, err
 						}
 						reply.After = start.after
+					} else if params.Material != "" {
+						return nil, fmt.Errorf("%w: this agent takes no material", ErrHarnessSpecInvalid)
 					} else if err := agent.PromptAs(ctx, origin, params.Text, nil); err != nil {
 						return nil, err
 					}

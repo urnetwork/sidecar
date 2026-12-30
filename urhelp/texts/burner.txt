@@ -1,0 +1,28 @@
+ur burner: a separate address for each site, and its login
+
+A burner is an address that you give to one site. Its mail comes to your inbox,
+and when it gets too much you pause or burn it, while your own address stays
+yours. Burner also keeps the login of each site: its password, one-time codes
+and notes. Making or changing an address waits for your approval, which ur asks
+for here where this computer can.
+
+Options:
+  <burner>  a burner, by its address or its label, such as meadow-4821
+  <login>  a saved login, by its address, user name, title or the id that ur burner
+      logins shows
+  --network=<net>  one of your networks, by its name or id. Needed only where this
+      computer is in more than one
+
+Examples:
+  ur burner create shop.example
+      a new address for that shop
+  ur burner ls
+      your burners, and whether each receives
+  ur burner password shop.example
+      shows that login's password on your screen
+  ur burner burn meadow-4821
+      ends an address for good, after your yes
+
+See also:
+  ur mail
+  ur mail codes

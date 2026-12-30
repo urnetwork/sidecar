@@ -59,6 +59,17 @@ func TestSshCommandRouteWaitsForABusyScope(t *testing.T) {
 	}
 }
 
+// What core does a moment after each statement: it has read network's log to its newest one, and installed its access
+// rules and compute policy, with every tier on.
+func testFollowStatements(t *testing.T, core *Sidecar, network *testEnclaveNet) {
+	t.Helper()
+	follower := core.ConfigFollower()
+	follower.Client().position.Set(network.n)
+	if err := follower.aclEngine.Install(testConsentReplayAcl(t, network.log.State()), &AclLocalPolicy{Compute: &AclComputeBlock{}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A member's device whose SSH key stands and which holds its enclave studio's settings, with that enclave's host. Its
 // dial reaches the host.
 func newTestSshCommandCore(t *testing.T) (*Sidecar, *testSshDevices, *sshEnclaveInstance) {
@@ -93,7 +104,7 @@ func newTestSshCommandCore(t *testing.T) (*Sidecar, *testSshDevices, *sshEnclave
 		t.Fatal(err)
 	}
 	testFileSshKey(team, team.sponsorDevice, testConfigId("command key"), signer.public)
-	client.position.Set(team.n)
+	testFollowStatements(t, core, team)
 	devices.server.flow = func(context.Context, net.Conn) (Id, AclSubject, error) {
 		return team.networkId, AclSidecarSubject(team.sponsorDevice.sidecarId), nil
 	}

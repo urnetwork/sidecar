@@ -3,6 +3,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,7 +152,7 @@ func TestUrHarnessSaysWhyThereIsNoModel(t *testing.T) {
 			}
 			continue
 		}
-		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork offers no models") || !strings.Contains(err.Error(), "ur plan connect") {
+		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork offers no models of its own right now.") || !strings.Contains(err.Error(), "ur plan connect") {
 			t.Errorf("no model says %v", err)
 		}
 	}
@@ -176,6 +177,40 @@ func TestUrHarnessConsolePickerRecommendation(t *testing.T) {
 	}
 }
 
+// The console lists the rows ur models does, by their privacy tier, each with its tier once and none of a tier that is off.
+// The source view keeps its own order and groups for the listing's other readers.
+func TestUrHarnessConsolePickerTiers(t *testing.T) {
+	row := func(id string, group string, tier sidecar.ModelTier, refusedBy sidecar.ComputeModelRule) *sidecar.InferPickerRow {
+		return &sidecar.InferPickerRow{Id: id, Name: id, Group: group, Tier: tier, Price: "a price", Privacy: "a holder",
+			Worker: &sidecar.InferModelsEntry{Name: id, Signed: true, Tier: tier, RefusedBy: refusedBy}}
+	}
+	view := &sidecar.InferPicker{Task: sidecar.PickerFiles, Recommendations: []string{"plan"}, Rows: []*sidecar.InferPickerRow{
+		row("plan", "Your plans", sidecar.ModelTierNotPrivate, ""),
+		row("device", "On this device", sidecar.ModelTierEnterprise, ""),
+		row("off", "In verified hardware", sidecar.ModelTierLight, sidecar.ComputeModelRuleTier),
+		row("tee", "In verified hardware", sidecar.ModelTierLight, ""),
+	}}
+	pill := urHarnessConsoleChoiceId{subject: "run", choice: "Model"}
+	input := &urHarnessConsoleInputView{activePill: pill, pills: []urHarnessConsoleChoice{{id: pill}}, focus: urHarnessFocusTakeover}
+	input.installPicker(view, true)
+	want := []string{
+		"› Recommended · plan · Not private · a price · a holder",
+		"  Enterprise privacy · device · a price · a holder",
+		"  Privacy light · tee · a price · a holder",
+		"  Not private · plan · a price · a holder",
+		"  Show all · true",
+	}
+	if shown := input.pickerLayout(urHarnessConsoleSize{columns: 128, rows: 12}).rows[2 : 2+len(want)]; !slices.Equal(shown, want) {
+		t.Fatalf("the console lists\n%s\nwant\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
+	}
+	if rows := input.activeTakeoverRows(); len(rows) != len(want) || rows[1].id.choice != "device" || rows[2].id.choice != "tee" || rows[3].id.choice != "plan" {
+		t.Fatalf("the highlight walks %+v", rows)
+	}
+	if view.Rows[0].Group != "Your plans" || view.Rows[1].Group != "On this device" {
+		t.Fatal("the source view was changed")
+	}
+}
+
 // The signed rating must keep its qualifier on narrow consoles even when a
 // combination has long names and a full price. Never clip it to a bare number.
 func TestUrHarnessConsolePickerNarrow(t *testing.T) {
@@ -195,6 +230,20 @@ func TestUrHarnessConsolePickerNarrow(t *testing.T) {
 	row.Disabled = "No longer available"
 	if line := view.layout(urHarnessConsoleSize{columns: 72, rows: 8}).rows[2]; strings.Contains(line, "14×") {
 		t.Fatalf("unavailable row still has a rating %q", line)
+	}
+	// why a row is greyed stands in the list where the window has room for its name and the reason
+	row.Name, row.Tier, row.Disabled = "local-gemma-4-26b-a4b-off", sidecar.ModelTierEnterprise, "Needs 48 GiB of memory; this laptop has 16"
+	for columns, want := range map[int]string{
+		100: "On this device · local-gemma-4-26b-a4b-off · Needs 48 GiB of memory; this laptop has 16 · ",
+		200: "On this device · local-gemma-4-26b-a4b-off · Enterprise privacy · Local · free · on this device",
+	} {
+		if line := view.layout(urHarnessConsoleSize{columns: columns, rows: 8}).rows[2]; !strings.Contains(line, want) || !strings.Contains(line, row.Disabled) {
+			t.Fatalf("a greyed row in %d columns reads %q", columns, line)
+		}
+	}
+	row.Disabled, row.Connect = "Sign in to ChatGPT to use it", sidecar.PlanIdChatGpt
+	if line := view.layout(urHarnessConsoleSize{columns: 110, rows: 8}).rows[2]; !strings.Contains(line, "-off · Sign in to ChatGPT to use it · ur plan connect chatgpt · ") {
+		t.Fatalf("a greyed row's fix is off the edge: %q", line)
 	}
 }
 

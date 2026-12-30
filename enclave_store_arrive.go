@@ -197,12 +197,21 @@ func (self *Sidecar) takeEnclaveLog(ctx context.Context, component *storageCompo
 	return err
 }
 
-// Whether the store that this device has open only has the network's log on its way in, so that nobody may find it.
+// Whether the store that this device has open only has the network's log on its way in, so that nobody may find it. The copy
+// of a log that went to our servers is marked as arriving too, from the first entry that this store reads on there, and that
+// store still holds what the other devices read here until each repo has moved: it is hidden only while it comes home.
 func (self *Sidecar) storeLogArrives(ctx context.Context, component *storageComponent) bool {
 	service := component.Service()
 	if service == nil {
 		return false
 	}
-	arriving, err := service.ConfigSequencer().Arriving(ctx, service.networkId)
-	return err != nil || arriving
+	checkpoint, err := service.ConfigSequencer().checkpointNow(ctx, service.networkId)
+	if err != nil {
+		return true
+	}
+	if checkpoint.Arriving == nil || !checkpoint.atHosted() {
+		return checkpoint.Arriving != nil
+	}
+	record, err := self.storageStateRecord()
+	return err != nil || record.arrivingAt(self.currentIdentity()) != nil
 }

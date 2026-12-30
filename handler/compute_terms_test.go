@@ -78,6 +78,17 @@ func TestTermsAnswerCarriesTheClauseWhoAndWhen(t *testing.T) {
 			t.Errorf("the accepted row: %v", row)
 		}
 	}
+	// a device of a network whose log is on its own devices reads the terms, and is told that its owner's sign-in accepts
+	sidecarId := operator.Id(sidecar.NewId())
+	device := &ComputeApiCaller{Credential: ComputeApiCredentialSidecar, NetworkId: operator.Id(sidecar.NewId()), SidecarId: &sidecarId, Community: true}
+	for caller, signIn := range map[*ComputeApiCaller]bool{device: true, testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER): false} {
+		if refusal := computeApiTermsRead(caller); refusal != nil {
+			t.Fatalf("a device may not read the terms: %+v", refusal)
+		}
+		if answer := computeTermsAnswerOf(view, caller, false); answer.MayAccept || answer.OwnerSignIn != signIn {
+			t.Errorf("a device, Community %t, reads %+v", caller.Community, answer)
+		}
+	}
 	view.WebSearchClause = nil
 	view.Accepted = []*model.ComputeTerms{}
 	encoded, _ := json.Marshal(computeTermsAnswerOf(view, testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), false))

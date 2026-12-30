@@ -1,0 +1,16 @@
+ur admin directory new: make a new directory after one was deleted
+
+For a Team whose directory somebody deleted, or that never had one. Every
+member's devices announce their runs, agents and repositories in the new one.
+What the old one held is gone, also which repositories were kept out of it, so
+older ones aren't announced until somebody does that. ur asks for your yes.
+
+Examples:
+  ur admin directory new
+      makes it, after your yes
+  ur admin directory new --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur directory
+  ur admin record new

@@ -116,6 +116,8 @@ func (self *ProgramTrigger) occurrences(activated, last, now time.Time) programS
 type programScheduleHistory struct {
 	heads   map[Id]*programScheduleVersion
 	entries map[Id]*programScheduleVersion
+	// what the runners wrote after versions that others overtook, in no line
+	overtaken []*programScheduleVersion
 }
 
 // Keep the activation's signed timestamp, including for a journal entry
@@ -130,7 +132,7 @@ func (self *programScheduleCatalog) history() (*programScheduleHistory, error) {
 	}
 	history := &programScheduleHistory{heads: heads, entries: map[Id]*programScheduleVersion{}}
 	// a version that can only stop its schedule is evidence of nothing
-	line, _ := self.lines()
+	line, _, overtaken := self.lines()
 	for _, v := range line {
 		if v.writtenMillis <= 0 || v.body.GetLastTimeMillis() < 0 {
 			return nil, ErrProgramStandingHistoryUnproved
@@ -143,7 +145,23 @@ func (self *programScheduleCatalog) history() (*programScheduleHistory, error) {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 	}
+	for _, v := range overtaken {
+		if at := v.body.GetLastTimeMillis(); 0 < v.writtenMillis && at <= v.writtenMillis && recordIdOf(v.body.GetRunnerSidecarId()) == v.writer {
+			history.overtaken = append(history.overtaken, v)
+		}
+	}
 	return history, nil
+}
+
+// The time up to which head's schedule has had its runs. One that another change overtook had its run too.
+func (self *programScheduleHistory) lastTime(head *programScheduleVersion) time.Time {
+	last := head.body.GetLastTimeMillis()
+	for _, v := range self.overtaken {
+		if bytes.Equal(v.body.GetScheduleId(), head.body.GetScheduleId()) {
+			last = max(last, v.body.GetLastTimeMillis())
+		}
+	}
+	return time.UnixMilli(last)
 }
 
 // Check the exact approval lineage. A changed trigger or runner requires
@@ -217,6 +235,13 @@ func (self *programScheduleHistory) usage(program Id, now time.Time, ended func(
 				// running row, so the earliest claim determines its UTC day.
 				counts[id] = day.Year() == written.Year() && day.YearDay() == written.YearDay()
 			}
+		}
+	}
+	for _, v := range self.overtaken {
+		id := recordIdOf(v.body.GetLastRunId())
+		if _, held := counts[id]; !held && recordIdOf(v.body.GetProgramId()) == program && v.body.GetLastOutcome() == ProgramScheduleRunning {
+			written := time.UnixMilli(v.writtenMillis).UTC()
+			counts[id] = day.Year() == written.Year() && day.YearDay() == written.YearDay()
 		}
 	}
 	count := 0

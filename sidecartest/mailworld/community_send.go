@@ -16,6 +16,8 @@
 //	quiet    the router answers STARTTLS's 220 only once its quiet time has passed on the world's clock, which nothing
 //	         else moves while a pass runs: RunOnce runs the pass in the background and moves the clock to each wait the
 //	         router arms at its quiet time, until the pass ends
+//	hold     with no device serving the router holds the handshake for a woken receiver (§15.6): RunOnce moves the clock
+//	         through the hold too, from find to find, to its end
 //
 // Who sends is another network's sidecar: mail from another URnetwork network, Community or not, travels as internet
 // mail through smtpedge and mxedge (§22.8's FS-137 row), and this world's receiver, D, takes it as it takes any
@@ -100,8 +102,8 @@ func (self *MailCommunitySendWorld) Outcome(message *sidecar.SmtpOutboundMessage
 	return self.Send.Outcome(message, self.Domain)
 }
 
-// One outbox pass of the sending host (the file header's quiet row): the clock moved to each STARTTLS quiet time the
-// router arms while it runs, and to each find of a handshake it holds for a receiver that isn't online, and nothing else.
+// One outbox pass of the sending host (the file header's quiet and hold rows): the clock moved to each STARTTLS quiet
+// time the router arms while it runs and to each find of its wake hold, and nothing else.
 func (self *MailCommunitySendWorld) RunOnce() *sidecar.SmtpOutboxPass {
 	t := self.Community.t
 	t.Helper()
@@ -118,18 +120,23 @@ func (self *MailCommunitySendWorld) RunOnce() *sidecar.SmtpOutboxPass {
 	}()
 	stepTimeout := self.Community.Mail.settings.StepTimeout
 	deadline := time.After(stepTimeout)
+	// the first miss of the session the router serves now, where it finds no receiver
+	first := self.Community.missCount()
 	for {
+		changed := self.Community.notifier.watch()
 		pending, added := clock.WatchTimers()
 		quietAt := clock.Now().Add(quiet)
+		findTime, _, held := self.Community.holdFindTime(first)
 		for _, at := range pending {
-			if at.Equal(quietAt) {
+			quietEnds := at.Equal(quietAt)
+			if quietEnds {
+				first = self.Community.missCount()
+			}
+			if quietEnds || held && at.Equal(findTime) {
 				clock.AdvanceTo(at)
 				deadline = time.After(stepTimeout)
 				break
 			}
-		}
-		if _, moved := self.Community.Mail.stepWakeHold(); moved {
-			deadline = time.After(stepTimeout)
 		}
 		select {
 		case result := <-done:
@@ -138,6 +145,7 @@ func (self *MailCommunitySendWorld) RunOnce() *sidecar.SmtpOutboxPass {
 			}
 			return result.pass
 		case <-added:
+		case <-changed:
 		case <-deadline:
 			t.Fatalf("the sending host's pass never ended; %s", self.Community.snapshot())
 			return nil

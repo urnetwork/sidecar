@@ -25,7 +25,8 @@ const (
 )
 
 // The vector policy at version, with Chutes' signed line where chutes is set: a copy of the fixture's TEE provider under
-// Chutes' slug, pinning one synthetic model, with its own profile and disclosure.
+// Chutes' slug, pinning one synthetic model on one card of a machine of eight with the driver that Chutes' machines have,
+// with its own profile and disclosure.
 func testInferModelsTeePolicyDocument(t *testing.T, version int, chutes bool) []byte {
 	t.Helper()
 	versioned := testAttestPolicyVersion(t, version)
@@ -53,12 +54,14 @@ func testInferModelsTeePolicyDocument(t *testing.T, version int, chutes bool) []
 		t.Fatal(err)
 	}
 	joining["id"] = "chutes"
-	joining["models"] = []map[string]string{{"model": testInferModelsTeeJoinModel, "provider_model_id": testInferModelsTeeJoinPin}}
+	joining["models"] = []map[string]any{{"model": testInferModelsTeeJoinModel, "provider_model_id": testInferModelsTeeJoinPin, "gpu_count": 1}}
 	profiles, ok := joining["profiles"].([]any)
 	if !ok || len(profiles) != 1 {
 		t.Fatal("the synthetic TEE provider has no single profile")
 	}
-	profiles[0].(map[string]any)["id"] = "chutes-2026.12.1"
+	profile := profiles[0].(map[string]any)
+	profile["id"], profile["gpu_topology"], profile["gpu_driver_min"] = "chutes-2026.12.1", attestGpuTopologyMpt, "595.91.07"
+	profile["gpu_vbios_releases"] = []map[string]string{{"version": "97.00.88.00.0f", "release": "1.2.1"}}
 	providers = append(providers, joining)
 	if document["providers"], err = json.Marshal(providers); err != nil {
 		t.Fatal(err)

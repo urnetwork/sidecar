@@ -135,6 +135,26 @@ func TestProgramPackActAnswersAMovedImport(t *testing.T) {
 	}
 }
 
+// A Start past the plan's enclaves offers the idle import to stop also where that one, or the one to start, moved under the
+// read of its page: the refusal alone would leave the person to find out which to stop. One that never stands still is not
+// offered.
+func TestProgramPackStopFirstReadsAMovedImport(t *testing.T) {
+	limit := &EnclaveLimitError{Reason: EnclaveLimitReasonEnclaves}
+	for _, moves := range []int{0, 1, 2, 99} {
+		settings, live := testImportLive(t, nil)
+		name, stop := live.saved[0].Reference.Name, testImportAction(t, settings, "stop")
+		settings.ImportHost, settings.ImportReadRetryWait = &importMovingFixture{importLiveFixture: live, moves: moves}, 0
+		offer, err := settings.stopFirst(t.Context(), name, name, limit)
+		if moves < settings.ImportReadTryMaxCount && (err != nil || offer.Live.StopFirst == nil ||
+			*offer.Live.StopFirst != (ProgramImportStopFirst{Input: name, Review: stop.Review}) || offer.Live.Log != limit.Error()) {
+			t.Errorf("moved %d times under its read: %+v, %v", moves, offer, err)
+		}
+		if settings.ImportReadTryMaxCount <= moves && (offer != nil || err != error(limit)) {
+			t.Errorf("an import that never stands still: %+v, %v", offer, err)
+		}
+	}
+}
+
 // The personal service of a device whose Get leaves an import with a live page, which moves under its first read.
 type importAnswerFixture struct {
 	*importSetupFixture

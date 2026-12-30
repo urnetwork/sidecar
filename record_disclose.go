@@ -563,14 +563,11 @@ func (self *RecordDisclosure) recordAct(ctx context.Context, logId Id, body *pro
 	if confirmed {
 		source = RecordSourceApprover
 	}
-	refs, err := record.writer.Append(&RecordDraft{Kind: RecordKindDisclosure, Source: source, NoSession: true, Body: body, LogId: &logId})
+	err := record.appendLanded(ctx, &RecordDraft{Kind: RecordKindDisclosure, Source: source, NoSession: true, Body: body, LogId: &logId})
 	if errors.Is(err, ErrRecordRouteNoLog) {
 		return false, fmt.Errorf("%w: %v", ErrRecordDisclosureNoRecord, err)
 	}
-	if err != nil {
-		return false, err
-	}
-	return false, record.Land(ctx, refs)
+	return false, err
 }
 
 // Builds the packet for args and files its record first: when this returns nil the log holds the act, and the caller

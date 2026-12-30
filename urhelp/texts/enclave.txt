@@ -1,0 +1,27 @@
+ur enclave: sealed computers in the cloud where agents can work
+
+An enclave is a rented machine in protected hardware, whose owner can't read
+what runs on it. Agents there have a shell, work on after you close your
+computer, and act only within your rules. Your compute balance pays by the
+hour. ur asks you in the terminal before it starts, changes or removes one.
+
+Options:
+  <name>  the enclave's name, as ur enclave ls shows it
+  --reserve-month  set the price of 30 days aside, so that it goes on; what is
+      left comes back when you stop it. An indexer does this by itself
+  --no-reserve-month  pay by the hour from the balance
+
+Examples:
+  ur enclave create --machines
+      the machines there are, and their prices
+  ur enclave create build --shape=cpu-2 --provider=cathedral
+      an enclave named build, after your yes
+  ur enclave attach build
+      talk to an agent there
+  ur enclave stop build
+      stops it, and keeps its settings
+
+See also:
+  ur harness
+  ur compute
+  ur cloud

@@ -298,6 +298,9 @@ func (self *RecordReader) forgetRead(log *recordReadLog) {
 	log.mergeSourceLogIds = map[Id]Id{}
 	log.partialVersions = nil
 	log.programHealth = programHealthProof{}
+	if log.hidden != nil {
+		log.hidden.again = nil
+	}
 	log.complete = false
 	log.searchChangedWithLock()
 }

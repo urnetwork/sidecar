@@ -16,7 +16,10 @@ func (self *StorageMoves) LookFor(ctx context.Context, direction StorageHomeDire
 	if self.homeMover == nil {
 		return &StorageHomeLook{Direction: direction, Blocked: StorageMoveBlockedRefused}, nil
 	}
-	if migration := self.open(); migration.home() && migration.Home.part() {
+	if migration := self.open(); migration.home() && migration.Home.part() ||
+		// everything went to our servers, and the store here is only cleaned up, which may take days. Nothing goes out of it to
+		// another device any more, and nothing comes back into it before
+		migration != nil && migration.toServers() && migration.shownState() == SidecarMigrationDone {
 		return &StorageHomeLook{Direction: direction, Blocked: StorageMoveBlockedBusy}, nil
 	}
 	look, err := self.homeMover.Look(ctx, direction)
@@ -46,6 +49,7 @@ func (self *StorageMoves) LookFor(ctx context.Context, direction StorageHomeDire
 // Whether a yes to a is one to b: the same way, the same store, the same devices.
 func storageHomeLooksEqual(a *StorageHomeLook, b *StorageHomeLook) bool {
 	return a.Direction == b.Direction && storageSameStore(a.Source, b.Source) && a.NeedsSecond == b.NeedsSecond &&
+		slices.Equal(a.DeletedRepoIds, b.DeletedRepoIds) &&
 		slices.EqualFunc(a.Places, b.Places, func(a *StorageHomePlace, b *StorageHomePlace) bool {
 			return a.ClientId == b.ClientId && a.Name == b.Name && a.Enclave == b.Enclave &&
 				a.EndsMs == b.EndsMs && storageStaysEqual(a.Stays, b.Stays)
@@ -179,6 +183,10 @@ func (self *StorageMoves) stepHome(job *storageMoveJob, engine *StorageMigration
 	wait, needNanoUsd, err = self.runStep(job, engine, migration, files)
 	switch {
 	case err == nil || errors.Is(err, errStorageMoveStopped):
+	case errors.Is(err, errStorageWholeStillFreeing):
+		// the store here isn't ready for it, and neither our servers nor the person have a part in that: the page goes on
+		// saying what is done
+		return StorageMoveWaitNone, 0, nil
 	case errors.Is(err, errStorageHomeAgain):
 		return StorageMoveWaitServer, 0, nil
 	case errors.Is(err, ErrStorageStoreUnreachable):

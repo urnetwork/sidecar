@@ -331,6 +331,7 @@ func (self *harnessCodexLink) begin(text string, turn *harnessDrivenTurn) (<-cha
 		if err != nil {
 			self.finish(turn, fmt.Errorf("codex did not start the turn: %s", harnessCut(harnessDrivenLine(turn.agent.run.checkedText(err.Error())), harnessDrivenQuestionCharCount)))
 		} else {
+			turn.took()
 			self.stateLock.Lock()
 			if self.turn == turn {
 				stop = self.stopping

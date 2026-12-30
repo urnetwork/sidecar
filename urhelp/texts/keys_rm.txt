@@ -1,0 +1,17 @@
+ur keys rm: remove one of your keys
+
+Asks for your yes, then for the presence key of this device, which has to have
+one of its own. What the key signed so far stays valid.
+
+Options:
+  <key_id>  the id that ur keys ls shows first on each line
+
+Examples:
+  ur keys rm 5d41402abc4b2a76b9719d911017c592
+      removes this key, after your yes
+  ur keys rm 5d41402abc4b2a76b9719d911017c592 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur keys ls
+  ur keys add-presence

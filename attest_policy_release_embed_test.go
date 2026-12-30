@@ -45,11 +45,27 @@ func TestComputePolicyBuildReadsItsServingPath(t *testing.T) {
 	if computePolicyStagingBuild {
 		want = "https://apt.ur.io/compute/policy/staging/v1"
 	}
-	settings := DefaultAttestSettings()
-	if !slices.Equal(settings.FetchBaseUrls, []string{want}) {
-		t.Errorf("this build reads %q, want %q", settings.FetchBaseUrls, want)
+	if urls := computePolicyDefaultBaseUrls(false); !slices.Equal(urls, []string{want}) {
+		t.Errorf("this build reads %q, want %q", urls, want)
 	}
-	if _, err := NewComputePolicyHttpSource(want, nil, settings); err != nil {
+	if _, err := NewComputePolicyHttpSource(want, nil, DefaultAttestSettings()); err != nil {
+		t.Error(err)
+	}
+}
+
+// A Sidecar with the default settings has no place to fetch a policy from in this program, as in any that go test built, so
+// no test asks the real host by rendering a request to approve or by asking for support.
+func TestDefaultSidecarOfATestFetchesNoPolicy(t *testing.T) {
+	core := newSidecarBase(nil, DefaultSidecarSettings())
+	attest, err := newComputeAttest(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(core.settings.Attest.FetchBaseUrls) != 0 || len(attest.fetcher.sources) != 0 {
+		t.Fatalf("it fetches from %q, %d sources", core.settings.Attest.FetchBaseUrls, len(attest.fetcher.sources))
+	}
+	testStandInsOnly(t)
+	if err := attest.fetcher.Fetch(t.Context()); err != nil {
 		t.Error(err)
 	}
 }

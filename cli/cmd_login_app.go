@@ -16,11 +16,17 @@
 // asked this daemon. Another program of the person's could say the same, and would gain a question. With --replace and
 // with --separate nothing is asked.
 //
-// An invite leads to a Team, so it asks nothing either. Where the app set this computer up, ur says before the sign-in
+// An invite leads to a Team, so it asks nothing either. Where this computer has a network, ur says before the sign-in
 // uses the invitation what becomes of it, by the start of the log that the link names:
 //
 //	beside_app    another network than the app's: the app keeps its own, and ur joins the Team beside it
 //	app_network   the app's own network, where ur works already: the invitation isn't used
+//	waits         one of ur's own that isn't signed in may be the link's: its log can't be read here, as where its keys
+//	              are lost, or it is the link's and this device was removed from it. A sign-in could be refused then once it
+//	              has used the invitation, so the person signs that network in or out first
+//
+// One of ur's own that waits to be signed in and follows the link's log is the one that the sign-in then goes to, and
+// beside one that follows another the Team is joined (enrollTarget).
 
 package cli
 
@@ -54,6 +60,7 @@ const (
 	// for an invite alone
 	urLoginAppBeside  = "beside_app"
 	urLoginAppNetwork = "app_network"
+	urLoginAppWaits   = "waits"
 )
 
 type urLoginAppParams struct {
@@ -78,6 +85,9 @@ var (
 		"has another version, update the older one. Then run ur login again")
 	errUrInviteAppNetwork = errors.New("the link is for the network that the URnetwork app has set up on this computer, so the " +
 		"invitation wasn't used. ur works in that network already. ur status says whether this device still waits to be let in")
+	errUrInviteWaits = errors.New("this computer has a network that isn't signed in, and the link may be for that one, so the " +
+		"invitation wasn't used. ur status names it. Sign in to it first with ur login, or sign it out with ur logout. Then run " +
+		"the same command again")
 )
 
 func init() {
@@ -147,18 +157,28 @@ func (self *urDaemonNetwork) loginApp(ctx context.Context, params *urLoginAppPar
 	return &urLoginAppReply{State: urLoginAppEmpty}, nil
 }
 
-// What the app's network here is to the invite whose link names the log that starts with genesisSha256.
+// What the networks here are to the invite whose link names the log that starts with genesisSha256.
 func urLoginAppOfInvite(hosted []sidecar.DaemonNetwork, genesisSha256 []byte) *urLoginAppReply {
 	reply := &urLoginAppReply{}
 	for _, network := range hosted {
 		state := network.Sidecar.Status().State
-		if !network.Sidecar.Paired() || state == sidecar.SidecarStateUnenrolled || state == sidecar.SidecarStateRevoked {
+		signedIn := state != sidecar.SidecarStateUnenrolled && state != sidecar.SidecarStateRevoked
+		leads := urInviteLeadsTo(network.Sidecar, genesisSha256)
+		if network.Sidecar.Paired() {
+			if signedIn && leads {
+				return &urLoginAppReply{State: urLoginAppNetwork}
+			}
+			if signedIn && reply.State == "" {
+				reply.State = urLoginAppBeside
+			}
 			continue
 		}
-		if urInviteLeadsTo(network.Sidecar, genesisSha256) {
-			return &urLoginAppReply{State: urLoginAppNetwork}
+		if signedIn {
+			continue
 		}
-		reply.State = urLoginAppBeside
+		if _, err := network.Sidecar.LogAnchor(); err != nil && !leads || leads && state == sidecar.SidecarStateRevoked {
+			reply.State = urLoginAppWaits
+		}
 	}
 	return reply
 }
@@ -197,6 +217,8 @@ func urLoginThroughApp(ctx context.Context, cli *urCli, options docopt.Opts, inv
 		return useUrApp(ctx, cli, params)
 	case urLoginAppNetwork:
 		return false, errUrInviteAppNetwork
+	case urLoginAppWaits:
+		return false, errUrInviteWaits
 	case urLoginAppBeside:
 		cli.printf("The URnetwork app keeps its own network on this computer, and ur joins the team beside it, as one device of the " +
 			"team. ur then has more than one network here: --network=<name> says which one a command is for.\n")

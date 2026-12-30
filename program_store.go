@@ -205,24 +205,37 @@ type programSaveTerms struct {
 // Every version ends here, so what one takes of the person is asked here: with no lock
 // held, once everything else allows the write, and never again after a lost race.
 func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, error) {
+	ref, write, err := self.ask(ctx, args, review)
+	if err != nil || write == nil {
+		return ref, err
+	}
+	return write(ctx)
+}
+
+// put up to the person's answer: the version's entry where nothing of it is theirs to confirm, which is written by then,
+// and otherwise the write of what they confirmed. That one is refused where the version comes out as another by the time
+// it runs.
+func (self *ProgramStore) ask(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, func(context.Context) (*RecordEntryRef, error), error) {
 	var saving *harnessSaving
 	if args != nil && args.save != "" {
 		saving = &harnessSaving{save: args.save, accepts: args.accepts}
 	}
 	gate, err := self.saver.openHarnessSave(saving)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrProgramConfirmationRequired, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrProgramConfirmationRequired, err)
 	}
 	ref, terms, err := self.putAtHead(ctx, args, review, gate, nil)
 	if err != nil || terms == nil {
-		return ref, err
+		return ref, nil, err
 	}
 	saving.content, saving.facts = terms.content, terms.facts
 	if err := gate.confirm(ctx, terms.vaultId); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ref, _, err = self.putAtHead(ctx, args, review, gate, terms)
-	return ref, err
+	return nil, func(ctx context.Context) (*RecordEntryRef, error) {
+		ref, _, err := self.putAtHead(ctx, args, review, gate, terms)
+		return ref, err
+	}, nil
 }
 
 // putConfirmed, all of it again where another entry of this writer's, as one of a run at work, took the head between
@@ -266,6 +279,7 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, nil, err
 	}
+	self.record.sealBacklog(ctx)
 	var previous *Program
 	var priorHealth *ProgramVersion
 	self.record.programWriteLock.Lock()

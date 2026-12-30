@@ -1,5 +1,3 @@
-//go:build !ios_extension && !sidecar_http
-
 // A member's role change and its cosigns on the test network and the act harness: which statement gives each role and
 // how many admins sign it, what is refused before anything is signed, and at k = 2 the proposal another admin's device
 // reads, cosigns once, and only while it does what the person was shown.

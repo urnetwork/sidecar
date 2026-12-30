@@ -14,6 +14,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"net/mail"
 	"slices"
 	"strings"
@@ -182,6 +183,14 @@ func (self *MailClient) askSpamModel(ctx context.Context, judge mailSpamJudge, m
 			self.changedMailBlocks()
 		}
 	}()
+	vault, err := self.Vault()
+	if err != nil {
+		return err
+	}
+	book, err := vault.blockBook(ctx)
+	if err != nil {
+		return err
+	}
 	// one that can't be read holds up no other
 	var readErr error
 	answered := false
@@ -197,6 +206,16 @@ func (self *MailClient) askSpamModel(ctx context.Context, judge mailSpamJudge, m
 		}
 		// no model reads a code or a link that signs somebody in (harness_mail_signin.go), whatever the switch for agents says
 		if signIn := MailSignInClassify(read.Entry.GetFrom(), read.Entry.GetSubject(), read.Text, read.Entry.GetOneTimeCode()); signIn.Class != MailSignInNone {
+			self.spam.limit(ref.Id)
+			continue
+		}
+		// nor a list's that the person keeps, which only the message itself names
+		kept, err := self.spamListKept(ctx, book.decisions, ref, read)
+		if err != nil {
+			readErr = err
+			continue
+		}
+		if kept {
 			self.spam.limit(ref.Id)
 			continue
 		}
@@ -226,6 +245,63 @@ func (self *MailClient) askSpamModel(ctx context.Context, judge mailSpamJudge, m
 		return readErr
 	}
 	return nil
+}
+
+// Whether a message is of a list that the person keeps in Block Wizard, held to the rule of a Keep at ingest (§15.9):
+// a signature aligned with its one From address passed at reception. Without one, anybody could name a kept list.
+func (self *MailClient) spamListKept(ctx context.Context, decisions map[string]*mailBlockDecision, ref MailMessageRef, read *MailReadResult) (bool, error) {
+	keeps := func(list string) bool {
+		record := decisions[mailBlockSender{Kind: "list", Value: list}.key()]
+		if record == nil {
+			return false
+		}
+		record = record.effective()
+		return record.Finished != 0 && record.Card.Decision == "keep"
+	}
+	sender, err := mail.ParseAddress(read.Entry.GetFrom())
+	if err != nil {
+		return false, nil
+	}
+	address, domain := mailBlockAddress(sender.Address)
+	if address == "" {
+		return false, nil
+	}
+	_, parts, err := self.bound()
+	if err != nil {
+		return false, err
+	}
+	content, _, err := parts.store(read.RepoId).ReadBlob(ctx, MailMessagePath(ref.Month, ref.Id), int64(self.settings.ReadMaxByteCount))
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer content.Close()
+	// what reception sealed stands before the message's own bytes
+	size := int64(read.Entry.GetSize())
+	offset := content.Size() - size
+	limit := DefaultMailParseSettings().HeaderMaxByteCount
+	if size <= 0 || offset <= 0 || int64(limit) < offset {
+		return false, nil
+	}
+	header, err := mailUnsubscribeHeader(io.NewSectionReader(content, offset, size), limit)
+	if err != nil || len(header.Values("From")) != 1 {
+		return false, nil
+	}
+	if !slices.ContainsFunc(header.Values("List-Id"), func(value string) bool {
+		list := mailBlockList(self.settings.Vault.blockSettings(), value)
+		return list != "" && keeps(list)
+	}) {
+		return false, nil
+	}
+	prefix := make([]byte, offset)
+	if _, err := content.ReadAt(prefix, 0); err != nil {
+		return false, err
+	}
+	// a list's Keep asks for no DMARC pass, so the passes count whatever it came to
+	passes, _ := mailUnsubscribeSealedPasses(prefix)
+	return slices.ContainsFunc(passes, func(pass mailUnsubscribeSigner) bool { return mailBlockAligned(pass.domain, domain) }), nil
 }
 
 // Whether the model may still say something of a message: it is in the Inbox folder, the person neither opened it nor

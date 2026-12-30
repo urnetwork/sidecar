@@ -7,7 +7,8 @@
 // with. The device asks AMD and Google itself, and no cache of ours.
 //
 // Milan's reports can be forged by whoever holds the machine, so such a VM holds an enclave only where a custodian is
-// named for it: Google Cloud, in the person's own project. cloud_enclave_aws_custody_test.go has AWS's.
+// named for it: Google Cloud, in the person's own project. The same chip on AWS in a region whose country the device
+// doesn't know, where nobody is named, is refused.
 //
 // computetest's FakeGce stands for Google and for the release; no release publishes its measurements yet, and none of
 // this reaches Google.
@@ -18,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/google/go-tpm/tpm2/transport"
 
@@ -140,14 +140,14 @@ func fs145GoogleCard(world *fs145World, name string) *Step {
 // INTEGRATION.md TEE-10, step 3: her enclave on a Milan machine in her own Google Cloud project passes at the family's
 // lowest firmware and names its custodian, on the sheet, on its card and in her list. Under that custodian every other
 // rule stands: firmware Google did not endorse, another image, firmware below the floor or without its mitigation, SMT,
-// another VM's evidence and no evidence are each refused by name, the VM deleted. A Milan chip on AWS in a region
-// where nobody is named is refused. The device's daemon restarts before the refusal restartAt counts from 0, and never for one past
-// them.
+// another VM's evidence and no evidence are each refused by name, the VM deleted. A Milan chip on AWS in a region of no
+// country the device knows, where nobody is named (§4.3.1's first row), is refused. The device's daemon restarts before
+// the refusal restartAt counts from 0, and never for one past them.
 func Tee10MilanCustodian(net *Net, restartAt int) *Schedule {
 	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
 	world.offer = func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
 		fs145OfferGoogleSnp(world, policy, settings)
-		delete(settings.Cloud.Enclave.AwsRegionPlaces, fs145UnnamedRegion)
+		fs145OfferRegion(settings, sidecar.CloudAws, tee10UnplacedRegion)
 	}
 	steps := []*Step{
 		fs145Setup(world),
@@ -166,7 +166,7 @@ func Tee10MilanCustodian(net *Net, restartAt int) *Schedule {
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultSmt, check: sidecar.AttestTeeCheckPlatformInfo}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{copiedOf: "milan", check: sidecar.AttestTeeCheckBinding}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{plain: true}},
-		{cloud: sidecar.CloudAws, fault: fs145Fault{family: sidecar.ComputePolicyAmdMilan, region: fs145UnnamedRegion, check: sidecar.AttestTeeCheckPolicy}},
+		{cloud: sidecar.CloudAws, fault: fs145Fault{family: sidecar.ComputePolicyAmdMilan, region: tee10UnplacedRegion, check: sidecar.AttestTeeCheckPolicy}},
 	} {
 		if index == restartAt {
 			steps = append(steps, fsCloudDo("device", world.fsCloudWorld, func(context.Context) error {
@@ -189,8 +189,8 @@ func Tee10MilanCustodian(net *Net, restartAt int) *Schedule {
 // (DESIGN-COMPUTE §4.3.1).
 const tee12ConcernRegion = "asia-east2"
 
-// INTEGRATION.md TEE-12, step 3: a custodian whose evidence places it in a country of concern is refused. The one
-// custodian a device reads evidence of is Google Cloud in the person's own project, so this wizard also offers a region
+// INTEGRATION.md TEE-12, step 3: a custodian whose evidence places it in a country of concern is refused. A device reads
+// evidence of a custodian in the person's own cloud alone, here Google Cloud's, so this wizard also offers a region
 // in Hong Kong, which no build's does. In the plan's own region her enclave is admitted under Google Cloud. In Hong Kong
 // the same machine, whose evidence is as sound, is refused by the rule, which names no place, and its VM deleted, each
 // time she asks. One more is then admitted in the plan's own region. Her daemon restarts before the checkpoint restartAt
@@ -199,10 +199,7 @@ func Tee12CustodianPlace(net *Net, restartAt int) *Schedule {
 	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
 	world.offer = func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
 		fs145OfferGoogleSnp(world, policy, settings)
-		offer := settings.Cloud.Clouds[sidecar.CloudGcp]
-		for kind, regions := range offer.KindRegions {
-			offer.KindRegions[kind] = append(slices.Clone(regions), tee12ConcernRegion)
-		}
+		fs145OfferRegion(settings, sidecar.CloudGcp, tee12ConcernRegion)
 		settings.Cloud.Enclave.GcpRegionPlaces[tee12ConcernRegion] = sidecar.CloudRegionPlace{Country: "HK"}
 	}
 	restart := func(checkpoint int) *Step {

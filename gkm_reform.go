@@ -221,6 +221,9 @@ type gkmVerifiedForm struct {
 	auth *bridge.AuthPin
 	// Present for a cross-log merge.
 	moved *GkmMovedLadder
+	// of a moved form nobody vouches for (ErrGkmMovedFormUnvouched): its pin is retained, and the signer might form the
+	// group there
+	allowedAtPin bool
 }
 
 // A Signed GroupForm of the repo, verified under its signer's admitted key and held to its shape. Who may sign one
@@ -262,10 +265,15 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 			return nil, err
 		}
 		if err := gkmMovedFormAllowed(state, at, repoId, signerId, signed, moved); err != nil {
-			if _, given := hostedMergeEntryIn(state, moved.SourceGenesis); at != nil || given {
+			if _, given := hostedMergeEntryIn(state, moved.SourceGenesis); given {
 				return nil, err
 			}
-			// no entry names the store: a later generation may vouch for it (§11.13.1's vouch row, gkm_moved_vouch.go)
+			form.allowedAtPin = at != nil && GkmFormSignerAllowed(at, repoId, signerId) == nil
+			if at != nil && !form.allowedAtPin {
+				return nil, err
+			}
+			// no entry names the store: a later generation may vouch for it (§11.13.1's vouch row, gkm_moved_vouch.go),
+			// as one has to once a base passes the pin, so what a device answers doesn't turn on what it retains
 			unvouched = true
 		}
 		if at != nil {
@@ -704,6 +712,9 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
 			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
 			signed, err := client.placedServiceForm(ctx, self.repoId, Id{})
+			if args.Resume && IsGkmStatus(err, http.StatusNotFound) {
+				return Id{}, fmt.Errorf("%w: no re-form of the repo stands to resume: %w", ErrGkmKeyMissing, err)
+			}
 			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}
@@ -731,7 +742,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 	moved := args.moved
 	for record == nil || record.phase == gkmReformPhasePosting {
 		if record == nil {
-			record, err = self.draftReform(state, moved)
+			record, err = self.draftReform(ctx, state, moved)
 			if err != nil {
 				return Id{}, err
 			}
@@ -873,7 +884,7 @@ func (self *gkmGroupManager) resumeReformInFlow(ctx context.Context, state GkmAu
 // state, so its signer rule is held there, where every member judges it (gkmJudgeFormSigner): a redraft after an
 // outrun drafts at a newer state than the call's first check, which may no longer allow this device, an owner-bound
 // repo's list having dropped it since, say (QD-1191).
-func (self *gkmGroupManager) draftReform(state GkmAuthView, moved *GkmMovedLadder) (*gkmReformRecord, error) {
+func (self *gkmGroupManager) draftReform(ctx context.Context, state GkmAuthView, moved *GkmMovedLadder) (*gkmReformRecord, error) {
 	client := self.client
 	if state.Repo(self.repoId) == nil {
 		return nil, fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
@@ -883,7 +894,7 @@ func (self *gkmGroupManager) draftReform(state GkmAuthView, moved *GkmMovedLadde
 	}
 	if moved == nil {
 		// another log's ladder goes up by a form that says so alone
-		if err := self.checkRecordsLog(state); err != nil {
+		if err := self.checkRecordsLog(ctx, state); err != nil {
 			return nil, err
 		}
 	}
@@ -1258,6 +1269,9 @@ func (self *gkmGroupManager) adoptOwnReform(state GkmAuthView, record *gkmReform
 func (self *gkmGroupManager) takeForm(state GkmAuthView, form *gkmVerifiedForm, carried bool) error {
 	client := self.client
 	if carried {
+		if err := self.dropOtherLogWait(); err != nil {
+			return err
+		}
 		if err := client.args.Secrets.Delete(gkmLogRecordName(self.repoId)); err != nil {
 			return err
 		}
@@ -1387,7 +1401,7 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 	if newest == nil || wantGroupId != pins.groupId {
 		return refuse(GkmRefusalChain, 0, Id{}, "the repo's newest GroupForm does not re-form the group this device holds")
 	}
-	if err := self.checkFormLog(state, carried); err != nil {
+	if err := self.checkFormLog(ctx, state, carried); err != nil {
 		return false, err
 	}
 	// the pin never falls: a re-former that held fewer generations than this device cannot carry it over

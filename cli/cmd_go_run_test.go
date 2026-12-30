@@ -70,6 +70,7 @@ func (self *testUrGoApps) Call(ctx context.Context, method string, params any, c
 		Cursor         string               `json:"cursor"`
 		DeviceId       *sidecar.Id          `json:"device_id"`
 		Digest         string               `json:"digest"`
+		Sha256         string               `json:"sha256"`
 		PermissionKeys []string             `json:"permission_keys"`
 		PermissionKey  string               `json:"permission_key"`
 		Answer         *sidecar.GoAppAnswer `json:"answer"`
@@ -122,7 +123,7 @@ func (self *testUrGoApps) Call(ctx context.Context, method string, params any, c
 		}
 		reply.Review = self.review
 	case sidecar.DaemonMethodGoAppsRun:
-		self.calls = append(self.calls, strings.Join(append([]string{method, asked.Digest}, asked.PermissionKeys...), " "))
+		self.calls = append(self.calls, strings.Join(append([]string{method, asked.Digest + asked.Sha256}, asked.PermissionKeys...), " "))
 		self.app.Runs = []*sidecar.GoAppRunView{{ThisDevice: true, DeviceName: "studio", State: sidecar.GoAppStateRunning}}
 		self.started(run())
 		self.change()
@@ -295,10 +296,10 @@ func TestUrGoRunAsksOnTheTerminal(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitFailed || len(apps.callsOf("goapps.run")) != 0 {
 		t.Errorf("without a terminal: exit %d, calls %q", code, apps.callsOf("goapps."))
 	}
-	// an agent's program sees no review and has no digest to send
+	// an agent's program sees no review and has no digest to send: it names the file
 	apps.isAgent = true
 	apps.started = func(run *sidecar.GoAppRunView) { run.State = sidecar.GoAppStateFinished }
-	if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitOk || !slices.Equal(apps.callsOf("goapps.run"), []string{"goapps.run "}) {
+	if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitOk || !slices.Equal(apps.callsOf("goapps.run"), []string{"goapps.run " + apps.app.File.Sha256}) {
 		t.Errorf("an agent's: exit %d, calls %q, %s", code, apps.callsOf("goapps."), stderr)
 	}
 }

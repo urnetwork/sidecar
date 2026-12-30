@@ -1197,10 +1197,14 @@ func TestDefaultSocketSettingsMatchDesign(t *testing.T) {
 		ReceiverMaxStreams:      16,
 	}
 	got := *DefaultSidecarSettings().Sockets
-	forward, share, listeners := got.Forward, got.Share, got.Listeners
-	got.Forward, got.Share, got.Listeners = nil, nil, nil
+	forward, share, listeners, names := got.Forward, got.Share, got.Listeners, got.Names
+	got.Forward, got.Share, got.Listeners, got.Names = nil, nil, nil, nil
 	if got != want {
 		t.Errorf("%+v, want %+v", got, want)
+	}
+	// a page's Worker alone is held to names, which TestDefaultsAreTheLegs has
+	if worker := sidecarSettingsLeg == sidecarLegWorker; (names != nil) != worker {
+		t.Errorf("held to the names %+v, a page's Worker: %t", names, worker)
 	}
 	// the listeners list's readings (socket_listeners.go)
 	if listeners == nil || *listeners != *DefaultSidecarSocketListenersSettings() {

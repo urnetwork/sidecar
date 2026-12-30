@@ -149,6 +149,7 @@ func newTestGivenFolderWorld(t *testing.T) *testGivenFolderWorld {
 	t.Helper()
 	world := &testGivenFolderWorld{t: t, sidecar: newTestSidecar(t), phone: &testGivenFolderPhone{files: map[string]string{}},
 		gate: &testGivenFolderGate{t: t, says: true, ended: map[string]*SidecarOutcome{}}}
+	// the list is kept in the device's own store, which opens once the device is in a network
 	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	world.sidecar.instance, world.sidecar.networkId = instance, &testNetworkId
 	t.Cleanup(world.sidecar.SetGivenFolderAccess(world.phone))

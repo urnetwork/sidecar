@@ -1,0 +1,15 @@
+ur skills read: one of ur's own skills, whole
+
+An agent reads a skill when its task needs it. They come with this ur.
+
+Options:
+  <name>  the skill's name, such as sidecar
+
+Examples:
+  ur skills read sidecar
+      that skill
+  ur skills read sidecar --json
+      the same, for a program
+
+See also:
+  ur skillhub show

@@ -15,7 +15,7 @@ func TestPageLeavesOutWhatItCantDo(t *testing.T) {
 	}
 	state := &SidecarStorageState{}
 	hosted := false
-	state.readHosted(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted, StorageMoveOpen: true})
+	state.readHosted(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted, StorageMoveOpen: true}, true)
 	if !state.CanMoveToHosted {
 		t.Error("the move isn't offered")
 	}

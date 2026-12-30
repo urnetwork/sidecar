@@ -1,0 +1,26 @@
+ur ssh: open a shell in one of your cloud computers
+
+For a cloud computer that your agents work in, an enclave. ur checks that it is
+the right one, shows its key and asks you, each time. With a command it runs
+that alone and ends with its status. Nothing has to be set up, and no key is
+kept in a file.
+
+Options:
+  <host>  the cloud computer's name, as ur enclave ls shows it, or with its network
+      as <host>.<net>
+  --user=<user>  agent, or root, which needs this computer's unlock too; agent if
+      left out
+  --network=<net>  its network, where the name doesn't say it
+  <command>  one command, in quotes; a shell if left out
+
+Examples:
+  ur ssh builder
+      a shell in builder, after your yes
+  ur ssh builder.plum-home "df -h /"
+      one command there
+  ur ssh builder --user=root
+      a shell as root, after your unlock
+
+See also:
+  ur enclave
+  ur harness

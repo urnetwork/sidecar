@@ -1,0 +1,25 @@
+ur threads: what is still open: questions, work, and what isn't saved
+
+Agents ask you things, leave work on a branch, and report problems. ur keeps
+each as a thread until you finish or drop it, over all of your devices, so that
+nothing is forgotten. This lists them by project, each with its id, and says
+what on this computer isn't saved yet.
+
+Options:
+  <id>  the thread, by the id that ur threads shows first on each line
+  add | remove  keep an eye on a folder of this computer for open work, or no longer;
+      ur asks you first
+  <dir>  that folder
+
+Examples:
+  ur threads
+      everything that is open
+  ur threads finish 01a2c0c8cf40cc73c0355bf388cf31d4
+      answers a question, or brings its work to an end
+  ur threads add lantern
+      watches the folder lantern too
+
+See also:
+  ur harness
+  ur program
+  ur approvals

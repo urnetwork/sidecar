@@ -43,9 +43,11 @@ type Sidecar struct {
 	// The Sidecars of the other networks that the same daemon hosts, whose runs may stand above a caller of this one
 	// (record_run_beside.go). The daemon alone writes it.
 	hostedBeside atomic.Pointer[[]*Sidecar]
-	host         SidecarHost
-	settings     *SidecarSettings
-	log          Logger
+	// Repos of the network's came to the hosted store, which the key upkeep waits on.
+	hostedReposCame storageReposCame
+	host            SidecarHost
+	settings        *SidecarSettings
+	log             Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
@@ -62,6 +64,11 @@ type Sidecar struct {
 	// back yet.
 	idleLocked bool
 	resumes    bool
+	// How often this network was locked, whatever locked it (keychainClosed).
+	lockCount atomic.Uint64
+	// Each names the harness of an open session that this device offers, "" for none: one for each host of such sessions
+	// (harness_attached_keychain.go).
+	offeredHarnesses CallbackList[func() string]
 	// Under stateLock: what each ends as the network ends here for good (onNetworkEnd).
 	networkEnds []func()
 	// The requests that a take back of a lasting approval waits on in this process (finishStandingEnd).
@@ -271,8 +278,8 @@ type Sidecar struct {
 	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
-	// A logout installed the client's token itself, no client running, and the run loop starts none until it ended: one
-	// that fails to start takes the token away again (identity_logout.go).
+	// A logout holds the client's token itself, no client running, and the run loop starts none until it ended. A start
+	// that was under way leaves the token where it fails (identity_logout.go, dropStartToken).
 	signingOut bool
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
@@ -308,6 +315,8 @@ type Sidecar struct {
 	storageCopying      sidecarPart
 	// this device's copy of what starts the enclave that holds the network's storage (enclave_store_reopen_kept.go)
 	enclaveHolding sidecarPart
+	// an agents' enclave's stores on its sponsor's vault (enclave_daemon.go)
+	enclaveSponsor sidecarPart
 }
 
 // A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar
@@ -409,10 +418,19 @@ type ApprovalEarlierAct struct {
 	approvalId Id
 }
 
+// A yes of the person's that holds for the rest of a session, as an action that asks for one names it to the gate
+// (record_approval_session.go): which earlier requests asked for the same.
+type ApprovalSessionYes interface {
+	// Whether action, which a request of runId asked for, asks for this yes too: of the same session, for the same thing.
+	AsksSame(runId Id, action *protocol.CanonicalAction) bool
+}
+
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
 	mayReserve func(Id) bool
+	// The same before an effect whose use was reserved earlier runs again. An outcome that stands is answered without it.
+	mayRetry func(Id) bool
 	// Additional local refusal before a person is asked, for an effect that would refuse whatever they answered. Not
 	// consulted where a decision or a use of this action stands already. Never authorizes. Nil asks.
 	mayAsk func(context.Context) error
@@ -457,6 +475,9 @@ type SidecarAction struct {
 	// The agent's own words about the action, filed as ApprovalRequest.summary and shown to an approver as
 	// untrusted text, never as the action (D-MCP-17). Empty for none.
 	Summary string
+	// Set for an action that asks for a yes to the rest of its session: the gate files no second request beside one that
+	// waits for the same yes, and answers ErrApprovalSessionYes once it is given. Never authorizes. Nil files one each time.
+	SessionYes ApprovalSessionYes
 	// The component's effect, live and set by the caller, which Authorize runs once its use is reserved, or at
 	// once under a standing grant (plan-MCP-effect-seam). The gate refuses an action without one.
 	Effect SidecarEffect
@@ -649,6 +670,9 @@ var ErrSidecarEffectNotDone = errors.New("the effect did not happen")
 type ApprovalPendingError struct {
 	// The request the decision will name, which a person sees in `ur approve`.
 	ApprovalId Id
+	// The request is another action's of the same session, which waits for the yes that this one needs too
+	// (SidecarAction.SessionYes): its decision spends nothing here, and the action is presented again after it.
+	Shared bool
 }
 
 // Names the request and nothing of the action.
@@ -737,6 +761,9 @@ const (
 	SidecarEventStorage SidecarEventKind = "storage"
 	// SidecarStatus.DeviceLimit is another now.
 	SidecarEventDeviceLimit SidecarEventKind = "device_limit"
+	// This device took a newer compute policy (DESIGN-COMPUTE §5.4): what is shown of its disclosures, and a waiting
+	// request that one of them opens, is read again. No component raises it on a leg that holds no policy.
+	SidecarEventComputePolicyChanged SidecarEventKind = "compute_policy_changed"
 )
 
 // The zone watch's alarm (D-TRUST-9; DNS-M5-22): a record the device did not request, or resolvers that disagree.

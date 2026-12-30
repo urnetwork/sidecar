@@ -45,7 +45,7 @@ var (
 	// An amend of a commit a remote-tracking ref already holds.
 	ErrGitAmendPushed = errors.New("git: the commit is in the remote's history already; amend only commits not yet pushed")
 	// A commit with no committer: the bundled git commits only as this sidecar's client.
-	ErrGitCommitNoCommitter = errors.New("git: no committer: the bundled git commits as this sidecar's client alone")
+	ErrGitCommitNoCommitter = errors.New("git: no committer: a commit is made as this device in your network, so sign in first with ur login")
 	// Nothing to commit: the index holds HEAD's tree.
 	ErrGitCommitNothing = errors.New("git: nothing to commit")
 	// An amend while a merge waits on its commit.

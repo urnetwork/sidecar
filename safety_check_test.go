@@ -10,25 +10,40 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The sidecar of a member whose device may let the check decide: one that reads its network's signed config, with a
-// record that reads their vault.
-func newTestSafetyCheckSidecar(t *testing.T) *Sidecar {
+// The component as every compute Sidecar registers it.
+func testSafetyRegistration() *sidecarComputeRegistration {
+	return newSidecarComputeRegistration(safetyComponentName, newSafetyComponent, func(component *SafetyComponent) { component.Close() })
+}
+
+// Gives core's record the members and vaults of state, as a network's follower does, so that the component knows whose
+// device it runs on. The component ends with the test.
+func bindTestSafetyVault(t *testing.T, core *Sidecar, state *ConfigState) {
 	t.Helper()
-	registerTestConfigAclCompiler(t)
-	world := newTestMemberConfigCore(t, `{"version":1}`, clockOrReal(nil),
-		newSidecarComputeRegistration(safetyComponentName, newSafetyComponent, func(component *SafetyComponent) { component.Close() }))
-	record, err := world.core.Record()
+	record, err := core.Record()
 	if err != nil {
 		t.Fatal(err)
 	}
-	record.Bind(nil, func() RecordAuthView { return NewRecordAuthView(world.config.log.State()) })
-	// the check asks the device's own follower whether it may decide for its member
-	world.core.configFollower.Store(world.core.MemberReplica().follower)
-	return world.core
+	record.Bind(nil, func() RecordAuthView { return newConfigRecordAuth(state, time.UnixMilli(state.timeMs)) })
+	component, err := core.Safety()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(component.Close)
+}
+
+// An owner's own device, whose network's signed state says that it may approve for them: what the check asks first.
+func newTestSafetyCheckSidecar(t *testing.T) *Sidecar {
+	t.Helper()
+	registerTestConfigAclCompiler(t)
+	core := newTestMemberConfigCore(t, `{"version":1}`, RealClock{}, testSafetyRegistration()).core
+	core.configFollower.Store(core.MemberReplica().follower)
+	bindTestSafetyVault(t, core, core.ConfigFollower().VerifiedState())
+	return core
 }
 
 // A phone's store over manifest, with nothing on disk.

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -147,5 +149,45 @@ func TestAclGrantRefileReapplicationRetiresThePredecessor(t *testing.T) {
 	}
 	if ruled, spent := aclGrantRefileRows(rows, activate.GetGrantId()); ruled || !spent {
 		t.Errorf("re-applied without its rule: the successor ruled %t, spent %t", ruled, spent)
+	}
+}
+
+// The log counts a person's Suspend from team_roles on alone, as for everything else it judges (logDeny). Before that a
+// re-file is judged as if nobody were suspended: a suspended person's device re-files, and still counts as a second
+// holder of the name. From then on the device is out of both.
+func TestAclGrantRefileCountsAPersonsSuspendFromTeamRolesOn(t *testing.T) {
+	world := newAclGrantFileWorld(t)
+	cast, fixture := world.cast, world.cast.fixture
+	// a device's row names its member, as every admission writes it: a person's Suspend stops their devices by it
+	fixture.admission(cast.laptop).Row.MemberId, fixture.admission(cast.stranger).Row.MemberId = cast.member.Bytes(), cast.strangerUser.Bytes()
+	predecessorId := world.publishActivate.GetGrantId()
+	statement, _ := world.refileStatement(t, predecessorId, fixture.state(t).grantRule(predecessorId).expiresMs)
+
+	alone := proto.Clone(fixture.rows).(*protocol.AclRows)
+	fixture.rule([]Id{fixture.sidecarAtom(cast.stranger)}, []*protocol.AclTarget{{PublicName: aclGrantFileHost}, {PublicName: aclGrantFileSocket}},
+		protocol.AclAction_ACL_ACTION_PUBLISH, protocol.AclAction_ACL_ACTION_LISTEN)
+	shared := proto.Clone(fixture.rows).(*protocol.AclRows)
+	for _, c := range []struct {
+		name      string
+		rows      *protocol.AclRows
+		suspended Id
+		before    bool
+		from      bool
+	}{
+		{name: "nobody suspended", rows: alone, before: true, from: true},
+		{name: "the publisher's person suspended", rows: alone, suspended: cast.member, before: true},
+		{name: "a second publisher", rows: shared},
+		{name: "a second publisher whose person is suspended", rows: shared, suspended: cast.strangerUser, from: true},
+	} {
+		fixture.rows = proto.Clone(c.rows).(*protocol.AclRows)
+		if c.suspended != (Id{}) {
+			fixture.rows.Suspensions = append(fixture.rows.Suspensions, &protocol.AclSuspension{Subject: c.suspended.Bytes(), SuspendId: aclTestSuspendId(c.name)})
+		}
+		for features, takes := range map[AuthFeature]bool{0: c.before, AuthFeatureTeamRoles: c.from} {
+			_, err := aclTestLogState(t, fixture, features).CheckStatement(statement, &aclTestSpendCheck{})
+			if takes && err != nil || !takes && !errors.Is(err, ErrConfigAuthority) {
+				t.Errorf("%s, features %d: %v, want the re-file taken %t", c.name, features, err, takes)
+			}
+		}
 	}
 }

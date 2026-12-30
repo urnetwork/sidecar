@@ -43,8 +43,8 @@
 //	           a push there would name an old tip the ref never had, which stops every reader at it
 //	           412 PATH_EPOCH is the sender's retoken, a first push planned again; SEGMENT_STALE, SEGMENT_GONE,
 //	           SLOT_STALE, TIME_STALE and GATE_CLOSED build again under a new push id, at most PushRebuildCount
-//	           times; 412 PATH_EPOCH_DUE, a mapper's block, waits as WritePaths does, ErrEvsPathEpochDue past its
-//	           bound; any other refusal is the caller's
+//	           times, after SEGMENT_GONE with no other ref's entry cited; 412 PATH_EPOCH_DUE, a mapper's block,
+//	           waits as WritePaths does, ErrEvsPathEpochDue past its bound; any other refusal is the caller's
 //
 // Under a general repo's prefix write rules a shared ref's update passes this device's own check before anything is
 // planned (DESIGN-DETAILS 8.2.5's prefix check, 16.2.7; QD-801), so its push passes 8.2.7's prefix line at every reader:
@@ -262,6 +262,9 @@ func evsGitPublish(ctx context.Context, args *EvsGitPublishArgs, open func(ctx c
 			}
 		case (evsNeedsRebuild(err) || errors.Is(err, errEvsPlanEpochMoved) || errors.Is(err, errEvsRetokenSealsAgain)) &&
 			rebuilds < repo.client.settings.PushRebuildCount:
+			if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE) {
+				update.citeNothing()
+			}
 			rebuilds += 1
 		default:
 			return nil, err
@@ -927,6 +930,15 @@ func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion ui
 		PushId: pushId, Version: reply.GetVersion(), Shape: git.GetShape(), Flags: self.flags, Commits: self.commitOids,
 		Sources: git.GetSources(), Base: self.base, HistoryBlobCount: historyCount,
 	}, nil
+}
+
+// Has every later attempt write its files as fresh checkpoints, none on another ref's entry: evs refused a citation,
+// since the entry moved on after the plan read it (DESIGN-DETAILS 8.2.4's reuse row), and names no path with that
+// refusal. The same citation again could be refused as often as the update is built.
+func (self *evsGitPublishUpdate) citeNothing() {
+	for _, change := range self.changes {
+		change.ReuseRefId, change.ReuseWhole = nil, false
+	}
 }
 
 // An import push's EvsImport (DESIGN-DETAILS 8.2.6, QD-603): the push's new tip, the SHA-256 over its carried commit

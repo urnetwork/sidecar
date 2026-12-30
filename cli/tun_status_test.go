@@ -296,7 +296,7 @@ func TestUrBashIfconfigWithoutANetwork(t *testing.T) {
 	}).socketPath
 	cli, stdout, stderr := newTestUrCli(socketPath)
 	cli.settings.ScriptTemporary = t.TempDir()
-	if code := cli.main(t.Context(), []string{"ur", "bash", "ifconfig"}); code != 1 || stdout.Len() != 0 || stderr.String() != "ifconfig: no network: enroll one with ur login\n" {
+	if code := cli.main(t.Context(), []string{"ur", "bash", "ifconfig"}); code != 1 || stdout.Len() != 0 || stderr.String() != "ifconfig: nobody is signed in on this computer yet: run ur login\n" {
 		t.Errorf("exit %d, printed %q, said %q", code, stdout, stderr)
 	}
 }

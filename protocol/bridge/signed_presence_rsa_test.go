@@ -103,7 +103,7 @@ func TestPresenceRsaKeyTakesOneForm(t *testing.T) {
 	statement := testActStatements(1)[0]
 	proof := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody).
 		sign(t, key, testProofPurpose, testProofType, testBody)
-	countersigned := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(t, key, nil))[0]
+	countersigned := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(key, nil))[0]
 	for name, refusedKey := range refused {
 		if err := CheckPresencePublicKey(SignedKeyAlgWebAuthnRs256, refusedKey); !errors.Is(err, ErrSignedKey) {
 			t.Errorf("%s: %v", name, err)
@@ -132,7 +132,7 @@ func testRsaCountersigned(
 	key *rsa.PrivateKey,
 	sign func(signedData []byte) ([]byte, error),
 ) *Signed {
-	signed := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(t, key, nil))[0]
+	signed := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(key, nil))[0]
 	clientDataHash := sha256.Sum256(signed.Webauthn.ClientDataJson)
 	signature, err := sign(slices.Concat(signed.Webauthn.AuthenticatorData, clientDataHash[:]))
 	if err != nil {
@@ -261,8 +261,8 @@ func TestPresenceRsaSignatureOfAnotherKeyIsRefused(t *testing.T) {
 	statement := testActStatements(1)[0]
 	key, publicKey := testRsaKey(t)
 	otherKey, otherPublicKey := testOtherRsaKey(t)
-	signed := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(t, key, nil))[0]
-	otherSigned := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(t, otherKey, nil))[0]
+	signed := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(key, nil))[0]
+	otherSigned := testCountersignedAct(t, []*testActStatement{statement}, testWebAuthnPresenceCheck(otherKey, nil))[0]
 	for name, err := range map[string]error{
 		"another key's signature under the record's":   verifyPresenceCountersign(otherSigned, statement.purpose, SignedKeyAlgWebAuthnRs256, publicKey, origins),
 		"the record's key's signature under another's": verifyPresenceCountersign(signed, statement.purpose, SignedKeyAlgWebAuthnRs256, otherPublicKey, origins),

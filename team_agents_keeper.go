@@ -4,11 +4,13 @@
 //
 //	shown     a session that its person shows to the team is announced again within DirectoryRunsSettings.RenewInterval
 //	          while it is open here. One that isn't lapses, and is there again once it is open
-//	granted   a yes to a request that this device filed becomes access once the request's own bytes are presented again
-//	          (record_gate.go). That is done as soon as the decision is read here, and at each start for one that came
-//	          while the device was off
+//	granted   a yes to a request that this device filed, for a session or for a port of another device
+//	          (listeners_access.go), becomes access once the request's own bytes are presented again (record_gate.go).
+//	          That is done as soon as the decision is read here, and at each start for one that came while the device was
+//	          off
 //	answers   what is kept for an access that ended goes (harness_guest_answer.go)
-//	links     one management link to each device whose session this person uses, closed after teamAgentLinkIdle
+//	links     one management link to each device whose session this person uses, closed after teamAgentLinkIdle. In ur
+//	          daemon each control connection has its own, by the person's permission (daemon_team_agents_link.go)
 //
 // A device that shows nothing and waits for nothing asks the clock for nothing. Safe for concurrent use.
 
@@ -52,7 +54,7 @@ type teamAgents struct {
 	fileLock sync.Mutex
 
 	stateLock sync.Mutex
-	links     map[Id]*teamAgentLink
+	links     map[teamAgentLinkKey]*teamAgentLink
 	// the approved requests whose access isn't there yet, by request
 	tries map[Id]*teamAgentTry
 	// the gate whose decisions are listened to, and the end of that
@@ -67,6 +69,33 @@ type teamAgentTry struct {
 	next  time.Time
 	// its access stood already at the last one
 	held bool
+}
+
+// A link's device, and the person's permission that it was opened by: nil for an app's own, which needs none.
+type teamAgentLinkKey struct {
+	device Id
+	permit *harnessLinkPermit
+}
+
+// Nobody gave the connection that asks this computer's unlock for links to the session's device.
+var errTeamAgentLinkClosed = errors.New("the way to this session opens with this computer's unlock")
+
+// The permission that stands for links to a teammate's device, nil for none.
+type teamAgentPermits func(ctx context.Context, device Id) *harnessLinkPermit
+
+// The context key of a call's teamAgentPermits.
+type teamAgentPermitsKey struct{}
+
+// ctx, in which each link to a teammate's device is opened by a permission of permits and by nothing else: ur daemon's
+// (daemon_team_agents_link.go). An app that runs its own core needs none.
+func withTeamAgentPermits(ctx context.Context, permits teamAgentPermits) context.Context {
+	return context.WithValue(ctx, teamAgentPermitsKey{}, permits)
+}
+
+// Whether a permission for links to device stands in ctx. Never where links need none.
+func teamAgentPermitted(ctx context.Context, device Id) bool {
+	permits, ok := ctx.Value(teamAgentPermitsKey{}).(teamAgentPermits)
+	return ok && permits(ctx, device) != nil
 }
 
 // The link to one device, held while it is opened.
@@ -90,7 +119,7 @@ func init() {
 
 // A keeper that starts its loop once the sidecar has an identity.
 func newTeamAgents(sidecar *Sidecar) (*teamAgents, error) {
-	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
+	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[teamAgentLinkKey]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
 		store: func() (SidecarStore, error) { return sidecar.LocalStore().Directory(teamAgentsName, teamAgentsName) }}
 	keeper.ctx, keeper.cancel = context.WithCancel(sidecar.ctx)
 	keeper.workers.Add(1)
@@ -126,12 +155,12 @@ func (self *teamAgents) tell() {
 // Ends the component, waiting for its worker.
 func (self *teamAgents) end() {
 	self.cancel()
-	links, unwatch := func() (map[Id]*teamAgentLink, func()) {
+	links, unwatch := func() (map[teamAgentLinkKey]*teamAgentLink, func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
 		links, unwatch := self.links, self.unwatch
-		self.links, self.unwatch, self.gate = map[Id]*teamAgentLink{}, nil, nil
+		self.links, self.unwatch, self.gate = map[teamAgentLinkKey]*teamAgentLink{}, nil, nil
 		return links, unwatch
 	}()
 	if unwatch != nil {
@@ -181,7 +210,7 @@ func (self *teamAgents) pass(ctx context.Context) time.Duration {
 	self.watchGate()
 	present, err := self.presentGranted(ctx)
 	if err != nil && ctx.Err() == nil {
-		self.sidecar.log.Warningf("[team]an approved request for a session gives no access yet: %v", err)
+		self.sidecar.log.Warningf("[team]an approved request gives no access yet: %v", err)
 	}
 	if answers, err := self.sidecar.guestAnswers(); err == nil {
 		if _, err := answers.waiting(); err != nil {
@@ -259,16 +288,25 @@ func (self *Sidecar) teamAgentRunStart(agentId Id) *DirectoryRunStart {
 // Runs call on the management link to device, opened where none stands. A call that fails ends the link; it isn't tried
 // again, since the other side may have taken it.
 func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx context.Context, session *HarnessRemoteSession) error) error {
+	key := teamAgentLinkKey{device: device}
+	if permits, ok := ctx.Value(teamAgentPermitsKey{}).(teamAgentPermits); ok {
+		if key.permit = permits(ctx, device); key.permit == nil {
+			return errTeamAgentLinkClosed
+		}
+	}
 	link := func() *teamAgentLink {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {
 			return nil
 		}
-		link := self.links[device]
+		link := self.links[key]
 		if link == nil {
 			link = &teamAgentLink{}
-			self.links[device] = link
+			self.links[key] = link
+			if key.permit != nil {
+				context.AfterFunc(key.permit.life, func() { self.drop(key, link) })
+			}
 		}
 		return link
 	}()
@@ -284,8 +322,16 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 	if link.session == nil {
 		// the link outlives this call, and its opening doesn't
 		opened, closeLink := context.WithCancel(self.ctx)
+		if key.permit != nil {
+			// it ends with its permission, also while it is opened or used
+			kept, end := context.AfterFunc(key.permit.life, closeLink), closeLink
+			closeLink = func() {
+				kept()
+				end()
+			}
+		}
 		stop := context.AfterFunc(ctx, closeLink)
-		session, requested, err := self.sidecar.requestedDeviceManagement(opened, "device:"+device.String())
+		session, requested, err := self.sidecar.requestedDeviceManagement(opened, key.permit, "device:"+device.String())
 		if !stop() && err == nil && session != nil {
 			session.Close()
 			err = ctx.Err()
@@ -309,6 +355,20 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 		link.endWithLock()
 	})
 	return nil
+}
+
+// Forgets a link whose permission ended, and closes it.
+func (self *teamAgents) drop(key teamAgentLinkKey, link *teamAgentLink) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.links[key] == link {
+			delete(self.links, key)
+		}
+	}()
+	link.lock.Lock()
+	defer link.lock.Unlock()
+	link.endWithLock()
 }
 
 // Closes the link to a teammate's session and stops its idle timer. The caller holds the lock.
@@ -427,10 +487,10 @@ func (self *teamAgents) filed() (*ApprovalInbox, []*StoredApprovalRequest, error
 	return gate.Inbox(), requests, err
 }
 
-// Presents each approved request again, which files its grant, and answers when the next one is due, 0 for never. The
-// ledger's own rows wake the keeper, so one that gave no access waits, each time longer, however often this is called.
+// Presents each approved request for a session or a port again, which files its grant, and answers when the next one is
+// due, 0 for never.
 func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, error) {
-	inbox, requests, err := self.filed()
+	inbox, sessions, err := self.filed()
 	if err != nil {
 		// no gate stands yet: its installation asks for the next pass
 		return 0, nil
@@ -440,6 +500,34 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 		// nor a policy: its first entry does
 		return 0, nil
 	}
+	again, err := self.presentApproved(inbox, filer, sessions, func(request *StoredApprovalRequest) (*SidecarOutcome, error) {
+		return self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
+	})
+	_, ports, portsErr := self.sidecar.filedPortRequests()
+	if portsErr != nil {
+		return again, errors.Join(err, portsErr)
+	}
+	ports = slices.DeleteFunc(ports, func(request *StoredApprovalRequest) bool {
+		if waits, err := teamAgentGrantWaits(inbox, request, false, clockOrReal(self.sidecar.clock).Now()); err != nil || !waits {
+			return false
+		}
+		forward, err := self.sidecar.personPortRequest(request)
+		return err == nil && forward == nil
+	})
+	portsAgain, portsErr := self.presentApproved(inbox, filer, ports, func(request *StoredApprovalRequest) (*SidecarOutcome, error) {
+		return nil, self.sidecar.presentPortRequest(ctx, request)
+	})
+	if again == 0 || 0 < portsAgain && portsAgain < again {
+		again = portsAgain
+	}
+	return again, errors.Join(err, portsErr)
+}
+
+// Presents each approved one of requests, and answers when the next is due, 0 for never. The ledger's own rows wake the
+// keeper, so one that gave no access waits, each time longer, however often this is called. present answers what is known
+// of the grant's entry, nil for nothing, which says why one isn't there yet.
+func (self *teamAgents) presentApproved(inbox *ApprovalInbox, filer *AclGrantFiler, requests []*StoredApprovalRequest,
+	present func(request *StoredApprovalRequest) (*SidecarOutcome, error)) (time.Duration, error) {
 	again, errs := time.Duration(0), []error{}
 	for _, request := range slices.Backward(requests) {
 		approvalId, now := request.ApprovalId(), clockOrReal(self.sidecar.clock).Now()
@@ -460,7 +548,7 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 			next.next = now.Add(teamAgentTryWaitOf(next.count))
 			// kept first: what this files wakes the keeper before it returns
 			self.tried(approvalId, next)
-			err := self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
+			outcome, err := present(request)
 			if waits, statusErr := teamAgentGrantWaits(inbox, request, held, now); statusErr != nil {
 				err = errors.Join(err, statusErr)
 			} else if !waits {
@@ -470,6 +558,9 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 			}
 			if err == nil {
 				err = errors.New("the network's log hasn't confirmed it")
+				if outcome != nil && outcome.Err != nil {
+					err = fmt.Errorf("%w: %w", err, outcome.Err)
+				}
 			}
 			errs = append(errs, fmt.Errorf("try %d, the next in %s: %w", next.count, teamAgentTryWaitOf(next.count), err))
 			try = next

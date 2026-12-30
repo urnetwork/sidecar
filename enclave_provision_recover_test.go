@@ -693,3 +693,106 @@ func TestEnclaveStartDesignatesOnlyWhereNoneWas(t *testing.T) {
 		}
 	}
 }
+
+// Puts an incarnation that ran before the one that was cut off, and returns it.
+func (self *testEnclaveCutOff) ranBefore(t *testing.T) *EnclaveProvisionState {
+	t.Helper()
+	read, err := self.store.Read(t.Context(), self.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, ranId := read.File.Incarnations[0], testConfigId("the incarnation that ran")
+	ran := *last
+	ran.Step, ran.SidecarId = EnclaveStepRunning, &ranId
+	_, args := testEnclaveBootstrap(t)
+	args.Incarnation = last.Incarnation + 1
+	bootstrap, err := NewEnclaveBootstrap(args, self.store.settings.Formats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last.Incarnation, last.Bootstrap = args.Incarnation, bootstrap
+	read.File.Incarnations = []*EnclaveProvisionState{&ran, last}
+	if _, err := self.store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	hash := EnclaveBootstrapSha256(bootstrap)
+	self.view.Incarnation, self.view.BootstrapSha256 = args.Incarnation, hash[:]
+	return &ran
+}
+
+// Whether the settings say that the newest start let nothing in, with ran standing as before it.
+func (self *testEnclaveCutOff) settled(t *testing.T, ran *EnclaveProvisionState) bool {
+	t.Helper()
+	read, err := self.store.Read(t.Context(), self.enclaveId)
+	if err != nil || len(read.File.Incarnations) != 2 {
+		t.Fatal(read, err)
+	}
+	last := read.File.Incarnations[1]
+	target, _, err := enclaveRanTarget(read.File, self.store.settings)
+	stands := err == nil && target == EnclaveLifecycleTarget{EnclaveId: self.enclaveId, Incarnation: ran.Incarnation, SidecarId: *ran.SidecarId}
+	if stands != (last.SidecarId == nil) || stands && (EnclaveStepVerified < last.Step || last.Tries != 1 || last.EffectKey == "") {
+		t.Fatalf("the settings hold %+v, and %+v stands, %v", last, target, err)
+	}
+	return stands
+}
+
+// §11.10: a start that failed past its admission, as one whose key to join was lost does, is made again. So once its
+// guest is revoked the enclave stands as before it. One that may have run stays as it is.
+func TestEnclaveStartThatFailedPastItsAdmissionIsSettled(t *testing.T) {
+	failed, stopped := protocol.EnclaveState_ENCLAVE_STATE_FAILED, protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+	for _, test := range []struct {
+		step    int
+		state   protocol.EnclaveState
+		failure string
+		settled bool
+	}{
+		{step: EnclaveStepVerified, state: failed, settled: true},
+		{step: EnclaveStepAdmitted, state: failed, settled: true},
+		{step: EnclaveStepAdmitted, state: failed, failure: EnclaveFailureLost, settled: true},
+		{step: EnclaveStepAdmitted, state: stopped, settled: true},
+		{step: EnclaveStepAdmitted, state: protocol.EnclaveState_ENCLAVE_STATE_JOINING},
+		{step: EnclaveStepJoined, state: failed, settled: true},
+		{step: EnclaveStepJoined, state: failed, failure: EnclaveFailureLost},
+		{step: EnclaveStepJoined, state: stopped},
+		{step: EnclaveStepRunning, state: failed, failure: EnclaveFailureLost},
+	} {
+		world := newTestEnclaveCutOff(t, test.step)
+		ran := world.ranBefore(t)
+		world.view.State, world.view.Failure = test.state, test.failure
+		for range 2 {
+			if err := world.revokeEnded(t.Context(), world.enclaveId); err != nil || world.settled(t, ran) != test.settled {
+				t.Errorf("step %d, %s %q: settled %t, %v", test.step, test.state, test.failure, !test.settled, err)
+			}
+		}
+	}
+	// the device that made the start settles it at once
+	world := newTestEnclaveCutOff(t, EnclaveStepAdmitted)
+	ran := world.ranBefore(t)
+	world.view.State = failed
+	read, err := world.store.Read(t.Context(), world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := read.File.Incarnations[1]
+	attempt := &enclaveAttempt{host: world.EnclaveProvisioner, read: read, state: last,
+		review: EnclaveLaunchReview{EnclaveId: world.enclaveId, Incarnation: last.Incarnation}}
+	attempt.abandon(t.Context(), errors.New("the synthetic key was lost"))
+	if !world.settled(t, ran) || len(world.revoked) != 1 {
+		t.Errorf("the start that failed here is not settled, revoked %v", world.revoked)
+	}
+	// a guest that the config never showed may still be let in, so the settings go on naming it
+	world = newTestEnclaveCutOff(t, EnclaveStepVerified)
+	ran = world.ranBefore(t)
+	world.view.State = failed
+	if read, err = world.store.Read(t.Context(), world.enclaveId); err != nil {
+		t.Fatal(err)
+	}
+	waits := testConfigId("a guest whose yes is on its way")
+	read.File.Incarnations[1].SidecarId = &waits
+	if _, err := world.store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.revokeEnded(t.Context(), world.enclaveId); err != nil || world.settled(t, ran) {
+		t.Errorf("a guest that may still be let in was forgotten, %v", err)
+	}
+}

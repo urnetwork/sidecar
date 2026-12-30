@@ -19,7 +19,7 @@ import (
 )
 
 // Run the actual terminal with only the fixture's private daemon and update state.
-func testUrHarnessBareConsoleChild(t *testing.T, path string) {
+func testUrConsoleChild(t *testing.T, path string) {
 	t.Helper()
 	ctx, _, _ := testUrHarnessConsoleUnixChildContext(t, path)
 	scenario := os.Getenv(testUrHarnessConsoleUnixCase)
@@ -33,30 +33,34 @@ func testUrHarnessBareConsoleChild(t *testing.T, path string) {
 	cli.stdout = testUrHarnessConsoleLocalOpen(t, path, os.O_WRONLY)
 	cli.stdinIsTerminal = func() bool { return isTerminal(os.Stdin) }
 	cli.stdoutIsTerminal = func() bool { return isTerminal(cli.stdout.(*os.File)) }
-	args := []string{"ur"}
-	if scenario == "help" {
-		args = append(args, "--help")
+	args := []string{"ur", "harness"}
+	if scenario == testUrBareScenario {
+		args = args[:1]
 	}
 	if code := cli.main(ctx, args); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }
 
+// ur by itself, which prints its help on a terminal too.
+const testUrBareScenario = "bare"
+
 // Exercise the production owner and runner with the actual controlling terminal and a private daemon socket.
-func TestBareUrConsoleOnPty(t *testing.T) {
+func TestUrHarnessConsoleOnPty(t *testing.T) {
 	if path := os.Getenv(testUrHarnessConsoleUnixPty); path != "" {
-		testUrHarnessBareConsoleChild(t, path)
+		testUrConsoleChild(t, path)
 		return
 	}
 	fake := newTestUrHarnessDaemon()
+	fake.agent.TunedEnd = &sidecar.HarnessTunedEnd{Model: "engy-glm-5.2", Stale: sidecar.HarnessTunedStaleRelease}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
-	for _, scenario := range []string{daemon.socketPath, "help"} {
+	for _, scenario := range []string{daemon.socketPath, testUrBareScenario} {
 		master, slave := testUrHarnessConsoleUnixOpenPty(t)
 		if err := pty.Setsize(slave, &pty.Winsize{Cols: 132, Rows: 24}); err != nil {
 			t.Fatal(err)
 		}
 		child := testUrHarnessConsoleUnixStart(t, master, slave, scenario)
-		if scenario != "help" {
+		if scenario != testUrBareScenario {
 			if !fake.await(t, sidecar.HarnessDaemonMethodAgent).confirmed || !fake.await(t, sidecar.HarnessDaemonMethodEvents).confirmed {
 				t.Fatal("terminal did not open an attended control session")
 			}
@@ -89,11 +93,17 @@ func TestBareUrConsoleOnPty(t *testing.T) {
 		child.wait(t)
 		screen.Write(child.output)
 		text := screen.String()
-		if scenario == "help" {
-			if !strings.Contains(text, "Usage: ur") || strings.Contains(text, urConsoleEnterScreen) {
+		if scenario == testUrBareScenario {
+			if !strings.Contains(text, "Start here:") || strings.Contains(text, urConsoleEnterScreen) {
 				t.Fatalf("help: %q", text)
 			}
 			continue
+		}
+		// TUNE-14: the console asks whether the person's own settings ended, and shows it
+		var opened sidecar.HarnessAgentParams
+		if agents := fake.callsOf(sidecar.HarnessDaemonMethodAgent); len(agents) != 1 || json.Unmarshal(agents[0].params, &opened) != nil || !opened.TellTunedEnd ||
+			!strings.Contains(text, "Your settings for engy-glm-5.2 no longer fit this version.") {
+			t.Fatalf("the end of the person's settings: %+v, %q", opened, text)
 		}
 		prompts := fake.callsOf(sidecar.HarnessDaemonMethodPrompt)
 		if len(prompts) != 1 {

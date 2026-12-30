@@ -378,7 +378,7 @@ func TestUrComputeRefundRefusedUnderAHarness(t *testing.T) {
 	if calls, _, _ := stand.recorded(); len(calls) != 0 {
 		t.Errorf("the refund method ran: %v", calls)
 	}
-	if !strings.Contains(output.stderr.String(), "a purchase is refunded by a person") {
+	if !strings.Contains(output.stderr.String(), errUrComputeRefundUnderHarness.Error()) {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 }

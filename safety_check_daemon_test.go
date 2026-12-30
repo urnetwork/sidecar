@@ -15,7 +15,8 @@ import (
 // an error, and nothing reaches the vault.
 func TestDaemonCheckAndMarkRefuse(t *testing.T) {
 	registerTestConfigAclCompiler(t)
-	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`)
+	world, follower := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`, testSafetyRegistration())
+	bindTestSafetyVault(t, world.core, follower.VerifiedState())
 	server := newEvsTestPushServer(t, world.vault)
 	server.know(MemberHarnessConfigPath)
 	evs := world.core.EvsClient()
@@ -44,17 +45,6 @@ func TestDaemonCheckAndMarkRefuse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	component, err := newSafetyComponent(world.core)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(component.Close)
-	testAddComputeEntries(world.core, &sidecarComputeEntry{registration: &sidecarComputeRegistration{name: safetyComponentName}, component: component})
-	record, err := world.core.Record()
-	if err != nil {
-		t.Fatal(err)
-	}
-	record.Bind(nil, func() RecordAuthView { return NewRecordAuthView(world.config.log.State()) })
 	if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
 		t.Fatal(err)
 	}

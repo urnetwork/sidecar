@@ -62,9 +62,15 @@ func (self *EvsEngine) pathEpochRoutes() []*EvsRoute {
 	}
 }
 
-// The repo's state, refused unless active: its refusal answered, false.
+// The repo's state, refused unless active: its refusal answered, false. As a push's, a refusal on a state that may have
+// moved on to active rests on a repo/ read from the cluster (evsRepoStateMovesOn).
 func (self *EvsEngine) requireActiveRepo(request *EvsRequest) bool {
 	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
+	if err == nil && read.Cached {
+		if refusal := checkRepoState(read.Object, self.settings.InstanceFormat); refusal != nil && evsRepoStateMovesOn(refusal) {
+			read, err = self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
+		}
+	}
 	switch {
 	case errors.Is(err, sidecar.ErrEvsRepoNotFound):
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)

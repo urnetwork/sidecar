@@ -42,6 +42,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -115,6 +116,8 @@ type SessionJournaled struct {
 	SameAs *Id
 	// Its session_entry, nil while it waits unsealed in the spool.
 	Entry *RecordEntryRef
+	// this journal wrote it, and it went to the spool
+	isSpooled bool
 	// What §24.9's exceptions came to: markers in the item, and the form its tool result is kept in.
 	Redactions int
 	Stubs      int
@@ -786,8 +789,10 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	}
 	written.companion = companionRefs
 	written.state, nodeState.appended = nodeState, appended
-	if len(refs) == 1 && !refs[0].Spooled {
-		written.Entry = refs[0]
+	if len(refs) == 1 {
+		if written.isSpooled = refs[0].Spooled; !written.isSpooled {
+			written.Entry = refs[0]
+		}
 	}
 	state.keyNodes[node.Key] = nodeState
 	delete(state.preparedKeys, node.Key)
@@ -852,20 +857,33 @@ func (self *SessionJournal) writeBlobs(state *sessionJournalRun, run *SessionRun
 			}
 		}
 		refs, _, _, err := self.append(state, write)
-		if errors.Is(err, ErrRecordDraftUnspoolable) {
+		if errors.Is(err, ErrRecordDraftUnspoolable) || errors.Is(err, ErrSessionJournalSpooled) {
 			// a piece that could not seal now goes as a spooled one does: it cannot be named, and the node waits
-			return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+			return nil, self.partSpooled(cut)
 		}
 		if err != nil {
 			return nil, err
 		}
 		if len(refs) != 1 || refs[0].Spooled {
-			return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+			return nil, self.partSpooled(cut)
 		}
 		blobIds = append(blobIds, refs[0].EntryId.Bytes())
 	}
 	state.partBlobs[partSha256] = blobIds
 	return blobIds, nil
+}
+
+// That the blobs of cut's part wait in the spool, and why where the person's vault is only not ready yet: a chat's first
+// message has such parts, so this is what the person reads who begins one while their storage is still being set up.
+// Called outside the writer's locks.
+func (self *SessionJournal) partSpooled(cut *sessionPartCut) error {
+	err := fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+	if record, ok := self.record.(interface{ VaultReady() error }); ok {
+		if waits := record.VaultReady(); RecordVaultWaitingReason(waits) != "" {
+			return fmt.Errorf("%w: %w", waits, err)
+		}
+	}
+	return err
 }
 
 // Counts a response lost before it was journaled, a kill between the response and its journal: the run's coverage
@@ -1011,7 +1029,8 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 }
 
 // Checks the writer's authenticated pending entries and one complete verified
-// vault view. A negative result requires an unchanged writer and vault snapshot.
+// vault view, or, of a run that the store was told nothing of, all that this
+// device has of it (session_untold.go). A negative result requires an unchanged writer and vault snapshot.
 // afterPending, where given, runs between the two reads; it holds the caller's
 // barrier, whose name stays a literal the barrier inventory reads.
 func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id,
@@ -1063,6 +1082,22 @@ func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id
 	}
 	if afterPending != nil {
 		afterPending()
+	}
+	if view, isUntold, err := reader.untoldView(ctx, runId); isUntold {
+		// the vault has nothing of the run, and this is all of it
+		if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
+			return false, err
+		}
+		found, err := vaultMatch(view, self.writer.sidecarId)
+		if found || err != nil {
+			return found, err
+		}
+		if after, err := self.writer.workProofState(vaultId); err != nil || after != before {
+			return false, cmp.Or(err, ErrHarnessWorkHistory)
+		}
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
@@ -1154,20 +1189,11 @@ func (self *SidecarRecord) pendingSessionWorkNode(header *StoredRecordHeader, en
 		// can be judged by the vault once its push lands.
 		return nil, nil
 	}
-	body, err := RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+	body, err := self.pendingBody(header, entry)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(body)
-	if recordEntryVersionAgentSigned(entry.Version) && recordAgentBodyOpener != nil {
-		body, _, err = recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-			header: header, sealed: body, version: entry.Version, settings: self.reader.agentSubkeys,
-		})
-		if err != nil {
-			return nil, err
-		}
-		defer clear(body)
-	}
 	node := &protocol.SessionEntryBody{}
 	if err := proto.Unmarshal(body, node); err != nil {
 		return nil, err

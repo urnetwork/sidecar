@@ -13,10 +13,11 @@
 //	          network of one member and 2/n for one of n; a set share within MemberShareMin and MemberShareMax
 //	at a cap  the record holds the vault's session bodies back (SidecarRecord.SetBodyHold): every header leaves in
 //	          order, so readers see a body withheld, never a gap; the journal keeps a part that would need a blob by
-//	          hash and size, the run's gap oversize; a body waits in the device's spool budget,
+//	          hash and size, the run's gap oversize, but whole, to wait as a body does, while no check has read the
+//	          store in use (partCapped); a body waits in the device's spool budget,
 //	          SidecarIngestSettings.SpoolByteCount shared with §16.7's spool, and past it the oldest held bodies are
-//	          dropped, each named in bodies_dropped of a coverage entry the writer files for its run at the drop, gap
-//	          spool_drop; once a check finds room the hold lifts and each held body leaves, in a push of its own where
+//	          dropped at each check, one that did not read the store or its limit too, each named in bodies_dropped of a
+//	          coverage entry the writer files for its run at the drop, gap spool_drop; once a check finds room the hold lifts and each held body leaves, in a push of its own where
 //	          no entry waits to carry it
 //	warning   at WarningFraction of the network's storage or of the member's share: the largest runs named, and the bytes
 //	          the one tap must free to bring history under ExpiryTargetFraction of that cap (SessionStorage's expiry);
@@ -295,19 +296,41 @@ func (self *SessionCaps) Capped() bool {
 	return room == 0
 }
 
+// Whether a part goes by hash and size alone, its bytes lost to every reader: past a cap, or past what may wait here.
+// While no check has read the store in use, as in the second after a start or with a holder away that this device never
+// asked, nobody knows of a cap, so the part waits with the nodes' bodies.
 // The cuts of one node are decided together, before the first blob enters the journal.
 // Reserve all its admitted parts so a later part cannot spend the same room twice.
-// While the store in use is not known, no cap is reached: the parts are kept, and wait on this device with the other
-// bodies (holds). Left out they would be gone for good, and a run's first system message is journaled then.
 func (self *SessionCaps) partCapped(proposed uint64) bool {
-	self.stateLock.Lock()
-	state := self.state
-	self.stateLock.Unlock()
-	if !self.active(state) {
-		return false
-	}
+	// asked first: a check that ends in between answers with the store's own room
+	read := self.read()
 	room, _ := self.historyAllowance(nil)
+	if room == 0 && !read {
+		room = self.waitingAllowance()
+	}
 	return room >= 0 && uint64(room) <= proposed
+}
+
+// What the budget of the bodies that wait has left beside those held and the entries not yet delivered, their bodies
+// included; 0 where either count did not read.
+func (self *SessionCaps) waitingAllowance() int64 {
+	vaultId, err := self.record.SessionReader().VaultId()
+	if err != nil {
+		return 0
+	}
+	held, err := self.record.writer.heldBodies(vaultId)
+	if err != nil {
+		return 0
+	}
+	queued, err := self.queuedByteCount()
+	if err != nil {
+		return 0
+	}
+	room := self.heldBudget() - queued
+	for _, body := range held {
+		room -= body.byteCount()
+	}
+	return max(room, 0)
 }
 
 // The writer calls after it journals the candidates, before releasing a body in a push. A body is held for one of two
@@ -650,38 +673,17 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 		if reserved && community.statusErr == nil && state.AtNetworkCap {
 			self.holdReservedStore(community.status)
 		}
-	} else {
-		limit, err := self.storageLimit(ctx)
-		if err != nil {
-			if last := self.State(); last != nil {
-				return last, fmt.Errorf("session caps: the storage limit did not read, so the last check stands: %w", err)
-			}
+	} else if state, err = self.hostedState(ctx, history, vault); err != nil {
+		last := self.State()
+		if ctx.Err() == nil && last.Capped() {
+			// the last check's hold stands, so what waits here under it keeps its bound too
+			err = errors.Join(err, self.dropOverflow(ctx, vaultId, last))
+			self.countHeld(last)
+		}
+		if state == nil {
 			return nil, err
 		}
-		state = &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history,
-			CheckedMillis: self.clock.Now().UnixMilli()}
-		stored, ok, err := self.networkStored(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			// api counts in windows, so its count can lack what a device just pushed, and the network holds the vault
-			state.NetworkUsed, state.NetworkUsedEstimated = max(stored, vault), false
-		}
-		memberCount := 1
-		if self.sources.MemberCount != nil {
-			if memberCount, err = self.sources.MemberCount(); err != nil {
-				return nil, err
-			}
-		}
-		var share *SessionMemberShare
-		if self.sources.MemberShare != nil {
-			if share, err = self.sources.MemberShare(ctx); err != nil {
-				return nil, err
-			}
-		}
-		state.MemberShare = SessionMemberShareOf(share, memberCount, self.settings)
-		self.setCaps(state, limit)
+		return last, err
 	}
 	if !self.active(state) {
 		state.StatusUnavailable = true
@@ -725,20 +727,18 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 	}
 	// the hold reads the new state at the writer's next plan
 	self.record.SetBodyHold(self.holds)
+	// Also where the store did not read: the headers may land all the same, as at a holder that still counts its store, and
+	// each leaves a body here, for as long as that lasts.
 	err = stateErr
-	if !state.StatusUnavailable {
-		err = self.dropOverflow(ctx, vaultId, state)
-		if totals.publish == nil {
-			self.publish(vaultId, state)
-		} else {
-			// Only overflow accounting changed. The generation admitted
-			// one cap decision. Do not republish it after external work.
-			self.stateLock.Lock()
-			self.state.HeldBodyCount = state.HeldBodyCount
-			self.state.HeldByteCount = state.HeldByteCount
-			state.AutoExpire = self.autoExpire
-			self.stateLock.Unlock()
-		}
+	if dropErr := self.dropOverflow(ctx, vaultId, state); dropErr != nil {
+		err = errors.Join(err, dropErr)
+	}
+	if totals.publish == nil {
+		self.publish(vaultId, state)
+	} else {
+		// Only overflow accounting changed. The generation admitted
+		// one cap decision. Do not republish it after external work.
+		self.countHeld(state)
 	}
 	if 0 < state.HeldBodyCount && !state.Capped() {
 		// there is room again: what waited goes now, not beside the writer's next entry
@@ -751,6 +751,52 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 		return state, err
 	}
 	return state, nil
+}
+
+// The caps of a hosted store, from the four sources api and the config state answer. Where the storage limit does not
+// read the last check's state comes with the error, nil before the first.
+func (self *SessionCaps) hostedState(ctx context.Context, history int64, vault int64) (*SessionCapState, error) {
+	limit, err := self.storageLimit(ctx)
+	if err != nil {
+		if last := self.State(); last != nil {
+			return last, fmt.Errorf("session caps: the storage limit did not read, so the last check stands: %w", err)
+		}
+		return nil, err
+	}
+	state := &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history,
+		CheckedMillis: self.clock.Now().UnixMilli()}
+	stored, ok, err := self.networkStored(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		// api counts in windows, so its count can lack what a device just pushed, and the network holds the vault
+		state.NetworkUsed, state.NetworkUsedEstimated = max(stored, vault), false
+	}
+	memberCount := 1
+	if self.sources.MemberCount != nil {
+		if memberCount, err = self.sources.MemberCount(); err != nil {
+			return nil, err
+		}
+	}
+	var share *SessionMemberShare
+	if self.sources.MemberShare != nil {
+		if share, err = self.sources.MemberShare(ctx); err != nil {
+			return nil, err
+		}
+	}
+	state.MemberShare = SessionMemberShareOf(share, memberCount, self.settings)
+	self.setCaps(state, limit)
+	return state, nil
+}
+
+// Puts what a drop left held into the published state, whose caps stand, and the person's switch into state.
+func (self *SessionCaps) countHeld(state *SessionCapState) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.state.HeldBodyCount = state.HeldBodyCount
+	self.state.HeldByteCount = state.HeldByteCount
+	state.AutoExpire = self.autoExpire
 }
 
 // Sets state's caps on a store of limit bytes, -1 for none: the network's cap at NetworkCapFraction of it and the

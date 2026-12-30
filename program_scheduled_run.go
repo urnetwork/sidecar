@@ -379,7 +379,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 		return nil, nil, err
 	}
 	now := clockOrReal(self.Clock).Now()
-	times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
+	times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), view.history.lastTime(head), now)
 	result := &ProgramScheduleResult{Due: times.due, Next: times.next, Missed: times.missed}
 	if times.due.IsZero() {
 		return result, nil, nil
@@ -424,11 +424,42 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 // only the scope obtained by checking the signed decision, never a caller's
 // edited scope, and never launch on a narrowed or changed head unseen here.
 // A read of the vault that its other writers overtook is made again (evsReadAgain): the claim is written by then, so an
-// occurrence that gave up here would be used up with nothing run, and a run at work would end as refused.
+// occurrence that gave up here would be used up with nothing run, and a run at work would end as refused. Each time takes a
+// look of its own, also inside a longer proof: what the person took back meanwhile counts.
 func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduledStart, error) {
-	return evsReadAgain(ctx, self.Standing.program.ScheduleReadAttemptCount, func() (*ProgramScheduledStart, error) {
-		return self.checkedOnce(ctx, scheduleId, result, activation)
+	isAgain := false
+	return evsReadAgain(ctx, self.Standing.program.ScheduleReadAttemptCount, func() (start *ProgramScheduledStart, err error) {
+		if isAgain {
+			recordSyncOnceOf(ctx).again()
+		}
+		isAgain = true
+		err = programProved(ctx, func(ctx context.Context) error {
+			start, err = self.checkedOnce(ctx, scheduleId, result, activation)
+			return err
+		})
+		return start, err
 	})
+}
+
+// One proof of what a run may do. It looks at the person's record at each of its steps, and a run proves itself before
+// and after everything it does, so the proof reads the record from the store once, at its first look: every step goes by
+// what the store held as the proof began or later (record_sync_once.go). prove writes nothing. What it refuses is proved
+// again with a look for each step, since an entry this device pushed after that first look is in no journal any more, and
+// the look doesn't show it. A store that is away or overtaken refused nothing, and its caller reads again. A proof
+// inside another goes by the other's look.
+func programProved(ctx context.Context, prove func(ctx context.Context) error) error {
+	if recordSyncOnceOf(ctx) != nil {
+		return prove(ctx)
+	}
+	err := func() error {
+		once, end := withRecordSyncOnce(ctx)
+		defer end()
+		return prove(once)
+	}()
+	if err == nil || ctx.Err() != nil || evsReadOvertaken(err) || harnessStoreAway(err) {
+		return err
+	}
+	return prove(withoutRecordSyncOnce(ctx))
 }
 
 // One such check.
@@ -536,7 +567,7 @@ func (self *ProgramScheduler) finishOnce(ctx context.Context, scheduleId Id, res
 		if err != nil {
 			return err
 		}
-		times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(head.body.GetLastTimeMillis()), clockOrReal(self.Clock).Now())
+		times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), view.history.lastTime(head), clockOrReal(self.Clock).Now())
 		if !times.due.IsZero() && !result.personal {
 			terminal.Due = times.due
 			result.Missed = true

@@ -157,6 +157,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	if err != nil {
 		return nil, err
 	}
+	words = harnessHelpWords(words)
 	help := words[0] == "help"
 	if help {
 		if input.Stdin != nil {
@@ -179,6 +180,10 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 		}
 		tool, target, available := self.urTool(ctx, command)
 		if !available {
+			continue
+		}
+		if help && 0 < len(words) {
+			lines = append(lines, self.harness.commandText(command))
 			continue
 		}
 		if help {

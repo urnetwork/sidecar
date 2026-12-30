@@ -77,6 +77,9 @@ type SidecarMigrationHome struct {
 	Elsewhere bool `json:"elsewhere,omitempty"`
 	// With Elsewhere, the log was read naming that device: a naming of another one since ends this move.
 	Named bool `json:"named,omitempty"`
+	// The log's naming of this device began the move, with no yes given here (proposeStoreTake): a naming of another one
+	// before the change-over takes it back, since nobody here waits to hear of it.
+	ByLog bool `json:"by_log,omitempty"`
 	// The enclave that the storage goes into (storage_push_enclave.go), nil for any other move.
 	Enclave *SidecarMigrationEnclave `json:"enclave,omitempty"`
 	// A member's own part whose repos open at their source again, since it can't go on (storage_part_stores.go).
@@ -207,6 +210,8 @@ type StorageHomeLook struct {
 	Estimate time.Duration
 	// The devices that can take it: this one alone from our servers.
 	Places []*StorageHomePlace
+	// What was deleted and can be restored until the storage moves (storageRestorableRepos).
+	DeletedRepoIds []Id
 	// Another admin has to sign too.
 	NeedsSecond   bool
 	NeedByteCount int64

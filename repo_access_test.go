@@ -133,8 +133,18 @@ func TestEndRepoAccessSignsOneRevoke(t *testing.T) {
 	if test.sidecar.Directory() != nil {
 		t.Fatal("a directory stands")
 	}
-	if err := test.sidecar.EndRepoAccess(t.Context(), &RepoAccessEndArgs{RepoId: test.repoId, Subject: test.writer, Confirmed: true}); err != nil {
+	args := &RepoAccessEndArgs{RepoId: test.repoId, Subject: test.writer, Confirmed: true}
+	seen := []byte{}
+	if harnessSavesInBrowser {
+		// a browser asks for the person's key too (TestEndRepoAccessInABrowserTakesThePersonsKey)
+		key, keyId := addTestPresenceKey(t, test.authority.testActAuthority)
+		args.Check = testPresenceCheck(t, key, keyId, &seen)
+	}
+	if err := test.sidecar.EndRepoAccess(t.Context(), args); err != nil {
 		t.Fatal(err)
+	}
+	if harnessSavesInBrowser && len(seen) == 0 {
+		t.Error("a browser ends it without the person's key")
 	}
 	posts := test.deltaApi.postsSoFar()
 	if len(posts) != 1 {

@@ -1,0 +1,23 @@
+ur gateway: let Codex, Claude Code and other tools use your models here
+
+ur serves the models you have to programs on this computer that speak OpenAI's
+or Anthropic's API, at an address that only this computer reaches. Each tool has
+a grant with a budget of its own. ur install codex --gateway and ur install
+claude --gateway set those two up, and ur gateway run starts others.
+
+Options:
+  --agent=<label>  the name that the tool's calls and budget go by; the tool's
+      own name if left out
+
+Examples:
+  ur gateway status
+      the address, and what each tool may do
+  ur gateway config aider
+      how to set up Aider
+  ur gateway run aider -- aider
+      Aider on your models
+
+See also:
+  ur install
+  ur models
+  ur claude

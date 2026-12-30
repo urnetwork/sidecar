@@ -17,7 +17,8 @@
 // before its first byte or in its middle (sendRead), after ReadRetryWait, so a clone or a fetch goes on over a network
 // that drops, a read of long ranges from where its answer was cut (evs_read_resume.go); a store it never reached it
 // reports at once, and what a holder's link lost is the link's to tell (storage_current_remote.go), a read on a stream
-// from before the holder restarted going once more on a new one (askStoreAgain).
+// from before the holder restarted going once more on a new one (askStoreAgain), as one does whose answer the link lost
+// in its middle, which net/http sends no second time (asksAgain).
 // Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
 // each with its same bytes (§11.8's retry id row).
 //
@@ -58,8 +59,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,6 +134,9 @@ type EvsHolderOfflineError struct {
 	// (storage_follow.go's joined row), or the hosted store alone says that the repo is on its way (its arrives row), which
 	// names no holder.
 	Moving bool
+	// The holder that is away is the one that the network's storage is leaving: this device uses the hosted store, which has the
+	// log by then (storage_follow.go).
+	Left bool
 }
 
 // The code and what it means, with nothing of the holder's.
@@ -163,6 +169,14 @@ func EvsHolderOfflineOf(err error) (*EvsHolderOfflineError, bool) {
 		return offline, true
 	}
 	return nil, false
+}
+
+// Whether err says that the call's repo is with the store that the network's storage is leaving, which gave this device no
+// answer. The log went to the hosted store first, and the store that is left judges by it (StorageService.FollowHostedLog), so
+// a statement on the repo reaches it all the same.
+func evsRepoStillToLeave(err error) bool {
+	offline, away := EvsHolderOfflineOf(err)
+	return away && (offline.Moving || offline.Left)
 }
 
 // A service token for an audience url with scopes, Sidecar.ServiceToken's shape: for an in-process caller only.
@@ -646,6 +660,8 @@ type evsHttp struct {
 	// nothing waits
 	writeCount  int
 	writesEnded chan struct{}
+	// how many of them each route has, for the log of who waits
+	writeRoutes map[string]int
 	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
 	fetches bool
 	// whether that browser says its device has no network, where no read is asked for again
@@ -707,6 +723,12 @@ func (self *evsHttp) withQueueEndpoint(ctx context.Context) (context.Context, *e
 	return context.WithValue(ctx, evsHttpQueueEndpointKey{}, selected), endpoint
 }
 
+// Whether the client went over to another store since ctx was bound to one (withQueueEndpoint).
+func (self *evsHttp) queueEndpointLeft(ctx context.Context) bool {
+	selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
+	return ok && selected.owner == self && selected.configured != self.endpoint.Load()
+}
+
 // A successful response and the endpoint that sent its request, including after a retry.
 type evsHttpResponse struct {
 	*http.Response
@@ -765,15 +787,22 @@ func (self *evsHttp) endpointUntilSwapped() (*evsHttpEndpoint, <-chan struct{}) 
 	return self.currentEndpoint(), self.swapped
 }
 
-// Counts a request that may write from before it takes its endpoint until its answer: the function ends it.
-func (self *evsHttp) beginWrite() func() {
+// Counts a request of route that may write from before it takes its endpoint until its answer: the function ends it.
+func (self *evsHttp) beginWrite(route string) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.writeCount += 1
+	if self.writeRoutes == nil {
+		self.writeRoutes = map[string]int{}
+	}
+	self.writeRoutes[route] += 1
 	return func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.writeCount -= 1
+		if self.writeRoutes[route] -= 1; self.writeRoutes[route] == 0 {
+			delete(self.writeRoutes, route)
+		}
 		if self.writeCount == 0 && self.writesEnded != nil {
 			close(self.writesEnded)
 			self.writesEnded = nil
@@ -781,9 +810,17 @@ func (self *evsHttp) beginWrite() func() {
 	}
 }
 
+// The requests of a retired client that may still write (RetireStorageClientEndpoints).
+type RetiredStorageWrites struct {
+	// closed once each of them is answered or given up
+	ended <-chan struct{}
+	// their routes when the client was retired, sorted, without what a call puts into one
+	routes []string
+}
+
 // Closed once no request that may write is under way, nil where none is. After a setEndpoint, none that began before it
 // is left then: each is answered, or has failed at its caller, which still holds what it sent.
-func (self *evsHttp) writesUnderWay() <-chan struct{} {
+func (self *evsHttp) writesUnderWay() *RetiredStorageWrites {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.writeCount == 0 {
@@ -792,7 +829,7 @@ func (self *evsHttp) writesUnderWay() <-chan struct{} {
 	if self.writesEnded == nil {
 		self.writesEnded = make(chan struct{})
 	}
-	return self.writesEnded
+	return &RetiredStorageWrites{ended: self.writesEnded, routes: slices.Sorted(maps.Keys(self.writeRoutes))}
 }
 
 // The endpoint an attempt takes now.
@@ -863,13 +900,14 @@ func evsRepoScope(repoId Id, role string) string {
 	return sidecarExchangeRepoScopePrefix + repoId.String() + ":" + role
 }
 
-// The context key of the repo a restore's last step writes, an Id.
+// The context key of the repo that a restore's step reads and writes, an Id.
 type evsRestoreScopeKey struct{}
 
 // ctx under which every evs call about repoId presents an admin's scope. While a restore holds a network, the exchange
 // mints its Owners' and Admins' devices that scope alone (§7.8's re-seed mode), and an admin's scope reads and writes.
-// Only the step that ends the hold goes under it, the base that resumes the network's log (Sidecar.ReseedNetwork): the
-// device reads the config head again and may push one before its base, by which time no token from before the loss lives.
+// Two steps go under it: a repo's walk (storageRecoverEvsRepos.Reseed), which first reads what the store has, and the base
+// that resumes the network's log and ends the hold (Sidecar.ReseedNetwork), before which the device reads the config head
+// again and may push one. No token from before the loss lives by then.
 func withEvsRestoreScope(ctx context.Context, repoId Id) context.Context {
 	return context.WithValue(ctx, evsRestoreScopeKey{}, repoId)
 }
@@ -1027,9 +1065,17 @@ func (self *evsHttp) sendReadCounted(ctx context.Context, call *evsCall, attempt
 	}
 }
 
-// Whether a read's answer was lost with its connection to hosted evs, and may be asked for once more.
+// Whether a read's answer was lost with its connection, and may be asked for once more. Of a store that another device
+// holds only one that had begun is, since the link and net/http ask for the others: the holder may have restarted, and the
+// next dial says so of one that is away.
 func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
-	return call.retry && self.answerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
+	if !call.retry || !self.answerLost(err) {
+		return false
+	}
+	if self.currentEndpoint().peerAuthenticated {
+		return errors.Is(err, ErrEvsReplyCut) && attempt < self.settings.HolderReadRetryCount
+	}
+	return attempt < self.settings.ReadRetryCount
 }
 
 // Whether api answered a read's token exchange with a 429 or a 5xx, which refuse nothing, as an api that has just started
@@ -1133,7 +1179,7 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoi
 // gave it: the queue, the journals and the cache go by the store in use.
 func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
 	if call.role != evsScopeRead {
-		defer self.beginWrite()()
+		defer self.beginWrite(call.route)()
 	}
 	endpoint, err := self.endpointFor(ctx)
 	if err != nil {
@@ -1144,7 +1190,11 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	}
 	response, err := sendByRepo(ctx, endpoint.repoRoute, call.repoId, func(hosted bool) (*evsHttpResponse, error) {
 		if hosted {
-			return self.sendHosted(ctx, call, endpoint.repoRoute)
+			response, err := self.sendHosted(ctx, call, endpoint.repoRoute)
+			if endpoint.observeStoreMove != nil && endpoint.repoRoute.wentOn(err) {
+				endpoint.observeStoreMove(err)
+			}
+			return response, err
 		}
 		return self.sendTo(ctx, call, endpoint)
 	})

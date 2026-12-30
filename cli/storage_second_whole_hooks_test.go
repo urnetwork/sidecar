@@ -5,13 +5,17 @@
 // judging by its own log. The laptop is killed right before its merge entry is written down as sent, right after, and once
 // the entry was posted and its answer lost. It reads its file at each of them, and goes on from its record at the next
 // start. In a second run the disk loses that record with the last kill: the laptop goes on without another yes, by what the
-// hosted store holds of its copies. Synthetic values only.
+// hosted store holds of its copies. In a third one nobody named the laptop: it joins the network's log with its files still
+// in its own store, as a device does that had joined a store before that moved up, and brings them by its own yes. Synthetic
+// values only.
 
 package cli
 
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"testing"
@@ -28,14 +32,18 @@ import (
 )
 
 func TestASecondDevicesStorageIsBroughtInWithAKillBeforeAndAfterSent(t *testing.T) {
-	testASecondDevicesStorageIsBroughtIn(t, false)
+	testASecondDevicesStorageIsBroughtIn(t, false, false)
 }
 
 func TestASecondDevicesStorageIsBroughtInWithoutItsRecord(t *testing.T) {
-	testASecondDevicesStorageIsBroughtIn(t, true)
+	testASecondDevicesStorageIsBroughtIn(t, true, false)
 }
 
-func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
+func TestADeviceThatJoinedBringsItsOwnStorageByItsYes(t *testing.T) {
+	testASecondDevicesStorageIsBroughtIn(t, false, true)
+}
+
+func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool, joins bool) {
 	starting := true
 	laptop := newTestPhoneIsland(t, func(running *sidecar.Sidecar) error {
 		running.SetMetered(false)
@@ -168,10 +176,12 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 	}); err != nil {
 		t.Fatalf("the laptop's admission: %v", err)
 	}
-	if _, err := engines.PostStatement(ctx, founder, bridge.SignedType_SIGNED_INDEXER_SET, func(header *bridge.StatementHeader) proto.Message {
-		return &protocol.IndexerSet{Header: header, SidecarId: identity.SidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_HOSTED}
-	}); err != nil {
-		t.Fatalf("the laptop's designation: %v", err)
+	if !joins {
+		if _, err := engines.PostStatement(ctx, founder, bridge.SignedType_SIGNED_INDEXER_SET, func(header *bridge.StatementHeader) proto.Message {
+			return &protocol.IndexerSet{Header: header, SidecarId: identity.SidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_HOSTED}
+		}); err != nil {
+			t.Fatalf("the laptop's designation: %v", err)
+		}
 	}
 	// the founder hands the laptop what the network holds already, once the laptop's ReaderKey is with the hosted service:
 	// before that a delivery passes the laptop by and answers no error
@@ -254,7 +264,24 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for {
+	for joins && running.StoreJoinStatus().Joined == nil {
+		for _, candidate := range running.StoreJoinStatus().Candidates {
+			if candidate.Hosted && candidate.Verified && !candidate.Confirmed {
+				if err := running.ConfirmStoreJoin(candidate.HolderId, want, sidecar.SidecarActConfirmed); err != nil {
+					t.Fatalf("the laptop's join: %v (%+v)", err, candidate)
+				}
+			}
+		}
+		if err := engines.Sync(ctx, networkId); err != nil && ctx.Err() == nil {
+			t.Fatal(err)
+		}
+		deliver()
+		// the page is open, which hears of the plan
+		_, _ = running.StorageMoves().Look(ctx)
+		last = fmt.Errorf("%+v", running.StoreJoinStatus())
+		pause("the join")
+	}
+	for !joins {
 		number, err := running.StorageMergeNumber(ctx)
 		if err == nil && number != "" {
 			if number != want {
@@ -271,6 +298,7 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 	// what home takes after it opened again goes along
 	between := make(chan error, 1)
 	var migration *sidecar.SidecarMigration
+	readHere := false
 	for migration == nil || migration.State != sidecar.SidecarMigrationDone {
 		select {
 		case at := <-stops:
@@ -279,7 +307,10 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 				continue
 			}
 			seen[at.name] = true
-			requireRead(repoId, "before.txt", textOf("before.txt"), at.name)
+			if !joins {
+				// a laptop that joined uses the hosted store by now, and the run has its own for itself
+				requireRead(repoId, "before.txt", textOf("before.txt"), at.name)
+			}
 			if versions := hostedVersions(repoId); versions == 0 {
 				t.Fatalf("%s: the hosted store has no copy of the laptop's repo", at.name)
 			}
@@ -302,7 +333,9 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 			}
 			running, evs = open()
 			stop = laptop.passTime()
-			if at.name == barriers[0] {
+			if at.name == barriers[0] && joins {
+				between <- errors.New("nothing is written to a store that isn't in use")
+			} else if at.name == barriers[0] {
 				evs := evs
 				go func() { between <- write(evs, repoId, "between.txt", textOf("between.txt")) }()
 			}
@@ -310,7 +343,7 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 		default:
 		}
 		// the hosted service and the founder hear of the log's new entries
-		if err := engines.Sync(ctx, networkId); err != nil {
+		if err := engines.Sync(ctx, networkId); err != nil && ctx.Err() == nil {
 			t.Fatal(err)
 		}
 		deliver()
@@ -326,12 +359,29 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 					migration = listed
 				}
 			}
+			if migration == nil {
+				last = fmt.Errorf("none of the laptop's %d moves is a later device's", len(migrations))
+			}
 		}
 		switch {
 		case migration == nil:
 		case migration.State == sidecar.SidecarMigrationFailed:
 			t.Fatalf("the move ended at %s: %s", migration.Stage, migration.Error)
 		case migration.Stage == sidecar.StorageMoveStageAsk:
+			if joins && !readHere {
+				// nothing moved yet, and the laptop reads its file where it is
+				var held bytes.Buffer
+				last = running.ReadKeptRepo(ctx, repoId, func(repo *sidecar.EvsRepo) error {
+					_, err := repo.ReadHead(ctx, &sidecar.EvsReadArgs{Path: "before.txt"}, &held)
+					return err
+				})
+				if last != nil {
+					break
+				}
+				if readHere = true; !bytes.Equal(held.Bytes(), textOf("before.txt")) {
+					t.Fatalf("before its yes the laptop reads %q", held.String())
+				}
+			}
 			// the person's yes on this device, and again for whoever could read more there
 			_, last = running.StorageMoves().ApproveSecond(ctx, migration.MigrationId,
 				sidecar.StorageSecondNames{ReaderNames: migration.ReaderNames, DepositingNames: migration.DepositingNames}, sidecar.SidecarActConfirmed, nil)
@@ -355,6 +405,9 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 	}
 	if source, moving := state.HostedStorageSource(); moving {
 		t.Fatalf("storage is still to come from %s", source.SidecarId)
+	}
+	if listed, err := running.StorageMigrations().List(); err != nil || len(listed) != 1 {
+		t.Fatalf("the laptop keeps %d records of one move: %v", len(listed), err)
 	}
 	if migration.Second.Rebuilt != loses {
 		t.Fatalf("the record was made anew: %t", migration.Second.Rebuilt)

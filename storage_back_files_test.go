@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -54,6 +55,26 @@ func (self *storageBackFilesTest) requireMade(path string, content string) {
 	}
 	if err != nil || string(read) != content {
 		self.t.Errorf("%s reads %q, %v; wanted %q", path, read, err, content)
+	}
+}
+
+// A picked repo that has an index opens, and so does one with a branch from before its key last rotated: each branch goes by
+// its name, the git-lfs store too, and the index, which each storage builds anew, is no part of it.
+func TestAPickedRepoWithAnIndexAndAnOlderBranchOpens(t *testing.T) {
+	refs := newEvsTestExportRefs(t)
+	refs.madeAgainBetweenTwoKeys()
+	refs.unnamed(string(EvsIndexRefName))
+	refs.unnamed(string(EvsLfsRefName))
+	picked, err := storageBackRefs(t.Context(), refs.world.reader(t, evsTestId("the person's device")).client.Repo(refs.world.repoId))
+	if err != nil {
+		t.Fatalf("the picked repo doesn't open: %v", err)
+	}
+	names := []string{}
+	for _, ref := range picked {
+		names = append(names, string(ref.name))
+	}
+	if slices.Sort(names); !slices.Equal(names, []string{"again", "main", string(EvsLfsRefName)}) {
+		t.Errorf("the picked repo has the refs %q", names)
 	}
 }
 

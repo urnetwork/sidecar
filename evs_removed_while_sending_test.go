@@ -217,3 +217,105 @@ func TestEvsLocalReceiveRefusesWhatARemovedDeviceWouldQueue(t *testing.T) {
 		}
 	}
 }
+
+// A device that the store's holder refuses while it has read nothing of its removal: its log ends before that, and api, which
+// takes no device out at the word of one that an auth key let in, still answers it. The holder is there and denies its
+// streams, so a push that git was told ok for would wait for ever. It is refused as the session begins, and where the
+// refusal comes only as the push is published; nothing is kept, and the same push lands once the holder lets the device in.
+func TestEvsLocalPushThatTheHolderRefuses(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// over ur://, where the session's own first read of the store meets the refusal
+		remote bool
+	}{
+		{name: "as the session begins", remote: true},
+		{name: "as the push is published"},
+	} {
+		publisher := newEvsTestPublisher(t)
+		first := publisher.commit(map[string]string{"README": "hello\n"})
+		if _, err := publisher.publish("main", &first); err != nil {
+			t.Fatal(err)
+		}
+		client := publisher.writer.test.client
+		holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
+		var refuses atomic.Bool
+		holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if !refuses.Load() {
+				return client.args.Transport.RoundTrip(request)
+			}
+			if request.Body != nil {
+				request.Body.Close()
+			}
+			return nil, &EvsHolderOfflineError{HolderId: holder.holderId, Holder: "desk", Err: &SocketCodeError{Err: ErrSocketDenied}}
+		})
+		if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true}); err != nil {
+			t.Fatal(err)
+		}
+		var push func() (string, bool)
+		var local func() *EvsGitOid
+		var tip EvsGitOid
+		if c.remote {
+			mounts, env := newEvsTestRemote(t, publisher)
+			repoId := publisher.writer.world.repoId
+			dir := filepath.Join(t.TempDir(), "clone")
+			if out, ok := evsTestGitWith(t, env, "clone", "-q", "ur://team.test/id:"+repoId.String(), dir); !ok {
+				t.Fatalf("the clone: %s", out)
+			}
+			mount, ok := mounts.Get(repoId)
+			if !ok {
+				t.Fatal("the clone left no mount")
+			}
+			evsTestGit(t, dir, "config", "user.name", "agent one")
+			evsTestGit(t, dir, "config", "user.email", publisher.email)
+			if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("made after the removal\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			publisher.writer.server.know("b.txt")
+			evsTestGit(t, dir, "add", "b.txt")
+			evsTestGit(t, dir, "commit", "-q", "-m", "made after the removal")
+			var err error
+			if tip, err = evsGitOidDecodeHex([]byte(strings.TrimSpace(evsTestGit(t, dir, "rev-parse", "HEAD")))); err != nil {
+				t.Fatal(err)
+			}
+			push = func() (string, bool) {
+				return evsTestGitWith(t, env, "-C", dir, "push", "origin", "HEAD:refs/heads/main")
+			}
+			local = func() *EvsGitOid {
+				oid, err := mount.localRef(t.Context(), "refs/heads/main")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return oid
+			}
+		} else {
+			receiver := newEvsTestReceiver(t, publisher)
+			// the mirror holds main before the clone, or the commit would be a new root beside it, which no push may land
+			if err := receiver.mount.sync.Replay(t.Context(), publisher.ref("main").refId); err != nil {
+				t.Fatal(err)
+			}
+			dir := receiver.clone()
+			tip = receiver.commit(dir, map[string]string{"b.txt": "made after the removal\n"})
+			push = func() (string, bool) {
+				return receiver.push(dir, "origin", "HEAD:refs/heads/main")
+			}
+			local = func() *EvsGitOid {
+				return receiver.local("refs/heads/main")
+			}
+		}
+		before, posted := local(), publisher.posted()
+		refuses.Store(true)
+		if out, ok := push(); ok || !strings.Contains(out, evsGitHolderRefusal) {
+			t.Errorf("%s: git's answer to a push that the holder refuses: %t %s", c.name, ok, out)
+		}
+		if after := local(); !evsOidEqual(after, before) {
+			t.Errorf("%s: the refused push moved the mount's main from %v to %v", c.name, before, after)
+		}
+		if count := client.QueueCount(); count != 0 || publisher.posted() != posted {
+			t.Errorf("%s: %d changes wait after the refusal, and %d pushes reached the store", c.name, count, publisher.posted()-posted)
+		}
+		refuses.Store(false)
+		if out, ok := push(); !ok || !evsOidEqual(local(), &tip) {
+			t.Errorf("%s: the same push once the holder lets the device in: %t %s", c.name, ok, out)
+		}
+	}
+}

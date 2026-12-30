@@ -14,7 +14,9 @@
 //	keys      a general repo's kind-5 segment carries its key in its sealed header; a slot-keyed repo keeps a
 //	          versionless path's one key in a slot only that path's versions name, reused by each next version
 //	          (EvsPlannedPath.ReuseSlotKey) until rule (4), a CLOSURE or a rekey draws a fresh one in a new slot, so an
-//	          overwrite writes no slot
+//	          overwrite writes no slot; never a slot that a versioned version names, so the first content written after
+//	          versioning went off draws a fresh one, and the next once the path cites no versioned content any more
+//	          (EvsCitesVersionedContent)
 //	off, on   the transitions are evs_plan_transition.go's
 //
 //	touch     the git-lfs store's (EvsPathWrite.Touch; EVS2-M10-24): a new version citing the standing chain as it
@@ -35,6 +37,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -129,14 +132,45 @@ func (self *EvsRepo) planFormat2Chain(ctx context.Context, plan *EvsWritePlan, p
 			}
 			planned.keptSlotIds = append(planned.keptSlotIds, slotId)
 		}
-		// a versionless path's one key, reused by each next version until rule (4), a CLOSURE or a rekey
+		// a versionless path's one key, reused by each next version until rule (4), a CLOSURE or a rekey, or until the
+		// last versioned content goes, with which the path's slots stay
 		if planned.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) && args.PreviousVersioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) &&
-			!args.RewriteAll && previousKeys != nil && previousKeys.chain != nil {
-			planned.chainKey = previousKeys.chain
+			!args.RewriteAll && previousKeys != nil && previousKeys.versionless != nil &&
+			(!EvsCitesVersionedContent(verified.Entry) || evsPlanCitesKind1(links)) {
+			planned.chainKey = previousKeys.versionless
 			planned.ReuseSlotKey = true
 		}
 	}
 	return nil
+}
+
+// Whether a version is versionless: versioning 1 or 2.
+func evsVersionless(entry *protocol.EvsEntryVersion) bool {
+	return entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
+}
+
+// Whether a versionless version cites content of a versioned one, by a kind-1 locator: written while versioning was on, or
+// adopted when it came on again, and never purged (§11.7's content row). A versioned version may name its slots too, since
+// the citation rule lets a versionless version take such a slot only with a kind-1 locator beside it. So whoever lists what
+// a replaced version leaves keeps the slots of one that cites such content (I-EVS-9): which of them holds a versioned
+// version's key cannot be told from the version. False for a versioned version, which leaves nothing.
+func EvsCitesVersionedContent(entry *protocol.EvsEntryVersion) bool {
+	if !evsVersionless(entry) {
+		return false
+	}
+	for _, locator := range entry.GetChain() {
+		if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a planned chain has a kind-1 locator.
+func evsPlanCitesKind1(links []*EvsPlannedLink) bool {
+	return slices.ContainsFunc(links, func(link *EvsPlannedLink) bool {
+		return link.Kind == protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT
+	})
 }
 
 // A touch's version (EvsPathWrite.Touch): the standing version's chain cited as it stands and its sealed fields again,

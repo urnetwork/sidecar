@@ -1,0 +1,16 @@
+ur account sessions: where you are signed in
+
+Lists each place where your account is signed in: the session's id, what it is,
+how it signed in, where, and when it was last used. This computer's own is
+marked. You sign in on the terminal for this command alone, and that sign-in
+isn't in the list.
+
+Examples:
+  ur account sessions
+      every session, with its id
+  ur account sessions --network=plum-home
+      those in one of your networks
+
+See also:
+  ur account sessions end
+  ur devices

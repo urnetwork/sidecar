@@ -32,23 +32,43 @@ func testAttestWholeChanges(t *testing.T) *ComputePolicyChangeSet {
 		NvidiaNras:   []string{testAttestMeasured("nras certificate", 32)},
 	}
 	changes.Tcb.Snp.MinFirmware = []*ComputePolicySnpFirmware{{Family: ComputePolicyAmdMilan, Build: 31}}
-	changes.Providers[0].Roots = []*ComputePolicyProviderRoot{{Name: "test-vm-root-ca", Sha256: testAttestMeasured("vm root", 32)}}
 	changes.Providers[0].PriceKey = testAttestMeasured("price key", 32)
 	changes.Providers[0].Profiles[0].Replayed = []*ComputePolicyReplayed{{Register: "rtmr3", Events: []string{testAttestMeasured("event", 48)}}}
 	changes.Providers = append(changes.Providers, &ComputePolicyProvider{
 		Id: "snptest", Cpus: []string{ComputePolicyCpuSnp}, Schemes: []string{ComputePolicySchemeEnclave}, Label: ComputeLabelAp,
 		Profiles: []*ComputePolicyProfile{{
 			Id: "snptest-1", GuestVersion: "test-1", Cpu: ComputePolicyCpuSnp, Measurement: testAttestMeasured("measurement", 48),
-			GpuModel: "testgpu", GpuCount: 1, PayloadRootSha256: testAttestMeasured("payload", 32),
-			ExpiresMs: testAttestNow.AddDate(1, 0, 0).UnixMilli(), Review: ComputePolicyReviewListed, ReviewListSha256: testAttestMeasured("review list", 32),
+			GpuModel: "b200", GpuCount: 1, GpuTopology: attestGpuTopologySingle, GpuDriverMin: "595.112.13",
+			GpuVbiosReleases:  []*ComputePolicyGpuVbiosRelease{{Version: "97.00.00.00.00", Release: "1.2.1"}},
+			PayloadRootSha256: testAttestMeasured("payload", 32),
+			ExpiresMs:         testAttestNow.AddDate(1, 0, 0).UnixMilli(), Review: ComputePolicyReviewListed, ReviewListSha256: testAttestMeasured("review list", 32),
 		}},
 	})
+	changes.Providers[1].Roots = []*ComputePolicyProviderRoot{{Name: "test-root-ca", Sha256: testAttestMeasured("provider root", 32)}}
 	changes.Custody = []*ComputePolicyCustody{{Provider: "teetest", Registry: "test-registry", Chips: []*ComputePolicyChip{
 		{Kind: ComputePolicyChipIntelPpid, Id: testAttestMeasured("chip", 16)}}}}
 	changes.Search, changes.Services = testAttestSearchLine(t), testAttestServicesLine(t)
-	changes.Disclosures = append(changes.Disclosures, testAttestSearchDisclosures(t)...)
+	changes.Disclosures = append(append(changes.Disclosures, testAttestSearchDisclosures(t)...), testAttestServiceDisclosures()...)
 	changes.Enclaves = json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli()))
+	changes.Disclosures = append(changes.Disclosures, testAttestCathedralDisclosure(2))
 	return changes
+}
+
+// The text of Cathedral's rooms at a version, without which their line isn't signed.
+func testAttestCathedralDisclosure(version uint32) *ComputePolicyDisclosureChange {
+	return &ComputePolicyDisclosureChange{
+		Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure(EnclaveCathedralDisclosureId, version, 0, 0, "cathedral one"),
+	}
+}
+
+// Gives profile one b200 with a VBIOS version of each release.
+func testAttestGiveCard(profile *ComputePolicyProfile, releases ...string) {
+	profile.GpuModel, profile.GpuCount, profile.GpuTopology, profile.GpuDriverMin = "b200", 1, attestGpuTopologySingle, "595.112.13"
+	profile.GpuVbiosReleases = nil
+	for i, release := range releases {
+		profile.GpuVbiosReleases = append(profile.GpuVbiosReleases,
+			&ComputePolicyGpuVbiosRelease{Version: "97.00.00.00.0" + strconv.Itoa(i), Release: release})
+	}
 }
 
 // Cathedral's line with one text in place of another.
@@ -94,8 +114,8 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 		{name: "no TCB number", edit: func(t *testing.T, changes *ComputePolicyChangeSet) { changes.Tcb.Tdx.MinTcbEvaluationDataNumber = 0 },
 			says: []string{"tcb.tdx.min_tcb_evaluation_data_number is 0 or missing"}},
 		{name: "a provider's root repeating", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
-			changes.Providers[0].Roots[0].Sha256 = strings.Repeat("ab", 32)
-		}, says: []string{"providers.teetest.roots, test-vm-root-ca repeats one short pattern"}},
+			changes.Providers[1].Roots[0].Sha256 = strings.Repeat("ab", 32)
+		}, says: []string{"providers.snptest.roots, test-root-ca repeats one short pattern"}},
 		{name: "a price key counting", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			counting := make([]byte, 32)
 			for i := range counting {
@@ -168,6 +188,15 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 		{name: "a services line of something else", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			changes.Services = json.RawMessage(`[{"service": "test"}]`)
 		}, says: []string{"services is no line a device can read"}},
+		{name: "a VBIOS below the floor", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
+			testAttestGiveCard(changes.Providers[0].Profiles[0], "1.2.1", "1.2.0")
+			for _, model := range changes.Providers[0].Models {
+				model.GpuCount = 1
+			}
+		}, says: []string{"providers.teetest, profile teetest-2026.12.1, gpu_vbios_releases, 97.00.00.00.01 belongs to release 1.2.0, and a device takes no b200 below 1.2.1: take that version out"}},
+		{name: "a machine of Chutes' on AMD's chips", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
+			changes.Providers[0].Cpus = append(changes.Providers[0].Cpus, ComputePolicyCpuSnp)
+		}, says: []string{"providers.teetest.cpus holds snp, and no device reads the proof of a machine of Chutes' on AMD's chips"}},
 	}
 	for _, staging := range []bool{false, true} {
 		builder, _, _ := newTestAttestBuilder(t, staging, testAttestNow)
@@ -249,6 +278,74 @@ func TestPolicyBuilderWantsATextForEachSearchEngine(t *testing.T) {
 	if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: good.Policy, Changes: &ComputePolicyChangeSet{
 		Remove: &ComputePolicyRemovals{Search: true, Disclosures: []string{WebSearchDisclosureId(engines[0].Engine)}},
 	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Cathedral's rooms sign only with the text that describes them as offered, since no device starts one without it or on
+// the version before. The refusal names the text, also when a later change takes it away.
+func TestPolicyBuilderWantsATextForCathedralsRooms(t *testing.T) {
+	for _, staging := range []bool{false, true} {
+		builder, _, _ := newTestAttestBuilder(t, staging, testAttestNow)
+		good, err := builder.Build(&ComputePolicyBuildArgs{Changes: testAttestWholeChanges(t)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		without := testAttestWholeChanges(t)
+		without.Disclosures = slices.DeleteFunc(without.Disclosures, func(change *ComputePolicyDisclosureChange) bool {
+			return change.Disclosure.Id == EnclaveCathedralDisclosureId
+		})
+		older := testAttestWholeChanges(t)
+		older.Disclosures = append(slices.Clone(without.Disclosures), testAttestCathedralDisclosure(1))
+		removed := &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Disclosures: []string{EnclaveCathedralDisclosureId}}}
+		for _, test := range []struct {
+			name string
+			args *ComputePolicyBuildArgs
+			says string
+		}{
+			{name: "never put in", args: &ComputePolicyBuildArgs{Changes: without}, says: "put in the disclosure " + EnclaveCathedralDisclosureId},
+			{name: "taken away", args: &ComputePolicyBuildArgs{Previous: good.Policy, Changes: removed}, says: "put in the disclosure " + EnclaveCathedralDisclosureId},
+			{name: "the version before", args: &ComputePolicyBuildArgs{Changes: older}, says: EnclaveCathedralDisclosureId + " at version 1"},
+		} {
+			_, err := builder.Build(test.args)
+			testAttestWantBuildRefused(t, test.name, err, errComputePolicyBuildValue)
+			if err != nil && !strings.Contains(err.Error(), test.says) {
+				t.Errorf("staging %t, %s: %v doesn't say %q", staging, test.name, err, test.says)
+			}
+		}
+
+		// with the rooms gone the text may go too
+		removed.Remove.Enclaves = true
+		if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: good.Policy, Changes: removed}); err != nil {
+			t.Errorf("staging %t: the rooms and their text taken away: %v", staging, err)
+		}
+	}
+}
+
+// A connected service without its text could be signed, and nobody could connect it: the build says so, for a service
+// that comes and for a text that goes.
+func TestPolicyBuilderWantsATextForEachService(t *testing.T) {
+	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
+	good, err := builder.Build(&ComputePolicyBuildArgs{Changes: testAttestWholeChanges(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	without := testAttestWholeChanges(t)
+	without.Disclosures = slices.DeleteFunc(without.Disclosures, func(change *ComputePolicyDisclosureChange) bool {
+		return change.Disclosure.Id == "connect:google"
+	})
+	_, missingErr := builder.Build(&ComputePolicyBuildArgs{Changes: without})
+	remove := &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Disclosures: []string{"connect:google"}}}
+	_, removedErr := builder.Build(&ComputePolicyBuildArgs{Previous: good.Policy, Changes: remove})
+	for step, err := range map[string]error{"never put in": missingErr, "taken away": removedErr} {
+		testAttestWantBuildRefused(t, step, err, errComputePolicyBuildValue)
+		if err != nil && !strings.Contains(err.Error(), "services, google has no text for people to read, so nobody could connect it: put in the disclosure connect:google") {
+			t.Errorf("%s: %v", step, err)
+		}
+	}
+	// with the service gone its text may go too
+	remove.Remove.Services = true
+	if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: good.Policy, Changes: remove}); err != nil {
 		t.Fatal(err)
 	}
 }

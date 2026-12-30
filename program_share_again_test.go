@@ -81,11 +81,11 @@ func TestAShareReviewIsMadeAgainWhileTheRulesMove(t *testing.T) {
 				},
 			})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			review, err := shares.Review(ctx, &ProgramShareArgs{ProgramId: program.Id, Audience: ProgramShareAudienceNameAnyone}, true)
 			if !errors.Is(err, test.want) || (err == nil) != (test.want == nil) || (review != nil) != (test.want == nil) || reads != test.reads {
-				t.Fatalf("%+v, %v after %d reads", review, err, reads)
+				t.Fatalf("%s: %+v, %v after %d reads", name, review, err, reads)
 			}
 		}()
 	}

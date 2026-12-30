@@ -7,7 +7,11 @@
 // exchange proves the initiator's own session both ways, and the initiator first makes that session established
 // (sessionReady). Either side refuses with Error{UNAUTHENTICATED} or Error{VERSION}, which carries this side's range of
 // wire majors (plan-PROTO-version-error-range), and a refused Hello closes any gate that stood. A Hello that failed
-// because this side's own session moved to another epoch under it runs once more (HelloSessionMovedRetryCount).
+// because this side's own session moved to another epoch under it runs once more (HelloSessionMovedRetryCount). The two
+// ends of a session move one after the other, so such a Hello can fail in either's hands: the peer refuses a proof over
+// the epoch it has left, or passes it and then has none of its own to show for that epoch (UNAVAILABLE), or this side
+// can't check the HelloResult's. This side may be the later one, so a Hello that fails while connect renews the session
+// waits for the renewal first (ownSessionMoved).
 //
 // A verified Hello stands for HelloCacheTimeout, until a frame under another C15 key, until a send's ack
 // error (plan-PROTO-small-readings reading 1), or until connect reports that the peer lost its session with
@@ -81,11 +85,48 @@ func (self *Subprotocol) ownHelloFields(peerId connect.Id) *helloFields {
 	}
 }
 
-// Whether this side's own session with clientId is at another epoch than epoch, the one a Hello's proof was over: a
-// Hello that failed for it may run again (see the file header).
-func (self *Subprotocol) ownSessionMoved(clientId connect.Id, epoch connect.Id) bool {
-	_, current, err := self.sessionExporter(clientId, connect.Id{})
-	return err == nil && current != epoch
+// Whether this side's own session with clientId has left epoch, the one a failed Hello's proof was over, so that the
+// Hello may run again (see the file header). While connect renews a session with clientId, this waits for the end of
+// that, until deadline at most.
+func (self *Subprotocol) ownSessionMoved(ctx context.Context, clientId connect.Id, epoch connect.Id, deadline time.Time) bool {
+	changed := make(chan struct{}, 1)
+	remove := self.subscribeMoved(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	defer remove()
+	var expired <-chan time.Time
+	for {
+		// read ahead of the epoch, so that a renewal which ends between the two shows in the epoch
+		renewing := self.sessionRenewing(clientId)
+		_, current, err := self.sessionExporter(clientId, connect.Id{})
+		switch {
+		case errors.Is(err, connect.ErrSessionExporterUnavailable):
+			// it had one when the proof was made: the next epoch is there, and waits for this side's identity proof to go
+			// out, which sessionReady waits for
+			return true
+		case err != nil:
+			return false
+		case current != epoch:
+			return true
+		case !renewing:
+			return false
+		}
+		if expired == nil {
+			expired = ClockAfterAt(self.clock, deadline)
+		}
+		select {
+		case <-changed:
+		case <-expired:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-self.ctx.Done():
+			return false
+		}
+	}
 }
 
 // The fields as a Hello.
@@ -249,36 +290,40 @@ func (self *Subprotocol) runHelloFlight(ctx context.Context, clientId connect.Id
 // it starts; the wait for the answer is set for deadline itself (QD-1425). A Hello that failed because this side's own
 // session moved to another epoch under it runs again, HelloSessionMovedRetryCount times at most (see the file header).
 func (self *Subprotocol) runHello(ctx context.Context, clientId connect.Id, deadline time.Time) error {
-	moved, err := self.runHelloOnce(ctx, clientId, deadline)
-	for retry := 0; err != nil && moved && retry < self.settings.HelloSessionMovedRetryCount; retry += 1 {
-		moved, err = self.runHelloOnce(ctx, clientId, deadline)
+	proofEpoch, err := self.runHelloOnce(ctx, clientId, deadline)
+	for retry := 0; proofEpoch != (connect.Id{}) && retry < self.settings.HelloSessionMovedRetryCount; retry += 1 {
+		if !self.ownSessionMoved(ctx, clientId, proofEpoch, deadline) {
+			break
+		}
+		proofEpoch, err = self.runHelloOnce(ctx, clientId, deadline)
 	}
 	return err
 }
 
-// One Hello of runHello's: whether its failure is one a moved epoch of this side's own session explains, the peer
-// refused it UNAUTHENTICATED, or its HelloResult's proof was over another session, while this side's own session is now
-// at another epoch than the one the Hello's proof was over.
-func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, deadline time.Time) (bool, error) {
+// One Hello of runHello's. A failure that a move of this side's own session would explain comes with the epoch that the
+// Hello's proof was over: the peer refused it UNAUTHENTICATED or UNAVAILABLE, or its HelloResult's proof was over
+// another session. Any other comes with a zero one.
+func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, deadline time.Time) (connect.Id, error) {
+	none := connect.Id{}
 	timeout := deadline.Sub(self.clock.Now())
 	if timeout <= 0 {
-		return false, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
+		return none, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
 	}
 	if len(self.binding) == 0 {
 		// with no binding to show, no peer could verify this side
-		return false, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, Message: "no binding to show"}
+		return none, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, Message: "no binding to show"}
 	}
 	if self.ownBinding == nil || self.signSessionProof == nil {
 		// with no session proof to show, no peer could verify this side either (D-PROTO-28)
-		return false, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, Message: errHelloSessionProofUnavailable.Error()}
+		return none, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, Message: errHelloSessionProofUnavailable.Error()}
 	}
 	if !self.selfAdmitted() && !self.restrictedSessionsOn() {
 		// until a SidecarAdmit names this sidecar in its own verified state, it gets no peer (§5.6)
-		return false, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Message: "this sidecar is not admitted"}
+		return none, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Message: "this sidecar is not admitted"}
 	}
 	// the session the Hello rides, established before its proof can name it
 	if err := self.sessionReady(ctx, clientId, deadline); err != nil {
-		return false, err
+		return none, err
 	}
 	fields := self.ownHelloFields(clientId)
 	sessionProof, proofEpoch, err := self.sessionProofToward(clientId, connect.Id{})
@@ -286,17 +331,17 @@ func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, 
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[subprotocol]no session proof toward %s: %s\n", clientId, err)
 		}
-		return false, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Reason: SubprotocolReasonEncryption}
+		return none, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Reason: SubprotocolReasonEncryption}
 	}
 	fields.sessionProof = sessionProof
 	body, err := proto.Marshal(fields.hello())
 	if err != nil {
-		return false, err
+		return none, err
 	}
 	requestId := newRequestId()
 	if self.settings.HelloMaxBodyByteCount < int64(len(body)) {
 		// no peer takes it (§6.5's Hello row)
-		return false, &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE, RequestId: requestId, Message: "hello past its limit"}
+		return none, &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE, RequestId: requestId, Message: "hello past its limit"}
 	}
 	// up to three envelopes past 4,016 B, chunked as any body is (§6.5)
 	envelopes, err := chunkBody(&protocol.Envelope{
@@ -306,48 +351,56 @@ func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, 
 		TimeoutMs: uint32(timeout / time.Millisecond),
 	}, body)
 	if err != nil {
-		return false, &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE, RequestId: requestId}
+		return none, &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE, RequestId: requestId}
 	}
 	pending, remove, err := self.addPending(clientId, requestId, protocol.MessageType_HELLO_RESULT)
 	if err != nil {
-		return false, err
+		return none, err
 	}
 	defer remove()
-	ack := self.forgetPeerOnAckError(clientId)
+	watch := self.watchContract(clientId)
+	defer watch.end()
+	ack := watch.ack(self.forgetPeerOnAckError(clientId))
 	for _, envelope := range envelopes {
 		// each send waits what is left of the Hello's own, as its one envelope did
 		if err := self.sendEnvelopeAcked(clientId, envelope, ack, max(deadline.Sub(self.clock.Now()), 0)); err != nil {
-			return false, sendFailure(err, requestId)
+			return none, sendFailure(err, requestId)
 		}
+		watch.sent()
 	}
 
 	response, err := self.awaitPending(ctx, pending, deadline, requestId)
 	if err != nil {
-		return false, err
+		return none, err
 	}
 	switch {
 	case response.envelope.Type == uint32(protocol.MessageType_HELLO_RESULT) && response.envelope.Flags&EnvelopeFlagError == 0:
 		result := &protocol.HelloResult{}
 		if err := proto.Unmarshal(response.envelope.Body, result); err != nil {
 			self.forgetPeer(clientId)
-			return false, errHelloMalformed
+			return none, errHelloMalformed
 		}
 		peer, _, err := self.checkHello(ctx, clientId, helloFieldsOfResult(result), response.clientPublicKey, response.hasClientPublicKey, response.session)
 		if err != nil {
 			self.forgetPeer(clientId)
-			return errors.Is(err, errHelloSessionProofExporter) && self.ownSessionMoved(clientId, proofEpoch), err
+			if errors.Is(err, errHelloSessionProofExporter) {
+				return proofEpoch, err
+			}
+			return none, err
 		}
 		self.markPeerVerifiedAs(clientId, response.clientPublicKey, peer, response.session)
 		self.noteHeard(clientId, true)
-		return false, nil
+		return none, nil
 	case response.envelope.Type == uint32(protocol.MessageType_ERROR):
 		self.forgetPeer(clientId)
 		err := responseError(response.envelope, requestId)
-		code, _ := SubprotocolErrorCode(err)
-		return code == protocol.ErrorCode_ERR_UNAUTHENTICATED && self.ownSessionMoved(clientId, proofEpoch), err
+		if code, _ := SubprotocolErrorCode(err); code == protocol.ErrorCode_ERR_UNAUTHENTICATED || code == protocol.ErrorCode_ERR_UNAVAILABLE {
+			return proofEpoch, err
+		}
+		return none, err
 	}
 	self.forgetPeer(clientId)
-	return false, errHelloAnswer
+	return none, errHelloAnswer
 }
 
 // A HelloResult no Hello of this side's awaits came from peerId, on its source's worker: with no Hello standing toward a

@@ -85,6 +85,7 @@ func TestAuthFeatureFieldsReserved(t *testing.T) {
 		{feature: AuthFeatureComputePolicy, value: 2, name: "compute_policy"},
 		{feature: AuthFeatureListeners, value: 4, name: "listeners"},
 		{feature: AuthFeatureEnclaves, value: 8, name: "enclaves"},
+		{feature: AuthFeatureImplicitTagOwners, value: 16, name: "implicit_tag_owners"},
 		{feature: AuthFeatureAddressMoves, value: 32, name: "address_moves"},
 		{feature: AuthFeatureTeamRoles, value: 64, name: "team_roles"},
 		{feature: AuthFeatureAgentRequests, value: 128, name: "agent_requests"},

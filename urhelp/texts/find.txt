@@ -1,0 +1,34 @@
+ur find: find files by name, or by a few words about them
+
+Looks through every repository that this device reads and the folders here that
+your agents work in. A file is found by its name, and also by the mail or the
+session that it came up in; the line then says so. What a file says is for ur
+search. Files that came from outside or that an agent wrote after reading such
+text are left out and counted.
+
+Options:
+  <words>  words of its name or about it, such as porch lights, or a pattern such as
+      "*.md", where * stands for anything
+  --pattern=<glob>  of what the words find, only names that this fits
+  --path=<path>  only below this folder: an address such as
+      ur://plum-home/lantern/docs, or the full path of a folder here
+  --everywhere  search every repository and folder, which a terminal does anyway
+      where --path is left out
+  --sort=<sort>  rank for the best match first, or time for the newest; rank if
+      left out
+  --limit=<n>  how many at most, up to 1000; 20 if left out
+  --untrusted=<choice>  include shows files from outside too, withhold only
+      counts them; withhold if left out
+
+Examples:
+  ur find "*.pdf"
+      every PDF
+  ur find plumber invoice
+      files with these words in their names, or that came with mail about them
+  ur find budget --path=ur://plum-home/house --sort=time --limit=5
+      the five newest in one repository
+
+See also:
+  ur open
+  ur search
+  ur rg

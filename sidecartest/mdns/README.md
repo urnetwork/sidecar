@@ -1,6 +1,6 @@
 # Linux mDNS packet test
 
-The test covers Linux packet isolation from [INTEGRATION.md §6.4](../../INTEGRATION.md#64-items-the-draft-left-for-integration-or-review) and [DESIGN.md §17.7.1](../../DESIGN.md#1771-service-discovery-across-hosts-dns-sd), owner decision 778. It enrolls a device in the in-process signed test network. The normal Unix daemon commands bring up a native Linux TUN. A synthetic peer view arrives at the production discovery callback and the native Linux proxy generates the packets.
+The test covers Linux packet isolation from [INTEGRATION.md §6.4](../../INTEGRATION.md#64-service-discovery-across-hosts) and [DESIGN.md §17.7.1](../../DESIGN.md#1771-service-discovery-across-hosts-dns-sd), owner decision 778. It enrolls a device in the in-process signed test network. The normal Unix daemon commands bring up a native Linux TUN. A synthetic peer view arrives at the production discovery callback and the native Linux proxy generates the packets.
 
 The fixture's own systemd-resolved must report mDNS enabled on the TUN. An independent DNS decoder checks unsolicited IPv4 PTR, SRV, TXT and A records and their TTL-zero withdrawals there. Loopback and both ends of a private veth pair must see control questions. Both veth ends also receive a legacy-form question for the registered service while the proxy is active. The captures forbid the service's instance, host and TXT markers on every other fixture interface in either IP family. Every capture must report zero kernel drops.
 

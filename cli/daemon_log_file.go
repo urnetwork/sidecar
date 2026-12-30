@@ -1,7 +1,8 @@
 // The daemon's own log on disk (DESIGN 5.9's log/): each line it says to stderr is also written to <state>/log/ur.log,
 // with its time, since nobody reads the stderr of a daemon that ur started by itself, that launchd runs or that Windows
 // starts at logon. A person who asks why their daemon stopped reads it there: each one that ends says so and why, and
-// where the last line is no such end, the daemon crashed or was killed.
+// where the last line is no such end, the daemon crashed, and ur-crash.txt beside it says how (daemon_crash_file.go), or
+// was killed.
 //
 //	bound     ur.log that would pass FileMaxByteCount becomes ur.log.1, each older file moving up one, and the oldest of
 //	          FileMaxCount goes, so the folder never holds more than the two multiplied
@@ -42,14 +43,21 @@ type urDaemonLogSettings struct {
 	FileMaxCount int
 	// The most lines kept in memory until the daemon holds its lock, a later one dropped: 256.
 	PendingMaxCount int
+	// The most one crash file holds once the next daemon has started: 1 MiB, a trace of thousands of goroutines. Not
+	// negative.
+	CrashFileMaxByteCount int
+	// The most crash files kept, the running daemon's own among them: 4. Below 1 writes none.
+	CrashFileMaxCount int
 }
 
 // The defaults, a fresh value each call.
 func defaultUrDaemonLogSettings() *urDaemonLogSettings {
 	return &urDaemonLogSettings{
-		FileMaxByteCount: 4 * 1024 * 1024,
-		FileMaxCount:     4,
-		PendingMaxCount:  256,
+		FileMaxByteCount:      4 * 1024 * 1024,
+		FileMaxCount:          4,
+		PendingMaxCount:       256,
+		CrashFileMaxByteCount: 1024 * 1024,
+		CrashFileMaxCount:     4,
 	}
 }
 
@@ -131,7 +139,8 @@ func (self *urDaemonLogFile) end(err error, reason sidecar.SupportLogStopReason)
 }
 
 // The daemon's end as runUrDaemon returns, deferred there: as ended says, or as a crash where a panic ends it, which goes
-// on to stderr with its stack as if nothing had met it. A panic elsewhere in the process ends it with no word here.
+// on to stderr and the crash file with its stack as if nothing had met it. A panic elsewhere in the process ends it with
+// no word here.
 func (self *urDaemonLogFile) endDeferred(ended func() (error, sidecar.SupportLogStopReason)) {
 	if panicked := recover(); panicked != nil {
 		self.end(fmt.Errorf("it crashed: %v", panicked), sidecar.SupportLogStopReasonFailed)

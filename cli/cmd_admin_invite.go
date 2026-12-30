@@ -22,8 +22,9 @@ import (
 
 const urAdminInviteDefaultDays = 7
 
-// The role a word names, as api spells it.
+// The role a word names, as a person types it: network-admin and "Network admin" are api's network_admin.
 func urAdminMemberRole(word string) (bridge.MemberRole, error) {
+	word = strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(word)))
 	words := []string{}
 	for _, role := range slices.Sorted(func(yield func(int32) bool) {
 		for value := range bridge.MemberRole_name {
@@ -68,7 +69,7 @@ func runUrAdminMemberInvite(ctx context.Context, cli *urCli, options docopt.Opts
 		return err
 	}
 	command, err := urAdminCommand(http.MethodPost, "/network/member-invite", map[string]any{
-		"email": email, "role": roleWord, "expire_days": expireDays, "network_id": inviter.NetworkId,
+		"email": email, "role": urMailRoleWord(role), "expire_days": expireDays, "network_id": inviter.NetworkId,
 	})
 	if err != nil {
 		return err

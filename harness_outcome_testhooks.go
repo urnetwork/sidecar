@@ -16,6 +16,12 @@ func (self *Harness) ObserveMentorFindingsForTest(arrived func(agentId Id, advic
 	self.mentorFinding = arrived
 }
 
+// Watches the calls and may hold one: began runs once a call's foreground limit runs and before its tool does, on that
+// call's goroutine. Called before the harness's first prompt.
+func (self *Harness) ObserveCallsForTest(began func(ctx context.Context, tool string)) {
+	self.callBegan = began
+}
+
 // Answers the member's review switch for a harness that has no member, as the benchmark's hosts do: a launched agent's
 // delivery is then not reviewed, as when the member turned reviews off. Called before the harness's first prompt.
 func (self *Harness) SetReviewsOffForTest() {

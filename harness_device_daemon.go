@@ -245,7 +245,7 @@ func (self *Sidecar) harnessDeviceOperation(ctx context.Context, capture memberT
 			lease.host.lock.Lock()
 			defer lease.host.lock.Unlock()
 			link, err := lease.currentWithLock(ctx)
-			return err == nil && target.ownsManagement(link) && current()
+			return err == nil && target.ownsManagement(ctx, link) && current()
 		})
 		if err != nil {
 			return nil, err

@@ -397,7 +397,10 @@ func (self *EvsRepo) previewBatch(ctx context.Context, refId Id, batch *EvsDropP
 	if previewId == nil {
 		request := &protocol.EvsDropPreviewRequest{RefId: refId.Bytes()}
 		for _, lineage := range batch.Lineages {
-			request.Paths = append(request.Paths, lineage.DropPath)
+			// evs finds the part of each link where the request names none, and holds it to those that are named
+			asked := proto.Clone(lineage.DropPath).(*protocol.EvsDropPath)
+			asked.MapParts = nil
+			request.Paths = append(request.Paths, asked)
 		}
 		started := &protocol.EvsDropPreviewReply{}
 		call := &evsCall{

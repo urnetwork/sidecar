@@ -358,6 +358,9 @@ func (self *Subprotocol) markPeerVerifiedAs(sourceId connect.Id, clientPublicKey
 			}
 		}
 		sessions[session.slot] = subprotocolProvenSession{epoch: session.epoch, helloSerial: self.helloSerial}
+		if self.sourceIdMovedSessions[sourceId] == session.slot {
+			delete(self.sourceIdMovedSessions, sourceId)
+		}
 		self.sourceIdIdentities[sourceId] = subprotocolPeerIdentity{
 			clientPublicKey: clientPublicKey,
 			expireTime:      expireTime,
@@ -488,9 +491,19 @@ func (self *Subprotocol) endMovedSessionWithLock(sourceId connect.Id, session su
 	}
 	if proven, has := identity.sessions[session.slot]; has && proven.epoch != session.epoch {
 		self.endSessionWithLock(sourceId, identity, session.slot)
+		self.sourceIdMovedSessions[sourceId] = session.slot
 		identity, ok = self.sourceIdIdentities[sourceId]
 	}
 	return identity, ok
+}
+
+// Whether a Hello proved sourceId's session at an earlier epoch, and none has since the session moved. An open that the gate refuses for
+// that says so, since its opener can still be at the earlier epoch.
+func (self *Subprotocol) sessionMovedUnproved(sourceId connect.Id, session subprotocolSession) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	slot, moved := self.sourceIdMovedSessions[sourceId]
+	return moved && session.ok && slot == session.slot
 }
 
 // endMovedSessionWithLock for a frame the gate passes on other grounds: a frame of an open stream, held to its stream's

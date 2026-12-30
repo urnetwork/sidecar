@@ -92,11 +92,11 @@ func newTestMemberView(t *testing.T) *testMemberView {
 	return self
 }
 
-// Marks the log incomplete, as a sync does when it begins.
+// Marks the log incomplete and being read, as a sync that follows a failed one has it.
 func (self *testMemberView) beginSync() {
 	self.reader.stateLock.Lock()
 	defer self.reader.stateLock.Unlock()
-	self.log.complete = false
+	self.log.complete, self.log.syncing = false, true
 }
 
 // Changes the log, as a sync that reads something new does.
@@ -104,6 +104,14 @@ func (self *testMemberView) change() {
 	self.reader.stateLock.Lock()
 	defer self.reader.stateLock.Unlock()
 	self.log.searchChangedWithLock()
+}
+
+// Adds entry to the log, as a sync that reads a new one does.
+func (self *testMemberView) grow(entry *RecordReadEntry) {
+	self.reader.stateLock.Lock()
+	defer self.reader.stateLock.Unlock()
+	self.log.addWithLock(entry)
+	self.log.searchGrewWithLock()
 }
 
 // The names a scan visits.
@@ -137,6 +145,52 @@ func TestMemberSearchRecordScanOutlastsASyncThatReadsNothing(t *testing.T) {
 	world.change()
 	if _, err := world.scanned(t.Context(), view); !errors.Is(err, ErrSearchCursorExpired) || view.valid() {
 		t.Fatalf("after a change: %v, valid %t", err, view.valid())
+	}
+}
+
+// FIND-1: a search that is open reads on over what it opened on while agents write on. Its scan and its index rows leave
+// a new entry out, and its rows do so even where they first look at the log then.
+func TestMemberSearchReadsOnBesideNewEntries(t *testing.T) {
+	world := newTestMemberView(t)
+	repo := &SearchScopeRepo{RepoId: world.repo, Kind: protocol.RepoKind_REPO_KIND_VAULT}
+	view, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key)
+	if err != nil || view == nil {
+		t.Fatalf("no scan of a log read whole: %v", err)
+	}
+	rows, rowsValid := world.source.recordIndexRows(t.Context(), repo)
+	hits, hitsValid := world.source.remoteRecordRows(t.Context(), world.repo, protocol.RepoKind_REPO_KIND_VAULT)
+	_, ageValid := world.source.directoryAge(t.Context(), world.repo)
+	if rows == nil || hits == nil || ageValid == nil {
+		t.Fatal("a log read whole opened no rows, hits or policy")
+	}
+	path, err := RecordStreamPath(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := world.log.ordered[0].clone()
+	later.EntryId, later.Leaf = evsTestId("later entry"), [32]byte{2}
+	later.Copies = []*RecordEntryCopy{{StreamSidecarId: world.writer, Version: 2, Path: path, TimeMillis: world.now.UnixMilli()}}
+	world.grow(later)
+	row := func(path string) *indexRow {
+		row := &indexRow{refId: world.ref.Bytes(), locator: path}
+		row.fields[indexFieldFirstRegistered] = RecordKindNote.String()
+		return row
+	}
+	if names, err := world.scanned(t.Context(), view); err != nil || !slices.Equal(names, []string{world.path}) || !view.valid() {
+		t.Fatalf("beside a new entry the scan shows %q, %v, valid %t", names, err, view.valid())
+	}
+	if !rowsValid() || !hitsValid() || !ageValid() || !rows(row(world.path)) || rows(row(path)) {
+		t.Fatalf("beside a new entry: rows valid %t, hits %t, policy %t; the older row %t, the new one %t", rowsValid(), hitsValid(), ageValid(),
+			rows(row(world.path)), rows(row(path)))
+	}
+	if next, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key); err != nil || next == nil {
+		t.Fatalf("no scan of the grown log: %v", err)
+	} else if names, err := world.scanned(t.Context(), next); err != nil || !slices.Equal(names, []string{world.path, path}) {
+		t.Fatalf("the next search's scan shows %q, %v", names, err)
+	}
+	world.change()
+	if view.valid() || rowsValid() || hitsValid() || ageValid() {
+		t.Fatal("a change of what they show ended not every view")
 	}
 }
 
@@ -414,15 +468,19 @@ func TestMemberSearchRequesterRowsOutlastASyncThatReadsNothing(t *testing.T) {
 	}
 }
 
-// A sync that holds the log: it takes the log's sync lock and marks the log incomplete, and end leaves the log read whole
-// with one change, as a sync that read a push does.
+// A sync that holds the log: it takes the log's sync lock and says that it reads, while what the last one found stands,
+// and end leaves the log read whole with one change, as a sync that read a push does.
 func (self *testMemberView) holdSync() (end func()) {
 	self.log.syncLock.Lock()
-	self.beginSync()
+	func() {
+		self.reader.stateLock.Lock()
+		defer self.reader.stateLock.Unlock()
+		self.log.syncing = true
+	}()
 	return func() {
 		self.reader.stateLock.Lock()
 		self.log.searchChangedWithLock()
-		self.log.complete = true
+		self.log.syncing = false
 		self.reader.stateLock.Unlock()
 		self.log.syncLock.Unlock()
 	}

@@ -1,0 +1,18 @@
+ur jj abandon: drop changes, and keep what comes after them
+
+What was built on them goes on without what they did. Their bookmarks go too.
+ur jj undo brings all of it back.
+
+Options:
+  <revset>  the changes to drop; the current one if left out
+  --retain-bookmarks  move their bookmarks to the change before instead
+
+Examples:
+  ur jj abandon
+      gives up what you are doing
+  ur jj abandon qpv --retain-bookmarks
+      drops one change by the first letters of its id
+
+See also:
+  ur jj undo
+  ur jj restore

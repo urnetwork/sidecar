@@ -29,30 +29,30 @@ const (
 
 // sidecar/protocol/attest.proto (§5.8): one verified pass, as the device that checked the evidence saw it.
 type AttestationResult struct {
-	state                protoimpl.MessageState `protogen:"open.v1"`
-	Provider             string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`                                // "chutes"
-	Label                string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`                                      // "A1", "A2", "AP"
-	Scheme               string                 `protobuf:"bytes,3,opt,name=scheme,proto3" json:"scheme,omitempty"`                                    // "chutes-e2e-v1"
-	Cpu                  string                 `protobuf:"bytes,4,opt,name=cpu,proto3" json:"cpu,omitempty"`                                          // "tdx" | "snp"
-	ProfileId            string                 `protobuf:"bytes,5,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`             // the policy profile matched
-	ProfileReview        string                 `protobuf:"bytes,6,opt,name=profile_review,json=profileReview,proto3" json:"profile_review,omitempty"` // "reproduced" | "listed"
-	Tcb                  string                 `protobuf:"bytes,7,opt,name=tcb,proto3" json:"tcb,omitempty"`                                          // "UpToDate", or the SNP firmware level
-	Gpus                 []string               `protobuf:"bytes,8,rep,name=gpus,proto3" json:"gpus,omitempty"`                                        // "b200", ...
-	PolicyVersion        uint64                 `protobuf:"varint,9,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`
-	EvidenceSha256       []byte                 `protobuf:"bytes,10,opt,name=evidence_sha256,json=evidenceSha256,proto3" json:"evidence_sha256,omitempty"` // of the evidence as received
-	KeySha256            []byte                 `protobuf:"bytes,11,opt,name=key_sha256,json=keySha256,proto3" json:"key_sha256,omitempty"`                // of the key bound
-	InstanceId           string                 `protobuf:"bytes,12,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
-	VerifiedMillis       int64                  `protobuf:"varint,13,opt,name=verified_millis,json=verifiedMillis,proto3" json:"verified_millis,omitempty"`
-	Verifier             string                 `protobuf:"bytes,14,opt,name=verifier,proto3" json:"verifier,omitempty"`                                                        // "ur 2027.1.3 / nras" | "ur … / local"
-	ProviderModelId      string                 `protobuf:"bytes,15,opt,name=provider_model_id,json=providerModelId,proto3" json:"provider_model_id,omitempty"`                 // the id the policy pins for the model (Chutes: its chute_id)
-	Holder               string                 `protobuf:"bytes,16,opt,name=holder,proto3" json:"holder,omitempty"`                                                            // "anonymous" | "custodian" (§4.3.1)
-	Custodian            string                 `protobuf:"bytes,17,opt,name=custodian,proto3" json:"custodian,omitempty"`                                                      // the custodian and the place its evidence gives; empty when anonymous
-	RegionClaim          string                 `protobuf:"bytes,18,opt,name=region_claim,json=regionClaim,proto3" json:"region_claim,omitempty"`                               // the seller's own claim of where the instance is; never evidence
-	GpuIds               []string               `protobuf:"bytes,19,rep,name=gpu_ids,json=gpuIds,proto3" json:"gpu_ids,omitempty"`                                              // each GPU's identity, recorded beside the chip identity (5.12)
-	GpuPlacementUnproven bool                   `protobuf:"varint,20,opt,name=gpu_placement_unproven,json=gpuPlacementUnproven,proto3" json:"gpu_placement_unproven,omitempty"` // the scheme's CPU report commits to no GPU report: the provider's word for it
-	GpuTopology          string                 `protobuf:"bytes,21,opt,name=gpu_topology,json=gpuTopology,proto3" json:"gpu_topology,omitempty"`                               // "single" | "ppcie", whose GPUs talk unencrypted; empty for no GPU
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Provider            string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`                                // "chutes"
+	Label               string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`                                      // "A1", "A2", "AP"
+	Scheme              string                 `protobuf:"bytes,3,opt,name=scheme,proto3" json:"scheme,omitempty"`                                    // "chutes-e2e-v1"
+	Cpu                 string                 `protobuf:"bytes,4,opt,name=cpu,proto3" json:"cpu,omitempty"`                                          // "tdx" | "snp"
+	ProfileId           string                 `protobuf:"bytes,5,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`             // the policy profile matched
+	ProfileReview       string                 `protobuf:"bytes,6,opt,name=profile_review,json=profileReview,proto3" json:"profile_review,omitempty"` // "reproduced" | "listed"
+	Tcb                 string                 `protobuf:"bytes,7,opt,name=tcb,proto3" json:"tcb,omitempty"`                                          // "UpToDate", or the SNP firmware level
+	Gpus                []string               `protobuf:"bytes,8,rep,name=gpus,proto3" json:"gpus,omitempty"`                                        // "b200", ...
+	PolicyVersion       uint64                 `protobuf:"varint,9,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`
+	EvidenceSha256      []byte                 `protobuf:"bytes,10,opt,name=evidence_sha256,json=evidenceSha256,proto3" json:"evidence_sha256,omitempty"` // of the evidence as received
+	KeySha256           []byte                 `protobuf:"bytes,11,opt,name=key_sha256,json=keySha256,proto3" json:"key_sha256,omitempty"`                // of the key bound
+	InstanceId          string                 `protobuf:"bytes,12,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	VerifiedMillis      int64                  `protobuf:"varint,13,opt,name=verified_millis,json=verifiedMillis,proto3" json:"verified_millis,omitempty"`
+	Verifier            string                 `protobuf:"bytes,14,opt,name=verifier,proto3" json:"verifier,omitempty"`                                                     // "ur 2027.1.3 / nras" | "ur … / local"
+	ProviderModelId     string                 `protobuf:"bytes,15,opt,name=provider_model_id,json=providerModelId,proto3" json:"provider_model_id,omitempty"`              // the id the policy pins for the model (Chutes: its chute_id)
+	Holder              string                 `protobuf:"bytes,16,opt,name=holder,proto3" json:"holder,omitempty"`                                                         // "anonymous" | "custodian" (§4.3.1)
+	Custodian           string                 `protobuf:"bytes,17,opt,name=custodian,proto3" json:"custodian,omitempty"`                                                   // the custodian and the place its evidence gives; empty when anonymous
+	RegionClaim         string                 `protobuf:"bytes,18,opt,name=region_claim,json=regionClaim,proto3" json:"region_claim,omitempty"`                            // the seller's own claim of where the instance is; never evidence
+	GpuIds              []string               `protobuf:"bytes,19,rep,name=gpu_ids,json=gpuIds,proto3" json:"gpu_ids,omitempty"`                                           // each GPU's identity, recorded beside the chip identity (5.12)
+	GpuDriverUnrepaired bool                   `protobuf:"varint,20,opt,name=gpu_driver_unrepaired,json=gpuDriverUnrepaired,proto3" json:"gpu_driver_unrepaired,omitempty"` // the machine's GPU driver has CVE-2026-65152, which its seller's line allows
+	GpuTopology         string                 `protobuf:"bytes,21,opt,name=gpu_topology,json=gpuTopology,proto3" json:"gpu_topology,omitempty"`                            // "single" | "mpt" | "ppcie", whose GPUs talk unencrypted; empty for no GPU
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *AttestationResult) Reset() {
@@ -218,9 +218,9 @@ func (x *AttestationResult) GetGpuIds() []string {
 	return nil
 }
 
-func (x *AttestationResult) GetGpuPlacementUnproven() bool {
+func (x *AttestationResult) GetGpuDriverUnrepaired() bool {
 	if x != nil {
-		return x.GpuPlacementUnproven
+		return x.GpuDriverUnrepaired
 	}
 	return false
 }
@@ -430,7 +430,7 @@ var File_protocol_attest_proto protoreflect.FileDescriptor
 
 const file_protocol_attest_proto_rawDesc = "" +
 	"\n" +
-	"\x15protocol/attest.proto\x12\x11urnetwork.sidecar\"\xa7\x05\n" +
+	"\x15protocol/attest.proto\x12\x11urnetwork.sidecar\"\xa5\x05\n" +
 	"\x11AttestationResult\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +
@@ -454,8 +454,8 @@ const file_protocol_attest_proto_rawDesc = "" +
 	"\x06holder\x18\x10 \x01(\tR\x06holder\x12\x1c\n" +
 	"\tcustodian\x18\x11 \x01(\tR\tcustodian\x12!\n" +
 	"\fregion_claim\x18\x12 \x01(\tR\vregionClaim\x12\x17\n" +
-	"\agpu_ids\x18\x13 \x03(\tR\x06gpuIds\x124\n" +
-	"\x16gpu_placement_unproven\x18\x14 \x01(\bR\x14gpuPlacementUnproven\x12!\n" +
+	"\agpu_ids\x18\x13 \x03(\tR\x06gpuIds\x122\n" +
+	"\x15gpu_driver_unrepaired\x18\x14 \x01(\bR\x13gpuDriverUnrepaired\x12!\n" +
 	"\fgpu_topology\x18\x15 \x01(\tR\vgpuTopology\"v\n" +
 	"\x18ComputePolicyTicketBatch\x12\x19\n" +
 	"\bbatch_id\x18\x01 \x01(\fR\abatchId\x12 \n" +

@@ -1,0 +1,19 @@
+ur fetch: get one web page as text
+
+Prints the page's address, title and text, as an agent reads it. The page is
+asked for through your network's way out and never from this computer's own
+address, and what a site asks of robots is respected. A page that needs a
+sign-in can't be read this way.
+
+Options:
+  <url>  the page's whole address
+
+Examples:
+  ur fetch https://garden.example/lemon-trees
+      the text of that page
+  ur fetch https://garden.example/lemon-trees --json
+      the same with its details, for a program
+
+See also:
+  ur web-search
+  ur bridge egress

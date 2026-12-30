@@ -1,6 +1,6 @@
 // Whether another device holds the same log of the network as this one, under the network in ur status (DESIGN.md §6.4). A
 // server that kept an entry back, or showed this device another log, is found by that comparison alone. ur daemon makes
-// it on a Community network's own storage and not yet on hosted storage, where the line says that nothing does.
+// it on hosted storage as on a Community network's own. Where nothing does, the line says so.
 
 package cli
 

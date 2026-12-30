@@ -24,7 +24,7 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 		acts: []*sidecar.DaemonStorageMigrateReply{{Migration: scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")}},
 	}
 	out, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, "y")
-	before, after, _ := strings.Cut(out, "done: ")
+	before, after, _ := strings.Cut(out, "Nothing moves until you say yes.")
 	for _, want := range []string{
 		"  What only its owner can move stays with URnetwork: passwords, mail, sessions and folders of Kim, Jo. It follows by itself once they open URnetwork on a device of theirs.\n",
 		"  Some of your own folders stay with URnetwork until old-laptop has moved them. Open URnetwork there.\n",
@@ -36,7 +36,7 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 			t.Errorf("%q isn't there once before the yes:\n%s%s", want, before, refusal)
 		}
 	}
-	if !strings.Contains(after, "sessions and folders of Kim. It follows") || strings.Contains(out, "Keep ") {
+	if !strings.Contains(after, "sessions and folders of Kim. It follows") || strings.Contains(out, " on until then.") {
 		t.Errorf("at the end:\n%s", after)
 	}
 
@@ -51,6 +51,27 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 	} {
 		if strings.Count(out, want) != 1 {
 			t.Errorf("%q isn't there once:\n%s", want, out)
+		}
+	}
+}
+
+// What was deleted and can be restored only until the storage moves is named before the yes, by what ur evs restore takes,
+// and nothing is said where there is none.
+func TestUrStorageSaysWhatCanOnlyBeRestoredBeforeTheMove(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	look := scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true})
+	for _, repoIds := range [][]sidecar.Id{nil, {scene.nasId, scene.readmitId}} {
+		look.DeletedRepoIds = repoIds
+		migrations := &testUrMigrations{home: map[string]*sidecar.DaemonStorageLookHomeReply{"home": look}}
+		out, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, "n")
+		want := 0
+		if len(repoIds) != 0 {
+			want = 1
+		}
+		line := "  What was deleted in the last 7 days doesn't move and can't be restored afterwards: " + scene.nasId.String() + ", " + scene.readmitId.String() +
+			". Restore now what you want to keep: ur evs restore <repo_id>\n"
+		if strings.Count(out, line) != want || strings.Count(out, "ur evs restore") != want || !strings.HasSuffix(out, "Nothing moves until you say yes.\nstopped; nothing moved\n") {
+			t.Errorf("with %d deleted ones:\n%s%s", len(repoIds), out, refusal)
 		}
 	}
 }

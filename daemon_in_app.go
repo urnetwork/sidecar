@@ -50,6 +50,9 @@ type InAppDaemonArgs struct {
 	HelperDirectory string
 	// The window that the system's own password prompt belongs to, 0 for none: Windows' HWND.
 	PromptWindow func() uint64
+	// Whether the programs that this process starts leave outside the person's VPN and past its kill switch, as the app's
+	// own calls do: the Linux app's. The daemon then keeps them off every network (EvsSettings.GitLocalOnly).
+	ProgramsLeaveVpn bool
 }
 
 // A daemon that runs in this process. Safe for concurrent use.

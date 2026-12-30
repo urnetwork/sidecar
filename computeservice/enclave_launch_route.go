@@ -115,8 +115,7 @@ func enclaveAuthorizeLaunch(req *ComputeRequest, check EnclaveBrokerCheck, offer
 		return err == nil && key == check.EffectKey && check.Route == ComputeRouteEnclaveStart && prev != nil &&
 			len(body.Decisions) == 0 && len(body.Action) == 0 && prev.ShapeId == body.Shape && prev.Provider == ComputeProviderIdCathedral &&
 			prev.Egress == offer.Egress && prev.Role == body.Role && prev.PricePerHourNanoUsd == offer.PricePerHourNanoUsd &&
-			(body.StartAuthority != sidecar.EnclaveStartKeeper || offer.Kept && offer.KeeperMachineAllowed && prev.VmGone &&
-				(prev.State == enclaveFailed && prev.StateCause == EnclaveCauseProviderLost || prev.State == enclaveStopped && offer.SuspensionRecovered))
+			(body.StartAuthority != sidecar.EnclaveStartKeeper || offer.Kept && offer.KeeperMachineAllowed && enclaveKeeperMayFollow(prev, offer))
 	}
 	if len(body.Decisions) == 0 {
 		return false
@@ -152,6 +151,18 @@ func enclaveAuthorizeLaunch(req *ComputeRequest, check EnclaveBrokerCheck, offer
 	launch.ApprovedAction = bytes.Clone(body.Action)
 	_, err = launch.approvedMonth()
 	return err == nil
+}
+
+// Whether prev ended in a way that a keeper starts the enclave again after: lost by its seller, stopped by a balance that
+// is funded again, or a keeper's own start for either that failed before it ran.
+func enclaveKeeperMayFollow(prev *EnclaveRecord, offer *EnclaveBrokerOffer) bool {
+	switch {
+	case !prev.VmGone:
+		return false
+	case prev.State == enclaveFailed:
+		return prev.StateCause == EnclaveCauseProviderLost || offer.LossConfirmed || offer.SuspensionRecovered
+	}
+	return prev.State == enclaveStopped && offer.SuspensionRecovered
 }
 
 // Replays read the committed row and never replace a VM's token. A new
@@ -266,6 +277,7 @@ func (self *EnclaveBroker) recheckLaunch(req *ComputeRequest, check EnclaveBroke
 		if err != nil || current == nil || current.Shape == nil || *current.Shape != shape || current.PricePerHourNanoUsd != first.PricePerHourNanoUsd ||
 			current.Tier != first.Tier || current.AccountCpuMaxCount != first.AccountCpuMaxCount || current.Egress != first.Egress ||
 			current.Kept != first.Kept || current.KeeperMachineAllowed != first.KeeperMachineAllowed || current.SuspensionRecovered != first.SuspensionRecovered ||
+			current.LossConfirmed != first.LossConfirmed ||
 			!proto.Equal(check.Launch, body) {
 			return ErrEnclaveInvalid
 		}

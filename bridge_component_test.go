@@ -280,6 +280,9 @@ type testBridgeComponentWorld struct {
 	nameZones func() []string
 	// the rules' ports and prefixes a component built after it is set reads, nil for no source of them
 	aclLocal *MonitorValue[*AclLocalPolicy]
+	// the policy that takes the place of aclLocal's right as the component next reads it, which is answered the one
+	// before; nil for none
+	aclLocalNext atomic.Pointer[AclLocalPolicy]
 }
 
 func newTestBridgeComponentWorld(t *testing.T) *testBridgeComponentWorld {
@@ -353,7 +356,13 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 		},
 	}
 	if self.aclLocal != nil {
-		args.AclLocal = self.aclLocal.Value
+		args.AclLocal = func() *AclLocalPolicy {
+			local := self.aclLocal.Value()
+			if next := self.aclLocalNext.Swap(nil); next != nil {
+				self.aclLocal.Set(next)
+			}
+			return local
+		}
 		args.AclLocalChanged = func() <-chan struct{} {
 			_, changed := self.aclLocal.Get()
 			return changed

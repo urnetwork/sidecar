@@ -160,7 +160,16 @@ func (self *StorageMigrationEngine) nameRemoval(ctx context.Context, migration *
 		return err
 	}
 	migration.StoreNamedAt = namedAt
+	migration.noteNamed()
 	return self.save(migration)
+}
+
+// Notes for the runner that the log named this device, so that one named after it is no naming still on its way
+// (storageHomeMover.named).
+func (self *SidecarMigration) noteNamed() {
+	if self.Home != nil {
+		self.Home.Named = true
+	}
 }
 
 // The removal's last step. One given up once the store stands here ends as the move it became.
@@ -197,6 +206,8 @@ func (self *SidecarMigration) becomeMove() {
 		self.Destinations[i].Mode = StorageModeNetwork
 	}
 	self.Leaves, self.StoreProposedAt, self.StoreProposedThrough, self.StoreNamedAt, self.StoreNamingNonce = nil, 0, 0, 0, nil
+	// a person's naming gave it up, so the log names a device by their word
+	self.noteNamed()
 }
 
 // What a store removal does, in the words every surface shows before its start (DESIGN-UI ST15): what moves and where,

@@ -669,3 +669,119 @@ func TestRecordReaderStreamsStayWholeWhileASyncRuns(t *testing.T) {
 	}
 	expect("read again", 2, true)
 }
+
+// While a sync reads a log, a search that waits no more leaves the log out, though all the last sync found stands: what
+// this one finds would be missing from an answer that calls itself whole (DESIGN 16.10's coverage; NOTICE-14). A body
+// fetch adds no entry, so the search opens beside one.
+func TestRecordReaderSearchPastItsWaitLeavesOutALogBeingRead(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	runId := sidecar.NewId()
+	push := func(text string) {
+		t.Helper()
+		testRecordAppend(t, record, testSessionDraft(&runId, text))
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push("one")
+	bodies := newTestRecordHeldStreams(world.streams.For(world.readerId))
+	streams := newTestRecordHeldStreams(bodies)
+	reader := world.newReader(nil, streams)
+	expect := func(when string, searched bool) {
+		t.Helper()
+		if got := reader.reader.SearchedPastTheWaitForTest(t.Context(), world.vaultId); got != searched {
+			t.Fatalf("%s: the search opens the log: %t", when, got)
+		}
+	}
+	expect("never read", false)
+	reader.sync(t, world)
+	expect("read whole", true)
+
+	push("two")
+	streams.hold(testRecordHoldStream)
+	synced := make(chan error, 1)
+	go func() { synced <- reader.reader.Sync(t.Context(), world.vaultId) }()
+	<-streams.entered
+	if _, complete := reader.reader.Streams(world.vaultId); !complete {
+		t.Fatal("a sync under way took back what the last one found")
+	}
+	expect("while a sync reads", false)
+	streams.releaseHeld()
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	expect("once the sync ended", true)
+
+	bodies.hold(testRecordHoldBody)
+	fetched := make(chan error, 1)
+	go func() {
+		_, err := reader.reader.FetchBodies(t.Context(), world.vaultId, nil)
+		fetched <- err
+	}()
+	<-bodies.entered
+	expect("while bodies are fetched", true)
+	bodies.releaseHeld()
+	if err := <-fetched; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// FIND-1. What agents and people write as they work ends no search that is open: a new entry, a body fetched for it, and
+// another device's first entry. A new entry that takes an older one's words ends each.
+func TestRecordReaderNewEntriesEndNoSearchView(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, _ := world.eraserDevice()
+	hand := device.handChain()
+	device.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{hand.seal("found by a search")}, nil)
+	reader := world.newReader(nil, nil)
+	entries := reader.sync(t, world)
+	if len(entries) != 1 {
+		t.Fatalf("%d entries", len(entries))
+	}
+	revisions := func() (uint64, uint64) {
+		t.Helper()
+		view, ok := reader.reader.SearchViewRevisionForTest(world.vaultId)
+		if !ok {
+			t.Fatal("the reader has not read the vault")
+		}
+		return view, reader.searchRevision(t, world)
+	}
+	opened, read := revisions()
+	stands := func(after string) {
+		t.Helper()
+		view, grown := revisions()
+		if view != opened || grown <= read {
+			t.Fatalf("%s left the views at %d, from %d, and the log at %d, from %d", after, view, opened, grown, read)
+		}
+		read = grown
+	}
+	device.pushSessionHand([]uint64{2}, []*sidecar.RecordSealedEntry{hand.sealSession("an agent's next step")}, nil, nil, nil)
+	if entries := reader.sync(t, world); len(entries) != 2 || entries[1].State != sidecar.RecordEntryDeferred {
+		t.Fatalf("after the agent's next step: %v", testSessionStates(entries))
+	}
+	stands("a new entry")
+	if fetched, err := reader.reader.FetchBodies(t.Context(), world.vaultId, nil); err != nil || fetched != 1 {
+		t.Fatalf("fetched %d: %v", fetched, err)
+	}
+	stands("its body")
+	other := world.device(true)
+	other.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{other.handChain().seal("from the person's other device")}, nil)
+	if entries := reader.sync(t, world); len(entries) != 3 {
+		t.Fatalf("%d entries", len(entries))
+	}
+	stands("another device's first entry")
+
+	erasureId := sidecar.NewId()
+	erasure := hand.sealMessage(sidecar.RecordKindErasure, &protocol.ErasureBody{
+		ErasureId: erasureId.Bytes(), EntryIds: [][]byte{entries[0].EntryId.Bytes()}, Reason: uint32(sidecar.RecordErasureReasonPerson),
+	})
+	device.pushHand([]uint64{3}, []*sidecar.RecordSealedEntry{erasure}, nil)
+	if entries := reader.sync(t, world); entries[0].State != sidecar.RecordEntryErased {
+		t.Fatalf("after the erasure entry: %v", testSessionStates(entries))
+	}
+	if view, _ := revisions(); view <= opened {
+		t.Fatalf("an erasure entry left the views at %d, from %d", view, opened)
+	}
+}

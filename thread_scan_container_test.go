@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -224,6 +225,87 @@ func TestThreadContainerScanSearchesTheRoot(t *testing.T) {
 	container.asked = nil
 	if names := named(container.scans(t, "/workspace", settings)); !slices.Equal(names, []string{"/workspace/web unverified"}) {
 		t.Fatalf("the unreadable repository reads %q", names)
+	}
+}
+
+// A clone that borrows its history from the container's store, named by its path in there as the bundled Git writes it,
+// is read whole, and its loose file can be shown for a Drop; without the store it is one the check could not read.
+func TestThreadContainerScanReadsTheContainersStore(t *testing.T) {
+	container := newTestThreadContainer(t, "workspace")
+	work := container.repository(t, "workspace/garden")
+	git := func(args ...string) string { return threadTestGit(t, work, args...) }
+	git("checkout", "-q", "-b", "plum-walk")
+	git("commit", "-q", "--allow-empty", "-m", "plan the plum walk")
+	git("checkout", "-q", "main")
+	threadTestWrite(t, work, "keys.env", "loose\n")
+	git("repack", "-a", "-d", "-q")
+	named := path.Join(gitContainerStoreRoot, NewId().String()+evsLocalBareRepoExtension, "objects")
+	store := filepath.Join(container.root, named)
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(work, ".git", "objects", "pack"), filepath.Join(store, "pack")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(work, ".git", "objects", "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, filepath.Join(work, ".git", "objects", "info"), "alternates", gitAlternatesLine(named))
+
+	settings := DefaultThreadSettings()
+	scans := container.scans(t, "/workspace/garden", settings)
+	if len(scans) != 1 || scans[0].Unverified != nil || scans[0].Repository != "/workspace/garden" || len(scans[0].Findings) != 2 {
+		t.Fatalf("the scan of a clone that borrows from the container's store: %+v", scans)
+	}
+	for _, finding := range scans[0].Findings {
+		if finding.What != ThreadWhatUncommitted {
+			continue
+		}
+		loose := *finding
+		loose.Id = NewId()
+		asked := threadContainerThreadOf(&loose)
+		worked, err := threadContainerAsk(t.Context(), container, &threadContainerWork{Op: threadContainerInspect, Thread: asked}, settings)
+		if err != nil || worked.Refused != "" || len(worked.Snapshot) == 0 {
+			t.Fatalf("the loose file's inventory: %+v, %v", worked, err)
+		}
+	}
+	if err := os.RemoveAll(store); err != nil {
+		t.Fatal(err)
+	}
+	if scans := container.scans(t, "/workspace/garden", settings); len(scans) != 1 || scans[0].Unverified == nil {
+		t.Fatalf("the scan of a clone whose store is gone: %+v", scans)
+	}
+}
+
+// THR-16. A clone of a repository in EVS borrows its objects from the store git keeps in the container (git_borrow.go), which
+// it names by its place there. The scan reads it, wherever the worker finds the container's root.
+func TestThreadContainerScanReadsABorrowedStore(t *testing.T) {
+	const store = "/var/lib/ur/git/garden.git/objects"
+	container := newTestThreadContainer(t)
+	source := container.repository(t, "var/lib/ur/source")
+	held := filepath.Join(container.root, store)
+	if err := os.MkdirAll(filepath.Dir(held), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(source, ".git", "objects"), held); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(container.root, "workspace/garden")
+	if err := os.MkdirAll(filepath.Dir(clone), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(source, clone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(clone, ".git/objects/info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, clone, ".git/objects/info/alternates", store+"\n")
+	threadTestWrite(t, clone, "keys.env", "loose\n")
+	scans := container.scans(t, "/workspace", DefaultThreadSettings())
+	if len(scans) != 1 || scans[0].Unverified != nil || scans[0].Repository != "/workspace/garden" || len(scans[0].Findings) != 1 ||
+		scans[0].Findings[0].What != ThreadWhatUncommitted || !slices.Equal(scans[0].Findings[0].Where.Paths, []string{"keys.env"}) {
+		t.Fatalf("the scan of a clone that borrows its objects: %+v", scans)
 	}
 }
 

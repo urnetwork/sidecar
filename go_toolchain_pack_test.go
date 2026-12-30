@@ -172,7 +172,7 @@ func TestReleaseGoToolchainPinIsThisSource(t *testing.T) {
 	}) {
 		t.Error("the api isn't told to hold the pack: infer_manifest_released.json, which gotoolchainpack -pin writes")
 	}
-	bridge, err := GoToolchainBridgeSum(os.DirFS("ur"))
+	bridge, err := GoToolchainBridgeSum(os.DirFS("ur"), os.DirFS(filepath.Join("protocol", "wire")))
 	if err != nil || bridge != pin.BridgeSum {
 		t.Errorf("the ur package is %s, %v, and the pack's %s: go run ./cmd/gotoolchainpack -pin", bridge, err, pin.BridgeSum)
 	}

@@ -53,3 +53,12 @@ func HarnessAgentReviewedForTest(t testing.TB, agent HarnessAgent) bool {
 func ProgramPromptSessionForTest(ctx context.Context, session *ProgramSession, programId Id) bool {
 	return session.promptSession(ctx, programId)
 }
+
+// What a person's Go does in a browser with the plan it approves: whether they are asked, and the write they confirmed.
+func ConfirmProgramWorkForTest(ctx context.Context, session *ProgramSession, programId Id, plan *AgentWorkPlan) (bool, func(ctx context.Context) error, error) {
+	if !session.asksProgramWork() {
+		return false, nil, nil
+	}
+	write, err := session.confirmProgramWork(ctx, programId, plan)
+	return true, write, err
+}

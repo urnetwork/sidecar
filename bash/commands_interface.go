@@ -44,11 +44,17 @@ func insteadHint(name string) string {
 	return ""
 }
 
-var interfaceOptions = optionSpec{short: "ahsvV", long: map[string]string{"help": "h", "version": "V"}}
+const interfaceUsage = `Usage:
+  ifconfig [-a] [-s] [-v] [<interface>]
 
-const interfaceUsage = "Usage:\n  ifconfig [-a] [-v] [-s] [<interface>]\n\n" +
-	"Shows ur's own tunnel, and never another interface, address or MAC address of this computer. It changes nothing.\n" +
-	"-v shows the long lists whole."
+Shows ur's own tunnel: whether it is up, its addresses, its routes, where other
+traffic goes, and the devices that it reaches. It changes nothing.
+It never shows another interface, address or MAC address of this computer.
+
+  -a  also one that is down, which is shown without it too
+  -s  a line for each interface
+  -v  long lists whole
+`
 
 // The most bytes of an interface's name, as the system has them.
 const interfaceNameByteCount = 15
@@ -67,7 +73,7 @@ func interfaceConfig(ctx context.Context, call *Call) int {
 		case "-V", "-version", "--version":
 			return call.print("ifconfig (ur bash), as in net-tools 2.10\n")
 		case "-h", "-?", "-help", "--help":
-			return call.about(&options{given: []option{{name: "help"}}}, interfaceOptions, interfaceUsage, "")
+			return call.print("%s", interfaceUsage)
 		default:
 			fmt.Fprintf(call.Stderr, "ifconfig: option `%s' not recognised.\nifconfig: `--help' gives usage information.\n", words[0])
 			return 1

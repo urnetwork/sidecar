@@ -6,12 +6,13 @@ They replace the scheduling, retry and prompt instructions below. Follow connect
 implementation and fixes. Use the live board for ownership, dependencies and completion. The snapshot
 retains the original task descriptions, owner holds, operating boundaries and recovery evidence.
 
-Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every path below is on this Mac.
+Times are US Central (CST). ROOT means the folder that held every repo's checkout on the machine of that run. Files and folders
+outside the repos are named here by their last name alone.
 
 ## 0. The short version
 
 - The work is the **FINAL-MERGE1 board**: 475 unique tracks across 82 lane files. The pause count is in section 3.
-  `ROOT/.stack/scratch/lanes/fm1/board-progress` prints the live count; `--open` lists what is left.
+  `board-progress` prints the live count; `--open` lists what is left.
 - Every open track is in section 13, lane by lane, with the work already on its branch.
 - Assign ready **lanes** by [role](handoff/fm1/LANES.md#work-ownership-qd-2249). Under QD-2249,
   Sol 6.2 low runs the acceptance loop, merges, tests, initial diagnostics and triage.
@@ -30,17 +31,17 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 - At the pause nothing was running except the three helpers. Section 4 is your first-day checklist. Section 12 is the
   order to finish the work in.
 - **Never** push without the owner's explicit OK to you, merge `sidecar` into `main`, deploy, rebase, read
-  `ROOT/vault`, or download anything outside the allowed list. Section 1 has all the rules.
+  the `vault` folder, or download anything outside the allowed list. Section 1 has all the rules.
 
 ## 1. Hard rules (break none of these)
 
 1. **Branches.** Every repo's canonical branch is `sidecar`. Never merge `sidecar` into `main`. Never push to `main`.
    Never deploy, publish, release or upload anything.
 2. **Push only with the owner's OK given to you.** The previous developer's push approvals do not carry over. When the
-   owner says yes, use `ROOT/.stack/tools/checkpoint-push` (section 11.4).
+   owner says yes, use `checkpoint-push` (section 11.4).
 3. **Merge, never rebase.** No `git rebase`, no `git cherry-pick` of history that was merged elsewhere, and no
    `git push --force`. Resolve conflicts by keeping both sides' intent.
-4. **Never read `ROOT/vault` or `ROOT/.tests.yml`.** They hold secrets. Do not `cat`, `grep`, `ls` or copy them, and do
+4. **Never read the `vault` folder or `.tests.yml`.** They hold secrets. Do not `cat`, `grep`, `ls` or copy them, and do
    not point a tool at them. For every workspace search validate explicit nonempty scoped paths and their
    resolved targets before starting. Stop on empty expansion, broad roots or protected aliases. Never
    fall back to the working directory or follow nested links (QD-2207).
@@ -51,20 +52,20 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 
    Not allowed without asking: npm, pip, Gradle or Maven fetches, Docker pulls, Homebrew, and Git LFS downloads
    (`git lfs pull`, or a checkout without `GIT_LFS_SKIP_SMUDGE=1` in android, config, xops or sidecar).
-6. **Keep the ROOT checkouts clean.** `ROOT/<repo>` sits on branch `sidecar`, with no modified or untracked files. Only
+6. **Keep the ROOT checkouts clean.** The repo's checkout sits on branch `sidecar`, with no modified or untracked files. Only
    `track-land` moves it. Do all your work in a track (section 5). A dirty ROOT checkout makes every landing refuse
    with exit 3.
 7. **Never commit a file over 50 MB.** `sdk/cgo/cgo` is a tracked 44 MB binary: never rebuild it in place (use a temporary output).
-8. **Never delete evidence.** That means nothing under `/Volumes/SidecarFast`, `/Volumes/Data`, `ROOT/.stack/scratch`,
-   `/Volumes/Extend/urnetwork-sidecar/tmp`, `.../split1-handoff-*`, or the lock and slot files under
-   `ROOT/.stack/locks` and `ROOT/.stack/state`. On 2026-12-14 a cleanup helper deleted about 220 GB of evidence: see
-   `ROOT/.stack/scratch/lanes/fm1/LOSS-2026-12-14.md`. Section 10 says what you may delete.
+8. **Never delete evidence.** That means nothing under `SidecarFast`, `Data`, the `scratch` folder,
+   a scratch folder, `.../split1-handoff-*`, or the lock and slot files under
+   the `locks` folder and the state folder. On 2026-12-14 a cleanup helper deleted about 220 GB of evidence: see
+   `LOSS-2026-12-14.md`. Section 10 says what you may delete.
 9. **Post-quantum everywhere.** No classical-only cryptography. The only two exceptions are the named P-256 ones in
    QD-1888.
 10. **Don't touch the toolchain.** Never change a `go` line, the Go toolchain, `lowgo`, the compile gate, or the
     server release lock `server/local/source-graph/lock.yml`.
 11. **Never touch the owner's live databases.** Never dial loopback ports 5432, 6432 or 6379-6427. Server tests use
-    `ROOT/.stack/server-test.sh`, which talks to the Docker test containers. Never run a whole-suite `test.sh`.
+    `server-test.sh`, which talks to the Docker test containers. Never run a whole-suite `test.sh`.
 12. **Commits.** Write normal, plain messages, with no AI attribution and no `Co-Authored-By` lines.
 13. **Processes.** Stop only the processes you started, by exact pid or task id. Never `pkill go`: the tip shards, the
     lander and other people's work run beside you.
@@ -93,19 +94,19 @@ had `origin/main` merged into `sidecar` on 2026-12-16 (QD-1894; section 3.3).
 
 A **track** is one unit of work, with a name like `tier-paygo-team`.
 
-- `ROOT/.stack/tools/track-new <track> <repo>...` creates `ROOT/.tracks/<track>/`. That directory holds a git
+- `track-new <track> <repo>...` creates the track's folder. That directory holds a git
   worktree on branch `sc/<track>` for each repo you name, plus a symlink to every other repo, so relative `replace`
-  lines still resolve. New tracks live on `/Volumes/Extend/urnetwork-sidecar/tracks/<track>`, and `ROOT/.tracks/<track>`
-  links there. Older tracks may live in `ROOT/.tracks` itself or on `/Volumes/SidecarWork`.
+  lines still resolve. New tracks live on the `Extend` disk, and `.tracks` links
+  there. Older tracks may live in `.tracks` itself or on `SidecarWork`.
 - Run `track-new` again to add repositories. It validates the track name, requested repositories and physical
   paths before making changes. Peers come only from §2.1 (QD-2220). Never discover siblings by listing ROOT or
   copy an earlier track’s links. An unexpected path or redirected worktree requires inspection of the named
   entry without following its target.
-- **Work only inside `ROOT/.tracks/<track>/<repo>`.** Commit there, on `sc/<track>`.
-- `ROOT/.stack/tools/track-sync <track>` merges the latest `sidecar` into each of the track's worktrees. If there is a
+- **Work only inside the track's own worktrees.** Commit there, on `sc/<track>`.
+- `track-sync <track>` merges the latest `sidecar` into each of the track's worktrees. If there is a
   conflict it stops with the merge open: resolve, commit, and run it again.
-- `ROOT/.stack/tools/track-land --merge <track>` lands the track. Under a lock per repo it merges in anything that
-  landed meanwhile, compiles the result, and fast-forwards each `ROOT/<repo>` `sidecar` branch. Inspect the live process and
+- `track-land --merge <track>` lands the track. Under a lock per repo it merges in anything that
+  landed meanwhile, compiles the result, and fast-forwards the `sidecar` branch of each repo's checkout. Inspect the live process and
   log after an interrupted call. Its exit codes are listed here.
 
   | Exit | Meaning | What to do |
@@ -116,17 +117,17 @@ A **track** is one unit of work, with a name like `tier-paygo-team`.
   | 5 | Lock busy, or a transient failure. | Run it again. |
   | 6 | The merged result does not compile. | Fix the compile on the track. |
 
-- `python3 -I ROOT/.stack/scratch/lanes/fm1/track-state.py <track>...` shows, per repo: branch, head, commits ahead of
+- `python3 -I track-state.py <track>...` shows, per repo: branch, head, commits ahead of
   and behind `sidecar`, uncommitted files, and any merge in progress.
-- `ROOT/.stack/scratch/<track>/` is the track's notebook. It can hold `PREP.md` (research done ahead of time),
+- The track's folder is the track's notebook. It can hold `PREP.md` (research done ahead of time),
   `LAND-HANDOFF.md` (what the lander needs), `KNOWN-REDS.md`, `BLOCKED.md` and logs. Read it before touching the track.
 
 ### 2.3 Status of a track
 
-Each track's status is a file, `ROOT/.stack/state/fm1/status/<track>.json`. Write it only through:
+Each track's status is a file, `<track>.json`. Write it only through:
 
 ```
-ROOT/.stack/scratch/lanes/fm1/done <track> <status> "<one line>" [repo@commit ...]
+done <track> <status> "<one line>" [repo@commit ...]
 ```
 
 | Status | Meaning |
@@ -139,36 +140,36 @@ ROOT/.stack/scratch/lanes/fm1/done <track> <status> "<one line>" [repo@commit ..
 | `blocked` | Waits on the owner, an outside service or a real device. |
 | `deferred` | Dropped by the owner for now (teep-m12b-provider-adapter, Partner P, QD-1836). |
 
-`landed` and `verified` count as done. `ROOT/.stack/scratch/lanes/fm1/wait-done <track> --minutes N` waits for a
+`landed` and `verified` count as done. `wait-done <track> --minutes N` waits for a
 track to become done (exit 0), and exits 3 if it is blocked or committed-not-landed, or 1 if time ran out.
 
-### 2.4 The .stack directory (not in git)
+### 2.4 The build's workspace folder (not in git)
 
-`ROOT/.stack` is the run's private workspace. **It is not a git repository and is not backed up.** Do not delete it,
+The build's workspace folder is the run's private workspace. **It is not a git repository and is not backed up.** Do not delete it,
 and do not move it. The important parts:
 
 | Path | What it is |
 |---|---|
-| `.stack/BRIEF.md` | The run's standing rules. LANES.md overrides it where they differ. |
-| `.stack/scratch/lanes/fm1/LANES.md` | **The rulebook for working an item:** kinds of item, the quick check, landing, waiting, evidence, storage, toolchain notes. Read it whole. |
-| `.stack/scratch/lanes/fm1/RUNS.md` | The orchestrator's log since 2026-12-14. Append to it as you go. |
-| `.stack/scratch/lanes/fm1/lanes/*.json` | The lane files (section 6.1). |
-| `.stack/scratch/lanes/fm1/workflows/` | The Workflow scripts: lanes, lander, design fold, main merge, fix runs. |
-| `.stack/scratch/lanes/fm1/item.py <track>` | Everything the board knows about a track (add `--full`). |
-| `.stack/state/fm1/status/` | Status files (section 2.3). |
-| `.stack/state/fm1/landq/` | The land queue (section 7). |
-| `.stack/state/fm1/tip-red.md` | The history of tip reds and their fixes. |
-| `.stack/questions/` | Question files written by agents (section 11). |
-| `.stack/decisions/LEDGER.json`, `RESOLUTIONS.md` | The answered questions (QD numbers). |
-| `.stack/tools/` | The run's tools (track-*, lowgo, heavy-slot, compile-gate, mem-guard, disk-keeper, disk-alarm, tip-shard, checkpoint-push). Each has its usage in its header: `sed -n 2,20p <tool>`. Files named `*.before-*` are backups; never run those. |
+| `BRIEF.md` | The run's standing rules. LANES.md overrides it where they differ. |
+| `LANES.md` | **The rulebook for working an item:** kinds of item, the quick check, landing, waiting, evidence, storage, toolchain notes. Read it whole. |
+| `RUNS.md` | The orchestrator's log since 2026-12-14. Append to it as you go. |
+| `*.json` | The lane files (section 6.1). |
+| The `workflows` folder | The Workflow scripts: lanes, lander, design fold, main merge, fix runs. |
+| `item.py <track>` | Everything the board knows about a track (add `--full`). |
+| The `status` folder | Status files (section 2.3). |
+| The `landq` folder | The land queue (section 7). |
+| `tip-red.md` | The history of tip reds and their fixes. |
+| The questions folder | Question files written by agents (section 11). |
+| `LEDGER.json`, `RESOLUTIONS.md` | The answered questions (QD numbers). |
+| The tools folder | The run's tools (track-*, lowgo, heavy-slot, compile-gate, mem-guard, disk-keeper, disk-alarm, tip-shard, checkpoint-push). Each has its usage in its header: `sed -n 2,20p <tool>`. Files named `*.before-*` are backups; never run those. |
 
 ### 2.5 Go: always through lowgo
 
-Run every Go command as `ROOT/.stack/tools/lowgo <go args>`: `lowgo build ./...`, `lowgo test -count=1 -run X .`,
+Run every Go command as `lowgo <go args>`: `lowgo build ./...`, `lowgo test -count=1 -run X .`,
 `lowgo vet ./...`. Never run plain `go`. `lowgo` does four things for you:
 
-- it uses go1.27.5, a toolchain stored at `/Volumes/Extend/urnetwork-sidecar/work/gomodcache` (QD-1800);
-- it puts the build cache, the module cache and TMPDIR on `/Volumes/Extend/urnetwork-sidecar/work`;
+- it uses go1.27.5, a toolchain stored in the `gomodcache` folder (QD-1800);
+- it puts the build cache, the module cache and TMPDIR on the `work` folder;
 - it fetches modules only through the allowed proxy;
 - it sends every compile through the compile gate (section 9).
 
@@ -177,33 +178,33 @@ If `lowgo` exits 66, report the missing toolchain directory and continue indepen
 Some tests need special handling. LANES.md's "Toolchain" section has the details:
 
 - **Durable-volume tests** (connect/durablevolume, sn's chain/miner/validator, server's durable blob tests) need an
-  internal-disk TMPDIR. Run them with `.stack/scratch/go-toolchain-1-27-5/durable-test.sh`.
-- **Server tests against Postgres and Redis**: `ROOT/.stack/server-test.sh <server dir> <go test args>`. Docker's
+  internal-disk TMPDIR. Run them with `durable-test.sh`.
+- **Server tests against Postgres and Redis**: `server-test.sh <server dir> <go test args>`. Docker's
   `sidecar-test-pg` and `sidecar-test-redis` containers must be up (`docker ps`).
 - **sdk/build's make targets** (gomobile, AAR) need
-  `GOMODCACHE=/Volumes/Extend/urnetwork-sidecar/work/gomodcache` exported.
+  `GOMODCACHE=<gomodcache folder>` exported.
 
 ### 2.6 Disks
 
 | Volume | Free at the pause | What it holds | Rule |
 |---|---|---|---|
 | `/` (internal) | ~15 GB | The system, swap, other people's data | Keep off it. When it is low, swap is the cause: load less (section 9). |
-| `/Volumes/Extend` | ~4.6 TB | New tracks, lowgo's caches, `tmp/` (scratch and evidence, `$RUN`), approved downloads under `pydeps/` | Your working disk. |
-| `/Volumes/Data` | ~466 GB | The owner's external 4 TB disk. It holds the SidecarWork image file and the SidecarFast volume. | Add nothing. |
-| `/Volumes/SidecarWork` | ~20 GB | Older tracks (an APFS image on Data) | Don't add tracks here. Leave the tracks that are already there. |
-| `/Volumes/SidecarFast` | ~466 GB (shared) | Read-only evidence | Add nothing, delete nothing. |
+| `Extend` | ~4.6 TB | New tracks, lowgo's caches, `tmp/` (scratch and evidence, `$RUN`), approved downloads under `pydeps/` | Your working disk. |
+| `Data` | ~466 GB | The owner's external 4 TB disk. It holds the SidecarWork image file and the SidecarFast volume. | Add nothing. |
+| `SidecarWork` | ~20 GB | Older tracks (an APFS image on Data) | Don't add tracks here. Leave the tracks that are already there. |
+| `SidecarFast` | ~466 GB (shared) | Read-only evidence | Add nothing, delete nothing. |
 
 **After a reboot**, re-attach the SidecarWork image before anything else:
 
 ```
-diskutil image attach --mountOptions owners --mountOptions nobrowse /Volumes/Data/urnetwork-sidecar/sidecar-work.asif
+diskutil image attach --mountOptions owners --mountOptions nobrowse <scratch folder>
 ```
 
 Extend and Data are external drives. If either is missing, report it and suspend work that needs it.
 
 **Downloads already approved and on disk** (use these copies; fetch nothing):
 
-- PyYAML 6.0.4 at `/Volumes/Extend/urnetwork-sidecar/pydeps/pyyaml-6.0.4`, for `connect/api/test_spec.py`.
+- PyYAML 6.0.4 at a scratch folder, for `connect/api/test_spec.py`.
 - The Android privileged-browser list at `.../pydeps/android-privileged-browsers-2026-12-14/apps.json`.
 - firebase-messaging in the Android Gradle cache (play flavor).
 - The lb image's base layers.
@@ -241,22 +242,22 @@ Still running, and meant to keep running (they guard the disks and memory for yo
 
 | Helper | pid at the pause | Command |
 |---|---|---|
-| mem-guard | 6176 | `MEMGUARD_MAX_BIG=3 MEMGUARD_MAX_RUNNING=9 ROOT/.stack/tools/mem-guard` |
-| disk-alarm | 6179 | `ROOT/.stack/tools/disk-alarm 3 20 200` |
-| disk-keeper | 6213 | `ROOT/.stack/tools/disk-keeper` |
+| mem-guard | 6176 | `MEMGUARD_MAX_BIG=3 MEMGUARD_MAX_RUNNING=9 mem-guard` |
+| disk-alarm | 6179 | `disk-alarm 3 20 200` |
+| disk-keeper | 6213 | `disk-keeper` |
 
 The Docker containers `sidecar-test-pg` and `sidecar-test-redis` (the server test stack) are up. So are
 `urnetwork-local-pg` and `urnetwork-local-redis`: those are not yours, so leave them alone.
 
 For historical recovery only, the previous Claude Code session was `0e1c4811-5acb-4f27-afef-296dd2444dae`. Others appear in
 `lane_journal.py`, `SESSIONS`. Their run journals are under
-`~/.claude/projects/-Users-builder-urnetwork-sidecar-sidecar/<session>/subagents/workflows/`.
+the `workflows` folder of the coordinator's session.
 
 ### 3.3 The main merge (QD-1894)
 
 On 2026-12-16 the owner asked to merge every repo's `origin/main` into `sidecar` (never the reverse), then push. One
 track per repo group, conflicts resolved keeping both sides. A test that only fails because of main's own code is
-listed in the track's `ROOT/.stack/scratch/<track>/KNOWN-REDS.md`, and lanes don't fix it (QD-1486).
+listed in the track's `KNOWN-REDS.md`, and lanes don't fix it (QD-1486).
 
 | Track | Repos | State |
 |---|---|---|
@@ -265,10 +266,10 @@ listed in the track's `ROOT/.stack/scratch/<track>/KNOWN-REDS.md`, and lanes don
 | main-merge-mmm-1216 | mmm | landed |
 | main-merge-desktop-1216 | linux, windows | landed: linux 1761667a, windows 658d518c |
 | main-merge-ops-1216 | build, config, tests, skill, xops, warp | landed: build 5e64d00, config 32429af, skill 820a0f5, tests dcc065e, warp f4a43d0, xops 5cb5d30 |
-| **main-merge-server-1216** | sn, server, sidecar | **not landed.** Merged on the track (server +1691 commits, sn +214, sidecar +3). At 07:22 server and sidecar built and vetted in both profiles, but **sn did not build** (`logs/checks-summary.txt`). The agent fixing sn was stopped at the pause. Notes and scripts: `ROOT/.stack/scratch/main-merge-server-1216/` (`checks.sh`, `checks2.sh`, `remaining.txt`, `logs/`). |
-| **main-merge-android-1216** | android, localizations | **not landed.** Merged and theme-fixed on the track (android +377 commits, localizations +197). Root tests pass 53 of 55; the 2 known reds are in `KNOWN-REDS.md`. Core has landed, so the merged-sdk AAR could be built: at the pause the land run had built the AAR, and **Gradle leg 1 failed (exit 1)**. Its evidence is in `/Volumes/Extend/urnetwork-sidecar/tmp/main-merge-android-1216.fd8AVsYa/gradle/leg1/`. Leg 2 was running. The agent's unfinished test edit is saved as WIP android 22ac5d093 (`RouteLookupTest.kt`). Steps to land are in `ROOT/.stack/scratch/main-merge-android-1216/BLOCKED.md`, "To land". QD-1717's two known Gradle failures are not this track's. |
+| **main-merge-server-1216** | sn, server, sidecar | **not landed.** Merged on the track (server +1691 commits, sn +214, sidecar +3). At 07:22 server and sidecar built and vetted in both profiles, but **sn did not build** (`logs/checks-summary.txt`). The agent fixing sn was stopped at the pause. Notes and scripts: the `main-merge-server-1216` folder (`checks.sh`, `checks2.sh`, `remaining.txt`, `logs/`). |
+| **main-merge-android-1216** | android, localizations | **not landed.** Merged and theme-fixed on the track (android +377 commits, localizations +197). Root tests pass 53 of 55; the 2 known reds are in `KNOWN-REDS.md`. Core has landed, so the merged-sdk AAR could be built: at the pause the land run had built the AAR, and **Gradle leg 1 failed (exit 1)**. Its evidence is in a scratch folder. Leg 2 was running. The agent's unfinished test edit is saved as WIP android 22ac5d093 (`RouteLookupTest.kt`). Steps to land are in `BLOCKED.md`, "To land". QD-1717's two known Gradle failures are not this track's. |
 
-Core's KNOWN-REDS (`ROOT/.stack/scratch/main-merge-core-1216/KNOWN-REDS.md`):
+Core's KNOWN-REDS (`KNOWN-REDS.md`):
 
 1. sdk's js/wasm test leg doesn't compile (`snFleetDeviceWork`).
 2. `check_openapi`: the js generator can't run on the sidecar spec.
@@ -291,7 +292,7 @@ developer: **ask the owner again before you push** (section 11.4).
 
 ### 3.4 Tip reds open at the pause
 
-Last results (`ROOT/.stack/scratch/lanes/fm1/tip-red`; logs in `ROOT/.stack/scratch/tip-shards/<shard>/<sha>.log`):
+Last results (the `tip-red` folder; logs in `<sha>.log`):
 
 - **root-plain**, red at sidecar 2d6d7fc6f (24 failures):
   - TestAdminFilingsInUrDaemonsShapeReplaceTheCarriedRecords
@@ -352,7 +353,7 @@ Two smaller fix tracks were cut short too:
 - `tip-reds-sdk-tail-0710`: sdk/build's TestMobileSidecarHandleListIsTheSdks (SidecarOtherDeviceInventory, Reader
   and Review missing from `mobileSidecarHandleTypes`), and core KNOWN-REDS 1, 2 and 5. Work in progress, saved as WIP sdk ad24505e and connect b353f799: the AppleSize test, the mobileexports handle list, the js OpenAPI generator, and the regenerated `client.ts` and `openapi.ts`, plus 4 lines in `connect/api/bringyour.yml`. Read it, finish it, and run connect's OpenAPI suite (LANES.md) before landing.
 
-The history of every red and its fix is in `ROOT/.stack/state/fm1/tip-red.md`.
+The history of every red and its fix is in `tip-red.md`.
 
 ### 3.5 Work saved as WIP at the pause
 
@@ -385,7 +386,7 @@ its body in DESIGN-SECOND-PASS.md becomes one line naming that commit.
 
 ### 3.7 The land queue
 
-Empty: nothing queued or claimed. `failed/` holds only two old `.reason` files, for tracks that landed later (tier-products-page, beta-factury-support-release). `failed/` is empty. Land batches 1-42 exist; each has a `BATCH.md` in `ROOT/.stack/scratch/land-batch-N/`.
+Empty: nothing queued or claimed. `failed/` holds only two old `.reason` files, for tracks that landed later (tier-products-page, beta-factury-support-release). `failed/` is empty. Land batches 1-42 exist; each has a `BATCH.md` in the `land-batch-N` folder.
 
 ### 3.8 Questions
 
@@ -396,8 +397,8 @@ Every question file through QD-1933 is recorded. The owner items still open are 
 The owner asked to land here anything that could land within 30 minutes. That landed:
 
 - `main-merge-ops-1216`: the follow-up build 5e64d00, which puts six submodule pins back, by fast-forwarding
-  ROOT/build. This was BLOCKED.md's recommended option 1, the landing track-land would have made: ROOT/build's
-  submodule drift was the only thing stopping it. ROOT/build is now clean.
+  the build checkout. This was BLOCKED.md's recommended option 1, the landing track-land would have made: the build checkout's
+  submodule drift was the only thing stopping it. The build checkout is now clean.
 - `land-batch-41` (sidecar 9b9d37e7d): cli-update-verify-switch and tier-credit-expiry.
 - `land-batch-42` (sidecar 5321aac2a): plan-m12-03 (PLAN-M12-03 and PLAN-M12-04).
 
@@ -412,21 +413,21 @@ The rest could not land within 30 minutes, so it is handed to you:
 - all lane work.
 
 Every stopped run's uncommitted work is saved as WIP (section 3.5). The `sidecar` tips at the pause: sidecar
-5321aac2a, build 5e64d00. Check the others with `git -C ROOT/<repo> rev-parse sidecar`.
+5321aac2a, build 5e64d00. Check the others with `git -C <repo's checkout> rev-parse sidecar`.
 
 ## 4. First day: checklist
 
-The coordinator checks the live system from `ROOT/sidecar`. Reuse active helpers and workers.
+The coordinator checks the live system from the sidecar checkout. Reuse active helpers and workers.
 
-1. **Disks.** Run `df -h / /Volumes/Extend /Volumes/Data /Volumes/SidecarWork /Volumes/SidecarFast`. All five must be
+1. **Disks.** Run `df -h / Extend Data SidecarWork SidecarFast`. All five must be
    there; re-attach SidecarWork if it is missing (section 2.6).
 2. **Helpers.** Run `pgrep -fl 'tools/(mem-guard|disk-keeper|disk-alarm)'`. You should see three processes. If any is
    missing, check its log and restore that helper in the background.
 
    ```
-   MEMGUARD_MAX_BIG=3 MEMGUARD_MAX_RUNNING=9 ROOT/.stack/tools/mem-guard
-   ROOT/.stack/tools/disk-keeper
-   ROOT/.stack/tools/disk-alarm 3 20 200
+   MEMGUARD_MAX_BIG=3 MEMGUARD_MAX_RUNNING=9 mem-guard
+   disk-keeper
+   disk-alarm 3 20 200
    ```
 
    `disk-alarm` exits when a disk runs low (internal under 3 GB, Data under 20 GB, Extend under 200 GB). When it
@@ -434,12 +435,12 @@ The coordinator checks the live system from `ROOT/sidecar`. Reuse active helpers
    start it again. Never start a second copy of any helper.
 3. **Docker test databases.** Confirm `docker ps` shows `sidecar-test-pg` and `sidecar-test-redis`.
    If absent, report the missing prerequisites and continue independent checks.
-4. **ROOT checkouts.** Check each named repo in section 2.1 with `git -C ROOT/<repo> status --short --branch`.
+4. **ROOT checkouts.** Check each named repo in section 2.1 with `git -C <repo's checkout> status --short --branch`.
    Expect clean checkouts on `sidecar`, except the four read-only main repos above. Identify any other writer
    through RUNS.md. Leave unrelated files and branch selections intact.
-5. **Progress.** Read the initial counts with `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`.
-6. **Tip state.** Run `ROOT/.stack/scratch/lanes/fm1/tip-red`. Section 3.4 lists the reds open at the pause.
-7. **Questions.** Run `ROOT/.stack/scratch/lanes/fm1/unrecorded-questions` and record what it lists (section 11).
+5. **Progress.** Read the initial counts with `board-progress --bar`.
+6. **Tip state.** Run the `tip-red` folder. Section 3.4 lists the reds open at the pause.
+7. **Questions.** Run `unrecorded-questions` and record what it lists (section 11).
 8. **Log.** Append a dated status and recovery record to RUNS.md.
 9. Then follow section 12.
 
@@ -450,15 +451,15 @@ manual and automated work.
 
 1. **Status first.** Check the live status, land queue and active workers. Reconcile existing delivery evidence.
    Skip a handled or held member and continue with the other members in its group.
-2. **Read** `python3 -I ROOT/.stack/scratch/lanes/fm1/item.py <track>`, the lane file's note for the item,
-   `ROOT/.stack/scratch/<track>/` (PREP.md first), and the design sections it names.
+2. **Read** `python3 -I item.py <track>`, the lane file's note for the item,
+   the track's folder (PREP.md first), and the design sections it names.
 3. **Don't repeat work.** Look for existing branches:
-   - `git -C ROOT/<repo> branch -a --list "*<track>*"`;
-   - `git -C ROOT/<repo> log sidecar --grep "<task id>"`;
-   - `ROOT/.stack/scratch/lanes/fm1/branch-audit/AUDIT.md`.
+   - `git -C <repo's checkout> branch -a --list "*<track>*"`;
+   - `git -C <repo's checkout> log sidecar --grep "<task id>"`;
+   - `AUDIT.md`.
 
    If a branch holds the work, merge it into the track. If `sidecar` already holds it, record `verified`.
-4. **Open the track:** `ROOT/.stack/tools/track-new <track> <repos>`, then `ROOT/.stack/tools/track-sync <track>`. If
+4. **Open the track:** `track-new <track> <repos>`, then `track-sync <track>`. If
    it already has commits (section 13 shows them), read `git log --oneline sidecar..HEAD` in each repo first, and carry
    on from them.
 5. **Build** what the plan and brief ask, at the quality bar BRIEF.md sets: fail closed, nothing faked.
@@ -473,7 +474,7 @@ manual and automated work.
 
 ### 6.1 Lane files
 
-A lane file is `ROOT/.stack/scratch/lanes/fm1/lanes/<id>.json`:
+A lane file is `<id>.json`:
 `{"id", "name", "scope", "items": [{"track", "kind", "note", "waitFor", "tracks"?, "brief"?}]}`.
 
 - `note` is the orchestrator's instruction to the agent. You may edit notes at any time: the agent reads them live.
@@ -502,7 +503,7 @@ the job's live state, logs, commit ancestry and receipts. Fix verified gaps and 
 
 ### 6.4 Which lanes to launch
 
-Run `ROOT/.stack/scratch/lanes/fm1/board-progress --codex` for candidate assignments with ready members.
+Run `board-progress --codex` for candidate assignments with ready members.
 Confirm each member's brief, prerequisites and ownership before acting. Use `--ready` for a human-readable list.
 Queued, claimed and held work stays in the remaining count. Moved members appear under their receiving lane.
 
@@ -517,8 +518,8 @@ What the lane groups are:
 | 57-61 | Design folds from the 2026-12-17 amendments audit: entries 28-30, the wire, storage and net, compute, and the UI mocks. They wait on the design fold run (section 3.6). |
 | 62-82 | The rest of the second pass: `ur update` and the console, Burner mail records, TEE direct payments, ur.io and CLI launch pages, the web app, plans, storage and net tail, the support service, install and disclosures, parallel work and deadlines, open threads, redaction, files and `open`, harness strength, the picker and amplifiers, attached sessions, the reviewer and TEE cache, templates and import, enclaves, Android Bot screens, desktop menus. |
 
-The scope and source of each lane are in `ROOT/.stack/scratch/amendments-audit-1217/AUDIT.md` (lanes 57-82) and
-`ROOT/.stack/scratch/beta-1216/` (lanes 53-56). Each item's note says where its brief or plan is.
+The scope and source of each lane are in `AUDIT.md` (lanes 57-82) and
+the `beta-1216` folder (lanes 53-56). Each item's note says where its brief or plan is.
 
 ### 6.5 Existing local workers
 
@@ -530,7 +531,7 @@ apply section 5 to each ready member. Continue with the next member while the ba
 **Lanes don't land.** They queue (section 5, step 7). One lander lands everything queued, in batches (owner
 2026-12-15, QD-1850: "land all changes at once and do testing in bulk").
 
-The queue lives in `ROOT/.stack/state/fm1/landq/`:
+The queue lives in the `landq` folder:
 
 | Path | Meaning |
 |---|---|
@@ -578,7 +579,7 @@ candidate. Repeating a write requires evidence of a specific gap.
 ## 8. Tip checks: testing in bulk, beside the landing
 
 Alongside local integration and verification, five **tip shards** continuously test the newest `sidecar` tip
-in bulk (QD-1830), each in its own worktree set (`ROOT/.tracks/tip-check-<shard>`):
+in bulk (QD-1830), each in its own worktree set (a scratch folder):
 
 | Shard | What it runs | Typical time |
 |---|---|---|
@@ -590,7 +591,7 @@ in bulk (QD-1830), each in its own worktree set (`ROOT/.tracks/tip-check-<shard>
 
 **Start a shard** under the coordinator’s supervision after confirming no existing copy is active.
 Use the direct command with [check-run](handoff/fm1/README.md#shard-recovery) and a fresh attempt path.
-Set S to ROOT/.stack and F to S/scratch/lanes/fm1. Check status from another terminal.
+Set S to the build's workspace folder and F to S/scratch/lanes/fm1. Check status from another terminal.
 
 ```sh
 "$F/check-run" "$attempt" "$S/tools/tip-shard" root-plain
@@ -606,28 +607,28 @@ Run all five shards. The stock shard owns its shared profile log and state acros
 A shard loops by itself: when the tip moves it tests the new tip, and it waits a minute between looks. **It exits 1
 on its first red** and writes:
 
-- `ROOT/.stack/state/tip-shards/<shard>.txt`: one line per run, `<sha> green|red <time> <seconds>`;
-- `ROOT/.stack/scratch/tip-shards/<shard>/<sha>.log`: the full log. `grep -E '^--- FAIL|^FAIL|^panic:'` it.
+- `<shard>.txt`: one line per run, `<sha> green|red <time> <seconds>`;
+- `<sha>.log`: the full log. `grep -E '^--- FAIL|^FAIL|^panic:'` it.
 
-`ROOT/.stack/scratch/lanes/fm1/tip-red` prints every shard's last result. The lanes read it before landing.
+The `tip-red` folder prints every shard's last result. The lanes read it before landing.
 
 **When a shard goes red:**
 
 1. Read the failures in its log, and find the commit that brought them in:
    - the shard's last green sha is in its state file;
-   - `git log --oneline <green>..<red>` in `ROOT/sidecar`;
+   - `git log --oneline <green>..<red>` in the sidecar checkout;
    - each `land-batch-N/BATCH.md` names its members.
 2. Open a fix track (`tip-reds-<area>-<HHMM>`), fix the cause, and run the failing tests in both profiles. Never weaken
    a test or a rule to make it pass. Then land it with `track-sync` and `track-land --merge`, and record it with
    `done`.
-3. Append "fixed, landed as <commit>" with the cause to `ROOT/.stack/state/fm1/tip-red.md`.
+3. Append "fixed, landed as <commit>" with the cause to `tip-red.md`.
 4. Start the shard again. A restarted shard reruns the tip it last saw red, then moves on to the newest.
 
 Use the dedicated repair prompts referenced in section 12. Compare any known baseline failure against
 the pinned sources before assigning it to its owner (QD-1486). Record intermittent failures with the
 conditions, attempts and counts. Investigate the cause and verify corrections under those conditions.
 
-**One full pass at the end.** When the board is done, run `ROOT/.stack/tools/tip-check` once over everything (section
+**One full pass at the end.** When the board is done, run `tip-check` once over everything (section
 12, step 7).
 
 ## 9. Concurrent compiles, memory and machine load
@@ -635,8 +636,8 @@ conditions, attempts and counts. Investigate the cause and verify corrections un
 The Mac has 14 CPUs and 64 GB of memory. On 2026-12-14 at 10:52 it **kernel-panicked**: seven Go compiles of the big
 sidecar root package ran at once, at 10-12 GB each. Since then, compiler and physical-pressure safeguards keep load in check. QD-2259 removes artificial test admission limits.
 
-1. **The compile gate.** `lowgo` passes `-toolexec=ROOT/.stack/tools/compile-gate`, so every compile waits for a slot:
-   - at most **3 big** compiles (`ROOT/.stack/state/compile-slots`), where big means a package listed in
+1. **The compile gate.** `lowgo` passes `-toolexec=compile-gate`, so every compile waits for a slot:
+   - at most **3 big** compiles (the `compile-slots` folder), where big means a package listed in
      `state/compile-big-packages`;
    - at most **6 small** ones (`state/compile-slots-small`).
 
@@ -644,9 +645,9 @@ sidecar root package ran at once, at 10-12 GB each. Since then, compiler and phy
    `land-batch-*` tracks get priority (`state/compile-priority-tracks`).
    - A build that seems stuck with `compile-gate` processes waiting is queued, not hung. Waits of 5 s or more are
      logged in `state/compile-gate.log`.
-   - Never kill `compile-gate` processes, never delete or edit `ROOT/.stack/locks/compile/*`, never pass your own
+   - Never kill `compile-gate` processes, never delete or edit a scratch folder, never pass your own
      `-toolexec`, and never set a `GOFLAGS` that drops it.
-2. **heavy-slot.** Run the heaviest jobs through `ROOT/.stack/tools/heavy-slot <command>`: landcheck, check's rules,
+2. **heavy-slot.** Run the heaviest jobs through `heavy-slot <command>`: landcheck, check's rules,
    whole-package tests of the sidecar or sdk root package, gomobile, AAR and Gradle builds.
    - QD-2259 removes ticket ordering and test-slot quotas. The wrapper records its process and command for observation, starts when kernel pressure is normal and resumes automatically after a real pressure hold. Existing admitted wrappers, tickets and records remain intact.
    - The previous `state/heavy-slots` and `state/heavy-slots-tip` pool settings applied to the earlier wrapper. New admission uses no slot count.
@@ -655,7 +656,7 @@ sidecar root package ran at once, at 10-12 GB each. Since then, compiler and phy
      `ps`) and resuming them in order;
    - under critical memory pressure it pauses the youngest big compile.
 
-   Every action is a line in `ROOT/.stack/state/mem-guard.log`. Never send SIGCONT yourself. A paused compile does not
+   Every action is a line in `mem-guard.log`. Never send SIGCONT yourself. A paused compile does not
    use up `go test -timeout`, but it does use up an outer `timeout` wrapper.
 
 ### Parallel acceptance checks (QD-2254)
@@ -759,7 +760,7 @@ Reopen affected work on drift. Keep all five final shards and the combined `tip-
 
 **What fills disks:**
 
-- lowgo's build cache on Extend (`/Volumes/Extend/urnetwork-sidecar/work`), about 20 GB an hour under full load;
+- lowgo's build cache on Extend (the `work` folder), about 20 GB an hour under full load;
 - Go work directories in `work/gotmp`;
 - track worktrees (each a few GB);
 - test temp files.
@@ -788,7 +789,7 @@ Reopen affected work on drift. Keep all five final shards and the combined `tip-
 
 **Never delete:**
 
-- anything under `/Volumes/SidecarFast`, `/Volumes/Data`, `ROOT/.stack`, or `/Volumes/Extend/urnetwork-sidecar/tmp`
+- anything under `SidecarFast`, `Data`, the build's workspace folder, or a scratch folder
   (evidence; earlier runs' receipts);
 - `split1-handoff-*`, `pydeps`, or `work/gomodcache` (the toolchain);
 - lock or slot files;
@@ -805,9 +806,9 @@ Before you restart or change any tool that deletes things, read what its folders
 Use the [question format in the brief](handoff/fm1/BRIEF.md#decisions) for each new decision and continue
 with the recommendation.
 
-1. List the files not yet recorded: `ROOT/.stack/scratch/lanes/fm1/unrecorded-questions`.
+1. List the files not yet recorded: `unrecorded-questions`.
 2. Check each recommendation against the task and existing decisions. Apply it and continue. Record it under
-   the owner's standing acceptance with `python3 -I ROOT/.stack/scratch/lanes/record_auto.py <stem>`.
+   the owner's standing acceptance with `python3 -I record_auto.py <stem>`.
    Preserve a copy before correcting any malformed headings. Only use record_owner.py for a direct answer.
 3. Document each new decision with its QD number, effect and acceptance criteria in DESIGN-COMPUTE.md or
    DESIGN-UI.md. Include the applicable section of any other document that needs a follow-up. Notify the
@@ -818,10 +819,10 @@ with the recommendation.
 Record recommended decisions as above. Keep live actions and claims of completion dependent on the
 corresponding authorization, resources and evidence. Use local fixtures and gated implementations until then.
 
-- `ROOT/.stack/scratch/amendments-audit-1217/AUDIT.md`, "## Owner items": 25 items (accounts, counsel, signing
+- `AUDIT.md`, "## Owner items": 25 items (accounts, counsel, signing
   ceremonies, store listings, Chutes funding, harness vendor accounts, and so on). Items 22 and 23 are already holds in
   lane 44.
-- `ROOT/.stack/scratch/beta-1216/OWNER-ITEMS.md`: the Burner and Bot beta's launch items. Review them once lanes
+- `OWNER-ITEMS.md`: the Burner and Bot beta's launch items. Review them once lanes
   53-56 are done and `mmm/design/sidecar-beta/PARITY.md` is written, in the file's order.
 - The holds that require real evidence include the following.
   - K-104..K-110: Android release signing, the Firebase project, the enclave image, private benchmark fixtures, the
@@ -845,13 +846,13 @@ corresponding authorization, resources and evidence. Use local fixtures and gate
 - QD-1931: the Terms credits English is approved, but counsel and the effective date stay owner items and nothing is
   published.
 
-`ROOT/.stack/decisions/RESOLUTIONS.md` has every answer.
+`RESOLUTIONS.md` has every answer.
 
 ### 11.4 Pushing (only with the owner's OK)
 
 When the owner says to push:
 
-1. Read `ROOT/.stack/tools/checkpoint-push`'s header and `ROOT/.stack/state/pushes.txt`.
+1. Read `checkpoint-push`'s header and `pushes.txt`.
 2. Review the secret-scan holds it prints.
 3. Apply only the overrides explicitly authorized for this checkpoint. Earlier approvals have expired.
 4. Push only `sidecar` branches. Pushing connect's `sidecar` needs its own yes (QD-1872).
@@ -876,10 +877,10 @@ Do these roughly in order. Steps 1-4 can run at the same time.
 
 7. **When `board-progress` says everything is done** except deferred and owner-blocked tracks:
    - make sure all five shards are green on the last tip;
-   - run `ROOT/.stack/tools/tip-check` once in the background (several hours) as the final full pass, and fix what it
+   - run `tip-check` once in the background (several hours) as the final full pass, and fix what it
      finds.
 8. **Close out.**
-   - Update `ROOT/sidecar/REVIEW-HANDOFF.md` and `ROOT/sidecar/INTEGRATION.md`, if their targets changed, through a
+   - Update `sidecar/REVIEW-HANDOFF.md` and `sidecar/INTEGRATION.md`, if their targets changed, through a
      docs track.
    - Write a short `FINALIZE3.md` or a section at the end of this file: what landed, what is blocked on the owner, and
      the push state.
@@ -894,7 +895,7 @@ list.
 
 #### Lane 20-mail-tail: Tail of lane 08-mail, moved forward (1 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/20-mail-tail.json` (5 items in all).
+Lane file: `20-mail-tail.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -902,7 +903,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/20-mail-tail.json` (5 items in all).
 
 #### Lane 25-signatures-tail: Tail of lane 05-signatures, moved forward (2 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/25-signatures-tail.json` (4 items in all).
+Lane file: `25-signatures-tail.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -911,7 +912,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/25-signatures-tail.json` (4 items in 
 
 #### Lane 33-mixed-tail: Tails of lanes 21, 20, 19 and 09, moved forward (1 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/33-mixed-tail.json` (4 items in all).
+Lane file: `33-mixed-tail.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -919,7 +920,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/33-mixed-tail.json` (4 items in all).
 
 #### Lane 41-followups-f: Owner-allowed T3 MinIO run and the skill_read defaults (QD-1871, QD-1869) (1 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/41-followups-f.json` (2 items in all).
+Lane file: `41-followups-f.json` (2 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -927,7 +928,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/41-followups-f.json` (2 items in all)
 
 #### Lane 43-design-1216-a: Entry 23's ledger and hosted storage: the schema for entries 23 and 25, the storage charge, the retention reserve, the month reserve and the smallest shapes, storage after a fall, custom domains on every plan (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/43-design-1216-a.json` (6 items in all).
+Lane file: `43-design-1216-a.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -937,20 +938,20 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/43-design-1216-a.json` (6 items in al
 
 #### Lane 44-design-1216-b: Entry 23's plans, purchases and client: tiers with Pro and the month's grant, credits by card and crypto, pay as you go and Team billing, the bench's hit rate and alarms (entry 25), the sdk, CLI and upsell, the Android sheets (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/44-design-1216-b.json` (6 items in all).
+Lane file: `44-design-1216-b.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
-| `tier-plans-pro-grant` | component | waiting | server dc0d4d69b (+10), sidecar 6cef15591 (+9) | tier-ledger-schema-1216 | Design amended 13:35 (BUILD-DELTA.md item 5): grants no longer 'never expire'; they last until the balance expires (CO-140, D-TIER-39). The expiry itself is built by tier-credit-expiry in lane 52. (/Users/builder/urnetwork-sidecar/.stack/scratch/design-merge-sidecar-1335/BUILD-DELTA.md) Resumed ... |
+| `tier-plans-pro-grant` | component | waiting | server dc0d4d69b (+10), sidecar 6cef15591 (+9) | tier-ledger-schema-1216 | Design amended 13:35 (BUILD-DELTA.md item 5): grants no longer 'never expire'; they last until the balance expires (CO-140, D-TIER-39). The expiry itself is built by tier-credit-expiry in lane 52. (`BUILD-DELTA.md`) Resumed ... |
 | `tier-credits-card-crypto` | component | waiting | server 39bbefd1f (+14), sidecar da5475227 (+14) | tier-ledger-schema-1216 | Resumed 2026-12-16 23:30 after the weekly usage limit cut this item off around 21:50 (a new account is logged in). Read the track's status file first (Status first): if it is landed, verified or queued, do no work and return that status. Otherwise continue from the existing commits and any ... |
-| `tier-paygo-team` | component | not-started | none yet | tier-ledger-schema-1216, tier-plans-pro-grant | Design amended 13:35 (BUILD-DELTA.md item 6): pay-as-you-go blocks restart the year (CO-140); a Team has one expiry date; built by tier-credit-expiry (lane 52). (/Users/builder/urnetwork-sidecar/.stack/scratch/design-merge-sidecar-1335/BUILD-DELTA.md) Pay as you go, and a Team's usage billing. ... |
+| `tier-paygo-team` | component | not-started | none yet | tier-ledger-schema-1216, tier-plans-pro-grant | Design amended 13:35 (BUILD-DELTA.md item 6): pay-as-you-go blocks restart the year (CO-140); a Team has one expiry date; built by tier-credit-expiry (lane 52). (`BUILD-DELTA.md`) Pay as you go, and a Team's usage billing. ... |
 | `cache-bench-alarms` | component | not-started | none yet | cache-hit-rate | The bench's hit rate and the cache's alarms (entry 25). Design: entry 25 §50.5 (measuring the hit rate: the bench, the 95% goal, the 80% floor, the bench's and the fleet's drops) and §50.4's template probe; D-CACHE-2, D-CACHE-3, D-CACHE-7's bench half; Q-CACHE-2. Handoff: PROMPT-CACHE-HANDOFF.md ... |
-| `tier-sdk-cli-upsell` | component | not-started | none yet | tier-plans-pro-grant, tier-credits-card-crypto, tier-paygo-team, tier-price-list-live | Design amended 13:35 (BUILD-DELTA.md item 7): Balance shows the expiry date; `ur compute status` and `--prices` show it and the price list's new Context and Max output columns. (/Users/builder/urnetwork-sidecar/.stack/scratch/design-merge-sidecar-1335/BUILD-DELTA.md) The tiers route, the sdk, ... |
-| `tier-apps-sheets` | component | not-started | none yet | tier-sdk-cli-upsell | Design amended 13:35 (BUILD-DELTA.md item 7): T65 no longer says 'Credits never expire'; Balance shows the expiry date (CO-140). (/Users/builder/urnetwork-sidecar/.stack/scratch/design-merge-sidecar-1335/BUILD-DELTA.md) The apps' plan sheets and compute screens. Design: entry 23 §48.15, §48.16, ... |
+| `tier-sdk-cli-upsell` | component | not-started | none yet | tier-plans-pro-grant, tier-credits-card-crypto, tier-paygo-team, tier-price-list-live | Design amended 13:35 (BUILD-DELTA.md item 7): Balance shows the expiry date; `ur compute status` and `--prices` show it and the price list's new Context and Max output columns. (`BUILD-DELTA.md`) The tiers route, the sdk, ... |
+| `tier-apps-sheets` | component | not-started | none yet | tier-sdk-cli-upsell | Design amended 13:35 (BUILD-DELTA.md item 7): T65 no longer says 'Credits never expire'; Balance shows the expiry date (CO-140). (`BUILD-DELTA.md`) The apps' plan sheets and compute screens. Design: entry 23 §48.15, §48.16, ... |
 
 #### Lane 45-design-1216-c: Entry 25's prompt cache on the request path: the prefix contract, the hit rate on the device, Harness affinity, the TEE pin and routing keys, markers and provider forms; entry 24's reviewer behind its owner gate (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/45-design-1216-c.json` (6 items in all).
+Lane file: `45-design-1216-c.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -960,7 +961,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/45-design-1216-c.json` (6 items in al
 
 #### Lane 46-design-1216-d: Prices and the products page: entry 23's live price list and frontier comparison, ur.io's products page and stack (mmm), entry 25's cache-write prices and D-CACHE-25's cached-price check (1 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/46-design-1216-d.json` (6 items in all).
+Lane file: `46-design-1216-d.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -968,7 +969,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/46-design-1216-d.json` (6 items in al
 
 #### Lane 53-beta-server: Burner and Bot beta, server and config: the waitlist tables, request and leave, early_access on the plan, the gates, the daily admission job, bringyourctl early-access and its metrics, early_access.yml (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/53-beta-server.json` (6 items in all).
+Lane file: `53-beta-server.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -981,7 +982,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/53-beta-server.json` (6 items in all)
 
 #### Lane 54-beta-clients: Burner and Bot beta, the shared client pieces: the strings in localizations, the sdk's early_access, and Android's Play testing build (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/54-beta-clients.json` (3 items in all).
+Lane file: `54-beta-clients.json` (3 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -991,7 +992,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/54-beta-clients.json` (3 items in all
 
 #### Lane 55-beta-urio: Burner and Bot beta, ur.io: the /install card, /app beta mode, the /products note, and the /burner, /bot and /cli pages (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/55-beta-urio.json` (4 items in all).
+Lane file: `55-beta-urio.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1002,7 +1003,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/55-beta-urio.json` (4 items in all).
 
 #### Lane 56-beta-apps-support: Burner and Bot beta outside the run's branches, and the parity check: factury's support notes, KB and release text, Apple's TestFlight build, the cross-app parity note (2 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/56-beta-apps-support.json` (3 items in all).
+Lane file: `56-beta-apps-support.json` (3 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1011,7 +1012,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/56-beta-apps-support.json` (3 items i
 
 #### Lane 57-design-fold-28-30: Design fold of second-pass entries 28 to 30: settle entry 28's two open reviews, then fold entries 28, 29 and 30 into DESIGN.md, DESIGN-COMPUTE.md, DESIGN-UI.md and INTEGRATION.md (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/57-design-fold-28-30.json` (4 items in all).
+Lane file: `57-design-fold-28-30.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1022,7 +1023,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/57-design-fold-28-30.json` (4 items i
 
 #### Lane 58-design-fold-wire: Design fold of wire numbers and Appendix D: kind 30's renumbering, §2.6's Algorithms rows, decision 821's fences, and the Appendix D rows nobody applied, with the owner decisions entered by number (5 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/58-design-fold-wire.json` (5 items in all).
+Lane file: `58-design-fold-wire.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1034,7 +1035,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/58-design-fold-wire.json` (5 items in
 
 #### Lane 59-design-fold-storage-net: Design fold of the built storage, mail, sdk, cloud and connect answers, with DESIGN.md §2.8 (QD-1856's words first) (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/59-design-fold-storage-net.json` (4 items in all).
+Lane file: `59-design-fold-storage-net.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1045,7 +1046,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/59-design-fold-storage-net.json` (4 i
 
 #### Lane 60-design-fold-compute: Design fold of the compute readings: the dropped listener readings, enclave and cloud, budget, tier, cache and TEEP decisions, Harness and programs readings, and stale compute text (5 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/60-design-fold-compute.json` (5 items in all).
+Lane file: `60-design-fold-compute.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1057,7 +1058,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/60-design-fold-compute.json` (5 items
 
 #### Lane 61-design-ui-mocks-sources: DESIGN-UI rows and mocks (QD-1798 and QD-1799, list size tiers, CN21, the second-pass screens, every screen's states), then the design sources and metadata_list.yml brought up to DESIGN.md (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/61-design-ui-mocks-sources.json` (6 items in all).
+Lane file: `61-design-ui-mocks-sources.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1070,7 +1071,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/61-design-ui-mocks-sources.json` (6 i
 
 #### Lane 62-cli-update-console: Linux `ur update` (the signed check, the switch, the self-test and rollback, the daily check), the release side (ur-promote, install.sh's layout, packages), and bare `ur` opening the console (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/62-cli-update-console.json` (4 items in all).
+Lane file: `62-cli-update-console.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1080,19 +1081,19 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/62-cli-update-console.json` (4 items 
 
 #### Lane 63-burner-mail: Burner mail: the mail records check (MAILDNS) from server through sidecar, sdk and `ur mail records`, the Block Wizard, and the Android Burner screens (records, wizard, B8) (5 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/63-burner-mail.json` (5 items in all).
+Lane file: `63-burner-mail.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
 | `maildns-records-server` | component | not-started | none yet | main-merge-server-1216 | AU-26, server half. Design: DESIGN.md §15.9.1 (entry 11, CO-86, CO-87, CO-88, UI-49; folded 60938c7dc), §14.6, §2.8's MAILDNS rows (in DESIGN.md's v82 block); DESIGN-UI B1, B21, B22, TM10, TM11; INTEGRATION.md 11.3.31 (MAILDNS-1 to MAILDNS-23). Build in server: §15.9.1's rows and their batched ... |
 | `maildns-records-clients` | component | not-started | none yet | maildns-records-server, main-merge-core-1216 | AU-26, the sidecar, sdk and CLI half: GetMailRecords and FixMailRecords in the daemon and the sdk; `ur mail records` (show, and fix with one preview and one yes; cli/commands.go is a shared registry); the devices' key checks (each device's DKIM key posted again or replaced as §15.9.1 says); the ... |
 | `burner-block-wizard` | component | not-started | none yet | design-second-pass-fold-run, main-merge-server-1216, main-merge-core-1216 | AU-27. The Block Wizard. Design: DESIGN-SECOND-PASS entry 19 (CO-110, CO-111, UI-53), which the fold run folds as DESIGN.md §15.9.2: wait for entry 19's row to read "folded" (wait-done design-second-pass-fold-run) and build to the folded text; INTEGRATION.md 11.4.2 (BW-1 to BW-16). Build: the ... |
-| `android-burner-records-wizard` | component | not-started | none yet | maildns-records-clients, burner-block-wizard, main-merge-android-1216, main-merge-core-1216 | AU-28, the Android Burner screens on AU-26's and AU-27's sdk: the records line on B1 and screens B21, B22, TM10 and TM11 (DESIGN-UI's rows; DESIGN.md §15.9.1), and the Block Wizard's B23-B26 with the edits to B12 and B18-B20 (entry 19's folded DESIGN-UI rows). .stack/plan/ANDROID-UI.md L24 ... |
+| `android-burner-records-wizard` | component | not-started | none yet | maildns-records-clients, burner-block-wizard, main-merge-android-1216, main-merge-core-1216 | AU-28, the Android Burner screens on AU-26's and AU-27's sdk: the records line on B1 and screens B21, B22, TM10 and TM11 (DESIGN-UI's rows; DESIGN.md §15.9.1), and the Block Wizard's B23-B26 with the edits to B12 and B18-B20 (entry 19's folded DESIGN-UI rows). `ANDROID-UI.md` L24 ... |
 | `android-burner-b8-fill` | component | not-started | none yet | main-merge-android-1216, main-merge-core-1216 | AU-28, B8 (still open): passkeys and the credential provider (AN-8), sign-up, and cold inline fill (AN-129, AN-130). Design: DESIGN-UI B8; entry 30's items 7-12 (SidecarAppGate, the fill window with get_login_creds; folded by lane 57's fold-entry-30-notices, else read the entry); ... |
 
 #### Lane 64-tee-direct-payments: The TEE path carrying a call end to end, the direct-USD store and top-up job, Chutes paid in gamma first, the durable payment stop, and the overrun second pass (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/64-tee-direct-payments.json` (6 items in all).
+Lane file: `64-tee-direct-payments.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1100,12 +1101,12 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/64-tee-direct-payments.json` (6 items
 | `teep-direct-usd-topup-job` | component | not-started | none yet | main-merge-server-1216 | AU-29's payment half. QD-1797's compute_direct_usd_account store in server (DESIGN-COMPUTE's direct-USD store tables, which lane 60's fold-compute-budget-teep writes; the §2.8 row through a metadataListAdditions entry naming QD-1797) and compute_direct_topup registered as a server taskworker job ... |
 | `overrun-second-pass` | component | not-started | none yet | main-merge-server-1216, main-merge-core-1216 | AU-32. Direct-call overruns, the second pass: DESIGN-SECOND-PASS entry 16 (CO-103, CO-104, CO-106, UI-52; folded 0e5a84bd8) as DESIGN-COMPUTE §44; INTEGRATION.md 11.3.36 (OVR-1 to OVR-10; 3 partial). Build: declared_id; the per-provider admin question (compute_overrun_question; GET and POST ... |
 | `chutes-gamma-first` | component | not-started | none yet | fold-28-open-reviews, teep-device-broker-path, main-merge-server-1216 | AU-30. CO-97 (2026-12-08, entry 10 amended) pays Chutes (SN64) in gamma first; the code gates every Chutes call on a prepaid USDC account (computeservice/chutes_usdc_gate.go; chutes_usdc_account.go, chutes_usdc_gate.go and chutes_usdc_store.go are the only Chutes payment path, and ... |
-| `gamma-m12-15` | component | not-started | none yet | design-second-pass-fold-run, main-merge-server-1216 | AU-31, planned track gamma-m12-15 (tasks GAMMA-M12-15 and GAMMA-M12-17; .stack/plan/compute-lanes.json's entry, .stack/plan/GAMMA.md's task entries, COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", CONTRACTS.md:744). The durable payment stop: one Postgres compute_chain_stop ... |
+| `gamma-m12-15` | component | not-started | none yet | design-second-pass-fold-run, main-merge-server-1216 | AU-31, planned track gamma-m12-15 (tasks GAMMA-M12-15 and GAMMA-M12-17; `compute-lanes.json`'s entry, `GAMMA.md`'s task entries, COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", CONTRACTS.md:744). The durable payment stop: one Postgres compute_chain_stop ... |
 | `gamma-m12-16` | component | not-started | none yet | gamma-m12-15, main-merge-server-1216 | AU-31, planned track gamma-m12-16 (GAMMA-M12-16, GAMMA-M12-18): nothing is signed while the stop stands (the operator's top-up, the signer, web search's payer), and the stop turning itself on at a payment nobody sent (entry 26 item 19's hourly wallet check). Read the plan with entry 28 item 12 ... |
 
 #### Lane 65-site-cli-launch: ur.io launch work in mmm: the /cli page's claims, the header, footer and site docs, the security page and Team-launch opt-in, the Terms and BTCPAY credit copy (draft), and the outbound deck (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/65-site-cli-launch.json` (5 items in all).
+Lane file: `65-site-cli-launch.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1116,7 +1117,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/65-site-cli-launch.json` (5 items in 
 
 #### Lane 66-web-app: ur.io/app: the apps' five sections with no phone layout, Bot and Burner beyond the beta explainer and reader, Account › Storage, the harness-run view, and the compute page (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/66-web-app.json` (4 items in all).
+Lane file: `66-web-app.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1127,47 +1128,47 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/66-web-app.json` (4 items in all).
 
 #### Lane 67-plans: Plans on fakes and dark: ChatGPT and Grok sign-in, plan calls and named exits (M12 to M14 plan tracks), and Google AI plans through the person's own Antigravity (11 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/67-plans.json` (6 items in all).
+Lane file: `67-plans.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
-| `plan-m12-05` | component | waiting | sidecar bd3a2e5c1 (+2 WIP) | - | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m12-12` | component | not-started | none yet | main-merge-core-1216 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m12-14` | component | not-started | none yet | main-merge-core-1216 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m12-08` | component | not-started | none yet | plan-m12-03, plan-m12-12 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m12-10` | component | not-started | none yet | plan-m12-03, plan-m12-12 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m12-15` | component | not-started | none yet | plan-m12-05, plan-m12-10, main-merge-core-1216 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m12-18` | component | not-started | none yet | plan-m12-05, plan-m12-10, main-merge-core-1216 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m13-01` | component | not-started | none yet | plan-m12-14, plan-m12-15, plan-m12-08, plan-m12-10, plan-m12-12 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m13-02` | component | not-started | none yet | plan-m12-14, plan-m12-15, plan-m12-08, plan-m12-10, plan-m12-12 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
-| `plan-m14-01` | component | not-started | none yet | plan-m12-14, plan-m12-15, plan-m12-08, plan-m12-10, plan-m12-12 | Read for each planned track: its entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief), the tasks' entries in .stack/plan/PLAN.md (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m12-05` | component | waiting | sidecar bd3a2e5c1 (+2 WIP) | - | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m12-12` | component | not-started | none yet | main-merge-core-1216 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m12-14` | component | not-started | none yet | main-merge-core-1216 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m12-08` | component | not-started | none yet | plan-m12-03, plan-m12-12 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m12-10` | component | not-started | none yet | plan-m12-03, plan-m12-12 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m12-15` | component | not-started | none yet | plan-m12-05, plan-m12-10, main-merge-core-1216 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m12-18` | component | not-started | none yet | plan-m12-05, plan-m12-10, main-merge-core-1216 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m13-01` | component | not-started | none yet | plan-m12-14, plan-m12-15, plan-m12-08, plan-m12-10, plan-m12-12 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m13-02` | component | not-started | none yet | plan-m12-14, plan-m12-15, plan-m12-08, plan-m12-10, plan-m12-12 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
+| `plan-m14-01` | component | not-started | none yet | plan-m12-14, plan-m12-15, plan-m12-08, plan-m12-10, plan-m12-12 | Read for each planned track: its entry in `compute-lanes.json` (tasks, files, after, brief), the tasks' entries in `PLAN.md` (Spec, Needs, Provides, Files, Build, Tests), COMPUTE-PLAN.md's "Plans, exits and the payment stop (2026-12-03)", ... |
 | `gplan-antigravity-plan` | component | not-started | none yet | plan-m12-03, plan-m12-15, main-merge-core-1216 | AU-43. Google AI plans through the person's own Antigravity, run by sidecar (plan:google): DESIGN-SECOND-PASS entry 18 (CO-108, CO-109; folded 17a51bc4e) as DESIGN-COMPUTE §46; D-GPLAN-1..14, K-130, K-131; INTEGRATION.md 11.4.1 (GPLAN-1 to GPLAN-10, all waiting on the product). Build: the plan ... |
 
 #### Lane 68-storage-net-tail: Storage and network tail: hosted storage deleted 30 days after suspension (QD-1898), C13's sidecar seal, Bridge's lan_devices from discovery, and KEYS's FS rework onto v0 deliveries (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/68-storage-net-tail.json` (4 items in all).
+Lane file: `68-storage-net-tail.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
 | `bridge-lan-devices-discovery` | component | not-started | sdk 807b21a0 (+2), sidecar 3bc3ac8c9 (+2) | main-merge-core-1216 | AU-46. QD-1863 (RESOLUTIONS.md's sdk-ui-bridge-lan-devices-source, option 2): join discovery's watch answers (each host's `shared` instances, as this viewer may reach them) into the Bridge List's device rows as lan_devices: [{name, address}] on hosts whose viewer runs ur daemon's discovery, and ... |
-| `connect-c13-subject-seal` | component | not-started | none yet | main-merge-core-1216, main-merge-server-1216 | AU-45. C13's StoredContract seal source_subject_sidecar_held (QD-1872; .stack/questions/bridge-d-acl-27-sdk-provider-sidecar-clients.md; .stack/scratch/bridge-d-acl-27-sdk-provider/LAND-HANDOFF.md:46-48): connect's StoredContract gains field 17, set from the same ProvideRelationshipAclEnd (its ... |
+| `connect-c13-subject-seal` | component | not-started | none yet | main-merge-core-1216, main-merge-server-1216 | AU-45. C13's StoredContract seal source_subject_sidecar_held (QD-1872; `bridge-d-acl-27-sdk-provider-sidecar-clients.md`; a scratch folder): connect's StoredContract gains field 17, set from the same ProvideRelationshipAclEnd (its ... |
 | `tier-storage-suspend-delete` | component | not-started | none yet | tier-storage-plan-rules, main-merge-server-1216 | AU-44. Hosted storage after suspension: DESIGN-SECOND-PASS entry 23 §48.11 "When the balance runs out" (D-TIER-25, Q-TIER-22, CO-129; folded as DESIGN-COMPUTE §48.11), and DESIGN.md §20.7's delete row as lane 58's fold-appendix-d-second-pass writes it. (1) Land the existing work first: the track ... |
 
 #### Lane 69-support-service: The support service, built dark: server/feedback in its own feedbackhost process and the feedback token audience, triage and `sidecarctl support`, the switch, and the components' support codes (5 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/69-support-service.json` (5 items in all).
+Lane file: `69-support-service.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
-| `sup-m13-07` | component | waiting | server 41464354e (+2), sidecar 74f5e3476 (+5) | main-merge-server-1216 | Read the planned track's entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief) and its tasks' entries in .stack/plan/SUP.md (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
-| `sup-m13-09` | component | not-started | none yet | sup-m13-07, main-merge-server-1216 | Read the planned track's entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief) and its tasks' entries in .stack/plan/SUP.md (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
-| `sup-m13-10` | component | not-started | none yet | sup-m13-07, sup-m13-09, main-merge-core-1216 | Read the planned track's entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief) and its tasks' entries in .stack/plan/SUP.md (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
-| `sup-m13-02` | component | not-started | none yet | - | Read the planned track's entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief) and its tasks' entries in .stack/plan/SUP.md (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
-| `sup-m13-06` | component | not-started | none yet | main-merge-core-1216 | Read the planned track's entry in /Users/builder/urnetwork-sidecar/.stack/plan/compute-lanes.json (tasks, files, after, brief) and its tasks' entries in .stack/plan/SUP.md (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
+| `sup-m13-07` | component | waiting | server 41464354e (+2), sidecar 74f5e3476 (+5) | main-merge-server-1216 | Read the planned track's entry in `compute-lanes.json` (tasks, files, after, brief) and its tasks' entries in `SUP.md` (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
+| `sup-m13-09` | component | not-started | none yet | sup-m13-07, main-merge-server-1216 | Read the planned track's entry in `compute-lanes.json` (tasks, files, after, brief) and its tasks' entries in `SUP.md` (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
+| `sup-m13-10` | component | not-started | none yet | sup-m13-07, sup-m13-09, main-merge-core-1216 | Read the planned track's entry in `compute-lanes.json` (tasks, files, after, brief) and its tasks' entries in `SUP.md` (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
+| `sup-m13-02` | component | not-started | none yet | - | Read the planned track's entry in `compute-lanes.json` (tasks, files, after, brief) and its tasks' entries in `SUP.md` (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
+| `sup-m13-06` | component | not-started | none yet | main-merge-core-1216 | Read the planned track's entry in `compute-lanes.json` (tasks, files, after, brief) and its tasks' entries in `SUP.md` (Spec, Needs, Provides, Files, Build, Tests), DESIGN-COMPUTE §28 and the sections they cite, FEEDBACK-SYSTEM.md, and entry ... |
 
 #### Lane 70-install-disclosures: Install and disclosures (audit group B1: AU-51 to AU-54): FL-7's who-reads line and FL-9's training texts (version-0 gates, after entry 20's fold), INST's ur setup, harness checklist, uninstall for every harness, the uninstall scripts and ur doctor, and D-UPD-7's stable path (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/70-install-disclosures.json` (6 items in all).
+Lane file: `70-install-disclosures.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1180,7 +1181,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/70-install-disclosures.json` (6 items
 
 #### Lane 71-parallel-deadlines: Parallel by default and deadlines (audit group B2: AU-55 to AU-60): PAR's wait helper, Appendix K, parked calls, asking while going on, jobs, hedging and when_busy; DUE's deadline clock, two passes, first pass, Overdue, estimates, hosts and the run card (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/71-parallel-deadlines.json` (6 items in all).
+Lane file: `71-parallel-deadlines.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1193,7 +1194,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/71-parallel-deadlines.json` (6 items 
 
 #### Lane 72-open-threads: No work left behind (audit group B3: AU-61 to AU-63): the thread record and the end-of-run check, Finish and Drop on the renumbered action kind, threads_list, thread_file, /threads and reminders, sdk Threads(), the indicator, CN9 and Android T35 to T37 (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/72-open-threads.json` (3 items in all).
+Lane file: `72-open-threads.json` (3 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1203,7 +1204,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/72-open-threads.json` (3 items in all
 
 #### Lane 73-redaction-human-input: Redaction and human-only input (audit group B4: AU-64 to AU-67): the sealed file hashes taken after redaction (a privacy fix, first), SCRUB's list, live check, ur redact and the history rewrite, HUMAN's stand-ins, dialog, ur bash and saved secrets, and their screens (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/73-redaction-human-input.json` (5 items in all).
+Lane file: `73-redaction-human-input.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1214,7 +1215,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/73-redaction-human-input.json` (5 ite
 
 #### Lane 74-files-open-rg: Files, open and rg over EVS (audit group B5: AU-68 to AU-71): the names index, links from history to files, the turn index, find, ur find and evs_find with record.proto's fenced fields; open's card, editor, drafts and conflicts, Share and Export; rg over EVS refs with index narrowing, ur rg, evs_rg and search's regex mode; their screens (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/74-files-open-rg.json` (4 items in all).
+Lane file: `74-files-open-rg.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1225,7 +1226,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/74-files-open-rg.json` (4 items in al
 
 #### Lane 75-harness-pig-strength: PiG dropped, strong and weak harnesses, Harness2's learnings (audit group B6: AU-72 to AU-75): drop PiG before the merge (HIMP-12 gates version 0), rename guided and lean to strong and weak with each model's strength from the bench, the weak harness's primitives and prompt budget, report_problem, and HIMP's second pass (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/75-harness-pig-strength.json` (4 items in all).
+Lane file: `75-harness-pig-strength.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1236,7 +1237,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/75-harness-pig-strength.json` (4 item
 
 #### Lane 76-picker-amplifiers: The model picker and the amplifiers (audit group B7: AU-76 to AU-79): the bench's goodput, projected N× tags and the capability gate; the picker on every surface with ur models show and set and "Local · free"; AMPLIFIERS-HANDOFF items 4, 5, 9 to 21 and RG-INTENT-HANDOFF's remaining intent rows (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/76-picker-amplifiers.json` (4 items in all).
+Lane file: `76-picker-amplifiers.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1247,19 +1248,19 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/76-picker-amplifiers.json` (4 items i
 
 #### Lane 77-attached-sessions: Attached sessions (audit group B8: AU-80 to AU-84): offers, the MCP relay bound to the hook session, hello mode mcp, rule 17; harness_models and harness_run*, ur run, ContextBody 18 to 21 and harness_attached_paths.json; the Claude Code plugin, Codex, Antigravity and Grok paths, ur hook --wait, sdk HarnessRuns; the session claim and lease; FL's TEE-only floor for attached sessions (5 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/77-attached-sessions.json` (5 items in all).
+Lane file: `77-attached-sessions.json` (5 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
 | `attach-offers-relay-rule17` | inventory | not-started | none yet | fold-entry-29-attached, inst-setup-checklist | AU-80 (AUDIT.md row AU-80; second-pass-c.md entries 28 and 29). Entry 29 item 5 (QD-1607, QD-1608, QD-1612: bind the MCP relay to the session its hooks report; install `ur mcp --harness <binary> --agent <name>`, the name defaulting to the binary, then the registered card name with any device ... |
 | `attach-harness-run-tools` | inventory | not-started | none yet | fold-entry-29-attached, main-merge-core-1216 | AU-81 (AUDIT.md row AU-81). Entry 29 item 6 (harness_models and harness_run_wait as reads, harness_run, harness_run_steer and harness_run_stop as writes, in both Harness profiles and over MCP; a returned result untrusted; never a general inference endpoint), item 7 (QD-1611: a run uses its ... |
 | `attach-plugin-delivery` | inventory | not-started | none yet | fold-entry-29-attached, fl-disclosure-training | AU-82 (AUDIT.md row AU-82). The delivery paths and their surfaces: the Claude Code plugin (the channel for push and the permission relay, sidecar's plugin, subagent models, the end-of-turn path), Codex's app-server client on the shared daemon's socket with `codex queue --resume`, Antigravity's ... |
-| `dec-session-claim-lease` | inventory | not-started | none yet | design-second-pass-fold-run, main-merge-core-1216 | AU-83 (AUDIT.md row AU-83). Entry 26 item 10 (QD-1759, answered by the owner 2026-12-08; ROOT/.stack/questions/sdk-ui-plan-session-claims.md, option 1): one harness at a time runs a session's agent and claims it; the claim is a sealed record in the session's own repo, held by a lease that ends a ... |
+| `dec-session-claim-lease` | inventory | not-started | none yet | design-second-pass-fold-run, main-merge-core-1216 | AU-83 (AUDIT.md row AU-83). Entry 26 item 10 (QD-1759, answered by the owner 2026-12-08; `sdk-ui-plan-session-claims.md`, option 1): one harness at a time runs a session's agent and claims it; the claim is a sealed record in the session's own repo, held by a lease that ends a ... |
 | `fl-tee-only-attached-floor` | inventory | not-started | none yet | design-second-pass-fold-run, fl-install-who-reads, main-merge-core-1216, main-merge-android-1216 | AU-84 (AUDIT.md row AU-84; second-pass-b.md entry 20). Entry 20 (CO-112, CO-115): D-FL-1, D-FL-2, D-FL-3 and D-FL-5 (Q-FL-1 to Q-FL-3), DESIGN-COMPUTE §47 once folded; FRONTIER-LABS-HANDOFF.md's remaining "Build this" rows. Under TEE only, or a Team's floor, no run goes to the person's own ... |
 
 #### Lane 78-reviewer-tee-cache: Independent reviewer, TEE placement and the cache's second pass (audit group B9: AU-85 to AU-87): entry 24's reviewer at delivery with kind 31's wait (closing lane 45's irev-reviewer), entry 21's two-instance draw, holders, custody, residency, sellers, floors and stream shaping, and entry 25's warm-once fan-out with longer lifetimes where they pay (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/78-reviewer-tee-cache.json` (3 items in all).
+Lane file: `78-reviewer-tee-cache.json` (3 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1269,7 +1270,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/78-reviewer-tee-cache.json` (3 items 
 
 #### Lane 79-templates-import: Program templates and imports (audit group B10: AU-88 to AU-91): the manifest's template fields, .agentx install files, the gallery, preview and one approval, kind 29, ur program templates and new --template; the six templates' checks, pull requests, TT-1 to TT-12 and screens; the import program kind in its own enclave with four-phase setup, ur import and ImportFields; pull requests, updates, delisting and Featured skills (4 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/79-templates-import.json` (4 items in all).
+Lane file: `79-templates-import.json` (4 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1280,20 +1281,20 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/79-templates-import.json` (4 items in
 
 #### Lane 80-enclaves-compute-remainder: Enclaves and the compute plan's remainder (audit group B11: AU-92 to AU-96): enc-m14-24 to -26 (billable running), the agents' enclave's provisioning, image pipeline, CLI, sdk, tools and payment stop, M14's remote harnesses and their surface, programs and SSH in the enclave, CO-48's ur.io legs, and the M13 program and automatic-approval tracks no lane holds (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/80-enclaves-compute-remainder.json` (6 items in all).
+Lane file: `80-enclaves-compute-remainder.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
 | `enc-m14-24` | inventory | not-started | none yet | main-merge-server-1216 | AU-92 (AUDIT.md row AU-92; design-compute.md's R2-14 row). DESIGN-COMPUTE-REVIEW2.md:123 (R2-14, D-ENC-17) and COMPUTE-PLAN.md:1146: the indexer's conditions for billable running, a design the folded QD-1290, QD-1291, QD-1295, QD-1296 and QD-1298 already carry; DESIGN-COMPUTE §11 (stop, start, ... |
-| `enc-m14-agents-enclave` | inventory | not-started | none yet | main-merge-core-1216, main-merge-ops-1216, gamma-m12-15 | AU-93, first part (AUDIT.md row AU-93). DESIGN-COMPUTE §11 (the agents' enclave), §10.4 and §2.6 (the payment stop), §12 (the bundled SSH's ur.io requests). Plan tracks (briefs, files and tasks in ROOT/.stack/plan/compute-lanes.json; each task's entry in .stack/plan/ENC.md, HARN.md, SSH.md, ... |
+| `enc-m14-agents-enclave` | inventory | not-started | none yet | main-merge-core-1216, main-merge-ops-1216, gamma-m12-15 | AU-93, first part (AUDIT.md row AU-93). DESIGN-COMPUTE §11 (the agents' enclave), §10.4 and §2.6 (the payment stop), §12 (the bundled SSH's ur.io requests). Plan tracks (briefs, files and tasks in `compute-lanes.json`; each task's entry in `ENC.md`, HARN.md, SSH.md, ... |
 | `harn-m14-remote-harnesses` | inventory | not-started | none yet | main-merge-core-1216 | AU-94 (AUDIT.md row AU-94). DESIGN-COMPUTE §7.9 and §7.10 (remote harnesses, attaching and managing; §7.10 also holds QD-1759's claim, lane 77's dec-session-claim-lease), §7.3 and §7.8 (the private mark, crossings and the hold), §15 (the surface), §24.7 and §24.16 (continuing runs in enclaves), ... |
-| `enc-m14-programs-ssh` | inventory | not-started | none yet | - | AU-93, second part. DESIGN-COMPUTE §29 (programs: the agents' enclave as a schedule's runner and a server of shares) and §12 (the attach endpoint on a person's own devices). Plan tracks (briefs, files and tasks in ROOT/.stack/plan/compute-lanes.json; each task's entry in .stack/plan/ENC.md, ... |
-| `urio-legs-co48` | inventory | not-started | none yet | main-merge-server-1216 | AU-95 (AUDIT.md row AU-95). CO-48 (ur.io parity; entry 28 item 13 as entry 30 item 1 qualified it, QD-1697: the page as a full member device), DESIGN-COMPUTE §22, §23, §25.8, §13.2, §6 and §21 on ur.io's leg; .stack/briefs/compute/handoff-2026-11-25-co48-co49.md. Plan tracks (briefs, files and ... |
+| `enc-m14-programs-ssh` | inventory | not-started | none yet | - | AU-93, second part. DESIGN-COMPUTE §29 (programs: the agents' enclave as a schedule's runner and a server of shares) and §12 (the attach endpoint on a person's own devices). Plan tracks (briefs, files and tasks in `compute-lanes.json`; each task's entry in `ENC.md`, ... |
+| `urio-legs-co48` | inventory | not-started | none yet | main-merge-server-1216 | AU-95 (AUDIT.md row AU-95). CO-48 (ur.io parity; entry 28 item 13 as entry 30 item 1 qualified it, QD-1697: the page as a full member device), DESIGN-COMPUTE §22, §23, §25.8, §13.2, §6 and §21 on ur.io's leg; `handoff-2026-11-25-co48-co49.md`. Plan tracks (briefs, files and ... |
 | `prog-safe-m13-remainder` | inventory | not-started | none yet | main-merge-server-1216, main-merge-core-1216 | AU-96 (AUDIT.md row AU-96). DESIGN-COMPUTE §29 (programs: the scheduled run, the share host at the edge and on the server) and §27 (automatic approvals), with QD-1268, QD-1347 and QD-1350; entry 1 (CO-68) changed Q-PROG-2: a scheduled run's pause is now a parked call, on lane 71's ... |
 
 #### Lane 81-android-bot-screens: Android Bot, Account and Bridge screens (audit group B12: AU-97 to AU-102): T14 to T18 with the row's Favorite, Stop and Needs you; A5's member-bound acts and device acceptance with BR5 on SetSignIn; T25, T27 and T32 to T34; T19 to T22 on attached runs; T28 to T31 on the amplifiers; T60, T7's open-question card, T61 and A6 (6 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/81-android-bot-screens.json` (6 items in all).
+Lane file: `81-android-bot-screens.json` (6 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1306,7 +1307,7 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/81-android-bot-screens.json` (6 items
 
 #### Lane 82-desktop-menus: Linux desktop menu (audit group B13: AU-103 to AU-105): D2's paired mark, Pair a device… and the sync rows; D3 Listeners and D4 Programs; D1's Left open row (3 open)
 
-Lane file: `.stack/scratch/lanes/fm1/lanes/82-desktop-menus.json` (3 items in all).
+Lane file: `82-desktop-menus.json` (3 items in all).
 
 | Track | Kind | Status | Work already on its branch: repo, head, commits ahead of sidecar | Needs landed first | Lane note, cut (the lane file has it whole) |
 |---|---|---|---|---|---|
@@ -1318,16 +1319,16 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/82-desktop-menus.json` (3 items in al
 
 | What | Where |
 |---|---|
-| This handoff | `ROOT/sidecar/FINALIZE2.md` |
-| The rulebook for an item | `ROOT/.stack/scratch/lanes/fm1/LANES.md`, then `ROOT/.stack/BRIEF.md` |
-| The orchestrator's log | `ROOT/.stack/scratch/lanes/fm1/RUNS.md` |
-| The previous handoffs | `ROOT/sidecar/FINAL-MERGE1.md` (2026-12-14), `HANDOFF12.md`, `HANDOFF5.md` |
-| The design | `ROOT/sidecar/DESIGN.md`, `DESIGN-COMPUTE.md`, `DESIGN-UI.md`, `DESIGN-SECOND-PASS.md`, `DESIGN-DETAILS.md`, `DESIGN-AMENDMENTS.md` |
-| The integration test targets | `ROOT/sidecar/INTEGRATION.md` (another developer runs the e2e tests from it) |
-| The amendments audit (lanes 57-82, owner items) | `ROOT/.stack/scratch/amendments-audit-1217/AUDIT.md` |
-| The beta handoff (lanes 53-56) | `ROOT/.stack/scratch/beta-1216/`, `mmm/design/sidecar-beta/HANDOFF.md` |
-| The branch audit (reusable unmerged work) | `ROOT/.stack/scratch/lanes/fm1/branch-audit/AUDIT.md` |
-| The evidence deleted on 12-14, and what replaces it | `ROOT/.stack/scratch/lanes/fm1/LOSS-2026-12-14.md` |
-| The SPLIT1 handoff (restored from git) | `/Volumes/Extend/urnetwork-sidecar/split1-handoff-6c89528b/handoff/split1-companions` |
-| Workflow scripts | `ROOT/.stack/scratch/lanes/fm1/workflows/` |
-| Progress, launch args, questions | `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`, `board-progress --codex`, `unrecorded-questions` |
+| This handoff | `sidecar/FINALIZE2.md` |
+| The rulebook for an item | `LANES.md`, then `BRIEF.md` |
+| The orchestrator's log | `RUNS.md` |
+| The previous handoffs | `FINAL-MERGE1.md` (2026-12-14), `HANDOFF12.md`, `HANDOFF5.md` |
+| The design | `sidecar/DESIGN.md`, `DESIGN-COMPUTE.md`, `DESIGN-UI.md`, `DESIGN-SECOND-PASS.md`, `DESIGN-DETAILS.md`, `DESIGN-AMENDMENTS.md` |
+| The integration test targets | `sidecar/INTEGRATION.md` (another developer runs the e2e tests from it) |
+| The amendments audit (lanes 57-82, owner items) | `AUDIT.md` |
+| The beta handoff (lanes 53-56) | The `beta-1216` folder, `mmm/design/sidecar-beta/HANDOFF.md` |
+| The branch audit (reusable unmerged work) | `AUDIT.md` |
+| The evidence deleted on 12-14, and what replaces it | `LOSS-2026-12-14.md` |
+| The SPLIT1 handoff (restored from git) | The `split1-companions` folder |
+| Workflow scripts | The `workflows` folder |
+| Progress, launch args, questions | `board-progress --bar`, `board-progress --codex`, `unrecorded-questions` |

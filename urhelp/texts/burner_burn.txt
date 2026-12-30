@@ -1,0 +1,15 @@
+ur burner burn: end an address for good
+
+Asks you first. Mail to it is refused from then on, the address is never used
+again, and this can't be undone. Mail that came to it stays, and so does its
+login: ur burner done ends both.
+
+Examples:
+  ur burner burn meadow-4821
+      ends that address, after your yes
+  ur burner burn dana@meadow-4821.plum-home.example
+      the same, by the whole address
+
+See also:
+  ur burner pause
+  ur burner done

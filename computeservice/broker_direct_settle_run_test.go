@@ -74,7 +74,12 @@ providers:
 	for _, c := range []struct {
 		status ComputeProviderStatus
 		asked  int
-	}{{status: ComputeProviderStatusListed, asked: 0}, {status: ComputeProviderStatusSuspended, asked: 1}} {
+		// what the run answers, nil where it could ask
+		unread error
+	}{
+		{status: ComputeProviderStatusListed, asked: 0, unread: ErrComputeProviderDisabled},
+		{status: ComputeProviderStatusSuspended, asked: 1},
+	} {
 		statuses.set(map[ComputeProviderId]ComputeProviderStatus{testDirectProvider: c.status}, nil)
 		// each builds its own registry, so it reads the status now
 		run, err := NewComputeDirectSettleRun(args)

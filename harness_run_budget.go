@@ -350,8 +350,8 @@ func (self *harnessAgent) periodBudgetRefusal(model string, budget *ComputeBudge
 		Message: fmt.Sprintf("the budget for the %s of an agent this one was launched from has no room for the call's worst case", budget.Period)}
 	if budget.SubjectId == self.id {
 		refusal.Budget = ComputeBudgetNameAgent
-		refusal.Message = fmt.Sprintf("the agent's own budget for the %s has %d nano-USD left, below the call's worst case of %d",
-			budget.Period, room, worstCase)
+		refusal.Message = fmt.Sprintf("the agent's own budget for the %s has %s left, and the call could cost up to %s",
+			budget.Period, computeBudgetMoneyText(room), computeBudgetMoneyText(worstCase))
 	}
 	return refusal
 }
@@ -384,7 +384,7 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	}
 	// the run's own room, as the person sees it; an ancestor's is another run's, which a refusal never states
 	short := func(room uint64, worstCase uint64) *InferError {
-		return refuse(fmt.Sprintf("the run's budget has %d nano-USD left, below the call's worst case of %d", room, worstCase))
+		return refuse(fmt.Sprintf("the run's budget has %s left, and the call could cost up to %s", computeBudgetMoneyText(room), computeBudgetMoneyText(worstCase)))
 	}
 	budgets := self.harness.runBudgets
 	if budgets == nil {
@@ -426,7 +426,7 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 			}
 		}
 		if harnessGuestShort(ledger, guests, worstCase) {
-			failure := refuse(fmt.Sprintf("the spending limit of the teammate this work is for has no room for the call's worst case of %d nano-USD", worstCase))
+			failure := refuse(fmt.Sprintf("the spending limit of the teammate this work is for has no room for the call, which could cost up to %s", computeBudgetMoneyText(worstCase)))
 			failure.Budget = ComputeBudgetNameGuest
 			self.holdGuests(TeamAgentHeldLimit)
 			return nil, failure

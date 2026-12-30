@@ -55,6 +55,7 @@ type SmtpEdgeService struct {
 	settings *SmtpEdgeSettings
 	clock    sidecar.Clock
 	metrics  *smtpMetrics
+	log      sidecar.Logger
 	deps     SmtpEdgeDeps
 	// nil when the host gave no Redis.
 	quota *SmtpQuota
@@ -135,6 +136,10 @@ func NewSmtpEdgeServiceWithDeps(
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
+	log := host.Log
+	if log == nil {
+		log = sidecar.NewNoopLogger()
+	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &SmtpEdgeService{
 		ctx:            cancelCtx,
@@ -145,6 +150,7 @@ func NewSmtpEdgeServiceWithDeps(
 		settings:       settings,
 		clock:          host.ClockOrReal(),
 		metrics:        newSmtpMetrics(host.Metrics),
+		log:            log,
 		storeReachable: sidecar.NewMonitorValue(false),
 		probeCount:     sidecar.NewMonitorValue(0),
 		released:       make(chan struct{}),
@@ -309,7 +315,7 @@ func (self *SmtpEdgeService) Ready() bool {
 
 // See sidecar.Engine: no new ticket or stream, then the connections finish, up to DrainTimeout on the
 // engine's clock, and what is left resets; its mail retries from its sender (§14.9). The open usage window
-// leaves at once.
+// leaves at once, inside FlushTimeout, so an api that is away holds no deploy up.
 func (self *SmtpEdgeService) Drain() {
 	listener := func() *sidecar.SocketPlatformListener {
 		self.stateLock.Lock()
@@ -322,7 +328,15 @@ func (self *SmtpEdgeService) Drain() {
 	}
 	self.drainConnections()
 	if self.usage != nil {
-		self.usage.Drain(context.WithoutCancel(self.ctx))
+		flushCtx, cancel := context.WithCancel(context.WithoutCancel(self.ctx))
+		stop := self.clock.AfterFunc(self.settings.FlushTimeout, cancel)
+		defer func() {
+			stop()
+			cancel()
+		}()
+		if err := self.usage.Drain(flushCtx); err != nil {
+			self.log.Warningf("[smtpedge]the drain's last usage: %v", err)
+		}
 	}
 }
 

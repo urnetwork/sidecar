@@ -1,11 +1,13 @@
 //go:build !sidecar_http && !ios_extension
 
 // What the engine does more for a whole move into a device's store, whichever way it was begun (storage_home.go;
-// owner decision 1593). Three rules, over the steps that every whole move has (storage_migrate_whole.go):
+// owner decision 1593). Four rules, over the steps that every whole move has (storage_migrate_whole.go):
 //
 //	fetch   every repo is copied into its mirror here before the source is asked to stop anything (homeFetch), so the time
 //	        in which nobody can write is that of the last changes and of this device's own disk, not of a connection.
 //	        Until then the move can be cancelled
+//	freed   a store that gave a repo away takes it back only once the last of that copy is deleted, ten minutes later at the
+//	        earliest. The source is asked to stop nothing before that (homeFreed), so the storage goes on where it is
 //	hold    no repo opens here and none is freed at the source before every repo of the move is verified and proven
 //	        (homeHolds). A stop before that leaves a source that has everything
 //	proof   the source takes the freeing of a repo only after this device's proof of it (storage_home_proof.go)
@@ -19,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -79,9 +82,33 @@ func (self *storageMigrationRun) homeFetch(ctx context.Context) error {
 			}
 		}
 	}
+	if err := self.homeFreed(ctx); err != nil {
+		return err
+	}
 	// from here the source may have stopped, whatever becomes of this process
 	home.Stage, home.Committed = StorageHomeStageArrive, true
 	return self.save()
+}
+
+// Whether the store here can take each repo now: errStorageWholeStillFreeing while it still deletes a copy that it gave away
+// earlier. The runner tries again meanwhile.
+func (self *storageMigrationRun) homeFreed(ctx context.Context) error {
+	if self.whole.StillFrees == nil {
+		return nil
+	}
+	for _, repo := range self.migration.Repos {
+		if repo.Finished() || repo.Unplaced {
+			continue
+		}
+		frees, err := self.whole.StillFrees(ctx, repo.RepoId)
+		if err == nil && frees {
+			err = errStorageWholeStillFreeing
+		}
+		if err != nil {
+			return errors.Join(errStorageMigrateRetryPending, err)
+		}
+	}
+	return nil
 }
 
 // Copies one repo into its mirror on this device before the source is asked to stop anything, saving how far it got.
@@ -165,6 +192,25 @@ func (self *storageMigrationRun) homeForget(repoId Id) error {
 	return mirror.Store().Forget()
 }
 
+// Drops what was fetched of each repo that isn't among repos any more, since it was deleted meanwhile: restored, it is
+// fetched anew.
+func (self *storageMigrationRun) homeLeaves(repos []*SidecarMigrationRepo) error {
+	home := self.home()
+	if home == nil {
+		return nil
+	}
+	for _, held := range self.migration.Repos {
+		if storageWholeLists(repos, held.RepoId) {
+			continue
+		}
+		if err := self.homeForget(held.RepoId); err != nil {
+			return err
+		}
+		home.Repos = slices.DeleteFunc(home.Repos, func(row *SidecarMigrationHomeRepo) bool { return row.RepoId == held.RepoId })
+	}
+	return nil
+}
+
 // Lets the repos open here and go at the source, once each of the move is proven. True says that the steps go on.
 func (self *storageMigrationRun) homeClears(ctx context.Context) (bool, error) {
 	home := self.home()
@@ -217,8 +263,9 @@ func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, err
 		home.Stage, home.Committed = StorageHomeStageFetch, false
 		self.State, self.Error = SidecarMigrationFailed, err.Error()
 		return true, errors.Join(err, save())
-	case errors.Is(err, errStorageWholeReposChanged) && !self.LogHandedOver:
-		// so does it here: the next run lists the repos again, and fetches those that are new
+	case (errors.Is(err, errStorageWholeReposChanged) || !home.part() && storageRepoDeleted(err)) && !self.LogHandedOver:
+		// so does it here: the next run lists the repos again, without one that was deleted while it was counted or fetched,
+		// and fetches those that are new
 		home.Stage, home.Committed = StorageHomeStageFetch, false
 		return true, errors.Join(errStorageHomeAgain, err, save())
 	case errors.Is(err, errStorageMigrateRetryPending), errors.Is(err, errStorageMigrateSourcePending),
@@ -226,6 +273,11 @@ func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, err
 		return true, errors.Join(errStorageHomeAgain, err, save())
 	}
 	return false, nil
+}
+
+// Whether a store answered that the repo was deleted there.
+func storageRepoDeleted(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
 }
 
 // A move whose stores didn't open, as homeEnded. False for a move of another kind.

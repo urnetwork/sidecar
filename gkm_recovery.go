@@ -421,9 +421,9 @@ func (self *GkmGroupClient) checkRecoveryLadderEntry(ctx context.Context, repoId
 }
 
 // Keeps a generation a RecoveryWrap opened at state and moves the generation pin where its checks passed.
-func (self *gkmGroupManager) keepRecoveredInFlow(state GkmAuthView, groupId Id, held *gkmHeldGeneration) error {
+func (self *gkmGroupManager) keepRecoveredInFlow(ctx context.Context, state GkmAuthView, groupId Id, held *gkmHeldGeneration) error {
 	client := self.client
-	if err := self.startRecordsLog(state); err != nil {
+	if err := self.startRecordsLog(ctx, state); err != nil {
 		return err
 	}
 	if err := client.putHeldGeneration(self.repoId, held); err != nil {
@@ -556,7 +556,7 @@ func (self *GkmGroupClient) AnchorRecovery(ctx context.Context, args *GkmRecover
 	if err := func() error {
 		manager.keyReadLock.Lock()
 		defer manager.keyReadLock.Unlock()
-		if err := manager.keepRecoveredInFlow(state, groupId, held); err != nil {
+		if err := manager.keepRecoveredInFlow(ctx, state, groupId, held); err != nil {
 			return err
 		}
 		return self.args.Secrets.Put(gkmRecoveryPhaseRecord, []byte{gkmRecordVersion, gkmRecoveryPhaseAnchored})
@@ -687,7 +687,7 @@ func (self *gkmGroupManager) recoverInFlow(ctx context.Context, args *GkmRecover
 		if err != nil {
 			return finish(err)
 		}
-		if err := self.keepRecoveredInFlow(state, groupId, held); err != nil {
+		if err := self.keepRecoveredInFlow(ctx, state, groupId, held); err != nil {
 			return nil, err
 		}
 		self.walkLadderForLater(ctx, state, groupId)
@@ -813,7 +813,7 @@ func (self *GkmGroupClient) rebindRecoveryWithLock(ctx context.Context, args *Gk
 			return fmt.Errorf("%w: another rebind is unfinished", ErrGkmWait)
 		}
 		phase = storedPhase
-	} else if err := self.args.Secrets.Put(gkmRecoveryRebindRecord, args.encode(phase)); err != nil {
+	} else if err := self.keepRecoveryRebind(args, phase); err != nil {
 		// kept before the first wrap, so a kill resumes
 		return err
 	}
@@ -829,6 +829,33 @@ func (self *GkmGroupClient) ResumeRecoveryRebind(ctx context.Context) (resumed b
 		return false, err
 	}
 	return true, self.rebindRecovery(ctx, stored, phase)
+}
+
+// Keeps the unfinished rebind at phase, which moves what RecoveryCodeOpens answers.
+func (self *GkmGroupClient) keepRecoveryRebind(args *GkmRecoveryRebindArgs, phase int) error {
+	if err := self.args.Secrets.Put(gkmRecoveryRebindRecord, args.encode(phase)); err != nil {
+		return err
+	}
+	if self.args.RecoveryOpensChanged != nil {
+		self.args.RecoveryOpensChanged()
+	}
+	return nil
+}
+
+// Whether the code of the binding opens the member's groups in the store as it is now: this device saw a wrap to it stand
+// in each of them. The log names a binding before its first wrap is written, and until they stand the code opens nothing
+// of a copy of the store. False too for a keychain that does not read.
+func (self *GkmGroupClient) RecoveryCodeOpens(bindingKeySha256 []byte) bool {
+	pending, phase, err := self.storedRecoveryRebind()
+	if err != nil {
+		return false
+	}
+	if pending != nil {
+		// a rotation wraps each new generation itself, so the wraps stand from its phase on
+		return phase == gkmRebindPhaseRotating && bytes.Equal(pending.New.BindingKeySha256, bindingKeySha256)
+	}
+	done, err := self.getRecord(gkmRecoveryRebindDone)
+	return err == nil && bytes.Equal(done, bindingKeySha256)
 }
 
 // The keychain's rebind record, nil for none.
@@ -911,7 +938,7 @@ func (self *GkmGroupClient) CompleteRecoveryBinding(ctx context.Context, expecte
 	if pending != nil && (!bytes.Equal(pending.New.BindingKeySha256, current) || !bytes.Equal(pending.New.XwingPublicKey, key.XwingPublicKey)) {
 		// An intervening approved rebind superseded the unfinished one. Its older wraps are retained
 		// until the replacement stands for every group, and are retired below from the verified history.
-		if err := self.args.Secrets.Put(gkmRecoveryRebindRecord, work.encode(gkmRebindPhaseWrapping)); err != nil {
+		if err := self.keepRecoveryRebind(work, gkmRebindPhaseWrapping); err != nil {
 			return err
 		}
 	}
@@ -1072,7 +1099,7 @@ func (self *GkmGroupClient) rebindRecovery(ctx context.Context, args *GkmRecover
 			}
 		}
 		phase = gkmRebindPhaseRotating
-		if err := self.args.Secrets.Put(gkmRecoveryRebindRecord, args.encode(phase)); err != nil {
+		if err := self.keepRecoveryRebind(args, phase); err != nil {
 			return err
 		}
 	}
@@ -1107,7 +1134,7 @@ func (self *GkmGroupClient) rebindRecovery(ctx context.Context, args *GkmRecover
 		if err := coverage.CheckRecoveryCoverage(ctx, args.MemberId, args.New.BindingKeySha256); err != nil {
 			if IsGkmStatus(err, http.StatusConflict) {
 				// A newly formed group needs wrapping before its rotation can finish.
-				if saveErr := self.args.Secrets.Put(gkmRecoveryRebindRecord, args.encode(gkmRebindPhaseWrapping)); saveErr != nil {
+				if saveErr := self.keepRecoveryRebind(args, gkmRebindPhaseWrapping); saveErr != nil {
 					return saveErr
 				}
 			}

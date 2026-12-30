@@ -32,6 +32,10 @@
 // deny, naming no event, event 0 or one past the batch's, is refused before the person is asked, as the daemon refuses
 // it too (ErrApprovalSelected).
 //
+// Disclosures (DESIGN-COMPUTE §5.4, §16.3): a request that a disclosure opens, such as a cloud computer's, takes no yes
+// before this device holds the policy that has the disclosure's line. ur approve <id> waits ApprovalSeenWait for it, prints
+// the request with the line, and says that the text is not here yet where it did not come.
+//
 // A teammate's request for a session of this person's (owner decision 1490) comes with its facts, and says who asks for
 // which session by name before the render, and right above the question what a yes to tasks gives: ur approve <id> and
 // ur agents answer say the same, since both end here.
@@ -51,6 +55,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -200,7 +205,7 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 		case item.Template:
 			kind += ", template"
 		}
-		answers := strings.Join(item.Decisions, "|")
+		answers := strings.Join(urRequestAnswers(item), "|")
 		if item.AnswerUnsent {
 			answers = "answered here, not sent yet"
 		} else if answers == "" {
@@ -227,19 +232,44 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 // The person answered no, and the request waits on.
 var errUrRequestLeft = errors.New("nothing was approved")
 
-func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
-	items, err := urPendingRequests(ctx, cli, urApproveNetworksOf(ctx, cli, options))
-	index := slices.IndexFunc(items, func(item *urRequestItem) bool { return item.ApprovalId != nil && *item.ApprovalId == approvalId })
-	if index < 0 {
-		if err != nil {
-			return err
+// The line that opens the request's card has not reached this device, which takes a no to it alone meanwhile.
+var errUrRequestUndisclosed = errors.New("this device does not have the text yet that says what the request lets others see, so it can only deny it. It is asking for that text: try again in a moment")
+
+// The request approvalId among those that wait for this device in networks. One that approving asks for and that lacks the
+// line of a disclosure alone is looked for again for ApprovalSeenWait: the daemon asked for the policy that has the line
+// as it read the request, and offers an approval once that is here.
+func urRequestToDecide(ctx context.Context, cli *urCli, networks []string, approvalId sidecar.Id, approving bool) (*urRequestItem, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
+	defer cancel()
+	for {
+		items, err := urPendingRequests(ctx, cli, networks)
+		index := slices.IndexFunc(items, func(item *urRequestItem) bool { return item.ApprovalId != nil && *item.ApprovalId == approvalId })
+		if index < 0 {
+			if err != nil {
+				return nil, err
+			}
+			return nil, errors.New("no such approval waits for this device")
 		}
-		return errors.New("no such approval waits for this device")
+		if !approving || !items[index].AwaitsDisclosure || items[index].KeyMissing {
+			// a presence key that the person has not here comes with no text
+			return items[index], nil
+		}
+		select {
+		case <-waitCtx.Done():
+			return items[index], ctx.Err()
+		case <-time.After(cli.settings.ApprovalSeenInterval):
+		}
 	}
-	item := items[index]
+}
+
+func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
 	decision := sidecar.SidecarDecisionApprove
 	if urOptionBool(options, "--deny") {
 		decision = sidecar.SidecarDecisionDeny
+	}
+	item, err := urRequestToDecide(ctx, cli, urApproveNetworksOf(ctx, cli, options), approvalId, decision == sidecar.SidecarDecisionApprove)
+	if err != nil {
+		return err
 	}
 	if urOptionBool(options, "--revoke") {
 		return errors.New("a request takes approve or deny")
@@ -260,7 +290,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		}
 		events = &selected
 	}
-	if !slices.Contains(item.Decisions, decision) {
+	if answers := urRequestAnswers(item); !slices.Contains(answers, decision) {
 		if item.AnswerUnsent {
 			return sidecar.ErrSidecarApprovalAnswered
 		}
@@ -271,7 +301,14 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 			// refused before the person is asked, as the daemon refuses it too (ErrApprovalUncounted)
 			return errors.New(urApproveCountedOn(item))
 		}
-		return fmt.Errorf("this device may answer the request only with %s", strings.Join(item.Decisions, " or "))
+		if item.KeyMissing {
+			// and here before the person says yes to what no key can sign (ErrPresenceNoKey)
+			return errors.New(urApproveKeyedOn(item))
+		}
+		if item.AwaitsDisclosure {
+			return errUrRequestUndisclosed
+		}
+		return fmt.Errorf("this device may answer the request only with %s", strings.Join(answers, " or "))
 	}
 	if item.Retired && decision == sidecar.SidecarDecisionApprove {
 		return sidecar.ErrApprovalRetired
@@ -449,6 +486,22 @@ func urShowRequestFiles(ctx context.Context, cli *urCli, tty io.Writer, network 
 		shown = append(shown, reply.Sha256)
 	}
 	return shown, nil
+}
+
+// What this device can answer item with: a denial alone where an approval takes a presence key and the person has none here.
+func urRequestAnswers(item *urRequestItem) []string {
+	if !item.KeyMissing {
+		return item.Decisions
+	}
+	return slices.DeleteFunc(slices.Clone(item.Decisions), func(decision string) bool { return decision == sidecar.SidecarDecisionApprove })
+}
+
+// Where item can be approved, when this device has no presence key that would approve it.
+func urApproveKeyedOn(item *urRequestItem) string {
+	if len(item.Elsewhere) == 0 {
+		return "Approving this on this device takes a presence key, and you have none here."
+	}
+	return "Approving this on this device takes a presence key, and you have none here. Approve it on " + sidecar.ApprovalPrintable(strings.Join(item.Elsewhere, ", ")) + "."
 }
 
 // Where item's approval counts, when it does not count from this device.

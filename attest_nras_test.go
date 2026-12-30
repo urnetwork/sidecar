@@ -18,7 +18,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -45,11 +44,24 @@ type testNrasWorld struct {
 	nonce    []byte
 	platform map[string]any
 	gpus     []map[string]any
+	// the made-up cards and NVSwitches that the claims are of, and the switches' claims and platform token
+	devices        []*testDevice
+	switchDevices  []*testDevice
+	switches       []map[string]any
+	switchPlatform map[string]any
+	// the claims version it answers in
+	version string
 	// the algorithm the header names
 	algorithm string
 }
 
 func newTestNrasWorld(t *testing.T, gpuCount int) *testNrasWorld {
+	t.Helper()
+	return newTestNrasDevicesWorld(t, "b200", newTestCards(t, attestChipBlackwell, gpuCount), nil)
+}
+
+// The same for the cards of model and the NVSwitches given.
+func newTestNrasDevicesWorld(t *testing.T, model string, devices []*testDevice, switchDevices []*testDevice) *testNrasWorld {
 	t.Helper()
 	rootKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
@@ -70,9 +82,13 @@ func newTestNrasWorld(t *testing.T, gpuCount int) *testNrasWorld {
 		root:      root,
 		leaf:      leaf,
 		kid:       "nras-test-key-1",
-		profile:   &ComputePolicyProfile{Id: "gpu-test-1", Cpu: ComputePolicyCpuTdx, GpuModel: "b200", GpuCount: uint32(gpuCount)},
+		profile:   &ComputePolicyProfile{Id: "gpu-test-1", Cpu: ComputePolicyCpuTdx, GpuModel: model, GpuCount: uint32(len(devices))},
 		nonce:     []byte("the scheme's nonce, 32 bytes long"[:32]),
 		algorithm: attestNrasAlgorithm,
+		version:   attestNrasClaimsVersion,
+
+		devices:       devices,
+		switchDevices: switchDevices,
 	}
 	world.policy = &ComputePolicy{Version: 9, Roots: ComputePolicyRoots{NvidiaNras: []string{root.sha256()}}}
 	times := func(claims map[string]any) {
@@ -82,26 +98,41 @@ func newTestNrasWorld(t *testing.T, gpuCount int) *testNrasWorld {
 		claims[attestNrasClaimNotBefore] = testAttestNow.Add(-time.Minute).Unix()
 		claims[attestNrasClaimExpires] = testAttestNow.Add(time.Hour).Unix()
 	}
-	world.platform = map[string]any{attestNrasClaimOverallResult: true}
-	times(world.platform)
-	for index := range gpuCount {
-		gpu := map[string]any{
-			attestNrasClaimMeasurements:  attestNrasMeasurementsSuccess,
-			attestNrasClaimDebug:         attestNrasDebugDisabled,
-			attestNrasClaimSerial:        fmt.Sprintf("165003500%04d", index),
-			attestNrasClaimDriverVersion: "570.86.15",
-			attestNrasClaimVbiosVersion:  "97.00.88.00.0f",
-			attestNrasClaimWarning:       nil,
-			"hwmodel":                    "GB100 A01 GSP BROM",
+	platform := func() map[string]any {
+		claims := map[string]any{attestNrasClaimOverallResult: true}
+		times(claims)
+		return claims
+	}
+	claimsOf := func(device *testDevice, leg *attestNrasLeg) map[string]any {
+		claims := map[string]any{
+			attestNrasClaimMeasurements: attestNrasMeasurementsSuccess,
+			attestNrasClaimDebug:        attestNrasDebugDisabled,
+			attestNrasClaimSerial:       device.serial,
+			attestNrasClaimWarning:      nil,
+			attestNrasClaimChip:         device.chip,
+			leg.biosClaim:               "97.00.88.00.0f",
 		}
-		for _, name := range attestNrasGpuTrueClaims {
-			gpu[name] = true
+		if leg.driverClaim != "" {
+			claims[leg.driverClaim] = "595.112.13"
 		}
-		for _, name := range attestNrasGpuChainClaims {
-			gpu[name] = map[string]any{attestNrasClaimCertStatus: attestNrasCertValid, attestNrasClaimOcspStatus: attestNrasOcspGood}
+		for _, name := range leg.trueClaims {
+			claims[name] = true
 		}
-		times(gpu)
-		world.gpus = append(world.gpus, gpu)
+		for _, name := range leg.chainClaims {
+			claims[name] = map[string]any{attestNrasClaimCertStatus: attestNrasCertValid, attestNrasClaimOcspStatus: attestNrasOcspGood,
+				attestNrasClaimOcspValid: true, attestNrasClaimOcspFresh: true}
+		}
+		times(claims)
+		return claims
+	}
+	world.platform, world.switchPlatform = platform(), platform()
+	for _, device := range devices {
+		world.gpus = append(world.gpus, claimsOf(device, attestNrasGpuLeg))
+	}
+	for _, device := range switchDevices {
+		claims := claimsOf(device, attestNrasSwitchLeg)
+		claims[attestNrasClaimSwitchVersion] = "96.10.55.00.01"
+		world.switches = append(world.switches, claims)
 	}
 	return world
 }
@@ -158,46 +189,67 @@ func (self *testNrasWorld) token(claims map[string]any) string {
 	return signed + "." + base64.RawURLEncoding.EncodeToString(signature)
 }
 
-// NRAS's answer: each GPU's token, and the platform token naming each by its digest.
+// NRAS's answer about the cards: each one's token, and the platform token naming each by its digest.
 func (self *testNrasWorld) answer() []byte {
+	self.t.Helper()
+	return self.answerFor(attestNrasGpuLeg, self.platform, self.gpus)
+}
+
+func (self *testNrasWorld) answerFor(leg *attestNrasLeg, platform map[string]any, devices []map[string]any) []byte {
 	self.t.Helper()
 	tokens := map[string]string{}
 	submodules := map[string]any{}
-	for index, claims := range self.gpus {
+	for index, claims := range devices {
+		if self.version == attestNrasClaimsVersionHeaded && leg == attestNrasGpuLeg {
+			if _, set := claims[attestNrasClaimGpuVersion]; !set {
+				claims[attestNrasClaimGpuVersion] = self.version
+			}
+		}
 		token := self.token(claims)
-		name := "GPU-" + strconv.Itoa(index)
+		name := leg.prefix + strconv.Itoa(index)
 		tokens[name] = token
 		digest := sha256.Sum256([]byte(token))
-		submodules[name] = []any{"DIGEST", []string{"SHA256", hex.EncodeToString(digest[:])}}
+		submodules[name] = []any{"DIGEST", []string{"SHA-256", hex.EncodeToString(digest[:])}}
 	}
-	if _, set := self.platform[attestNrasClaimSubmodules]; !set {
-		self.platform[attestNrasClaimSubmodules] = submodules
+	if _, set := platform[attestNrasClaimSubmodules]; !set {
+		platform[attestNrasClaimSubmodules] = submodules
 	}
-	answer, err := json.Marshal([]any{[]string{"JWT", self.token(self.platform)}, tokens})
+	if _, set := platform[attestNrasClaimVersion]; !set {
+		platform[attestNrasClaimVersion] = attestNrasClaimsVersion
+		if leg == attestNrasGpuLeg {
+			platform[attestNrasClaimVersion] = self.version
+		}
+	}
+	answer, err := json.Marshal([]any{[]string{"JWT", self.token(platform)}, tokens})
 	if err != nil {
 		self.t.Fatal(err)
 	}
 	return answer
 }
 
+// How answer is verified under the world's policy, for as many cards as its profile names.
+func (self *testNrasWorld) args(answer []byte) *attestNrasTokenArgs {
+	self.t.Helper()
+	return &attestNrasTokenArgs{Leg: attestNrasGpuLeg, Version: self.version, Count: int(self.profile.GpuCount),
+		Answer: answer, Keys: self.keys(), Policy: self.policy, Nonce: self.nonce, Now: testAttestNow, Settings: self.settings}
+}
+
 // Verifies the world's answer under its policy and profile.
 func (self *testNrasWorld) verify() ([]*AttestGpuClaims, error) {
 	self.t.Helper()
-	return attestVerifyNrasToken(&attestNrasTokenArgs{
-		Answer: self.answer(), Keys: self.keys(), Policy: self.policy, Nonce: self.nonce, Profile: self.profile, Now: testAttestNow, Settings: self.settings,
-	})
+	return attestVerifyNrasToken(self.args(self.answer()))
 }
 
 // NRAS's answer for two GPUs verifies: every token under the key the pinned root certifies, every claim passing, each
-// GPU's model the profile's and its serial the token's.
+// GPU's chip and serial the token's.
 func TestNrasTokenVerifies(t *testing.T) {
 	world := newTestNrasWorld(t, 2)
 	gpus, err := world.verify()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gpus) != 2 || gpus[0].Model != "b200" || gpus[1].Model != "b200" || gpus[0].Serial != "1650035000000" || gpus[1].Serial != "1650035000001" ||
-		gpus[0].DriverVersion != "570.86.15" || gpus[1].Index != 1 {
+	if len(gpus) != 2 || gpus[0].chip != attestChipBlackwell || gpus[1].chip != attestChipBlackwell || gpus[0].Serial != "1650035000000" || gpus[1].Serial != "1650035000001" ||
+		gpus[0].DriverVersion != "595.112.13" || gpus[1].Index != 1 {
 		t.Fatalf("the GPUs %+v %+v", gpus[0], gpus[1])
 	}
 }
@@ -218,7 +270,9 @@ func TestNrasTokenKeyOffPinnedRootRefused(t *testing.T) {
 	}
 	keys := world.keys()
 	keys.keys[0].public = &otherKey.PublicKey
-	if _, err := attestVerifyNrasToken(&attestNrasTokenArgs{Answer: world.answer(), Keys: keys, Policy: world.policy, Nonce: world.nonce, Profile: world.profile, Now: testAttestNow, Settings: world.settings}); err == nil {
+	args := world.args(world.answer())
+	args.Keys = keys
+	if _, err := attestVerifyNrasToken(args); err == nil {
 		t.Fatal("a key whose certificate holds another key passed")
 	}
 
@@ -227,14 +281,17 @@ func TestNrasTokenKeyOffPinnedRootRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := attestVerifyNrasToken(&attestNrasTokenArgs{Answer: world.answer(), Keys: unknown, Policy: world.policy, Nonce: world.nonce, Profile: world.profile, Now: testAttestNow, Settings: world.settings}); !errors.Is(err, errAttestNrasKeyUnknown) {
+	args = world.args(world.answer())
+	args.Keys = unknown
+	if _, err := attestVerifyNrasToken(args); !errors.Is(err, errAttestNrasKeyUnknown) {
 		t.Fatalf("a token under a key the set lacks: %v", err)
 	}
 
 	world = newTestNrasWorld(t, 1)
-	answer := world.answer()
 	other := newTestNrasWorld(t, 1)
-	if _, err := attestVerifyNrasToken(&attestNrasTokenArgs{Answer: answer, Keys: other.keys(), Policy: other.policy, Nonce: world.nonce, Profile: world.profile, Now: testAttestNow, Settings: world.settings}); err == nil {
+	args = world.args(world.answer())
+	args.Keys, args.Policy = other.keys(), other.policy
+	if _, err := attestVerifyNrasToken(args); err == nil {
 		t.Fatal("a token signed by another NRAS key passed under the set of a key of the same id")
 	}
 }
@@ -343,7 +400,7 @@ func TestNrasTokenMissingGpuRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := attestVerifyNrasToken(&attestNrasTokenArgs{Answer: rewritten, Keys: world.keys(), Policy: world.policy, Nonce: world.nonce, Profile: world.profile, Now: testAttestNow, Settings: world.settings}); err == nil {
+	if _, err := attestVerifyNrasToken(world.args(rewritten)); err == nil {
 		t.Fatal("an answer missing GPU-1 passed")
 	}
 }
@@ -384,7 +441,7 @@ func TestNrasTokenGpuStateRefused(t *testing.T) {
 }
 
 // A token expired, not yet valid, from another issuer, under another algorithm, an overall result not true, or a GPU
-// token the platform token does not name by its digest: each refused.
+// token the platform token does not name by its digest, or claims of another version than was asked for: each refused.
 func TestNrasTokenShapeRefused(t *testing.T) {
 	edits := []func(world *testNrasWorld){
 		func(world *testNrasWorld) {
@@ -398,8 +455,10 @@ func TestNrasTokenShapeRefused(t *testing.T) {
 		func(world *testNrasWorld) { world.algorithm = "ES256" },
 		func(world *testNrasWorld) { world.platform[attestNrasClaimOverallResult] = false },
 		func(world *testNrasWorld) {
-			world.platform[attestNrasClaimSubmodules] = map[string]any{"GPU-0": []any{"DIGEST", []string{"SHA256", strings.Repeat("00", 32)}}}
+			world.platform[attestNrasClaimSubmodules] = map[string]any{"GPU-0": []any{"DIGEST", []string{"SHA-256", strings.Repeat("00", 32)}}}
 		},
+		func(world *testNrasWorld) { world.platform[attestNrasClaimVersion] = "2.0" },
+		func(world *testNrasWorld) { world.platform[attestNrasClaimVersion] = nil },
 	}
 	for i, edit := range edits {
 		world := newTestNrasWorld(t, 1)
@@ -410,7 +469,7 @@ func TestNrasTokenShapeRefused(t *testing.T) {
 	}
 	world := newTestNrasWorld(t, 1)
 	for i, answer := range [][]byte{[]byte(`{}`), []byte(`[["JWT"]]`), []byte(`[["JWS","a.b.c"],{}]`), []byte(`[["JWT","a.b"],{"GPU-0":"a.b.c"}]`)} {
-		if _, err := attestVerifyNrasToken(&attestNrasTokenArgs{Answer: answer, Keys: world.keys(), Policy: world.policy, Nonce: world.nonce, Profile: world.profile, Now: testAttestNow, Settings: world.settings}); err == nil {
+		if _, err := attestVerifyNrasToken(world.args(answer)); err == nil {
 			t.Errorf("answer %d passed", i)
 		}
 	}
@@ -427,7 +486,9 @@ type testNrasServer struct {
 	keySetKid string
 	keyReads  int
 	requested []byte
-	signNonce func(asked []byte) []byte
+	// the last request about NVSwitches
+	switchesRequested []byte
+	signNonce         func(asked []byte) []byte
 }
 
 func newTestNrasServer(t *testing.T, world *testNrasWorld) *testNrasServer {
@@ -440,15 +501,15 @@ func newTestNrasServer(t *testing.T, world *testNrasWorld) *testNrasServer {
 		case "GET " + attestNrasKeysPath:
 			server.keyReads += 1
 			writer.Write(world.jwks(server.keySetKid))
-		case "POST " + attestNrasAttestPath:
+		case "POST " + attestNrasAttestPath, "POST " + attestNrasSwitchPath:
 			body, err := io.ReadAll(request.Body)
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			server.requested = body
 			asked := &struct {
-				Nonce string `json:"nonce"`
+				Nonce   string `json:"nonce"`
+				Version string `json:"claims_version"`
 			}{}
 			if err := json.Unmarshal(body, asked); err != nil {
 				t.Error(err)
@@ -459,13 +520,21 @@ func newTestNrasServer(t *testing.T, world *testNrasWorld) *testNrasServer {
 				t.Error(err)
 				return
 			}
+			leg, platform, devices := attestNrasGpuLeg, world.platform, world.gpus
+			if request.URL.Path == attestNrasSwitchPath {
+				leg, platform, devices = attestNrasSwitchLeg, world.switchPlatform, world.switches
+				server.switchesRequested = body
+			} else {
+				server.requested, world.version = body, asked.Version
+				delete(platform, attestNrasClaimVersion)
+			}
 			signed := server.signNonce(nonce)
 			world.nonce = signed
-			for _, claims := range append([]map[string]any{world.platform}, world.gpus...) {
+			for _, claims := range append([]map[string]any{platform}, devices...) {
 				claims[attestNrasClaimNonce] = hex.EncodeToString(signed)
 			}
-			delete(world.platform, attestNrasClaimSubmodules)
-			writer.Write(world.answer())
+			delete(platform, attestNrasClaimSubmodules)
+			writer.Write(world.answerFor(leg, platform, devices))
 		default:
 			http.NotFound(writer, request)
 		}
@@ -500,13 +569,13 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 	}
 	nonce := []byte("the device's derived GPU nonce!!!")[:32]
 	evidence := &AttestGpuEvidence{Items: []*AttestGpuEvidenceItem{{Evidence: "ZXZpZGVuY2UgMA==", Certificate: "Y2VydCAw"}, {Evidence: "ZXZpZGVuY2UgMQ==", Certificate: "Y2VydCAx"}}}
-	args := &attestGpuArgs{Evidence: evidence, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}
-	gpus, name, err := client.verifyGpus(context.Background(), args)
+	args := &attestGpuArgs{Evidence: evidence, Count: 2, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}
+	verdict, err := client.verifyGpus(context.Background(), args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name != "nras" || len(gpus) != 2 {
-		t.Fatalf("%s %d GPUs", name, len(gpus))
+	if verdict.verifier != "nras" || len(verdict.gpus) != 2 || verdict.gpus[1].Model != "b200" || len(verdict.switches) != 0 {
+		t.Fatalf("%s %d GPUs", verdict.verifier, len(verdict.gpus))
 	}
 	requested, _ := server.seen()
 	request := map[string]any{}
@@ -524,7 +593,7 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 		t.Fatalf("the tunnel was asked for %v", asked)
 	}
 	// the set is kept within its age
-	_, _, err = client.verifyGpus(context.Background(), args)
+	_, err = client.verifyGpus(context.Background(), args)
 	if _, keyReads := server.seen(); err != nil || keyReads != 1 {
 		t.Fatalf("a kept key set: %v, %d reads", err, keyReads)
 	}
@@ -533,7 +602,7 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 		server.world.kid = "nras-test-key-2"
 		server.keySetKid = server.world.kid
 	})
-	_, _, err = client.verifyGpus(context.Background(), args)
+	_, err = client.verifyGpus(context.Background(), args)
 	if _, keyReads := server.seen(); err != nil || keyReads != 2 {
 		t.Fatalf("a rotated key: %v, %d reads", err, keyReads)
 	}
@@ -542,17 +611,17 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 	server.edit(func(server *testNrasServer) {
 		server.signNonce = func(asked []byte) []byte { return append([]byte{asked[0] ^ 1}, asked[1:]...) }
 	})
-	if _, _, err := client.verifyGpus(context.Background(), args); err == nil {
+	if _, err := client.verifyGpus(context.Background(), args); err == nil {
 		t.Fatal("tokens for another nonce passed")
 	}
 	// a profile whose model names no architecture, or evidence of another count, asks NRAS nothing
 	before := len(server.dialer.asked())
 	unknown := *world.profile
 	unknown.GpuModel = "an unknown gpu"
-	if _, _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: evidence, Nonce: nonce, Policy: world.policy, Profile: &unknown, Now: testAttestNow}); err == nil {
+	if _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: evidence, Count: 2, Nonce: nonce, Policy: world.policy, Profile: &unknown, Now: testAttestNow}); err == nil {
 		t.Fatal("a GPU model with no architecture passed")
 	}
-	if _, _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: &AttestGpuEvidence{Items: evidence.Items[:1]}, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}); err == nil {
+	if _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: &AttestGpuEvidence{Items: evidence.Items[:1]}, Count: 2, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}); err == nil {
 		t.Fatal("one GPU's evidence passed for a profile of two")
 	}
 	if after := len(server.dialer.asked()); after != before {
@@ -561,13 +630,15 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 }
 
 // The wrapper, quote and NRAS verifier each run, using the nonce from
-// the device and the key. Even a good NRAS token cannot add the missing
-// GPU report binding to an existing Chutes v1 CPU report.
+// the device and the key, and the CPU report covers the GPUs' reports,
+// so the pass leaves nothing to the provider. A GPU that NRAS refuses,
+// one that answered another session, a machine whose GPU count is not
+// the profile's and one without GPU evidence stay refused.
 func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 	world := newTestChutesWorld(t)
 	world.tdx.profile.GpuModel, world.tdx.profile.GpuCount = "b200", 1
-	world.gpus = []*AttestGpuEvidenceItem{{Evidence: "c3BkbSBldmlkZW5jZQ==", Certificate: "Z3B1IGNlcnRpZmljYXRl"}}
 	nras := newTestNrasWorld(t, 1)
+	world.gpus = nras.devices
 	world.tdx.policy.Roots.NvidiaNras = nras.policy.Roots.NvidiaNras
 	world.tdx.settings.NrasUrl, world.tdx.settings.NrasIssuer = testNrasUrl, testNrasUrl
 	server := newTestNrasServer(t, nras)
@@ -581,12 +652,15 @@ func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 	}
 	profile := world.tdx.profile
 	profile.GpuTopology = "single"
-	profile.GpuDriverMin = "570.86.15"
+	profile.GpuDriverMin = "595.112.13"
 	profile.GpuVbiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.2.1"}}
 	pass, err := verify()
-	requireAttestChecks(t, err, AttestCheckGpu)
-	if pass != nil || !strings.Contains(err.Error(), "CPU report") {
-		t.Fatalf("missing binding: %+v %v", pass, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := AttestGpuNotesText(AttestGpuNotes(pass.Result))
+	if pass.Result.GetGpuDriverUnrepaired() || pass.Result.GetGpuTopology() != "single" || said != "" {
+		t.Fatalf("the pass says %q of its GPU: %+v", said, pass.Result)
 	}
 	gpuNonce := attestChutesGpuNonce(world.nonce, world.e2eKey)
 	requested, _ := server.seen()
@@ -598,13 +672,26 @@ func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 		t.Fatalf("NRAS was asked with nonce %v", request["nonce"])
 	}
 
+	refused := func(what string) {
+		t.Helper()
+		pass, err := verify()
+		if pass != nil {
+			t.Errorf("%s passed", what)
+		}
+		requireAttestChecks(t, err, AttestCheckGpu)
+	}
 	// NRAS refuses the GPU: the instance is refused, naming the GPU
 	server.edit(func(server *testNrasServer) { server.world.gpus[0][attestNrasClaimDebug] = "enabled" })
-	_, err = verify()
-	requireAttestChecks(t, err, AttestCheckGpu)
+	refused("a GPU in debug mode")
+	server.edit(func(server *testNrasServer) {
+		server.world.gpus[0][attestNrasClaimDebug] = attestNrasDebugDisabled
+		server.signNonce = func(asked []byte) []byte { return append([]byte{asked[0] ^ 1}, asked[1:]...) }
+	})
+	refused("another session's GPU report")
+	server.edit(func(server *testNrasServer) { server.signNonce = nil })
+	world.gpus = append(slices.Clone(world.gpus), newTestDevice(t, attestChipBlackwell, "77"))
+	refused("a second GPU beside the profile's one")
 	// the body carries no GPU evidence for a profile that names one
-	server.edit(func(server *testNrasServer) { server.world.gpus[0][attestNrasClaimDebug] = attestNrasDebugDisabled })
 	world.gpus = nil
-	_, err = verify()
-	requireAttestChecks(t, err, AttestCheckGpu)
+	refused("a machine without GPU evidence")
 }

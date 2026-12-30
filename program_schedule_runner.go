@@ -62,6 +62,17 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	}
 }
 
+// Whether version is what its schedule's runner wrote after previous. A run that was turned off still gets its end.
+func programRunnerWrote(previous, version *programScheduleVersion) bool {
+	if previous.body.GetState() == version.body.GetState() && version.body.GetState() != programScheduleStateActive {
+		was, is := *previous, proto.Clone(version.body).(*protocol.ProgramScheduleBody)
+		was.body = proto.Clone(previous.body).(*protocol.ProgramScheduleBody)
+		was.body.State, is.State = programScheduleStateActive, programScheduleStateActive
+		return programRunnerTransition(version.writer, &was, is)
+	}
+	return programRunnerTransition(version.writer, previous, version.body)
+}
+
 // Walk from oldest to newest after the chain check. Each runner row
 // belongs to this activation and every finish follows its own claim.
 // Ordinary edits can copy a result but cannot introduce an enclave's

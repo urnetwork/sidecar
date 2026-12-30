@@ -42,17 +42,13 @@ func (self *storeDesignationLogTest) suspend(device testConfigDevice, label stri
 func TestStoreMovesOffASuspendedDeviceWhoseServicesDoNotOpen(t *testing.T) {
 	for _, suspended := range []bool{false, true} {
 		log := newStoreDesignationLogTest(t)
+		log.bringsFiles(t)
 		log.designate(t, log.holder, testConfigSealKey(2))
 		unsuspend := func() {}
 		if suspended {
 			unsuspend = log.suspend(log.holder, "the lost holder")
 		}
 		log.follow()
-		// as every program that can name another device, it brings the files over
-		networkId := log.sidecar.currentIdentity().NetworkId
-		log.sidecar.instance, _ = newIdentityTestSecrets(t, networkId)
-		log.sidecar.networkId = &networkId
-		installTestStorageMerge(t, log.sidecar)
 		err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil)
 		if !suspended {
 			if !storageRefusalIs(err, indexerStoreRefusedServices) || len(log.deltaApi.postsSoFar()) != 0 {

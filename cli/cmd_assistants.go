@@ -1,6 +1,6 @@
 package cli
 
-// ur assistants (DESIGN-MCP.md §51.9; owner decisions 1593, 1596 and 1597): the assistants outside URnetwork, such as Claude or
+// ur assistants (DESIGN-MCP.md §51.30; owner decisions 1593, 1596 and 1597): the assistants outside URnetwork, such as Claude or
 // ChatGPT, that this computer serves its private tools to, as the page Assistants shows them in every app. Turning it on
 // and off, taking asks and removing an assistant are the person's acts: each is asked on /dev/tty, but for connect, which
 // opens nothing by itself, and the daemon refuses all of them to a process under an agent. Letting an assistant in is an

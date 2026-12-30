@@ -15,9 +15,10 @@
 //
 // A page read back (ReadLogPage) is held to its shape and chain before use: one entry a version, each naming its
 // statement by push id and hash prefix, every statement this repo's and ref's, and C carried forward from first_chain
-// reaching last_chain, page 0's first chain being C_0. Pages never change, so a process keeps them (LogPageCache). A
-// page that 404s was packed (§11.13): pidx/ finds it (EVSB-M2-10), and until that lands the read answers
-// ErrEvsRecordEvacuated, as ReadRecord does.
+// reaching last_chain, page 0's first chain being C_0. Pages never change, so a process keeps them (LogPageCache), until
+// a record that one names is found nowhere: a repo that moved away and came back has the same versions in other batches,
+// which its new pages name, and no process is told (readRecordAt). A page that 404s was packed (§11.13): pidx/ finds it
+// (EVSB-M2-10), and until that lands the read answers ErrEvsRecordEvacuated, as ReadRecord does.
 
 package evsservice
 
@@ -29,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -227,8 +229,8 @@ type logPageCacheItem struct {
 	page *LogPage
 }
 
-// Log pages by cluster and key, least recently used out past LogPageCacheByteCount. Pages never change, so an entry
-// is never stale. Safe for concurrent use.
+// Log pages by cluster and key, least recently used out past LogPageCacheByteCount. A page never changes while its repo
+// stays, so an entry is stale only once the repo moved away and came back (Forget). Safe for concurrent use.
 type LogPageCache struct {
 	settings *EvsSettings
 
@@ -280,6 +282,20 @@ func (self *LogPageCache) Put(clusterId string, repoId sidecar.Id, refId sidecar
 		self.recency.Remove(oldest)
 		delete(self.keyItems, item.key)
 		self.byteCount -= int64(len(item.page.Bytes))
+	}
+}
+
+// Forgets the pages of a ref, for one that names a record found nowhere.
+func (self *LogPageCache) Forget(clusterId string, repoId sidecar.Id, refId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	prefix := clusterId + " " + logRefPrefix(repoId, refId)
+	for key, element := range self.keyItems {
+		if strings.HasPrefix(key, prefix) {
+			self.recency.Remove(element)
+			delete(self.keyItems, key)
+			self.byteCount -= int64(len(element.Value.(*logPageCacheItem).page.Bytes))
+		}
 	}
 }
 
@@ -681,15 +697,22 @@ func (self *Folder) recheckFoldRepo(ctx context.Context, cluster sidecar.BlobClu
 	if arrival == nil {
 		return self.recheckRepo(ctx, cluster, repoId)
 	}
-	read, err := self.repos.ReadFresh(ctx, cluster, repoId)
+	return checkArrivalWritable(ctx, self.repos, cluster, repoId, arrival, self.settings.InstanceFormat)
+}
+
+// checkRepoWritable's rule for a replay's own writes, its folds' and its path-epoch copy's (epoch_copy.go): repo/, read
+// from the cluster, still shows the open arrival that they write for, its replay not closing, of a format this instance
+// writes.
+func checkArrivalWritable(ctx context.Context, repos *RepoCache, cluster sidecar.BlobCluster, repoId sidecar.Id, arrival *protocol.EvsRepoObject, instanceFormat uint32) error {
+	read, err := repos.ReadFresh(ctx, cluster, repoId)
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(arrival.GetRepoId(), repoId.Bytes()) || !sameOpenArrival(read.Object, arrival) {
 		return fmt.Errorf("%w: migration arrival has closed or changed", ErrEvsFoldRepoState)
 	}
-	if !read.FormatWithin(self.settings.InstanceFormat) {
-		return fmt.Errorf("%w: repo/ format %d at an instance of format %d", ErrEvsFoldRepoFormat, read.Object.GetFormat(), self.settings.InstanceFormat)
+	if !read.FormatWithin(instanceFormat) {
+		return fmt.Errorf("%w: repo/ format %d at an instance of format %d", ErrEvsFoldRepoFormat, read.Object.GetFormat(), instanceFormat)
 	}
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
 		closed, err := migrationPathMapClosed(ctx, cluster, repoId, arrival)

@@ -79,6 +79,11 @@ func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *Pro
 // Confirm the running claim, activation, deadline, current scope and
 // member version immediately before crossing a workspace boundary.
 func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *ProgramScheduledStart) error {
+	return programProved(ctx, func(ctx context.Context) error { return self.currentTemplateOnce(ctx, start) })
+}
+
+// One such proof.
+func (self *ProgramScheduler) currentTemplateOnce(ctx context.Context, start *ProgramScheduledStart) error {
 	record, store, err := self.openRunner()
 	if err != nil {
 		return err

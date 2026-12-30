@@ -586,9 +586,8 @@ type AgentDepositWatch struct {
 	stateLock     sync.Mutex
 	subscriptions map[Id]*EvsSubscription
 
-	// the pass's goroutine's alone: the cards it keeps, and whether the pass went on without a lease of a repo
-	cards    *agentCardsKept
-	unleased bool
+	// the pass's goroutine's alone
+	cards *agentCardsKept
 }
 
 // Starts a deposit watch over args, its first pass at once.
@@ -632,12 +631,12 @@ func (self *AgentDepositWatch) signal() {
 	}
 }
 
-// The watch's rounds, as AgentInboxWatch's: a pass at each signal, at most once a WatchPassMinInterval, WatchRetryWait
-// after a failure or without a lease, none once the watch has ended.
+// The watch's rounds, as AgentInboxWatch's: a pass at each signal, at most once a WatchPassMinInterval, later after
+// failures (agentsWatchPause), none once the watch has ended.
 func (self *AgentDepositWatch) run() {
 	defer close(self.done)
-	settings := self.client.settings
-	// ends the wait for the read after a pass that went on without a lease
+	pause := &agentsWatchPause{settings: self.client.settings}
+	// ends the wait for the read after a pass that lacked a lease
 	stopAgain := func() bool { return false }
 	defer func() { stopAgain() }()
 	for self.ctx.Err() == nil {
@@ -656,12 +655,13 @@ func (self *AgentDepositWatch) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
-		wait := settings.WatchPassMinInterval
-		if err != nil {
-			wait = settings.WatchRetryWait
+		wait := pause.after(err)
+		if pause.withoutLease(err, wait) {
+			stopAgain = self.client.clock.AfterFunc(wait, self.signal)
+			wait = self.client.settings.WatchPassMinInterval
+		} else if err != nil {
+			// the next pass tries again
 			self.signal()
-		} else if self.unleased {
-			stopAgain = self.client.clock.AfterFunc(settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
 			paused := make(chan struct{})
@@ -675,9 +675,9 @@ func (self *AgentDepositWatch) run() {
 	}
 }
 
-// One pass: each repo leased whole, then ingested.
+// One pass: each repo leased whole, then ingested. One that could not be leased is read all the same, and the error says
+// so, since no change there would signal the watch.
 func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
-	self.unleased = false
 	place, err := self.client.placeWithRepo()
 	if err != nil {
 		return nil, err
@@ -686,48 +686,54 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	if self.args.AgentsNow != nil {
 		ingest.Agents = slices.Concat(ingest.Agents, self.args.AgentsNow())
 	}
+	var leaseErr error
 	if self.args.Ingest.Own {
 		// an agent that starts while this watches has a card first
-		self.lease(place.agentsRepoId, agentCardDirectory)
+		leaseErr = self.lease(place.agentsRepoId, agentCardDirectory)
 	}
 	repoIds, readErr := self.client.ingestRepos(self.ctx, place, &ingest, self.cards.cardReader(self.ctx, place))
 	for _, repoId := range repoIds {
-		self.lease(repoId)
+		if err := self.lease(repoId); err != nil && leaseErr == nil {
+			leaseErr = err
+		}
 	}
 	testHookBarrier("agents_deposit.pass.before", place.sidecarId.String())
 	result, err := self.client.ingestAll(self.ctx, place, repoIds)
 	if err == nil {
 		err = readErr
 	}
+	if err == nil && leaseErr != nil {
+		err = &agentsUnleasedError{err: leaseErr}
+	}
 	return result, err
 }
 
-// Leases repoId once, whole, every ref, where paths names none: a deposit ref's change signals the watch. A lease that is
-// refused is asked for again, as AgentInboxWatch's.
-func (self *AgentDepositWatch) lease(repoId Id, paths ...string) {
+// Leases repoId once, whole, every ref, where paths names none: a deposit ref's change signals the watch. An error where
+// it could not.
+func (self *AgentDepositWatch) lease(repoId Id, paths ...string) error {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
 	self.stateLock.Unlock()
 	if leased {
-		return
+		return nil
 	}
 	repo := self.client.args.Repo(repoId)
 	subscriber, ok := repo.(agentsRepoSubscriber)
 	if repo == nil || !ok {
-		return
+		return nil
 	}
 	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{Paths: paths, Changes: func(change *EvsRepoChange) { self.signal() }})
 	if err != nil {
-		self.unleased = true
-		return
+		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.subscriptions[repoId] != nil || self.ctx.Err() != nil {
 		subscription.Close()
-		return
+		return nil
 	}
 	self.subscriptions[repoId] = subscription
+	return nil
 }
 
 // The existing durable person envelope identifies a member, not a device.

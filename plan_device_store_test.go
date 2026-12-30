@@ -9,7 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 )
 
 // The store every other connection is shared through refuses a plan's login before it reads or sends anything, and one
@@ -121,7 +123,7 @@ func TestPlanDeviceHolder(t *testing.T) {
 
 // A person's other device may be making a repo at the moment of a sign-in here, or have left one half made or deleted. The
 // sign-in, the list and the renewal of a plan's login read none of them, so none of them holds one up: a login is this
-// device's own file.
+// device's own file. The one timer they set is the bound on the save as a whole, and no wait for a repo.
 func TestPlanLoginMeetsNoRepoOfAnotherDevice(t *testing.T) {
 	unformed, unkeyed, keying, deleted := testPlanRepoErrors()
 	for name, answer := range map[string]error{
@@ -133,6 +135,8 @@ func TestPlanLoginMeetsNoRepoOfAnotherDevice(t *testing.T) {
 			reads += 1
 			return answer
 		})
+		timeouts := []time.Duration{}
+		world.clock.onAfter = func(timeout time.Duration) { timeouts = append(timeouts, timeout) }
 		// and one that the other device files while this one writes its login
 		desktop.state.beforeWrite = func() { world.newRepo(member) }
 		entry, err := desktop.plans.Save(t.Context(), testPlanGrokSave("renewal", "access", testPlanHostIdDesktop))
@@ -150,8 +154,8 @@ func TestPlanLoginMeetsNoRepoOfAnotherDevice(t *testing.T) {
 		}
 		opened.Clear()
 		// the one timer is the save's own bound, which nothing waits for
-		if reads != 0 || len(desktop.repos.created) != 0 || len(desktop.repos.deleted) != 0 || world.clock.waitCount.Value() != 1 {
-			t.Errorf("%s: a plan's login read %d repos, made %d, deleted %d and waited %d times", name, reads, len(desktop.repos.created), len(desktop.repos.deleted), world.clock.waitCount.Value())
+		if reads != 0 || len(desktop.repos.created) != 0 || len(desktop.repos.deleted) != 0 || !slices.Equal(timeouts, []time.Duration{desktop.plans.connections.settings.SaveTimeout}) {
+			t.Errorf("%s: a plan's login read %d repos, made %d, deleted %d and set timers of %v", name, reads, len(desktop.repos.created), len(desktop.repos.deleted), timeouts)
 		}
 		if _, err := desktop.repos.readFile(t.Context(), half, connectionFileName, 1<<20); !errors.Is(err, answer) {
 			t.Fatalf("%s: the other device's repo reads: %v", name, err)

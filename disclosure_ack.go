@@ -109,11 +109,13 @@ func readComputeDisclosureAcks(config *MemberHarnessConfigRead) *ComputeDisclosu
 }
 
 // The change that records version for id: its value set where the key reads as an object and holds a lower version or
-// none, the whole key written where it does not read, and nothing where it holds this version or a higher one.
+// none, the whole key written where it does not read, and nothing where it holds this version or a higher one. A yes for
+// one session drops those of sessions long over (limited_use_yes.go).
 func computeDisclosureAckChange(id string, version uint32) MemberHarnessConfigChange {
 	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		value := json.RawMessage(strconv.FormatUint(uint64(version), 10))
 		path := []string{computeDisclosureAckKeyCompute, computeDisclosureAckKeyDisclosures}
+		edits := []*MemberHarnessConfigEdit{}
 		raw, held := config.Key(path...)
 		if held {
 			if _, err := parseHarnessJsonObject(raw, 0, len(raw)); err != nil {
@@ -124,12 +126,16 @@ func computeDisclosureAckChange(id string, version uint32) MemberHarnessConfigCh
 				}
 				return []*MemberHarnessConfigEdit{{Path: path, Value: whole}}, nil
 			}
-			if version <= readComputeDisclosureAcks(config).Versions[id] {
+			versions := readComputeDisclosureAcks(config).Versions
+			if version <= versions[id] {
 				// versions only rise
 				return nil, nil
 			}
+			for _, dropped := range limitedUseYesesDropped(versions, id) {
+				edits = append(edits, &MemberHarnessConfigEdit{Path: append(slices.Clone(path), dropped)})
+			}
 		}
-		return []*MemberHarnessConfigEdit{{Path: append(path, id), Value: value}}, nil
+		return append(edits, &MemberHarnessConfigEdit{Path: append(slices.Clone(path), id), Value: value}), nil
 	}
 }
 

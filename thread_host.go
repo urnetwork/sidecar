@@ -17,6 +17,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -237,7 +238,8 @@ func (self *threadHost) Get(ctx context.Context, path string, query url.Values, 
 	return self.get(ctx, self.address+path, query, value)
 }
 
-// One read at address, judged as a service call and sent only as a read.
+// One read at address, judged as a service call and sent only as a read. The host is asked each time; where this device
+// holds its last answer to the same read, only whether that one still stands (oauth_service_held.go).
 func (self *threadHost) get(ctx context.Context, address string, query url.Values, value any) (bool, error) {
 	arguments := &serviceCallArguments{connection: self.label, method: http.MethodGet, path: address, query: query.Encode()}
 	judgment, err := self.component.judge(ctx, arguments)
@@ -255,6 +257,11 @@ func (self *threadHost) get(ctx context.Context, address string, query url.Value
 		return false, err
 	}
 	defer access.Clear()
+	key := serviceHeldKey(judgment, address, query)
+	held := self.component.held.of(key)
+	if held != nil {
+		arguments.heldTag = held.tag
+	}
 	answer, mask, _, err := self.component.exchange(ctx, judgment, access, arguments)
 	if err != nil {
 		return false, err
@@ -265,17 +272,23 @@ func (self *threadHost) get(ctx context.Context, address string, query url.Value
 		return false, serviceRefusal(ServiceCodeTooLarge, nil, "an answer past the bound")
 	case answer.bodyErr != nil:
 		return false, answer.bodyErr
+	case held != nil && answer.status == http.StatusNotModified:
 	case answer.status != http.StatusOK:
 		return false, &threadHostStatusError{Status: answer.status}
+	default:
+		held = &serviceHeldAnswer{tag: answer.header.Get("ETag"), body: answer.body, more: strings.Contains(answer.header.Get("Link"), `rel="next"`)}
 	}
-	masked, err := mask.json(answer.body)
+	masked, err := mask.json(held.body)
 	if err == nil {
 		err = json.Unmarshal(masked, value)
 	}
 	if err != nil {
 		return false, &threadHostStatusError{Status: http.StatusUnsupportedMediaType}
 	}
-	return strings.Contains(answer.header.Get("Link"), `rel="next"`), nil
+	if answer.status == http.StatusOK {
+		self.component.held.keep(key, &serviceHeldAnswer{tag: held.tag, body: bytes.Clone(masked), more: held.more})
+	}
+	return held.more, nil
 }
 
 // The remotes of the checkout at folder that name a repository on a host, origin first.

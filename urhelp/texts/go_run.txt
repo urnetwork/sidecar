@@ -1,0 +1,25 @@
+ur go run: build a Go app and run it here, with what you allow it
+
+The folder has to be in a clone of one of your repositories, with everything
+pushed. The first time, and whenever it wants more, ur shows what it asks for
+and you say yes to it in the terminal. What it prints comes here until it ends.
+Ctrl-C ends it.
+
+Options:
+  <folder>  the folder of the source, or the .wasm file built from it; the
+      folder you are in if left out
+  --add-modules  also add to go.mod the modules that packages need and it lacks
+  --offline  use only modules that are on this computer already
+
+Examples:
+  ur go run
+      the app in this folder
+  ur go run lights
+      the app in the folder lights
+  ur go run lights/lights.wasm
+      the file that ur go build wrote
+
+See also:
+  ur go permissions
+  ur go run-on
+  ur git push

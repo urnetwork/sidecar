@@ -111,7 +111,8 @@ func readConnectionRecords[T any](self *Sidecar, ctx context.Context, project fu
 
 // Runs one of this file's reads for a person, again while only what it read under moved: each read refuses whole where
 // the network's log, its policy or a lock of theirs moves under it, as one does for a moment after every statement, the
-// member's own last connection's among them, and that moment is no answer about the person. A refusal of the device
+// member's own last connection's among them, and that moment is no answer about the person. So does one that meets a
+// secret repo which another of their devices makes or deletes just then (connectionRepoUnsettled). A refusal of the device
 // itself is answered at once, and what still moves after ConnectionReadMovedTimeout as it stands. What a read takes itself
 // is not held against it: one longer than that, as a busy phone's can be, is made again all the same where it began within
 // it, so their number stays bounded by the pause between two.
@@ -125,7 +126,7 @@ func SettledConnectionRead[T any](ctx context.Context, sidecar *Sidecar, read fu
 	first := clock.Now()
 	for began := first; ; began = clock.Now() {
 		result, err := read(ctx)
-		if !errors.Is(err, errConnectionReadMoved) && !errors.Is(err, ErrComputePolicyUnread) ||
+		if !errors.Is(err, errConnectionReadMoved) && !errors.Is(err, ErrComputePolicyUnread) && !connectionRepoUnsettled(err) ||
 			store.settings.ConnectionReadMovedTimeout <= began.Sub(first) {
 			return result, err
 		}
@@ -219,7 +220,7 @@ type ConnectionServiceDisclosure struct {
 	Private  []string `json:"private"`
 }
 
-// Shows service choices for the consenting member's platform under the two locally verified policies.
+// Shows service choices for the consenting member's platform under the two locally verified policies. It fetches none.
 func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedService, error) {
 	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
 		return services, nil
@@ -234,8 +235,33 @@ func (self *Sidecar) ConnectionServicesAnywhere(ctx context.Context) ([]*Service
 	})
 }
 
-// Shows permitted service choices with their disclosure text from the same verified compute policy.
+// Has this device fetch a newer signed policy than the one it holds, for a person who looks at the services that they can
+// connect, at their connections or at their calendars: it may name services that this release's copy lacks. It waits for
+// nothing: SidecarEventComputePolicyChanged has an open page read again. Whoever reads the services for anything else does
+// not call it, so a device where nobody looks fetches nothing for them (ComputePolicyGate.WantNewer).
+func (self *Sidecar) wantConnectionServices() {
+	if gate := self.connectionServicesGate(); gate != nil {
+		gate.WantNewer()
+	}
+}
+
+// The gate over the policy that names the services, nil where this device has none.
+func (self *Sidecar) connectionServicesGate() *ComputePolicyGate {
+	if self.currentIdentity() == nil {
+		// nobody's yet, and with no place to keep a policy
+		return nil
+	}
+	gate, err := self.ComputePolicyGate()
+	if err != nil {
+		return nil
+	}
+	return gate
+}
+
+// Shows a person permitted service choices with their disclosure text from the same verified compute policy, and has a
+// newer policy fetched (wantConnectionServices): what the apps' and ur.io's Connected services and Calendars read.
 func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, locale string) ([]*ConnectionServiceWithDisclosure, error) {
+	self.wantConnectionServices()
 	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
 		if policy == nil {
 			return nil, ErrComputeDisclosurePolicyUnavailable

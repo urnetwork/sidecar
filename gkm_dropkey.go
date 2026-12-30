@@ -170,7 +170,7 @@ func (self *GkmGroupClient) dropKey(ctx context.Context, repoId Id) (*GkmDropKey
 // is one.
 func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, state GkmAuthView) (*gkmHeldGeneration, error) {
 	client := self.client
-	if err := self.startRecordsLog(state); err != nil {
+	if err := self.startRecordsLog(ctx, state); err != nil {
 		return nil, err
 	}
 	pins, err := client.repoPins(self.repoId)

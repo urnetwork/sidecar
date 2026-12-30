@@ -246,7 +246,7 @@ func (self *harnessAgent) pickLocal(ctx context.Context) error {
 // The raise of the agent's budget for the period that ran out.
 func (self *harnessAgent) budgetRaise(failure *InferError) *HarnessBudgetRaise {
 	return &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id, Budget: self.currentBudget(), Period: failure.Period,
-		billingAgentId: self.run.billingAgentId}
+		billingAgentId: self.run.billedAgentId()}
 }
 
 // Whether there is a cap to raise: the agent's own budget, or the default the device holds it to.

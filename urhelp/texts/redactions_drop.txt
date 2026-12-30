@@ -1,0 +1,15 @@
+ur redactions drop: close a question, and keep all of its values
+
+Everything that this question asks about stays as it is. ur asks you first.
+
+Options:
+  <ask>  the question's id, as ur redactions shows it
+
+Examples:
+  ur redactions drop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      closes that question, after your yes
+  ur redactions drop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum
+      the same, where you are in more than one network
+
+See also:
+  ur redactions

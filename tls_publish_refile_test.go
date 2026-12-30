@@ -13,7 +13,7 @@
 //   - a re-file that asks a person is answered by none of the rules, evidence and classifiers that would say yes, and
 //     opens nothing without them;
 //   - a name this device does not publish, a publication under a standing grant, and fields no publish takes are
-//     refused, filing nothing.
+//     refused, filing nothing, and so is a re-file of a device whose person is suspended.
 //
 // Synthetic values only.
 
@@ -208,6 +208,29 @@ func TestTlsRefileRefusesWhatNoRefileTakes(t *testing.T) {
 	}
 	if world.approvals.filedCount() != 0 {
 		t.Errorf("%d requests filed", world.approvals.filedCount())
+	}
+}
+
+// A device whose person is suspended starts no re-file, whether or not the log would take it from the device.
+func TestTlsRefileOfASuspendedPersonsDeviceIsRefused(t *testing.T) {
+	world := newAclGrantFileWorld(t)
+	cast, fixture := world.cast, world.cast.fixture
+	// a Suspend of a person stops the devices whose rows name them (configRowSuspended)
+	fixture.admission(cast.laptop).Row.MemberId = cast.member.Bytes()
+	grantId := world.publishActivate.GetGrantId()
+	start := func() error {
+		_, _, err := tlsRefilePredecessorAt(fixture.state(t), cast.laptop, aclGrantFileSocket, grantId, aclTestNow)
+		return err
+	}
+	if err := start(); err != nil {
+		t.Fatalf("CONTROL FAILED: nobody suspended: %v", err)
+	}
+	fixture.rows.Suspensions = append(fixture.rows.Suspensions, &protocol.AclSuspension{Subject: cast.member.Bytes(), SuspendId: aclTestSuspendId("the publisher's person")})
+	if _, err := fixture.state(t).tlsPublishRefilePredecessor(cast.laptop, aclGrantFileSocket, grantId, aclTestNow.UnixMilli()); err != nil {
+		t.Errorf("the log before team_roles counts the person's Suspend: %v", err)
+	}
+	if err := start(); !errors.Is(err, ErrTlsRefileRefused) {
+		t.Errorf("a suspended person's device starts a re-file: %v", err)
 	}
 }
 

@@ -177,6 +177,7 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 			prefix.schedule.versions = append(prefix.schedule.versions, &programScheduleVersion{
 				writer: position.writer, enclaveWriter: entry.Header.programRunner, body: body,
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: entry.Header.Header.GetActionId(), writtenMillis: entry.Header.Header.GetTimeMillis(),
+				pushTimeMillis: entry.PushTimeMillis,
 			})
 		case RecordKindApproval:
 			if proto.Unmarshal(entry.Body, &protocol.ApprovalRequest{}) != nil {
@@ -414,6 +415,7 @@ func (self programHistory) verifiedObservation(log *recordReadLog, pins *recordP
 	if err != nil {
 		return false
 	}
+	programScheduleApprovals(state, log, prefix.schedule.versions)
 	head, active, err := proof.running(&prefix.schedule, entry.writer)
 	if err != nil {
 		return false

@@ -701,8 +701,8 @@ func Fs17CatchUp(net *Net) *Schedule {
 			}},
 			// caught up, w is at r's pin and r counts
 			fs17Exchange(world, "w", "r", true),
-			// a at 12 and b at 14 on one history, no conflict: a's fetch takes it to api's tip, past b, which
-			// stays behind and counts for nothing; b then catches up to a and counts it, and a counts b
+			// a at 12 and b at 14 on one history, no conflict: a's fetch takes it to api's tip, past b, whose
+			// answers from behind count for nothing; b catches up to a's repeated check and counts a, and a counts b
 			fs17Exchange(world, "a", "b", false),
 			fs17Exchange(world, "b", "a", true),
 			fs17Exchange(world, "a", "b", true),

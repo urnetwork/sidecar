@@ -94,7 +94,7 @@ func (self *ApprovalApprover) keyTakes(waiting *RecordPendingApproval, identity 
 	if 1 < rule.ApproverCount() || !rule.AdminClauseMet([]Id{own.MemberId}) {
 		return ErrApprovalUnlockPolicy
 	}
-	if spendUnlockEvidence(states, request.Action, rule) {
+	if approvalUnlockWhole(states, request.Action, rule, own.MemberId) {
 		// no way around the unlock where the unlock approves
 		return ErrApprovalTakesUnlock
 	}

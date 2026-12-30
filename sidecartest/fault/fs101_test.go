@@ -16,11 +16,16 @@ package fault
 //	            refusal alarms naming its signer
 //	compromise  after a compromise revocation of E from a since_n at or before its pin, its version of C is void and
 //	            alarms, and another admin's device re-signs it at a higher version from its attested fields alone
-//	lost        after E's lost revocation its version of L still stands, and that admin's device, an admin of L since,
-//	            re-signs it whole
+//	lost        after E's lost revocation its version of L still stands, and that admin's device re-signs it whole. L is
+//	            made in this step: F's upkeep moves every item an entry still carries onto its r/ file (§16.11's M6
+//	            carrier row), so one read before the compromise's upkeep would be F's own by the time E is lost
+//
+// The entries are those a build before format 2 left, which the forgers write; what F writes goes to the repo's r/
+// file, as every item does from the first write.
 //
 // After every step, FI-25 as the authorship world holds it, the ledger of rights carrying each removal's position and
-// time. TestFs101MutantAStateWithoutTheRemovalFails runs the case where the removal of T's admin never reaches the
+// time, and for each item a file carries FI-25's file rule (fs84_card_test.go's fi25File).
+// TestFs101MutantAStateWithoutTheRemovalFails runs the case where the removal of T's admin never reaches the
 // readers' state, which must fail it.
 //
 // The fold and retention constants are §7.9's as RECORD-M6-15's unit test takes them, 24 h a fold and 30 days kept,
@@ -49,21 +54,15 @@ var Fs101M6 = Register("FS-101", "entries", []Tier{TierT2}, Fs101RepoItemsAcross
 // published.
 func (self *authorWorld) repo(admins ...sidecar.Id) sidecar.Id {
 	repoId := sidecar.NewId()
+	next := self.directoryAuth.Tip().Pin().GetVersion() + 1
 	repo := &sidecartest.FakeDirectoryRepo{Kind: protocol.RepoKind_REPO_KIND_GENERAL}
 	self.rights[repoId] = map[sidecar.Id]*dirRight{}
-	self.directoryFixture.Repos[repoId] = repo
 	for _, admin := range admins {
-		self.addAdmin(repoId, admin)
+		repo.Admins = append(repo.Admins, sidecartest.FakeDirectoryRepoAdmin{SidecarId: admin, At: next})
+		self.rights[repoId][admin] = &dirRight{from: next}
 	}
+	self.directoryFixture.Repos[repoId] = repo
 	return repoId
-}
-
-// Makes admin an admin of repoId at the next position, in the ledger too. Not yet published.
-func (self *authorWorld) addAdmin(repoId sidecar.Id, admin sidecar.Id) {
-	next := self.directoryAuth.Tip().Pin().GetVersion() + 1
-	repo := self.directoryFixture.Repos[repoId]
-	repo.Admins = append(repo.Admins, sidecartest.FakeDirectoryRepoAdmin{SidecarId: admin, At: next})
-	self.rights[repoId][admin] = &dirRight{from: next}
 }
 
 // Ends every admin's right on repoId at the next position, in the ledger and, unless withheld, in the state. Not yet
@@ -95,6 +94,32 @@ func (self *dirDevice) shownRepo(repoId sidecar.Id) (*sidecar.DirectoryItem, err
 	return nil, nil
 }
 
+// A repo in state's ids as repo, whose admins are a new forger, admin, and second's device; admin announces its item
+// under title by an entry, and the world's reader and second read it.
+func fs101Announced(ctx context.Context, state *authorState, repo string, admin string, second *dirDevice, title string) error {
+	world := state.world
+	signer, err := world.forger(admin, sidecar.NewId())
+	if err != nil {
+		return err
+	}
+	world.publish()
+	state.ids[repo] = world.repo(signer.sidecarId, second.sidecarId)
+	world.publish()
+	item, err := dirRepoItem(signer.dirDevice, state.ids[repo], protocol.RepoKind_REPO_KIND_GENERAL, 1, world.clock.Now().UnixMilli(), title)
+	if err != nil {
+		return err
+	}
+	if err := world.announce(ctx, signer, item); err != nil {
+		return err
+	}
+	for _, device := range []*dirDevice{world.reader, second} {
+		if shown, err := world.syncShown(ctx, device, title); err != nil || shown == nil || shown.SignerSidecarId != signer.sidecarId {
+			return fmt.Errorf("%s does not show %q before the revocation: %v, %v", device.name, title, shown, err)
+		}
+	}
+	return nil
+}
+
 func Fs101RepoItemsAcrossRetention(net *Net) *Schedule {
 	return Fs101RepoItemsAcrossRetentionOf(&authorState{}, false)
 }
@@ -104,7 +129,7 @@ func Fs101RepoItemsAcrossRetentionOf(state *authorState, mutant bool) *Schedule 
 	var fresh *dirDevice
 	var second *dirDevice
 	n0 := uint64(0)
-	return authorSchedule(state, []*Step{
+	return fileSchedule(state, []*Step{
 		authorStep(state, "daemonE", func(ctx context.Context, world *authorWorld) error {
 			// E announces K at n0, and a run at the same pin
 			admin, err := world.forger("repo admin E", sidecar.NewId())
@@ -259,49 +284,15 @@ func Fs101RepoItemsAcrossRetentionOf(state *authorState, mutant bool) *Schedule 
 			return nil
 		}),
 		authorStep(state, "daemonF", func(ctx context.Context, world *authorWorld) error {
-			// C and L: two repos, C with a second admin's device, which reads both items before either revocation. It
-			// becomes an admin of L later: a device moves the items of its repos from the entries onto their files
+			// C: a repo with a second admin's device, which reads its item before the revocation
 			var err error
 			if second, err = world.member(ctx, "second admin F", sidecar.NewId()); err != nil {
 				return err
 			}
-			compromised, err := world.forger("compromised admin", sidecar.NewId())
-			if err != nil {
+			if err := fs101Announced(ctx, state, "C", "compromised admin", second, "release notes"); err != nil {
 				return err
 			}
-			lost, err := world.forger("lost admin", sidecar.NewId())
-			if err != nil {
-				return err
-			}
-			world.publish()
-			state.ids["C"] = world.repo(compromised.sidecarId, second.sidecarId)
-			state.ids["L"] = world.repo(lost.sidecarId)
-			world.publish()
 			state.counts["nc"] = int(world.directoryAuth.Tip().Pin().GetVersion())
-			nowMillis := world.clock.Now().UnixMilli()
-			for _, write := range []struct {
-				signer *dirForger
-				repo   string
-				title  string
-			}{{signer: compromised, repo: "C", title: "release notes"}, {signer: lost, repo: "L", title: "design notes"}} {
-				item, err := dirRepoItem(write.signer.dirDevice, state.ids[write.repo], protocol.RepoKind_REPO_KIND_GENERAL, 1, nowMillis, write.title)
-				if err != nil {
-					return err
-				}
-				if err := world.announce(ctx, write.signer, item); err != nil {
-					return err
-				}
-			}
-			for _, device := range []*dirDevice{world.reader, second} {
-				if err := device.client.Sync(ctx); err != nil {
-					return err
-				}
-				for _, title := range []string{"release notes", "design notes"} {
-					if shown, err := device.shown(title); err != nil || shown == nil {
-						return fmt.Errorf("%s does not show %q before the revocations: %v", device.name, title, err)
-					}
-				}
-			}
 			return nil
 		}),
 		authorStep(state, "authority", func(ctx context.Context, world *authorWorld) error {
@@ -336,6 +327,10 @@ func Fs101RepoItemsAcrossRetentionOf(state *authorState, mutant bool) *Schedule 
 			if err := second.record.Flush(ctx); err != nil {
 				return err
 			}
+			// F's write is a file: from here on every step holds what a file carries to the ledger
+			if err := world.observeFiles(ctx); err != nil {
+				return err
+			}
 			if err := world.reader.client.Sync(ctx); err != nil {
 				return err
 			}
@@ -350,9 +345,11 @@ func Fs101RepoItemsAcrossRetentionOf(state *authorState, mutant bool) *Schedule 
 			return nil
 		}),
 		authorStep(state, "authority", func(ctx context.Context, world *authorWorld) error {
-			// a lost revocation of L's signer: its version still stands, and F, an admin of L now, re-signs it whole
+			// a lost revocation of L's signer: its version still stands, and F re-signs it whole
+			if err := fs101Announced(ctx, state, "L", "lost admin", second, "design notes"); err != nil {
+				return err
+			}
 			lost := world.forgers["lost admin"]
-			world.addAdmin(state.ids["L"], second.sidecarId)
 			world.directoryFixture.Sidecars[lost.sidecarId].RevokedAt = world.directoryAuth.Tip().Pin().GetVersion() + 1
 			world.publish()
 			if err := world.reader.client.Sync(ctx); err != nil {

@@ -33,6 +33,8 @@ type testReopenCloud struct {
 	lost  int
 	// the vault lies in the storage, and answers while that is open
 	vault *testReopenVault
+	// which device has the storage by our servers, whom the device tells apart from the network's log
+	servers testStorageHolderApi
 }
 
 // The person's vault, silent while the storage that it lies in is closed.
@@ -90,6 +92,7 @@ func newTestReopenCloud(t *testing.T) *testReopenCloud {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	world.servers.install(sidecar)
 	world.disk = newTestReopenDisk(t, net.testConfigNet, clock, len(net.entries), nil)
 	world.store = world.guest
 	t.Cleanup(world.stops)
@@ -167,6 +170,12 @@ func (self *testReopenCloud) stops() {
 	self.mounted, self.written, self.opens = nil, nil, nil
 }
 
+// The network's log is on the enclave's own disk, whose storage is closed, or is held for a move into it: the next
+// statement that the device files finds no holder that answers, and waits.
+func (self *testReopenCloud) logAway() {
+	self.admit.delta.answersNext("away")
+}
+
 // The cloud restarts the machine by itself: the guest writes evidence for the values it had, has nothing left to enroll
 // with, and serves nothing. The storage is closed, and the vault in it. The next start enrolls as label says.
 func (self *testReopenCloud) cloudRestarts(label string) {
@@ -213,6 +222,9 @@ func (self *testReopenCloud) requireOpen(result *CloudCreateResult, err error, n
 	enrolledId, starts := self.enrolled.SidecarId, self.written.EnclaveIncarnations(EnclaveIdTagAtom(*self.first.EnclaveId))
 	if holder, named := self.written.StoreIndexer(); !named || holder.SidecarId != enrolledId || *result.Record.SidecarId != enrolledId || !slices.Equal(starts, []Id{enrolledId}) {
 		self.t.Fatalf("the disk's log names %+v, its starts %v, the record %s", holder, starts, result.Record.SidecarId)
+	}
+	if named := self.servers.named; named.HolderId != enrolledId || named.EnclaveId == nil || *named.EnclaveId != EnclaveIdTagAtom(*self.first.EnclaveId) {
+		self.t.Fatalf("our servers have %+v as the storage's holder", named)
 	}
 	if state, disk := self.adapter.vmState(result.Record.Resources); state != "running" || !disk {
 		self.t.Fatalf("the VM is %q, its disk %t", state, disk)
@@ -563,23 +575,29 @@ func TestARefusedMachineKeepsWhatTheStorageLeftThere(t *testing.T) {
 }
 
 // The enclave that holds the storage goes by the words "delete the store too" alone. Its log is on the disk that goes, so
-// the removal of its device waits for nothing. Where a move into it still waits, the old holder has everything, and a
-// plain delete is enough.
+// the delete ends whether that log doesn't answer, or takes the removal of the enclave's device and closes with it before
+// this device reads that. Where a move into it still waits, the old holder has everything, and a plain delete is enough.
 func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
-	world := newTestReopenCloud(t)
-	wizard := world.currentWizard()
-	world.cloudRestarts("second")
-	if err := wizard.Delete(t.Context(), world.first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore || world.adapter.count("delete") != 0 {
-		t.Fatalf("the storage was deleted with nobody's word on it: %v", err)
-	}
-	// the log is on the closed disk, so nobody takes the removal of its device
-	world.admit.delta.answersNext("away", "away", "away")
-	if err := wizard.Delete(t.Context(), world.first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
-		t.Fatalf("the delete with the storage: %v", err)
+	for _, answers := range []bool{false, true} {
+		world := newTestReopenCloud(t)
+		wizard := world.currentWizard()
+		world.cloudRestarts("second")
+		if err := wizard.Delete(t.Context(), world.first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore || world.adapter.count("delete") != 0 {
+			t.Fatalf("the storage was deleted with nobody's word on it: %v", err)
+		}
+		if answers {
+			keeper := &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *world.first.SidecarId}
+			wizard.network, wizard.settings.EndReadTimeout = &testCloudClosedLog{testCloudStoreKeeper: keeper, isUnread: true}, 20*time.Millisecond
+		} else {
+			world.logAway()
+		}
+		if err := wizard.Delete(t.Context(), world.first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
+			t.Fatalf("the delete with the storage, its log answering %t: %v", answers, err)
+		}
 	}
 
-	world = newTestReopenCloud(t)
-	wizard = world.currentWizard()
+	world := newTestReopenCloud(t)
+	wizard := world.currentWizard()
 	waitsErr, goneIds := error(nil), []Id{}
 	moveWaits, gone := enclaveStoreMoveWaits, enclaveStoreGone
 	t.Cleanup(func() { enclaveStoreMoveWaits, enclaveStoreGone = moveWaits, gone })
@@ -595,10 +613,37 @@ func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
 		t.Fatalf("a delete where nothing says who has the storage: %v", err)
 	}
 	waitsErr = nil
-	// the old holder keeps its log as it is while the move waits
-	world.admit.delta.answersNext("away", "away", "away")
+	world.logAway()
 	if err := wizard.Delete(t.Context(), world.first.StackId, false); err != nil || len(world.adapter.stacks) != 0 || !slices.Equal(goneIds, []Id{*world.first.EnclaveId}) {
 		t.Fatalf("a delete while the old holder has everything: %v, told of %v", err, goneIds)
+	}
+}
+
+// While a move into the enclave waits and the old holder's log still goes on, that log takes the removal of the enclave's
+// device at once and lives on. So a delete ends the enclave's naming as the network's mail computer there too (DESIGN-COMPUTE
+// 11.11): it waits until the removal is read, and nothing in the cloud goes before.
+func TestADeleteEndsTheMailComputerInALogThatGoesOn(t *testing.T) {
+	world, told := newTestReopenCloud(t), newTestReopenLost(t)
+	wizard, posted := world.currentWizard(), len(world.posted(t))
+	if err := wizard.Delete(t.Context(), world.first.StackId, false); CloudErrorCode(err) != CloudCodeConflict || !strings.Contains(err.Error(), "delete it again in a moment") {
+		t.Fatalf("a delete before the removal is read: %v", err)
+	}
+	if world.adapter.count("delete") != 0 || len(world.adapter.stacks) != 1 || len(told.gone) != 0 {
+		t.Fatalf("the enclave went before its naming: %v", world.adapter.calls)
+	}
+	world.logRevocation(t, posted, *world.first.SidecarId)
+	posted = len(world.posted(t))
+	if err := wizard.Delete(t.Context(), world.first.StackId, false); err != nil || len(world.adapter.stacks) != 0 || !slices.Equal(told.gone, []Id{*world.first.EnclaveId}) {
+		t.Fatalf("the delete after it: %v, told of %v", err, told.gone)
+	}
+	signed := world.posted(t)[posted:]
+	if len(signed) != 1 || bridge.SignedType(signed[0].GetType()) != bridge.SignedType_SIGNED_INDEXER_SET {
+		t.Fatalf("the second delete signed %v", signed)
+	}
+	end := &protocol.IndexerSet{}
+	postedBody(t, signed[0], end)
+	if !end.GetRetire() || !bytes.Equal(end.GetEnclaveId(), world.first.EnclaveId.Bytes()) {
+		t.Fatalf("the naming's end %v", end)
 	}
 }
 

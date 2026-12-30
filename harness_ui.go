@@ -426,8 +426,9 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	if asked.Id == "" {
 		asked.Id = NewId().String()
 	}
-	if asked.Method == HarnessUiDisclosure && asked.DisclosureId == ComputeDisclosureIdModelTiers && !self.Attached(runId) {
-		// the one permission for every model off this device: the run waits for it, and the person gives it anywhere
+	if asked.Method == HarnessUiDisclosure && harnessDisclosureWaits(asked.DisclosureId) && !self.Attached(runId) {
+		// the one permission for every model off this device, or a yes for the whole session: the run waits for it, and
+		// the person gives it anywhere
 		asked.unwatched = true
 	}
 	asked.Unattended = asked.unwatched
@@ -673,8 +674,27 @@ func (self *HarnessUiBroker) respond(agent string, response *HarnessUiResponse, 
 			answer.Value = &value
 		}
 	}
-	if pending.finish(answer) {
-		return nil
+	if !pending.finish(answer) {
+		return fmt.Errorf("%w: request %s is already answered", ErrHarnessUiAnswerInvalid, response.Id)
 	}
-	return fmt.Errorf("%w: request %s is already answered", ErrHarnessUiAnswerInvalid, response.Id)
+	if answer.Cancelled && limitedUseYes(pending.request.DisclosureId) {
+		// one no is the whole session's, so no other agent of it asks on
+		for _, other := range self.pendingDisclosures(pending.request.DisclosureId) {
+			other.finish(&HarnessUiResponse{Id: other.request.Id, Cancelled: true})
+		}
+	}
+	return nil
+}
+
+// The requests that wait for the disclosure of id.
+func (self *HarnessUiBroker) pendingDisclosures(id string) []*harnessUiPending {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	pendings := []*harnessUiPending{}
+	for _, pending := range self.idPendings {
+		if pending.request.Method == HarnessUiDisclosure && pending.request.DisclosureId == id {
+			pendings = append(pendings, pending)
+		}
+	}
+	return pendings
 }

@@ -484,6 +484,15 @@ func (self *IndexCompanion) attempt(ctx context.Context) (done bool, more bool, 
 		keys = append(keys, key)
 	}
 	slices.SortFunc(keys, compareIndexKeys)
+	ahead := map[Id][]string{}
+	for _, key := range keys {
+		if held := newest[key]; !guard.erased(held.document.key, held.document.version) && !held.document.remove {
+			ahead[held.unit.refId] = append(ahead[held.unit.refId], held.document.name)
+		}
+	}
+	for refId, paths := range ahead {
+		indexReadAhead(refs[refId].content, paths)
+	}
 	for _, key := range keys {
 		held := newest[key]
 		document, unit := held.document, held.unit

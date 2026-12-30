@@ -1,0 +1,23 @@
+ur mail forwarding: have your mail sent on to an address elsewhere
+
+Sends a copy of new mail on to one address outside the network, while you keep
+the mail here. Without another word this shows where it goes, whose mail does,
+how many went today, and why it is paused. Copies that leave the network are no
+longer encrypted between your devices. Spam isn't forwarded.
+
+Options:
+  --of=<source>  whose mail goes on: an address of yours, whole, or a burner by its
+      address or label; again for each
+
+Examples:
+  ur mail forwarding
+      what is set up, and for which of your addresses
+  ur mail forwarding to dana@post.example --of=dana@plum-home.example
+      sends a code to dana@post.example
+  ur mail forwarding code 482913
+      takes that code, and forwarding is on
+  ur mail forwarding off
+      ends it
+
+See also:
+  ur mail forward

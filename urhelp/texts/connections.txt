@@ -1,0 +1,20 @@
+ur connections: the services that you connected for your agents
+
+Shows them, with what each may do, and helps you when a device that could use
+them is lost. No login is ever shown. ur connect adds one, and ur disconnect
+ends it.
+
+Options:
+  <label>  the connection, by the name that ur connections ls shows
+
+Examples:
+  ur connections ls
+      every connection
+  ur connections show google
+      one of them, with all that it may do
+  ur connections replace
+      what a removed device could still sign in to
+
+See also:
+  ur connect
+  ur disconnect

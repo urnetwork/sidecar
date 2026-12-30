@@ -35,6 +35,9 @@
 //	revocation      rfc7009, its endpoint the definition's or discovery's; or none, with the pages where a person removes
 //	                the app, by account kind (work, personal, any)
 //	model_rule      any or limited_use (§25.10)
+//	confirm         session: the first change an agent makes to a calendar of an account in a session waits for the
+//	                person's own yes, which holds for the rest of it (§23.9, calendar_session_yes.go); none, and only what
+//	                waits anywhere does. A person's own has none
 //	egress          the default route of its calls: auto, or direct once its gate's exit test made it so (Q-CONN-16)
 //	gate            G-CONN-<id> (§19.2); a person's own has none
 //	disclosure      connect:<id>; connect:custom for a person's own (§25.12)
@@ -174,6 +177,13 @@ const (
 	ServiceModelLimitedUse ServiceModelRule = "limited_use"
 )
 
+// When a service has the person asked before an agent changes a calendar there, beside what asks in any case (§23.9; owner
+// decision 1709): identifiers. Empty for a service that has no such rule.
+type ServiceConfirmRule string
+
+// Once in each session, for each account.
+const ServiceConfirmSession ServiceConfirmRule = "session"
+
 // The patterns of §25.4's names: an id and a feature's name; a typed tool's name; a private-use scheme, RFC 3986's
 // scheme with a dot, a reversed domain (RFC 8252 section 7.1); a scope token, RFC 6749's; a claim's name.
 var (
@@ -237,6 +247,7 @@ type ServiceDefinition struct {
 	Rotation             *ServiceRotation           `json:"rotation"`
 	Revocation           *ServiceRevocation         `json:"revocation"`
 	ModelRule            ServiceModelRule           `json:"model_rule"`
+	Confirm              ServiceConfirmRule         `json:"confirm,omitempty"`
 	Egress               AclComputeEgress           `json:"egress"`
 	Gate                 string                     `json:"gate,omitempty"`
 	Disclosure           string                     `json:"disclosure"`
@@ -611,6 +622,14 @@ func (self *ServiceDefinition) check(settings *OauthSettings) error {
 	}
 	if own && self.ModelRule != ServiceModelAny {
 		return serviceDefinitionRefusal("a person's own definition whose model_rule is not any")
+	}
+	switch self.Confirm {
+	case "", ServiceConfirmSession:
+	default:
+		return serviceDefinitionRefusal("a confirm this build does not know")
+	}
+	if own && self.Confirm != "" {
+		return serviceDefinitionRefusal("a person's own definition with a confirm")
 	}
 	switch self.Egress {
 	case AclComputeEgressAuto, AclComputeEgressDirect:

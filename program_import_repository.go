@@ -640,13 +640,14 @@ func importPack(ctx context.Context, objects *GitObjectStore, proposal *programP
 		return true
 	}
 	blobs := []EvsGitOid{}
+	tally := newGitTreeOnceTally(objects.settings)
 	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return objects.ReadTree(ctx, oid) }
-	var changed func(tally *evsGitTreeTally, pathByteCount int, before *EvsGitOid, after EvsGitOid) error
-	changed = func(tally *evsGitTreeTally, pathByteCount int, before *EvsGitOid, after EvsGitOid) error {
+	var changed func(before *EvsGitOid, after EvsGitOid) error
+	changed = func(before *EvsGitOid, after EvsGitOid) error {
 		if before != nil && *before == after || !add(after) {
 			return nil
 		}
-		sides, err := tally.openTrees(pathByteCount, read, before, &after)
+		sides, err := tally.openTrees(0, read, before, &after)
 		if err != nil {
 			return err
 		}
@@ -666,7 +667,7 @@ func importPack(ctx context.Context, objects *GitObjectStore, proposal *programP
 					oid := old.Oid
 					below = &oid
 				}
-				if err := changed(tally, pathByteCount+len(entry.Name)+1, below, entry.Oid); err != nil {
+				if err := changed(below, entry.Oid); err != nil {
 					return err
 				}
 			default:
@@ -691,8 +692,7 @@ func importPack(ctx context.Context, objects *GitObjectStore, proposal *programP
 		}
 		add(oid)
 		before := tree
-		// each commit is held to what one push may change
-		if err := changed(&evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}, 0, &before, commit.TreeOid); err != nil {
+		if err := changed(&before, commit.TreeOid); err != nil {
 			return nil, err
 		}
 		parent, tree = oid, commit.TreeOid

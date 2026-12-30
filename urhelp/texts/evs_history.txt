@@ -1,0 +1,18 @@
+ur evs history: the versions of a file, for an agent or a program
+
+Newest first: each version's number, the device that wrote it, when, and whether
+it removed the file or its content is gone. The number is what --base-version of
+ur evs write and ur evs delete takes.
+
+Options:
+  <path>  the file's address, such as ur://plum-home/lantern/docs/plan.md
+
+Examples:
+  ur evs history ur://plum-home/lantern/docs/plan.md
+      the file's versions
+  ur evs history ur://plum-home/lantern/docs/plan.md --json
+      the same for a program
+
+See also:
+  ur evs log
+  ur evs read

@@ -530,15 +530,13 @@ func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
 // A copy whose log is short of what the signer read refuses, says why, and stays what it was; with what the signer read beside the yes it
 // takes the storage over.
 func TestACopyShortOfTheSignersLogRefuses(t *testing.T) {
-	t.Log("the copy's device read as far as the copy")
-	{
-		testACopyShortOfTheSignersLog(t, false)
-	}
-	// the refused yes had put what the device read into the copy's log, and the next yes finds the log as it was
-	t.Log("the copy's device read further")
-	{
-		testACopyShortOfTheSignersLog(t, true)
-	}
+	testACopyShortOfTheSignersLog(t, false)
+}
+
+// The same where the copy's device read further than the copy: the refused yes had put what the device read into the copy's
+// log, and the next yes finds the log as it was.
+func TestACopyShortOfTheSignersLogRefusesWhereItsDeviceReadFurther(t *testing.T) {
+	testACopyShortOfTheSignersLog(t, true)
 }
 
 func testACopyShortOfTheSignersLog(t *testing.T, readsPastCopy bool) {
@@ -643,6 +641,13 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// open is said only once this device's own clients use the storage here
+	tracker := sidecar.storeTracker()
+	func() {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.inUse.HolderId = &take.keeper.sidecarId
+	}()
 	takeOverId := take.record().Take.Ask.TakeOverId
 	for _, c := range []struct {
 		who     string
@@ -1001,7 +1006,8 @@ func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
 			}))
 		}},
 	} {
-		t.Run(cut.name, func(t *testing.T) {
+		t.Log(cut.name)
+		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar := take.device.sidecar
 			if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, take.ask()); err != nil {
@@ -1074,6 +1080,6 @@ func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
 			if until, store := looks(); !store || until.UnixMilli() != storageRawGoing {
 				t.Errorf("in the holder's place: raw until %s, a store %t", until, store)
 			}
-		})
+		}()
 	}
 }

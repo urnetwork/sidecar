@@ -447,6 +447,14 @@ func TestStatusSaysThatTheNetworksDeviceLimitHoldsTheDeviceOff(t *testing.T) {
 	if status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1)); !status.DeviceLimitRetryAt.IsZero() {
 		t.Errorf("held off until %s with no hold", status.DeviceLimitRetryAt)
 	}
+	// the device is offline, and its client open, before the client is the running one that the status asks
+	for number, changed := sidecar.runningGenerationNumber.Get(); number != 1; number, changed = sidecar.runningGenerationNumber.Get() {
+		select {
+		case <-changed:
+		case <-time.After(sidecarTestTimeout):
+			t.Fatal("the client that opened doesn't become the running one")
+		}
+	}
 	retryTime := time.Now().Add(15 * time.Minute)
 	platform.retryTime.Set(retryTime)
 	if status := sidecar.Status(); !status.DeviceLimitRetryAt.Equal(retryTime) {

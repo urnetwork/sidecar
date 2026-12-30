@@ -530,6 +530,14 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 	return signer, nil
 }
 
+// Whether sidecarId approves for its person: a device of theirs that they agreed to, standing and not suspended (§16.6's
+// approval_capable). The log counts a device's signature without asking whether its person agreed to it (§7.9;
+// configRowSigner), so whatever has a person sign or cosign asks this first.
+func (self *ConfigState) approvalCapable(sidecarId Id) bool {
+	acl, err := self.Acl()
+	return err == nil && acl.ApprovalCapable(sidecarId)
+}
+
 // What signerId's signature is worth on an admission of the untagged device sidecarId under memberId at this state:
 // admitSigners' own answer where one signer admits it, and the counted rule's for an AdminSet member's device, which
 // needs k. The signer must also be approval-capable (§16.6): the verifier does not ask that of a signature, but a
@@ -543,8 +551,7 @@ func (self *ConfigState) AdmissionSigning(signerId Id, sidecarId Id, memberId Id
 	if self.memberProtected(memberId) {
 		signing.SignaturesNeeded, _ = self.Threshold()
 	}
-	acl, err := self.Acl()
-	if err != nil || !acl.ApprovalCapable(signerId) {
+	if !self.approvalCapable(signerId) {
 		return signing
 	}
 	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}
@@ -553,7 +560,7 @@ func (self *ConfigState) AdmissionSigning(signerId Id, sidecarId Id, memberId Id
 		signing.Counts = 0 < len(self.countedAt(signers, admission.targets(), self.timeMs))
 		return signing
 	}
-	_, err = self.admitSigners(signers, admission, self.timeMs)
+	_, err := self.admitSigners(signers, admission, self.timeMs)
 	signing.Counts = err == nil
 	return signing
 }
@@ -563,8 +570,7 @@ func (self *ConfigState) AdmissionSigning(signerId Id, sidecarId Id, memberId Id
 // changes the network. As AdmissionSigning's, the signer must be approval-capable.
 func (self *ConfigState) MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning {
 	signing := SidecarAdmissionSigning{SignaturesNeeded: 1}
-	acl, err := self.Acl()
-	if err != nil || !acl.ApprovalCapable(signerId) {
+	if !self.approvalCapable(signerId) {
 		return signing
 	}
 	signers, targets := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}, ConfigTargets{MemberIds: []Id{memberId}}

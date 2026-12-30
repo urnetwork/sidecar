@@ -71,6 +71,9 @@ func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 type HarnessSettings struct {
 	// Limits shared with a device rendering a failed delivery.
 	DeliveryReview *DeliveryReviewSettings
+	// What ur help <command> tells an agent, for the command's words and its usage line as the agent has it. Nil, or an
+	// empty answer, leaves the usage line alone. ur's daemon has the texts of ur's own help here.
+	CommandText func(command []string, usage string) string
 	// Per-host sample cadence, headroom and placement settings (§35).
 	Hosts HarnessHostSettings
 	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.
@@ -241,6 +244,10 @@ type HarnessSettings struct {
 	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile, with
 	// skill_read, so an agent on it reads the area skills its system message lists (DESIGN-COMPUTE §20.9; QD-1869).
 	SmallToolNames []string
+	// Whether a weak harness starts with the small set too, as it does where typed tools were measured to help. Without
+	// it a weak harness starts with its own few names and loads the rest, so a host whose tools are none of those and
+	// that has no loader needs it: the program editor's (DESIGN-COMPUTE §29.7).
+	SmallToolsInWeak bool
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), and in a message with sections no more
 	// than they leave of the item, so a message journals within it (harnessPiSystemToolRuns). A run's start or a historical strength change that declares more journals the rest in system messages that

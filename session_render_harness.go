@@ -162,7 +162,7 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleSystem, Parts: []*InferPart{{Kind: InferPartText, Text: system}}})
 	}
 	// a consult's or a judge's call may use no tool, and is sent without the list
-	if request.ToolChoice != "none" {
+	if harnessRequestTakesTools(request) {
 		request.Tools = tools
 	}
 	request.harnessSkillSectionByteCounts = skillSectionByteCounts

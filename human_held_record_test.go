@@ -5,6 +5,7 @@ package sidecar_test
 // The record of an attached harness's held call.
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -101,16 +102,16 @@ func TestHumanInputHeldCallIsOnRecord(t *testing.T) {
 	}
 	for i, want := range wants {
 		header, body, held := entries[i].header, &protocol.HookEventBody{}, &sidecar.HarnessHumanInput{}
-		signed, err := sidecar.ParseStoredRecordHeader(entries[i].entry.GetHeader().GetBody())
+		stored, err := sidecar.ParseStoredRecordHeader(entries[i].entry.GetHeader().GetBody())
 		if err != nil {
 			t.Fatal(err)
 		}
-		// the entry names its agent, whose own key signs the body
-		opened, err := sidecar.RecordAgentBodyOpen(signed, entries[i].body, entries[i].entry.GetVersion(), nil)
-		if err != nil {
-			t.Fatal(err)
+		// the entry names the agent that asked, so that agent's own key signs it (D-RECORD-17)
+		signed, err := sidecar.RecordAgentBodyOpen(stored, entries[i].body, entries[i].entry.GetVersion(), nil)
+		if err != nil || signed.Provenance != sidecar.RecordAgentProvenanceVerified || !bytes.Equal(signed.AgentId, agentId.Bytes()) {
+			t.Fatalf("entry %d's agent signature: %+v, %v", i, signed, err)
 		}
-		if err := proto.Unmarshal(opened.Body, body); err != nil {
+		if err := proto.Unmarshal(signed.Body, body); err != nil {
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal(body.GetPayload(), held); err != nil {

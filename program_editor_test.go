@@ -44,6 +44,16 @@ type testProgramEditor struct {
 	reads      int
 	history    *programHistorySet
 	receipts   map[Id][]Id
+	// what a caller's context carries, nil for an app's own
+	caller func(context.Context) context.Context
+}
+
+// The context of the person's call.
+func (self *testProgramEditor) context(t *testing.T) context.Context {
+	if self.caller == nil {
+		return t.Context()
+	}
+	return self.caller(t.Context())
 }
 
 // Provide one enrolled person, a versioned source and two runs. The router accepts only local scripts.
@@ -95,44 +105,6 @@ func newTestProgramEditor(t *testing.T) *testProgramEditor {
 	return world
 }
 
-// On a computer that runs ur the daemon checked the person's session, and the member's scope is read by the form that
-// session has. The editor's run has a context of its own, and each check inside it reads by that same form.
-func TestProgramEditorRunKeepsTheCallersScope(t *testing.T) {
-	world := newTestProgramEditor(t)
-	world.args.AllowHistory = false
-	read := world.controller.read
-	refused := 0
-	world.controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {
-		if checked, _ := ctx.Value(daemonMemberTeamScopeKey{}).(bool); !checked {
-			refused += 1
-			return nil, ErrMemberTeamScopeRefused
-		}
-		return read(ctx, id)
-	}
-	ctx, cancel := context.WithTimeout(withDaemonMemberTeamScope(t.Context()), 30*time.Second)
-	defer cancel()
-	review, err := world.controller.ReviewEditor(ctx, &world.args, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := world.args
-	args.EditorReview = review.ReviewId
-	draft, err := json.Marshal(&programEditorDraft{Name: "Report", Description: "Write a weekly report", Entry: "alpha",
-		Agents: []programEditorChoice{{Name: "alpha", Instructions: "Draft personal code"}}, Edges: []ProgramEdge{}, Inputs: []string{"query"}, Citations: []string{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.router.script(harnessToolsCall([3]string{"manifest", "program_manifest", "{}"}))
-	world.router.script(harnessToolsCall([3]string{"propose", "program_propose", string(draft)}))
-	if preview, err := world.controller.Propose(ctx, &args, true); err != nil || preview == nil || refused != 0 {
-		t.Fatalf("a proposal asked through the daemon: %+v, %v, %d reads without its scope", preview, err, refused)
-	}
-	// a caller with no such session gets nothing by it
-	if review, err := world.controller.ReviewEditor(t.Context(), &world.args, true); err == nil || review != nil || refused == 0 {
-		t.Fatalf("a review with no session of the person: %+v, %v", review, err)
-	}
-}
-
 // A synthetic list with the same keyed spelling as a private redaction.
 type testProgramEditorProjector struct{}
 
@@ -177,7 +149,7 @@ func (self *testProgramEditor) review(t *testing.T) ProgramEditorArgs {
 	t.Helper()
 	reads, calls := self.reads, len(self.router.made())
 	args := self.args
-	sheet, err := self.controller.ReviewEditor(t.Context(), &args, true)
+	sheet, err := self.controller.ReviewEditor(self.context(t), &args, true)
 	if err != nil || sheet.Goal != "report [removed]" || sheet.AllowHistory != args.AllowHistory || sheet.DisclosureVersion != self.model.DisclosureVersion ||
 		len(self.router.made()) != calls || self.reads != reads || sheet.ReviewId == "" {
 		t.Fatalf("editor review changed state or lost the model: %+v, %v", sheet, err)
@@ -208,7 +180,7 @@ func (self *testProgramEditor) proposal(t *testing.T) *ProgramEditorPreview {
 		t.Fatal(err)
 	}
 	self.router.script(harnessToolsCall([3]string{"propose", "program_propose", string(draft)}))
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.context(t), 30*time.Second)
 	defer cancel()
 	preview, err := self.controller.Propose(ctx, &args, true)
 	calls := self.router.made()[begin:]
@@ -437,6 +409,53 @@ func TestProgramEditorBoundedRetries(t *testing.T) {
 	defer cancel()
 	if preview, err := world.controller.Propose(ctx, &args, true); err == nil || preview != nil || len(world.router.made()) != limit+1 || world.saved != 0 || ctx.Err() != nil {
 		t.Fatalf("malformed completion: %v, %d calls", err, len(world.router.made()))
+	}
+}
+
+// ur daemon has no member replica, so the program is read there under the form of the scope that its method names. Every
+// call of the editor's model and tools reads the program again, under the run's own context, and takes the same form.
+func TestProgramEditorReadsUnderItsCallersScope(t *testing.T) {
+	world := newTestProgramEditor(t)
+	read := world.controller.read
+	world.controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {
+		if checked, _ := ctx.Value(daemonMemberTeamScopeKey{}).(bool); !checked {
+			return nil, ErrProgramVaultUnavailable
+		}
+		return read(ctx, id)
+	}
+	if review, err := world.controller.ReviewEditor(t.Context(), &world.args, true); review != nil || !errors.Is(err, ErrProgramVaultUnavailable) {
+		t.Fatalf("a review by a caller without the daemon's form: %v", err)
+	}
+	world.caller = withDaemonMemberTeamScope
+	if preview := world.proposal(t); preview.Entry != "alpha" || len(preview.Citations) != 1 {
+		t.Fatalf("the daemon's proposal: %+v", preview)
+	}
+}
+
+// A model in a weak harness, as every frontier model is, starts with the editor's own tools, which are none of a weak
+// harness's few, and so proposes as any other does.
+func TestProgramEditorInAWeakHarness(t *testing.T) {
+	world := newTestProgramEditor(t)
+	for _, entry := range world.router.catalog.entries {
+		entry.HarnessStrength, entry.Measured = HarnessStrengthWeak, true
+	}
+	if preview := world.proposal(t); preview.Entry != "alpha" || len(preview.Citations) != 1 {
+		t.Fatalf("a weak harness's proposal: %+v", preview)
+	}
+}
+
+// A model call that fails would ask the person what to do about it, and nobody is shown that question here: it ends the
+// run, after the one call, and the person reads that there is no proposal, not that something was canceled.
+func TestProgramEditorEndsAtAQuestion(t *testing.T) {
+	world := newTestProgramEditor(t)
+	world.args.AllowHistory = false
+	args := world.review(t)
+	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "a synthetic failure"}})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	preview, err := world.controller.Propose(ctx, &args, true)
+	if !errors.Is(err, errProgramEditor) || errors.Is(err, context.Canceled) || preview != nil || len(world.router.made()) != 1 || world.saved != 0 || ctx.Err() != nil {
+		t.Fatalf("a run that asks its person: %v, %d calls", err, len(world.router.made()))
 	}
 }
 

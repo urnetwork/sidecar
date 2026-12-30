@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // How a setup's lookups and connections leave through the enclave's own exits (§43.9): over an egress that holds few
-// sessions and refuses the next at once.
+// sessions and has the next wait for one.
 
 package sidecar_test
 

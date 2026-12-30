@@ -1,0 +1,22 @@
+ur go log: what a Go app printed, here or on another of your devices
+
+Shows the last run here, or the newest one elsewhere if it never ran here. The
+log of a device that is off is as it was when it went off.
+
+Options:
+  --device=<device>  the run on this device, by its name or id
+  --search=<text>  only lines with this text
+  --lines=<n>  how many of the last lines; 200 if left out
+  --follow  go on with new lines as they come, until Ctrl-C
+
+Examples:
+  ur go log lights
+      its last 200 lines
+  ur go log lights --device=dana-laptop --follow
+      what it prints on dana-laptop, as it comes
+  ur go log lights --search=error --lines=20
+      the last 20 lines with error
+
+See also:
+  ur go ls
+  ur go run-on

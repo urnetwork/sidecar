@@ -18,7 +18,7 @@ import (
 
 // One message an agent's conversation sends its engine.
 type InferEngineFixtureMessage struct {
-	// The message's role, user or tool, and its text.
+	// The message's role, user or tool, and its text, which for a tool is its calls' results.
 	Role string
 	Text string
 	// Whether the conversation may call tools.
@@ -107,6 +107,9 @@ func (self *inferEngineFixtureConversation) send(message json.RawMessage, args *
 	var text strings.Builder
 	for _, part := range decoded.Content {
 		text.WriteString(part.Text)
+		if part.Response != nil {
+			text.WriteString(*part.Response)
+		}
 	}
 	answer, err := self.model.script(&InferEngineFixtureMessage{
 		Role: decoded.Role, Text: text.String(), Tools: self.config.Mode == inferEngineModeTools,

@@ -324,6 +324,10 @@ func TestGitTreeWalksCountWhatTheyHoldOpen(t *testing.T) {
 		judge("a push's files to run", err, ErrGitFileTooLarge)
 		_, err = maker.inputs(ctx, []EvsGitOid{commit}, nil)
 		judge("a push's pack", err, ErrGitFileTooLarge)
+		base := gitTestLimitCommit(t, objects, EvsGitEmptyTreeOid)
+		added := gitTestLimitCommit(t, objects, tree, base)
+		_, err = importPack(ctx, objects, &programPullProposal{Base: base.String(), Commits: []string{added.String()}, NewHead: added.String()}, &templatePackSpool{})
+		judge("an import's pack", err, ErrGitFileTooLarge)
 
 		diff := &evsGitDiffWalk{ctx: ctx, source: objects, tally: evsGitTreeTally{settings: evsSettings}}
 		judge("a commit's changes", diff.trees(nil, nil, &tree), ErrEvsGitTreeTooLarge)
@@ -335,6 +339,49 @@ func TestGitTreeWalksCountWhatTheyHoldOpen(t *testing.T) {
 		judge("the files asked about", err, ErrEvsGitUpdateInvalid)
 		_, err = (&threadScan{ctx: ctx, scan: scanSettings, objects: objects}).treePatchId(nil, tree)
 		judge("a patch id", err, ErrEvsGitTreeTooLarge)
+		template := &templateObjects{guest: &gitTestTreeGuest{objects: objects}, settings: DefaultProgramTemplateDeliverySettings()}
+		err = template.addTree(ctx, newTemplatePack(template.settings.PackMaxByteCount), &evsGitTreeTally{settings: evsSettings}, "", tree, nil)
+		judge("a template's branch", err, ErrEvsGitTreeTooLarge)
+	}
+}
+
+// A guest whose checkout has what objects holds.
+type gitTestTreeGuest struct {
+	ProgramTemplateRepositoryGuest
+	objects *GitObjectStore
+}
+
+func (self *gitTestTreeGuest) TemplateObject(ctx context.Context, checkout ProgramTemplateCheckout, name string) (string, []byte, error) {
+	oid, err := evsGitOidDecodeHex([]byte(name))
+	if err != nil {
+		return "", nil, err
+	}
+	return self.objects.ReadGitObject(ctx, oid)
+}
+
+// What a template reads of a repository is held to its folders too, each counted once for each path to it: a few objects
+// that name one another often have many folders and not one file.
+func TestGitTemplateReadCountsFolders(t *testing.T) {
+	repository := gitTestLimitRepository(t, DefaultGitSettings())
+	tree := gitTestWideTree(t, repository.objects.WriteGitObject, 1, EvsGitEmptyTreeOid, "40000", EvsGitEmptyTreeOid)
+	commit := gitTestLimitCommit(t, repository.objects, tree)
+	// the root, the folder that leads on and those beside it
+	const folderCount = gitTestWideEntryCount + 2
+	read := func(maxCount int) (*programTemplateTree, error) {
+		settings := DefaultProgramSettings()
+		settings.TemplateTreeFileMaxCount = maxCount
+		return (&programTemplateRepository{settings: settings, git: repository}).read(context.Background(), commit)
+	}
+	if held, err := read(folderCount); err != nil || len(held.entries) != 0 {
+		t.Fatalf("%d folders where as many are taken: %v", folderCount, err)
+	}
+	_, err := read(folderCount - 1)
+	refused := (*ProgramTemplateRefusedError)(nil)
+	if !errors.As(err, &refused) || refused.Code != ProgramTemplateRefusedLarge || !errors.Is(err, ErrEvsGitTreeTooLarge) {
+		t.Fatalf("%d folders where one less is taken: %v", folderCount, err)
+	}
+	if reason := templateRefused(err).Error(); reason != "The repository has more folders than a template reads." {
+		t.Errorf("%q", reason)
 	}
 }
 
@@ -492,7 +539,8 @@ func TestGitObjectWalksTakeEachObjectOnce(t *testing.T) {
 }
 
 // Every function that reads a tree counts it (openTrees) or takes each object once (evsGitObjectQueue), but for these,
-// which read one tree, or those along one path, or as many as were listed one by one: a new walk joins the shared two.
+// which read one tree, or those along the paths they were given, or as many as were listed one by one: a new walk joins
+// the shared two.
 func TestGitTreeReadersCount(t *testing.T) {
 	single := map[string]string{
 		"evs_git_build.go useRaw":                     "one tree",

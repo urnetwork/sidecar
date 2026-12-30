@@ -50,16 +50,22 @@ func testFirstReleaseFields(measured func(byteCount int) string) []testFirstRele
 		{name: "profiles.service_td",
 			put:  func(changes *sidecar.ComputePolicyChangeSet) { changes.Providers[0].Profiles[0].ServiceTd = serviceTd },
 			read: func(policy *sidecar.ComputePolicy) bool { return profile(policy).ServiceTd == serviceTd }},
-		{name: "profiles.gpu_topology, gpu_driver_min and gpu_vbios_releases",
+		{name: "profiles.gpu_topology, gpu_driver_min, gpu_vbios_releases and gpu_switch_bios_releases, and models.gpu_count",
 			put: func(changes *sidecar.ComputePolicyChangeSet) {
 				listed := changes.Providers[0].Profiles[0]
-				listed.GpuModel, listed.GpuCount, listed.GpuTopology, listed.GpuDriverMin = "h200", 8, "ppcie", "570.86.15"
+				listed.GpuModel, listed.GpuCount, listed.GpuTopology, listed.GpuDriverMin = "h200", 8, "ppcie", "595.112.13"
 				listed.GpuVbiosReleases = []*sidecar.ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.8.0"}}
+				listed.GpuSwitchBiosReleases = []*sidecar.ComputePolicyGpuVbiosRelease{{Version: "96.10.88.00.01", Release: "1.8.0"}}
+				for _, model := range changes.Providers[0].Models {
+					model.GpuCount = 8
+				}
 			},
 			read: func(policy *sidecar.ComputePolicy) bool {
 				listed := profile(policy)
-				return listed.GpuTopology == "ppcie" && listed.GpuDriverMin == "570.86.15" && len(listed.GpuVbiosReleases) == 1 &&
-					listed.GpuVbiosReleases[0].Version == "97.00.88.00.0f" && listed.GpuVbiosReleases[0].Release == "1.8.0"
+				return listed.GpuTopology == "ppcie" && listed.GpuDriverMin == "595.112.13" && len(listed.GpuVbiosReleases) == 1 &&
+					listed.GpuVbiosReleases[0].Version == "97.00.88.00.0f" && listed.GpuVbiosReleases[0].Release == "1.8.0" &&
+					len(listed.GpuSwitchBiosReleases) == 1 && listed.GpuSwitchBiosReleases[0].Version == "96.10.88.00.01" &&
+					policy.Provider("sellertest").Model("test-model-27b").GpuCount == 8
 			}},
 		{name: "providers.holder",
 			put:  func(changes *sidecar.ComputePolicyChangeSet) { changes.Providers[0].Holder = "custodian" },
@@ -129,7 +135,7 @@ func TestFirstReleaseReadsEveryFieldThePipelineSigns(t *testing.T) {
 	base := fake.NewPolicy(1)
 	seller := func(id string) *sidecar.ComputePolicyProvider {
 		return &sidecar.ComputePolicyProvider{
-			Id: id, Cpus: []string{sidecar.ComputePolicyCpuTdx, sidecar.ComputePolicyCpuSnp}, Schemes: []string{sidecar.ComputePolicySchemeChutesE2e},
+			Id: id, Cpus: []string{sidecar.ComputePolicyCpuTdx}, Schemes: []string{sidecar.ComputePolicySchemeChutesE2e},
 			Label:    sidecar.ComputeLabelAp,
 			Models:   []*sidecar.ComputePolicyModel{{Model: "test-model-27b", ProviderModelId: id + "-0001"}},
 			Profiles: []*sidecar.ComputePolicyProfile{fake.TdxProfile(id + "-1")},

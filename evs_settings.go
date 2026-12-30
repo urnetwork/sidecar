@@ -52,6 +52,9 @@ type EvsSettings struct {
 	// How many times a read retries a 429 or a 503 that refuses nothing, evs's or the token exchange's, each after its
 	// retry_after_ms: 3. A push's retries are the push sender's (§11.8's retry id row), never this.
 	ReadRetryCount int
+	// How many times a read is asked for again whose answer another device's store began and did not end, as where that
+	// device restarted: 1, since each such end may have taken the link's whole silence, 45 s.
+	HolderReadRetryCount int
 	// The longest retry_after_ms a read waits out before giving up with the refusal: 30 s.
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
@@ -100,6 +103,12 @@ type EvsSettings struct {
 	MovedVouchChainCount int
 	// Physical heads per migration inventory page, up to the route maximum of 128.
 	MigrationRefPageCount int
+	// The most paths that a replay of git-mode refs keeps in memory while refs wait for each other in a ring, 1,048,576,
+	// under 64 MiB; past it a ring is judged without them (evs_replay_order.go).
+	ReplayOrderMaxPathCount int
+	// The most paths whose entry versions a re-seed of git-mode refs keeps in memory, 262,144, under 48 MiB; past it
+	// they go to sealed scratch files (evs_replay_order_paths.go). Below 1 is 1.
+	ReplayOrderMaxEntryCount int
 	// The trees a replay's tree builder keeps decoded, least recently used out: 64 MiB (DESIGN-DETAILS 8.2.2's
 	// settings), which with the sink's pending chunk and one commit's changes is all a replay holds in memory.
 	TreeCacheByteCount int64
@@ -134,6 +143,10 @@ type EvsSettings struct {
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// Whether the system git reads only repositories on this computer: false. True where what this process starts leaves
+	// outside the person's VPN (InAppDaemonArgs.ProgramsLeaveVpn). What a partial clone left out is then not fetched from
+	// its remote, and the command fails as it does without a network.
+	GitLocalOnly bool
 	// How much longer than GitCommandTimeout a lock of a ref stands before it is one that a stopped git left and is
 	// removed: 1 min (DESIGN-DETAILS 8.5's stuck lock row).
 	GitLockMargin time.Duration
@@ -279,7 +292,8 @@ type EvsSettings struct {
 	SearchIndexCacheByteCount int64
 	SearchIndexKeepTimeout    time.Duration
 	// The text a client keeps in memory of the files its reads showed, against which its device's searches confirm
-	// their hits: 16 MiB, none of a file past 4 MiB, each for an hour after its last use.
+	// their hits: 16 MiB, 5 on a phone (ApplyMobileEvsSettings), none of a file past 4 MiB, each for an hour after its
+	// last use.
 	SearchTextCacheByteCount int64
 	SearchTextMaxByteCount   int64
 	SearchTextKeepTimeout    time.Duration
@@ -644,6 +658,7 @@ func DefaultEvsSettings() *EvsSettings {
 	settings := &EvsSettings{
 		RequestTimeout:           55 * time.Second,
 		ReadRetryCount:           3,
+		HolderReadRetryCount:     1,
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
 		ReadResumeByteCount:      64 * 1024,
@@ -661,6 +676,8 @@ func DefaultEvsSettings() *EvsSettings {
 		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
 		MovedVouchChainCount:     1024,
 		MigrationRefPageCount:    EvsMigrationRefsPageMaxCount,
+		ReplayOrderMaxPathCount:  1024 * 1024,
+		ReplayOrderMaxEntryCount: 256 * 1024,
 		TreeCacheByteCount:       64 * 1024 * 1024,
 		ObjectSinkChunkByteCount: 64 * 1024 * 1024,
 		OverlayBaseSearchCount:   10000,
@@ -881,9 +898,10 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 // segments and parts 2 at a time, as a phone runs at most 2 transfers (§11.11's mobile row); the mapper's parts closed
 // at 1 MiB, as signing one holds it about twice, within R-EVS-14's 4 MiB, and uploaded 2 at a time (DESIGN-DETAILS
 // 9.2.2), and held to §11.6's 100,000 names; and no wait after an incomplete reset, which only a background daemon
-// takes (§11.10's gap row); a smaller queue; and in memory 2 MiB of the files it read and 4 MiB of their texts, which with
-// all else a phone's storage keeps stay under 8 MiB (owner decision 1148). The phone legs' DefaultEvsSettings applies it;
-// exported so a host keeps no second copy of a number.
+// takes (§11.10's gap row); a smaller queue; and in memory 2 MiB of the files it read and 5 MiB of their texts, one of the
+// largest that is kept among them (a search reads a 3 MiB log again and again), which with all else a phone's storage keeps
+// stay under 8 MiB (owner decision 1148). The phone legs' DefaultEvsSettings applies it; exported so a host keeps no second
+// copy of a number.
 func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.DiffMaxByteCount = 1024 * 1024
 	settings.UploadConcurrency = 2
@@ -896,8 +914,7 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.SubscribeWakesOnly = true
 	settings.ReadShareByteCount = 2 * 1024 * 1024
 	settings.ReadShareValueByteCount = 256 * 1024
-	settings.SearchTextCacheByteCount = 4 * 1024 * 1024
-	settings.SearchTextMaxByteCount = 1024 * 1024
+	settings.SearchTextCacheByteCount = 5 * 1024 * 1024
 	settings.QueueByteCount = 4 * 1024 * 1024 * 1024
 	ApplyNamesCacheEvsSettings(settings, "on this phone")
 }

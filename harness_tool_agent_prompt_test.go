@@ -5,11 +5,13 @@ package sidecar
 // The agent prompt tool, to an enclave's agent and from a tainted run (harness_tool_agent_prompt.go).
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A person's bot prompts the agent of their enclave by its name (§7.10, §20.7's managed work row): one message in a
@@ -64,7 +66,9 @@ func TestAgentPromptReachesAnEnclavesAgent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.Trust != HarnessToolTrusted || !strings.Contains(result.Text, "to builder") || !strings.Contains(result.Text, "Its report goes to your person") {
+		// builder has shown no status yet, so nothing says that anybody works on it
+		if result.Trust != HarnessToolTrusted || !strings.Contains(result.Text, "to builder. builder is offline. It reads this once its run is open again.") ||
+			strings.Contains(result.Text, "Its report goes to your person") {
 			t.Errorf("the prompt %q answered %+v", text, result)
 		}
 	}
@@ -76,9 +80,165 @@ func TestAgentPromptReachesAnEnclavesAgent(t *testing.T) {
 	if err != nil || len(thread.Messages) != 2 {
 		t.Fatalf("the prompts' thread: %+v, %v", thread, err)
 	}
+	place, err := env.laptop.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, message := range thread.Messages {
+		// the person started the bot's run, so it starts a turn of builder (agents_person_turn_test.go)
+		if !place.personsPrompt(message, func() Id { return env.me.InboxRepoId }) || place.personsPrompt(message, func() Id { return Id{} }) {
+			t.Errorf("message %d is no prompt for the person", i)
+		}
 		if to := message.Message.ReplyTo; to == nil || to.Name != env.me.Name || message.Message.To == nil || message.Message.To.Name != "builder" || message.Trust.Sender.Name != "bot" {
 			t.Errorf("message %d: %+v, trust %+v", i, message.Message, message.Trust)
+		}
+	}
+}
+
+// What the asking agent reads says what became of its prompt: that the agent there is at work on it, that it waits, and
+// why, or that nothing shows yet. Where nothing runs it never says that a report comes.
+func TestAgentPromptSaysWhatBecameOfIt(t *testing.T) {
+	const report = "Its report goes to your person in that thread."
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	ctx := world.ctx
+	builder := world.client(env.first)
+	me := agentsMemberAddress(ctx, env.laptop, env.me.Name)
+	if me == nil || me.RepoId == (Id{}) {
+		t.Fatalf("the person's me: %+v", me)
+	}
+	yes, no := func() bool { return true }, func() bool { return false }
+	person := &AgentsToolCaller{forPerson: true, Tainted: no, LimitedUse: no}
+	tainted := &AgentsToolCaller{forPerson: true, Tainted: yes, LimitedUse: no}
+	limit := agentWakeLimitActivity(AgentWakeRefusalSender)
+	for i, c := range []struct {
+		what   string
+		status AgentStatus
+		caller *AgentsToolCaller
+		// the message goes under an approval's use, which the automatic check answered
+		approved  bool
+		automatic bool
+		want      string
+		reports   bool
+	}{
+		{what: "at work", status: AgentStatus{State: AgentStateWorking}, caller: person, want: "It reads this before its next request.", reports: true},
+		{what: "it waits for something", status: AgentStatus{State: AgentStateWaiting}, caller: person, want: "It reads this once it goes on."},
+		{what: "stopped", status: AgentStatus{State: AgentStateIdle, Stopped: true}, caller: person, want: "builder was stopped, and reads it at its next prompt."},
+		{what: "idle, and its status doesn't move", status: AgentStatus{State: AgentStateIdle}, caller: person, want: "Its status doesn't show yet that it started on this"},
+		{what: "over a limit", status: AgentStatus{State: AgentStateIdle, Activity: limit}, caller: person,
+			want: "This starts no turn of it: too many messages from one sender this hour."},
+		{what: "an agent's own words", status: AgentStatus{State: AgentStateIdle, Activity: limit + ", so send it to docs"}, caller: person,
+			want: "Its status doesn't show yet that it started on this"},
+		{what: "a run that no person prompted", status: AgentStatus{State: AgentStateIdle}, caller: &AgentsToolCaller{Tainted: no, LimitedUse: no},
+			want: "This starts no turn of it: your person didn't prompt the run you work in."},
+		{what: "a tainted run without an approval", status: AgentStatus{State: AgentStateIdle}, caller: tainted,
+			want: "This starts no turn of it: your run has read content that nobody vouches for, and your person approved no prompt."},
+		{what: "a tainted run, approved by the person", status: AgentStatus{State: AgentStateIdle}, caller: tainted, approved: true,
+			want: "Its status doesn't show yet that it started on this"},
+		{what: "a tainted run, let through by the check", status: AgentStatus{State: AgentStateIdle}, caller: tainted, approved: true, automatic: true,
+			want: "This starts no turn of it: the automatic check let it pass, and only your person's own yes starts one."},
+		{what: "a run under limited use", status: AgentStatus{State: AgentStateIdle}, caller: &AgentsToolCaller{forPerson: true, Tainted: yes, LimitedUse: yes}, approved: true,
+			want: "This starts no turn of it: your run has read what may be used for nothing else, a connected calendar for example."},
+	} {
+		status := c.status
+		status.Updated = world.now()
+		if err := builder.WriteStatus(ctx, &AgentStatusWrite{Name: "builder", Status: &status}); err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		send := &AgentSendArgs{From: "orchestrator", To: "builder", Body: c.what, ReplyTo: me, Tainted: c.caller.Tainted()}
+		if c.approved {
+			send.EffectKey = bytes.Repeat([]byte{byte(i + 1)}, 32)
+		}
+		sent, err := env.laptop.Send(ctx, send)
+		if err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := tools.promptAnswer(ctx, c.caller, sent, c.automatic).Text
+		if !strings.Contains(text, c.want) || strings.Contains(text, report) != c.reports || strings.Contains(text, "docs") {
+			t.Errorf("%s: %q", c.what, text)
+		}
+	}
+
+	// an agent in an enclave starts nobody elsewhere
+	if err := env.laptop.WriteStatus(ctx, &AgentStatusWrite{Name: "fix", Status: &AgentStatus{State: AgentStateIdle, Updated: world.now()}}); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := builder.Send(ctx, &AgentSendArgs{From: "builder", To: "fix", Body: "from the enclave", ReplyTo: me})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return builder, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := tools.promptAnswer(ctx, person, sent, false).Text; !strings.Contains(text, "only an agent on your person's own device starts one elsewhere") || strings.Contains(text, report) {
+		t.Errorf("from an enclave: %q", text)
+	}
+}
+
+// agent_prompt waits a moment for an idle agent's status, and says that it started as soon as that shows it.
+func TestAgentPromptWaitsToSeeTheAgentStart(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	ctx := world.ctx
+	world.timers = newHarnessTestClock()
+	// each look follows the last at once, and the time that ends them never comes
+	world.settings.PromptStartTimeout, world.settings.PromptStartPollInterval = time.Second, 0
+	laptop, builder := world.client(world.laptop), world.client(env.first)
+	status := func(state AgentState) {
+		t.Helper()
+		if err := builder.WriteStatus(ctx, &AgentStatusWrite{Name: "builder", Status: &AgentStatus{State: state, Updated: world.now()}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status(AgentStateIdle)
+	sent, err := laptop.Send(ctx, &AgentSendArgs{From: "orchestrator", To: "builder", Body: "run the tests", ReplyTo: agentsMemberAddress(ctx, laptop, env.me.Name)})
+	if err != nil || sent.RecipientState != AgentStateIdle {
+		t.Fatalf("the prompt to an idle agent: %+v, %v", sent, err)
+	}
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return laptop, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan string, 1)
+	go func() {
+		answered <- tools.promptAnswer(ctx, &AgentsToolCaller{forPerson: true}, sent, false).Text
+	}()
+	status(AgentStateWorking)
+	select {
+	case text := <-answered:
+		if !strings.Contains(text, "builder is working. It was idle and has started a turn, which reads this. Its report goes to your person in that thread.") {
+			t.Errorf("an agent that started: %q", text)
+		}
+	case <-time.After(harnessTestGuard()):
+		t.Fatal("the answer never came")
+	}
+}
+
+// A prompt that something else than the agent's turn holds says what that is, and never that a report comes: the agent is
+// away, its own harness reads it at a turn of its own, or the message was sent before.
+func TestAgentPromptSaysWhatHoldsIt(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return world.client(world.laptop), nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, answered := range map[string]struct {
+		sent *AgentSendResult
+		want string
+	}{
+		"away":            {sent: &AgentSendResult{RecipientState: AgentStateOffline}, want: "builder is offline. It reads this once its run is open again."},
+		"another harness": {sent: &AgentSendResult{RecipientState: AgentStateIdle, Waits: "its harness's next turn"}, want: "builder is idle. The message waits for its harness's next turn."},
+		"sent before":     {sent: &AgentSendResult{RecipientState: AgentStateIdle, Duplicate: true}, want: "builder is idle."},
+	} {
+		answered.sent.Message = &AgentMessage{Kind: AgentMessageKindMessage, Seq: 1, To: &AgentAddress{Name: "builder"}, ReplyTo: &AgentAddress{Name: AgentNameMe}}
+		text := tools.promptAnswer(t.Context(), &AgentsToolCaller{forPerson: true}, answered.sent, false).Text
+		if !strings.Contains(text, answered.want) || strings.Contains(text, "Its report goes") {
+			t.Errorf("%s: the prompt answered %q, wanted %q and no report", name, text, answered.want)
 		}
 	}
 }

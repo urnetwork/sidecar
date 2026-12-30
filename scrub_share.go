@@ -562,7 +562,7 @@ func newScrubShare(owner *Sidecar, record *SidecarRecord) *scrubShare {
 				return false, err
 			}
 			if held == nil || held.store != store || held.list != list {
-				held = &redactionKeyStore{store: store, list: list, create: owner.createRedactionKeyRepo}
+				held = newRedactionKeyStore(store, list, owner.createRedactionKeyRepo)
 			}
 			return held.sync(ctx, confirmed)
 		},

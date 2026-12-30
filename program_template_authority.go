@@ -24,10 +24,13 @@ type programTemplateActivation struct {
 
 // Reads the member's verified current history, including a local signed journal.
 // Nothing but the outcomes of its own runs may follow an activation, never another approval or a narrowed scope.
+// The schedule, its approval, the program and its reviewers are one answer, from one read of the vault.
 func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId, entryId Id) (*programTemplateActivation, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	ctx, end := withinRecordSyncOnce(ctx)
+	defer end()
 	host := self.program.TemplateHost
 	if host == nil || entryId == (Id{}) || scheduleId == (Id{}) {
 		return nil, ErrProgramTemplateUnavailable

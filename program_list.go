@@ -233,6 +233,16 @@ type ProgramListSchedule struct {
 	// ProgramScheduleReason, and sets the schedule again. It lists first.
 	Paused  bool   `json:"paused"`
 	WaitsOn string `json:"waits_on,omitempty"`
+	// This device's own last change of it, where another device's stands instead, nil for none.
+	Overtaken *ProgramScheduleOvertaken `json:"overtaken,omitempty"`
+}
+
+// A change of a schedule that doesn't count, because another device changed the same version of it (§29.10).
+type ProgramScheduleOvertaken struct {
+	// When this device made it.
+	Time time.Time `json:"time"`
+	// The device whose change stands, absent where neither could.
+	Device string `json:"device,omitempty"`
 }
 
 // A share as a program's page shows it, from PROG-M13-15's kind 60.
@@ -455,6 +465,8 @@ type ProgramPageText struct {
 	Unchecked   bool      `json:"unchecked,omitempty"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
+	// Its agents on a personal plan, which the person chooses again with the text: Keep's planModels.
+	Plans []ProgramPlanChoice `json:"plans,omitempty"`
 }
 
 // An agent Stop could not reach from this device.
@@ -1239,6 +1251,7 @@ func (self *ProgramUncheckedVersion) texts() []*ProgramPageText {
 			texts = append(texts, &ProgramPageText{
 				Version: version.EntryId, SidecarId: version.WriterSidecarId, Saved: time.UnixMilli(version.PushTimeMillis).UTC(),
 				Unchecked: version == self.Unchecked, Name: version.Program.Name, Description: version.Program.Description,
+				Plans: ProgramPlanChoices(version.Program),
 			})
 		}
 	}

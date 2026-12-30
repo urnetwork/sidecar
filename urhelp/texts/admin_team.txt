@@ -1,0 +1,21 @@
+ur admin team: a Team's plan and its seats
+
+Shows the plan, when it renews, how many seats are used and who waits for one. A
+network without a plan sees what one costs. You agree in your browser.
+
+Options:
+  --year           pay by the year; by the month if left out
+  --seats=<seats>  how many seats; as many as the first price has if left out
+
+Examples:
+  ur admin team
+      the plan and its seats, or the prices
+  ur admin team create
+      makes your network a Team
+  ur admin team seats 5
+      the Team has five seats
+
+See also:
+  ur admin members
+  ur pro
+  ur compute billing

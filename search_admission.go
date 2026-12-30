@@ -73,10 +73,11 @@ func (self *searchEngineStream) admitsHit(hit *searchRankedHit) (bool, error) {
 	if self.admission == nil || self.admission.hit == nil {
 		return true, nil
 	}
-	if self.admission.hit(self.callCtx, &SearchHitRef{
-		RepoId: hit.repoId, RefId: hit.refId, RefName: self.refNames[[2]Id{hit.repoId, hit.refId}],
-		Path: hit.row.locator, Version: hit.version, DocKey: hit.key, DocKind: int(hit.row.docKind),
-	}) {
+	// the ref it has once it is returned, but for its trust, which is judged only then
+	found := searchHitOf(hit)
+	found.refName = self.refNames[[2]Id{hit.repoId, hit.refId}]
+	ref := found.opened()
+	if self.admission.hit(self.callCtx, &ref) {
 		return true, nil
 	}
 	if self.callCtx.Err() != nil {

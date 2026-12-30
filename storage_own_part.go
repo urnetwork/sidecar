@@ -294,8 +294,9 @@ func (self *Sidecar) catchUpPart(ctx context.Context) error {
 }
 
 // The repos that this device may have to bring from source to destination, by the network's log: it administers each, and
-// the device that moves the rest doesn't, or had age to do it and has not. waits says that one is left to that device for
-// now.
+// the device that moves the rest doesn't, or had age to do it and has not. On the way home a folder that another device of
+// that one's person administers is that person's to answer for, and none of these. waits says that one is left to the
+// device that moves the rest for now.
 func (self *Sidecar) partRepos(state *ConfigState, source StorageStoreRef, destination StorageStoreRef, age time.Duration) (repos []*SidecarMigrationRepo, waits bool, err error) {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -331,6 +332,9 @@ func (self *Sidecar) partRepos(state *ConfigState, source StorageStoreRef, desti
 			}
 		case !up && moverMemberId == thisMemberId:
 			// the person was asked about it as the storage moved, and it stays where they left it
+			continue
+		case !up && !administers(moverId, repoId) && slices.Contains(storageRepoAdminMembers(state, row), moverMemberId):
+			// that person was asked about this one too, since another device of theirs administers it (storageRepoStays)
 			continue
 		}
 		if moverId != (Id{}) && moverId != identity.SidecarId && administers(moverId, repoId) && (up || age < storagePartLeftTime) {

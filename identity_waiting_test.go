@@ -83,7 +83,7 @@ func TestOnlyADeviceThatIsInSaysWhichDevicesAreNamed(t *testing.T) {
 	if named, known := joining.NamesDevice(net.owner.sidecarId); named || known {
 		t.Fatalf("a joining device names the owner's: %t %t", named, known)
 	}
-	member := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	member := world.sidecar
 	t.Cleanup(member.InstallAuthority(&waitingTestAuthority{SidecarAuthority: world.authority, state: net.log.State()}))
 	for _, test := range []struct {
 		device testConfigDevice

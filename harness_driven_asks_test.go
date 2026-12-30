@@ -35,7 +35,7 @@ func newHarnessDrivenAskTest(t *testing.T, name string, settings *HarnessDrivenS
 	driven.input = writer
 	var turn *harnessDrivenTurn
 	if turns {
-		turn = newHarnessDrivenTurn(t.Context(), driven, world.agent(t, nil).(*harnessAgent), "", &[]*HarnessPiMessage{})
+		turn = newHarnessDrivenTurn(t.Context(), driven, world.agent(t, nil).(*harnessAgent), &[]*HarnessPiMessage{})
 	}
 	if name == HarnessDrivenCodex {
 		link := newHarnessCodexLink(driven)

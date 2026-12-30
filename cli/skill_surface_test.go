@@ -86,6 +86,7 @@ func TestSkillSurface(t *testing.T) {
 		sidecar.SkillApprovalsName, sidecar.SkillNetworkName, sidecar.SkillSharingName, sidecar.SkillPublishName,
 		sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillModelsName, sidecar.SkillCalendarName, sidecar.SkillProgramsName,
 		sidecar.SkillConnectionsName, sidecar.SupportSkillName, sidecar.SkillEnclavesName,
+		sidecar.SkillGoName,
 	)
 	settings.Support.ServiceEnabled = true
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
@@ -105,14 +106,14 @@ func TestSkillSurface(t *testing.T) {
 			}
 		}
 	}
-	planted := "Try `ur bash`, `ur skill-unknown`, `ur mount unknown <dir>`, `ur mount add <dir> --unknown` or `unknown_tool`."
-	want := []string{"unknown_tool", "ur bash", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown"}
+	planted := "Try `ur web-search`, `ur skill-unknown`, `ur mount unknown <dir>`, `ur mount add <dir> --unknown` or `unknown_tool`."
+	want := []string{"unknown_tool", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown", "ur web-search"}
 	if got := unknownSkillSurfaceReferences(planted, hasTool); !slices.Equal(got, want) {
 		t.Errorf("planted references reported as %q, want %q", got, want)
 	}
 }
 
-// The approvals, network, sharing, publishing and enclaves skills name these daemon MCP tools for an attached harness's session:
+// The approvals, network, sharing, publishing, enclaves and Go apps' skills name these daemon MCP tools for an attached harness's session:
 // the catalog must have each, and each skill must still name the tools it is checked for here.
 func TestSkillReachToolsMatchTheMcpCatalog(t *testing.T) {
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
@@ -123,6 +124,7 @@ func TestSkillReachToolsMatchTheMcpCatalog(t *testing.T) {
 		sidecar.SkillSharingName:   {"socket_list", "socket_status", "socket_listen", "socket_unlisten"},
 		sidecar.SkillPublishName:   {"tls_publish", "tls_unpublish"},
 		sidecar.SkillEnclavesName:  {"enclave_list", "enclave_create", "enclave_start", "enclave_exec"},
+		sidecar.SkillGoName:        {sidecar.HarnessToolGoBuild, sidecar.HarnessToolGoRun},
 	} {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Skill.Installed = append(settings.Skill.Installed, skill)

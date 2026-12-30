@@ -262,7 +262,7 @@ func (self *storageComponent) judgeMergeWithLock(ctx context.Context, service St
 	}
 	home, next := judgeStorageMergeHome(mark, identity.SidecarId, identity.IdentityPublicKey, genesisSha256, state)
 	if next != nil && !next.Trusted && next.FiledBy == nil && state != nil && bytes.Equal(next.HostedGenesisSha256, state.genesisChain[:]) &&
-		self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) {
+		(self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) || self.sidecar.followsHostedLog(state)) {
 		// a disk from a backup, or a log that its designation makes known only now
 		next = next.clone()
 		next.Trusted = true

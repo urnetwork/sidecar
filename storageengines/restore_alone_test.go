@@ -74,7 +74,12 @@ func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, ne
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(island.instance.Close)
+	// a held store that closes deletes first what falls due within 70 s of its clock (DESIGN.md 11.13, the purge's row), and
+	// the test's own time has stopped by then
+	t.Cleanup(func() {
+		defer passTestTimeAt(context.Background(), net, restoreTestSecond)()
+		island.instance.Close()
+	})
 	if _, err := island.instance.AddSidecarIn(networkId, nil); err != nil {
 		t.Fatalf("%s signs in: %v", name, err)
 	}

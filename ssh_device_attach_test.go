@@ -414,6 +414,94 @@ func TestSshDeviceLinkClosesWhenItsGrantEnds(t *testing.T) {
 	}
 }
 
+// A recheck that meets a configuration on its way waits for it, at either end, and is judged by it: a link stays through
+// a change that isn't about it, as while the first agent that a person starts on another device over it makes their
+// agents repo, and ends with one that takes the caller's key.
+func TestSshDeviceLinkRecheckFollowsConfig(t *testing.T) {
+	for _, atCaller := range []bool{false, true} {
+		for _, isRevoked := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				world := newTestSshDevices(t)
+				interval := world.local.settings.CommandRecheckInterval
+				world.local.registry = NewSshKeyRegistry(newTestSshConfigClient(t, world.net))
+				client := world.server.local.registry.client
+				if atCaller {
+					client = world.local.registry.client
+				}
+				client.position = NewMonitorValue(world.net.n)
+				client.stopped = NewMonitorValue[*ConfigForkError](nil)
+				clock := client.clock.(*testConfigClock)
+				ctx, conn, done := world.connect(t)
+				args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, world.agent.run.Id(), world.sign)
+				if err != nil {
+					t.Fatal(err)
+				}
+				testSshDeviceWaits(ctx, t, clock, interval)
+				client.noteHint(world.net.n + 1)
+				clock.Advance(interval)
+				synctest.Wait()
+				select {
+				case err := <-done:
+					t.Fatalf("at the caller %t: a recheck with a configuration on its way ended the link: %v", atCaller, err)
+				default:
+				}
+				if isRevoked {
+					world.net.mustPost(world.net.sponsorDevice, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{
+						Header: world.net.header(), KeyId: testConfigId("phone ssh").Bytes(),
+					})
+				} else {
+					world.net.admitRemoteHarnessDevice("tablet")
+				}
+				client.position.Set(world.net.n)
+				if !isRevoked {
+					testSshDeviceWaits(ctx, t, clock, interval)
+					testSshDeviceRecheck(ctx, t, clock, interval)
+					args.Link.Close()
+				}
+				<-done
+				args.Link.Close()
+			})
+		}
+	}
+}
+
+// The network's configuration is on its way to the caller as its link's recheck comes, as while the agent that it just
+// launched over the link gets a repo. The check waits for the configuration, which takes nothing from either end, and the
+// link stays.
+func TestSshDeviceLinkStaysWhileTheConfigMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestSshDevices(t)
+		client := newTestSshConfigClient(t, world.net)
+		client.position = NewMonitorValue(world.net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		world.local.registry = NewSshKeyRegistry(client)
+		ctx, conn, done := world.connect(t)
+		args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stays := func(when string) {
+			t.Helper()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				t.Fatalf("%s: the link ended: %v", when, err)
+			default:
+			}
+		}
+		for _, device := range []string{"tablet", "watch"} {
+			client.noteHint(world.net.n + 1)
+			client.clock.(*testConfigClock).Advance(world.local.settings.CommandRecheckInterval)
+			stays("a configuration on its way")
+			world.net.admitRemoteHarnessDevice(device)
+			client.position.Set(world.net.n)
+			stays("the configuration followed")
+		}
+		args.Link.Close()
+		<-done
+	})
+}
+
 // Even after the caller proves its key and sends a valid origin,
 // the endpoint runs no shell, subsystem, forwarding or arbitrary exec.
 func TestSshDeviceEndpointRefusesShellSftpForwards(t *testing.T) {
@@ -490,13 +578,14 @@ func TestSshDeviceSessionCommand(t *testing.T) {
 // it, so a change nobody meant for this link doesn't end it. A change that
 // never comes refuses, and so does one that takes the caller's key.
 func TestSshDeviceGrantFollowsConfig(t *testing.T) {
-	for _, linked := range []bool{false, true} {
-		testSshDeviceGrantFollowsConfig(t, linked)
+	for _, by := range []string{"itself", "a link", "a continuation"} {
+		testSshDeviceGrantFollowsConfig(t, by)
 	}
 }
 
-// The check itself, or the one a link makes for each call where linked.
-func testSshDeviceGrantFollowsConfig(t *testing.T, linked bool) {
+// The check itself, the one that a link makes for each call, or the one that a person's continuation on another device
+// makes before it is sent and once it runs there.
+func testSshDeviceGrantFollowsConfig(t *testing.T, by string) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		world := newTestSshDevices(t)
@@ -509,10 +598,22 @@ func testSshDeviceGrantFollowsConfig(t *testing.T, linked bool) {
 			target: host.device, targetKey: host.signer.PublicKey(),
 		}
 		check := grant.verifyFollowed
-		if linked {
+		switch by {
+		case "a link":
 			link := &sshDeviceLink{}
 			authorize := link.sessionArgs(grant).Authorize
 			check = func(ctx context.Context) error { return authorize(ctx, link, grant.source.Id) }
+		case "a continuation":
+			grant.local = world.local
+			link := &sshDeviceLink{grant: grant, header: HarnessAttachHeader{SidecarId: grant.source.Id, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()}}
+			session := &HarnessRemoteSession{target: grant.target, codec: &HarnessRpcCodec{link: link}}
+			target := HarnessDeviceTarget{Network: net.networkId, Caller: grant.source.Id, Device: grant.target}
+			check = func(ctx context.Context) error {
+				if !target.ownsManagement(ctx, session) {
+					return ErrSshDeviceKeyRefused
+				}
+				return nil
+			}
 		}
 		if err := check(t.Context()); err != nil {
 			t.Fatal(err)

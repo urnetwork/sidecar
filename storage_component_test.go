@@ -307,6 +307,61 @@ func TestStorageComponentOpensTheIslandOnAnothersAnswer(t *testing.T) {
 	}
 }
 
+// A person's storage moves to our servers, and its log goes first (DESIGN 20.5, 11.12). The device asks for the limits as the
+// store at home says that the log went, and shows the storage as hosted on their answer, with no start and no wait for the
+// next interval. An answer that is a few seconds behind the log is asked for again soon. The store here stays open for what
+// still moves.
+func TestStorageReadsHostedAsTheLogGoesToOurServers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		sidecar := newTestStorageSidecar(t, instance, thisId)
+		sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+		var asks atomic.Int32
+		api := newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+			return syntheticResponse(request, http.StatusOK, fmt.Sprintf(`{"tier": "pro", "limits": {}, "storage_hosted": %t}`, 2 < asks.Add(1)), nil), nil
+		}})
+		sidecar.sidecarApi = api
+		sidecar.expectStorageLimits()
+		component := newTestStorageComponent(t, sidecar, false)
+		leg := &sidecarConnectLeg{sidecar: sidecar}
+		if err := leg.addComponent(component); err != nil {
+			t.Fatal(err)
+		}
+		sidecar.leg = leg
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			sidecar.runStorageLimits(ctx, api, component.limitsAnswered)
+		}()
+		defer func() {
+			cancel()
+			<-ended
+		}()
+		requireMode := func(when string, mode StorageMode, askCount int32) {
+			t.Helper()
+			synctest.Wait()
+			if have := sidecar.StorageMode(); have != mode || asks.Load() != askCount || component.Service() == nil {
+				t.Fatalf("%s the storage reads %s after %d questions, open here: %t", when, have, asks.Load(), component.Service() != nil)
+			}
+		}
+		requireMode("before the move", StorageModeIsland, 1)
+		moved := &StorageLogMovedError{Err: &SidecarApiError{Status: http.StatusConflict, Code: storageLogMovedCode}}
+		for range 2 {
+			if !sidecar.hostedRepos().heard(moved) {
+				t.Fatal("the store at home wasn't heard")
+			}
+		}
+		requireMode("on an answer from before the log went", StorageModeIsland, 2)
+		time.Sleep(sidecar.settings.Storage.Device.LimitsFollowInterval)
+		requireMode("on the next answer", StorageModeHosted, 3)
+		time.Sleep(sidecar.settings.Storage.Device.LimitsRefreshInterval - time.Second)
+		requireMode("within the usual interval", StorageModeHosted, 3)
+	})
+}
+
 // A client of the store in use hears it again once the service on this device opened: the mode is known a while before
 // that, and until then the handle can't be reached. After a lock the service is another one, which it hears as well, and
 // it hears nothing more of an answer that changes nothing.

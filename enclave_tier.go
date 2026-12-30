@@ -27,7 +27,7 @@ func enclaveTierOf(policy *ComputePolicy, provider string, label ComputeLabel) M
 }
 
 // The gate of this sidecar's person and network as they stand now, for a use that is no model call. Settings that don't
-// read refuse every tier, as they refuse every model.
+// read refuse every tier, as they refuse every model. It waits while the newest statement's policy is on its way.
 func (self *Sidecar) modelTierGate(ctx context.Context) (*ComputeModelGate, error) {
 	var settings *ModelsKeySettings
 	if self.settings != nil {
@@ -42,6 +42,11 @@ func (self *Sidecar) modelTierGate(ctx context.Context) (*ComputeModelGate, erro
 	if err != nil {
 		return nil, err
 	}
+	return self.modelTierGateOf(ctx, view)
+}
+
+// modelTierGate under view, the network's policy as the caller read it.
+func (self *Sidecar) modelTierGateOf(ctx context.Context, view *ComputePolicyView) (*ComputeModelGate, error) {
 	key, err := self.ModelsKey(ctx)
 	if err != nil {
 		return nil, err
@@ -119,10 +124,16 @@ type enclaveTiers struct {
 	gate   *ComputeModelGate
 }
 
-// What decides an enclave's privacy tier now: the signed policy, and the tiers that are on where that reads.
+// What decides an enclave's privacy tier now: the signed policy, and the tiers that are on where that reads. It is read
+// for a mark in a list alone, on the way of every list, view and session of the person's enclaves, so none of them stands
+// still for a policy that isn't installed yet, or that this release can't install: a new task waits for it.
 func (self *Sidecar) enclaveTiers(ctx context.Context) *enclaveTiers {
 	tiers := &enclaveTiers{policy: self.inferCurrentPolicy()}
-	if gate, err := self.modelTierGate(ctx); err == nil {
+	view, err := self.ComputePolicy()
+	if err != nil {
+		return tiers
+	}
+	if gate, err := self.modelTierGateOf(ctx, view); err == nil {
 		tiers.gate = gate
 	}
 	return tiers

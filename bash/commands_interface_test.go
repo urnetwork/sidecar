@@ -104,9 +104,19 @@ func TestIfconfigRefusesWhatItCannotDo(t *testing.T) {
 			t.Errorf("%s\nstatus %d, printed %q\nsaid %q\nwant %q", script, status, stdout, stderr, want.stderr)
 		}
 	}
-	if stdout, _, status := testInterfaceRun(t, "ifconfig --help; ifconfig --version", shown); status != 0 || !strings.Contains(stdout, "never another interface, address or MAC address of this computer") ||
+	if stdout, _, status := testInterfaceRun(t, "ifconfig --help; ifconfig --version", shown); status != 0 || !strings.Contains(stdout, "never shows another interface, address or MAC address of this computer") ||
 		!strings.Contains(stdout, "\nifconfig (ur bash), as in net-tools 2.10\n") {
 		t.Errorf("status %d, printed %q", status, stdout)
+	}
+	for line := range strings.SplitSeq(interfaceUsage, "\n") {
+		if 80 < len(line) {
+			t.Errorf("%q is long", line)
+		}
+		if option, _, isOption := strings.Cut(strings.TrimPrefix(line, "  "), "  "); isOption && line[2] == '-' {
+			if _, stderr, status := testInterfaceRun(t, "ifconfig "+option, shown); status != 0 {
+				t.Errorf("the help names %s: status %d, said %q", option, status, stderr)
+			}
+		}
 	}
 	// no network, and nobody who could say
 	none := func(context.Context) ([]*Interface, error) { return nil, errors.New("no network") }

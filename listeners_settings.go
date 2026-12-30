@@ -152,6 +152,14 @@ type ListenersSettings struct {
 	// entry's host for every standing device twice, under the head and under the plan; a network with more answers no
 	// plan, never a partial count. Positive.
 	RulePlanDeviceMaxCount int
+	// How long a refusal of access to a blocked entry stands from the asking (listeners_access.go): 1 h, proposed, as
+	// HarnessSettings.ManagementRefusalDuration, so nobody is asked until they give in. Positive.
+	AccessRefusalDuration time.Duration
+	// The most members one answer names who decide about access to an entry: 32, proposed. Positive.
+	AccessDeciderMaxCount int
+	// The most requests for access that wait for an answer at once: 20, proposed, as a teammate's sessions have it.
+	// Positive.
+	AccessWaitingMaxCount int
 	// How long ur daemon's listeners.watch holds a call while List's answer stays as its caller last read it, before it
 	// answers anew (LSTN-M13-14): 25 s, proposed, as agents.watch's (SkillSettings.DaemonWatchWait), under the sdk's
 	// bound of one call. A change a view is told, a file written, a live answer or this device's own list, answers at
@@ -217,6 +225,10 @@ func DefaultListenersSettings() *ListenersSettings {
 		RulePlanMaxCount:       16,
 		RulePlanDeviceMaxCount: 4096,
 
+		AccessRefusalDuration: 1 * time.Hour,
+		AccessDeciderMaxCount: 32,
+		AccessWaitingMaxCount: 20,
+
 		ModelTokenMaxCharCount:       32,
 		ModelDescriptionMaxByteCount: 2 * 1024,
 	}
@@ -253,6 +265,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "MapTimeout", value: self.MapTimeout},
 		{name: "DaemonWatchWait", value: self.DaemonWatchWait},
 		{name: "RulePlanTimeout", value: self.RulePlanTimeout},
+		{name: "AccessRefusalDuration", value: self.AccessRefusalDuration},
 	}
 	for _, duration := range durations {
 		if duration.value <= 0 {
@@ -277,6 +290,8 @@ func (self *ListenersSettings) validate() error {
 		{name: "ModelDescriptionMaxByteCount", value: self.ModelDescriptionMaxByteCount},
 		{name: "RulePlanMaxCount", value: self.RulePlanMaxCount},
 		{name: "RulePlanDeviceMaxCount", value: self.RulePlanDeviceMaxCount},
+		{name: "AccessDeciderMaxCount", value: self.AccessDeciderMaxCount},
+		{name: "AccessWaitingMaxCount", value: self.AccessWaitingMaxCount},
 	}
 	for _, count := range counts {
 		if count.value <= 0 {

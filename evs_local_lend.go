@@ -83,8 +83,10 @@ func (self *EvsLocalRepo) LendStore(ctx context.Context, directory string) (*Evs
 	if err != nil || known {
 		return &EvsLending{Lent: err == nil}, err
 	}
-	// what the store lacks in a pack of the clone's own, what no ref reaches loose, and the packs they came from gone
-	if _, err := self.git.Run(ctx, directory, "repack", "-A", "-d", "-l", "-q"); err != nil {
+	// what the store lacks in a pack of the clone's own, what no ref reaches loose, and the packs they came from gone. git
+	// reads the clone's index for it and asks core.fsmonitor what changed, a program of the clone's own config, which an
+	// agent can write: the daemon runs none of it
+	if _, err := self.git.Run(ctx, directory, "-c", "core.fsmonitor=false", "repack", "-A", "-d", "-l", "-q"); err != nil {
 		return nil, err
 	}
 	return &EvsLending{Lent: true}, nil

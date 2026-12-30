@@ -201,7 +201,9 @@ func (self *Net) AdmissionTier() (*AdmissionTier, error) {
 	tier := &AdmissionTier{Cluster: cluster, Clock: self.clock, Context: self.ctx, NewApi: self.settings.ConfigLogApi, atClose: self.atClose}
 	if tier.NewApi == nil {
 		tier.NewApi = func(clock sidecar.Clock, cluster sidecar.BlobCluster) AdmissionApi {
-			return FakeApiAdmission(NewFakeApi(self.ctx, clock, self.faults, self.barriers, cluster, nil))
+			api := NewFakeApi(self.ctx, clock, self.faults, self.barriers, cluster, nil)
+			api.configSigningKeys = self.apiSigningKeys()
+			return FakeApiAdmission(api)
 		}
 	}
 	if self.settings.ConfigLogSettings != nil {

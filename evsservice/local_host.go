@@ -50,9 +50,9 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	quota := DefaultQuotaGateSettings()
 	quota.OverLimitEveryCheck = true
 	purger := DefaultPurgerSettings()
-	// the person who quits an app that holds the store doesn't wait for the readers' allowance: what the queue loses, the
-	// pass at the store's next open deletes (local_jobs.go)
-	purger.DrainTimeout = 0
+	// a person's app or daemon that closes doesn't wait for the readers' allowance: what isn't due yet is the sweep's, which
+	// a held store runs at each open (registerJobs), and what is due is on this device's own disk
+	purger.DrainTimeout = 1 * time.Second
 	return &LocalEvsHostSettings{
 		Engine: settings, Gate: gate, Quota: quota,
 		Usage: sidecar.DefaultQuotaUsageBatcherSettings(), Purger: purger,
@@ -177,7 +177,7 @@ func (self *LocalEvs) GateCache() *sidecar.AclGateCache {
 	return self.gate
 }
 
-// Drains requests and their pending purges before the holder closes.
+// Drains requests, and the purges that are due, before the holder closes. The next open's sweep takes the others.
 func (self *LocalEvs) Drain() {
 	self.EvsEngine.Drain()
 	self.purger.Drain()

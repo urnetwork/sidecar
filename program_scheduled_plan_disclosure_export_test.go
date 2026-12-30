@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -97,6 +98,30 @@ func (self *PlanRouterForTest) testStandingPlanPreflight(t *testing.T, model str
 	check(false)
 }
 
+// A schedule's call uses the plan only once the person allowed work that nobody started (DESIGN-COMPUTE §30.7): request is
+// refused as that until they do, here on the login itself, as PlanEnd.SetBackground does.
+func (self *PlanRouterForTest) allowBackground(ctx context.Context, t *testing.T, request *InferRequest) {
+	t.Helper()
+	failure := &InferError{}
+	if events, err := self.Infer(ctx, request); events != nil || !errors.As(err, &failure) || failure.Reason != planBackgroundReason {
+		t.Fatalf("a plan nobody allowed for a schedule answered %v", err)
+	}
+	store, err := self.world.router.remotePaths.paths[InferCatalogKindPlan].(*planPath).store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := store.Get(ctx, PlanIdGrok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(ctx, login.RepoId, func(connection *Connection) (*Connection, error) {
+		connection.Plan.Background = true
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Bind a native agent on the real plan router. An earlier preflight or
 // an attached person cannot replace the current signed standing terms.
 func (self *PlanRouterForTest) ScheduledPlanCall(t *testing.T, request *InferRequest) context.Context {
@@ -118,6 +143,7 @@ func (self *PlanRouterForTest) ScheduledPlanCall(t *testing.T, request *InferReq
 	}
 	agent.Run().bindInferRequest(request)
 	self.world.asker.attached[run.root] = true
+	self.allowBackground(ctx, t, request)
 	denied := func(req *InferRequest) {
 		t.Helper()
 		events, err := self.Infer(ctx, req)

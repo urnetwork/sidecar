@@ -98,6 +98,83 @@ func TestPackRefusesAnotherFile(t *testing.T) {
 	}
 }
 
+// A pin says which source of the ur package an app's compiler has, so a toolchain that was made from another one, or whose
+// list doesn't say, gives no pack and no pin.
+func TestPackRefusesAToolchainOfAnotherSource(t *testing.T) {
+	directory := t.TempDir()
+	path := func(name string) string { return filepath.Join(directory, name) }
+	if err := errors.Join(
+		os.CopyFS(path("source"), fstest.MapFS{"ur/ur.go": {Data: []byte("package ur\n")}, "protocol/wire/wire.go": {Data: []byte("package wire\n")}}),
+		os.CopyFS(path("go-apps"), testToolchain(t)),
+		os.Mkdir(path("pin"), 0o755),
+	); err != nil {
+		t.Fatal(err)
+	}
+	const released = "[\n  {\"name\":\"a model\"}\n]\n"
+	if err := os.WriteFile(path("pin/infer_manifest_released.json"), []byte(released), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	made := func(bridgeSum string) error {
+		content, err := os.ReadFile(path("go-apps/manifest.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest := &goapp.ToolchainManifest{}
+		if err := json.Unmarshal(content, manifest); err != nil {
+			t.Fatal(err)
+		}
+		manifest.BridgeSum = bridgeSum
+		if content, err = json.Marshal(manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path("go-apps/manifest.json"), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return run([]string{"-toolchain", path("go-apps"), "-bridge", path("source/ur"), "-out", path("pack"), "-pin", path("pin")})
+	}
+	sum := func() string {
+		bridge, err := sidecar.GoToolchainBridgeSum(os.DirFS(path("source/ur")), os.DirFS(path("source/protocol/wire")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bridge
+	}
+	refused := func(what string, bridgeSum string) {
+		if err := made(bridgeSum); err == nil {
+			t.Errorf("%s: a pack was made", what)
+		}
+		content, err := os.ReadFile(path("pin/infer_manifest_released.json"))
+		if err != nil || string(content) != released {
+			t.Errorf("%s: the released files are %s, %v", what, content, err)
+		}
+		for _, name := range []string{"pack", "pin/go_toolchain_pack.json", "pin/go_toolchain_pack_index.json"} {
+			if _, err := os.Stat(path(name)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: %s is there: %v", what, name, err)
+			}
+		}
+	}
+	refused("a list that names no source", "")
+	before := sum()
+	for _, changed := range []string{"source/ur/ur.go", "source/protocol/wire/wire.go"} {
+		if err := os.WriteFile(path(changed), []byte("package changed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		refused(changed+" changed since", before)
+		before = sum()
+	}
+	if err := made(before); err != nil {
+		t.Fatalf("a toolchain of this source: %v", err)
+	}
+	pin := &sidecar.GoToolchainPin{}
+	content, err := os.ReadFile(path("pin/go_toolchain_pack.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(content, pin); err != nil || pin.BridgeSum != before {
+		t.Errorf("the pin is %s, %v, of the source %s", content, err, before)
+	}
+}
+
 // The list of released files gets the pack once and stays a list, and the api's folder has all that its store reads.
 func TestPackIsNamedAndPlaced(t *testing.T) {
 	directory := t.TempDir()

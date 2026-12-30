@@ -210,6 +210,9 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 	if due, err := world.sidecar.ForwardingSetupDue(identity.NetworkId); err != nil || due != ForwardingSetupNoneLive {
 		t.Fatalf("before any setup: %q %v", due, err)
 	}
+	if delegationId, _, err := world.sidecar.forwardingReaderKey(identity.NetworkId); err != nil || delegationId != nil {
+		t.Fatalf("a key to keep before any setup: %x, %v", delegationId, err)
+	}
 	keys := testForwardingKeys("first")
 	handOff, err := world.sidecar.SetUpForwarding(ctx, identity.NetworkId, keys)
 	if err != nil {
@@ -258,6 +261,16 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 	}
 	if due, err := world.sidecar.ForwardingSetupDue(identity.NetworkId); err != nil || due != ForwardingSetupNotDue {
 		t.Errorf("after the setup: %q %v", due, err)
+	}
+	// the key upkeep keeps the same key at gkm, whatever store that is by then
+	world.sidecar.networkId = &identity.NetworkId
+	upkeep, err := world.sidecar.GkmUpkeepArgs(&gkmTestUpkeepApi{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delegationId, readerKey, err := upkeep.forwardingKey(); err != nil || !bytes.Equal(delegationId, live.GetDelegationId()) ||
+		!bytes.Equal(readerKey, keys.GetReaderXwingPublicKey()) {
+		t.Errorf("the upkeep keeps the key %x of Delegation %x, %v", readerKey, delegationId, err)
 	}
 
 	// no key of the sidecar's rides the hand-off, and its token reaches no log line

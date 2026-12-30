@@ -30,13 +30,3 @@ func (self *FakeApi) handleSigningKey(writer http.ResponseWriter, request *http.
 		fakeApiWriteJson(writer, http.StatusOK, map[string]any{"signing_key": publicKey})
 	}
 }
-
-// Has this api hold publicKey, as api holds the key of each device that it let into a log: for a log whose entries another
-// FakeApi of the same store took.
-func (self *FakeApi) KeepSigningKey(publicKey []byte) error {
-	self.stateLock.Lock()
-	store := self.configSigningKeysWithLock()
-	self.stateLock.Unlock()
-	_, err := store.Keep(publicKey)
-	return err
-}

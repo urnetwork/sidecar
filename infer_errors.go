@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"unique"
 )
 
@@ -108,6 +109,8 @@ type InferError struct {
 	planWait bool
 	// A plan's limit alone; nil for any other. By pointer, so that errors stay comparable.
 	planLimit *inferPlanLimit
+	// The device's own budget that has no room for the call, and what is left of it; nil for any other. By pointer too.
+	exceeded *ComputeBudgetExceededError
 	// The call cost nothing: its path sent nothing, or was refused unpaid. Only a provider key's path says so.
 	unspent bool
 	// The broker or the provider had taken the request and did not refuse it, so the call may have been charged though no
@@ -240,6 +243,25 @@ func inferMaybeCharged(err error) error {
 	charged := inferErrorOf(err).clone()
 	charged.taken = true
 	return charged
+}
+
+// Whether a call's failure stays until somebody does something about it, so that asking again helps nobody. A selection that
+// changed before the call was sent is built again by the loop, another call's end frees what it held, and what this device
+// could not read just now may read a moment later.
+func HarnessTrialFailureStays(failure *InferError) bool {
+	if failure == nil {
+		return false
+	}
+	switch failure.Code {
+	case InferErrorModelRefused:
+		return !slices.Contains([]string{inferRefusedRuleSelectionChanged, InferRefusedRuleConnection, InferRefusedRuleSource, inferRefusedRuleKeyUnread}, failure.Reason)
+	case InferErrorInsufficientQuota:
+		return failure.Reason != InferQuotaReasonHeld
+	case InferErrorPlanLimit, InferErrorPlanNotAllowed, InferErrorPaused, InferErrorDisclosureRequired, InferErrorServiceModel,
+		InferErrorTeeUnverified, InferErrorKeyLimit, InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
+		return true
+	}
+	return false
 }
 
 // The error in err of a call that may have been paid, nil for any other.

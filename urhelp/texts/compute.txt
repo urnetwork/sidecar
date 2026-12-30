@@ -1,0 +1,26 @@
+ur compute: credit for models and enclaves, and what it goes to
+
+Your network's balance, in US dollars, pays for models that run elsewhere, for
+enclaves, web search and stored files. Models on your own devices are free. You
+fill it with a monthly plan, by buying credit, or by a code, and budgets keep
+each agent within limits. Paying happens on a page in your browser; ur never
+takes a card.
+
+Options:
+  --device  sign in with a code that you type on another device, where ur has to
+      know that it's you, and not in this computer's browser
+
+Examples:
+  ur compute status
+      the balance, and what is set aside
+  ur compute spend --by=model
+      what each model cost
+  ur compute buy 25
+      25 dollars of credit, on a page in your browser
+  ur compute budget
+      what each agent may spend, and what is left
+
+See also:
+  ur models
+  ur enclave
+  ur pro

@@ -251,21 +251,28 @@ func TestMailForwardDueTriedUnderAClockAheadGoesOn(t *testing.T) {
 }
 
 // What is due ends: a message no push filed after DueAbsentTimeout, and one no try could decide after DueLifetime, late
-// news being sent to nobody. Mail to a name is due only until its try, which finds nothing set to forward it, and a file
-// that does not decode goes.
+// news being sent to nobody. The member's own mail to a name alias is due until it is judged, which may be forwarded whole
+// (owner decision 1593); a group's never is, and a file that does not decode goes.
 func TestMailForwardDueEnds(t *testing.T) {
 	world, label, clock, args := newTestMailForwardDueWorld(t)
 	burner := "shop@" + label + ".acme.root.example"
 	settings := world.client.forwardSettings()
 	entries := len(testMailSendOutbox(t, world))
 	named := testMailForwardIngested(t, world, testMailIngestRecipient, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, "")
+	grouped := *named
+	grouped.RepoId = NewId()
+	args.filing(&grouped)
+	if count := testMailForwardDueCount(t, world.client); count != 0 {
+		t.Fatalf("%d due of a group's mail to a name", count)
+	}
 	args.filing(named)
 	if count := testMailForwardDueCount(t, world.client); count != 1 {
-		t.Fatalf("%d due of mail to a name before its try", count)
+		t.Fatalf("%d due of the member's mail to a name", count)
 	}
+	// the forwarding names a burner alone, so the name's mail goes nowhere
 	args.Message(named)
-	if count := testMailForwardDueCount(t, world.client); count != 0 {
-		t.Fatalf("%d due of mail to a name that nothing forwards", count)
+	if count := testMailForwardDueCount(t, world.client); count != 0 || len(testMailSendOutbox(t, world)) != entries {
+		t.Fatalf("%d due of mail to a name that isn't forwarded, %d entries of %d", count, len(testMailSendOutbox(t, world)), entries)
 	}
 
 	absent := testMailForwardIngested(t, world, burner, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, "")

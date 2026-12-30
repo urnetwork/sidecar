@@ -79,6 +79,9 @@ func (self *testUpgradeStore) ServeHTTP(writer http.ResponseWriter, request *htt
 	switch {
 	case strings.HasSuffix(request.URL.Path, "/objects"):
 		reply(http.StatusOK, &protocol.EvsObjectsReply{Objects: self.objects})
+	case strings.HasSuffix(request.URL.Path, "/refs"):
+		writer.Header().Set(EvsMigrationRefsNextHeader, EvsMigrationRefsEnd)
+		reply(http.StatusOK, &protocol.EvsRefsReply{Format: EvsRepoFormat1, All: true})
 	case strings.HasSuffix(request.URL.Path, "/move"):
 		body, _ := io.ReadAll(request.Body)
 		move := &protocol.EvsMoveRequest{}

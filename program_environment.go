@@ -15,6 +15,10 @@ func ProgramEnvironment() []string {
 	return programEnvironment(os.Environ())
 }
 
+// The environment entry that keeps a git, and every program it starts, to repositories on this computer: git allows no
+// other transport under it, whatever its configuration says.
+const GitLocalOnlyEnvironment = "GIT_ALLOW_PROTOCOL=file"
+
 // The rule itself: APPDIR is where the AppImage is mounted, and names of folders below it go.
 func programEnvironment(environment []string) []string {
 	bundle := ""

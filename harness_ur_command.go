@@ -44,6 +44,8 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "folder read", usage: "<folder> <path> [--to <path>]", tool: HarnessToolFolderRead, positionals: "folder path"},
 		{name: "folder write", usage: "<folder> <path> [--from <path>] (contents in stdin)", tool: HarnessToolFolderWrite, positionals: "folder path", input: "content"},
 		{name: "folder delete", usage: "<folder> <path>", tool: HarnessToolFolderDelete, positionals: "folder path"},
+		{name: "go build", usage: "<folder>", tool: HarnessToolGoBuild, positionals: "path"},
+		{name: "go run", usage: "<folder> --sha256 <hash> [--timeout-s <n>]", tool: HarnessToolGoRun, positionals: "path"},
 		{name: "record query", usage: "<log>", tool: "record_query", positionals: "log"},
 		{name: "record append", usage: "<kind> (text in stdin)", tool: "record_append", positionals: "kind", input: "text"},
 		{name: "mail list", usage: "[--unread] [--alias <address>]", tool: HarnessToolMailList},
@@ -61,12 +63,12 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "agents find", usage: "<task>", tool: AgentToolFind, positionals: "task"},
 		{name: "agents inbox", tool: AgentToolInbox},
 		{name: "agents summary", usage: "<text>", tool: AgentToolSummary, positionals: "text"},
-		{name: "agents register", usage: "[name]", tool: AgentToolRegister, positionals: "name"},
+		{name: "agents register", usage: "[<name>]", tool: AgentToolRegister, positionals: "name"},
 		{name: "agents close", usage: "<thread>", tool: AgentToolClose, positionals: "thread"},
 		{name: "agents wait", usage: "<agent>", tool: HarnessToolAgentWait, positionals: "agent"},
 		{name: "agents stop", usage: "<agent>", tool: HarnessToolAgentStop, positionals: "agent"},
 		{name: "harness ls", usage: "[--enclave <name>] [--live] [--untrusted <withhold|include>]", tool: "harness_list"},
-		{name: "harness models", usage: "[model]", tool: "harness_models", positionals: "model"},
+		{name: "harness models", usage: "[<model>]", tool: "harness_models", positionals: "model"},
 		{name: "harness runs", usage: "[--agent <label or id>] [--size]", tool: harnessToolRuns},
 		{name: "listeners", tool: ListenersToolName},
 		{name: "connections ls", tool: "connections_list"},
@@ -87,6 +89,36 @@ func harnessUrCommands() []harnessUrCommand {
 // A stable help line that never includes untrusted input.
 func (self harnessUrCommand) help() string {
 	return strings.TrimSpace("ur " + self.name + " " + self.usage)
+}
+
+// Whether word asks for a command's help.
+func harnessAsksHelp(word string) bool {
+	return word == "-h" || word == "--help" || word == "-?" || word == "--?"
+}
+
+// words as ur help's own, where they are a command and then what asks for its help. rg and grep, and the commands of git
+// and jj, answer that themselves.
+func harnessHelpWords(words []string) []string {
+	last := len(words) - 1
+	if last < 0 || !harnessAsksHelp(words[last]) {
+		return words
+	}
+	command := strings.Join(words[:last], " ")
+	if command != "" && (command == "rg" || command == "grep" ||
+		!slices.ContainsFunc(harnessUrCommands(), func(known harnessUrCommand) bool { return known.name == command })) {
+		return words
+	}
+	return append([]string{"help"}, words[:last]...)
+}
+
+// What ur help tells of the one command: its text, or its usage line.
+func (self *Harness) commandText(command harnessUrCommand) string {
+	if self.settings.CommandText != nil {
+		if text := self.settings.CommandText(strings.Fields(command.name), command.help()); text != "" {
+			return strings.TrimRight(text, "\n")
+		}
+	}
+	return command.help()
 }
 
 // Parse a single line into literal words. Quotes group words and backslash escapes a single literal. Refuse
@@ -333,7 +365,7 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 			fields[self.input] = *stdin
 		}
 	}
-	if strings.HasPrefix(self.name, "evs ") && schema.properties["repo"] != nil {
+	if (strings.HasPrefix(self.name, "evs ") || strings.HasPrefix(self.name, "go ")) && schema.properties["repo"] != nil {
 		if err := harness.urEvsFields(ctx, self.name, fields); err != nil {
 			return nil, err
 		}

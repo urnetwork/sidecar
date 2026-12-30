@@ -45,6 +45,20 @@ func testInstallHookLog(t *testing.T) *testHookLog {
 	return log
 }
 
+// The privacy harness refuses to look for a secret of fewer than 16 bytes, which stand in other bytes by chance: an IV of
+// 12 or a salt of 4 handed to the hook fails every world it is used in, and hides nothing its key does not.
+func (self *testHookLog) checkLengths(t *testing.T) {
+	t.Helper()
+	const minByteCount = 16
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for kind, secret := range self.kindSecrets {
+		if len(secret) < minByteCount {
+			t.Errorf("%s reached the hook with %d bytes", kind, len(secret))
+		}
+	}
+}
+
 func TestHooksSeeEveryTls13Secret(t *testing.T) {
 	log := testInstallHookLog(t)
 	pair := testHandshake(t, &tls.Config{
@@ -58,9 +72,7 @@ func TestHooksSeeEveryTls13Secret(t *testing.T) {
 		"tls13_shts":       result.shts,
 		"tls13_ms":         result.masterSecret,
 		"tls13_client_key": result.clientKey,
-		"tls13_client_iv":  result.clientIv,
 		"tls13_server_key": result.serverKey,
-		"tls13_server_iv":  result.serverIv,
 	} {
 		if !bytes.Equal(log.kindSecrets[kind], secret) {
 			t.Errorf("%s: hooked %x, want %x", kind, log.kindSecrets[kind], secret)
@@ -68,13 +80,13 @@ func TestHooksSeeEveryTls13Secret(t *testing.T) {
 	}
 	for _, kind := range []string{
 		"tls_ecdhe_private", "tls_ecdhe_shared", "tls13_chts", "tls13_cats", "tls13_sats",
-		"tls13_client_handshake_key", "tls13_client_handshake_iv",
-		"tls13_server_handshake_key", "tls13_server_handshake_iv",
+		"tls13_client_handshake_key", "tls13_server_handshake_key",
 	} {
 		if len(log.kindSecrets[kind]) == 0 {
 			t.Errorf("%s was never hooked", kind)
 		}
 	}
+	log.checkLengths(t)
 	for _, name := range []string{"tls.handshake.before", "tls.handshake.after"} {
 		if !slices.Contains(log.names, name) {
 			t.Errorf("barrier %s never reached", name)
@@ -88,9 +100,27 @@ func TestHooksSeeWhatTheEdgeHolds(t *testing.T) {
 	fixture := testBdatGateCapture(t, testTlsLegs()[0])
 	log := testInstallHookLog(t)
 	fixture.replayHandshake(t, fixture.gate(&testFixedVerifier{}))
-	for _, kind := range []string{"edge_shts", "edge_server_handshake_key", "edge_server_handshake_iv"} {
+	for _, kind := range []string{"edge_shts", "edge_server_handshake_key"} {
 		if len(log.kindSecrets[kind]) == 0 {
 			t.Errorf("%s was never hooked", kind)
+		}
+	}
+	log.checkLengths(t)
+}
+
+// A device measures itself in any world that has mail, so what a measure hands the hook has to be what the privacy harness
+// can look for.
+func TestHooksSeeTheKeysOfAMeasure(t *testing.T) {
+	for version, suite := range map[uint16]uint16{tlsVersion13: tls.TLS_AES_128_GCM_SHA256, tlsVersion12: tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256} {
+		log := testInstallHookLog(t)
+		if _, _, err := newMeasureSession(version, suite, nil); err != nil {
+			t.Fatal(err)
+		}
+		log.checkLengths(t)
+		for _, kind := range []string{"measure_client_key", "measure_server_key"} {
+			if len(log.kindSecrets[kind]) == 0 {
+				t.Errorf("version %x: %s was never hooked", version, kind)
+			}
 		}
 	}
 }
@@ -106,14 +136,13 @@ func TestHooksSeeEveryTls12Secret(t *testing.T) {
 	for kind, secret := range map[string][]byte{
 		"tls12_master_secret": result.masterSecret,
 		"tls12_client_key":    result.clientKey,
-		"tls12_client_salt":   result.clientIv,
 		"tls12_server_key":    result.serverKey,
-		"tls12_server_salt":   result.serverIv,
 	} {
 		if !bytes.Equal(log.kindSecrets[kind], secret) {
 			t.Errorf("%s: hooked %x, want %x", kind, log.kindSecrets[kind], secret)
 		}
 	}
+	log.checkLengths(t)
 }
 
 func TestAServerRecordDuringVerificationHoldsTheMessage(t *testing.T) {

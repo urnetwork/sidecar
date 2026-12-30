@@ -103,6 +103,7 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 		{name: "no terminal", channel: sidecar.ApprovalChannelUnlock, noTerminal: true, stdout: command + " on this computer"},
 		{name: "json", channel: sidecar.ApprovalChannelUnlock, json: true, stdout: approvalId.String()},
 		{name: "another device approves", stdout: command + " on another approval-capable device"},
+		{name: "no presence key", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, stdout: command + " on another approval-capable device"},
 		{name: "not among the requests", channel: sidecar.ApprovalChannelUnlock, other: true, stdout: command + " on this computer or another device that can approve it"},
 	} {
 		client := newTestUrMailTerminalClient()
@@ -116,6 +117,8 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 			testUrMailTerminalTarget: testUrMailTerminalTarget{client: client},
 			requests:                 []*sidecar.SidecarRequestItem{testUrOwnRequestItem(t, listed, test.channel)},
 		}
+		// the terminal would show a question and wait for its answer
+		target.requests[0].KeyMissing = test.channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
 		unlocks := 0
 		cli, terminal := startTestUrMailTerminalOn(t, target, []*sidecar.DaemonMethod{testUrUnlockMethod(test.refused, &unlocks, func() {
 			client.stateLock.Lock()
@@ -138,7 +141,7 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 		if (made || test.stdout == "") && stdout != test.stdout || !strings.Contains(stdout, test.stdout) || !strings.Contains(stderr, test.stderr) || !made && strings.Contains(stdout, "@") {
 			t.Errorf("%s: printed %q and %q", test.name, stdout, stderr)
 		}
-		if shown := terminal.tty.written.String(); (0 < test.unlocks) != strings.Contains(shown, "code 7F3KQM") {
+		if shown := terminal.tty.written.String(); (0 < test.unlocks) != strings.Contains(shown, "code 7F3KQM") || test.unlocks == 0 && shown != "" {
 			t.Errorf("%s: the terminal showed %q", test.name, shown)
 		}
 	}
@@ -174,6 +177,26 @@ func TestUrMailAddressAddWaitsUntilItsOwnWritesAreRead(t *testing.T) {
 		if unlocks != 1 || seen != (code == urExitOk) || seen != (stdout == "bo@acme.root.example\n") || seen == strings.Contains(stderr, "Run the same command again") {
 			t.Errorf("%s: exit %d, %d unlocks: %q %q", name, code, unlocks, stdout, stderr)
 		}
+	}
+}
+
+// ur says to approve a request and to run the command again. Run at once after the yes, the command still answers the same
+// request for a moment, and the request is on no list any more: the command goes on as soon as the daemon has read the yes,
+// makes the address once, and names no approval to give.
+func TestUrMailAddressAddGoesOnAfterAnApprovalAMomentAgo(t *testing.T) {
+	approvalId := sidecar.Id{0x5a, 13}
+	client := newTestUrMailTerminalClient()
+	client.pending, client.unseen = &approvalId, 3
+	client.setStatus(&sidecar.MailClientStatus{Enabled: true})
+	cli, terminal := startTestUrMailTerminalOn(t, &testUrApproveHereTarget{testUrMailTerminalTarget: testUrMailTerminalTarget{client: client}}, nil)
+	// a script repeats the command as well as a person does
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
+	// far longer than three calls take
+	cli.settings.ApprovalSeenWait = 5 * time.Second
+	code := cli.main(t.Context(), []string{"ur", "mail", "address", "add", "bo"})
+	stdout, stderr := terminal.output()
+	if code != urExitOk || stdout != "bo@acme.root.example\n" || strings.Contains(stderr, "ur approve") || !slices.Equal(client.created, []string{"bo"}) {
+		t.Fatalf("exit %d, made %v: %q %q", code, client.created, stdout, stderr)
 	}
 }
 

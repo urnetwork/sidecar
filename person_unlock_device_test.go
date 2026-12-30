@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -223,6 +224,41 @@ func TestAYesIsJudgedAgainAfterThePrompt(t *testing.T) {
 	if rpcErr == nil || !strings.Contains(rpcErr.Message, ErrSidecarApprovalUnknown.Error()) || strings.Contains(rpcErr.Message, ErrSidecarActPresence.Error()) ||
 		len(world.unlock.shown()) != 1 || len(world.deltaApi.postsSoFar()) != 0 || world.heldCount() != 0 {
 		t.Errorf("%v after %d prompts, with %d statements and %d acts held", rpcErr, len(world.unlock.shown()), len(world.deltaApi.postsSoFar()), world.heldCount())
+	}
+}
+
+// A computer that can't ask shows no prompt, so its person lets in as many devices at one sitting as they have, and the
+// limit still counts each prompt that is shown.
+func TestAComputerThatCantAskCountsNoPrompt(t *testing.T) {
+	settings := DefaultPersonUnlockSettings()
+	for reason := range personUnlockNone {
+		unlock := &testRecoveryUnlock{answer: func(ctx context.Context) error { return &PersonUnlockRefusal{Reason: reason} }}
+		desk := NewPersonUnlockDesk(unlock, &testConfigClock{now: time.UnixMilli(1_800_000_000_000)}, nil)
+		ask := func() PersonUnlockReason {
+			err := desk.Ask(t.Context(), &PersonUnlockPrompt{Purpose: PersonUnlockKeyAdd, Network: "a network"})
+			if refusal := (*PersonUnlockRefusal)(nil); errors.As(err, &refusal) {
+				return refusal.Reason
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ""
+		}
+		for at := range 2 * settings.PromptMaxCount {
+			if refused := ask(); refused != reason {
+				t.Fatalf("%s: asking %d was refused with %q", reason, at, refused)
+			}
+		}
+		// the computer can ask from now on, all within the same moment
+		unlock.setAnswer(nil)
+		for at := range settings.PromptMaxCount {
+			if refused := ask(); refused != "" {
+				t.Fatalf("%s: prompt %d was refused with %q", reason, at, refused)
+			}
+		}
+		if refused := ask(); refused != PersonUnlockTooMany {
+			t.Errorf("%s: past the limit: %q", reason, refused)
+		}
 	}
 }
 

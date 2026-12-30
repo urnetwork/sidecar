@@ -5,7 +5,9 @@
 // CallContext names, where this release holds it, and checked against its request_sha256.
 //
 //	path       from the call's input node to its root, into another run where a parent link crosses (§24.7), that run
-//	           read through OtherRun
+//	           read through OtherRun. What the path stands on is what a continuation may start from: the node it enters
+//	           the other run at judged, and none above it that nobody checked, or it reads unverifiable. What the other
+//	           run holds beside the path, after that node above all, says nothing of the call
 //	renderer   this release's renderers alone (session_render.go): a call naming one this build does not hold, an
 //	           earlier release's or a later one's, reads unverifiable, Why naming it, and never alarms. No release keeps
 //	           another's renderers to check its calls again, so a call made before the last upgrade is shown but not
@@ -82,8 +84,8 @@ type SessionRebuildArgs struct {
 	// The call's run, opened (SessionReader.Open).
 	Run  *SessionRunView
 	Call *SessionReadCall
-	// Another run opened, where a parent link crosses into it (§24.7); nil reads none, and the path stops there
-	// unverifiable.
+	// Another run opened, where a parent link crosses into it (§24.7), by SessionReader.OpenChecked, since the run may
+	// go on past that link with what nobody checked; nil reads none, and the path stops there unverifiable.
 	OtherRun func(ctx context.Context, runId Id) (*SessionRunView, error)
 	// MAILCAL's presence check; nil leaves a mail node's messages unasked, the node read by its reference alone.
 	Mail SessionMailPresence
@@ -175,6 +177,8 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 	tail := []*SessionRebuiltNode{}
 	view := args.Run
 	nodeId := recordIdOf(call.GetInputNodeId())
+	// the next node is the one the path enters another run at
+	entered := false
 	for {
 		if visited[visit{runId: view.RunId, nodeId: nodeId}] {
 			// a path that comes back on itself, which no chain of hashes allows
@@ -189,6 +193,13 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 			missingNode = true
 			break
 		}
+		if !sessionRebuildJudged(view, node, entered) {
+			tail = append(tail, &SessionRebuiltNode{RunId: view.RunId, EntryId: node.EntryId, NodeId: nodeId, State: node.State,
+				Check: SessionCheckUnverifiable, Why: ErrSessionRunUnchecked.Error(), Untrusted: node.Untrusted})
+			missingNode = true
+			break
+		}
+		entered = false
 		steps = append(steps, &sessionRebuildStep{view: view, node: node})
 		body := node.Body
 		parentId := body.GetParentNodeId()
@@ -209,7 +220,7 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 				missingNode = true
 				break
 			}
-			view = other
+			view, entered = other, true
 		}
 	}
 	// root first
@@ -379,11 +390,25 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 	return rebuilt, nil
 }
 
+// Whether the path may stand on the node, as a continuation may (sessionContinueJudged): its writer's right judged, its
+// item's too where it reads another node's, or vouched for by a later entry above the one it entered the run at.
+func sessionRebuildJudged(view *SessionRunView, node *SessionReadNode, entered bool) bool {
+	stands := func(right RecordEntryRight) bool {
+		return right == RecordEntryRightJudged || !entered && right == RecordEntryRightVouched
+	}
+	itemNode, ok := view.itemOf(node)
+	return stands(node.Right) && (!ok || stands(itemNode.Right))
+}
+
 // A node a rebuild's path names that its run's view does not hold (CTXH-M11-05; §24.10's after row): erased where every
 // node of the run this device does not hold is erased, so the node can be none other, as a fork's path reads once its
 // source run is erased; else unverifiable, its body away (withheld, dropped, not fetched). Never an alarm.
 func sessionRebuildMissing(view *SessionRunView, nodeId Id) *SessionRebuiltNode {
 	missing := &SessionRebuiltNode{RunId: view.RunId, NodeId: nodeId, Check: SessionCheckUnverifiable, Why: "a node whose body is not held"}
+	if view.leftOut {
+		missing.Why = "a node not checked on this device, or whose body is not held"
+		return missing
+	}
 	erased := 0
 	for _, read := range view.Nodes {
 		switch {

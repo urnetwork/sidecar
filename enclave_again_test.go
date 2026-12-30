@@ -104,8 +104,12 @@ func (self *testEnclaveAgain) Decide(ctx context.Context, canonical []byte) (*br
 
 // One room, saved as admitted with the terms the launch carries.
 func (self *testEnclaveAgain) Run(ctx context.Context, review EnclaveLaunchReview, canonical []byte, effectKey []byte) ([]byte, error) {
+	EnclaveSellerAsked(ctx)
 	if self.making != nil {
 		<-self.making
+	}
+	if self.runErr != nil {
+		return nil, self.runErr
 	}
 	func() {
 		self.stateLock.Lock()
@@ -236,6 +240,38 @@ func (self *testEnclaveAgain) ends(t *testing.T, id Id, state string) *EnclaveAg
 	}
 }
 
+// An enclave made a moment ago, stopped and started again is no launch under way: once it is removed, no list shows it as
+// one that is being made, and its name is free.
+func TestEnclaveStartedAgainIsNoLaunchUnderWay(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	offer := test.offer(t, "")
+	start, err := test.launch.Again(t.Context(), *offer, SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.decisions <- true
+	test.ends(t, start.EnclaveId, EnclaveStartMade)
+
+	test.quote.StoppedIncarnation = 1
+	spec := EnclaveLaunchSpec{Name: offer.Name, StartId: start.EnclaveId}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.EnclaveId != start.EnclaveId || review.Incarnation != 2 {
+		t.Fatalf("the start's review %+v, %v", review, err)
+	}
+	test.decisions <- true
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if counts := test.counts(); counts != [3]int{2, 0, 2} {
+		t.Fatalf("filed, taken back and made %v", counts)
+	}
+	// no settings file holds a removed one
+	if cards := test.launch.startCards(nil, ""); len(cards) != 0 {
+		t.Fatalf("listed after its removal: %+v", cards[0])
+	}
+}
+
 // The first time opens the form, and so does everything that isn't an enclave this person made and that came up: an
 // agent's, one never admitted, the network's indexer. A tap files nothing then.
 func TestNewEnclaveNeedsTheFormTheFirstTime(t *testing.T) {
@@ -309,6 +345,36 @@ func TestNewEnclaveMakesTheNextOnTheSameTerms(t *testing.T) {
 	}
 	if next := test.offer(t, ""); next.Name != "build-box-3" {
 		t.Fatal("next name", next.Name)
+	}
+}
+
+// A start that failed at the seller is among the cards for a while, so that the person sees what became of their tap. No
+// settings file holds it and nobody could remove it, so it leaves the list by itself.
+func TestNewEnclaveThatFailedLeavesTheList(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	test.runErr = ErrEnclaveNoProvider
+	clock := test.launch.device.clock.(*mailReceiverTestClock)
+	start, err := test.launch.Again(t.Context(), *test.offer(t, ""), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.decisions <- true
+	test.ends(t, start.EnclaveId, EnclaveStartFailed)
+	for _, at := range []struct {
+		name  string
+		after time.Duration
+		cards int
+	}{
+		{name: "as it failed", cards: 1},
+		{name: "at the last moment", after: enclaveStartKeptFor - time.Millisecond, cards: 1},
+		{name: "past it", after: time.Millisecond},
+	} {
+		clock.Advance(at.after)
+		cards := test.launch.startCards(nil, "")
+		if len(cards) != at.cards || at.cards == 1 && (cards[0].EnclaveId != start.EnclaveId || cards[0].State != EnclaveStartFailed) {
+			t.Fatalf("%s: cards %+v", at.name, cards)
+		}
 	}
 }
 
@@ -520,6 +586,22 @@ func TestNewEnclaveTakenBack(t *testing.T) {
 	}
 	if counts := test.counts(); counts != [3]int{2, 1, 1} {
 		t.Fatal(counts)
+	}
+}
+
+// The seller says no once the tap is approved. Nobody waits for the tap's end any more, so the list says that it failed.
+func TestNewEnclaveTheSellerRefusedIsListed(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	test.runErr = &EnclaveCapacityError{}
+	start, err := test.launch.Again(t.Context(), *test.offer(t, ""), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.decisions <- true
+	test.ends(t, start.EnclaveId, EnclaveStartFailed)
+	if cards := test.launch.startCards(nil, start.Name); len(cards) != 1 || cards[0].State != EnclaveStartFailed {
+		t.Fatalf("the list shows %+v", cards)
 	}
 }
 

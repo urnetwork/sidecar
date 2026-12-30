@@ -1,0 +1,15 @@
+ur admin idp repair require off: let the Team sign in without its provider
+
+For an Owner whom the provider keeps out. You sign in your own way on the
+terminal, and after your yes everybody can do the same again. The provider stays
+connected, and you can require it later: ur admin idp require on.
+
+Examples:
+  ur admin idp repair require off
+      lets everybody sign in their own way
+  ur admin idp repair require off --network=plum-home
+      the same, where you are in several Teams
+
+See also:
+  ur admin idp repair
+  ur admin idp require

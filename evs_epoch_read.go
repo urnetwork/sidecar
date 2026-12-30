@@ -966,22 +966,54 @@ func (self *EvsRepo) listingAt(ctx context.Context, refId Id, directory string) 
 		return nil, err
 	}
 	defer result.objects.close()
+	return self.listingRead(ctx, refId, result, 0)
+}
+
+// The listing of the directory that result reads at index, opened and cached: listingAt's, once it is read.
+func (self *EvsRepo) listingRead(ctx context.Context, refId Id, result *evsReadResult, index int) (*evsListedDirectory, error) {
 	listing := &evsListedDirectory{headVersion: result.head.Version, headChain: result.head.Chain}
-	verified := result.replies[0]
+	verified := result.replies[index]
 	switch {
 	case verified.Base != nil:
 		return nil, ErrEvsOverlayBase
 	case verified.Removal != nil || verified.Absent || verified.Entry == nil:
 	case verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY):
 	default:
-		opened, err := self.openListing(ctx, result, 0)
+		opened, err := self.openListing(ctx, result, index)
 		if err != nil {
 			return nil, err
 		}
 		listing = newEvsListedDirectory(result.head, opened)
 	}
-	self.client.epochs.cacheListing(self.repoId, refId, directory, listing, self.client.settings.ListingCacheCount)
+	self.client.epochs.cacheListing(self.repoId, refId, result.paths[index].path, listing, self.client.settings.ListingCacheCount)
 	return listing, nil
+}
+
+// Has the cache hold the listings of directories, ReadMaxPathCount of them at most, at the ref's head: those it lacks
+// are read together, for a caller that asks listingAt for each of them next.
+func (self *EvsRepo) listingsAhead(ctx context.Context, refId Id, directories []string) error {
+	state := self.client.refEpochState(self.repoId, refId)
+	paths := []*evsReadPath{}
+	for _, directory := range directories {
+		if state == nil || self.client.epochs.cachedListing(self.repoId, refId, state.version, directory) == nil {
+			paths = append(paths, &evsReadPath{path: directory})
+		}
+	}
+	if len(paths) < 2 || self.client.settings.ListingCacheCount < len(directories) {
+		// listingAt's own read does as well, and a cache this small would not hold them
+		return nil
+	}
+	result, err := self.readPaths(ctx, refId, paths, false)
+	if err != nil {
+		return err
+	}
+	defer result.objects.close()
+	for index := range paths {
+		if _, err := self.listingRead(ctx, refId, result, index); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A path's row and the head version of its parent's verified listing. A nil row proves absence at that version.
@@ -1193,13 +1225,14 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		path.names = names
 	}
 	reseedCount := self.client.pins.reseedCount(self.repoId, refId)
-	// each path's record, and the floor it and the cached listings give, as the store holds them now
+	// each path's record, and the floor it, the cached listings and the walk's earlier reads give, as the store holds
+	// them now
 	loadRecords := func() error {
 		for _, path := range paths {
 			if path.token != nil {
 				continue
 			}
-			path.record, path.floor, path.more, path.moreAsked = nil, 0, nil, false
+			path.record, path.floor, path.more, path.moreAsked = nil, path.walkFloor, nil, false
 			record, ok, err := self.client.pins.ReadRecord(self.repoId, refId, path.path)
 			if err != nil {
 				return err

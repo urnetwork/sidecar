@@ -158,3 +158,18 @@ func TestGkmServiceSettingsHoldTheKeyingTtlAndTheRepoBound(t *testing.T) {
 		t.Errorf("a repo/ past an 8-byte bound: %v", err)
 	}
 }
+
+// A repo that moved away may come back at any time, and its mover forms its keys again at once, on any process: the state
+// it left with is not kept, so none of them refuses that.
+func TestGkmRepoCacheKeepsNoRepoThatMovedAway(t *testing.T) {
+	fixture := newGkmFixture(t)
+	repoId := testId("repo-m")
+	cluster := fixture.cluster("meta-1")
+	fixture.placeRepo(repoId, "meta-1", protocol.EvsRepoState_EVS_REPO_MOVED)
+	for _, state := range []protocol.EvsRepoState{protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsRepoState_EVS_REPO_ARRIVING} {
+		fixture.moveRepoNow(repoId, "meta-1", state)
+		if object, err := fixture.engine.repos.read(fixture.ctx, cluster, repoId); err != nil || object.GetState() != state {
+			t.Fatalf("a repo that is %s now reads %s, %v", state, object.GetState(), err)
+		}
+	}
+}

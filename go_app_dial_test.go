@@ -600,9 +600,8 @@ func TestGoAppOfAnAgentHasNoNetwork(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	tools := []string{HarnessToolEvsRead, harnessToolBash, "web_fetch", "device.dial", "net.dial", "net.listen"}
-	agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher", Tools: tools}
-	if err := device.apps.RunForAgent(t.Context(), world.key, agent); err != nil {
+	agent := newGoAppTestAgent(t, device, HarnessToolEvsRead, HarnessToolEvsList, harnessToolBash, "web_fetch", "device.dial", "net.dial", "net.listen")
+	if err := device.apps.RunForAgent(t.Context(), world.key, sha256, agent); err != nil {
 		t.Fatal(err)
 	}
 	if view := device.awaitState(GoAppStateFinished); len(view.Questions) != 0 {

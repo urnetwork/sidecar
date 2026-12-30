@@ -175,10 +175,66 @@ func eraseVersionsLoseAfterFirst(transport *mailVaultWorldTransport) error {
 	return lost
 }
 
+// The paths a captured request reads, none for one of another route.
+func eraseVersionsReadPaths(t *testing.T, request []byte) []*protocol.EvsReadPath {
+	t.Helper()
+	address, body, _ := bytes.Cut(request, []byte{0})
+	if route, _, _ := strings.Cut(string(address), "?"); !strings.HasSuffix(route, "/read") {
+		return nil
+	}
+	read := &protocol.EvsReadRequest{}
+	if err := proto.Unmarshal(body, read); err != nil {
+		t.Fatal(err)
+	}
+	return read.GetPaths()
+}
+
+// How a request of repo's device names path, from one that this makes: its tokens, one a component.
+func eraseVersionsTokenPath(t *testing.T, repo *sidecar.EvsRepo, transport *mailVaultWorldTransport, path string) [][]byte {
+	t.Helper()
+	before := len(transport.requests())
+	args := &sidecar.EvsReadArgs{Path: path, VersionCount: 1, Fresh: true}
+	if _, err := repo.History(context.Background(), args); err != nil && !errors.Is(err, sidecar.ErrEvsPathAbsent) {
+		t.Fatal(err)
+	}
+	for _, request := range transport.requests()[before:] {
+		for _, readPath := range eraseVersionsReadPaths(t, request) {
+			for _, source := range readPath.GetTokenPaths() {
+				if len(source.GetTokenPath()) == strings.Count(path, "/")+1 {
+					return source.GetTokenPath()
+				}
+			}
+		}
+	}
+	t.Fatalf("no request of a read of %s names it", path)
+	return nil
+}
+
+// Runs finish and answers how many requests on transport were the search index's part of it: the CUT of a message's
+// documents and the rewrite of the index's files (§15.7, §11.12's cut row), as every mailbox's erasure has them. They are
+// as many for one version as for a thousand. A vault entry's deletion has none.
+func eraseVersionsIndexRequestCount(t *testing.T, transport *mailVaultWorldTransport, finish func()) int {
+	t.Helper()
+	indexRequestCount, begun := 0, 0
+	remove, err := InstallTestHooks(nil, func(name string, key string) {
+		switch name {
+		case "mail.erase.cut.before", "mail.erase.index.before":
+			begun = len(transport.requests())
+		case "mail.erase.cut.after", "mail.erase.index.after":
+			indexRequestCount += len(transport.requests()) - begun
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	finish()
+	return indexRequestCount
+}
+
 // The shared second half of both tests: after the first ERASE the erasure reads open, versions written since are taken
-// too, and what finish does leaves no key of the path and one ERASE that says complete, the last. indexed is for a path
-// that has a document in the repo's search index, which the erasure takes out too.
-func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.EvsRepo, fresh *sidecar.EvsRepo, freshTransport *mailVaultWorldTransport, path string, indexed bool, finish func()) {
+// too, and what finish does leaves no key of the path and one ERASE that says complete, the last.
+func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.EvsRepo, fresh *sidecar.EvsRepo, freshTransport *mailVaultWorldTransport, path string, finish func()) {
 	t.Helper()
 	left, completes := eraseVersionsLeft(t, size, writer, path)
 	if left == 0 || len(completes) != 1 || completes[0] {
@@ -191,31 +247,28 @@ func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.
 	eraseVersionsWrite(t, writer, path, 2)
 	_, versionCount := eraseVersionsSlots(t, writer, path)
 	before := len(freshTransport.requests())
-	finish()
+	indexRequestCount := eraseVersionsIndexRequestCount(t, freshTransport, finish)
 	requests := freshTransport.requests()[before:]
 	requestCount := len(requests)
+	tokenPath := eraseVersionsTokenPath(t, fresh, freshTransport, path)
 	routeCounts := map[string]int{}
-	// how often each older version was asked for, by its number
+	// how often each older version of the path was asked for, by its number. The index's files have versions too, whose
+	// numbers may be the same
 	readCounts := map[uint64]int{}
 	for _, request := range requests {
-		address, body, _ := bytes.Cut(request, []byte{0})
+		address, _, _ := bytes.Cut(request, []byte{0})
 		route, _, _ := strings.Cut(string(address), "?")
-		route = route[strings.LastIndex(route, "/")+1:]
-		routeCounts[route] += 1
-		if route != "read" {
-			continue
-		}
-		read := &protocol.EvsReadRequest{}
-		if err := proto.Unmarshal(body, read); err != nil {
-			t.Fatal(err)
-		}
-		for _, readPath := range read.GetPaths() {
-			if version := readPath.GetVersion(); version != 0 {
+		routeCounts[route[strings.LastIndex(route, "/")+1:]] += 1
+		for _, readPath := range eraseVersionsReadPaths(t, request) {
+			isPath := slices.ContainsFunc(readPath.GetTokenPaths(), func(source *protocol.EvsSourcePath) bool {
+				return slices.EqualFunc(source.GetTokenPath(), tokenPath, bytes.Equal)
+			})
+			if version := readPath.GetVersion(); isPath && version != 0 {
 				readCounts[version] += 1
 			}
 		}
 	}
-	t.Logf("the restart sent %d requests for %d versions, of which the first ERASE took %d to %d: %v, versions read %v", requestCount, versionCount, oldest, newest, routeCounts, readCounts)
+	t.Logf("the restart sent %d requests for %d versions, of which the first ERASE took %d to %d, and %d for the index: %v, versions read %v", requestCount, versionCount, oldest, newest, indexRequestCount, routeCounts, readCounts)
 	left, completes = eraseVersionsLeft(t, size, writer, path)
 	if left != 0 {
 		t.Fatalf("%d keys of %s are left", left, path)
@@ -232,26 +285,21 @@ func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.
 			t.Errorf("the restart read version %d, whose key was gone, %d times", version, readCounts[version])
 		}
 	}
-	// it reads each other version once, and what it asks beside them, heads, ERASEs and the log, is no more than one
-	// request a version. At the small sizes that part is as large as what the restart is spared. An index asks for its own
-	// files, however many versions there are, and for the document of the version written next after the first ERASE, with
-	// the one after it, once an ERASE at most
-	besideCount, documentReadCount := versionCount, 1
-	if indexed {
-		besideCount, documentReadCount = versionCount+32, routeCounts["delete"]
-	}
+	// it reads each other version once, whichever part asks, and what it asks beside them and the index's part, heads,
+	// ERASEs and the log, is no more than one request a version. At the small sizes that part is as large as what the
+	// restart is spared
 	versionReadCount := 0
 	for version, readCount := range readCounts {
 		versionReadCount += readCount
-		if (version == newest+1 || version == newest+2) && readCount <= documentReadCount {
-			continue
-		}
 		if 1 < readCount {
 			t.Errorf("the restart read version %d %d times", version, readCount)
 		}
 	}
-	if besideCount < requestCount-versionReadCount {
-		t.Errorf("the restart sent %d requests beside its %d reads of versions, for %d versions", requestCount-versionReadCount, versionReadCount, versionCount)
+	if besideCount := requestCount - indexRequestCount - versionReadCount; versionCount < besideCount {
+		t.Errorf("the restart sent %d requests beside its %d reads of versions and the index's %d, for %d versions", besideCount, versionReadCount, indexRequestCount, versionCount)
+	}
+	if versionReadCount == 0 {
+		t.Errorf("no read of a version of %s was seen", path)
 	}
 }
 
@@ -279,7 +327,7 @@ func TestMailVaultDeletesAnEntryOfManyVersionsEndToEnd(t *testing.T) {
 	if entries, err := fresh.VaultEntries(ctx); err != nil || len(entries) != 0 {
 		t.Fatalf("a fresh device lists %d entries, %v", len(entries), err)
 	}
-	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, false, func() {
+	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, func() {
 		if err := fresh.ResumeVaultDeletions(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +376,7 @@ func TestMailEraserErasesAMessageOfManyVersionsEndToEnd(t *testing.T) {
 	}
 	transport.setBefore(nil)
 	fresh, freshRepo, freshTransport := newEraser()
-	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, true, func() {
+	eraseVersionsFinish(t, size, writer, freshRepo, freshTransport, path, func() {
 		resumed, err := fresh.Resume(ctx)
 		if err != nil || len(resumed) != 1 || resumed[0].ErasureId != erasure.ErasureId || resumed[0].State != sidecar.MailErasureDone {
 			t.Fatalf("the resume: %+v, %v", resumed, err)

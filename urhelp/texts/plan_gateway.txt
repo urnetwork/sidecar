@@ -1,0 +1,21 @@
+ur plan gateway: let Codex or Claude Code use a plan through ur
+
+Has that program on this computer use the plan, through ur. ur first says what
+the company may do about that, such as block your account, and that a full
+encrypted copy of the calls is kept in your own storage. It asks for your yes.
+
+Options:
+  --harness=<h>  the program: codex or claude
+  on             let it use the plan
+  off            stop it
+
+Examples:
+  ur plan gateway chatgpt --harness=claude on
+      Claude Code can use your ChatGPT plan
+  ur plan gateway chatgpt --harness=claude off
+      it can't any more
+
+See also:
+  ur install
+  ur gateway
+  ur provider-key gateway

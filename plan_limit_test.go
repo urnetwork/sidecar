@@ -211,7 +211,7 @@ func TestPlanLimitUnattachedStopsAndTells(t *testing.T) {
 	events := run.log.until(t, HarnessEventAgentSettled)
 	native := run.agent.(*harnessAgent)
 	member, _, _ := native.workEntryAgent().workActivity.member(native.id, run.world.clock.Now())
-	if harnessStopReason(events[len(events)-1]) != string(InferErrorPlanLimit) || member.Busy != AgentStateWaiting || !strings.Contains(member.Activity, "Grok") || len(run.router.made()) != 1 {
+	if harnessStopReason(events[len(events)-1]) != string(InferErrorPlanLimit) || member.Busy != AgentStateWaiting || !strings.Contains(member.Activity, "Your Grok plan reached its limit. It resets at ") || len(run.router.made()) != 1 {
 		t.Fatalf("unattended limit: %+v", member)
 	}
 }

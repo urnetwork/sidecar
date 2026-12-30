@@ -688,7 +688,10 @@ func TestUrModelsAttachedFlagAndTier(t *testing.T) {
 		}
 	}
 	cli, out, _ := testUrModelsCli(t, &testUrModelsStand{})
-	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") || !strings.Contains(out.stdout.String(), "--harness=<h>") {
+	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") {
+		t.Fatalf("missing public form %s", out.stdout)
+	}
+	if code := cli.main(t.Context(), []string{"ur", "models", "set", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), "--harness=<h>") {
 		t.Fatalf("missing public form %s", out.stdout)
 	}
 }
@@ -758,5 +761,9 @@ func TestModelsListSaysTheWaysOutWithoutAModel(t *testing.T) {
 	}
 	if strings.Contains(lines, "unavailable") || strings.Contains(lines, "no model is offered") {
 		t.Errorf("the list speaks of an error:\n%s", lines)
+	}
+	// a Google AI plan is none here (owner decision 1599)
+	if strings.Contains(lines, "google") {
+		t.Errorf("the list names a plan that can't be connected:\n%s", lines)
 	}
 }

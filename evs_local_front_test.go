@@ -26,8 +26,6 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
-
-	"github.com/urnetwork/sidecar/sidecartest/sshclient"
 )
 
 // Runs git with args and env added to a clean one, answering its output and whether it succeeded.
@@ -374,7 +372,7 @@ func evsTestSshKey(t *testing.T) (string, ssh.PublicKey) {
 // the GIT_SSH_COMMAND a client of keyPath uses, pinning the host key.
 func evsTestSshFront(t *testing.T, receiver *evsTestReceiver, authorized ssh.PublicKey, keyPath string) (string, string) {
 	t.Helper()
-	sshPath := sshclient.Path(t)
+	sshPath := EvsTestSshClientPath(t)
 	hostKey, err := receiver.mounts.SshHostKey()
 	if err != nil {
 		t.Fatal(err)

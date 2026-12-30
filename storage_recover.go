@@ -480,8 +480,10 @@ func (self *storageRecoverEvsRepos) Place(ctx context.Context, repoId Id) (*EvsR
 }
 
 // See StorageRecoverDeviceRepos. The holder says first what it has, so that nothing of that stops the walk, and nothing that
-// was deleted there for good goes back.
+// was deleted there for good goes back. Every call takes an admin's scope, the reads too: the walk needs it anyway, and the
+// exchange mints no other while a restore holds the network.
 func (self *storageRecoverEvsRepos) Reseed(ctx context.Context, repoId Id, args *EvsReseedArgs) (*EvsReseedResult, error) {
+	ctx = withEvsRestoreScope(ctx, repoId)
 	stored, answered, err := storageStoredRefs(ctx, self.client, repoId)
 	if err != nil && !answered {
 		return nil, err

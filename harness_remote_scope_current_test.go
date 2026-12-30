@@ -140,8 +140,14 @@ func TestRemoteHarnessEnclaveLinkStandsUnderALaterConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	studio := targets["enclave:studio"]
-	if !studio.currentScope() || !studio.standing() {
-		t.Fatal("an enclave found now does not stand")
+	if !studio.currentScope() || !studio.standing() || !studio.own() {
+		t.Fatal("an enclave found now does not stand, or isn't the member's own")
+	}
+	// under the very configuration it was found by, another member's enclave is not the caller's own (Q-HARN-8)
+	guest := studio
+	guest.MemberId = NewId()
+	if !guest.currentScope() || guest.own() {
+		t.Fatal("another member's enclave passes for the caller's own")
 	}
 	net.admitRemoteHarnessDevice("tablet")
 	if studio.currentScope() || !studio.standing() {
@@ -208,15 +214,28 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 	if !started.stands(t.Context()) {
 		t.Fatal("an agent was refused as it was started")
 	}
-	// the device reads the policy of a new statement a moment after the statement, and the agent goes on meanwhile
+	// the device reads the policy of a new statement a moment after the statement: the agent goes on meanwhile, and a
+	// request for new work there waits for it
 	waits := 0
 	core.clock = &testWaitClock{fixedClock: fixedClock{at: core.clock.Now()}, until: func() {
 		waits += 1
 		setTiers(nil)
 	}}
 	net.admitRemoteHarnessDevice("tablet")
-	if started.target.currentScope() || !started.stands(t.Context()) || waits != 1 {
+	if started.target.currentScope() || !started.stands(t.Context()) || waits != 0 {
 		t.Fatalf("an agent in an enclave ended as a tablet joined, after %d waits", waits)
+	}
+	if _, err := started.changed(t.Context()); err != nil || waits != 1 {
+		t.Fatalf("a request as a tablet joined: %v, after %d waits for the policy", err, waits)
+	}
+	// the enclave's tier is asked of new work alone: what runs there goes on (DESIGN-COMPUTE 59.5)
+	setTiers([]ModelTier{ModelTierLight})
+	tierOff := (*ComputeModelRefusedError)(nil)
+	if _, err := started.changed(t.Context()); !errors.As(err, &tierOff) || tierOff.Rule != ComputeModelRuleTier {
+		t.Fatalf("a request for an enclave whose tier is off: %v", err)
+	}
+	if !started.stands(t.Context()) {
+		t.Fatal("an agent in an enclave ended as the enclave's tier was switched off")
 	}
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 		net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))

@@ -40,6 +40,8 @@ type InferCall struct {
 	// The denied destinations and marks at admission, checked again at sealing.
 	placement       inferTeePlacement
 	placementSource *inferSourceChecker
+	// Set by the check: the call carries limited_use, or a mark this build doesn't know.
+	limitedUse bool
 	// The route checked for this call. Empty on a local call.
 	Egress ModelEgress
 	// The request as its caller gave it: read, never changed.

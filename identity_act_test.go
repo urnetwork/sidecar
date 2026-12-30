@@ -749,14 +749,19 @@ func TestTeamRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
 	}
 }
 
-// A device's own filing of itself as an admin of its member's mailbox signs with nobody asked (§15.7), and nothing else: not
-// another device, no removal and no other statement. An act a tool, a hook or an unconfirmed control call begins signs none.
+// A device's own filing of itself as an admin of its member's mailbox (§15.7) or vault (§11.12) signs with nobody asked, and
+// nothing else: not another device, no removal and no other statement. An act a tool, a hook or an unconfirmed control call
+// begins signs none.
 func TestMailboxAdminFromTheDevicesOwnFiling(t *testing.T) {
 	sidecar, _, _ := newActTestSidecar(t)
 	self := sidecar.Identity().SidecarId
 	add, remove := protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE
 	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
-		for _, own := range []bool{true, false} {
+		for name, mark := range map[string]func(act *sidecarAct){
+			"the mailbox's filing": func(act *sidecarAct) { act.mailboxAdmin = true },
+			"the vault's filing":   func(act *sidecarAct) { act.vaultAdmin = true },
+			"no filing":            nil,
+		} {
 			for _, admin := range []*protocol.RepoAdmin{
 				{SidecarId: self.Bytes(), Change: add},
 				{SidecarId: self.Bytes(), Change: remove},
@@ -766,21 +771,25 @@ func TestMailboxAdminFromTheDevicesOwnFiling(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				act.mailboxAdmin = own
+				if mark != nil {
+					mark(act)
+				}
 				admin.RepoId = NewId().Bytes()
 				err = act.Add(bridge.SignedType_SIGNED_REPO_ADMIN, admin)
-				signs := own && admin.GetChange() == add && bytes.Equal(admin.GetSidecarId(), self.Bytes())
+				signs := mark != nil && admin.GetChange() == add && bytes.Equal(admin.GetSidecarId(), self.Bytes())
 				if signs && err != nil || !signs && !errors.Is(err, ErrSidecarActMode) {
-					t.Errorf("origin %d, own %t, %v: %v", origin, own, admin, err)
+					t.Errorf("origin %d, %s, %v: %v", origin, name, admin, err)
 				}
 			}
 			act, err := sidecar.newAct(origin)
 			if err != nil {
 				t.Fatal(err)
 			}
-			act.mailboxAdmin = own
+			if mark != nil {
+				mark(act)
+			}
 			if err := act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
-				t.Errorf("origin %d, own %t deletes: %v", origin, own, err)
+				t.Errorf("origin %d, %s deletes: %v", origin, name, err)
 			}
 		}
 	}

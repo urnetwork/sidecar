@@ -5,7 +5,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The open-run registry as a test keeps it, in memory: what a daemon's sealed store holds across its restart.
@@ -314,6 +319,158 @@ func TestHarnessRunReopenedAfterDaemonRestart(t *testing.T) {
 	}
 }
 
+// A record that answers a read with err while there is one.
+type harnessTestAnswerlessRunReader struct {
+	*harnessTestRunReader
+	// the one run it has no answer for, zero for every run
+	only      Id
+	err       atomic.Pointer[error]
+	readCount atomic.Int64
+}
+
+// The run's nodes, or err.
+func (self *harnessTestAnswerlessRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	self.readCount.Add(1)
+	if err := self.err.Load(); err != nil && (self.only == (Id{}) || self.only == runId) {
+		return nil, *err
+	}
+	return self.harnessTestRunReader.Nodes(ctx, runId)
+}
+
+// A daemon that starts before the network is there, or while the store's holder is away, has no answer to the read of its open
+// runs: it asks again by itself until it has one, and the run is the same (DESIGN-COMPUTE 7.10, R-HARN-13). A refusal is an
+// answer, so that run waits for the next start.
+func TestHarnessRunReopenedOnceItsRecordAnswers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	for _, test := range []struct {
+		name    string
+		err     error
+		isLater bool
+	}{
+		{name: "the holder is away", err: &EvsHolderOfflineError{}, isLater: true},
+		{name: "no network", err: fmt.Errorf("evs read: %w", storeTransportFailure{error: errTestNoRoute}), isLater: true},
+		{name: "overtaken by the vault's other writers", err: ErrEvsReadStale, isLater: true},
+		{name: "refused", err: &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}},
+	} {
+		openRuns := newHarnessTestOpenRuns()
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: openRuns})
+		before := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+		record := &harnessTestAnswerlessRunReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}}
+		record.err.Store(&test.err)
+		clock := newHarnessTestClock()
+		restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+			Clock: clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+			WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: record})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(restarted.Close)
+		if opened, err := restarted.Reopen(ctx); len(opened) != 0 || !errors.Is(err, test.err) || !errors.Is(err, ErrHarnessReopenUnread) {
+			t.Fatalf("%s: a run that doesn't read back was reopened: %d, %v", test.name, len(opened), err)
+		}
+		if runs, err := openRuns.List(); err != nil || len(runs) != 1 {
+			t.Fatalf("%s: the registry holds %d runs, %v", test.name, len(runs), err)
+		}
+		if !test.isLater {
+			followed := make(chan struct{})
+			go func() {
+				defer close(followed)
+				restarted.followers.Wait()
+			}()
+			select {
+			case <-followed:
+			case <-ctx.Done():
+				t.Fatalf("%s: a refused read is asked again", test.name)
+			}
+			continue
+		}
+		ask := restarted.settings.SessionClaimAskAgainAfter
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(ask))
+		clock.Advance(ask)
+		// no answer yet, so it waits for the next pass
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(ask))
+		if count := record.readCount.Load(); count != 2 || len(restarted.Agents()) != 0 {
+			t.Fatalf("%s: %d reads without an answer opened %d agents", test.name, count, len(restarted.Agents()))
+		}
+		record.err.Store(nil)
+		clock.Advance(ask)
+		awaitTestState(t, "the run is open", func() bool { return len(restarted.Agents()) == 1 })
+		if again := restarted.Agents()[0]; again.Id() != before.Id() || again.Run().Id() != before.Run().Id() {
+			t.Fatalf("%s: the reopened agent is another: %s %s", test.name, again.Id(), again.Run().Id())
+		}
+	}
+}
+
+// A launched child whose own run reads back waits for its parent's, which has no answer yet: open before it, the child stayed
+// without a parent, and what it spent counted against no budget of the parent's.
+func TestHarnessChildReopenedAfterItsParent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	openRuns := newHarnessTestOpenRuns()
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), &HarnessArgs{OpenRuns: openRuns})
+	keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+	child, err := world.harness.Launch(ctx, keeper.Id(), &HarnessLaunchSpec{Name: "keeper-child", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.Close()
+
+	away := error(&EvsHolderOfflineError{})
+	record := &harnessTestAnswerlessRunReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}, only: keeper.Run().Id()}
+	record.err.Store(&away)
+	clock := newHarnessTestClock()
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: clock, Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if opened, err := restarted.Reopen(ctx); len(opened) != 0 || !errors.Is(err, away) {
+		t.Fatalf("%d runs were reopened while the parent's has no answer: %v", len(opened), err)
+	}
+	ask := restarted.settings.SessionClaimAskAgainAfter
+	waiting := func(want int) bool {
+		clock.stateLock.Lock()
+		defer clock.stateLock.Unlock()
+		at, count := clock.now.Add(ask), 0
+		for _, timer := range clock.timers {
+			if timer.at.Equal(at) {
+				count += 1
+			}
+		}
+		return want <= count
+	}
+	// no answer yet, so both wait for the next pass
+	awaitTestState(t, "both runs wait", func() bool { return waiting(2) })
+	clock.Advance(ask)
+	awaitTestState(t, "both runs wait again", func() bool { return waiting(2) })
+	if count := len(restarted.Agents()); count != 0 {
+		t.Fatalf("%d agents are open while the parent's run has no answer", count)
+	}
+	record.err.Store(nil)
+	clock.Advance(ask)
+	awaitTestState(t, "the parent is open", func() bool {
+		_, open := restarted.agentOf(keeper.Id())
+		return open
+	})
+	childOpen := func() bool {
+		_, open := restarted.agentOf(child.Id())
+		return open
+	}
+	// asked before the parent was open, the child waits for one pass more
+	awaitTestState(t, "the child is open or waits", func() bool { return childOpen() || waiting(1) })
+	if !childOpen() {
+		clock.Advance(ask)
+	}
+	awaitTestState(t, "the child is open", childOpen)
+	parent, _ := restarted.agentOf(keeper.Id())
+	if again, _ := restarted.agentOf(child.Id()); again.parent != parent {
+		t.Fatal("the reopened child has another parent than the reopened agent that launched it")
+	}
+}
+
 // A Harness that stops closes no run: what somebody closed is over, and every other run stays registered with its
 // workspace, comes back at the next start and waits there, nothing called for it. One that a schedule runs ends with
 // the stop, and on a device that left the network nothing stays.
@@ -382,19 +539,6 @@ func TestHarnessStopLeavesItsRunsOpen(t *testing.T) {
 	}
 }
 
-// A record that can't be read while away is set, as before the network is there.
-type harnessTestAwayReader struct {
-	*harnessTestRunReader
-	away atomic.Bool
-}
-
-func (self *harnessTestAwayReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
-	if self.away.Load() {
-		return nil, errors.New("the vault can't be reached")
-	}
-	return self.harnessTestRunReader.Nodes(ctx, runId)
-}
-
 // A daemon starts where its network isn't there yet. The run opens once its record can be read, and a person who returns to it by its
 // name gets it, and never a new one that knows nothing of it.
 func TestHarnessRunReopensOnceItsRecordReads(t *testing.T) {
@@ -412,8 +556,9 @@ func TestHarnessRunReopensOnceItsRecordReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, byName := range []bool{false, true} {
-		reader := &harnessTestAwayReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}}
-		reader.away.Store(true)
+		reader := &harnessTestAnswerlessRunReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}}
+		away := errors.New("the vault can't be reached")
+		reader.err.Store(&away)
 		restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
 			Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
 			WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: reader})
@@ -425,7 +570,7 @@ func TestHarnessRunReopensOnceItsRecordReads(t *testing.T) {
 			if reopened, err := restarted.Reopen(t.Context()); len(reopened) != 0 || !errors.Is(err, ErrHarnessReopenUnread) {
 				t.Fatalf("away: reopened %d: %v", len(reopened), err)
 			}
-			reader.away.Store(false)
+			reader.err.Store(nil)
 			testAwaitSteps(t, "the run", world.clock, restarted.settings.SessionClaimAskAgainAfter, func() bool {
 				again, open := restarted.Agent(agent.Id())
 				return open && again.Run().Id() == agent.Run().Id()
@@ -434,7 +579,7 @@ func TestHarnessRunReopensOnceItsRecordReads(t *testing.T) {
 			if named, err := restarted.namedOpenAgent(t.Context(), "keeper"); named != nil || !errors.Is(err, ErrHarnessReopenUnread) {
 				t.Fatalf("away: %v, %v", named, err)
 			}
-			reader.away.Store(false)
+			reader.err.Store(nil)
 			if named, err := restarted.namedOpenAgent(t.Context(), "keeper"); err != nil || named == nil || named.Run().Id() != agent.Run().Id() {
 				t.Fatalf("by its name: %v, %v", named, err)
 			}

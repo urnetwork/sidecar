@@ -169,3 +169,16 @@ func TestProgramPlanNotPickedRefused(t *testing.T) {
 	}
 	world.nothingStarted(t, "personal plan")
 }
+
+// A text to keep names each agent whose personal plan the person chooses again, so that an app asks before it saves.
+func TestProgramTextsToKeepNameTheirPlans(t *testing.T) {
+	onPlan, onNone := testRunProgram(true), testRunProgram(true)
+	onPlan.Agents[0].Spec.Model = "grok-example"
+	texts := (&ProgramUncheckedVersion{Unchecked: &ProgramVersion{EntryId: NewId(), Program: onPlan}, Checked: &ProgramVersion{EntryId: NewId(), Program: onNone}}).texts()
+	if len(texts) != 2 || !texts[0].Unchecked || len(texts[0].Plans) != 1 || texts[0].Plans[0] != (ProgramPlanChoice{Agent: "lead", Model: "grok-example"}) {
+		t.Fatalf("the texts: %+v", texts)
+	}
+	if texts[1].Unchecked || len(texts[1].Plans) != 0 {
+		t.Errorf("the checked text names %+v", texts[1].Plans)
+	}
+}

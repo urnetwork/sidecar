@@ -284,7 +284,7 @@ func TestStorageGraceStatusNamesAFailedPayment(t *testing.T) {
 		{limits: graced(StorageGraceKindChange), reason: StorageGraceReasonPaymentFailed, want: ""},
 		{limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{}}, reason: StorageGraceReasonPaymentFailed, want: ""},
 	} {
-		sidecar.setNetworkStorageLimitsWithReason(networkId, c.limits, c.reason)
+		sidecar.setNetworkStorageAnswer(networkId, c.limits, c.reason, false)
 		state := sidecar.StorageStatus()
 		if state.GraceReason != c.want || state.GraceKind != c.limits.GraceKind {
 			t.Errorf("%q with %q: the status reads %q with %q", c.limits.GraceKind, c.reason, state.GraceKind, state.GraceReason)

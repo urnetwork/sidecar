@@ -336,7 +336,7 @@ func (self *ConfigState) memberActRefusal(signerId Id, signerMemberId Id, subjec
 	if subject.Kind == protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE_CLIENTS {
 		if _, may := self.anyMemberDevice([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}, timeMs, func(_ Id, memberId Id, _ bridge.MemberRole) bool {
 			return memberId == signerMemberId && self.Rights(memberId).Has(MemberRightDevices)
-		}); !may {
+		}); !may || !self.approvalCapable(signerId) {
 			return ErrSidecarApprovalAuthority
 		}
 		return nil

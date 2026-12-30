@@ -197,20 +197,23 @@ func (self *fileEditorSession) documentResult(out *FileEditorResult, version *fi
 // Whoever can only show text, a terminal, gets the file's lines to read in the place of its bytes.
 func (self *FileEditorResult) withoutDocument(settings *FileEditorSettings) {
 	if fileKindIsBinary(self.Kind) {
+		if self.ReadOnly == "" {
+			self.ReadOnly = fileNotEditableReason
+			if text := fileEditorDecode(self.Content, settings); text.foreign {
+				self.ReadOnly = text.reason
+			}
+		}
 		if self.Content != nil {
 			self.Text = settings.projection(self.Path, self.Content)
 		}
 		self.Content, self.Steps, self.Edited = nil, nil, nil
-		if self.ReadOnly == "" {
-			self.ReadOnly = fileNotEditableReason
-		}
 	}
 }
 
-// A terminal shows no picture, so it hands that over from the card.
+// A terminal shows no picture and no other file without text, so it hands that over from the card, which says why.
 func (self *FileCard) withoutDocument() {
-	if self.Kind != "" && self.ReadOnly == "" {
-		self.HandOver, self.ReadOnly = true, fileNotEditableReason
+	if self.NoText != "" {
+		self.HandOver, self.ReadOnly, self.NoText = true, self.NoText, ""
 	}
 }
 

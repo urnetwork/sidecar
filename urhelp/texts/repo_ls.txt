@@ -1,0 +1,16 @@
+ur repo ls: your git repositories, each with its address
+
+One line for each: its name, its address for git, whether you can only read it,
+whether your team sees it, and when it was made. One without a name is listed by
+its id.
+
+Examples:
+  ur repo ls
+      your repositories
+  ur repo ls --network=plum-home --json
+      those of plum-home, for a program
+
+See also:
+  ur repo create
+  ur git clone
+  ur ls

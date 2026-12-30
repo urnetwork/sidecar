@@ -491,6 +491,11 @@ func (self *DirectoryFold) repoVersionHeld(auth DirectoryAuthView, nowMillis int
 	return held.item.GetVersion(), held.item.GetStartedMillis(), true
 }
 
+// The repos whose r/ file this client's copy holds in a version it has not judged, its push's pin ahead of the state
+// among them, set by directory_card.go, which no ios_extension leg links: such a version may be a person's marker, and
+// the fold holds nothing of it. Nil holds no files.
+var directoryRepoFilesUnjudged func(client *DirectoryClient, fold *DirectoryFold) map[Id]bool
+
 // format 2's carrier for a repo item, and whether to move an item an entry still carries onto its r/ file, set by
 // directory_format2.go, which no ios_extension leg links: nil writes every repo item as an announce entry.
 var (
@@ -563,6 +568,10 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		defer fold.stateLock.Unlock()
 		return fold.keyVersions
 	}()
+	unjudged := map[Id]bool{}
+	if directoryRepoFilesUnjudged != nil {
+		unjudged = directoryRepoFilesUnjudged(self, fold)
+	}
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: self.clock.Now().UnixMilli(), standingNow: map[Id]DirectoryStanding{}}
 	notes := &directoryUnshownPass{client: self}
 	var failed error
@@ -579,8 +588,8 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		if !repo.Live || directoryRepoFileIgnored(repo.Kind) || self.holdsRepoRight(auth, repo.RepoId) != nil {
 			continue
 		}
-		if directoryRepoFileWaits != nil && directoryRepoFileWaits(self, repo.RepoId) {
-			// its newest file may be a person's private marker, which a write here would replace
+		if unjudged[repo.RepoId] {
+			// its file's newest version, which may be a person's marker, is not judged yet, and a write goes over it
 			continue
 		}
 		key := DirectoryItemKey{Kind: DirectoryAnnouncementKindRepo, AnnouncementId: DirectoryRepoAnnouncementId(repo.RepoId)}

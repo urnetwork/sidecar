@@ -1,0 +1,17 @@
+ur jj file show: print files as a change has them
+
+More than one are printed one after another.
+
+Options:
+  -r <rev>  the change; the current one if left out
+  <path>  a file, or a folder for all of its files
+
+Examples:
+  ur jj file show -r main docs/plan.md
+      as it is in main
+  ur jj file show -r @- porch.md > porch-before.md
+      as it was one change ago, into a file
+
+See also:
+  ur jj file list
+  ur jj restore

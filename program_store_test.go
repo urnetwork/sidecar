@@ -466,6 +466,44 @@ func TestProgramStoreWaitsForDirectJournalBeforeAcceptingRoot(t *testing.T) {
 	}
 }
 
+// A person saves a program, and changes one, in the first moments of a start too: what was captured before the writer read
+// its own stream still waits in the spool then, and is sealed ahead of the version, which needs its number at once.
+func TestAProgramIsSavedJustAfterAStart(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	program := testVaultProgram()
+	var replaces *sidecar.Id
+	for _, what := range []string{"a new program", "a change of it"} {
+		record := device.cold()
+		if ref := testRecordAppend(t, record, &sidecar.RecordDraft{
+			Kind: sidecar.RecordKindInventory, Source: sidecar.RecordSourceObserved, NoSession: true,
+			Body: &protocol.InventoryBody{Agents: []*protocol.InventoryAgent{{AgentId: sidecar.NewId().Bytes()}}},
+		}); !ref.Spooled {
+			t.Fatalf("%s: a capture before the device read its stream has the number %d", what, ref.Seq)
+		}
+		store := testOpenProgramStore(t, record)
+		ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
+			Program: program, Replaces: replaces, Source: sidecar.RecordSourceApprover, Confirmed: true,
+		})
+		if err != nil {
+			t.Fatalf("%s just after a start: %v", what, err)
+		}
+		if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+			t.Fatalf("land %s: %v", what, err)
+		}
+		if saved, err := store.Get(t.Context(), program.Id); err != nil || saved.EntryId != ref.EntryId || saved.Program.Favorite != program.Favorite {
+			t.Errorf("%s reads as %+v, %v", what, saved, err)
+		}
+		if waiting := device.spool.waitingCount(); waiting != 0 {
+			t.Errorf("%s left %d captures in the spool", what, waiting)
+		}
+		// the change follows in another life of the device
+		changed := *program
+		changed.Favorite = true
+		program, replaces = &changed, &ref.EntryId
+	}
+}
+
 func TestProgramStoreDrainRefusesToSignAnOldSpoolCapture(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device := world.device(true)

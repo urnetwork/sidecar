@@ -1,0 +1,38 @@
+ur update: get the newest ur, checked by its two signatures
+
+Looks for a newer release. On Linux, where ur came from its install script or
+from URnetwork's package, it shows every step, asks once and updates; sudo asks
+for your password. Everywhere else it says who updates ur, such as Homebrew or
+the URnetwork app. Run it as yourself, not as root. An agent may only look, with
+--check or --dry-run. What runs goes on, and takes the new version once it is
+idle.
+
+Options:
+  --yes               update without asking. Without a terminal this works only
+      where sudo needs no password
+  --restart=now       then restart what runs of ur at once, whatever is open.
+      Only on Linux
+  --check             only look: status 0 is up to date, 2 a newer one is out, 1
+      the check failed
+  --dry-run           show the steps and do none
+  --rollback          go back to the release before, which the install script
+      keeps; for a package it says how
+  --self-test         whether this ur starts and its files are whole, which an
+      update runs on the new one
+  --daily=<setting>   on or off: whether ur looks for updates once a day by
+      itself. It is on at first, and only tells you
+
+Examples:
+  ur update
+      looks, and updates after your yes
+  ur update --check
+      only looks, for a script that reads the status
+  ur update --yes --restart=now
+      updates and restarts, without a question
+  ur update --daily=off
+      stops the daily look
+
+See also:
+  ur status
+  ur doctor
+  ur release verify

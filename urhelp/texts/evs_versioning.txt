@@ -1,0 +1,22 @@
+ur evs versioning: keep every version of a file, or only its newest
+
+on keeps each version from now on. off keeps only the newest from now on, and
+the versions kept until then stay. Each file named gets a new version with the
+same content, all in one step. If somebody changes one of them meanwhile,
+nothing is written, and you run it again.
+
+Options:
+  on | off  whether old versions are kept
+  <path>  a file, a folder with everything below it, or a glob in which **
+      stands for any number of folders
+
+Examples:
+  ur evs versioning 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 off "logs/**"
+      only the newest version of each file below logs
+  ur evs versioning 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 on docs/plan.md
+      every version of docs/plan.md from now on
+
+See also:
+  ur evs ls
+  ur evs lock
+  ur history drop

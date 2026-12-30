@@ -34,9 +34,9 @@ func testDaemonApprovalSettingsCall(t *testing.T, daemon *Daemon, mode string, p
 }
 
 // Opens the same follower and EVS components a daemon attaches, over a signed in-memory config and vault.
-func newTestDaemonApprovalSettingsWorld(t *testing.T, data string) (*testSafetyApprovalWorld, *SidecarConfigFollower) {
+func newTestDaemonApprovalSettingsWorld(t *testing.T, data string, more ...*sidecarComputeRegistration) (*testSafetyApprovalWorld, *SidecarConfigFollower) {
 	t.Helper()
-	world := newTestSafetyApprovalWorld(t, data)
+	world := newTestSafetyApprovalWorld(t, data, more...)
 	core := world.core
 	evs := core.EvsClient()
 	if evs == nil {

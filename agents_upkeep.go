@@ -222,6 +222,8 @@ func (self *agentsUpkeep) runInbox() {
 			continue
 		}
 		changes := self.changes()
+		// ends what a pass still looks up as its watch ends
+		turns, endTurns := context.WithCancel(self.ctx)
 		var watch *AgentInboxWatch
 		var watchErr error
 		if !self.work(func(ctx context.Context) {
@@ -231,14 +233,16 @@ func (self *agentsUpkeep) runInbox() {
 				return
 			}
 			watch, watchErr = client.Watch(ctx, &AgentWatchArgs{AgentNames: inbox.names, MemberRepos: true, Delivery: inbox, Limiter: inbox.limiter,
-				Limited: inbox.limited, Held: inbox.heldFor, Passed: func(error) { inbox.startTurns() }})
+				Limited: inbox.limited, Held: inbox.heldFor, Passed: func(error) { inbox.startTurns(turns) }})
 		}) {
+			endTurns()
 			if watch != nil {
 				watch.Close()
 			}
 			return
 		}
 		if watchErr != nil {
+			endTurns()
 			if !self.pause(changes, self.settings.WatchRetryWait) {
 				return
 			}
@@ -257,6 +261,7 @@ func (self *agentsUpkeep) runInbox() {
 				watch.Poke()
 			}
 		}
+		endTurns()
 		watch.Close()
 		stop()
 	}

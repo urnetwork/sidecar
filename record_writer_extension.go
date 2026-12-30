@@ -30,6 +30,11 @@ func (self *recordWriter) prepareLog(ctx context.Context, logId Id) error {
 	return ErrRecordStreamsUnavailable
 }
 
+// Nor is any log this host would write directly.
+func (self *recordWriter) directLogsReady() bool {
+	return false
+}
+
 // No receipt destination is ready for signing.
 func (self *recordWriter) readyLog(logId Id) error {
 	return ErrRecordStreamsUnavailable

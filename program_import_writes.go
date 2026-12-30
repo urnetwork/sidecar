@@ -199,7 +199,7 @@ type programImportWaitKey struct{}
 
 // ctx whose held call runs wait as it begins to wait for the person, and wait's answer once they decided, before the
 // call goes on. The caller's own limit on a call stands still between the two: the request's not_after is the wait's
-// (K-126). An error of resume's ends the call unrun.
+// (K-126). An error of resume's ends the call unrun. A call held for a private input waits so too (HumanInput.resolve).
 func WithProgramImportWait(ctx context.Context, wait func(ctx context.Context) (resume func() error)) context.Context {
 	return context.WithValue(ctx, programImportWaitKey{}, wait)
 }

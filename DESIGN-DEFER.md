@@ -320,13 +320,13 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *Later, on app adoption. DESIGN.md: §7.19, §23.4.*
 
-- **Deferred.** §7.4's stage 3, the hard gate: all 27 AppAdmin routes refuse client credentials (owner decision 45; §7.19; §23.4).
+- **Deferred.** §7.4's stage 3, the hard gate: all 28 AppAdmin routes refuse client credentials (owner decision 45; §7.19; §23.4).
 - **Why.** Existing apps still send client credentials to those routes. Stage 3 waits until under 1% of active app clients do so for 14 days, or until `upgrade_required` enforces SDK `bc72b109`.
 - **Launch instead.** Stage 1 before any sidecar ships: child and admin-refused clients are refused on the AppAdmin and OwnClientPayout routes, and an allowlist confines `strict_exp` bearers. Stage 2 before the first desktop sidecar runs beside an app or the extension.
 - **Lost.** Until stage 3, an older app's own client credential still administers its network on those routes.
 - **Dark in code.** The refusal is one predicate, `ClientRefusesAdmin` (server/model), which stages 1 and 2 already use.
 - **Held.** Nothing.
-- **To bring back.** The adoption measure passes, or `upgrade_required` is enforced; then the predicate refuses every client credential on the 27 routes.
+- **To bring back.** The adoption measure passes, or `upgrade_required` is enforced; then the predicate refuses every client credential on the 28 routes.
 
 <a id="team-v1"></a>
 ### §7's v1 set
@@ -724,7 +724,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** Scheduled, encrypted backups of a Community network's local stores to a folder the person picks, such as an external disk or a synced cloud-drive folder. This is the "Scheduled encrypted backup" option that owner decision 816 did not take (§11.13.1).
 - **Why.** The owner chose to say plainly where Community's data lives and to offer an export the person runs, with no automatic backups (owner decision 816's ninth answer).
-- **Launch instead.** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard is to restore it, which isn't built yet. Compute plans and Team keep hosted copies (§11.13.1).
+- **Launch instead.** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and `ur storage restore`, `ur storage import` and the same pages of every app bring it back. Compute plans and Team keep hosted copies (§11.13.1).
 - **Lost.** If a Community store's holder is lost, only what its last export and other devices' caches hold survives.
 - **Dark in code.** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
 - **Held.** Nothing: no task or track waits on it.

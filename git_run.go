@@ -904,12 +904,13 @@ func gitRunIsBranch(repository *GitRepository, name string) (bool, error) {
 
 // restore [--staged | -S] [--worktree | -W] [--] <path>....
 func gitRunRestore(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
-	staged := false
+	staged, worktree := false, false
 	paths, err := gitRunPaths(rest, func(arg string) (bool, error) {
 		switch arg {
 		case "--staged", "-S":
 			staged = true
 		case "--worktree", "-W":
+			worktree = true
 		default:
 			return false, nil
 		}
@@ -920,6 +921,11 @@ func gitRunRestore(ctx context.Context, args *GitRunArgs, settings *GitSettings,
 	}
 	if len(paths) == 0 {
 		out.fail(128, errors.New("you must specify path(s) to restore"))
+		return nil
+	}
+	if staged && worktree {
+		// git takes both from the commit, and files that aren't in it away
+		out.fail(129, errors.New("ur git restores the index or the files, not both at once: run it with --staged, and then without"))
 		return nil
 	}
 	repository, err := gitRunOpen(ctx, args, settings)

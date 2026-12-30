@@ -2,8 +2,8 @@
 
 // record_batch.go's push loop: a batch cut at 64 entries and the rest sent after PushCoalesce on the fake clock, a
 // push's slot object holding each of its entries' key and salt at the entry's key_index, and a push refused 412
-// GATE_CLOSED built again under new push and slot ids around the same signed bytes. External, as
-// record_writer_test.go.
+// GATE_CLOSED built again under new push and slot ids around the same signed bytes, and a path epoch that moves under a
+// push costing its flush a new plan and no failure. External, as record_writer_test.go.
 
 package sidecar_test
 
@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -307,6 +308,53 @@ func TestRecordBatchRebuildAfterGateClosedDrawsNewIdsAndSignsNothing(t *testing.
 		}
 	}
 	if got := testRecordTexts(t, world.storedEntries(device.sidecarId)); len(got) != 2 {
+		t.Fatalf("the stream holds %v", got)
+	}
+}
+
+// A path epoch that moves under a push, or while its plan was read, refuses nothing of what the push carries: the same flush
+// plans it again under new ids, so whoever waits for an entry to land is told of no failure. The removal of an import meets
+// this, since it writes its entry while its enclave's removal maps the vault. A ref whose epoch moves at every try ends as
+// an error, and the entry still goes later.
+func TestRecordLandsPastAPathEpochThatMovesUnderItsPush(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	refused := &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH}
+	land := func(text string) error {
+		return record.Land(t.Context(), []*sidecar.RecordEntryRef{testRecordAppend(t, record, testRecordNote(nil, text))})
+	}
+	device.tap.refuseNext(refused)
+	if err := land("one"); err != nil {
+		t.Fatalf("a cut-over under a push: %v", err)
+	}
+	if count := device.tap.pushCount(); count != 2 || device.tap.pushes[0].PushId == device.tap.pushes[1].PushId ||
+		device.tap.pushes[0].SlotId == device.tap.pushes[1].SlotId {
+		t.Fatalf("%d pushes, or the second kept a spent id", count)
+	}
+	// a plan overtaken before anything of it was sent, and then its push
+	device.tap.refuseNext(sidecar.ErrEvsPlanEpochMovedForTest, refused)
+	if err := land("two"); err != nil {
+		t.Fatalf("a cut-over while a plan was read: %v", err)
+	}
+	if count := device.tap.pushCount(); count != 5 || device.tap.pushes[2].PushId != device.tap.pushes[3].PushId ||
+		device.tap.pushes[3].PushId == device.tap.pushes[4].PushId {
+		t.Fatalf("%d pushes, or a plan that was never sent lost its id, or a refused one kept it", count)
+	}
+	device.tap.refuseNext(slices.Repeat([]error{refused}, 100)...)
+	if err := land("three"); !errors.Is(err, sidecar.ErrRecordNotLanded) {
+		t.Fatalf("a ref that moves at every try: %v", err)
+	}
+	if count := device.tap.pushCount(); count != 14 {
+		t.Fatalf("%d pushes after a ref that moves at every try", count)
+	}
+	// a start sends what waits before it signs anything, and passes the same cut-over
+	device.tap.refuseNext(refused)
+	device.open()
+	if count := device.tap.pushCount(); count != 16 {
+		t.Fatalf("%d pushes after a start", count)
+	}
+	if got := testRecordTexts(t, world.storedEntries(device.sidecarId)); !slices.Equal(got, []string{"one", "two", "three"}) {
 		t.Fatalf("the stream holds %v", got)
 	}
 }

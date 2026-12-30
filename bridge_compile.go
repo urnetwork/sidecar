@@ -753,24 +753,8 @@ func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.Brid
 // do not link, and held to b's (n, A_n). The key the base carries must match the signer's admitted key and verify the
 // Signed, as the judge's did. Nil before base 1, and where the window holds no entry at b or the key does not verify it.
 func bridgeCompileBaseSignerKey(state *ConfigState) []byte {
-	if state.base == nil || state.history == nil {
-		return nil
-	}
-	n := state.base.n
-	view := state.history.view.Load()
-	if view == nil || n < view.from || view.from+uint64(len(view.entries)) <= n {
-		return nil
-	}
-	kept := view.entries[n-view.from]
-	if kept == nil || kept.n != n || kept.chain != state.base.chain || kept.entry.GetKind() != bridge.AuthEntryKindBase {
-		return nil
-	}
-	signed, _, err := configParseBase(kept.entry)
-	if err != nil {
-		return nil
-	}
-	signerId, err := configBaseSigner(signed)
-	if err != nil {
+	signed, signerId, held := state.baseSigned()
+	if !held {
 		return nil
 	}
 	key := signed.GetPublicKey()

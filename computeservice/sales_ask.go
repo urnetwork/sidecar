@@ -103,14 +103,17 @@ func (self *computeSalesSource) Spendable(env operator.Env, ctx context.Context,
 	} else if !answering {
 		return nil, errComputeSalesNoBroker
 	}
-	asked := clock.Now()
-	for clock.Now().Sub(asked) < self.settings.WaitTimeout {
+	waited := clock.After(self.settings.WaitTimeout)
+	for ended := false; !ended; {
 		if err := self.ask(ctx, redis, sidecar.Id(networkId)); err != nil {
 			return nil, err
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-waited:
+			// one last look
+			ended = true
 		case <-clock.After(self.settings.PollInterval):
 		}
 		answer, age, err = self.read(ctx, redis, clock, sidecar.Id(networkId))

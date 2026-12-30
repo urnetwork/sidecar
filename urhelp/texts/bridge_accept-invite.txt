@@ -1,0 +1,18 @@
+ur bridge accept-invite: take what another network shares with yours
+
+For an admin. Shows on your terminal what the code offers, and asks you. After
+your yes each thing gets an address in your network. It works once the other
+admin has allowed it, who first compares the key that ur prints here with you.
+
+Options:
+  <code>  the code that the other admin gave you
+
+Examples:
+  ur bridge accept-invite mJ3kQ9v_7xYtB2nW5sLr8DgF1hZcT4uE6aPoXiRyKqM
+      shows the offer, and takes it after your yes
+  ur bridge accept-invite "$(pbpaste)" --network=plum-home
+      the code from the clipboard of a Mac, for the network plum-home
+
+See also:
+  ur bridge use
+  ur bridge shares

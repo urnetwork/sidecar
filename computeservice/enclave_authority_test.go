@@ -207,6 +207,28 @@ func TestEnclaveAuthorityKeepsRoomsToTheirNetwork(t *testing.T) {
 	if world.authority.RefusedEnclaveEvidence(t.Context(), caller, &running) {
 		t.Fatal("an ordinary stop refused evidence")
 	}
+	// a keeper's start is given up by its device's stop until it runs, and no other device's stop does that
+	for _, test := range []struct {
+		state  protocol.EnclaveState
+		keeper bool
+		ran    bool
+		fails  bool
+	}{
+		{state: enclaveCreating, keeper: true, fails: true}, {state: enclaveJoining, keeper: true, fails: true},
+		{state: enclaveFailed, keeper: true, fails: true}, {state: enclaveFailed, keeper: true, ran: true},
+		{state: enclaveRunning, keeper: true, ran: true}, {state: enclaveStopped, keeper: true},
+		{state: enclaveCreating}, {state: enclaveJoining}, {state: enclaveFailed},
+	} {
+		started := *row
+		started.State, started.KeeperStart = test.state, test.keeper
+		if test.ran {
+			started.LastSeenTime = time.Now()
+		}
+		if world.authority.RefusedEnclaveEvidence(t.Context(), caller, &started) != test.fails ||
+			world.authority.RefusedEnclaveEvidence(t.Context(), world.caller(world.reader), &started) {
+			t.Fatalf("the stop of a start: %+v", test)
+		}
+	}
 }
 
 // Outside an installed broker the authority offers nothing, and no authority is built without a tier to read.

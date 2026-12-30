@@ -13,13 +13,16 @@ var urPaperMark = regexp.MustCompile(`(?:C|S)?§§?\s?[0-9]+(?:\.[0-9]+)*|§|\bQ
 var (
 	// A bracket with no other bracket in it, and the space before it.
 	urPaperBracket = regexp.MustCompile(`\s*\([^()]*\)`)
+	// What says that a refusal came over the daemon's own protocol, and its number there.
+	urRpcCode = regexp.MustCompile(`\bdaemon rpc -[0-9]+: `)
 	// A paper's file name, which stands only beside its marks.
 	urPaperName = regexp.MustCompile(`\b(?:DESIGN|SCHEMA)(?:-[A-Z]+)*(?:\.md)?\b|\bRFC [0-9]+\b`)
 )
 
-// reason without the paper marks it holds in brackets: a bracket of marks alone goes whole, one that says more keeps
-// what it says. Everything else stands as it came.
+// reason without the paper marks it holds in brackets, and without the numbers of the daemon's protocol: a bracket of
+// marks alone goes whole, one that says more keeps what it says. Everything else stands as it came.
 func urPlainReason(reason string) string {
+	reason = urRpcCode.ReplaceAllString(reason, "")
 	return urPaperBracket.ReplaceAllStringFunc(reason, func(bracket string) string {
 		if !urPaperMark.MatchString(bracket) {
 			return bracket
@@ -44,3 +47,12 @@ func urPlainReason(reason string) string {
 		return bracket[:start] + "(" + strings.Join(parts, ", ") + ")"
 	})
 }
+
+// An error whose text is a person's, with the error itself still in it.
+type urPlainError struct {
+	err error
+}
+
+func (self *urPlainError) Error() string { return urPlainReason(self.err.Error()) }
+
+func (self *urPlainError) Unwrap() error { return self.err }

@@ -1,0 +1,18 @@
+ur git fetch: get new commits, and leave your files as they are
+
+Brings origin's branches up to date, as origin/<branch>. With no branch it gets
+those that your branches follow and those it got before.
+
+Options:
+  origin  the repository that it was cloned from, which is taken anyway
+  <branch>  only these branches
+
+Examples:
+  ur git fetch
+      what is new
+  ur git fetch origin draft
+      the branch draft
+
+See also:
+  ur git pull
+  ur git merge

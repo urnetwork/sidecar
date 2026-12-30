@@ -64,6 +64,7 @@ func (self *storageOtherHolderError) Unwrap() []error {
 	return []error{errStorageOtherHolder, errStorageTakenAlready}
 }
 
+// Installs what follows a removal on a build that moves the storage (storeHolderAfterRemoval).
 func init() {
 	storeHolderAfterRemoval = (*Sidecar).keepHolderAfterRemoval
 }
@@ -137,6 +138,7 @@ func (self *Sidecar) setStorageOtherHolder(other *storageOtherHolder) {
 	}
 }
 
+// The device that is kept for the person's word, nil for none.
 func (self *Sidecar) storageOtherHolderKept() *storageOtherHolder {
 	copies := self.storageCopies()
 	copies.stateLock.Lock()

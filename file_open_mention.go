@@ -68,13 +68,13 @@ func (self *Sidecar) fileMentionReader() (*fileMentionReader, error) {
 	return &fileMentionReader{vault: vault, reader: reader, projection: projection}, nil
 }
 
-// One run with every body this device can fetch.
+// One run with every body this device can fetch, without what nobody checked: a link of that opens nothing.
 func (self *fileMentionReader) open(ctx context.Context, run string) (*SessionRunView, error) {
 	runId, err := ParseId(run)
 	if err != nil || runId == (Id{}) {
 		return nil, errHarnessDesignNotAllowed
 	}
-	return self.reader.Open(ctx, self.vault, runId)
+	return self.reader.OpenChecked(ctx, self.vault, runId)
 }
 
 // A node beside the run that holds it.
@@ -152,7 +152,7 @@ func (self *Sidecar) FileMentions(ctx context.Context, run string) ([]*FileMenti
 		return nil, err
 	}
 	nodes, err := fileMentionNodes(view, func(runId Id) (*SessionRunView, error) {
-		return reader.reader.Open(ctx, reader.vault, runId)
+		return reader.reader.OpenChecked(ctx, reader.vault, runId)
 	})
 	if err != nil {
 		return nil, err
@@ -266,7 +266,7 @@ func (self *Sidecar) fileWorkspaceMention(ctx context.Context, key fileIdentity,
 			}
 		}
 		if removed := removedFileSeconds(snapshot.turns, key); removed != 0 {
-			return self.fileRemovedCard(link, link.GetPath(), agent.name, removed), nil
+			return self.fileRemovedCard(link, link.GetPath(), agent.cardName(), removed), nil
 		}
 	}
 	return nil, errHarnessDesignNotAllowed

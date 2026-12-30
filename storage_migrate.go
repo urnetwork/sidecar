@@ -859,7 +859,8 @@ func (self *Sidecar) fillMigrationStatus(state *SidecarStorageState) {
 	engine.fillLoadedMigrationStatus(state)
 }
 
-// An EvsClient for ref: this Sidecar's evs client's args with ref's handle's evs endpoint.
+// An EvsClient for ref: this Sidecar's evs client's args with ref's handle's evs endpoint. It keeps none of its reads in
+// memory (evs_read_shared.go), so nobody has to close it.
 func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
 	current := self.EvsClient()
 	if current == nil {
@@ -878,6 +879,9 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	// This client is pinned to one side of the run. The driver handles the authorized store switch at cut-over.
 	args.observeStoreMove, args.observeStoreStop, args.repoRoute = nil, nil, nil
+	settings := *args.Settings
+	settings.ReadShareByteCount = 0
+	args.Settings = &settings
 	return NewEvsClient(&args)
 }
 
@@ -1798,8 +1802,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		case errors.Is(err, errStorageMigrateSourcePending), errors.Is(err, errStorageMigrateActivationChanged):
 			waitingForStore = errors.Join(waitingForStore, err)
 		case self.mergeAccess != nil && StoreUnanswered(err), self.whole != nil && storageMigrateWholeRetryable(err),
-			evsWriteOvertaken(err), evsReadOvertaken(err):
-			// the last two: a store's other writers overtook every try of a merge's write or read, which refused nothing
+			evsWriteOvertaken(err), evsReadOvertaken(err), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT):
+			// the overtaken ones: a store's other writers overtook every try of a merge's write or read, which refused
+			// nothing; the last: the destination still copies a path epoch, for which the next version waits (§11.13.1)
 			waitingForStore = errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
 		default:
 			var clash *storageMigrateClashError

@@ -1,0 +1,21 @@
+ur mail mark: mark messages as read, flagged, archived or spam
+
+Makes one change to each message that you name. Each has its opposite, so ur
+doesn't ask. It needs a terminal, and an agent can't do it this way.
+
+Options:
+  <message>  the id that ur mail ls shows first on each line; again for each
+  --read | --unread  whether it was read
+  --flag | --unflag  whether it has a flag
+  --archive | --inbox  out of the inbox and into the archive, or back
+  --spam | --not-spam  into spam, or out of it
+
+Examples:
+  ur mail mark 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --archive
+      takes it out of the inbox
+  ur mail mark 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --unread
+      shows it as new again
+
+See also:
+  ur mail ls
+  ur mail delete

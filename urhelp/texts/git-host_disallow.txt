@@ -1,0 +1,16 @@
+ur git-host disallow: have your agents ask again before they use a repository
+
+The repository stays at its host. A copy in an open session stays there until
+you close or delete the session. ur asks you first.
+
+Options:
+  <repository>  the repository, as ur git-host shows it
+
+Examples:
+  ur git-host disallow git.plum.example/dana/lantern
+      after your yes
+  ur git-host disallow git.plum.example/dana/lantern --network=plum-home
+      in the network plum-home
+
+See also:
+  ur git-host allow

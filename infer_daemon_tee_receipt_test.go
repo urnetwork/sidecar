@@ -129,19 +129,19 @@ func TestDaemonInferRunKeepsVerifiedTeeReceipt(t *testing.T) {
 	}
 }
 
-// The reply carries what the machine's check left open, for ur to say beside
-// the answer, and nothing for a machine that left nothing open.
-func TestDaemonInferRunSaysWhatNoGpuCheckShows(t *testing.T) {
-	for _, unproven := range []bool{false, true} {
+// The reply carries what is to be said of the machine's GPUs, for ur to say
+// beside the answer, and nothing where there is nothing to say.
+func TestDaemonInferRunSaysWhatIsKnownOfTheGpus(t *testing.T) {
+	for _, unrepaired := range []bool{false, true} {
 		result := testDaemonTeeReceiptAttestation()
-		result.GpuPlacementUnproven = unproven
+		result.GpuDriverUnrepaired = unrepaired
 		_, reply := testDaemonTeeReceipt(t, testDaemonTeeReceiptPolicy(result, ComputeLabelAp, false), ComputeLabelAp, false, []*protocol.AttestationResult{result}, nil)
 		want := ""
-		if unproven {
-			want = attestGpuPlacementNote("chutes").Text
+		if unrepaired {
+			want = attestGpuDriverNote("chutes").Text
 		}
 		if got := AttestGpuNotesText(reply.GpuNotes); got != want {
-			t.Errorf("unproven %t: the reply says %q, wanted %q", unproven, got, want)
+			t.Errorf("unrepaired %t: the reply says %q, wanted %q", unrepaired, got, want)
 		}
 	}
 }

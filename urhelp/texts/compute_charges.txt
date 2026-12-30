@@ -1,0 +1,19 @@
+ur compute charges: each charge to the balance, one by one
+
+Shows every charge with its time, its amount, and the model, seller, person and
+agent it is for. It comes a page at a time, and ur prints the command for the
+next one.
+
+Options:
+  --cursor=<cursor>  the next page, as the last one printed it; the first page
+      if left out
+
+Examples:
+  ur compute charges
+      the first page
+  ur compute charges --json
+      the same, for a program
+
+See also:
+  ur compute spend
+  ur compute statement

@@ -17,6 +17,25 @@ import (
 type testHarnessKeptPrograms struct {
 	*testHarnessPrograms
 	works chan *AgentWorkPlan
+	// the person's answers in a browser, each an error or nil for a yes; nil where nobody is asked
+	answers chan error
+	// what they were asked about
+	asked chan *AgentWorkPlan
+}
+
+func (self *testHarnessKeptPrograms) asksProgramWork() bool { return self.answers != nil }
+
+func (self *testHarnessKeptPrograms) confirmProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) (func(ctx context.Context) error, error) {
+	self.asked <- plan
+	select {
+	case err := <-self.answers:
+		if err != nil {
+			return nil, err
+		}
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return func(ctx context.Context) error { return self.KeepProgramWork(ctx, programId, plan) }, nil
 }
 
 // Hands the plan to the test.
@@ -221,6 +240,84 @@ func TestHarnessKeepsApprovedProgramWork(t *testing.T) {
 			if c.kept {
 				t.Fatalf("%+v kept no plan", c)
 			}
+		}
+	}
+}
+
+// In a browser the Go asks for the person's presence key too, and the run doesn't wait for it: their yes keeps the plan once
+// the run settled, whichever is first, and neither a no nor a run tainted since the Go keeps one. A question that nobody
+// answers outlives the run and ends with the Harness.
+func TestHarnessKeepsApprovedProgramWorkThePersonConfirms(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		err    error
+		late   bool
+		silent bool
+		taint  bool
+		kept   bool
+	}{{name: "yes", kept: true}, {name: "yes after the run", late: true, kept: true}, {name: "no", err: ErrSidecarActPresence}, {name: "tainted since the Go", taint: true}, {name: "no answer", silent: true}} {
+		router := newHarnessScriptedRouter(t)
+		programs := &testHarnessKeptPrograms{testHarnessPrograms: &testHarnessPrograms{}, works: make(chan *AgentWorkPlan, 4),
+			answers: make(chan error, 1), asked: make(chan *AgentWorkPlan, 4)}
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, &HarnessArgs{Programs: programs})
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+		log := harnessCollect(t, agent)
+		working := make(chan struct{})
+		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+			`{"goal":"Cut a release","steps":[{"id":"A","title":"Changelog","state":"todo"},{"id":"B","title":"Tag","state":"todo","after":["A"]}]}`}),
+			&harnessScriptedCall{events: harnessTextCall("Complete.").events, release: working}, harnessTextCall("Complete."))
+		if err := agent.Prompt(t.Context(), "/plan Cut a release", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventUiRequest)
+		select {
+		case <-programs.asked:
+			t.Fatalf("%s: asked before the Go", c.name)
+		default:
+		}
+		goes := HarnessPlanGo
+		if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: events[len(events)-1].UiRequest().Id, Value: &goes}); err != nil {
+			t.Fatal(err)
+		}
+		if plan := <-programs.asked; len(plan.Steps) != 2 || plan.Steps[1].After[0] != "A" {
+			t.Fatalf("%s: asked about %+v", c.name, plan)
+		}
+		if c.taint {
+			if err := agent.Run().Taint(t.Context(), RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		answer := func() { programs.answers <- c.err }
+		if !c.late && !c.silent {
+			answer()
+		}
+		// the question alone holds nothing up, and nothing is written while the run is at work
+		select {
+		case plan := <-programs.works:
+			t.Fatalf("%s: kept %+v before the run settled", c.name, plan)
+		default:
+		}
+		close(working)
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if c.late {
+			answer()
+		}
+		if c.kept {
+			if plan := <-programs.works; len(plan.Steps) != 2 || plan.Goal != "Cut a release" {
+				t.Fatalf("%s: kept %+v", c.name, plan)
+			}
+		}
+		// joins what goes on beside the run, once the plan's last update is out, which waits on this clock
+		world.clock.Advance(time.Second)
+		world.harness.Close()
+		if len(programs.works) != 0 || len(programs.asked) != 0 {
+			t.Fatalf("%s: kept %d plans more and asked %d times more", c.name, len(programs.works), len(programs.asked))
 		}
 	}
 }

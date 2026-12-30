@@ -50,17 +50,14 @@ func (self *testRecordPastWorld) sheetStates(standing *testStandingWorld, progra
 	if standing.program = program; program == nil {
 		standing.program = testVaultProgram()
 	}
-	for _, device := range []*testRecordDevice{self.laptop, self.phone, self.fresh} {
-		row := &bridge.SidecarRow{SidecarId: device.sidecarId.Bytes(), MemberId: self.memberId.Bytes()}
-		if device == self.phone {
-			// removePhone's
-			row.RevokedAt = 1
-		}
+	// the network's other devices, the removed phone as removed
+	others := []*bridge.SidecarRow{}
+	for _, device := range []*testRecordDevice{self.laptop, self.phone, self.helper, self.fresh} {
 		if device != standing.device {
-			standing.otherDevices = append(standing.otherDevices, row)
+			others = append(others, self.network.DeviceRow(device.sidecarId))
 		}
 	}
-	sheet, _, _ := testScheduleSheetOf(standing)
+	sheet, _, _ := testScheduleSheetOf(standing, others...)
 	rows, err := sheet.List(self.t.Context())
 	if err != nil {
 		self.t.Fatal(err)
@@ -129,39 +126,50 @@ func TestProgramScheduleARemovedPhoneTurnedOffStaysOff(t *testing.T) {
 	testScheduleStates(t, "the laptop then", world.scheduleStates(world.laptop), want)
 }
 
-// The phone schedules the laptop's program, and turns on again a schedule the laptop had turned off. Where nobody
-// checked it neither runs, and both say why. The device that read them lists them as waiting for the person's approval,
-// since the phone was to run them.
+// The phone schedules the laptop's program, and turns on again a schedule the laptop had turned off. Where nobody checked
+// it neither runs, and both say why. The device that read them runs those that the laptop is to run, and lists those that
+// the phone was to run as waiting for the person's approval.
 func TestProgramScheduleARemovedPhoneTurnedOnStartsNothing(t *testing.T) {
-	world := newTestRecordPastWorld(t)
-	laptop := newTestStandingDevice(t, world.testRecordWorld, world.laptop)
-	laptop.create()
-	offed := newTestStandingDevice(t, world.testRecordWorld, world.laptop)
-	offed.create()
-	offed.approve(offed.review(offed.request()))
-	sheet, _, _ := testScheduleSheetOf(offed)
-	if _, err := sheet.Unschedule(t.Context(), offed.program.Id); err != nil {
-		t.Fatal(err)
-	}
-	world.flush(offed.record)
-	for _, program := range []*sidecar.Program{laptop.program, offed.program} {
-		phone := newTestStandingDevice(t, world.testRecordWorld, world.phone)
-		phone.program = program
-		phone.approve(phone.review(phone.request()))
-		world.flush(phone.record)
-	}
-	world.removePhone()
+	for _, onLaptop := range []bool{true, false} {
+		t.Logf("on the laptop %t", onLaptop)
+		world := newTestRecordPastWorld(t)
+		laptop := newTestStandingDevice(t, world.testRecordWorld, world.laptop)
+		laptop.create()
+		offed := newTestStandingDevice(t, world.testRecordWorld, world.laptop)
+		offed.create()
+		offed.approve(offed.review(offed.request()))
+		sheet, _, _ := testScheduleSheetOf(offed)
+		if _, err := sheet.Unschedule(t.Context(), offed.program.Id); err != nil {
+			t.Fatal(err)
+		}
+		world.flush(offed.record)
+		for _, program := range []*sidecar.Program{laptop.program, offed.program} {
+			phone := newTestStandingDevice(t, world.testRecordWorld, world.phone)
+			phone.program = program
+			request := phone.request()
+			if onLaptop {
+				request.RunnerSidecarId = world.laptop.sidecarId
+			}
+			phone.approve(phone.review(request))
+			world.flush(phone.record)
+		}
+		world.removePhone()
 
-	testScheduleStates(t, "the laptop, which read them", world.scheduleStates(world.laptop),
-		map[sidecar.Id]string{laptop.program.Id: "paused ", offed.program.Id: "paused "})
-	unchecked := "off_unchecked " + world.phone.sidecarId.String()
-	states := world.scheduleStates(world.fresh)
-	if states[laptop.program.Id] != unchecked || states[offed.program.Id] != unchecked && states[offed.program.Id] != "off " {
-		t.Errorf("the new device lists %v", states)
-	}
-	fresh := newTestStandingDevice(t, world.testRecordWorld, world.fresh)
-	if schedules, err := sidecar.ProgramSchedulesActiveForTest(t.Context(), fresh.record, fresh.store); err != nil || len(schedules) != 0 {
-		t.Errorf("the new device's scheduler runs %v, %v", schedules, err)
+		read := "paused "
+		if onLaptop {
+			read = "active "
+		}
+		testScheduleStates(t, "the laptop, which read them", world.scheduleStates(world.laptop),
+			map[sidecar.Id]string{laptop.program.Id: read, offed.program.Id: read})
+		unchecked := "off_unchecked " + world.phone.sidecarId.String()
+		states := world.scheduleStates(world.fresh)
+		if states[laptop.program.Id] != unchecked || states[offed.program.Id] != unchecked && states[offed.program.Id] != "off " {
+			t.Errorf("the new device lists %v", states)
+		}
+		fresh := newTestStandingDevice(t, world.testRecordWorld, world.fresh)
+		if schedules, err := sidecar.ProgramSchedulesActiveForTest(t.Context(), fresh.record, fresh.store); err != nil || len(schedules) != 0 {
+			t.Errorf("the new device's scheduler runs %v, %v", schedules, err)
+		}
 	}
 }
 
@@ -582,6 +590,19 @@ func TestSessionContinueStartsOnlyFromACheckedNode(t *testing.T) {
 			}
 		}
 		refused(older, "no node before it was")
+		// the run's page says once by whom, and which nodes, where nobody had checked it
+		page, err := world.fresh.open().SessionReader().Page(t.Context(), &sidecar.SessionPageArgs{RunId: source.run.RunId, NodeCount: 16})
+		if err != nil || len(page.Nodes) == 0 {
+			t.Fatalf("removed first %t: the page %+v, %v", removedFirst, page, err)
+		}
+		if removedFirst != (page.UncheckedFrom != nil && *page.UncheckedFrom == world.phone.sidecarId) || removedFirst != (0 < page.UncheckedCount) {
+			t.Errorf("removed first %t: the page names %v for %d nodes", removedFirst, page.UncheckedFrom, page.UncheckedCount)
+		}
+		for _, node := range page.Nodes {
+			if node.Unchecked != removedFirst || node.HiddenBy != nil {
+				t.Errorf("removed first %t: node %+v", removedFirst, node)
+			}
+		}
 		if removedFirst {
 			refused("", "no node before it was")
 			if plan, err := plan(world.laptop, ""); err != nil || plan.NodeId != source.nodes[tip].journaled.NodeId {

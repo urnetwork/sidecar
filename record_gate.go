@@ -203,6 +203,10 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	if outsideAssistantAsks(ctx) {
 		action.asksPerson = true
 	}
+	if approvalAsksSessionYes(stored.Action) {
+		// a yes that holds for the rest of the session is the person's own (record_approval_session.go)
+		action.asksPerson = true
+	}
 	now := self.args.Clock.Now()
 	// a template presented as the action, which is filed and never spent (the file header)
 	isTemplate := stored.Action.GetScope()
@@ -417,6 +421,9 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 		if err == nil && found {
 			answeredId = approvalId
 			err = errApprovalAnswered
+		}
+		if err == nil {
+			err = self.inbox.sessionYesStands(action, filedStored)
 		}
 		return err
 	}
