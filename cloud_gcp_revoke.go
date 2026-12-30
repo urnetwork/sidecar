@@ -7,8 +7,10 @@
 //
 // Google ends more than the one token it is given: every token and consent that the same account gave any client of the
 // same Google Cloud project. So an ended token waits while this adapter has another sign-in open, holds another setup, or
-// has a call under way, and the clients of cloud setup need a project of their own. A setup on another of the person's
-// devices at that moment asks them to sign in again, and goes on from its record.
+// has a call under way, and the clients of cloud setup need a project of their own. A sign-in that begins while Google is
+// being asked stops that first, and the token waits again: the ask could reach Google after the new sign-in's token came,
+// above all one that is tried again on a bad connection. A setup on another of the person's devices at that moment asks
+// them to sign in again, and goes on from its record.
 //
 // What nothing here can end, since this program is gone or never had it, lapses by itself, within an hour: a tab closed
 // during the setup, or an answer that no page waited for.
@@ -18,8 +20,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -27,6 +31,13 @@ import (
 
 // How often Google is asked to end a token before its lapse is left to do it.
 const cloudGcpRevokeTryCount = 3
+
+// One token's end at Google while it is under way.
+type cloudGcpRevocation struct {
+	stop context.CancelFunc
+	// closed once nothing more of it goes to Google
+	done chan struct{}
+}
 
 // A copy of token for one act, refused once it lapsed or was ended. The answered function ends the act.
 func (self *CloudGcpAdapter) useToken(token *cloudGcpSetupToken) ([]byte, func(), error) {
@@ -107,41 +118,92 @@ func (self *CloudGcpAdapter) endToken(token *cloudGcpSetupToken) {
 // Has Google end the ended tokens, once nothing here needs another one of the account's.
 func (self *CloudGcpAdapter) revokeEnded() {
 	now := self.api.clock.Now()
-	ended := func() []*cloudGcpSetupToken {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.useCount != 0 || len(self.openSignIns) != 0 {
-			return nil
-		}
-		for _, setup := range self.setups {
-			if setup.token.live(now) {
-				return nil
-			}
-		}
-		ended := self.ended
-		self.ended = nil
-		return ended
-	}()
-	for _, token := range ended {
-		go connect.HandleError(func() { self.revoke(token) })
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.useCount != 0 || len(self.openSignIns) != 0 {
+		return
 	}
+	for _, setup := range self.setups {
+		if setup.token.live(now) {
+			return
+		}
+	}
+	for _, token := range self.ended {
+		ctx, stop := context.WithCancel(context.Background())
+		revocation := &cloudGcpRevocation{stop: stop, done: make(chan struct{})}
+		self.revocations[revocation] = true
+		go connect.HandleError(func() { self.revoke(ctx, revocation, token) })
+	}
+	self.ended = nil
 }
 
-// Google's documented revocation. A refusal is the end too: the token had lapsed, or went with another one.
-func (self *CloudGcpAdapter) revoke(token *cloudGcpSetupToken) {
-	defer token.erase()
+// Has Google end token, which waits for the next revokeEnded where stopRevocations came first.
+func (self *CloudGcpAdapter) revoke(ctx context.Context, revocation *cloudGcpRevocation, token *cloudGcpSetupToken) {
+	stopped := false
+	defer func() {
+		revocation.stop()
+		if !stopped {
+			token.erase()
+		}
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			delete(self.revocations, revocation)
+			if stopped {
+				self.ended = append(self.ended, token)
+			}
+		}()
+		close(revocation.done)
+		if stopped {
+			// what stopped it may be over already
+			self.revokeEnded()
+		}
+	}()
+	stopped = self.askToRevoke(ctx, token)
+}
+
+// Google's documented revocation of token, and whether ctx ended before its answer. A refusal is the end too: the token
+// had lapsed, or went with another one.
+func (self *CloudGcpAdapter) askToRevoke(ctx context.Context, token *cloudGcpSetupToken) bool {
 	value := token.endedValue()
 	defer clear(value)
-	ctx := context.Background()
 	for range cloudGcpRevokeTryCount {
 		if len(value) == 0 {
-			return
+			return false
 		}
 		err := self.api.call(ctx, nil, http.MethodPost, CloudGcpServiceOauthToken, "/revoke", url.Values{"token": {string(value)}}, nil)
-		if !errors.Is(err, errCloudGcpUnavailable) || self.api.pause(ctx) != nil {
-			return
+		if err != nil && ctx.Err() != nil {
+			return true
+		}
+		if !errors.Is(err, errCloudGcpUnavailable) {
+			return false
+		}
+		if self.api.pause(ctx) != nil {
+			return true
 		}
 	}
+	return false
+}
+
+// Stops every revocation that is under way and answers once none is, or with ctx's end. A sign-in that is open already
+// keeps another from beginning.
+func (self *CloudGcpAdapter) stopRevocations(ctx context.Context) error {
+	revocations := func() []*cloudGcpRevocation {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Collect(maps.Keys(self.revocations))
+	}()
+	for _, revocation := range revocations {
+		revocation.stop()
+	}
+	for _, revocation := range revocations {
+		select {
+		case <-revocation.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // Takes the token from every later act and answers whether it was still held. Its bytes stay for revoke, until its lapse
