@@ -292,6 +292,18 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 	}
 	select {
 	case done := <-self.dones:
+		for _, refusal := range done.Refused {
+			// another account's tunnel may have taken the tunnel's own address since this one chose it: the next ask, which
+			// the tun's next sync brings, has another
+			if refusal.What == tunhelper.ChangeAddress && refusal.Errno == int(unix.EADDRINUSE) {
+				ownIpv4, ownIpv6 := self.system.ownAddresses()
+				if refusal.Ipv6 {
+					self.ownIpv6 = ownIpv6
+				} else {
+					self.ownIpv4 = ownIpv4
+				}
+			}
+		}
 		if 0 < done.FailedCount {
 			return done, fmt.Errorf("macOS refused %s", done.Why())
 		}

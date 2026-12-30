@@ -126,6 +126,36 @@ func TestTunHelperGivesTheTunnelAnAddressOfEachFamily(t *testing.T) {
 	expect("the translator's", claimed, translator)
 }
 
+// Two accounts of one Mac: the second's tunnel has the next of the few, also where the first took the one that both had
+// chosen in between. The second hears of that once, and its next sync has the next.
+func TestTunHelperTakesTheNextAddressBesideAnotherAccounts(t *testing.T) {
+	world, helper, iface := openTestTunHelper(t)
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		done := &tunhelper.Done{}
+		if slices.Contains(wanted.Addresses, urTunDarwinOwnIpv4) {
+			done.FailedCount = 2
+			done.Refuse(tunhelper.ChangeAddress, false, unix.EADDRINUSE)
+			done.Refuse(tunhelper.ChangeRoute, false, unix.ENETUNREACH)
+		}
+		return done
+	}
+	world.system.ownAddresses = func() (netip.Addr, netip.Addr) {
+		held := []netip.Addr{urTunDarwinOwnIpv4, urTunDarwinOwnIpv6}
+		return urTunDarwinFreeAddress(urTunDarwinOwnIpv4, held), urTunDarwinFreeAddress(urTunDarwinOwnIpv6, held)
+	}
+	block := testPrefixes("100.70.0.0/16")
+	if _, err := iface.SetRoutes(block); err == nil ||
+		err.Error() != "macOS refused IPv4's address, 1: address already in use; IPv4's route, 1: network is unreachable" {
+		t.Fatalf("%v", err)
+	}
+	if _, err := iface.SetRoutes(block); err != nil {
+		t.Fatal(err)
+	}
+	if got := helper.last(t).Addresses; !slices.Equal(got, []netip.Addr{urTunDarwinOwnIpv4.Next()}) {
+		t.Fatalf("the second account's tunnel has %v", got)
+	}
+}
+
 // A device's 8 addresses, the translator's and the utun's own are within what the helper takes.
 func TestTunHelperTakesEveryAddressThereMayBe(t *testing.T) {
 	addresses := []netip.Addr{urTunDarwinOwnIpv6, netip.MustParseAddr("fd12::1")}
