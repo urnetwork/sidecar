@@ -275,8 +275,8 @@ func newEvsRepoState(repoId Id) *evsRepoState {
 	return &evsRepoState{
 		refIdPins:     map[Id]*EvsPin{},
 		reads:         map[evsReadKey]*EvsReadRecord{},
-		pinsDocument:  &storeDocument{name: evsPinDirectory + repoId.String()},
-		readsDocument: &storeDocument{name: evsReadDirectory + repoId.String()},
+		pinsDocument:  &storeDocument{name: evsPinDirectory + repoId.String(), inMemory: true},
+		readsDocument: &storeDocument{name: evsReadDirectory + repoId.String(), inMemory: true},
 	}
 }
 
@@ -515,6 +515,7 @@ func (self *EvsPinStore) load() error {
 			if err != nil {
 				return err
 			}
+			state.pinsDocument.inMemory, state.readsDocument.inMemory = true, true
 		}
 	}
 	records := []*EvsReadRecord{}

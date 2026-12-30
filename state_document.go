@@ -11,7 +11,8 @@
 // whole without them, and what it wrote then is the document. So a change never moves a whole it was not made on.
 //
 // Only a store that keeps a batch whole has changes, since there a file more costs no sync of its own. Any other store
-// has the whole written each time.
+// has the whole written each time, but for a document whose owner takes changes in memory too: where the files end with
+// the process nothing costs a sync, and the whole each time costs more the longer it gets.
 //
 // An older version would read the whole and miss the changes, and miss what a network's log still holds. So sidecar.json
 // is at a version it refuses while there may be any, and an orderly close writes every whole, cuts the logs, and puts
@@ -37,6 +38,8 @@ const storeDocumentNumberDigitCount = 20
 // the change made.
 type storeDocument struct {
 	name string
+	// has changes in a store that is in memory alone too
+	inMemory bool
 	// the whole there is, false for none
 	hasWhole       bool
 	wholeSha256    [sha256.Size]byte
@@ -139,12 +142,23 @@ func (self *storeDocument) put(batch *SidecarStoreBatch, store SidecarStore, cha
 
 // Whether a change of byteCount goes beside the whole.
 func (self *storeDocument) takesChange(store SidecarStore, byteCount int64) bool {
-	if !self.hasWhole || !SidecarStoreIsAtomic(store) {
+	if !self.hasWhole || !SidecarStoreIsAtomic(store) && !(self.inMemory && sidecarStoreEndsWithProcess(store)) {
 		return false
 	}
 	settings := store.(*sealedStore).instance.settings
 	return len(self.changeNames) < settings.DocumentChangeCount &&
 		self.changeByteCount+byteCount <= max(self.wholeByteCount, settings.DocumentChangeByteCount)
+}
+
+// Whether store is in memory alone, as an ephemeral sidecar's is: no kill leaves a part of a batch there, since it leaves
+// nothing.
+func sidecarStoreEndsWithProcess(store SidecarStore) bool {
+	sealed, ok := store.(*sealedStore)
+	if !ok {
+		return false
+	}
+	_, ok = sealed.instance.backend.(*memoryStoreBackend)
+	return ok
 }
 
 // Puts a change.
@@ -167,8 +181,8 @@ func (self *storeDocument) putWhole(batch *SidecarStoreBatch, store SidecarStore
 	for _, name := range self.changeNames {
 		batch.Remove(store, name)
 	}
-	return &storeDocument{name: self.name, hasWhole: true, wholeSha256: sha256.Sum256(whole), wholeByteCount: int64(len(whole)),
-		nextNumber: self.nextNumber}
+	return &storeDocument{name: self.name, inMemory: self.inMemory, hasWhole: true, wholeSha256: sha256.Sum256(whole),
+		wholeByteCount: int64(len(whole)), nextNumber: self.nextNumber}
 }
 
 // Removes the document's every file.

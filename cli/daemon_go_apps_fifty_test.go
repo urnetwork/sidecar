@@ -8,7 +8,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,13 +21,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goappengine"
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
-	"github.com/urnetwork/sidecar/socketsservice"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -168,19 +164,6 @@ func testGoAppFilesUnder(t *testing.T, directory string) []string {
 	return paths
 }
 
-// A key for the sockets engine's tickets, which never expires inside a test.
-type testGoAppTicketKeys struct {
-	privateKey ed25519.PrivateKey
-}
-
-func (self *testGoAppTicketKeys) SigningKey() (string, ed25519.PrivateKey, bool) {
-	return "test", self.privateKey, true
-}
-
-func (self *testGoAppTicketKeys) VerifyKeys() []*sidecar.SocketTicketKey {
-	return []*sidecar.SocketTicketKey{{KeyId: "test", PublicKey: self.privateKey.Public().(ed25519.PublicKey), ExpireTimeMillis: 1 << 62}}
-}
-
 // Serves the network's names behind the real gate, and gives the network the key of its names.
 func serveTestGoAppSockets(t *testing.T, world *testUrFollowWorld, engines *enginenet.Engines) {
 	t.Helper()
@@ -195,30 +178,7 @@ func serveTestGoAppSockets(t *testing.T, world *testUrFollowWorld, engines *engi
 		}
 		return head.WithFile(sidecar.ConfigHeadSocketKeyPath, keyFileBytes)
 	})
-	world.net.Fakes().Gates.OpenService("sockets", connect.Id(network.NetworkId()))
-	_, privateKey, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := socketsservice.DefaultSocketsSettings()
-	store := sidecartest.NewFakeSocketStore(world.net.Clock(), nil, nil)
-	engine, err := world.net.AddEngine("sockets", func(ctx context.Context, host *sidecar.ServiceHost) (sidecar.Engine, error) {
-		gate, err := socketsservice.NewSocketProjectionGate(ctx, host, sidecar.NewAclGateDirectSource(nil, host.Blobs, nil), settings.Gate)
-		if err != nil {
-			return nil, err
-		}
-		service, err := socketsservice.NewSocketsService(ctx, host, store, gate, settings)
-		if err != nil {
-			gate.Close()
-			return nil, err
-		}
-		service.SetTicketKeys(&testGoAppTicketKeys{privateKey: privateKey})
-		return service, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	engines.Api().ServeService("sockets", engine.(*socketsservice.SocketsService).Handler())
+	engines.ServeSockets(network.NetworkId())
 }
 
 // One of the fifty as its person sees it, and what the network has of it.
