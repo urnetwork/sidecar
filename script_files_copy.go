@@ -35,6 +35,22 @@ import (
 
 const DaemonMethodScriptCopy = "files.script.copy"
 
+type ScriptCopyParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
+}
+
+type ScriptCopyReply struct {
+	Refusal *ScriptRefusal `json:"refusal,omitempty"`
+	// The copy's folder on this computer, where git.run runs.
+	Directory string `json:"directory,omitempty"`
+	// Nothing is there yet: git.run's clone makes it, in the folder's parent under the folder's name.
+	Clone bool `json:"clone,omitempty"`
+	// It is a repo's history, which git only reads. Its files aren't written out yet where Reset says so.
+	History bool `json:"history,omitempty"`
+	Reset   bool `json:"reset,omitempty"`
+}
+
 // A git repo's file can't be changed before its folder is a working copy: files.script.copy makes the way for one.
 const ScriptUncopied = "uncopied"
 
