@@ -250,7 +250,8 @@ func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId 
 }
 
 // serviceForm for a caller that tells a repo gkm has not placed, or not yet, whose 404 it gets, from one placed with no
-// form, which is nil with no error.
+// form, which is nil with no error. The ordinary read of the newest form alone tells the two apart: any other read
+// answers 404 for a form that isn't there, whether or not the repo is placed, so that is nil too.
 func (self *GkmGroupClient) placedServiceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
 	var signed *bridge.Signed
 	var err error
@@ -284,6 +285,9 @@ func (self *GkmGroupClient) placedServiceForm(ctx context.Context, repoId Id, gr
 		} else {
 			signed = forms.GetForms()[len(forms.GetForms())-1]
 		}
+	}
+	if IsGkmStatus(err, http.StatusNotFound) {
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
