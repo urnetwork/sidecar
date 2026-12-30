@@ -421,7 +421,8 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 	}
 }
 
-// Where an admin turned the unlock off, or left it out of the proofs, the key approves one act (owner decision 1288): the
+// Where an admin turned the unlock off or left it out of the proofs, or the rule asks somebody else beside this admin, whose
+// approval no unlock stands beside, the key approves one act (owner decision 1288): the
 // list says that it is the key and why, and so does the prompt, which comes before the key as for every other. Where the
 // policy takes the unlock, no key is asked.
 func TestAKeyApprovesOneActWhereTheUnlockIsOff(t *testing.T) {
@@ -433,6 +434,10 @@ func TestAKeyApprovesOneActWhereTheUnlockIsOff(t *testing.T) {
 		"turned off": {edit: testUnlockOff, purpose: PersonUnlockApproveKey},
 		"left out": {purpose: PersonUnlockApproveKeyOutside, tainted: true, edit: func(world *testKeyWorld) {
 			world.states.rule.evidence = []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE}
+		}},
+		"another approver besides": {purpose: PersonUnlockApproveKey, edit: func(world *testKeyWorld) {
+			rule := world.states.rule
+			rule.named, rule.adminNeeded, rule.admins = []Id{NewId()}, true, []Id{world.memberId}
 		}},
 	} {
 		world := newTestKeyWorld(t)

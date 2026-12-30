@@ -113,6 +113,8 @@ func (self *storageUpgradeRun) judgeRights(ctx context.Context) error {
 				repo.Stays = &memberId
 			}
 		}
+		// where it is closed, that person's own device did it and goes on with it: this move would wait for it before all others
+		repo.Closed = nil
 		object, err := self.homeRepo(ctx, repo.RepoId)
 		if err != nil {
 			return err

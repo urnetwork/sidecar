@@ -43,6 +43,11 @@ func (self *programTemplateNative) connectedHost(ctx context.Context, repository
 	if err != nil {
 		return nil, templateRepositoryRefusal(err, ProgramTemplateRefusedConnect, nil, "This device has no connections, and a repository on a git host is read through one.")
 	}
+	return self.connectedHostOf(ctx, component, repository)
+}
+
+// connectedHost through component's connections.
+func (self *programTemplateNative) connectedHostOf(ctx context.Context, component *ServiceComponent, repository string) (programTemplateGitHost, error) {
 	store, err := component.store()
 	if err != nil {
 		return nil, templateRepositoryRefusal(err, ProgramTemplateRefusedConnect, nil, "This device has no connections, and a repository on a git host is read through one.")

@@ -108,6 +108,8 @@ type ServiceComponent struct {
 	clock            Clock
 	log              Logger
 	rates            *serviceRates
+	// what a git host answered to this device's own reads
+	held *serviceHeldAnswers
 	// connection_request's cards waiting for the person and each run's requests (oauth_request.go)
 	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
@@ -141,6 +143,7 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 	return &ServiceComponent{
 		humanInput:       args.HumanInput,
 		settings:         settings,
+		held:             newServiceHeldAnswers(settings),
 		store:            args.Store,
 		client:           args.Client,
 		policy:           args.Policy,

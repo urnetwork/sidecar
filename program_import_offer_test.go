@@ -52,6 +52,8 @@ type testFeaturedCardsHost struct {
 	*importRunnerFixture
 	none   bool
 	offers int
+	// why no offer can be read, nil for one that can
+	err error
 }
 
 func (self *testFeaturedCardsHost) noEnclaveProvider() bool {
@@ -60,7 +62,47 @@ func (self *testFeaturedCardsHost) noEnclaveProvider() bool {
 
 func (self *testFeaturedCardsHost) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
 	self.offers++
+	if self.err != nil {
+		return nil, self.err
+	}
 	return self.importRunnerFixture.EnclaveOffer(ctx, size)
+}
+
+// Where the price list can't be read the release's skills still show, each saying that its price isn't known, and a Get's
+// review says why (T54). An offer that isn't what was asked for, and a call that ended, still answer nothing.
+func TestProgramFeaturedCardsWhileNoOfferCanBeRead(t *testing.T) {
+	skills := []ProgramFeaturedSkill{{Name: "folding"}, {Name: "writing"}}
+	fixture := &importRunnerFixture{importFixture: testImportFixture(t)}
+	host := &testFeaturedCardsHost{importRunnerFixture: fixture}
+	settings := DefaultProgramSettings()
+	settings.ImportHost = host
+	away := errors.New("the price list did not answer")
+	for _, err := range []error{away, ErrEnclaveNoProvider, nil} {
+		host.err = err
+		cards, cardsErr := settings.featuredCards(t.Context(), skills)
+		if cardsErr != nil || len(cards) != 2 || cards[0].Skill.Name != "folding" || cards[1].Skill.Name != "writing" {
+			t.Fatalf("no offer for %v: %+v, %v", err, cards, cardsErr)
+		}
+		for _, card := range cards {
+			if (card.PricePerHour == 0) != (err != nil) || card.PriceUnread != (err == away) {
+				t.Fatalf("no offer for %v: %+v", err, card)
+			}
+		}
+	}
+	host.err = away
+	if review, err := settings.DetectPack(t.Context(), &ProgramPackRequest{Input: "fixtures/folding", Options: ProgramImportOptions{Harness: "codex", SetupHosts: []string{"registry.example"}}}); !errors.Is(err, away) || review != nil {
+		t.Fatalf("a review with no price list: %+v, %v", review, err)
+	}
+	host.err = ErrProgramImportChanged
+	if cards, err := settings.featuredCards(t.Context(), skills); !errors.Is(err, ErrProgramImportChanged) || cards != nil {
+		t.Fatalf("an offer of something else: %+v, %v", cards, err)
+	}
+	host.err = away
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if cards, err := settings.featuredCards(ctx, skills); !errors.Is(err, away) || cards != nil {
+		t.Fatalf("a call that ended: %+v, %v", cards, err)
+	}
 }
 
 // The skills of a release can be read while nobody provides an enclave: without a price, and without asking for one.

@@ -133,7 +133,7 @@ func approvalUnlockAdmitted(states ApprovalStates, action *StoredCanonicalAction
 	if err != nil {
 		return err
 	}
-	if 1 < rule.ApproverCount() || !rule.AdminClauseMet([]Id{memberId}) || !spendUnlockEvidence(states, action, rule) {
+	if !approvalUnlockWhole(states, action, rule, memberId) {
 		return ErrApprovalUnlockPolicy
 	}
 	return nil

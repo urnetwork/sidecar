@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -62,8 +63,11 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 const urNoCloudComputer = "No cloud computer is on offer for this right now. Try again later."
 
 // What a card says of its price, with every digit, as its preview says it. A device with no enclave provider has none to
-// show.
+// show, and one that can't read the price list now shows the skill all the same.
 func urSkillPrice(card sidecar.ProgramImportCard) string {
+	if card.PriceUnread {
+		return "price unknown"
+	}
 	if card.PricePerHour == 0 {
 		return "no enclave provider on this device"
 	}
@@ -84,7 +88,8 @@ func (self *urSkillConsole) load(ctx context.Context, view *urHarnessView) error
 	return self.nextNotice(ctx, view)
 }
 
-// Review the same signed release entry from the picker and install checklist.
+// Review the same signed release entry from the picker and install checklist. A card whose price wasn't known has none to
+// hold the review's to: the review shows its own, before anything can be asked for.
 func urReviewSkill(ctx context.Context, cli *urCli, network string, card sidecar.ProgramImportCard) (*sidecar.ProgramPackReview, error) {
 	skill := card.Skill
 	review := &sidecar.ProgramPackReview{}
@@ -96,8 +101,8 @@ func urReviewSkill(ctx context.Context, cli *urCli, network string, card sidecar
 	if ref == nil || ref.Name != skill.Name || ref.Task != "build" || ref.Fields == nil || ref.Fields.GetFeatured().GetName() != skill.Name ||
 		ref.Fields.Source != "https://github.com/"+skill.Repo || ref.Fields.Commit != skill.Commit ||
 		hex.EncodeToString(ref.Fields.TreeSha256) != skill.TreeSha256 || ref.Fields.Harness != skill.Harness ||
-		(review.Offer == nil) != (card.PricePerHour == 0) ||
-		review.Offer != nil && (review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "") {
+		!card.PriceUnread && (review.Offer == nil) != (card.PricePerHour == 0) ||
+		review.Offer != nil && (!card.PriceUnread && review.Offer.PricePerHour != card.PricePerHour || review.Offer.PricePerHour == 0 || review.Offer.Provider == "") {
 		return nil, sidecar.ErrProgramImportChanged
 	}
 	return review, nil
@@ -186,6 +191,10 @@ func (self *urSkillConsole) receive(ctx context.Context, view *urHarnessView, ev
 		case urHarnessKeyEnter:
 			if err := self.load(ctx, view); err != nil {
 				self.message = "Cannot verify this skill or its disclosures. Reopen Featured skills."
+				if self.review == nil && self.rows[self.index].PriceUnread && !errors.Is(err, sidecar.ErrProgramImportChanged) {
+					// what kept the price from the card is what keeps the review from being made
+					self.message = sidecar.HarnessSanitizeLine(err.Error())
+				}
 			}
 		}
 		return true

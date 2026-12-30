@@ -263,6 +263,7 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 		t.Errorf("after the setup: %q %v", due, err)
 	}
 	// the key upkeep keeps the same key at gkm, whatever store that is by then
+	world.sidecar.networkId = &identity.NetworkId
 	upkeep, err := world.sidecar.GkmUpkeepArgs(&gkmTestUpkeepApi{}, nil)
 	if err != nil {
 		t.Fatal(err)

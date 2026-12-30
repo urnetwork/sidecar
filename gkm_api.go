@@ -716,6 +716,12 @@ func (self *GkmApi) hostedBeside() bool {
 	return self.routeBeside() != nil
 }
 
+// Whether the repo is among those, as far as this device knows.
+func (self *GkmApi) hostedHas(repoId Id) bool {
+	route := self.routeBeside()
+	return route != nil && route.has(repoId)
+}
+
 // The route by repo while the hosted store holds a part of the repos, else nil. See hostedBeside.
 func (self *GkmApi) routeBeside() storageRepoRoute {
 	route := self.currentEndpoint().repoRoute

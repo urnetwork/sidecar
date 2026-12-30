@@ -89,7 +89,7 @@ func (self *evsTestShortLine) RoundTrip(request *http.Request) (*http.Response, 
 // A read of 2 MiB of ranges comes whole over a line that cuts every long answer, whether some of its frames came before
 // the cut or none did, and over one too slow to carry it in one call's time. No request asks for the same again, the head
 // and the slots are the last answer's, and a segment evs lacks is named missing. A line that carries nothing ends the
-// read after the tries of any other.
+// read after the tries of any other. A store that another device holds is read so too.
 func TestEvsReadGoesOnWhereItsLongAnswerIsCut(t *testing.T) {
 	const blockByteCount, frameByteCount = 4 * 1024, 64 * 1024
 	// one seed, so a failing run has the same segments again
@@ -118,6 +118,8 @@ func TestEvsReadGoesOnWhereItsLongAnswerIsCut(t *testing.T) {
 		// the most requests the read may take, or the exact count of one that ends
 		count int
 		want  error
+		// another device holds the store
+		holder bool
 	}{
 		{name: "a whole answer", count: 1},
 		{name: "cut after some frames", through: 5 * frameByteCount, cause: io.ErrUnexpectedEOF, count: 10},
@@ -125,6 +127,8 @@ func TestEvsReadGoesOnWhereItsLongAnswerIsCut(t *testing.T) {
 		{name: "out of time after some frames", through: 5 * frameByteCount, cause: context.Canceled, count: 10},
 		{name: "out of time with nothing", through: 20, cause: context.Canceled, count: 1, want: context.Canceled},
 		{name: "nothing at all", through: 20, cause: io.ErrUnexpectedEOF, count: 4, want: ErrEvsReplyCut},
+		{name: "a holder's, cut after some frames", through: 5 * frameByteCount, cause: evsTestHolderSilentError(), count: 10, holder: true},
+		{name: "a holder's, nothing at all", through: 20, cause: evsTestHolderSilentError(), count: 2, want: ErrEvsReplyCut, holder: true},
 	} {
 		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
 		client.settings.ReadResumeByteCount = blockByteCount
@@ -133,6 +137,11 @@ func TestEvsReadGoesOnWhereItsLongAnswerIsCut(t *testing.T) {
 			frameByteCount: frameByteCount, through: test.through, cause: test.cause,
 		}
 		client.http.transport = line
+		if test.holder {
+			if err := client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: line, PeerAuthenticated: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		budget := NewBlobBudget(1024 * 1024)
 		read, objects, err := client.postReadWithin(t.Context(), evsTestId("repo"), request, budget)
 		if test.want != nil {
