@@ -11,18 +11,20 @@
 //	words    of a pattern: what it has beside its operators, classes and repeats. Of words, short ones count only where
 //	         there are no others
 //	held     a word that a text has in any case, with any accents, or as the start of a longer form or the longer form of it
-//	nearest  a word of the texts that differs in few letters. A file that holds rare words comes before one that holds
-//	         common ones
-//	names    the same for a search by name, over the names it went through
+//	nearest  a word of the texts that differs in few letters, or that begins alike and ends otherwise. A file that holds
+//	         rare words comes before one that holds common ones
+//	names    the same for a search by name, over the names it went through. One for an ending, as *.csv, looks at endings
+//	there    where nothing is near: the files that were looked at, by name where they are few, or else how many there are
+//	         of each ending or in each folder
 //
 // Counting ends at a bound of bytes and of different words, and the answer then says of how many files it is.
 
 package sidecar
 
 import (
-	"bytes"
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -42,13 +44,13 @@ type HarnessScriptSearch struct {
 	Names bool
 	// A | in them stands for itself.
 	PlainBars bool
-	// What was searched, as the command named it.
+	// What was searched, by whole names.
 	Places []string
 }
 
 // Hears what a search reads that doesn't fit, in the order it is read. Not for concurrent use.
 type HarnessScriptSearchWatch interface {
-	// A file whose name or lines are looked at next, by its whole name, "-" for standard input.
+	// A file whose name or lines are looked at next, by its whole name, "-" for standard input. A folder's ends with /.
 	File(name string)
 	Line(number int, line []byte)
 	// The search is over, and whether it found anything.
@@ -85,8 +87,10 @@ type harnessNearSearch struct {
 	settings *HarnessNearSettings
 	search   *HarnessScriptSearch
 	words    []string
-	// Called once it ended without anything found.
-	done func(search *harnessNearSearch)
+	// The live check of what the person hid, which reads a line whole before it is cut.
+	check func(text string) string
+	// Called once it ended.
+	done func(search *harnessNearSearch, found bool)
 
 	// What each word of the texts is to the search: 0 for nothing, the place of the word it holds counted from 1, or below
 	// 0 for one that is near.
@@ -94,6 +98,10 @@ type harnessNearSearch struct {
 	nearTokens []*harnessNearToken
 	files      []*harnessNearFile
 	current    *harnessNearFile
+	// The files that were looked at, up to HeldCount.
+	names []string
+	// It looks for the ending of a name alone.
+	isEnding bool
 	// The file at hand's number, for a count of files by word.
 	fileCount, countedCount int
 	wordFileCounts          []int
@@ -119,12 +127,17 @@ type harnessNearToken struct {
 	name           string
 	line           int
 	shown          string
+	isHidden       bool
 }
 
-func newHarnessNearSearch(search *HarnessScriptSearch, settings *HarnessNearSettings, done func(search *harnessNearSearch)) *harnessNearSearch {
-	self := &harnessNearSearch{settings: settings, search: search, done: done, tokenKinds: map[string]int{}}
+func newHarnessNearSearch(search *HarnessScriptSearch, settings *HarnessNearSettings, check func(text string) string, done func(search *harnessNearSearch, found bool)) *harnessNearSearch {
+	self := &harnessNearSearch{settings: settings, search: search, check: check, done: done, tokenKinds: map[string]int{}}
 	self.words = harnessNearWords(search, settings)
 	self.wordFileCounts = make([]int, len(self.words))
+	self.isEnding = search.Names && 0 < len(search.Patterns) && !slices.ContainsFunc(search.Patterns, func(pattern string) bool {
+		ending, ok := strings.CutPrefix(pattern, "*.")
+		return !ok || ending == "" || strings.ContainsFunc(ending, func(r rune) bool { return !harnessNearLetter(r) })
+	})
 	return self
 }
 
@@ -229,6 +242,10 @@ func harnessNearFold(word string) string {
 
 func (self *harnessNearSearch) File(name string) {
 	self.fileCount += 1
+	isFolder := strings.HasSuffix(name, "/")
+	if name = strings.TrimSuffix(name, "/"); !isFolder && name != "-" && len(self.names) < self.settings.HeldCount {
+		self.names = append(self.names, name)
+	}
 	if self.isFull = self.isFull || self.settings.ByteCount < self.byteCount; self.isFull {
 		return
 	}
@@ -236,6 +253,9 @@ func (self *harnessNearSearch) File(name string) {
 	if self.search.Names {
 		if !slices.ContainsFunc(self.search.Patterns, func(pattern string) bool { return strings.Contains(pattern, "/") }) {
 			name = path.Base(name)
+		}
+		if self.isEnding {
+			name = path.Ext(name)
 		}
 		self.Line(0, []byte(name))
 	}
@@ -291,6 +311,8 @@ func (self *harnessNearSearch) Line(number int, line []byte) {
 			if token := self.nearTokens[-kind-1]; token.lastFile != self.fileCount {
 				if token.lastFile, token.fileCount = self.fileCount, token.fileCount+1; token.fileCount == 1 {
 					token.name, token.line, token.shown = file.name, number, self.cut(line, start-len(word))
+					// a word of what is hidden is no word that is near
+					token.isHidden = !strings.Contains(harnessNearFold(token.shown), token.text)
 				}
 			}
 		}
@@ -320,10 +342,10 @@ func harnessBitCount(bits uint64) int {
 	return count
 }
 
-// A line that is kept, from near a place in it on where it is long.
-func (self *harnessNearSearch) cut(line []byte, at int) string {
+// A line that is kept, as it may be shown, from near a place in it on where it is long.
+func (self *harnessNearSearch) cut(whole []byte, at int) string {
 	const most = 512
-	line = bytes.TrimRight(line, "\r\n")
+	line := []byte(self.check(strings.ToValidUTF8(strings.TrimRight(string(whole), "\r\n"), "")))
 	if start := at - most/8; most < len(line) && 0 < start {
 		line = line[start:]
 	}
@@ -344,6 +366,9 @@ func (self *harnessNearSearch) judge(token string) int {
 		}
 		if distance := harnessCommandDistance(token, word); distance <= max(1, min(2, length/4)) && distance < best {
 			best, near = distance, i
+		} else if best == math.MaxInt && harnessBeginsAlike(token, word) {
+			// after all that differ in fewer letters
+			best, near = 3, i
 		}
 	}
 	if best == math.MaxInt {
@@ -361,10 +386,24 @@ func harnessSameStem(a string, b string) bool {
 	return 4 <= len(a) && len(b)-len(a) <= 3 && strings.HasPrefix(b, a) && !strings.ContainsFunc(b, unicode.IsDigit)
 }
 
-func (self *harnessNearSearch) End(found bool) {
-	if !found && self.done != nil {
-		self.done(self)
+// Whether two words are one with two endings, as washer and washing are.
+func harnessBeginsAlike(a string, b string) bool {
+	same := 0
+	for same < len(a) && same < len(b) && a[same] == b[same] {
+		same += 1
 	}
+	return 4 <= same && max(len(a), len(b)) <= 2*same && max(len(a), len(b))-same <= 3 && utf8.ValidString(a[:same])
+}
+
+func (self *harnessNearSearch) End(found bool) {
+	if self.done != nil {
+		self.done(self, found)
+	}
+}
+
+// Whether the texts have any of the words, or one like them.
+func (self *harnessNearSearch) hasNear() bool {
+	return len(self.nearest()) != 0 || len(self.nearestTokens()) != 0
 }
 
 // What the answer says of it, "" for a search that had nothing to look at. header gives the names of the columns that a
@@ -389,17 +428,28 @@ func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(n
 	if self.countedCount < self.fileCount {
 		searched = fmt.Sprintf("the first %d of %s", self.countedCount, searched)
 	}
-	if len(files) == 0 && len(tokens) == 0 {
-		first += " Nor is there a word like it in " + searched + "."
-	} else {
+	isNear := len(files) != 0 || len(tokens) != 0
+	switch {
+	case isNear:
 		first += " The nearest of " + searched + ":"
+	case !self.isEnding:
+		first += " Nor is there a word like it in " + searched + "."
 	}
 	lines := []string{first}
+	if !isNear {
+		if there := self.there(settings); there != "" {
+			lines = append(lines, there)
+		}
+	}
 	add := func(line string) {
 		// the bound is for the files; what comes after them is short
 		if len(strings.Join(lines, "\n"))+len(line) < settings.ByteCount {
 			lines = append(lines, line)
 		}
+	}
+	one, many := "file", "files"
+	if self.search.Names {
+		one, many = "name", "names"
 	}
 	named := map[string]bool{}
 	for _, file := range files {
@@ -417,7 +467,7 @@ func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(n
 	}
 	if len(files) == 0 {
 		for _, token := range tokens {
-			add(fmt.Sprintf("  %s  in %s, as %s%s", HarnessSanitizeLine(token.text), harnessCounted(token.fileCount, "file", "files"), self.place(token.name, token.line),
+			add(fmt.Sprintf("  %s  in %s, as %s%s", HarnessSanitizeLine(token.text), harnessCounted(token.fileCount, one, many), self.place(token.name, token.line),
 				self.shown(token.name, token.line, token.shown, named, settings, header)))
 		}
 	} else if 1 < len(self.words) {
@@ -431,19 +481,67 @@ func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(n
 			}
 			counts = append(counts, HarnessSanitizeLine(count))
 		}
-		lines = append(lines, "Files that hold each word: "+strings.Join(counts, ", "))
+		lines = append(lines, strings.ToUpper(many[:1])+many[1:]+" that hold each word: "+strings.Join(counts, ", "))
 	}
 	if self.search.PlainBars {
 		lines = append(lines, `Without -E, grep looks for the | itself. With -E it stands for "or".`)
 	}
-	if self.search.Names {
-		places := []string{}
-		for _, place := range self.search.Places {
-			places = append(places, harnessNoteWord(place))
+	if self.search.Names && !self.isEnding && 0 < len(self.names) {
+		words := []string{}
+		for _, word := range append([]string{strings.Join(self.words, "|")}, self.search.Places...) {
+			words = append(words, harnessNoteWord(HarnessSanitizeLine(word)))
 		}
-		lines = append(lines, "Only names were looked at. To look inside the files: grep -ril "+harnessNoteWord(slices.MaxFunc(self.words, func(a string, b string) int { return len(a) - len(b) }))+" "+strings.Join(places, " "))
+		command := "grep -ril "
+		if 1 < len(self.words) {
+			command = "grep -rilE "
+		}
+		lines = append(lines, "Only names were looked at. To look inside the files: "+command+strings.Join(words, " "))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// The files that were looked at, by name where they are few, or else how many there are of each ending or in each folder.
+func (self *harnessNearSearch) there(settings *HarnessNoteSettings) string {
+	if len(self.names) == 0 {
+		if self.search.Names {
+			return "There is no file there."
+		}
+		return ""
+	}
+	first := "There " + map[bool]string{true: "is ", false: "are "}[len(self.names) == 1] + harnessCounted(len(self.names), "file", "files") + ": "
+	if len(self.names) == self.settings.HeldCount {
+		first = fmt.Sprintf("Of the first %d files: ", len(self.names))
+	}
+	if len(self.names) <= settings.NameCount {
+		return first + harnessNoteNames(self.names, settings)
+	}
+	kindOf := func(name string) string { return cmp.Or(path.Ext(path.Base(name)), "no ending") }
+	if !self.isEnding {
+		common := path.Dir(self.names[0])
+		for _, name := range self.names {
+			for common != "/" && common != "." && !strings.HasPrefix(name, common+"/") {
+				common = path.Dir(common)
+			}
+		}
+		kindOf = func(name string) string {
+			folder, _, isBelow := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(name, common), "/"), "/")
+			if !isBelow {
+				return common
+			}
+			return path.Join(common, folder) + "/"
+		}
+	}
+	kindCounts := map[string]int{}
+	for _, name := range self.names {
+		kindCounts[kindOf(name)] += 1
+	}
+	kinds := slices.SortedFunc(maps.Keys(kindCounts), func(a string, b string) int {
+		return cmp.Or(cmp.Compare(kindCounts[b], kindCounts[a]), strings.Compare(a, b))
+	})
+	for i, kind := range kinds {
+		kinds[i] = fmt.Sprintf("%s %d", kind, kindCounts[kind])
+	}
+	return first + harnessNoteNames(kinds, settings)
 }
 
 func (self *harnessNearSearch) place(name string, line int) string {
@@ -495,7 +593,7 @@ func (self *harnessNearSearch) nearest() []*harnessNearFile {
 }
 
 func (self *harnessNearSearch) nearestTokens() []*harnessNearToken {
-	tokens := slices.Clone(self.nearTokens)
+	tokens := slices.DeleteFunc(slices.Clone(self.nearTokens), func(token *harnessNearToken) bool { return token.isHidden })
 	slices.SortStableFunc(tokens, func(a *harnessNearToken, b *harnessNearToken) int {
 		return cmp.Or(cmp.Compare(a.distance, b.distance), cmp.Compare(b.fileCount, a.fileCount), strings.Compare(a.text, b.text))
 	})

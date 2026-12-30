@@ -11,7 +11,8 @@
 //	deleted /evs/shed/c.md. Version 3 of it is kept: ur evs read /evs/shed/c.md --version 3
 //
 // What a file held before is given only by a caller that may show it: harnessChange.before is nil otherwise, and the line
-// says no more than what is there now.
+// says no more than what is there now. The live check of what the person hid reads each text whole, before a line is taken
+// out of it or cut (§37.8).
 
 package sidecar
 
@@ -73,15 +74,29 @@ type harnessChange struct {
 	columns []string
 	// Whether the caller wrote a line itself, so that it needn't read it again. Nil for no line.
 	isGiven func(line string) bool
+	// It holds what it held.
+	isSame bool
 }
 
-// The lines of what a call changed, "" for nothing.
-func harnessChangedText(changes []*harnessChange, settings *HarnessNoteSettings) string {
+// The change as it may be shown, with its texts as check gives them.
+func (self *harnessChange) checked(check func(text string) string) *harnessChange {
+	checked := *self
+	checked.path, checked.movedTo = HarnessSanitizeLine(self.path), HarnessSanitizeLine(self.movedTo)
+	checked.isSame = self.before != nil && self.after != nil && *self.before == *self.after
+	for _, text := range []**string{&checked.before, &checked.after} {
+		if *text != nil && utf8.ValidString(**text) {
+			shown := check(**text)
+			*text = &shown
+		}
+	}
+	return &checked
+}
+
+// The lines of what a call changed, "" for nothing. check is the live check of a whole text.
+func harnessChangedText(changes []*harnessChange, settings *HarnessNoteSettings, check func(text string) string) string {
 	shown := []*harnessChange{}
 	for _, change := range changes {
-		one := *change
-		one.path, one.movedTo = HarnessSanitizeLine(change.path), HarnessSanitizeLine(change.movedTo)
-		shown = append(shown, &one)
+		shown = append(shown, change.checked(check))
 	}
 	changes = shown
 	blocks := [][]string{}
@@ -250,8 +265,10 @@ func harnessCountedLines(text string) string {
 func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSettings) []string {
 	before, after := *self.before, *self.after
 	switch {
-	case before == after:
+	case self.isSame:
 		return []string{"saved " + self.path + " again, and nothing in it changed"}
+	case before == after:
+		return []string{"changed " + self.path + ", only in what is hidden here"}
 	case !utf8.ValidString(before) || !utf8.ValidString(after):
 		return []string{fmt.Sprintf("changed %s: %s before, %s now", self.path, harnessCountedLines(before), harnessCountedLines(after))}
 	case after == "":
@@ -330,6 +347,9 @@ func (self *harnessChange) columnWords(content string) string {
 // What a table that was written has that a table seldom means to have: no names over its columns, or a row of names among
 // the others, its own or those of a table that it was made from.
 func (self *harnessChange) tableLines(settings *HarnessNoteSettings) []string {
+	if self.after == nil {
+		return []string{}
+	}
 	table := ToolTableOf(self.path, []byte(*self.after))
 	if table == nil {
 		return []string{}

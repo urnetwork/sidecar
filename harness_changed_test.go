@@ -40,8 +40,26 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 		{change: &harnessChange{path: "/evs/shed/n.md", after: text("one\ntwo\n"), beside: []string{}, isGiven: func(line string) bool { return line == "one" }},
 			want: "new /evs/shed/n.md, 2 lines. Nothing else is in its folder\n  2 + two"},
 	} {
-		if got := harnessChangedText([]*harnessChange{one.change}, DefaultHarnessNoteSettings()); got != one.want {
+		if got := harnessChangedText([]*harnessChange{one.change}, DefaultHarnessNoteSettings(), testUnchecked); got != one.want {
 			t.Errorf("got\n%s\nwant\n%s", got, one.want)
+		}
+	}
+}
+
+func testUnchecked(text string) string { return text }
+
+// What the person hid is out of a text before a line of it is taken or cut, however long it is and over however many lines.
+func TestChangedTextIsCheckedWhole(t *testing.T) {
+	check := func(text string) string {
+		return strings.ReplaceAll(strings.ReplaceAll(text, "first\nsecond\nthird", "[hidden]"), strings.Repeat("k", 300), "[hidden]")
+	}
+	for _, one := range [][3]string{
+		{"a\n", "a\nkey " + strings.Repeat("k", 300) + " end\n", "changed /evs/shed/a.md: 1 line added\n  2 + key [hidden] end"},
+		{"a\nfirst\nsecond\nthird\n", "a\n", "changed /evs/shed/a.md: 1 line taken out\n  2 - [hidden]"},
+		{strings.Repeat("k", 300), "[hidden]", "changed /evs/shed/a.md, only in what is hidden here"},
+	} {
+		if got := harnessChangedText([]*harnessChange{testChange("/evs/shed/a.md", one[0], one[1])}, DefaultHarnessNoteSettings(), check); got != one[2] {
+			t.Errorf("got\n%s\nwant\n%s", got, one[2])
 		}
 	}
 }
@@ -50,7 +68,7 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 func TestChangedTextKnowsATableWithoutItsHeader(t *testing.T) {
 	made := func(content string) string {
 		return harnessChangedText([]*harnessChange{{path: "/evs/shed/sums.csv", after: &content, columns: []string{"day", "who", "sum"},
-			readPaths: []string{"/evs/shed/1/a.csv", "/evs/shed/2/a.csv"}, isGiven: func(string) bool { return true }}}, DefaultHarnessNoteSettings())
+			readPaths: []string{"/evs/shed/1/a.csv", "/evs/shed/2/a.csv"}, isGiven: func(string) bool { return true }}}, DefaultHarnessNoteSettings(), testUnchecked)
 	}
 	const first = "new /evs/shed/sums.csv, 3 lines, after reading 2 files: /evs/shed/1/a.csv, /evs/shed/2/a.csv"
 	for content, want := range map[string]string{
@@ -71,7 +89,7 @@ func TestChangedTextIsBounded(t *testing.T) {
 	for i := range 40 {
 		changes = append(changes, testChange(fmt.Sprintf("/evs/shed/%d.md", i), strings.Repeat("long ", 500), strings.Repeat("long ", 400)+"end"))
 	}
-	text := harnessChangedText(changes, settings)
+	text := harnessChangedText(changes, settings, testUnchecked)
 	if settings.ByteCount+40 < len(text) || !strings.Contains(text, " more files") || !strings.Contains(text, "…") {
 		t.Errorf("%d bytes:\n%s", len(text), text)
 	}
@@ -79,11 +97,11 @@ func TestChangedTextIsBounded(t *testing.T) {
 	for i := range 40 {
 		moved = append(moved, &harnessChange{path: fmt.Sprintf("/evs/shed/%d.md", i), stood: true, removed: true, movedTo: fmt.Sprintf("/evs/attic/%d.md", i), beside: []string{}})
 	}
-	if text := harnessChangedText(moved, settings); text != "moved 40 files from /evs/shed to /evs/attic: 0.md, 1.md, 2.md, 3.md, 4.md, 5.md and 34 more" {
+	if text := harnessChangedText(moved, settings, testUnchecked); text != "moved 40 files from /evs/shed to /evs/attic: 0.md, 1.md, 2.md, 3.md, 4.md, 5.md and 34 more" {
 		t.Error(text)
 	}
 	after := "a\x1b[2J\u202eb\n"
-	if text := harnessChangedText([]*harnessChange{{path: "/evs/shed/a\nb.md", stood: true, before: &content, after: &after}}, settings); strings.Count(text, "\n") != 2 || strings.ContainsAny(text, "\x1b\u202e") {
+	if text := harnessChangedText([]*harnessChange{{path: "/evs/shed/a\nb.md", stood: true, before: &content, after: &after}}, settings, testUnchecked); strings.Count(text, "\n") != 2 || strings.ContainsAny(text, "\x1b\u202e") {
 		t.Errorf("%q", text)
 	}
 }
