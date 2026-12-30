@@ -469,6 +469,20 @@ func TestGitReadsNoMoreSavesThanItMay(t *testing.T) {
 	}
 }
 
+// The end of a run in a workspace with no copy asks the network nothing.
+func TestRunWithoutACopyAsksNoNetwork(t *testing.T) {
+	// with nothing behind the interface, every call but the instructions' panics
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Network: &testHarnessInstructionsNetwork{}})
+	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{Parent: t.TempDir(), CapByteCount: 64 * 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Remove()
+	if lines := harnessUnpushedCopies(t.Context(), world.harness, workspace); len(lines) != 0 {
+		t.Fatalf("a workspace with no copy holds %q", lines)
+	}
+}
+
 // A later item of a deadline works in a copy of the run's files that goes when the item isn't kept. What it changes in a
 // repository is no part of that copy: it is in the run's working copy, with what was there before.
 func TestLaterItemChangesTheRunsCopy(t *testing.T) {

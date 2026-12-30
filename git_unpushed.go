@@ -146,8 +146,13 @@ func gitUnpushedOf(ctx context.Context, workspace *harnessWorkspace, worktree st
 // See harnessUnpushedCopies.
 func unpushedCopies(ctx context.Context, harness *Harness, workspace *harnessWorkspace) []string {
 	lines := []string{}
+	repoIds := harnessCopiesOf(workspace)
+	if len(repoIds) == 0 {
+		// each run's end comes here, and most have no copy to name
+		return lines
+	}
 	places := harnessPlacesOf(ctx, harness.network, harness.clock.Now())
-	for _, repoId := range harnessCopiesOf(workspace) {
+	for _, repoId := range repoIds {
 		folder := places.Path(repoId, "")
 		held, err := gitUnpushedOf(ctx, workspace, harnessCopyFolder(repoId), DefaultGitSettings())
 		if err != nil || held.isNone() {
