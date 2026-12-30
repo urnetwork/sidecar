@@ -4,7 +4,7 @@
 //	texts/<command>.txt               ur mail: mail.txt
 //	texts/<command>_<word>.txt        ur mail address add: mail_address_add.txt; a dash in a word stays: web-search.txt
 //	texts/_options.txt                options that mean the same everywhere, such as --network
-//	texts/_ur.txt                     ur -h: its first lines, and the groups with their commands
+//	texts/_ur.txt                     ur -h: its first lines, the groups with their commands, and the options of all
 //
 // A text has no usage lines and no list of the commands below it. The program has those, and the page is made of both:
 //

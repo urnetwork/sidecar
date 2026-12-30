@@ -3,6 +3,7 @@ package urhelp
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -169,11 +170,19 @@ func headingIndex(line string) int {
 	return -1
 }
 
-// Reads _ur.txt: the first line and the sentences as any text's, then groups, each a heading and its commands' names.
+// Reads _ur.txt: the first line and the sentences as any text's, then groups, each a heading and its commands' names, and
+// last the options that go with every command.
 func readProgram(file string, content string) (*Text, []*Group, error) {
 	text, groups, problems := &Text{}, []*Group{}, &readErrors{}
 	body := []string{}
-	for at, line := range strings.Split(strings.TrimRight(content, "\n"), "\n") {
+	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+	if at := slices.Index(lines, headingOptions); 0 <= at {
+		// empty lines before them, so that a problem has its line in the file
+		options, err := readText(file, nil, strings.Repeat("\n", at)+strings.Join(lines[at:], "\n"))
+		problems.add(err)
+		text.Options, lines = options.Options, lines[:at]
+	}
+	for at, line := range lines {
 		title, isTitle := strings.CutSuffix(line, ":")
 		switch {
 		case at == 0:

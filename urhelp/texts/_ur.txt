@@ -34,3 +34,9 @@ This computer:
 What agents, git and apps run themselves:
   mcp daemon app-daemon hook git-hook git-credential lfs-agent native-host
   jobs result skills mentor
+
+Options:
+  --instance=<name>
+      another ur on this computer, with a sign-in and keys of its own; the one
+      that UR_INSTANCE names if left out, or else the usual one
+  --version  which ur this is

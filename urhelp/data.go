@@ -17,6 +17,8 @@ type Data struct {
 	Sentences []string `json:"sentences"`
 	// The groups of ur -h, in its order.
 	Groups []*GroupData `json:"groups"`
+	// What goes with every command.
+	Options []*EntryData `json:"options"`
 	// Every command and each one below it, sorted by its words.
 	Commands []*CommandData `json:"commands"`
 }
@@ -56,7 +58,7 @@ type EntryData struct {
 
 // The texts of commands, those by their first word.
 func (self *Book) Data(commands map[string]*Command) *Data {
-	data := &Data{Summary: self.Program.Summary, Sentences: paragraphs(self.Program.Body), Groups: []*GroupData{}, Commands: []*CommandData{}}
+	data := &Data{Summary: self.Program.Summary, Sentences: paragraphs(self.Program.Body), Groups: []*GroupData{}, Options: entryData(self.Program.Options), Commands: []*CommandData{}}
 	groups := map[string]*GroupData{}
 	for _, group := range self.Groups {
 		one := &GroupData{Title: group.Title, Commands: []string{}, StartedByOthers: group.Title == othersGroupTitle}

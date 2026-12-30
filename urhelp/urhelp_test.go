@@ -93,7 +93,7 @@ func TestProblemNamesWhatIsWrong(t *testing.T) {
 		want string
 	}{
 		{args: "post raed x", want: `ur post has no command "raed": did you mean ur post read?`},
-		{args: "post sing", want: `ur post has no command "sing"`},
+		{args: "post sing", want: `ur post has no command "sing": it has ls, read, rule, mark, box and take`},
 		{args: "post read", want: "ur post read needs <message>"},
 		{args: "post read a b", want: `ur post read takes no more after "a": quote words that belong together`},
 		{args: "post read a --jsn", want: "ur post read has no option --jsn: did you mean --json?"},

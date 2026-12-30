@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// The most commands below one that a wrong use names all.
+const namedCommandCount = 8
+
 // What is wrong with args, the words past ur, which none of root's usage lines take, in one line. command is the one
 // they are for (Match).
 func Problem(root *Command, command *Command, args []string) string {
@@ -15,7 +18,15 @@ func Problem(root *Command, command *Command, args []string) string {
 		return fmt.Sprintf("%s needs one of its commands: %s", command.Name(), strings.Join(command.names(), ", "))
 	}
 	if 0 < len(words) && 0 < len(command.Commands) && !command.Takes(words[0]) {
-		return fmt.Sprintf("%s has no command %q%s", command.Name(), words[0], meant(command.Name()+" ", Nearest(words[0], command.names())))
+		text := fmt.Sprintf("%s has no command %q", command.Name(), words[0])
+		if near := command.Nearest(words[0]); near != "" {
+			return text + meant("", near)
+		}
+		if names := command.names(); 0 < len(command.Forms) && len(names) <= namedCommandCount {
+			// its usage shows what it does by itself, and none of them
+			return text + ": it has " + listed(names)
+		}
+		return text
 	}
 	if problem := OptionProblem(root, command, args); problem != "" {
 		return problem
@@ -56,12 +67,30 @@ func (self *Command) options(command *Command, args []string) []*givenOption {
 	return options
 }
 
+// ls, read and rm.
+func listed(names []string) string {
+	last := len(names) - 1
+	if last < 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:last], ", ") + " and " + names[last]
+}
+
 // ": did you mean ur mail list?", or nothing where no name is near.
 func meant(before string, name string) string {
 	if name == "" {
 		return ""
 	}
 	return fmt.Sprintf(": did you mean %s%s?", before, name)
+}
+
+// The command below it that word is a slip of, as a person types it, "" for none.
+func (self *Command) Nearest(word string) string {
+	near := Nearest(word, self.names())
+	if near == "" {
+		return ""
+	}
+	return self.Name() + " " + near
 }
 
 // The last word of each command below it.

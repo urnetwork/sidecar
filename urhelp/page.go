@@ -232,9 +232,9 @@ func (self *Book) ProgramPage(commands map[string]*Command, notice string) strin
 	}
 	slices.Sort(others)
 	group("Others", others)
+	page.entries(headingOptions, self.Program.Options)
 	page.line("")
-	page.line("ur <command> -h tells about a command, and ur <command> <subcommand> -h about one")
-	page.line("part of it.")
+	page.paragraph("ur <command> -h tells about a command, and ur <command> <subcommand> -h about one part of it.")
 	return page.String()
 }
 
