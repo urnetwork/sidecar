@@ -169,3 +169,73 @@ func TestEnrollChecksLookAtTheReplicaTogether(t *testing.T) {
 		t.Fatal("the vault's client was given while a replica opened")
 	}
 }
+
+// A watch of the replica and word to its watchers only look at it too. The daemon watches at each call and the agents'
+// upkeep at each entry of the network's log, so a run that starts meanwhile is not told that its vault's client was
+// replaced and ends (BOT-3).
+func TestEnrollChecksShareTheReplicaWithItsWatchers(t *testing.T) {
+	const text = "Read while others watch the replica."
+	registerTestConfigAclCompiler(t)
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"instructions":"`+text+`"}`)
+	core := world.core
+	scope, err := core.daemonSafetyApprovalScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	looks := map[string]func(){
+		"a watch":               func() { core.WatchMemberReplica() },
+		"word to the watchers":  core.memberReplicaChanged,
+		"a look at whose it is": func() { core.connectionStatusOwner() },
+	}
+	for name, look := range looks {
+		func() {
+			// beside a reader, a look that wants the replica alone waits, and what checks after it is refused
+			core.memberReplicaLock.RLock()
+			defer core.memberReplicaLock.RUnlock()
+			looked := make(chan struct{})
+			go func() {
+				defer close(looked)
+				look()
+			}()
+			awaitTestState(t, name, func() bool {
+				select {
+				case <-looked:
+					return true
+				default:
+				}
+				if core.memberReplicaLock.TryRLock() {
+					core.memberReplicaLock.RUnlock()
+					return false
+				}
+				return true
+			})
+			if err := core.checkDaemonSafetyApprovalScope(scope); err != nil {
+				t.Errorf("a check beside %s: %v", name, err)
+			}
+		}()
+	}
+
+	// whole reads, as a run's start makes them, beside looks without end
+	stop := make(chan struct{})
+	var looking sync.WaitGroup
+	for _, look := range looks {
+		looking.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					look()
+				}
+			}
+		})
+	}
+	for range 200 {
+		if read, err := core.HarnessInstructions(t.Context()); err != nil || read.Text != text {
+			t.Errorf("a read beside looks at the replica: %+v, %v", read, err)
+			break
+		}
+	}
+	close(stop)
+	looking.Wait()
+}

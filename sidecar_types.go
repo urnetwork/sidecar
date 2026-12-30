@@ -228,11 +228,14 @@ type Sidecar struct {
 	onlyDeviceTold atomic.Value
 	// What the host heard last of this device's wait to be let in (identity_waiting.go).
 	waitingTold atomic.Value
-	// The enrolled app or browser host owns one GKM and EVS replica for its identity. A check that only reads which
-	// replica stands holds it as a reader, so none is refused for another's sake.
+	// The enrolled app or browser host owns one GKM and EVS replica for its identity. Only what opens, replaces or closes
+	// the replica holds the lock alone. All that only looks which one stands, or tells its watchers, holds it as a
+	// reader, so none is refused for another's sake.
 	memberReplicaLock sync.RWMutex
 	memberReplica     interface{ Close() }
-	memberReplicaWake chan struct{}
+	// The watchers' signal. Readers of the replica take turns at it by its own lock.
+	memberReplicaWakeLock sync.Mutex
+	memberReplicaWake     chan struct{}
 	// The start under way (sidecar_starting.go).
 	startWatch sidecarStartWatch
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
