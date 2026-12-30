@@ -7,6 +7,7 @@ package sidecar
 // Synthetic values only.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -213,6 +214,42 @@ func TestARestoreFilesNothingWhereTheStorageHasNothingOfTheFolder(t *testing.T) 
 		err := test.client.Repo(evsTestId("repo")).Restore(t.Context())
 		if err == nil || errors.Is(err, ErrEvsRestoreMoved) != one.moved || !one.moved && !IsEvsRefusal(err, one.code) || len(test.poster.filed) != 0 {
 			t.Errorf("%s: %v, filed %v", name, err, test.poster.filed)
+		}
+	}
+}
+
+// In the middle of a move to our servers the folder can be on a device that gives this one no answer for as long as the
+// deletion can be undone: an island, which no other device can ask, or a computer that is off. The log is with our servers by
+// then, and that device's store restores the folder as it reads there that it should. So the person's restore is in the log
+// all the same, once. A storage that is away with its log has nothing filed.
+func TestARestoreIsFiledWhereTheFolderIsStillToComeToOurServers(t *testing.T) {
+	for name, one := range map[string]struct {
+		away  *EvsHolderOfflineError
+		filed []bridge.SignedType
+	}{
+		"on an island":                {away: &EvsHolderOfflineError{Err: errStorageStillMoving, Moving: true}, filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}},
+		"on a computer that is off":   {away: &EvsHolderOfflineError{Err: ErrStorageHolderOffline, Left: true}, filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}},
+		"with a storage that is away": {away: &EvsHolderOfflineError{Err: ErrStorageHolderOffline}},
+	} {
+		test := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t))
+		test.client.http.transport = evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) { return nil, one.away })
+		deletion := &protocol.AclRepoDeletionRow{DeletionId: evsTestId("deletion").Bytes(), DeletedAt: 3}
+		view := &evsTestRepoView{row: &protocol.AclRepo{Deletion: deletion}}
+		test.client.args.Config = func() GkmAuthView { return view }
+		repo := test.client.Repo(evsTestId("repo"))
+		if err := repo.Restore(t.Context()); !errors.Is(err, ErrEvsHolderOffline) || !slices.Equal(test.poster.filed, one.filed) {
+			t.Errorf("%s: %v, filed %v", name, err, test.poster.filed)
+			continue
+		}
+		if len(one.filed) == 0 {
+			continue
+		}
+		if restore, ok := test.poster.bodies[0].(*protocol.RepoRestore); !ok || !bytes.Equal(restore.GetDeletionId(), deletion.GetDeletionId()) {
+			t.Errorf("%s: filed %v", name, test.poster.bodies[0])
+		}
+		deletion.RestoredAt = 4
+		if err := repo.Restore(t.Context()); !errors.Is(err, ErrEvsHolderOffline) || len(test.poster.filed) != 1 {
+			t.Errorf("%s, asked for again: %v, filed %v", name, err, test.poster.filed)
 		}
 	}
 }
