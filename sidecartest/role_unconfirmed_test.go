@@ -18,16 +18,17 @@ import (
 
 func TestADeviceItsPersonNeverConfirmedSignsNoChange(t *testing.T) {
 	const loaner, admin, networkAdmin = "loaner", bridge.MemberRole_MEMBER_ROLE_ADMIN, bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN
-	world := newTestRoleWorld(t, 0, []string{"lin", "sam"}, []string{"kim", "ava", "tom"})
-	admission, kim, ava := world.admission, world.memberIds["kim"], world.memberIds["ava"]
+	world := newTestRoleWorld(t, 0, []string{"lin", "sam"}, []string{"tom"})
+	admission := world.admission
 	ctx := admission.Context()
-	device := func(label string, memberId sidecar.Id) *AdmissionDevice {
-		device := admission.Device(label, memberId)
-		admission.AdmitDevice(world.owner, device, testInvited)
-		return device
+	// each with a phone from their invitation, which lets in their own laptop
+	person := func(name string) (sidecar.Id, *AdmissionDevice) {
+		memberId, phone := admission.ConsentedMember(name)
+		world.memberIds[name], world.hosts[name] = memberId, world.world.AddHost(name+" laptop", memberId, phone, 0)
+		return memberId, phone
 	}
-	kimsPhone, avasPhone := device("kim's phone", kim), device("ava's phone", ava)
-
+	kim, kimsPhone := person("kim")
+	ava, avasPhone := person("ava")
 	// an Admin lets a second laptop in under kim, who is a member and is asked nothing; later kim becomes an Admin
 	world.hosts[loaner] = world.world.AddHost("kim's loaner", kim, world.owner, 0)
 	promotion := world.change("owner", "kim", admin)
@@ -82,7 +83,7 @@ func TestADeviceItsPersonNeverConfirmedSignsNoChange(t *testing.T) {
 			return err
 		}},
 		{name: "a role by the log's own plan", want: sidecar.ErrMemberRoleSigner, act: func() error {
-			_, err := running.PlanMemberRole(ctx, ava, networkAdmin)
+			_, err := running.PlanMemberRole(ctx, ava, bridge.MemberRole_MEMBER_ROLE_AUDITOR)
 			return err
 		}},
 		{name: "the end of a person's access", want: sidecar.ErrSidecarApprovalAuthority, act: func() error { return running.CheckMemberAct(suspend) }},
