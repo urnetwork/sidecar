@@ -606,6 +606,9 @@ func (self *copier) move(ctx context.Context, from string, to string, info fs.Fi
 		return failMove(err)
 	}
 	self.madeFiles[target] = true
+	if call.shell != nil && call.shell.watch != nil {
+		call.shell.watch.Moved(source, target)
+	}
 	if self.verbose {
 		call.print("renamed ")
 		self.say(from, to, kept)

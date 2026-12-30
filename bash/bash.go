@@ -59,6 +59,8 @@ type Args struct {
 	Commands map[string]Command
 	// Called with the name of a command there is none of. The answer is said after "command not found", "" for nothing.
 	Missing func(name string) string
+	// Hears what the script looks for and moves, nil for nobody.
+	Watch Watch
 	// What id, whoami and hostname answer, "" for "user" and "ur".
 	User string
 	Host string
@@ -97,6 +99,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		files:    newDeviceFiles(args.Files),
 		commands: commandsWith(args.Commands),
 		missing:  args.Missing,
+		watch:    args.Watch,
 		user:     cmp.Or(args.User, "user"),
 		host:     cmp.Or(args.Host, "ur"),
 		now:      args.Now,
