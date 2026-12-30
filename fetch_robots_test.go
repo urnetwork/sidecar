@@ -140,6 +140,65 @@ func TestFetchRobotsReadChecked(t *testing.T) {
 	world.noNonPublicDial()
 }
 
+// A clock that holds back what is set for a time, and lets what is set for a length run: the word of a fetch's whole cap
+// not heard yet, and that of its robots.txt read's own cap heard.
+type testFetchCapUnheardClock struct {
+	*sidecartest.FakeClock
+	// the calls held back once their time came
+	unheard chan func()
+}
+
+// See sidecar.ClockAt.
+func (self *testFetchCapUnheardClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	return self.FakeClock.AfterFuncAt(at, func() { self.unheard <- function })
+}
+
+// The whole cap and the robots.txt read's own pass together, as in an app that was frozen past both, and the read's is
+// heard first: the fetch is out of time, not refused for its site's robots.txt.
+func TestFetchRobotsReadCapHeardFirst(t *testing.T) {
+	world := newTestFetchWorld(t, nil)
+	clock := &testFetchCapUnheardClock{FakeClock: world.clock, unheard: make(chan func(), 1)}
+	client, err := sidecar.NewFetchClient(&sidecar.FetchClientArgs{
+		Settings: world.settings,
+		Version:  "2026.11.30-1",
+		RootCAs:  world.web.RootCAs(),
+		Clock:    clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.client = client
+	held := world.heldRobotsSite("robots-late.example", 200, "User-agent: *\nAllow: /\n")
+	defer held.Release()
+	done := make(chan error, 1)
+	go func() {
+		_, err := world.get("https://robots-late.example/")
+		done <- err
+	}()
+	select {
+	case <-held.Reached():
+	case <-time.After(testFetchWait):
+		t.Fatal("robots.txt was never asked for")
+	}
+	world.clock.Advance(world.settings.FetchTimeout)
+	select {
+	case <-clock.unheard:
+	default:
+		t.Fatal("the fetch's whole cap did not pass")
+	}
+	select {
+	case err := <-done:
+		if code := sidecar.FetchCodeOf(err); code != sidecar.FetchCodeTimeout {
+			t.Errorf("a fetch past its time cap: %v", err)
+		}
+	case <-time.After(testFetchWait):
+		t.Fatal("the read's own cap did not end the fetch")
+	}
+	if paths := world.paths("robots-late.example"); !slices.Equal(paths, []string{"/robots.txt"}) {
+		t.Errorf("served %v, wanted robots.txt alone", paths)
+	}
+}
+
 // The parser: groups naming ur-fetch combined and every other ignored; the product token's prefix and case; rules
 // before any group ignored; * and $; the longest match wins, Allow on a tie; an empty Disallow matches nothing;
 // percent-encoding normalized; /robots.txt always allowed; past the rule cap every path disallowed, and a pattern past
