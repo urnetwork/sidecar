@@ -23,6 +23,9 @@ type testRun struct {
 	answer  func(words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error)
 	git     bool
 	last    any
+	// Whether a git notes is a working copy by now, and why it can't be made one, "" where it can.
+	copied     bool
+	uncopyable string
 	// The agent's workspace, nil for none on a disk.
 	workspace *sidecar.HarnessScriptWorkspace
 }
@@ -53,7 +56,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 	case sidecar.DaemonMethodScriptRead:
 		return give(&sidecar.ScriptReadReply{Version: version, Content: []byte(text)})
 	case sidecar.DaemonMethodScriptSave:
-		if self.git {
+		if self.git && !self.copied {
 			return give(&sidecar.ScriptSaveReply{Refusal: &sidecar.ScriptRefusal{Kind: sidecar.ScriptUncopied}})
 		}
 		reply := &sidecar.ScriptSaveReply{}
@@ -62,6 +65,12 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 			reply.Versions = append(reply.Versions, &sidecar.ScriptVersion{Version: 4, PushId: self.notesId, ByteCount: int64(len(change.Content))})
 		}
 		return give(reply)
+	case sidecar.DaemonMethodScriptCopy:
+		if self.uncopyable != "" {
+			return give(&sidecar.ScriptCopyReply{Refusal: &sidecar.ScriptRefusal{Kind: sidecar.ScriptDenied, Text: self.uncopyable}})
+		}
+		self.copied = true
+		return give(&sidecar.ScriptCopyReply{})
 	}
 	return fmt.Errorf("no method %s", method)
 }
@@ -131,12 +140,20 @@ func TestShellEndsAtACommandThatWaits(t *testing.T) {
 	}
 }
 
-// A Git repository is read, and a change there says where to make it. A long output keeps its ends.
+// The first change in a Git repository makes it a working copy and says once what that means, and where none can be made
+// nothing is changed. A long output keeps its ends.
 func TestShellGitAndLongOutput(t *testing.T) {
 	run := &testRun{t: t, notesId: sidecar.NewId(), git: true}
-	end, err := run.run(`cat /evs/notes/a.txt; echo x >> /evs/notes/a.txt`)
-	if err != nil || end.Status == 0 || end.Stdout != "wick\nlamp\n" || !strings.Contains(end.Stderr, "change it in your workspace") {
+	end, err := run.run(`cat /evs/notes/a.txt; echo x >> /evs/notes/a.txt; echo y > /evs/notes/b.txt`)
+	if err != nil || end.Status != 0 || end.Stdout != "wick\nlamp\n" || end.Stderr != "[sidecar] "+sidecar.ScriptUnpushedText("/evs/notes")+"\n" {
 		t.Errorf("%+v, %v", end, err)
+	}
+	if got := strings.Join(run.saved, ","); got != "a.txt=wick\nlamp\nx\n,b.txt=y\n" {
+		t.Errorf("saved %q", got)
+	}
+	run = &testRun{t: t, notesId: sidecar.NewId(), git: true, uncopyable: "nothing was changed: no git here"}
+	if end, err := run.run(`echo x >> /evs/notes/a.txt`); err != nil || end.Status == 0 || !strings.Contains(end.Stderr, run.uncopyable) || len(run.saved) != 0 {
+		t.Errorf("%+v, %v, saved %v", end, err, run.saved)
 	}
 	end, err = run.run(`echo first; seq 1 5000; echo last; nosuchcommand`)
 	if err != nil || !strings.HasPrefix(end.Stdout, "first\n1\n") || !strings.HasSuffix(end.Stdout, "5000\nlast\n") || 2200 < len(end.Stdout) || end.Status != 127 {

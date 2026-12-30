@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,7 @@ func testCopiesGitSpec(writer *evsTestWriter, settings *GitSettings) *HarnessToo
 type testCopiesAgent struct {
 	HarnessAgent
 	world     *testCopiesWorld
+	log       *harnessEventLog
 	callCount int
 }
 
@@ -108,10 +110,11 @@ func (self *testCopiesWorld) worker(name string, tools ...string) *testCopiesAge
 	if len(tools) == 0 {
 		tools = testCopiesTools
 	}
-	return &testCopiesAgent{HarnessAgent: self.agent(self.t, &HarnessAgentSpec{Name: name, Tools: tools}), world: self}
+	agent := self.agent(self.t, &HarnessAgentSpec{Name: name, Tools: tools})
+	return &testCopiesAgent{HarnessAgent: agent, world: self, log: harnessCollect(self.t, agent)}
 }
 
-// What one call of the agent's model is answered with.
+// What one call of the agent's model is answered with, and the Harness's note after it.
 func (self *testCopiesAgent) call(tool string, args any) string {
 	self.world.t.Helper()
 	self.callCount += 1
@@ -122,11 +125,14 @@ func (self *testCopiesAgent) call(tool string, args any) string {
 	}
 	self.world.router.script(harnessToolsCall([3]string{callId, tool, string(encoded)}), harnessTextCall("Done."), harnessTextCall("It isn't pushed yet."))
 	harnessPromptIdle(self.world.t, self, "Go on.")
+	// the events come after the agent rests, and those of the call before may still be on their way
+	events := self.log.until(self.world.t, HarnessEventToolExecutionEnd)
+	events = append(events, self.log.until(self.world.t, HarnessEventAgentSettled)...)
 	harnessAwaitIdle(self.world.t, self)
 	// only the check of a run that has something unpushed asks for the last one
 	self.world.router.leave()
-	made := self.world.router.made()
-	return testHarnessAskToolText(self.world.t, made[len(made)-1], callId)
+	result := harnessToolResultOf(self.world.t, events, callId)
+	return strings.TrimSuffix(result.Text()+"\n"+result.callRead(), "\n")
 }
 
 func (self *testCopiesAgent) git(argv ...string) string {
@@ -267,11 +273,11 @@ func TestApprovedEditBesideACopy(t *testing.T) {
 	harnessAwaitIdle(t, agent)
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 	log.until(t, HarnessEventCallResumed)
-	harnessAwaitIdle(t, agent)
+	log.until(t, HarnessEventAgentSettled)
 	ran := 0
 	for _, effect := range world.network.effects {
 		ran += effect.runs
-		if effect.effect.Path != "AGENTS.md" || effect.effect.BaseVersion != 1 {
+		if effect.effect.Path != "AGENTS.md" || effect.effect.BaseVersion != 3 {
 			t.Errorf("what is asked and done: %+v", effect.effect)
 		}
 	}
@@ -279,42 +285,62 @@ func TestApprovedEditBesideACopy(t *testing.T) {
 		t.Errorf("done %d times", ran)
 	}
 	made := world.router.made()
-	if answer := testHarnessAskToolText(t, made[len(made)-1], "rules"); !strings.Contains(answer, "git -C /evs/boat pull") {
-		t.Errorf("the answer beside a working copy: %q", answer)
+	if told := made[len(made)-1].Messages; !strings.Contains(told[len(told)-1].Text(), "[sidecar] It is saved on main. Your own copy at /evs/boat has it after git -C /evs/boat pull") {
+		t.Errorf("the answer beside a working copy: %q", told[len(told)-1].Text())
 	}
 }
 
-// IC-7, D-HARN-13. A .git/config only names a repository. One that came with a clone or an archive opens nothing that the
-// agent may not read, wherever it stands, and in a repository's own folder it can't name another one.
+// IC-7, D-HARN-13. What is in .git only names a repository. One that came with a clone or an archive opens nothing that the
+// agent may not read, wherever it stands, and a repository's own folder is never one of another.
 func TestPlantedConfigOpensNothing(t *testing.T) {
 	world := newTestCopiesWorld(t, false)
 	agent := world.worker("first")
 	agent.git("-C", "/evs/boat", "status")
 	root := agent.HarnessAgent.(*harnessAgent).workspace.HostPath()
-	config := filepath.Join(root, harnessCopyFolder(world.network.boatId), ".git", "config")
-	held, err := os.ReadFile(config)
-	if err != nil {
-		t.Fatal(err)
+	folder := filepath.Join(root, harnessCopyFolder(world.network.boatId))
+	config, state := filepath.Join(folder, ".git", "config"), filepath.Join(folder, filepath.FromSlash(gitStateName))
+	// makes a file name house for boat, and answers what it held
+	plant := func(name string) []byte {
+		held, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		planted := bytes.ReplaceAll(held, []byte(world.network.boatId.String()), []byte(world.network.repoNamed(t, "house").String()))
+		if bytes.Equal(planted, held) {
+			t.Fatalf("%s names no repository: %s", name, held)
+		}
+		if err := os.WriteFile(name, planted, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return held
 	}
-	other := world.network.repoNamed(t, "house")
-	planted := strings.ReplaceAll(string(held), world.network.boatId.String(), other.String())
-	if err := os.WriteFile(config, []byte(planted), 0o600); err != nil {
-		t.Fatal(err)
+	calls := map[string]string{HarnessToolGit: `{"args":["-C","/evs/boat","log"]}`, "read": `{"path":"/evs/boat/README.md"}`, "write": `{"path":"/evs/boat/b.txt","content":"b"}`}
+	// git goes by its own state, and writes the config anew from it
+	held := plant(config)
+	if log := agent.call(HarnessToolGit, json.RawMessage(calls[HarnessToolGit])); !strings.Contains(log, "commit ") {
+		t.Errorf("git log beside a config that names another repository: %q", log)
 	}
-	for tool, args := range map[string]string{HarnessToolGit: `{"args":["-C","/evs/boat","log"]}`, "read": `{"path":"/evs/boat/README.md"}`, "write": `{"path":"/evs/boat/b.txt","content":"b"}`} {
-		if answer := agent.call(tool, json.RawMessage(args)); !strings.Contains(answer, "names another repository") {
-			t.Errorf("%s in a folder whose config names another repository: %q", tool, answer)
+	if now, err := os.ReadFile(config); err != nil || !bytes.Equal(now, held) {
+		t.Errorf("the config after it: %q, %v", now, err)
+	}
+	stands := plant(state)
+	for tool, args := range calls {
+		if answer := agent.call(tool, json.RawMessage(args)); !strings.Contains(answer, errHarnessCopyOther.Error()) {
+			t.Errorf("%s in a folder that is another repository's: %q", tool, answer)
 		}
 	}
-	if err := os.WriteFile(config, held, 0o600); err != nil {
+	if _, err := os.Lstat(filepath.Join(folder, "b.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused write is there: %v", err)
+	}
+	if err := os.WriteFile(state, stands, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// a link that a clone brought leads no tool to git's own files
-	if err := os.Symlink(".git", filepath.Join(root, harnessCopyFolder(world.network.boatId), "own")); err != nil {
+	// a link that a clone brought leads no change to git's own files
+	if err := os.Symlink(".git", filepath.Join(folder, "own")); err != nil {
 		t.Fatal(err)
 	}
-	for tool, args := range map[string]string{"read": `{"path":"/evs/boat/own/config"}`, "write": `{"path":"/evs/boat/own/config","content":"b"}`, HarnessToolEvsDelete: `{"path":"/evs/boat/own/config"}`} {
-		if answer := agent.call(tool, json.RawMessage(args)); strings.Contains(answer, "[remote") || strings.Contains(answer, `"status"`) {
+	for tool, args := range map[string]string{"write": `{"path":"/evs/boat/own/config","content":"b"}`, "edit": `{"path":"/evs/boat/own/config","edits":[{"oldText":"core","newText":"b"}]}`, HarnessToolEvsDelete: `{"path":"/evs/boat/own/config","base_version":0}`} {
+		if answer := agent.call(tool, json.RawMessage(args)); !strings.Contains(answer, errScriptGit.Error()) || strings.Contains(answer, `"status"`) {
 			t.Errorf("%s by a link to .git: %q", tool, answer)
 		}
 	}
@@ -326,7 +352,14 @@ func TestPlantedConfigOpensNothing(t *testing.T) {
 		t.Fatalf("the clone: %q", made)
 	}
 	world.network.policy(true, protocol.AclAction_ACL_ACTION_READ, world.network.boatId, true)
-	for _, argv := range [][]string{{"-C", "work", "fetch"}, {"-C", "work", "pull"}, {"-C", "/evs/boat", "log"}, {"-C", "/evs/boat", "status"}} {
+	// one that stock git left has the config alone
+	if err := os.CopyFS(filepath.Join(root, "stock"), os.DirFS(filepath.Join(root, "work"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "stock", filepath.FromSlash(gitStateName))); err != nil {
+		t.Fatal(err)
+	}
+	for _, argv := range [][]string{{"-C", "work", "fetch"}, {"-C", "work", "pull"}, {"-C", "stock", "fetch"}, {"-C", "/evs/boat", "log"}, {"-C", "/evs/boat", "status"}} {
 		if answer := agent.git(argv...); !strings.Contains(answer, errGitToolRepoUnlisted.Error()) {
 			t.Errorf("git %q of a repository that the agent may not read: %q", argv, answer)
 		}

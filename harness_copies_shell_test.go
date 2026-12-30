@@ -24,7 +24,7 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 		{script: `cd /evs/boat && sed -i 's/wick/glass/' src/lamp.txt && git commit -am "Glass" && git push`, version: 3,
 			says: []string{`"exit_code":0`, "1 file changed, 1 insertion(+), 1 deletion(-)", "main -> main", told}},
 		{script: `cd /evs/boat/src; printf 'oak\n' > new.txt; git add new.txt; git status -s; git commit -qm Oak; git push; git log --oneline | wc -l`, version: 4,
-			says: []string{`"exit_code":0`, "A  new.txt", "main -> main", "4\\n"}, never: told},
+			says: []string{`"exit_code":0`, "A  new.txt", "main -> main", "4\\n"}, never: "[main"},
 		{script: `mkdir -p /evs/boat/docs && cp /evs/boat/README.md /evs/boat/docs/first.md && cd /evs/boat && git add -A && git commit -m Docs && git push -u origin main`, version: 5,
 			says: []string{`"exit_code":0`, "create mode 100644 docs/first.md", "main -> main"}, never: told},
 		{script: `cd /evs/boat; grep -c glass src/lamp.txt; cat docs/first.md; git status -s; git diff HEAD~3 --stat | tail -1`, version: 5,
