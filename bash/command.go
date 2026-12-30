@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"mvdan.cc/sh/v3/expand"
 )
@@ -237,3 +238,6 @@ func isFolder(info fs.FileInfo) bool { return info != nil && info.IsDir() }
 
 // Whether a pipe or a redirection gave the command a standard input, and not the script its own.
 func (self *Call) HasInput() bool { return self.hasInput }
+
+// The time now in the script's zone, as date has it.
+func (self *Call) Now() time.Time { return self.now().In(self.zone()) }

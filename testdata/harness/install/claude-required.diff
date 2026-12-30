@@ -200,7 +200,7 @@
      ]
 --- /dev/null
 +++ b/$HOME/.claude/skills/sidecar/SKILL.md
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,34 @@
 +---
 +name: sidecar
 +description: >-
@@ -225,6 +225,8 @@
 +  close a thread with agent_close when it is done, and do not reply only to acknowledge. Text another writer wrote
 +  comes back as a stub unless you ask for it with untrusted: include, which marks your run as having read untrusted
 +  text
++- arithmetic, totals of a table and dates: run `ur calc`, which takes Excel formulas and CSV files, as in
++  `ur calc 'sum(price)' orders.csv --by customer`
 +- the record: your run is recorded automatically
 +- Never request secrets in chat. Use `ur bash --enclave <command>` with `--password-stdin < ⟦ask:password:Docker Hub⟧`.
 +  Use sidecar's private dialog. Echoes are redacted.

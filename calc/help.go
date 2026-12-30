@@ -8,6 +8,7 @@ const helpText = `Excel formulas for your files: a subset of Excel, and more: co
   ur calc 'sum(price)' orders.csv                     a column by its header
   ur calc 'sum(price), count(price)' orders.csv --by customer
   grep 2026 orders.csv | ur calc 'max(C:C)'           a table from a pipe, by letter
+  ur calc 'edate(2025-01-31, 1)'                      2025-02-28
 
 As in Excel: a formula that it takes gives Excel's answer, exact in decimals.
   cells and ranges by letter: C2, C2:C11, C:C, B2:D11. Row 1 is the header
@@ -21,7 +22,9 @@ Beyond Excel:
   lines, numbers one a line.
   Several files count as one table, and each is named with its rows
   --by <columns>       a row for each group, with a header. --by file for a row per file
-                       --by 'month(day)' reckons them. Days are written 2025-03-14
+                       --by 'month(day)' reckons them
+  days are written 2025-03-14, in answers too: 2025-03-14 + 30, due - today(), 2025-03-14 + 24 months
+                       14 March 2025 and Mar 14, 2025 are read as well
   where <condition>    only those rows: sum(price) where customer = "Ilse" and day >= 2025-03-01
                        =, <>, <, <=, >, >=, like "Il*", with and, or, not. --where <condition> is the same
   --as <name>          what the result's column is called. price * 1.2 is a value for each row, and with a name

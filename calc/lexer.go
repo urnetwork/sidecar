@@ -95,6 +95,10 @@ func (self *lexer) next(spaced bool) error {
 		self.add(tokenBracketed, rest[:len(header)], len(header), spaced).isHeader = true
 		return self.row()
 	}
+	if day, length := self.wordDay(rest); length != 0 {
+		self.add(tokenDay, day, length, spaced)
+		return nil
+	}
 	switch {
 	case '0' <= first && first <= '9' || first == '.' && 1 < len(rest) && '0' <= rest[1] && rest[1] <= '9':
 		return self.number(spaced)
@@ -119,6 +123,20 @@ func (self *lexer) next(spaced bool) error {
 		}
 	}
 	return &problem{text: "there is no operator " + rest[:size], listsFunctions: true}
+}
+
+// The day with its month as a word that the text begins with. 14-Mar-2025 is a sum where the table has a column Mar.
+func (self *lexer) wordDay(rest string) (day string, length int) {
+	if day, length = wordDayOf(rest); length == 0 {
+		return "", 0
+	}
+	if next, _ := utf8.DecodeRuneInString(rest[length:]); isNameRune(next) || next == '.' {
+		return "", 0
+	}
+	if parts := strings.Split(rest[:length], "-"); len(parts) == 3 && slices.ContainsFunc(self.headers, func(header string) bool { return alike(header, parts[1]) }) {
+		return "", 0
+	}
+	return day, length
 }
 
 // The longest of the headers that the text begins with and that no plain name could be, "" for none.
@@ -200,7 +218,11 @@ func (self *lexer) quoted(first rune, size int, spaced bool) error {
 	if !ok {
 		return refuse("%s opens and nothing closes it", string(first))
 	}
-	self.add(kind, strings.TrimSpace(inner), size+len(inner)+len(closes), spaced)
+	text := inner
+	if kind == tokenBracketed {
+		text = strings.TrimSpace(inner)
+	}
+	self.add(kind, text, size+len(inner)+len(closes), spaced)
 	return self.row()
 }
 

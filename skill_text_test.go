@@ -185,6 +185,7 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	lines := map[string][]SkillProfile{
 		"- managing harnesses:": {SkillProfileLocal, SkillProfileManaging},
 		"- being managed:":      {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
+		"- arithmetic,":         {SkillProfileInstalled, SkillProfileInstalledEnclave},
 		"- who you are:":        SkillProfiles(),
 		"- inbox:":              SkillProfiles(),
 		"- disclosures:":        SkillProfiles(),

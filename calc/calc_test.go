@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type heldFiles map[string]string
@@ -40,8 +41,12 @@ func wordsOverNumbers(rows [][]string) (named bool, told bool) {
 
 // Runs a call as a shell gives it, with an input unless that is "".
 func reckon(input string, files heldFiles, words ...string) reckoned {
+	return reckonAt(time.Date(2025, 3, 14, 9, 30, 0, 0, time.UTC), input, files, words...)
+}
+
+func reckonAt(now time.Time, input string, files heldFiles, words ...string) reckoned {
 	out, err := bytes.Buffer{}, bytes.Buffer{}
-	args := &Args{Words: words, Files: files, Stdout: &out, Stderr: &err, HasHeader: wordsOverNumbers}
+	args := &Args{Words: words, Files: files, Stdout: &out, Stderr: &err, HasHeader: wordsOverNumbers, Now: func() time.Time { return now }}
 	if input != "" {
 		args.Stdin = strings.NewReader(input)
 	}
@@ -146,7 +151,12 @@ func TestWhatIsUnclearIsAsked(t *testing.T) {
 		{"-7 % 3", "MOD(-7, 3)"},
 		{"1,234 + 1", "1234", "1.234"},
 		{"sum(1,234.50, 2)", "1234.50", "a space after each comma"},
-		{"2026-05-04 + 1", "date"},
+		{"2026-10-14", "2026-10-14 + 30", "edate(2026-10-14, 1)", "spaces around the sign"},
+		{"100 - 2026-10-14", "takes a day from a number", "spaces around the sign"},
+		{"2026-05-04 + 2026-05-05", "adds two days", "spaces around the sign"},
+		{"2026-05-04 + 0.5", "a part of a day is a time"},
+		{"4/5/2026 + 1", "can be two days", "2025-03-14"},
+		{"date(25, 3, 14)", "the year 25 is 1925 in Excel"},
 		{"12:30 - 11:00", "time"},
 		{"€40 + $12.50", "in € and in $"},
 		{"sum(orders.csv)", "stands after the expression"},
@@ -318,7 +328,7 @@ func TestTheHelpSaysWhatIsTrue(t *testing.T) {
 		}
 		count += 1
 	}
-	if count != 4 {
+	if count != 5 {
 		t.Errorf("%d examples were found", count)
 	}
 }

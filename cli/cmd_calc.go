@@ -34,8 +34,13 @@ func runUrCalc(ctx context.Context, cli *urCli, args []string) int {
 	if 0 < len(args) && strings.HasPrefix(args[0], "--network=") {
 		files.network, args = strings.TrimPrefix(args[0], "--network="), args[1:]
 	}
+	clock := cli.settings.ScriptClock
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
 	stdout, stderr := bytes.Buffer{}, bytes.Buffer{}
-	calcArgs := &calc.Args{Words: args, Files: files, Stdout: &stdout, Stderr: &stderr, HasHeader: sidecar.ToolTableHasHeader}
+	calcArgs := &calc.Args{Words: args, Files: files, Stdout: &stdout, Stderr: &stderr, HasHeader: sidecar.ToolTableHasHeader,
+		Now: func() time.Time { return clock.Now().In(cmp.Or(cli.settings.ScriptZone, time.Local)) }}
 	if cli.stdinIsTerminal == nil || !cli.stdinIsTerminal() {
 		calcArgs.Stdin = cli.stdin
 	}
