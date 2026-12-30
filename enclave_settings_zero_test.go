@@ -36,6 +36,7 @@ var testComputeZeroSettingNames = []string{
 	"settings.Program.ArchiveMemoryMaxByteCount",
 	"settings.Program.CatchUpMin",
 	"settings.Attest.FetchInterval",
+	"settings.Enclave.Memory.GoLimitPercent",
 	"settings.Enclave.Tiers.Community.GpuEnclaveMaxCount",
 	"settings.Enclave.Tiers.Pro.GpuEnclaveMaxCount",
 	"settings.Enclave.Tiers.Team.GpuEnclaveMaxCount",

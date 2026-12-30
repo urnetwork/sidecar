@@ -96,7 +96,7 @@ func TestCloudEnclaveRefusedTakesTheDiskItMade(t *testing.T) {
 	}
 	stackId := status.StackId
 	consoles := world.adapter.count("console")
-	if again := world.refused(t, &stackId); again != testCloudRefusedKept(t, words) {
+	if again := world.refused(t, &stackId); again != testCloudRefusedNamed(t, words) {
 		t.Errorf("a rerun: %q, then %q", words, again)
 	}
 	if world.adapter.count("console") != consoles || world.adapter.count("delete_vm") != 1 || world.adapter.count("delete_disk") != 1 {
@@ -184,15 +184,15 @@ func TestCloudEnclaveRefusedKeepsAnyOtherDisk(t *testing.T) {
 	}
 }
 
-// The words of a create whose evidence was refused, as the stack keeps them: the create alone names the check, which the
-// record doesn't hold.
-func testCloudRefusedKept(t *testing.T, words string) string {
+// The words of a create whose evidence was refused, which name the check that refused it once. The stack keeps them whole:
+// a rerun and cloud.status say the same.
+func testCloudRefusedNamed(t *testing.T, words string) string {
 	t.Helper()
 	const check = " by the check " + AttestTeeCheckBinding
 	if strings.Count(words, check) != 1 {
 		t.Errorf("the refused create doesn't name its check: %q", words)
 	}
-	return strings.Replace(words, check, "", 1)
+	return words
 }
 
 // What the person is told is stack's data disk, and its VM where isVmLeft.
@@ -207,7 +207,8 @@ func requireTestCloudLeft(t *testing.T, name string, words string, stack *testCl
 		t.Errorf("%s: cloud.status says %+v is left, not %+v", name, status.Left, want)
 	}
 	// kept with the stack, so a device that didn't run the create says it too
-	if kept := testCloudRefusedKept(t, words); status.Code != CloudCodeEvidence || !strings.Contains(kept, status.Message) || status.Message == "" {
+	check := " by the check " + AttestTeeCheckBinding
+	if said := testCloudRefusedNamed(t, words); status.Code != CloudCodeEvidence || !strings.Contains(said, status.Message) || !strings.Contains(status.Message, check) {
 		t.Errorf("%s: cloud.status says %s %q, the create %q", name, status.Code, status.Message, words)
 	}
 	for _, part := range []string{"Google Cloud", want.Region, want.Disk, want.Vm} {
