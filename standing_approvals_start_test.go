@@ -386,8 +386,9 @@ func TestAnUnverifiedMailServerIsListedAndTakenBack(t *testing.T) {
 			t.Errorf("%s: %+v", name, approval)
 		}
 	}
-	// this device's own can't be read
-	world.rows = nil
+	// this device's own can't be read, while its yes is still in force: the edits above, taken in no fixed order, can
+	// leave the clock at its end
+	world.clock, world.rows = &recordTestClock{at: now}, nil
 	world.approved(t, selfId, stored, nil)
 	if reading, err := world.Read(t.Context()); err != nil || !slices.Contains(reading.Unread, StandingApprovalMailServer) {
 		t.Errorf("a device that can't read its own domains: %v, %+v", err, reading)

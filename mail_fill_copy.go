@@ -64,7 +64,9 @@ func (self *mailFillMark) of(contents *fill.Copy, keys *fill.Keys) ([]byte, erro
 	self.once.Do(func() { cryptorand.Read(self.key[:]) })
 	mac := hmac.New(sha256.New, self.key[:])
 	encoder := json.NewEncoder(mac)
-	for _, value := range []any{keys, contents.Zone, contents.Spares, contents.Addresses} {
+	// a copy whose sites were checked again is written again a few times a day, so that the extension can go by it
+	checked := contents.Checked / (fill.CheckedMaxAge / 4).Milliseconds()
+	for _, value := range []any{keys, contents.Zone, contents.Spares, contents.Addresses, contents.Root, checked} {
 		if err := encoder.Encode(value); err != nil {
 			return nil, err
 		}
@@ -102,6 +104,11 @@ func (self *MailClient) fillCopy(ctx context.Context, args *MailFillCopyArgs, de
 		return nil, err
 	}
 	contents := &fill.Copy{Made: self.clock.Now().UnixMilli(), Logins: logins}
+	root, checkedTime, ok := vault.fillMoved.checked()
+	contents.Root = root
+	if ok && slices.ContainsFunc(logins, func(login *fill.Login) bool { return login.Below(root) }) {
+		contents.Checked = checkedTime.UnixMilli()
+	}
 	row := self.networkRow()
 	if binding, _, err := self.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()
@@ -138,7 +145,7 @@ func (self *MailClient) fillCopy(ctx context.Context, args *MailFillCopyArgs, de
 }
 
 // The logins of the vault that can fill something, with their secrets, the one changed last first. A site whose address came
-// to another network since is none of a login's (mail_fill_moved.go).
+// to another network since, or may have, is none of a login's (mail_fill_moved.go), nor is a passkey for one.
 func (self *MailVault) loginsToFill(ctx context.Context) ([]*fill.Login, error) {
 	if err := self.consented(); err != nil {
 		return nil, err
@@ -169,10 +176,18 @@ func (self *MailVault) loginsToFill(ctx context.Context) ([]*fill.Login, error) 
 		if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || entry.GetTrashed() != 0 {
 			continue
 		}
-		origins := self.fillMoved.standing(ctx, fill.Origins(entry.GetUrls(), self.settings.FillSiteMaxCount), time.UnixMilli(int64(entry.GetUpdated())))
-		if login := mailFillLoginOf(id, entry, origins); login != nil {
-			logins = append(logins, login)
+		origins, _ := self.fillMoved.standing(ctx, fill.Origins(entry.GetUrls(), self.settings.FillSiteMaxCount), time.UnixMilli(int64(entry.GetUpdated())))
+		login := mailFillLoginOf(id, entry, origins)
+		if login == nil {
+			continue
 		}
+		if login.Passkey != nil && self.checkPasskeySite(ctx, entry, login.Passkey.RpId) != nil {
+			login.Passkey, login.Secrets.PasskeyKey = nil, nil
+			if !login.HasPassword && !login.HasTotp {
+				continue
+			}
+		}
+		logins = append(logins, login)
 	}
 	slices.SortStableFunc(logins, func(a *fill.Login, b *fill.Login) int { return int(max(-1, min(1, b.Updated-a.Updated))) })
 	return logins, nil

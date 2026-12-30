@@ -280,13 +280,15 @@ func TestRecordPayloadEnrollmentRollback(t *testing.T) {
 	// A late pin error is retryable if the route is still readable.
 	late := errors.New("late pin error")
 	chain := third.record.reader.chain
-	chain.store = &pinLateFailure{SidecarStore: chain.store, fault: late}
+	pins := &pinLateFailure{SidecarStore: chain.store, fault: late}
+	chain.store = pins
 	third.record.Bind(streams, nil)
 	if err := third.sync(t.Context()); !errors.Is(err, late) || streams.calls != 1 || host.records.pinSession != third.owner.pinHost {
 		t.Fatalf("lost the current owner on a retryable error %v", err)
 	}
-	third.record.Bind(during, nil)
-	if err := third.sync(t.Context()); !errors.Is(err, late) || during.calls != 2 || host.records.pinSession != nil {
+	// a withdrawal the reader can't notice any more: its pin is already committed
+	pins.committed = func() { config.configLog.Store(nil) }
+	if err := third.sync(t.Context()); !errors.Is(err, late) || streams.calls != 2 || host.records.pinSession != nil {
 		t.Fatalf("withdrawal during retry retained its reservation or lost the pin error %v", err)
 	}
 	config.configLog.Store(f.world.net.log)

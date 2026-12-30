@@ -237,15 +237,24 @@ func (self *Sidecar) ConnectionServicesAnywhere(ctx context.Context) ([]*Service
 // Has this device fetch a newer signed policy than the one it holds, for a person who looks at the services that they can
 // connect, at their connections or at their calendars: it may name services that this release's copy lacks. It waits for
 // nothing: SidecarEventComputePolicyChanged has an open page read again. Whoever reads the services for anything else does
-// not call it, so a device where nobody looks fetches nothing for them (ComputePolicyGate.Want).
+// not call it, so a device where nobody looks fetches nothing for them (ComputePolicyGate.WantNewer).
 func (self *Sidecar) wantConnectionServices() {
+	if gate := self.connectionServicesGate(); gate != nil {
+		gate.WantNewer()
+	}
+}
+
+// The gate over the policy that names the services, nil where this device has none.
+func (self *Sidecar) connectionServicesGate() *ComputePolicyGate {
 	if self.currentIdentity() == nil {
 		// nobody's yet, and with no place to keep a policy
-		return
+		return nil
 	}
-	if gate, err := self.ComputePolicyGate(); err == nil {
-		gate.Want()
+	gate, err := self.ComputePolicyGate()
+	if err != nil {
+		return nil
 	}
+	return gate
 }
 
 // Shows a person permitted service choices with their disclosure text from the same verified compute policy, and has a

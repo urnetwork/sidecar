@@ -217,9 +217,19 @@ func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*M
 			if entry.GetPasskey().GetRpId() != query.RpId || !mailPasskeySiteHolds(entry, query.RpId) {
 				continue
 			}
+			if err := self.checkPasskeySite(ctx, entry, query.RpId); errors.Is(err, ErrMailFillUnchecked) {
+				return nil, err
+			} else if err != nil {
+				continue
+			}
 			sites = []string{"https://" + query.RpId}
 		} else {
-			sites = self.fillSites(ctx, entry, origin)
+			unchecked := false
+			sites, unchecked = self.fillSites(ctx, entry, origin)
+			if unchecked && origin != "" && (!query.WithCode || len(entry.GetTotp().GetSecret()) != 0) {
+				// the page has a login here that may be for another network's site by now: its sheet can't say there is none
+				return nil, ErrMailFillUnchecked
+			}
 		}
 		if len(sites) == 0 || query.WithCode && len(entry.GetTotp().GetSecret()) == 0 || !mailFillMatches(words, entry, sites) {
 			continue
@@ -262,7 +272,12 @@ func (self *MailVault) fillCredential(ctx context.Context, request *MailFillSele
 	if err != nil {
 		return nil, err
 	}
-	if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || len(self.fillSites(ctx, entry, origin)) == 0 {
+	if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE {
+		return nil, ErrMailVaultEntryAbsent
+	}
+	if sites, unchecked := self.fillSites(ctx, entry, origin); unchecked {
+		return nil, ErrMailFillUnchecked
+	} else if len(sites) == 0 {
 		return nil, ErrMailVaultEntryAbsent
 	}
 	answer := &MailFillCredential{EntryId: request.EntryId, Origin: origin}

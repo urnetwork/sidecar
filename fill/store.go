@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 )
 
 const (
@@ -107,6 +108,7 @@ func (self *Store) Open(key ecdh.KeyExchanger) (opened *OpenedCopy, close func()
 		}
 	}
 	opened.Apply(items)
+	opened.LeaveOutUnchecked(time.Now())
 	return opened, func() {
 		opened.Close()
 		file.Close()
