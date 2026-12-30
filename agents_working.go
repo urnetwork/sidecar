@@ -191,14 +191,15 @@ func (self *agentsWorkingWatch) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
-		if now := self.answer(self.args.clock.Now()); now != self.now {
+		answeredAt := self.args.clock.Now()
+		if now := self.answer(answeredAt); now != self.now {
 			self.now = now
 			self.args.changed(now)
 		}
 		if self.args.passed != nil {
 			self.args.passed()
 		}
-		self.wait()
+		self.wait(answeredAt)
 	}
 }
 
@@ -240,10 +241,11 @@ func (self *agentsWorkingWatch) retry(part *agentsWorkingPart, wait time.Duratio
 	part.due, part.at = true, at
 }
 
-// Waits for the first of a part that is due, a state that grows old, a mark and the end.
-func (self *agentsWorkingWatch) wait() {
+// Waits for the first of a part that is due, a state that grows old, a mark and the end. It goes by the time of the answer:
+// a state that grew old since then is judged again at once, and by a later time it would have nothing to wait for.
+func (self *agentsWorkingWatch) wait(answeredAt time.Time) {
 	var due <-chan struct{}
-	if at := self.nextAt(self.args.clock.Now()); !at.IsZero() {
+	if at := self.nextAt(answeredAt); !at.IsZero() {
 		passed := make(chan struct{})
 		stop := ClockAfterFuncAt(self.args.clock, at, func() { close(passed) })
 		defer stop()

@@ -33,6 +33,8 @@ type testAgentsWorking struct {
 	local     []*ProgramLocalAgent
 	// the Harness's event, nil while nothing hears it
 	event func()
+	// called once, on the watch's goroutine, by the next round: after its answer, and before the watch waits
+	answered func()
 }
 
 // The laptop's builder is at work, by the state it last wrote.
@@ -89,6 +91,16 @@ func (self *testAgentsWorking) start() {
 			last = now
 		},
 		passed: func() {
+			answered := func() func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				answered := self.answered
+				self.answered = nil
+				return answered
+			}()
+			if answered != nil {
+				answered()
+			}
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.roundCount += 1
@@ -354,6 +366,33 @@ func TestAgentsWorkingReadsOnlyAtAChange(t *testing.T) {
 	if got := env.clock.TimerCount(); got != 0 {
 		t.Fatalf("%d timers with nothing to wait for", got)
 	}
+}
+
+// A state that grows old after a round's answer, and before the watch waits again, is told as over with nothing else to
+// wake the watch.
+func TestAgentsWorkingEndsAStateThatGrewOldBeforeTheWait(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	edge := env.world.now().Add(DefaultProgramSettings().StatusStaleAfter)
+	env.start()
+	env.await(true)
+	env.settle(1)
+	marked := make(chan struct{})
+	func() {
+		env.stateLock.Lock()
+		defer env.stateLock.Unlock()
+		env.answered = func() {
+			// the mark that asked for this round, or for one after it, is taken back
+			<-marked
+			select {
+			case <-env.watch.wake:
+			default:
+			}
+			env.clock.Advance(edge.Sub(env.clock.Now()))
+		}
+	}()
+	env.watch.mark()
+	close(marked)
+	env.await(false)
 }
 
 // The agents' cards and states are in the agents repo alone. An agent's own repo holds messages: neither its subscription,
