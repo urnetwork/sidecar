@@ -38,6 +38,13 @@ func TestProgramScheduleTwoChangesOfOneVersion(t *testing.T) {
 		ask(version)
 		version.approved = true
 	}
+	// the change under terms whose runs may cost amount each
+	costs := func(amount uint64, change func(version *programScheduleVersion)) func(version *programScheduleVersion) {
+		return func(version *programScheduleVersion) {
+			change(version)
+			version.terms = &ProgramStandingApproval{RunBudget: ProgramStandingBudget{Amount: amount}}
+		}
+	}
 	claims := func(previous *programScheduleVersion, pushed, at int64) *programScheduleVersion {
 		return after(previous, pushed, func(version *programScheduleVersion) {
 			version.writer, version.enclaveWriter = recordIdOf(version.body.GetRunnerSidecarId()), true
@@ -66,9 +73,25 @@ func TestProgramScheduleTwoChangesOfOneVersion(t *testing.T) {
 			turned := after(base, 310, off)
 			return versions{after(base, 300, pause), turned}, turned
 		}},
-		{name: "narrowed after an approval", more: func(base *programScheduleVersion) (versions, *programScheduleVersion) {
-			narrowed := after(base, 310, narrow)
-			return versions{after(base, 300, approve), narrowed}, narrowed
+		{name: "narrowed within a later approval's terms", more: func(base *programScheduleVersion) (versions, *programScheduleVersion) {
+			narrowed := after(base, 310, costs(5, narrow))
+			return versions{after(base, 300, costs(5, approve)), narrowed}, narrowed
+		}},
+		{name: "narrowed to more than an approval allows", more: func(base *programScheduleVersion) (versions, *programScheduleVersion) {
+			approved := after(base, 300, costs(4, approve))
+			return versions{approved, after(base, 310, costs(5, narrow))}, approved
+		}},
+		{name: "narrowed within one approval of two", more: func(base *programScheduleVersion) (versions, *programScheduleVersion) {
+			approved := after(base, 300, costs(9, approve))
+			return versions{approved, after(base, 310, costs(5, narrow)), after(base, 320, costs(4, approve))}, approved
+		}},
+		{name: "narrowed to more than an approval allows, and first", more: func(base *programScheduleVersion) (versions, *programScheduleVersion) {
+			narrowed := after(base, 300, costs(5, narrow))
+			return versions{narrowed, after(base, 310, costs(4, approve))}, narrowed
+		}},
+		{name: "narrowed under terms that don't read", more: func(base *programScheduleVersion) (versions, *programScheduleVersion) {
+			approved := after(base, 300, costs(9, approve))
+			return versions{approved, after(base, 310, narrow)}, approved
 		}},
 		{name: "two approvals", more: func(base *programScheduleVersion) (versions, *programScheduleVersion) {
 			first := after(base, 300, approve)
@@ -237,6 +260,90 @@ func TestProgramScheduleChangeBesideAnotherNeedsItsOwnApproval(t *testing.T) {
 		}
 		if head := heads[fixture.version.Program.Template.Selection.ScheduleId]; head == nil || head.entryId != want.EntryId {
 			t.Fatalf("%q: another change stands", name)
+		}
+	}
+}
+
+// A narrowing that comes late to the log takes back an approval of its person's only where it leaves the schedule no more
+// than that approval does, by the signed terms that both stand under.
+func TestProgramScheduleNarrowingBesideALaterApproval(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// the terms approved anew beside the narrowing
+		approve func(terms *ProgramStandingApproval)
+		// the budget a run that the narrowing leaves, 0 for the approval's
+		budget uint64
+		// the first approval's request reads no longer
+		erased   bool
+		narrowed bool
+	}{
+		{name: "allows more", approve: func(terms *ProgramStandingApproval) { terms.MonthBudget.Amount *= 2 }, narrowed: true},
+		{name: "allows less", approve: func(terms *ProgramStandingApproval) { terms.RunBudget.Amount /= 2 }},
+		{name: "allows less, and the narrowing no more", approve: func(terms *ProgramStandingApproval) { terms.RunBudget.Amount /= 2 }, budget: 1_000_000_000, narrowed: true},
+		{name: "names another runner", approve: func(terms *ProgramStandingApproval) { terms.Schedule.RunnerSidecarId = testConfigId("another runner") }},
+		{name: "beside terms that don't read", approve: func(terms *ProgramStandingApproval) { terms.MonthBudget.Amount *= 2 }, erased: true},
+	} {
+		fixture := newTestTemplateHistory(t)
+		write := func(terms *ProgramStandingApproval, approvalId Id, action, replaces []byte, change func(body *protocol.ProgramScheduleBody)) *RecordReadEntry {
+			schedule := &terms.Schedule
+			body := &protocol.ProgramScheduleBody{
+				ProgramId: schedule.ProgramId.Bytes(), ScheduleId: schedule.ScheduleId.Bytes(), Replaces: replaces,
+				ManifestSha256: bytes.Clone(schedule.ManifestSha256[:]), ApprovalId: approvalId.Bytes(), State: programScheduleStateActive,
+				RunnerSidecarId: schedule.RunnerSidecarId.Bytes(), Trigger: schedule.Trigger, Zone: schedule.Zone, CatchUpMinutes: 30, PauseLimitMinutes: 60,
+			}
+			source := RecordSourceApprover
+			if change != nil {
+				source = RecordSourceObserved
+				change(body)
+			}
+			return fixture.add(fixture.sponsor, NewId(), RecordKindProgramSchedule, source, testConfigMarshal(t, body), action)
+		}
+		firstId, firstAction := fixture.approve(fixture.net.member, fixture.sponsor, fixture.phone, fixture.terms)
+		request := fixture.log.ordered[len(fixture.log.ordered)-2]
+		base := write(fixture.terms, firstId, firstAction, nil, nil)
+		anew := *fixture.terms
+		c.approve(&anew)
+		anewId, anewAction := fixture.approve(fixture.net.member, fixture.sponsor, fixture.phone, &anew)
+		approved := write(&anew, anewId, anewAction, base.EntryId.Bytes(), nil)
+		narrowed := write(fixture.terms, firstId, nil, base.EntryId.Bytes(), func(body *protocol.ProgramScheduleBody) {
+			if c.budget == 0 {
+				body.CatchUpMinutes = 10
+				return
+			}
+			left, err := NewProgramStandingNarrowed(fixture.terms.Tools, &fixture.terms.Scope, c.budget, fixture.terms.MonthBudget.Amount, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if body.NarrowedScopeJson, err = left.Body(fixture.terms, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if c.erased {
+			if request.Kind() != RecordKindApproval {
+				t.Fatal("not the request", request.Kind())
+			}
+			request.State = RecordEntryErased
+		}
+		want := approved
+		if c.narrowed {
+			want = narrowed
+		}
+		catalog := &programScheduleCatalog{complete: true}
+		for _, entry := range fixture.log.ordered {
+			if entry.Kind() == RecordKindProgramSchedule {
+				catalog.versions = append(catalog.versions, programThreadScheduleEntry(entry))
+			}
+		}
+		for _, order := range testProgramVersionOrders(catalog.versions) {
+			catalog.versions = order
+			programScheduleApprovals(fixture.auth, fixture.log, catalog.versions)
+			heads, err := catalog.heads()
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			if head := heads[fixture.terms.Schedule.ScheduleId]; head == nil || head.entryId != want.EntryId {
+				t.Fatalf("%s: the narrowing stands: %v", c.name, head != nil && head.entryId == narrowed.EntryId)
+			}
 		}
 	}
 }

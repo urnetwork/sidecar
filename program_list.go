@@ -233,6 +233,16 @@ type ProgramListSchedule struct {
 	// ProgramScheduleReason, and sets the schedule again. It lists first.
 	Paused  bool   `json:"paused"`
 	WaitsOn string `json:"waits_on,omitempty"`
+	// This device's own last change of it, where another device's stands instead, nil for none.
+	Overtaken *ProgramScheduleOvertaken `json:"overtaken,omitempty"`
+}
+
+// A change of a schedule that doesn't count, because another device changed the same version of it (§29.10).
+type ProgramScheduleOvertaken struct {
+	// When this device made it.
+	Time time.Time `json:"time"`
+	// The device whose change stands, absent where neither could.
+	Device string `json:"device,omitempty"`
 }
 
 // A share as a program's page shows it, from PROG-M13-15's kind 60.
