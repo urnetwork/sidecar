@@ -319,16 +319,14 @@ func (self *templateHealthPrefix) approval(auth RecordAuthView, member Id, at ti
 	answer, err := ParseStoredApprovalDecision(self.decision.Body)
 	if err != nil || !answer.Binds(request) || protocol.ApprovalVerdict(answer.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
 		!bytes.Equal(answer.Decision.GetRequesterSidecarId(), requester[:]) || !bytes.Equal(answer.Decision.GetApproverMemberId(), member[:]) ||
-		approvalVerifyDecision(answer, states, requester) != nil {
-		return nil, ErrProgramStandingHistoryUnproved
-	}
-	switch protocol.ApprovalChannel(answer.Decision.GetChannel()) {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
-	default:
+		approvalVerifyDecision(answer, states, requester) != nil || !programScheduleChannel(answer) {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	rule, err := states.Govern(request.Action, requester, at)
-	if err != nil || rule.ApproverCount() > 1 || !rule.Names(member) || !rule.AdminClauseMet([]Id{member}) || spendUnderRuleAt(answer, rule, request.Action, states) != nil {
+	// The rows at the pin say which channels counted then (SpendUnlockState): the policy that this device has compiled is
+	// today's, and with none given these states would take no unlock on any network that has a policy.
+	if err != nil || rule.ApproverCount() > 1 || !rule.Names(member) || !rule.AdminClauseMet([]Id{member}) ||
+		spendUnderRuleAt(answer, rule, request.Action, states.ConfigSpendState) != nil {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	terms, err := ParseProgramScheduleAction(request.Action.Bytes, nil)
