@@ -144,6 +144,9 @@ type SmtpEdgeSettings struct {
 	// How long Drain waits for connections before Close resets them. Default 10 min, tlsedge's drain_s
 	// (§13.5): a longer send retries on the §9 backup ticket (§14.9).
 	DrainTimeout time.Duration `yaml:"drain_timeout"`
+	// How long Drain then waits for api to answer for the last usage window. Default 10 s, tlsedge's FlushTimeout: what
+	// api has not answered for by then is said, and lost at Close.
+	FlushTimeout time.Duration `yaml:"flush_timeout"`
 
 	// The most bytes read of a header block: a report's own, a part's, or the enclosed message's up
 	// to its first CRLF CRLF (§14.8). Default 64 KiB, as §14.8 has it.
@@ -325,6 +328,7 @@ func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
 		SendBatchCount:             500,
 		SendBatchInterval:          10 * time.Second,
 		DrainTimeout:               10 * time.Minute,
+		FlushTimeout:               10 * time.Second,
 		RecordMaxByteCount:         5 + 16*1024 + 2048,
 		ProofMaxByteCount:          64 * 1024,
 		ProofPartMaxByteCount:      32 * 1024 * 1024,

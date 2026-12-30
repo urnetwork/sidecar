@@ -245,7 +245,7 @@ flush    FlushServiceDebits debits the journal with no payout and releases what 
          FlushServiceDebits at period 12 each and the totals lane and its drain at 8 (owner decisions 521, 522)
 ```
 
-**Usage batches** (§11.13, edges' leases): every 60 s each producer sends one `UsageBatch` (20.7) of at most 1,000 events, a larger window splitting into several batches each under its own id, applied once by `batch_id` and flushed on SIGTERM; its stored-byte deltas move 20.7's nightly count; evs re-reads `OverLimit` every 5 s, so writes overshoot by about a minute, an answer past 200,000 networks (a setting) being cut and counted, the rest reading as not over (owner decisions 522, 524).
+**Usage batches** (§11.13, edges' leases): every 60 s each producer sends one `UsageBatch` (20.7) of at most 1,000 events, a larger window splitting into several batches each under its own id, applied once by `batch_id` and flushed on SIGTERM, for 10 s at most (mxedge 5 s): what api has not answered for as the process ends is lost, and its log says how much; its stored-byte deltas move 20.7's nightly count; evs re-reads `OverLimit` every 5 s, so writes overshoot by about a minute, an answer past 200,000 networks (a setting) being cut and counted, the rest reading as not over (owner decisions 522, 524).
 
 ```text
 adds     an upload adds its segment's size, a committed push its record's length; evacuation moves records into
