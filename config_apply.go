@@ -383,6 +383,8 @@ type configKeptEntry struct {
 	// a tick that took effect, and the proposals it activated
 	tick        *bridge.ApiTick
 	activations []configActivation
+	// what the shrink step found where this log judged the entry, as a rebuild of the state takes it; nil where it didn't
+	shrinks *configShrinks
 }
 
 // One id in the replay ring, in position order, with the entry that carried it (ProjectionRows' RingRow).
@@ -840,7 +842,7 @@ func (self *ConfigLog) applyStatement(state *ConfigState, kept *configKeptEntry)
 			if statement.completes != nil {
 				kept.verdict.CompletedProposalId = configCompletedProposalId(statement)
 			}
-			configAdvanceShrinks(state, next, configEntryEffects(statement, nil))
+			kept.shrinks = configAdvanceShrinks(state, next, configEntryEffects(statement, nil))
 			next.addRing(kept.n, statement.id)
 			return next.finish()
 		}
@@ -1118,7 +1120,7 @@ func (self *ConfigLog) applyTick(state *ConfigState, kept *configKeptEntry) (*Co
 	if err := self.heldVetoFork(state, kept, tick); err != nil {
 		return nil, err
 	}
-	configAdvanceShrinks(state, next, configEntryEffects(nil, activations))
+	kept.shrinks = configAdvanceShrinks(state, next, configEntryEffects(nil, activations))
 	kept.tick, kept.activations = tick, activations
 	return next.finish(), nil
 }

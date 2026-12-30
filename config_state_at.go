@@ -264,6 +264,13 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 	start.chains = start.chains[:len(start.chains):len(start.chains)]
 	start.ring = start.ring[:len(start.ring):len(start.ring)]
 	state := start
+	shrink := func(before *ConfigState, next *configStateBuilder, kept *configKeptEntry, effects []*configStatement) {
+		if kept.shrinks != nil {
+			configAdvanceShrinksAgain(next, kept.shrinks)
+		} else {
+			configAdvanceShrinks(before, next, effects)
+		}
+	}
 	for j := c + 1; j <= k; j += 1 {
 		kept := view.entries[j-view.from]
 		if kept == nil || kept.n != j {
@@ -280,7 +287,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 					return nil, fmt.Errorf("the statement at %d: %w", j, err)
 				}
 				configCloseWaitingCodes(next, waiting)
-				configAdvanceShrinks(state, next, configEntryEffects(kept.statement, nil))
+				shrink(state, next, kept, configEntryEffects(kept.statement, nil))
 				next.addRing(kept.n, kept.statement.id)
 			case bridge.AuthEntryKindTick:
 				if kept.tick == nil {
@@ -290,7 +297,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 					return nil, fmt.Errorf("the tick at %d: %w", j, err)
 				}
 				configCloseWaitingCodes(next, waiting)
-				configAdvanceShrinks(state, next, configEntryEffects(nil, kept.activations))
+				shrink(state, next, kept, configEntryEffects(nil, kept.activations))
 			default:
 				return nil, fmt.Errorf("a base at %d, which the window keeps", j)
 			}
