@@ -53,9 +53,22 @@ func (self *storageUpgradeRun) homeEmpty(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	state, err := self.mover.sidecar.verifiedConfigState()
+	if err != nil {
+		return false, errors.Join(ErrStorageMoveAway, err)
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return false, err
+	}
 	return storageHomeEmpty(ctx, cluster, func(repoId Id) (bool, error) {
 		if repo := self.migration.repo(repoId); repo != nil && repo.Stays != nil {
 			// another member's device brings it, or somebody makes a device its admin
+			return true, nil
+		}
+		if storageSecondDeleted(acl.Repo(repoId)) {
+			// by a device that asks our servers alone, which don't have it: the store here takes the deletion off the log at
+			// its next daily walk (evsservice/reconcile.go)
 			return true, nil
 		}
 		tip, err := self.held.service.sequencer.Tip(ctx, self.held.service.networkId)
