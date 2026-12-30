@@ -449,7 +449,7 @@ type MailClient struct {
 	log         Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
-	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
+	// rises at each message this device's ingest writes, and once its keys are here: IDLE's hint (mail_imap.go)
 	imapHints *MonitorValue[uint64]
 	// goes up when what this device's receiver says of itself changed (FollowReceiving)
 	receivingHints *MonitorValue[uint64]
