@@ -94,7 +94,8 @@ func TestArgsWhitelist(t *testing.T) {
 		{"log", "--graph"}, {"log", "-p"}, {"diff", "--color"}, {"diff", "--word-diff"}, {"push", "--mirror"}, {"push", "--tags"},
 		{"status", "-uno"}, {"status", "--ignored"}, {"add", "-p"}, {"add", "--force", "x"}, {"pull", "--rebase"},
 		{"reset", "--keep"}, {"checkout", "-b", "x"}, {"branch", "-m", "a", "b"}, {"stash", "-u"}, {"grep", "-P", "x"},
-		{"clone", "--depth=1", "ur://lab/id:00000000-0000-0000-0000-000000000001"}, {"status", "--short=x"},
+		{"clone", "--mirror", "ur://lab/id:00000000-0000-0000-0000-000000000001"}, {"status", "--short=x"}, {"clone", "--depth"},
+		{"clone", "--single-branch=x", "ur://lab/id:00000000-0000-0000-0000-000000000001"},
 		{"commit", "-m"}, {"log", "-nx"},
 	} {
 		_, err := gitParseArgs(argv)

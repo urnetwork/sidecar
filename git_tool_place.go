@@ -105,10 +105,10 @@ func gitRemoteWord(argv []string) (command string, at int) {
 
 // Where the words of a clone or an init stand that are neither its options nor their values. The command is argv's first.
 func gitPositionals(argv []string) []int {
+	clone := gitArgsCommands["clone"]
 	positionals := []int{}
 	for at := 1; at < len(argv); at += 1 {
-		switch argv[at] {
-		case "--branch", "-b", "--sparse":
+		if slices.ContainsFunc(slices.Concat(clone.flags, clone.passed), func(flag gitArgsFlag) bool { return flag.value && slices.Contains(flag.names, argv[at]) }) {
 			at += 1
 			continue
 		}
