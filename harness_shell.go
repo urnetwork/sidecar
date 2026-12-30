@@ -217,7 +217,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
 		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
-		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Say: seen.noteSaid,
+		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
+		// one line, whatever a name in it holds
+		Say: func(text string) { seen.noteSaid(HarnessSanitizeLine(text)) },
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
 			if err == nil {

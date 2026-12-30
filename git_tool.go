@@ -717,5 +717,9 @@ func gitToolAnswer(ctx context.Context, exitCode int, stdout string, stderr stri
 	if exitCode != 0 {
 		stderr += fmt.Sprintf("exit status %d\n", exitCode)
 	}
+	if printed := stdout + stderr; notes != "" && printed != "" && !strings.HasSuffix(printed, "\n") {
+		// a file's last line has none where git shows the file, and ours begin a line
+		stderr += "\n"
+	}
 	return &HarnessToolResult{Text: stdout + stderr + notes + guidance, own: []string{notes}, Details: details, Trust: trust}
 }
