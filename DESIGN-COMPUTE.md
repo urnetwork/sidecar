@@ -26773,8 +26773,8 @@ All decided by the owner on 2026-12-28 (CO-231, CO-232).
 | Many small writes make many pushes | `buffer`, which the tool's own description names for work on several files |
 | `rm -rf` in the wrong place | 61.3's limit, and history |
 | Our small tools differ from GNU's | each is tested against the real one over the same inputs |
-| A fault of the interpreter itself, in a pipe or a background job, still ends the whole process, since the library starts those by itself | a copy of ours with our guard in those three places, not made yet |
-| The interpreter is one person's project | BSD-licensed, about 24,000 lines, pinned and copied in as our other third-party code is |
+| The interpreter is one person's project | BSD-licensed, and taken from upstream at the version that go.mod pins (mvdan.cc/sh/v3 v3.15.0). A copy of ours can take its place, as with our other third-party code |
+| **Open:** a fault of the interpreter's own code in a pipe, a background job or `<( )` ends the whole process, not the script alone. The library starts those by itself, where no guard of ours reaches (61.5) | no script is known that does it. Our guard in those three places needs a copy of the library: about 24,000 lines in seven packages to keep beside upstream, and its tests, 25,000 more |
 
 ### 61.11 Alternatives considered
 
