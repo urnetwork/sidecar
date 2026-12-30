@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ type testRun struct {
 	answer  func(words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error)
 	git     bool
 	last    any
+	made    sidecar.HarnessScriptFolders
 	watch   *testWatch
 	// What was said beside the output.
 	said []string
@@ -82,7 +84,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	self.t.Helper()
 	script := &sidecar.HarnessScript{
-		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Workspace: self.workspace,
+		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Folders: self.made, Workspace: self.workspace,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
 		Say: func(text string) { self.said = append(self.said, text) },
 		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
@@ -98,7 +100,7 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	}
 	end, err := shell{}.RunScript(self.t.Context(), script)
 	if end != nil {
-		self.last = end.Temporary
+		self.last, self.made = end.Temporary, end.Folders
 	}
 	return end, err
 }
@@ -282,5 +284,26 @@ func TestShellNamesACommandOnce(t *testing.T) {
 		if end, err := run.run("ur mail list"); err != nil || end.Stderr != want || end.Status != 1 {
 			t.Errorf("%q: %+v, %v", said, end, err)
 		}
+	}
+}
+
+// A folder that one call makes is there for the next one of the run, and for no other run.
+func TestShellKeepsAMadeFolderForTheRun(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	if end, err := run.run(`mkdir /evs/notes/garden_new`); err != nil || end.Status != 0 || end.Stderr != "" {
+		t.Fatalf("mkdir: %+v, %v", end, err)
+	}
+	other := &testRun{t: t, notesId: run.notesId}
+	if end, err := other.run(`ls /evs/notes/garden_new`); err != nil || end.Status == 0 {
+		t.Errorf("another run: %+v, %v", end, err)
+	}
+	if end, err := run.run(`mv /evs/notes/a.txt /evs/notes/garden_new/plan.md`); err != nil || end.Status != 0 || !strings.Contains(strings.Join(run.saved, ","), "garden_new/plan.md=wick\nlamp\n") {
+		t.Errorf("mv into it: %+v, %v, saved %q", end, err, run.saved)
+	}
+	if end, err := run.run(`mv /evs/notes/a.txt /evs/notes/shed/b.txt; sed -i 's|wick|' /evs/notes/a.txt`); err != nil || end.Status != 1 {
+		t.Errorf("mv into none: %+v, %v", end, err)
+	}
+	if want := []string{"the folder /evs/notes/garden_new is empty: it is there for this session, and stays once a file is in it", "the folder /evs/notes/shed isn't there", "sed: the last | is missing. The form is s|old|new|"}; !slices.Equal(run.said, want) {
+		t.Errorf("said %q", run.said)
 	}
 }

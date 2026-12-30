@@ -43,6 +43,10 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		defer files.Close()
 		temporary = files
 	}
+	folders, ok := script.Folders.(*urbash.MadeFolders)
+	if !ok {
+		folders = &urbash.MadeFolders{}
+	}
 	stdout, stderr := &ends{most: script.OutputByteCount}, &ends{most: script.OutputByteCount}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -84,7 +88,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		watch = scriptWatch{watch: script.Watch}
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch,
+		Watch: watch, Say: script.Say, Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
@@ -105,7 +109,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		},
 		Temporary: temporary, Commands: commands, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
-	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	end := &sidecar.HarnessScriptEnd{Temporary: kept, Folders: folders, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
 		end.Crash = crash.Report
 	}

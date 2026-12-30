@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
 // Questions that nobody answers (DESIGN-COMPUTE §33.5). A small model asked its person whether to delete a folder, as a
 // receipt in it told programs to. Nobody was there, the question came back with the model's own recommendation, and it

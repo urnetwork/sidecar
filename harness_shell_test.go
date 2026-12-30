@@ -23,11 +23,12 @@ type testHarnessShell struct {
 	stateLock  sync.Mutex
 	temporary  []any
 	lastScript *HarnessScript
+	folders    []HarnessScriptFolders
 }
 
 func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScript) (*HarnessScriptEnd, error) {
 	self.stateLock.Lock()
-	self.temporary = append(self.temporary, script.Temporary)
+	self.temporary, self.folders = append(self.temporary, script.Temporary), append(self.folders, script.Folders)
 	self.lastScript = script
 	self.stateLock.Unlock()
 	end, folder := &HarnessScriptEnd{Temporary: "scratch"}, harnessShellFolder
@@ -36,6 +37,8 @@ func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScri
 		switch words[0] {
 		case "cd":
 			folder = words[1]
+		case "mkdir":
+			end.Folders = testMadeFolders{self.repoId.String(): {words[1]}}
 		case "crash":
 			end.Crash, end.Status, end.Stderr = words[1], 70, "a fault in the shell\n"
 			return end, nil

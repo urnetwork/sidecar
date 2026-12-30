@@ -45,6 +45,8 @@ type harnessRunMemory struct {
 	heldNames map[string]bool
 	// The turn at hand, nil in a memory of no agent's.
 	turn func() int
+	// The folders that its scripts made, as its shell keeps them, nil for none (harness_made_folders.go).
+	folders HarnessScriptFolders
 }
 
 // A file that the run changed, by the name that every tool shows.

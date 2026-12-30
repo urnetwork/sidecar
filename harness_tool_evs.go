@@ -786,6 +786,7 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 	listed := place.readArgs()
 	listed.Settings, listed.IndexFiles = true, self.IncludeIndex
 	listing, err := repo.List(ctx, listed)
+	listing, err = call.memory().withMadeFolders(*place, listing, err)
 	if err != nil {
 		return nil, harnessEvsAbsentError(ctx, tool, network, repo, *place, err)
 	}
@@ -1103,7 +1104,7 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 		if self.Hit != "" {
 			return nil, harnessEvsError(err)
 		}
-		if _, isDirectory := EvsOtherKind(err); isDirectory {
+		if _, isDirectory := EvsOtherKind(err); isDirectory || errors.Is(err, ErrEvsPathAbsent) && call.memory().isMadeFolder(EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}) {
 			return self.folder(ctx, tool, call, network)
 		}
 		if ref.Version != 0 && errors.Is(err, ErrEvsPathAbsent) {
@@ -1466,6 +1467,12 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	plan, err := harnessEvsWritePlanOf(ctx, tool, network, args)
 	if err != nil {
 		return nil, err
+	}
+	if isNew := plan.base == 0 && plan.baseQueued == nil; (isNew || plan.remove) && call.memory().isMadeFolder(EvsPlace{RepoId: plan.repoId, Path: plan.path}) {
+		if plan.remove {
+			return nil, ErrEvsDeleteFolder
+		}
+		return nil, errHarnessPlaceFolder
 	}
 	if call.agent != nil && (plan.remove || len(plan.content) == 0 && plan.base != 0) {
 		if held := call.agent.heldDeletion([]string{plan.file}, nil); held != nil {
