@@ -788,6 +788,13 @@ type HarnessSituationSettings struct {
 	// RepoByteCount. Zero leaves them out.
 	RepoCount     int `settings:"zero"`
 	RepoByteCount int `settings:"zero"`
+	// What the note says is in them: of the first RepoFilesCount, 8, up to RepoFilesNameCount names each, 6, in
+	// RepoFilesByteCount bytes together, 400. A prompt waits RepoFilesTimeout at most to learn it, 2 seconds. Zero of any
+	// leaves it out.
+	RepoFilesCount     int           `settings:"zero"`
+	RepoFilesNameCount int           `settings:"zero"`
+	RepoFilesByteCount int           `settings:"zero"`
+	RepoFilesTimeout   time.Duration `settings:"zero"`
 }
 
 // The note's defaults, which are also its ceilings.
@@ -800,6 +807,10 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 		CommitCount:          3,
 		RepoCount:            30,
 		RepoByteCount:        1200,
+		RepoFilesCount:       8,
+		RepoFilesNameCount:   6,
+		RepoFilesByteCount:   400,
+		RepoFilesTimeout:     2 * time.Second,
 	}
 }
 

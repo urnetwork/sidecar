@@ -13788,7 +13788,17 @@ never     the Harness writes no AGENTS.md, instructions file or repository overv
 
 ### 33.8 Where the person is
 
-A trusted note of at most 400 tokens opens each new prompt, at both strengths, before the person's words: the date, time and time zone; the device; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9); in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; that nobody is there to answer a question, where that is so, by what `ask_person` goes by; the files the person has open in `open`'s editor, those with unsaved changes marked (§39.15); the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs. It named the agent's profile until 2026-12-30, which no model could use. The bench may turn it off for a model (33.12).
+A trusted note of at most 400 tokens opens each new prompt, at both strengths, before the person's words: the date, time and time zone; the device; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9); in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; that nobody is there to answer a question, where that is so, by what `ask_person` goes by; for a model of this device, the person's repositories and one level of what is in each (below); the files the person has open in `open`'s editor, those with unsaved changes marked (§39.15); the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs. It named the agent's profile until 2026-12-30, which no model could use. The bench may turn it off for a model (33.12).
+
+**What is in the repositories** (2026-12-30). A model of the device reads them in one line, since most runs of small models began with several calls that only looked for it:
+
+```
+Your person's files: /evs/boat (4 files: log/, rigging/, oars.md), /evs/keys (locked), /evs/sails (Git, 212 files: src/ 180, docs/ 31, README.md)
+```
+
+- One level: the folders with the most files first, then the files changed last, 6 names at most, and how many more there are. From 20 files on, a folder has its count. It is read from the index that a find reads, so it is as cheap for thousands of files.
+- What is in the first 8 repositories, in 400 bytes together, and the names of up to 30. A prompt waits 2 seconds at most for it. A repository that hasn't answered by then, or whose names a phone has put away, stands by its name alone, and one whose index is still being made says "among others". Where the note has no room, the names alone stand.
+- A file that the agent may not read isn't counted. A name is somebody's text: one that holds a space or a mark of a sentence, that an untrusted push gave, or that holds a value the person keeps from models, is counted and never shown, and a repository of such a name is among those that `ls /evs` lists.
 
 ### 33.9 Keeping the person's words
 

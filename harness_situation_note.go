@@ -25,6 +25,10 @@ func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
 		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
 		limits.RepoCount = min(limits.RepoCount, self.RepoCount)
 		limits.RepoByteCount = min(limits.RepoByteCount, self.RepoByteCount)
+		limits.RepoFilesCount = min(limits.RepoFilesCount, self.RepoFilesCount)
+		limits.RepoFilesNameCount = min(limits.RepoFilesNameCount, self.RepoFilesNameCount)
+		limits.RepoFilesByteCount = min(limits.RepoFilesByteCount, self.RepoFilesByteCount)
+		limits.RepoFilesTimeout = self.RepoFilesTimeout
 	}
 	return limits
 }
@@ -45,8 +49,9 @@ type harnessSituationSnapshot struct {
 	// Whether somebody could answer a question now, as ask_person finds it.
 	attended      bool
 	worktreeLines []string
-	// Where the person's files are, "" but for a model of this device.
-	repoLine string
+	// Where the person's files are, the fullest first, of which the first that the note has room for stands. nil but for a
+	// model of this device.
+	repoLines []string
 	// A template's program, nil for any other agent.
 	template *harnessTemplateTask
 }
@@ -72,14 +77,14 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 	}
 
 	snapshot := &harnessSituationSnapshot{
-		agentId:  agentId,
-		runId:    runId,
-		at:       at,
-		profile:  agent.profile,
-		work:     agent.run.situationWork(),
-		template: agent.template,
-		repoLine: agent.localRepoLine(ctx, self.settings.Situation),
-		attended: self.ui.Attached(runId),
+		agentId:   agentId,
+		runId:     runId,
+		at:        at,
+		profile:   agent.profile,
+		work:      agent.run.situationWork(),
+		template:  agent.template,
+		repoLines: agent.localRepoLines(ctx, self.settings.Situation),
+		attended:  self.ui.Attached(runId),
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
 		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at, self.clock)
@@ -284,10 +289,11 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 			note += "\n" + line
 		}
 	}
-	if self.repoLine != "" {
+	for _, line := range self.repoLines {
 		// whole or not at all: the rest of the note doesn't give way to it
-		if count, err := countTokens(note + "\n" + self.repoLine); err == nil && 0 < count && count <= limits.TokenCount {
-			note += "\n" + self.repoLine
+		if count, err := countTokens(note + "\n" + line); err == nil && 0 < count && count <= limits.TokenCount {
+			note += "\n" + line
+			break
 		}
 	}
 	if count, err := countTokens(note); err != nil || count <= 0 || limits.TokenCount < count {
