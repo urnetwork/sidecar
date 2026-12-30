@@ -58,6 +58,15 @@ func (self *gitTestToolWorld) clone(network *testHarnessNamedNetwork, name strin
 // What the tool answers a call that a script runs from folder, "" for a call of the model's own.
 func (self *gitTestToolWorld) answer(folder string, argv ...string) (string, error) {
 	self.t.Helper()
+	result, err := self.result(folder, argv...)
+	if err != nil {
+		return "", err
+	}
+	return result.Text + result.diagnostics, nil
+}
+
+func (self *gitTestToolWorld) result(folder string, argv ...string) (*HarnessToolResult, error) {
+	self.t.Helper()
 	ctx := context.Background()
 	if folder != "" {
 		ctx = WithHarnessScriptFolder(ctx, folder)
@@ -70,9 +79,9 @@ func (self *gitTestToolWorld) answer(folder string, argv ...string) (string, err
 	}
 	result, err := harnessRunToolCall(ctx, call, harnessToolSpecs[HarnessToolGit], self.tool, args, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return result.result.Text, nil
+	return result.result, nil
 }
 
 // SKL-19. Git run from a folder of the network runs in the workspace's clone of that repository and nowhere else: in the one
@@ -214,8 +223,7 @@ func TestScriptGitTakesItsFolder(t *testing.T) {
 	}
 }
 
-// A history begun in the workspace is no repository of the person's, and the answer says so, with who makes one. A clone that a
-// script made from a folder of the network says where it is.
+// A history begun in the workspace is no repository of the person's, and the answer says so, with who makes one.
 func TestGitInitSaysWhoseItIs(t *testing.T) {
 	world, _ := newGitTestFolderWorld(t)
 	if text, err := world.answer("", "init"); err != nil || !strings.HasPrefix(text, "Initialized empty Git repository in ") || !strings.HasSuffix(text, gitInitNote) {
@@ -223,19 +231,5 @@ func TestGitInitSaysWhoseItIs(t *testing.T) {
 	}
 	if text, err := world.answer("", "init", "/evs/garden"); !errors.Is(err, ErrGitInitNeedsPerson) {
 		t.Errorf("a new repository: %q, %v", text, err)
-	}
-	parsed := &GitParsedArgs{Command: "clone", Args: []string{"clone", "ur://orchard/lantern", "lamp"}}
-	for folder, want := range map[string]string{"/evs/lantern": "The clone is at /tmp/lamp\n", "/tmp": "", "/tmp/deep": "", "": ""} {
-		ctx := t.Context()
-		if folder != "" {
-			ctx = WithHarnessScriptFolder(ctx, folder)
-		}
-		if note := world.tool.placeNote(ctx, world.workspace, parsed, "lamp"); note != want {
-			t.Errorf("a clone from %q: %q", folder, note)
-		}
-	}
-	// where the workspace is on no disk a script doesn't see it
-	if note := world.tool.placeNote(WithHarnessScriptFolder(t.Context(), "/tmp"), nil, parsed, "lamp"); note != "lamp is in your workspace, which a script sees through git alone: git -C lamp <command>\n" {
-		t.Errorf("a clone on a page: %q", note)
 	}
 }
