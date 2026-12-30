@@ -128,9 +128,16 @@ func askOnTty(cli *urCli, question string) (bool, error) {
 	}
 }
 
-// The person's next line at the terminal, waited for as long as they take.
-func awaitTtyLine(reader *bufio.Reader) ([]byte, error) {
-	return sidecar.AwaitPerson("your answer at the terminal", func() ([]byte, error) { return readTtyLine(reader) })
+// The person's next line at the terminal, waited for as long as they take. wait, nil for none, waits until there is one.
+func awaitTtyLine(reader *bufio.Reader, wait func() error) ([]byte, error) {
+	return sidecar.AwaitPerson("your answer at the terminal", func() ([]byte, error) {
+		if wait != nil && reader.Buffered() == 0 {
+			if err := wait(); err != nil {
+				return nil, err
+			}
+		}
+		return readTtyLine(reader)
+	})
 }
 
 // One line from reader, at most urTtyMaxLineByteCount bytes, without its line ending.
