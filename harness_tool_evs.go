@@ -135,7 +135,7 @@ const harnessEvsDropPendingWarning = "a drop lists this version: from not_before
 // The evs tools' refusals, each constant, MCP's meaning in the Harness's words.
 var (
 	errHarnessEvsUnavailable = errors.New("this sidecar holds no evs client for the network yet: the person can run ur status in their own terminal")
-	errHarnessEvsPath        = errors.New("path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is")
+	errHarnessEvsPath        = errors.New("path takes a file's path in the repository, as letters/spring.md: evs_list shows what there is")
 	errHarnessEvsErased      = errors.New("this version was erased")
 	errHarnessEvsAbsent      = errors.New("nothing stands at that path")
 	errHarnessEvsConflict    = errors.New("the path moved past base_version: read it again and write on its version")

@@ -222,7 +222,7 @@ const mcpEvsIndexName = ".ur-index"
 var (
 	errMcpEvsUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no evs client for the network yet: run ur status in your own terminal", true)
 	errMcpEvsRepo        = NewMcpError(McpCodeInvalidArguments, "repo is a repo's id", false)
-	errMcpEvsPath        = NewMcpError(McpCodeInvalidArguments, "path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is", false)
+	errMcpEvsPath        = NewMcpError(McpCodeInvalidArguments, "path takes a file's path in the repository, as letters/spring.md: evs_list shows what there is", false)
 	errMcpEvsHeld        = NewMcpError(McpCodeRefused, sidecar.ErrHarnessVersionHeld.Error(), false)
 	errMcpEvsHoldUnknown = NewMcpError(McpCodeUnavailable, "this enclave cannot check now which files its sponsor has released to it, so it reads none: send the same call again later", true)
 	errMcpEvsErased      = NewMcpError(McpCodeFailedPrecondition, "this version was erased", false)

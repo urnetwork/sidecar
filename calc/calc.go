@@ -202,7 +202,7 @@ func (self *run) withoutExpression() error {
 		}
 		return &problem{text: text, listsColumns: true}
 	}
-	return refuse("say what to reckon, as in: ur calc '40.00 + 112.50', or ur calc 'sum(amount)' payments.csv. ur calc --help has more")
+	return refuse("say what to reckon, as in: ur calc '8.40 + 21.60', or ur calc 'sum(price)' orders.csv. ur calc --help has more")
 }
 
 // A column to give an example with: the first with numbers.

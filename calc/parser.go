@@ -198,7 +198,7 @@ func (self *parser) unexpected() error {
 	case one.kind == tokenEnd:
 		return refuse("something is missing after %s", before)
 	case one.kind == tokenName && slices.Contains([]string{"where", "if", "having", "when"}, strings.ToLower(one.text)):
-		return refuse("a condition stands at the end, as in: sum(amount) where name = \"Ilse\"")
+		return refuse("a condition stands at the end, as in: sum(price) where customer = \"Orla\"")
 	case one.kind == tokenName && slices.Contains([]string{"and", "or"}, strings.ToLower(one.text)):
 		return refuse("outside of a where it is %s(..., ...), as in Excel", strings.ToUpper(one.text))
 	case one.kind == tokenName && slices.Contains([]string{"order", "sort", "sorted", "limit", "top"}, strings.ToLower(one.text)):

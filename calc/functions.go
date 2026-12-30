@@ -75,7 +75,7 @@ var functions = sync.OnceValue(func() []*function {
 		{name: "roundup", kind: kindMath, usage: "roundup(x, places)", least: 1, most: 2, each: eachRoundUp, example: "roundup(3.2, 0)", answer: "4"},
 		{name: "sign", kind: kindMath, usage: "sign(x)", least: 1, most: 1, each: eachSign, example: "sign(-0.00001)", answer: "-1"},
 		{name: "sqrt", kind: kindMath, usage: "sqrt(x)", least: 1, most: 1, each: eachSqrt, example: "sqrt(16)", answer: "4"},
-		{name: "sum", kind: kindMath, usage: "sum(range)", least: 1, most: anyCount, all: allSum, example: "sum(40.00, 112.50, 61.90)", answer: "214.40"},
+		{name: "sum", kind: kindMath, usage: "sum(range)", least: 1, most: anyCount, all: allSum, example: "sum(8.40, 21.60, 7.25)", answer: "37.25"},
 		{name: "sumif", kind: kindMath, usage: "sumif(range, \">100\", sum_range)", least: 2, most: 3, all: allSumIf, hasCriteria: true, takesAll: true, example: "sumif(7, \">5\")", answer: "7"},
 		{name: "sumifs", kind: kindMath, usage: "sumifs(sum_range, range, \">100\", ...)", least: 3, most: anyCount, all: allSumIfs, hasCriteria: true, takesAll: true, example: "sumifs(7, 3, \"3\")", answer: "7"},
 		{name: "sumproduct", kind: kindMath, usage: "sumproduct(range, range, ...)", least: 1, most: anyCount, all: allSumProduct, takesAll: true, example: "sumproduct(3, 4)", answer: "12"},

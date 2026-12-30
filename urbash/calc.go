@@ -127,5 +127,5 @@ func calcHint(script string) string {
 	if _, err := syntax.NewParser().Parse(strings.NewReader(script), ""); err == nil {
 		return ""
 	}
-	return "ur calc: put the expression in single quotes, as in: ur calc 'sum(amount)' payments.csv\n"
+	return "ur calc: put the expression in single quotes, as in: ur calc 'sum(price)' orders.csv\n"
 }
