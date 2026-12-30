@@ -18,9 +18,11 @@ type testRun struct {
 	notesId  sidecar.Id
 	saved    []string
 	commands []string
-	answer   func(words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error)
-	git      bool
-	last     any
+	// The folder that each of them ran from.
+	folders []string
+	answer  func(words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error)
+	git     bool
+	last    any
 }
 
 func (self *testRun) files(_ context.Context, method string, params any, result any) error {
@@ -67,8 +69,8 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	end, err := shell{}.RunScript(self.t.Context(), &sidecar.HarnessScript{
 		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "rg", "skillhub"}, Temporary: self.last,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
-		Command: func(_ context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
-			self.commands = append(self.commands, strings.Join(words, " "))
+		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
+			self.commands, self.folders = append(self.commands, strings.Join(words, " ")), append(self.folders, sidecar.HarnessScriptFolder(ctx))
 			if self.answer == nil {
 				return &sidecar.HarnessScriptAnswer{Stdout: "ok\n"}, nil
 			}
@@ -97,6 +99,9 @@ func TestShellPipesFilesAndCommands(t *testing.T) {
 	}
 	if got := strings.Join(run.commands, ", "); got != "mail list, find *.md" {
 		t.Errorf("commands %s", got)
+	}
+	if got := strings.Join(run.folders, ", "); got != "/evs/notes, /evs/notes" {
+		t.Errorf("the commands ran from %s", got)
 	}
 	if given != "none" {
 		t.Errorf("a command with no pipe was given %q", given)

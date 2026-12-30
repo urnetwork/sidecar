@@ -43,7 +43,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		if err != nil {
 			return call.Fail("%s", err)
 		}
-		answer, err := script.Command(ctx, words, stdin)
+		answer, err := script.Command(sidecar.WithHarnessScriptFolder(ctx, call.Dir), words, stdin)
 		if err != nil {
 			cancel(err)
 			return 1

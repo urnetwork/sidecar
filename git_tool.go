@@ -54,8 +54,8 @@ const (
 )
 
 var (
-	// A remote whose repo evs_repos does not list for this sidecar.
-	errGitToolRepoUnlisted = errors.New("the remote's repo is not one evs_repos lists for this sidecar")
+	// A remote whose repo evs_repos does not list for this sidecar. An agent may have git without evs_repos.
+	errGitToolRepoUnlisted = errors.New("this session can't reach that repository: it isn't there, or it isn't open to agents")
 	// A call with no workspace to hold its worktree.
 	errGitToolNoWorkspace = errors.New("the git tool runs in the agent's workspace, and this call has none")
 	// A command naming no worktree where the workspace holds several or none. What an agent reads names them, or what it can
@@ -226,6 +226,10 @@ func (self *GitTool) fetches(args []byte) bool {
 	argv, err := gitToolArgv(args)
 	if err != nil {
 		return false
+	}
+	if 2 < len(argv) && argv[0] == "-C" {
+		// a folder that isn't the workspace's may be read as one that is (git_tool_folder.go)
+		argv = argv[2:]
 	}
 	parsed, err := gitParseFront(self.jj, argv)
 	if unsupported := (*GitUnsupportedError)(nil); errors.As(err, &unsupported) {
@@ -442,6 +446,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	argv, err := self.argv(call, args)
 	if err != nil {
+		if self.harness != nil && self.harness.network != nil {
+			err = harnessDesignCheckedError(self.harness.network, err)
+		}
 		return nil, err
 	}
 	parsed, err := gitParseFront(self.jj, argv)
@@ -553,6 +560,8 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	text := stdout + stderr
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
+	} else {
+		text += self.placeNote(ctx, parsed, worktree)
 	}
 	if personWanted {
 		text += gitHostPersonWantedText

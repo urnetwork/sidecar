@@ -50,7 +50,8 @@ type HarnessScript struct {
 	Text string
 	// Asks for the network's files: a method of script_files.go with its params and its result.
 	Files func(ctx context.Context, method string, params any, result any) error
-	// Runs one of ur's commands, by its words. An error ends the script.
+	// Runs one of ur's commands, by its words, with the folder that the script runs it from in ctx
+	// (WithHarnessScriptFolder). An error ends the script.
 	Command func(ctx context.Context, words []string, stdin *string) (*HarnessScriptAnswer, error)
 	// The first words of those commands.
 	CommandNames []string
@@ -369,6 +370,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 	if err := harnessUrRefusal(words); err != nil {
 		return refuse(err.Error())
 	}
+	words = harnessScriptGitWords(ctx, words)
 	if harnessUrIsHelp(words[0]) {
 		lines := []string{}
 		for _, command := range harnessUrCommands() {

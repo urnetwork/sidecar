@@ -19,10 +19,13 @@ import (
 // A clone of a repository whose files are saved as they are written, which Git has none of.
 var errGitToolFiles = errors.New("a repository of files has no clone")
 
-// The call's argv, with the repository that it names as its address.
+// The call's argv, with the repository that it names as its address, or as the folder of its clone (git_tool_folder.go).
 func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	argv, err := gitToolArgv(args)
-	if err != nil || self.jj || self.harness == nil || self.harness.network == nil || self.harness.network.Identity() == nil {
+	if err != nil || self.harness == nil || self.harness.network == nil || self.harness.network.Identity() == nil {
+		return argv, err
+	}
+	if argv, err = self.inClone(call, argv); err != nil || self.jj {
 		return argv, err
 	}
 	if _, err := gitParseArgs(argv); errors.As(err, new(*GitUnsupportedError)) {

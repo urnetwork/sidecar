@@ -1125,17 +1125,17 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 			}
 		}
 	}
+	if remove {
+		if err := sidecar.EvsRemovesFile(ctx, repo, path); err != nil {
+			return nil, mcpEvsError(err)
+		}
+	}
 	if shared && McpAgentConfigPath(call.Session.server.settings.Ingest, path) {
 		if baseQueued != nil {
 			// the outward action names a version its store holds (CanonicalAction.base_version), never a queued change
 			return nil, errMcpEvsQueuedBase
 		}
 		return mcpEvsWriteOutward(ctx, call, network, repoId, path, base, basePushId, content, remove, message, versioning, agentLabel, agentId, tainted, limitedUse)
-	}
-	if remove {
-		if err := sidecar.EvsRemovesFile(ctx, repo, path); err != nil {
-			return nil, mcpEvsError(err)
-		}
 	}
 	// through Write, which on Community the write queue holds while the holder is away or behind a change waiting
 	// (the header's community row); the plan takes the version's setting from this one on its own read of the path
