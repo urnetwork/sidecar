@@ -318,6 +318,7 @@ func (self *evaluator) operate(one *node, operator string, left value, right val
 			made.number = left.number.Multiply(right.number, self.scale)
 			made.places = made.number.Scale
 		} else {
+			made.places = min(made.places, factorPlaces)
 			made.number = trimmed(left.number.Multiply(right.number, left.number.Scale+right.number.Scale), made.places)
 		}
 	case "/":
@@ -338,9 +339,12 @@ func (self *evaluator) divide(one *node, left value, right value) value {
 		return numberValue(left.number.Divide(right.number, self.scale), self.scale)
 	}
 	made := self.quotient(left.number, right.number)
-	made.places, made.about = max(left.places, right.places), made.about || left.about || right.about
+	made.places, made.about = min(max(left.places, right.places), factorPlaces), made.about || left.about || right.about
 	return made
 }
+
+// A sum has as many places as the numbers added. A product and a quotient show no more zeros than an amount of money has.
+const factorPlaces = 2
 
 // The quotient, exact where its decimals end.
 func (self *evaluator) quotient(left decimal.Number, right decimal.Number) value {

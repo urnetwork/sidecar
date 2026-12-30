@@ -2,6 +2,8 @@ package calc
 
 import (
 	"fmt"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -91,6 +93,10 @@ func parse(text string, sheet *sheet, settings *Settings) ([]*statement, error) 
 	if err != nil {
 		return nil, err
 	}
+	if last := len(tokens) - 2; 1 < last && tokens[last].kind == tokenSign && tokens[last].text == "=" {
+		// 3 + 4 = asks on paper what the formula does without
+		tokens = slices.Delete(tokens, last, last+1)
+	}
 	if tokens, err = settleCommas(tokens); err != nil {
 		return nil, err
 	}
@@ -172,6 +178,8 @@ func (self *parser) unexpected() error {
 		return refuse("there is nothing to reckon")
 	case one.kind == tokenEnd:
 		return refuse("something is missing after %s", before)
+	case one.kind == tokenName && slices.Contains([]string{"where", "if", "having", "when"}, strings.ToLower(one.text)):
+		return refuse("ur calc has no %s. For the rows that meet a condition: sumproduct((amount > 100) * amount)", one.text)
 	case one.kind == tokenSign && one.text == ")":
 		return refuse("a ) has no ( before it")
 	case one.kind == tokenSign && 0 < self.at:
@@ -506,7 +514,13 @@ func (self *parser) call(one token) (*node, error) {
 		return nil, unknownFunction(one.text)
 	}
 	made := &node{kind: nodeCall, function: function, from: one.from}
-	for self.at += 2; !self.takes(")"); {
+	if self.at += 2; function.name == "count" && self.isSign("*") && self.tokens[self.at+1].text == ")" {
+		// as a database has it: the rows, whatever is in them
+		self.at += 2
+		made.function, made.to = functionNamed("rows"), self.tokens[self.at-1].to
+		return made, self.complete(made)
+	}
+	for !self.takes(")") {
 		if self.isSign(",", ";") {
 			// an argument that is left out is an empty cell, as in Excel
 			made.parts = append(made.parts, &node{from: self.peek().from, to: self.peek().from})
@@ -534,9 +548,20 @@ func (self *parser) call(one token) (*node, error) {
 	return made, self.complete(made)
 }
 
+// The first column of the table, which has a cell for every row.
+func (self *parser) wholeTable(one *node) *node {
+	return &node{kind: nodeRegion, region: &region{columns: []int{0}}, from: one.from, to: one.to}
+}
+
 // Checks how many arguments a call has. A function of ranges without any is of the table's one column of numbers.
 func (self *parser) complete(made *node) error {
 	function := made.function
+	if function.name == "rows" && len(made.parts) == 0 {
+		if self.sheet == nil {
+			return &wantsTable{name: "rows without arguments"}
+		}
+		made.parts = []*node{self.wholeTable(made)}
+	}
 	if len(made.parts) == 0 && 0 < function.least && function.all != nil && function.least == 1 {
 		if self.sheet == nil {
 			return &wantsTable{name: function.name + " without arguments"}
@@ -636,6 +661,9 @@ func (self *parser) name(one token) (*node, error) {
 	if self.sheet == nil {
 		if near, _, _ := strings.Cut(nearestFunction(name), " "); 3 < len(name) && editDistance(name, near) == 1 {
 			return nil, unknownFunction(one.text)
+		}
+		if ending := path.Ext(name); slices.Contains(tableEndings, ending) {
+			return nil, refuse("%s is a file, which stands after the expression, as in: ur calc 'sum(price)' %s", one.text, one.text)
 		}
 		return nil, &wantsTable{name: one.text}
 	}

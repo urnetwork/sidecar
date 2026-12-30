@@ -38,12 +38,13 @@ const anyCount = 1 << 30
 const (
 	kindMath        = "math"
 	kindStatistical = "statistical"
+	kindLookup      = "lookup"
 	kindLogical     = "logical"
 	kindOurs        = "beyond Excel"
 )
 
 // The kinds in the order that a list has them.
-var functionKinds = []string{kindMath, kindStatistical, kindLogical, kindOurs}
+var functionKinds = []string{kindMath, kindStatistical, kindLookup, kindLogical, kindOurs}
 
 var functions = sync.OnceValue(func() []*function {
 	return []*function{
@@ -100,6 +101,8 @@ var functions = sync.OnceValue(func() []*function {
 		{name: "stdevp", aliases: []string{"stdev.p"}, kind: kindStatistical, usage: "stdevp(range)", least: 1, most: anyCount, all: allStdevAll, example: "stdevp(2, 4)", answer: "1"},
 		{name: "var", aliases: []string{"var.s", "variance"}, kind: kindStatistical, usage: "var(range)", least: 1, most: anyCount, all: allVar, example: "var(2, 4)", answer: "2"},
 		{name: "varp", aliases: []string{"var.p"}, kind: kindStatistical, usage: "varp(range)", least: 1, most: anyCount, all: allVarAll, example: "varp(2, 4)", answer: "1"},
+
+		{name: "rows", kind: kindLookup, usage: "rows(range)", least: 1, most: 1, all: allRows, takesAll: true, example: "rows(4)", answer: "1"},
 
 		{name: "and", kind: kindLogical, usage: "and(a, b, ...)", least: 1, most: anyCount, all: allAnd, takesAll: true, example: "and(2 > 1, 3 > 2)", answer: "TRUE"},
 		{name: "false", kind: kindLogical, usage: "false()", least: 0, most: 0, each: eachFalse, example: "false()", answer: "FALSE"},
@@ -433,6 +436,13 @@ func (self *call) countOf(counts func(one value) bool) value {
 		}
 	}
 	return wholeValue(int64(count))
+}
+
+func allRows(self *call) value {
+	if cells := self.arguments[0].cells; cells != nil {
+		return wholeValue(int64(len(cells.values) / max(cells.width, 1)))
+	}
+	return wholeValue(1)
 }
 
 func allCountAll(self *call) value {

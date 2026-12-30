@@ -55,6 +55,8 @@ type lexer struct {
 	at      int
 	headers []string
 	tokens  []token
+	// Money's sign, once an amount has one.
+	sign string
 }
 
 func (self *lexer) rest() string { return self.text[self.at:] }
@@ -113,9 +115,7 @@ func (self *lexer) next(spaced bool) error {
 	}
 	for _, sign := range moneySigns {
 		if after, ok := strings.CutPrefix(rest, sign); ok && after != "" && '0' <= after[0] && after[0] <= '9' {
-			// an amount of money is its number
-			self.at += len(sign)
-			return self.number(spaced)
+			return self.money(sign, spaced)
 		}
 	}
 	return &problem{text: "there is no operator " + rest[:size], listsFunctions: true}
@@ -213,8 +213,7 @@ func (self *lexer) dollar(spaced bool) error {
 	}
 	if letters == 0 {
 		if rest != "" && ('0' <= rest[0] && rest[0] <= '9') {
-			self.at += 1
-			return self.number(spaced)
+			return self.money("$", spaced)
 		}
 		return refuse("a $ stands before a column's letter, as in $C$2")
 	}
@@ -223,6 +222,16 @@ func (self *lexer) dollar(spaced bool) error {
 	made := self.add(tokenName, rest[:letters], letters, spaced)
 	made.from, made.isLetters = from, true
 	return self.row()
+}
+
+// An amount of money is its number. Those of two kinds don't add up.
+func (self *lexer) money(sign string, spaced bool) error {
+	if self.sign != "" && self.sign != sign {
+		return refuse("the expression has amounts in %s and in %s. Reckon with each by itself", self.sign, sign)
+	}
+	self.sign = sign
+	self.at += len(sign)
+	return self.number(spaced)
 }
 
 func (self *lexer) number(spaced bool) error {
@@ -257,6 +266,9 @@ func (self *lexer) number(spaced bool) error {
 			}
 			exponent, whole = power, at
 		}
+	}
+	if whole <= 2 && allDigits(rest[:whole]) && whole+2 < len(rest) && rest[whole] == ':' && allDigits(rest[whole+1:whole+3]) {
+		return refuse("%s reads as a time, and ur calc has no times yet. Cells are named with their column, as A2:A9", rest[:whole+3])
 	}
 	if after, _ := utf8.DecodeRuneInString(rest[whole:]); isNameRune(after) {
 		name := rest[whole:]

@@ -39,7 +39,7 @@ func TestCellsAndRanges(t *testing.T) {
 	table := "a,b,c\n1,10,100\n2,20,200\n3,30,300\n"
 	for _, one := range [][2]string{
 		{"A2", "1"}, {"$B$3", "20"}, {"a2", "1"}, {"b1", "b"}, {"sum(A2:B3)", "33"}, {"sum(A:B)", "66"}, {"sum(B3:A2)", "33"}, {"sum(A2:A3, C4)", "303"}, {"A2 + B2 * C2", "1001"},
-		{"sum(a) / count(a)", "2"}, {"a*b", "10\n40\n90"}, {"sum(a*b)", "140"}, {"sumproduct(a, b)", "140"}, {"max(A2:C4) - min(A2:C4)", "299"}, {"a2:a3", "1\n2"}, {"A2:B3", "1,10\n2,20"},
+		{"sum(a) / count(a)", "2"}, {"a*b", "10\n40\n90"}, {"sum(a*b)", "140"}, {"sumproduct(a, b)", "140"}, {"max(A2:C4) - min(A2:C4)", "299"}, {"count(*)", "3"}, {"rows(A2:C3)", "2"}, {"rows(b)", "3"}, {"a2:a3", "1\n2"}, {"A2:B3", "1,10\n2,20"},
 		{"if(a > 1, b, 0)", "0\n20\n30"}, {"sum(a > 1)", "0"}, {"sumproduct((a > 1) * b)", "50"}, {"percentile(b, 0.5)", "20"}, {"round(average(c) * 15%, 1)", "30.0"},
 	} {
 		if answer := reckon(table, nil, one[0]); strings.TrimSpace(answer.out) != one[1] || answer.status != 0 {

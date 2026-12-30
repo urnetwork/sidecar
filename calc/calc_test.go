@@ -93,6 +93,11 @@ func TestExpressions(t *testing.T) {
 		{"round(-2.5, 0)", "-3"},
 		{"0.1 * 3", "0.3"},
 		{"1.10 * 3", "3.30"},
+		{"1200 * 0.0725 / 12", "7.25"},
+		{"10.00 / 4", "2.50"},
+		{"1.250 + 1", "2.250"},
+		{"3 + 4 =", "7"},
+		{"$40 + $12.50", "52.50"},
 		{"99999999999999999999 + 1", "100000000000000000000"},
 		{"min()", ""},
 		{"scale=2; 10/4", "2.50"},
@@ -142,6 +147,9 @@ func TestWhatIsUnclearIsAsked(t *testing.T) {
 		{"1,234 + 1", "1234", "1.234"},
 		{"sum(1,234.50, 2)", "1234.50", "a space after each comma"},
 		{"2026-05-04 + 1", "date"},
+		{"12:30 - 11:00", "time"},
+		{"€40 + $12.50", "in € and in $"},
+		{"sum(orders.csv)", "stands after the expression"},
 	} {
 		answer := reckon("", nil, one[0])
 		if answer.status != statusUsage || answer.out != "" {
