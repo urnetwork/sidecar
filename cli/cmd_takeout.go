@@ -25,18 +25,12 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-const urTakeoutExamples = "  ur takeout ~/takeout                 copy everything into a new folder there, after a yes and your password\n" +
-	"  ur takeout ~/takeout --with-logins   saved logins too, as plain text\n" +
-	"  ur takeout --status                  how far it is; the same command as before goes on with one that stopped\n" +
-	"  ur takeout --cancel                  stop it; what is there stays"
-
 func init() {
 	registerUrCommand(&urCommand{
-		name:     "takeout",
-		usage:    "  ur takeout <folder> [--with-logins] [--network=<name>]\n  ur takeout (--status | --cancel) [--network=<name>]",
-		examples: urTakeoutExamples,
-		summary:  "copy your files, repositories, mail, sessions and programs into files that open with ordinary programs",
-		run:      runUrTakeout,
+		name:    "takeout",
+		usage:   "  ur takeout <folder> [--with-logins] [--network=<name>]\n  ur takeout (--status | --cancel) [--network=<name>]",
+		summary: "copy your files, repositories, mail, sessions and programs into files that open with ordinary programs",
+		run:     runUrTakeout,
 	})
 }
 

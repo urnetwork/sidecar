@@ -30,7 +30,7 @@ func (self testUrHarnessConsoleWriter) Write(p []byte) (int, error) {
 // The one call ur harness makes before its console: whether the session needs a vault made (harnessRecordVault). The
 // daemon that refuses it is asked nothing more, and any other dial ends the test with words.
 func testUrHarnessConsoleDial(t *testing.T, args []string, words string) func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-	asked := !slices.Contains(args, "harness")
+	asked := false
 	return func(_ context.Context, _ string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
 		if asked || hello.Mode != sidecar.DaemonModeControl {
 			t.Fatal(words)
@@ -58,8 +58,10 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		{name: "two pipes print help", code: urExitOk, out: "Start here:"},
 		{name: "piped input prints help with terminal output", stdoutTty: true, code: urExitOk, out: "Start here:"},
 		{name: "redirected output prints help", stdinTty: true, code: urExitOk, out: "Start here:"},
+		{name: "two terminals print help", stdinTty: true, stdoutTty: true, code: urExitOk, out: "Start here:"},
 		{name: "ur mcp uses MCP", args: []string{"mcp"}, mode: sidecar.DaemonModeMcp, code: urExitFailed},
-		{name: "shell plain alias", args: []string{"--plain", "--instance", "console-fixture"}, stdinTty: true, stdoutTty: true,
+		{name: "plain by itself is nothing", args: []string{"--plain"}, stdinTty: true, stdoutTty: true, code: urExitUsage, diagnosis: "ur has no command \"--plain\""},
+		{name: "plain of an instance", args: []string{"harness", "--plain", "--instance", "console-fixture"}, stdinTty: true, stdoutTty: true,
 			mode: sidecar.DaemonModeControl, vault: true, instance: "console-fixture", code: urExitFailed},
 		{name: "explicit plain", args: []string{"harness", "--plain"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
 		{name: "no prompt on redirected input", args: []string{"harness"}, code: urExitUsage, diagnosis: "standard input has no prompt"},
@@ -130,7 +132,7 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 	}
 }
 
-// The bare fallback remains help when either owner or a known display baseline is missing.
+// The line view takes over where either owner or a known display baseline is missing.
 func TestUrHarnessConsoleRequiresBothOwners(t *testing.T) {
 	for _, scenario := range []string{"no guard", "no runner", "guard declined", "unknown display"} {
 		cli, stdout, stderr := newTestUrCli("console-fixture")
@@ -176,16 +178,16 @@ func TestUrHarnessConsoleRequiresBothOwners(t *testing.T) {
 			console.run = nil
 		}
 		cli.harnessConsole = console
+		cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
 		cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-			t.Fatalf("%s: tried the ordinary daemon route", scenario)
-			return nil, nil
+			return nil, &sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "fixture"}
 		}
-		code := cli.main(context.Background(), []string{"ur", "--instance=console-fixture"})
+		code := cli.main(context.Background(), []string{"ur", "--instance=console-fixture", "harness"})
 		wantAcquired := scenario == "guard declined" || scenario == "unknown display"
-		if code != urExitOk || acquired != wantAcquired || released != (scenario == "unknown display") {
+		if code != urExitFailed || acquired != wantAcquired || released != (scenario == "unknown display") {
 			t.Errorf("%s: exit %d, acquired %v, released %v", scenario, code, acquired, released)
 		}
-		if !strings.Contains(stdout.String(), "Start here:") || strings.Contains(stdout.String(), "\x1b") || stderr.Len() != 0 {
+		if stdout.Len() != 0 || strings.Contains(stderr.String(), "\x1b") {
 			t.Errorf("%s: stdout %q, stderr %q", scenario, stdout.String(), stderr.String())
 		}
 	}
@@ -201,9 +203,9 @@ func TestUrHarnessConsoleCanceledAcquisitionDoesNotFallBack(t *testing.T) {
 		stopErr    error
 		releaseErr error
 	}{
-		{name: "declined_bare", args: []string{"ur"}, cancelAt: "acquire"},
+		{name: "declined", args: []string{"ur", "harness"}, cancelAt: "acquire"},
 		{name: "unowned_harness", args: []string{"ur", "harness"}, surface: true, cancelAt: "acquire"},
-		{name: "bare_cleanup_stop", args: []string{"ur"}, surface: true, cancelAt: "stop"},
+		{name: "cleanup_stop", args: []string{"ur", "harness"}, surface: true, cancelAt: "stop"},
 		{name: "harness_cleanup_release", args: []string{"ur", "harness"}, surface: true, cancelAt: "release"},
 		{name: "harness_cleanup_error", args: []string{"ur", "harness"}, surface: true, cancelAt: "release",
 			stopErr: errors.New("fixture stop failure"), releaseErr: errors.New("fixture release failure")},
@@ -293,7 +295,7 @@ func TestUrHarnessConsoleRunsOwnedFixture(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{args: []string{"ur", "--instance=console-fixture"}, want: []string{"console-fixture", "", "", ""}},
+		{args: []string{"ur", "--instance=console-fixture", "harness"}, want: []string{"console-fixture", "", "", ""}},
 		{args: []string{"ur", "--instance=console-fixture", "harness", "--network=sample", "--agent=reader", "--model=fixture"},
 			want: []string{"console-fixture", "sample", "reader", "fixture"}},
 	} {

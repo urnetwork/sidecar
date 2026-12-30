@@ -193,12 +193,17 @@ func (self *Book) alsoEntries(text *Text) []*Entry {
 	return entries
 }
 
-// What ur -h prints: every command of commands under its group. One that no group has is under the last heading.
-func (self *Book) ProgramPage(commands map[string]*Command) string {
+// What ur -h prints: every command of commands under its group, with notice, "" for none, before the sentences. A command
+// that no group has is under the last heading.
+func (self *Book) ProgramPage(commands map[string]*Command, notice string) string {
 	page := &pageWriter{}
 	page.paragraph("ur: " + self.Program.Summary)
 	page.heading("Usage:")
 	page.line("  ur [--instance=<name>] <command> [<argument>...]")
+	if notice != "" {
+		page.line("")
+		page.paragraph(notice)
+	}
 	if self.Program.Body != "" {
 		page.line("")
 		page.line(self.Program.Body)

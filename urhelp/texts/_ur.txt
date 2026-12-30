@@ -1,14 +1,14 @@
 ur: your files, mail, agents and devices on URnetwork, from a terminal
 
-ur by itself opens the console, where you talk to your agents and watch them
-work. ur setup signs you in and connects your agents to it. A command asks you
-before it sends, deletes or pays for anything.
+ur harness talks to an agent, or gives it one prompt. ur bash works with your
+files. ur install gives ur to Codex, Claude Code, Grok and others. An agent asks
+you before it mails someone new, publishes or buys.
 
 Start here:
-  setup harness status doctor
+  harness bash install setup status doctor
 
 Files and code:
-  ls cat find open rg grep search bash repo git jj mount evs history threads
+  ls cat find open rg grep search repo git jj mount evs history threads
   git-host go
 
 Mail and calendar:
@@ -28,7 +28,7 @@ Account and plan:
   signup login logout account pro support takeout erase
 
 This computer:
-  install uninstall update settings storage keychain keys lock unlock secrets
+  uninstall update settings storage keychain keys lock unlock secrets
   redact redactions disclosures install-daemon uninstall-daemon release
 
 What agents, git and apps run themselves:

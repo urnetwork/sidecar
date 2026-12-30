@@ -11,12 +11,8 @@ import (
 	"github.com/urnetwork/sidecar/urhelp/urhelptest"
 )
 
-const (
-	// Set, a command without its text fails the test, and doesn't only show in its log.
-	testUrHelpCompleteEnv = "UR_HELP_COMPLETE"
-	// Set to a file's name, the usage lines are written there, for the check that a writer runs without this program.
-	testUrHelpUsageEnv = "UR_HELP_USAGE"
-)
+// Set to a file's name, the usage lines are written there, for the check that a writer runs without this program.
+const testUrHelpUsageEnv = "UR_HELP_USAGE"
 
 // Every command with its usage lines, those that agents alone have among them.
 func testUrHelpUsages() []*urhelptest.Usage {
@@ -37,22 +33,10 @@ func testUrHelpUsages() []*urhelptest.Usage {
 }
 
 // Every command and every one below it has its text, with each option that it takes, and no text names what ur doesn't
-// have. Every example is one that ur takes.
+// have. Every example is one that ur takes. A command that comes without its text fails here, with the file to write.
 func TestUrHelpTexts(t *testing.T) {
-	missing := []string{}
 	for _, finding := range urhelptest.Check(&urhelptest.Args{Book: urhelp.Embedded(), Commands: urHelpCommands(), Parse: urParses}) {
-		if finding.Kind == urhelptest.KindNoText {
-			missing = append(missing, finding.Problem)
-			continue
-		}
 		t.Error(finding)
-	}
-	if 0 < len(missing) {
-		report := t.Logf
-		if os.Getenv(testUrHelpCompleteEnv) != "" {
-			report = t.Errorf
-		}
-		report("%d commands have no text yet:\n%s", len(missing), strings.Join(missing, "\n"))
 	}
 }
 

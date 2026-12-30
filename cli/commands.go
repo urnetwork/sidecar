@@ -1,7 +1,7 @@
 // ur's dispatch (§4.10, §5.8): one registry of commands, each in its own cmd_<name>.go, which registers itself with
 // registerUrCommand at init, so an area adds a command without touching a shared file (C-21). --instance is global,
-// taken off the arguments before a command parses its own with docopt. Bare ur opens the console on a foreground terminal
-// (§7.11) and prints help anywhere else: MCP is ur mcp's alone (CO-257). help.go has every command's help. ur run as
+// taken off the arguments before a command parses its own with docopt. Bare ur prints help, on a terminal and off one: the
+// console is ur harness's (§7.11) and MCP ur mcp's (CO-257). help.go has every command's help. ur run as
 // git-remote-ur goes to that entry, which §11's track registers, and run as git-credential-ur it is ur git-credential.
 //
 // Spellings DESIGN.md does not state follow plan-CORE-cli-ui-missing's answers (ur keychain pass, ur lock, --replace,
@@ -62,10 +62,7 @@ type urCommand struct {
 	name string
 	// Its docopt usage lines, each starting "ur <name>", without the "Usage:" heading.
 	usage string
-	// Lines that `ur <name> --help` prints below the usage, each a command with what it does; "" for none. Printed until
-	// the command has its text in package urhelp, as summary is.
-	examples string
-	// One line for the help listing.
+	// What it does, in one line, beside its registration. Help prints the text in package urhelp, which every command has.
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
 	run func(ctx context.Context, cli *urCli, options docopt.Opts) error
@@ -324,7 +321,7 @@ type urCli struct {
 	stdin             io.Reader
 	stdout            io.Writer
 	stderr            io.Writer
-	// whether stdin is a terminal, which decides what bare ur does
+	// whether stdin is a terminal, which decides what ur harness and ur bash do
 	stdinIsTerminal func() bool
 	// Whether stderr is one, which decides whether ur harness says there what its agent does.
 	stderrIsTerminal func() bool
@@ -511,20 +508,12 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	}
 
 	if len(rest) == 0 {
-		if self.stdinIsTerminal() && self.stdoutIsTerminal() {
-			if handled, err := self.tryHarnessConsole(ctx, urHarnessConsoleArgs{}); handled {
-				return self.commandExit("harness", err)
-			}
-		}
-		// MCP is ur mcp's alone (CO-257)
+		// with a terminal too: ur harness opens the console, and ur mcp alone speaks MCP (CO-257)
 		self.printHelp(self.stdout)
 		return urExitOk
 	}
 	if command, asked := self.helpAsked(rest); asked {
 		return self.commandHelp(ctx, command)
-	}
-	if len(rest) == 1 && rest[0] == "--plain" {
-		return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
 	}
 	// ur mail read is a person's command too, which hands an agent's call on itself (cmd_mail_read.go)
 	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" && !slices.Equal(rest[:2], []string{"mail", "read"}) {

@@ -5,7 +5,7 @@
 //	asking    -h, --help, -? or --? before a lone --, ur help <command> [<subcommand>], and ur <command> help where no
 //	          argument could be meant. A command that hands its words on is asked with its first word, and ur git and ur jj
 //	          with any that git's own reading leaves
-//	answer    standard output and status 0, with no daemon, network or sign-in
+//	answer    standard output and status 0, with no daemon, network or sign-in. ur by itself answers as ur -h does
 //	wrong     standard error and status 2: what is wrong in one line, the usage of the nearest command, and how to ask
 //	agents    the same texts, through ur itself and through the ur tool (HarnessSettings.CommandText)
 
@@ -25,6 +25,9 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/urhelp"
 )
+
+// Among the first lines of ur -h where nobody has signed in here.
+const urHelpSignIn = "You aren't signed in on this computer yet: ur login does that."
 
 var (
 	urHelpValue  = regexp.MustCompile(`(--[a-z-]+) (<[^>]+>)`)
@@ -248,10 +251,6 @@ func (self *urCli) commandHelp(ctx context.Context, words []string) int {
 		return self.wrongUse(words)
 	}
 	io.WriteString(self.stdout, urhelp.Embedded().Page(root, command))
-	if registered := urCommands[words[0]]; registered != nil && registered.examples != "" && urhelp.Embedded().Text(words[:1]) == nil {
-		// until it has its text
-		fmt.Fprintf(self.stdout, "\nExamples:\n%s\n", registered.examples)
-	}
 	if words[0] == "rg" {
 		// ripgrep's own text for its options, which ours leaves to it
 		fmt.Fprintln(self.stdout)
@@ -292,7 +291,17 @@ func (self *urCli) unknownCommand(words []string) int {
 
 // Every command, by what a person wants to do.
 func (self *urCli) printHelp(out io.Writer) {
-	io.WriteString(out, urhelp.Embedded().ProgramPage(urHelpCommands()))
+	notice := ""
+	if !urSetupHasState(self) {
+		// known by the instance's own file alone, so that help asks no daemon
+		notice = urHelpSignIn
+	}
+	io.WriteString(out, urhelp.Embedded().ProgramPage(urHelpCommands(), notice))
+}
+
+// Every command's help as data, which ur-help-data writes for the docs.
+func HelpData() *urhelp.Data {
+	return urhelp.Embedded().Data(urHelpCommands())
 }
 
 // What ur help tells an agent in a run of one of its commands, whose usage there is its own: the command's text, with the

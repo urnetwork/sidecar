@@ -284,7 +284,8 @@ func (self *urScript) run(ctx context.Context, call *bash.Call, words []string) 
 		return call.Fail("%s isn't for a script", words[0])
 	}
 	if len(words) == 0 {
-		return call.Fail("which command? ur help lists them")
+		// as ur by itself anywhere
+		words = []string{"help"}
 	}
 	if _, asked := self.cli.helpAsked(words); !asked && (words[0] == "git" || words[0] == "jj") {
 		if status, ran := self.runGit(ctx, call, words); ran {

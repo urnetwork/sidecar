@@ -1,14 +1,16 @@
-ur bash: run a bash script on your files, with ur's commands built in
+ur bash: work with your files in a shell, or run a script on them
 
-The script runs inside ur and starts no other program. /evs/<name> is your
-repository of that name, saved as the script changes it, and /tmp is this
-computer's. It has the usual Unix commands and ur's own without the word ur. It
-may run for 10 minutes, and ur bash ends with its status. With --enclave one
-command runs with real bash and its programs in an enclave of yours, after your
-yes.
+With a script it runs that and ends with its status. By itself in a terminal it
+is a shell to type in: help lists what is there, Tab completes, and exit leaves.
+Either way it runs inside ur and starts no other program. /evs/<name> is your
+repository of that name, saved as you change it, and /tmp is this computer's. It
+has the usual Unix commands and ur's own without the word ur. A script may run
+for 10 minutes. With --enclave one command runs with real bash and its programs
+in an enclave of yours, after your yes.
 
 Options:
-  <script>  the script in quotes, or a file with one; standard input if left out
+  <script>  the script in quotes, or a file with one. Left out, the script is
+      what comes on standard input
   <argument>  what the script gets as $1, $2 and so on; after -c the first is $0
   -c  the next word is the script, and never a file's name
   --enclave  in the enclave where your agents work, or with =<name> in that one
@@ -18,6 +20,8 @@ Options:
       are, and =off doesn't; it is off until you turn it on
 
 Examples:
+  ur bash
+      a shell to type in, in your terminal
   ur bash "ls -l /evs/lantern | head"
       the first files of the repository lantern
   ur bash "grep -rl TODO /evs/house | wc -l"

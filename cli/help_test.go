@@ -1,7 +1,14 @@
 package cli
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,7 +67,7 @@ func TestUrHelpIsAskedInEveryWay(t *testing.T) {
 	} {
 		want := ""
 		if row.command == "" {
-			want = urhelp.Embedded().ProgramPage(urHelpCommands())
+			want = urhelp.Embedded().ProgramPage(urHelpCommands(), urHelpSignIn)
 		} else {
 			words := strings.Fields(row.command)
 			root := urHelpCommand(words[0])
@@ -143,6 +150,12 @@ func TestUrWrongUseNamesTheNearest(t *testing.T) {
 		{args: "mail ls --limt=3", first: "ur mail ls has no option --limt: did you mean --limit?", has: "ur mail ls -h tells more"},
 		{args: "tun up", first: `ur tun has no command "up"`, has: "ur tun -h tells more"},
 		{args: "jobs raed", first: `ur jobs has no command "raed": did you mean ur jobs read?`, has: "ur jobs -h tells more"},
+		{args: "evs ls 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 docs notes", first: `ur evs ls takes no more after "docs"`, has: "[<path>]"},
+		{args: "evs log 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 a.md b.md", first: `ur evs log takes no more after "a.md"`, has: "<path>"},
+		{args: "evs erase 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 a.md b.md", first: `ur evs erase takes no more after "a.md"`, has: "<path>"},
+		{args: "program ls --running --search=report", first: "ur program ls ", has: "ur program ls --search=<text>"},
+		{args: "skillhub delete --session=01a2c0c8-cf40-cc73-c035-5bf388cf31d4", first: "ur skillhub delete has no option --session", has: "ur skillhub delete -h tells more"},
+		{args: "--plain", first: `ur has no command "--plain"`, has: "ur -h lists every command"},
 		{args: "help git blame", first: "git: 'blame' is not supported by ur git"},
 	} {
 		code, stdout, stderr := run(strings.Fields(row.args)...)
@@ -153,11 +166,30 @@ func TestUrWrongUseNamesTheNearest(t *testing.T) {
 	}
 }
 
-// ur by itself is the console where both ends are a terminal, and its help anywhere else, never MCP.
-func TestUrAloneOffATerminalIsHelp(t *testing.T) {
-	want := urhelp.Embedded().ProgramPage(urHelpCommands())
-	for _, row := range []struct{ stdin, stdout bool }{{}, {stdin: true}, {stdout: true}} {
+// ur by itself is its help, with a terminal and without one: never MCP, and never the console. It reads nothing, and says
+// how to sign in where nobody has.
+func TestUrAloneIsHelp(t *testing.T) {
+	directory := t.TempDir()
+	signedIn := filepath.Join(directory, "signed-in")
+	testInstallFile(t, filepath.Join(signedIn, "sidecar.json"), "{}", 0o600)
+	for _, row := range []struct {
+		stdin, stdout bool
+		state         string
+		notice        string
+	}{
+		{notice: urHelpSignIn}, {stdin: true, notice: urHelpSignIn}, {stdout: true, notice: urHelpSignIn}, {stdin: true, stdout: true, notice: urHelpSignIn},
+		{stdin: true, stdout: true, state: signedIn}, {state: signedIn},
+	} {
 		cli, stdout, stderr := newTestUrCli("")
+		cli.stdin = testUrUnread{t: t}
+		cli.stateDirectory = func(string) (string, error) { return cmp.Or(row.state, directory), nil }
+		cli.harnessConsole = &urHarnessConsole{acquire: func(io.Reader, io.Writer) *urHarnessConsoleTerminal {
+			t.Fatal("took the terminal")
+			return nil
+		}, run: func(context.Context, *urHarnessConsoleTerminal, urHarnessConsoleSize, urHarnessConsoleArgs) error {
+			return nil
+		}}
+		want := urhelp.Embedded().ProgramPage(urHelpCommands(), row.notice)
 		cli.stdinIsTerminal, cli.stdoutIsTerminal = func() bool { return row.stdin }, func() bool { return row.stdout }
 		cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
 			t.Fatal("looked for a daemon")
@@ -165,6 +197,57 @@ func TestUrAloneOffATerminalIsHelp(t *testing.T) {
 		}
 		if code := cli.main(t.Context(), []string{"ur"}); code != urExitOk || stdout.String() != want || stderr.Len() != 0 {
 			t.Errorf("%+v: status %d %q\n%s", row, code, stderr, stdout)
+		}
+	}
+}
+
+// An input that nothing may read.
+type testUrUnread struct {
+	t *testing.T
+}
+
+func (self testUrUnread) Read(p []byte) (int, error) {
+	self.t.Error("ur read its input")
+	return 0, io.EOF
+}
+
+// The data for the docs has every command and each one below it, as its page has them, and is the same each time.
+func TestUrHelpDataHasEveryCommand(t *testing.T) {
+	written, again := &bytes.Buffer{}, &bytes.Buffer{}
+	if err := errors.Join(HelpData().Write(written), HelpData().Write(again)); err != nil || !bytes.Equal(written.Bytes(), again.Bytes()) {
+		t.Fatalf("two runs differ: %v", err)
+	}
+	data := &urhelp.Data{}
+	if err := json.Unmarshal(written.Bytes(), data); err != nil {
+		t.Fatal(err)
+	}
+	commands := map[string]*urhelp.CommandData{}
+	for _, one := range data.Commands {
+		commands[strings.TrimSpace(one.Command+" "+one.Subcommand)] = one
+	}
+	count := 0
+	for _, root := range urHelpCommands() {
+		for _, command := range root.All() {
+			count += 1
+			one := commands[strings.Join(command.Path, " ")]
+			if one == nil || one.Summary == "" || one.Group == "" || len(one.Sentences) == 0 || len(one.Usage) != len(command.Forms) || len(one.Commands) < len(command.Commands) {
+				t.Errorf("%s: %+v", command.Name(), one)
+			}
+		}
+	}
+	if len(data.Commands) != count || !slices.IsSortedFunc(data.Commands, func(a *urhelp.CommandData, b *urhelp.CommandData) int {
+		return strings.Compare(a.Command+" "+a.Subcommand, b.Command+" "+b.Subcommand)
+	}) {
+		t.Errorf("%d commands, not %d in order", len(data.Commands), count)
+	}
+	for name, others := range map[string]bool{"mcp": true, "git-hook": true, "jobs read": true, "mail": false, "harness": false} {
+		if one := commands[name]; one == nil || one.StartedByOthers != others {
+			t.Errorf("ur %s: %+v", name, one)
+		}
+	}
+	for _, group := range data.Groups {
+		if len(group.Commands) == 0 {
+			t.Errorf("%s has no command", group.Title)
 		}
 	}
 }
