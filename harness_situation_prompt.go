@@ -4,9 +4,10 @@
 // modes before the person's words. A prompt and each follow-up taken up once no work remained open one; a steer, a
 // retry or a resume does not.
 //
-//	what      the date, time and time zone, the profile, the device's label from the verified config, the run's open
-//	          Work steps and items and its waiting questions, and in a worktree its status, last commits and branch
-//	          (harness_situation_note.go, harness_situation_worktree.go); nothing from the person's other runs
+//	what      the date, time and time zone, the device's label from the verified config, the run's open Work steps and
+//	          items and its waiting questions, that nobody is there to answer one where that is so, and in a worktree
+//	          its status, last commits and branch (harness_situation_note.go, harness_situation_worktree.go); nothing
+//	          from the person's other runs
 //	trust     a custom_message node of type ur-harness-situation, journaled untrusted=false, so the model reads it
 //	          unfenced, apart from the person's words, which keep their own fence where their origin is not trusted;
 //	          the branch, the one free text, is left out of a tainted run's note

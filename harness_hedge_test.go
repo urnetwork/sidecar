@@ -76,8 +76,8 @@ func TestHarnessHedgeSettlement(t *testing.T) {
 		}
 	}
 	meter := &HarnessTurnMeter{Hedges: 2, HedgeNanoUsd: 30_000_000}
-	if !strings.Contains(meter.Text(), "hedges 2 ($0.03)") {
-		t.Errorf("meter %s", meter.Text())
+	if !strings.Contains(meter.PersonText(), "hedges 2 ($0.03)") {
+		t.Errorf("meter %s", meter.PersonText())
 	}
 }
 

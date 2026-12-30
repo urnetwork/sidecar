@@ -425,7 +425,7 @@ type harnessFetchingTool interface {
 // Resolve capability from the original authenticated profile (QD-2024).
 // A smaller tool set selected by an agent cannot turn the gate off.
 func (self *harnessAgent) needsFirstPlan() bool {
-	if self.restrictedProgram || self.weakHarness() && !self.controls.RequirePasses.enabled(false) {
+	if self.restrictedProgram || self.localWithoutPlan() || self.weakHarness() && !self.controls.RequirePasses.enabled(false) {
 		return false
 	}
 	_, _, present := self.harness.tools.Tool(AgentToolWorkPlan, self.profile)
@@ -485,7 +485,9 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	files := spec.BuiltIn && spec.Name == HarnessToolThreadFile && self.threadCheck.followUpSent
 	// the agent's own account of its work, asked for in the next turn, whatever that turn's prompt is (§20.6)
 	reports := spec.BuiltIn && spec.Name == AgentToolSummary
-	if !files && !reports {
+	// a small model on this device looks around with scripts, and one asks by itself at its first change (harness_shell.go)
+	script := self.onDevice && spec.BuiltIn && spec.Name == HarnessToolUrBash
+	if !files && !reports && !script {
 		if err := self.firstPlanMissing(reading); err != nil {
 			return err
 		}

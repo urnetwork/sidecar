@@ -243,8 +243,8 @@ func TestHarnessProblemRespectsExplicitCeilings(t *testing.T) {
 				}
 				_, _, admitted := set.tool(HarnessToolReportProblem)
 				expected := len(ceiling) == 0 || slices.Contains(ceiling, HarnessToolReportProblem)
-				prompt := harnessStrengthSkillText(strength, "core")
-				if admitted != expected || !strings.Contains(prompt, "use report_problem when available") || !strings.Contains(prompt, "Otherwise explain it in your result.") {
+				prompt := set.ownText(harnessStrengthSkillText(strength, "core"))
+				if admitted != expected || strings.Contains(prompt, "report_problem") != admitted || !strings.Contains(prompt, "say so in your last message") {
 					t.Fatalf("report ceiling %v, %s %s: %t", ceiling, strength, profile, admitted)
 				}
 			}

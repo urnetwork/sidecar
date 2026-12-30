@@ -142,15 +142,26 @@ func (self *urHarnessView) showQuestionDecisions(event *sidecar.HarnessEvent) {
 	if self.json {
 		return
 	}
-	var decisions []sidecar.HarnessQuestionDecision
-	if event.Decode("decided_for_you", &decisions) {
-		for _, decision := range decisions {
-			line := decision.Text()
-			if decision.Tainted {
+	var unanswered []sidecar.HarnessQuestionDecision
+	if event.Decode("unanswered", &unanswered) {
+		for _, question := range unanswered {
+			line := question.Text()
+			if question.Tainted {
 				line += " (untrusted run text)"
 			}
 			self.notice(line)
 		}
+	}
+}
+
+// The files that the run changed, which its person reads whatever the model says of them.
+func (self *urHarnessView) showChangedFiles(event *sidecar.HarnessEvent) {
+	changed := &sidecar.HarnessChangedFiles{}
+	if self.json || !event.Decode("changed", changed) {
+		return
+	}
+	if text := changed.Text(); text != "" {
+		self.notice(text)
 	}
 }
 

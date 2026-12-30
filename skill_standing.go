@@ -18,3 +18,14 @@ var skillStandingText string
 func SkillStandingText() string {
 	return strings.TrimSpace(skillStandingText)
 }
+
+// The same for our Harness's agents on a model that runs on this device (harness_local_text.go), which know ur by ur_bash
+// and a few tools, and by a smaller window. It is written by what the shipped models do with it (bench/session).
+//
+//go:embed skill_standing_local.md
+var skillStandingLocalText string
+
+// Without the line feed at its end.
+func SkillStandingLocalText() string {
+	return strings.TrimSpace(skillStandingLocalText)
+}

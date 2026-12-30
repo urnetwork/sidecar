@@ -95,7 +95,7 @@ func TestHarnessSituationNoteOpensEachPrompt(t *testing.T) {
 			t.Fatalf("request %d does not end with a note then %q: %+v", i+1, prompt, messages)
 		}
 		note := messages[len(messages)-2]
-		if len(note.Parts) != 1 || note.Parts[0].Kind != InferPartText || !strings.Contains(note.Text(), "\nProfile local") ||
+		if len(note.Parts) != 1 || note.Parts[0].Kind != InferPartText || !strings.Contains(note.Text(), "\nLocal time ") ||
 			strings.Contains(note.Text(), HarnessUntrustedBegin) {
 			t.Fatalf("request %d's note: %q", i+1, note.Text())
 		}

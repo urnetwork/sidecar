@@ -148,7 +148,6 @@ func TestHarnessSituationWorktreeReadsNativeFacts(t *testing.T) {
 	}
 	lines := strings.Split(note, "\n")
 	for _, want := range []string{
-		"Profile local",
 		"Worktree status 1 staged, 1 unstaged, 1 untracked, 0 conflicts",
 		"Recent commits " + fourth.String() + " " + third.String() + " " + second.String(),
 		`Worktree branch "topic/Current"`,
@@ -189,7 +188,7 @@ func TestHarnessSituationNoteLeavesOutOversizeBranch(t *testing.T) {
 
 	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens)
 	if len(note) > DefaultHarnessSituationSettings().ByteCount || strings.Contains(note, "Worktree branch") ||
-		!strings.Contains(note, "\nProfile local") || !strings.Contains(note, "\nWorktree status ") ||
+		!strings.Contains(note, "\nLocal time ") || !strings.Contains(note, "\nWorktree status ") ||
 		!strings.Contains(note, "\nRecent commits "+headId.String()) {
 		t.Fatalf("the branch displaced other note facts: %q", note)
 	}
@@ -252,7 +251,7 @@ func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
 		agent := world.agent(t, nil)
 		agentId, runId := agent.Id(), agent.Run().Id()
 		world.harness.network = &harnessSidecarNetwork{sidecar: host}
-		const label = "\nDevice fixture-device"
+		const label = "\nDevice fixture-device\n" + harnessSituationNobody
 		if note := world.harness.situationNote(t.Context(), agentId, runId, nil, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
 			t.Fatalf("%s: the current device label was absent", change)
 		}

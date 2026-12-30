@@ -15,7 +15,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A shell whose script is ur's commands with a semicolon between them, "cd <folder>", and "cat <path>" of the one repository.
+// A shell whose script is ur's commands with a semicolon between them, "cd <folder>", and "cat <path>", "save <path> <word>"
+// and "remove <path>" in the one repository.
 type testHarnessShell struct {
 	repoId Id
 
@@ -45,9 +46,13 @@ func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScri
 				continue
 			}
 			end.Stdout += string(reply.Content)
-		case "save":
+		case "save", "remove":
+			change := &ScriptChange{Path: words[1], Remove: words[0] == "remove"}
+			if !change.Remove {
+				change.Content = []byte(words[2])
+			}
 			reply := &ScriptSaveReply{}
-			if err := script.Files(ctx, DaemonMethodScriptSave, &ScriptSaveParams{RepoId: self.repoId, Changes: []*ScriptChange{{Path: words[1], Content: []byte(words[2])}}}, reply); err != nil {
+			if err := script.Files(ctx, DaemonMethodScriptSave, &ScriptSaveParams{RepoId: self.repoId, Changes: []*ScriptChange{change}}, reply); err != nil {
 				return end, err
 			}
 			if reply.Refusal != nil {
@@ -173,7 +178,7 @@ func TestShellAnswersWithWhatWasPrinted(t *testing.T) {
 	world.router.script(harnessToolsCall(shellCall("s", "cat sign.html")), harnessTextCall("Done."))
 	harnessPromptIdle(t, agent, "read the sign")
 	harnessAwaitIdle(t, agent)
-	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); !strings.Contains(answer, `"stdout":"<b>Potter & Daughter</b>"`) {
+	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); !strings.HasPrefix(answer, "<b>Potter & Daughter</b>\n") {
 		t.Errorf("the script's answer is %s", answer)
 	}
 }

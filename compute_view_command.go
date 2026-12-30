@@ -141,7 +141,7 @@ func ComputeTermsCommand(networkId Id) (*AdminCommand, error) {
 // The read behind `ur compute statement`: month, as YYYY-MM.
 func ComputeStatementCommand(networkId Id, month string) (*AdminCommand, error) {
 	if !computeMonthValid(month) {
-		return nil, computeArgsError(computeStatementRoute, "a month is YYYY-MM")
+		return nil, computeArgsError(computeStatementRoute, "a month is written like 2026-03")
 	}
 	return computeViewCommand("/compute/statement", networkId, map[string]string{"month": month})
 }

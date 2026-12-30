@@ -1766,7 +1766,7 @@ func TestHarnessAskPersonLargestPromptReadsBack(t *testing.T) {
 // calls past their bytes. The document it had stays. A stored document past the bound reads as invalid.
 func TestHarnessAskPersonJournalRefusesWhatItCouldNotReadBack(t *testing.T) {
 	settings := DefaultHarnessSettings()
-	settings.QuestionRecordByteCount = 32 * 1024
+	settings.QuestionRecordByteCount = 16 * 1024
 	for _, journal := range []*harnessQuestionJournal{newHarnessQuestionJournal(nil, settings), testHarnessQuestionStoreJournal(t, settings)} {
 		runId := NewId()
 		position := harnessQuestionPromptPosition{Entry: testHarnessQuestionIdentity("prompt"), Order: 1}
@@ -1843,7 +1843,7 @@ func TestHarnessAskPersonCallIdFollowsItsBound(t *testing.T) {
 		case HarnessEventToolExecutionEnd:
 			var callId string
 			event.Decode("toolCallId", &callId)
-			refused[callId] = strings.Contains(string(event.Field("result")), ErrHarnessQuestionInvalid.Error())
+			refused[callId] = strings.Contains(string(event.Field("result")), harnessQuestionNotAsked)
 		}
 	}
 	if questions != 1 || len(refused) != 2 || !refused["ask-past-the-bound"] || refused["ask-within"] {

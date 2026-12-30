@@ -30,7 +30,7 @@ func ParseMailMessageRef(text string) (MailMessageRef, error) {
 	}
 	month, ok := ParseMailYearMonth(monthText)
 	if !ok {
-		return MailMessageRef{}, fmt.Errorf("%w: a message id's month is yyyymm", ErrMailClientInvalid)
+		return MailMessageRef{}, fmt.Errorf("%w: a message id's month is six digits, like 202603", ErrMailClientInvalid)
 	}
 	messageId, err := ParseId(idText)
 	if err != nil || messageId == (Id{}) {

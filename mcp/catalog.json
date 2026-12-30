@@ -15043,7 +15043,7 @@
         "properties": {
           "from": {
             "type": "string",
-            "description": "the first UTC day, YYYY-MM-DD"
+            "description": "the first UTC day, like 2026-03-14"
           },
           "key": {
             "type": "string",
@@ -15055,7 +15055,7 @@
           },
           "to": {
             "type": "string",
-            "description": "the last UTC day, YYYY-MM-DD"
+            "description": "the last UTC day, like 2026-03-14"
           }
         },
         "additionalProperties": false

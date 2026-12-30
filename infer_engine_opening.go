@@ -45,13 +45,14 @@ const (
 const inferEngineRunMarkLetters = "ghjkmnpqrstvwxyz"
 
 // request as this device's engine takes it, without its run's salt, and the mark that its first message starts with
-// instead. Only a Harness's call has a salt: a line of that form at the head of any other is its caller's words.
+// instead. Only a Harness's call has a salt: a line of that form at the head of any other is its caller's words. The
+// Harness's notes are where the engine goes on with them (infer_engine_continue.go).
 func inferEngineRequestOf(request *InferRequest) (*InferRequest, string) {
 	if request.RunId == nil || request.Binding != nil {
 		return request, ""
 	}
 	saltLine, cutRequest := inferCacheSaltRequestCut(request)
-	return cutRequest, inferEngineRunMark(saltLine, inferEngineConversationKey(request))
+	return inferEngineNotesFolded(cutRequest), inferEngineRunMark(saltLine, inferEngineConversationKey(request))
 }
 
 // The mark of the run whose salt's line is saltLine and whose conversation conversation names; none without a salt. The

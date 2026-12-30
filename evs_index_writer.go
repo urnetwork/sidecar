@@ -101,6 +101,8 @@ type indexWriterChange struct {
 // Adds this writer's index files and removals to a write's plan: see the file header. An error fails the write; a
 // push the index cannot take goes unindexed, with no error.
 func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error {
+	// it reads the index's files and the text a write replaces, which go into the index alone and to no caller
+	ctx = withoutEvsContentGuard(ctx)
 	client := self.args.client
 	if !client.WritesFormat2() || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.Flags != 0 || plan.argsFlags != 0 {
 		return nil

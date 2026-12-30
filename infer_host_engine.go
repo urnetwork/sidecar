@@ -55,6 +55,7 @@ type inferHostLoadSettings struct {
 	// fp32 where the GPU's FP16 activations corrupt digits (#3913, #4001): iOS's GPUs and Adreno's; empty leaves the
 	// engine's own.
 	Activations string `json:"activations,omitempty"`
+	inferEngineModelText
 }
 
 // The activations a load sets where FP16 corrupts.
@@ -197,8 +198,8 @@ func (self *inferHostEngine) Capabilities(ctx context.Context) (*InferDeviceCapa
 }
 
 // The settings a model's load takes on capabilities' device, its backend backend.
-func inferHostLoadSettingsFor(capabilities *inferHostCapabilities, backend InferAccelerator, contextWindow int64) *inferHostLoadSettings {
-	settings := &inferHostLoadSettings{Backend: string(backend), MaxTokenCount: contextWindow}
+func inferHostLoadSettingsFor(capabilities *inferHostCapabilities, backend InferAccelerator, contextWindow int64, modelText inferEngineModelText) *inferHostLoadSettings {
+	settings := &inferHostLoadSettings{Backend: string(backend), MaxTokenCount: contextWindow, inferEngineModelText: modelText}
 	if backend == InferAcceleratorGpu {
 		platform, _, _ := strings.Cut(capabilities.Platform, "/")
 		if platform == "ios" || strings.Contains(strings.ToLower(capabilities.Gpu), "adreno") {
@@ -505,7 +506,11 @@ func (self *inferHostEngine) Generate(ctx context.Context, call *InferCall, emit
 		}
 		return newInferError(InferErrorEngineFailed, "the model's file does not read: %s", err)
 	}
-	model, done, err := self.model(ctx, path, inferHostLoadSettingsFor(capabilities, backend, call.Entry.ContextWindow), call.Request.loading)
+	modelText, err := inferEngineModelTextOf(call.Entry.Local)
+	if err != nil {
+		return newInferError(InferErrorEngineFailed, "%s", err)
+	}
+	model, done, err := self.model(ctx, path, inferHostLoadSettingsFor(capabilities, backend, call.Entry.ContextWindow, modelText), call.Request.loading)
 	if err != nil {
 		return err
 	}

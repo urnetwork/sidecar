@@ -65,6 +65,9 @@ type InferMessage struct {
 	cacheSummary bool
 	// A journaled instruction before a program’s variable inputs.
 	cacheOpening bool
+	// What the Harness itself tells the agent beside the run's messages, or the late result of a call, set by the journal
+	// renderer. A model of this device reads it with the tools' results that it comes after (infer_engine_continue.go).
+	harnessNote bool
 	// The positions of deferred tools loaded in a Messages result.
 	cacheToolReferences []inferCacheToolReference
 	Role                InferRole `json:"role"`

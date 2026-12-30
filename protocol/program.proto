@@ -26,7 +26,7 @@ message ProgramBody {
   uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
   uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
   bytes template_health_json = 21;  // QD-2093, sealed check history for kind 4 alone
-  uint64 question_timeout_seconds = 22;  // K-95, how long an attended run's question waits before its recommended choice stands
+  uint64 question_timeout_seconds = 22;  // K-95, how long an attended run's question waits before the run goes on with nothing decided
 }
 
 message ProgramAgentBody {

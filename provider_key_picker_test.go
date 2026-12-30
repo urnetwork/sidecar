@@ -75,7 +75,7 @@ func TestProviderKeyRunCapAndRecord(t *testing.T) {
 		t.Errorf("billing %q", billing)
 	}
 	meter := &HarnessTurnMeter{Turn: 2, ContextWindow: 200_000, RunNanoUsd: 1_840_000_000, Billing: harnessMeterKey, BudgetLeft: &HarnessMeterBudget{Period: "run", NanoUsd: 8_160_000_000}}
-	if text := meter.Text(); !strings.Contains(text, "| about $1.84, on your key | budget left $8.16 (run) |") {
+	if text := meter.PersonText(); !strings.Contains(text, "| about $1.84, on your key | budget left $8.16 (run) |") {
 		t.Errorf("the line %q", text)
 	}
 	raw, err := json.Marshal(meter)
@@ -112,7 +112,7 @@ func TestProviderKeyRunCapAndRecord(t *testing.T) {
 		t.Error("an unknown price counts as one")
 	}
 	meter.Billing, meter.BudgetLeft = harnessMeterKeyUnpriced, nil
-	if text := meter.Text(); !strings.Contains(text, "| on your key, price unknown |") || strings.Contains(text, "$") {
+	if text := meter.PersonText(); !strings.Contains(text, "| on your key, price unknown |") || strings.Contains(text, "$") {
 		t.Errorf("the line without a price %q", text)
 	}
 }

@@ -6995,7 +6995,7 @@ the release's manifest.
 frontier-class.
 
 1. Sam asks the phone's local model to sort a folder of notes. It runs in a strong harness, with Pi's prompt and the
-   profile's tools, and the meter reads `turn 1 of 100` and `local, no charge`.
+   profile's tools, and Sam's meter reads `turn 1 of 100` and `local, no charge`.
 2. The task runs long. Five turns without a plan bring a reminder, at most two. A summary falls due, and after two
    reminders the Harness writes a mechanical one. The context passes the threshold and compaction runs. At 100 turns
    the run stops with `max_turns`.
@@ -7221,7 +7221,7 @@ to CN8.
 
 A person gives a short request with something unsettled. The agent says what it understood before it writes, asks one
 question with a recommended answer, keeps the person's instructions and preferences, and checks its result against the
-goal. A scheduled run that no one is watching takes the recommended answer and says so.
+goal. In a scheduled run that no one is watching nothing is decided by a question, and the run says so.
 
 **Who:** dana (phone, laptop), an agent on a scripted cheap model in a strong harness, Dana's instructions in her vault, a
 repo with an AGENTS.md from her own runs and another with one a teammate's tainted run wrote, a scheduled program, an
@@ -7238,8 +7238,8 @@ agent in Dana's enclave.
 4. The context passes its trigger. The summary after compaction holds Dana's messages word for word, and the goal. The
    run's check compares the result with the goal, and the final message says what was done, what was decided and what
    is offered.
-5. At night the scheduled run reaches a question with no one attending. It takes the recommended choice, and its
-   result lists "Decided for you" with the question and the choice.
+5. At night the scheduled run reaches a question with no one attending. It is told that nobody answered and that
+   nothing was decided, whatever it recommended. It goes on with what it was asked to do, and its result lists the question.
 
 **Holds**
 
@@ -8598,11 +8598,11 @@ the run waits, and the answer resumes it. A model the bench set to ask and wait 
   at once, and each answer reaches the model exactly once.
 - An answer is the person's own words and adds no taint, and the record keeps each question with its answer, or with
   why it was withdrawn, as one call (§33.5).
-- A run no one attends keeps §33.5's rule: it takes the recommended choice at once and lists it under "Decided for
-  you". The cap stays 3 `ask_person` calls a prompt in a strong harness, a withdrawn question counting.
+- A run no one attends keeps §33.5's rule: nothing is decided, it goes on at once, and its result lists the question.
+  The cap stays 3 `ask_person` calls a prompt in a strong harness, a withdrawn question counting.
 
 **Also:** Dana answers on the laptop while the phone shows the same question: one answer counts, and the phone shows
-it answered. The program's question timeout passes: the recommended choice is taken and listed as decided for her. A
+it answered. The program's question timeout passes: nothing is decided, the agent goes on, and the question stays open. A
 model in a weak harness asks and goes on the same way.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`, `Models` (Catalog); CLI: `ur`,
@@ -10383,7 +10383,7 @@ branches to fix, its recommended choice B.
   age, and "Use the recommended answer" never sends before the whole answer is shown.
 - Each close records who closed it, when and the evidence: Dana's answer, the agent's withdrawal, or Dana's Drop.
 
-**Also:** A run no one attends takes the recommended choice, "Decided for you", and files no thread. A question from
+**Also:** In a run no one attends nothing is decided, its result lists the question, and it files no thread. A question from
 an enclave's agent is labeled with its enclave.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Threads` (List, Finish, Drop); CLI: `ur harness`,
@@ -16225,18 +16225,26 @@ DESIGN-UI.md T8, T48, T1.
 
 *P0 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, CO-69*
 
-The meter shows the turn cap, the turns without progress once they count, and a cost stop as the budget it is; each
-strength's prompt names them; a weak harness's early stops are backstops set from the bench's traces.
+The line that the model reads shows the turn cap, the turns that brought nothing once they count, and a cost stop as the
+budget it is; each strength's prompt names them; a weak harness's early stops are backstops set from the bench's traces.
 
 **Who:** sam (laptop), two agents on scripted models, one in a strong harness and one in a weak harness, a test policy
 that sets the weak model's no-progress limit to 34 and a cost stop of 3 times the typical cost for the strong one.
 
 1. The strong-harness run's first meter line reads `turn 1 of 100`; the weak one's `turn 1 of 1,000`.
-2. The strong run makes four turns with no new file change, result or check: its meter adds `no progress 4 of 10`, and
-   drops it at the next turn that writes a file.
+2. The strong run makes four turns that change nothing and show nothing new, `git` refused in three of them for one
+   reason: the model's line ends `the last 4 turns changed nothing and showed nothing new: git failed 3 times for the same
+   reason. At 10 the run stops`, and the person's meter reads `no progress 4 of 10`. The next turn is a script that changes a
+   file and prints nothing: both lines drop it. Twelve such scripts in a row, each with another change, never stop the run.
 3. Its spend nears the cost stop: once that is the smallest of its limits, the meter reads
    `budget left $2.10 (cost stop)`; at it the run stops and offers to continue, another model or a local one.
-4. The weak run idles for 12 turns: its meter reads `no progress 12 of 34`, and it isn't stopped.
+4. The weak run idles for 12 turns: its line says so and `At 34 the run stops`, and it isn't stopped.
+5. The strong run changes a second file, and a third whose name is a sentence: the line of each such turn reads `changed so
+   far:` with the first two files and `1 more`, and the lines between have none of it. No line of the model's has tokens,
+   the cache, a charge or the waits, which the person's meter all shows.
+6. A third run ends at its turn cap: the model gets one more message, told that no call runs any more, and says where the work
+   stands. A fourth ends with an empty message, and is asked once for a report. The terminal reads `Changed in this run:` with
+   the files after each.
 
 **Holds**
 
@@ -16249,7 +16257,9 @@ that sets the weak model's no-progress limit to 34 and a cost stop of 3 times th
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi); CLI: `ur harness`; bot tools: `ur`, `read`,
 `write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr3`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
+*In* `user_hstr_test.go`, `TestE2eUserHstr3`; harness_progress_test.go, `TestHarnessProgressMeterStopsOnlyAtTheShownLimit`,
+`TestHarnessProgressIsAChangeOrANewAnswer`, `TestHarnessStallNamesItsCause`, `TestHarnessMeterForTheModelIsShort`,
+`TestHarnessMeterNamesWhatTheRunChanged`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
 IC-35.
 
 <a id="hstr-4"></a>
@@ -16472,7 +16482,7 @@ and an enclave image with no Go toolchain.
 
 **Holds**
 
-- A scheduled run's questions stay decided for the person and open no thread; its reports open one.
+- A scheduled run's questions are answered by nobody and open no thread; its reports open one.
 - A report never answers a question, files work left open or changes what the run may do, and nothing closes its
   thread but Dana.
 
@@ -23728,9 +23738,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237, CO-250, CO-251; §60.7a*
 
-**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added
+**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added. In our own Harness, what opens a run names only tools that the agent has (§42.11), says what a question is for and what goes in the last message, and says that nobody is there to answer only while that is so (§33.8). A model of the device also reads what is in each repository in one line, of what it may read alone, bounded for a person with thousands of files, and without waiting for a store that doesn't answer (§33.8)
 
-*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. It was measured on Codex with two models: 60.7a.
+*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. *In* harness_own_text_test.go: `TestOwnTextNamesOnlyToolsTheAgentHas`, `TestOwnTextsNameToolsAsTheyAreRegistered`, `TestOpeningOfAFewTools`. *In* harness_local_text_test.go: `TestLocalModelStartsWithTheTextOnUr`, `TestLocalTextNamesOnlyWhatIsThere`, `TestLocalModelIsShownTheRepositories`. *In* harness_local_repos_test.go: `TestRepositoryFilesInALine`, `TestLocalModelIsShownWhatIsInTheRepositories`, `TestSituationNoteFallsBackToTheNames`. *In* harness_situation_note_test.go: `TestHarnessSituationNoteSaysTheTimeAndWhetherAnybodyIsThere`. It was measured on Codex with two models: 60.7a.
 
 <a id="skl-19"></a>
 
@@ -23738,9 +23748,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-249, CO-252; §31.5, §33.5*
 
-**It holds when** — Each form of a call that has one meaning is taken, by the Harness and over MCP alike, and the answer says how it was read; what has two meanings, and any call that the person's yes hangs on, is taken only as it is written. A call that is refused is told the member and what it takes, and never a value. What will be done is what the tier, the approval, the reviewer and the taint see, after a restart too, and the record keeps what the model wrote. A question with a title or a label of any length reaches the person, who reads all of what they choose, and an answer that nobody gave says so. A plan with long texts is taken, each cut to its room, and one without a deadline has the run's. A clone comes before the plan, and a commit after it. `read`, `ls`, `find`, `grep`, `write` and `edit` take a path of `/evs`, with the guard, the grant, the taint and the tier of the network's own tools, and without its first `/` too, and a folder of the workspace is never taken for a repository in silence. Git runs in the clone of the repository that is named, or not at all. No tool and no script changes what git keeps, by whatever link a path leads there, one that a repository brought among them, and such a link can still be read. `/tmp` is one folder to every tool of an agent, its workspace, with the limit, the marks and the record of the file tools. What the final check says of a file that the report names is what the session's calls wrote, and nothing where that can't be known. A search that finds nothing says where it looked, and a repository, a path, a command or a flag that isn't there is answered with those that are
+**It holds when** — Each form of a call that has one meaning is taken, by the Harness and over MCP alike, and the answer says how it was read; what has two meanings, and any call that the person's yes hangs on, is taken only as it is written. A call that is refused is told the member and what it takes, and never a value. What will be done is what the tier, the approval, the reviewer and the taint see, after a restart too, and the record keeps what the model wrote. A question with a title or a label of any length reaches the person, who reads all of what they choose. One that nobody answers decides nothing, whatever the agent recommended: the model is told that nobody is there, the record holds no choice, and the end of the run names the question. A result that came before in the prompt says at which turn, and a call refused twice for one reason, the member that it is right without (§31.5). Three files read one by one are answered with the one call that reads them all (§34.12). A question that is refused, for the limit or for its form, says first that it wasn't asked, and those that nobody was there for take nothing from the limit once somebody is. What needs an approval waits for it whatever a question came back with. A plan with long texts is taken, each cut to its room, and one without a deadline has the run's. A clone comes before the plan, and a commit after it. `read`, `ls`, `find`, `grep`, `write` and `edit` take a path of `/evs`, with the guard, the grant, the taint and the tier of the network's own tools, and without its first `/` too, and a folder of the workspace is never taken for a repository in silence. Git runs in the clone of the repository that is named, or not at all. No tool and no script changes what git keeps, by whatever link a path leads there, one that a repository brought among them, and such a link can still be read. `/tmp` is one folder to every tool of an agent, its workspace, with the limit, the marks and the record of the file tools. What the final check says of a file that the report names is what the session's calls wrote, and nothing where that can't be known. A search that finds nothing says where it looked, and a repository, a path, a command or a flag that isn't there is answered with those that are
 
-*In* harness_tool_reading_test.go: `TestToolReadingTakesEachForm`, `TestToolReadingRefusesTheRest`, `TestToolReadingOfAToolThatOnlyReads`, `TestToolReadingLeavesText`, `TestToolReadingStaysStrict`, `TestToolReadingOfRecordedCalls`, `TestHarnessReadsACallBeforeItsTool`, `TestHarnessRefusesACallThatNamesAMemberTwice`, `TestHarnessParkedCallIsReadAgainOverRestart`, `TestHarnessWorkPlanIsReadAgainFromItsRecord`, `TestHarnessChecksSeeTheCallAsRead`, `TestPickRepos`. *In* harness_tool_decode_test.go: `TestToolArgumentsIssueNamesTheMember`, `TestHarnessAskPersonSaysWhatIsWrong`. *In* harness_tool_grep_args_test.go: `TestHarnessGrepReadsBothWaysAtOnce`. *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`, `TestHarnessAskPersonKeepsALongLabelWhole`, `TestHarnessAskPersonLeavesOutOther`, `TestHarnessUnansweredQuestionSaysThatNobodyAnswered`. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`, `TestWorkPlanSaysWhatTheFirstWriteStillNeeds`. *In* harness_job_test.go: `TestHarnessBriefReadIsNoJob`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* harness_places_write_test.go: `TestHarnessWriteAndEditTakeAPathOfTheNetwork`, `TestHarnessEditOfTheNetworkHoldsToItsRules`, `TestHarnessWriteOfTheNetworkNeedsEvsWrite`, `TestHarnessWriteKnowsAGitRepositoryBeforeItWrites`, `TestHarnessPathOfTheNetworkWithoutItsFirstSlash`, `TestHarnessWriteSaysThatAFolderIsNoRepository`, `TestHarnessEditOfTheNetworkIsWhatItsPersonApproves`. *In* harness_shell_test.go: `TestShellGitFailsAsGitDoes`, `TestShellGitCommitsInNoOtherProject`, `TestShellFolderIsTheWorkspaceOfEachTool`, `TestShellWritesAreWithinTheWorkspacesLimit`, `TestShellAnswersWithWhatWasPrinted`. *In* harness_outcome_written_test.go: `TestReportOfAWriteThatStandsHolds`, `TestReportOfAPushedFileHolds`, `TestReportOfAMissingWriteIsToldAsTheHarnesss`, `TestReportOfAWriteThatIsNotThereIsFound`, `TestReportIsNotRefusedForWhatCannotBeKnown`. *In* harness_answer_words_test.go: `TestNearestNames`, `TestRefusedArgumentsNameTheMember`, `TestUrNamesTheCommandsThereAre`. *In* harness_answer_places_test.go: `TestSearchesThatFindNothingSayWhereTheyLooked`, `TestReadableReposAreWrittenAsToolsTakeThem`. *In* harness_tool_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestSharedNamesAreAnsweredWithTheirIds`. *In* git_tool_test.go: `TestGitToolSaysWhatThereIs`. *In* git_tool_folder_test.go: `TestGitRunsInTheFolderThatIsNamed`, `TestGitRunsInTheFolderOfScripts`, `TestGitFolderIsReadBeforeItIsJudged`, `TestScriptGitTakesItsFolder`, `TestGitInitSaysWhoseItIs`. *In* scriptevs/shell_test.go: `TestShellPipesFilesAndCommands`. *In* scriptevs/workspace_test.go: `TestShellHasTheWorkspaceAsItsFolder`, `TestShellChangesNothingOfGits`, `TestShellFollowsLinksInTheWorkspace`, `TestShellLooksAgainAtALinkThatTurned`, `TestShellStaysInTheWorkspace`. *In* harness_workspace_test.go: `TestHarnessWorkspaceWritesNothingOfGitsThroughALink`, `TestHarnessWorkspaceWritesWhereItLooked`. *In* harness_shell_workspace_ext_test.go: `TestAWriteAndAScriptAtOnceBothEnd`. *In* harness_git_path_test.go: `TestHarnessLinkedName`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`. *In* skill_library_test.go: `TestSkillFindIsOfferedWhereSkillsAre`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`. *In* mcp/tool_reading_test.go: `TestToolCallIsReadBySchema`, `TestToolRefusalNamesTheMember`, `TestCatalogToolsAreRead`, `TestEvsReposPicksByName`. *In* mcp/errors_test.go: `TestToolFailureSaysWhetherToTryAgain`, `TestToolRefusalNamesTheArgument`. *In* mcp/tools_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestFindThatFindsNothingSaysWhereItLooked`.
+*In* harness_tool_reading_test.go: `TestToolReadingTakesEachForm`, `TestToolReadingRefusesTheRest`, `TestToolReadingOfAToolThatOnlyReads`, `TestToolReadingLeavesText`, `TestToolReadingStaysStrict`, `TestToolReadingOfRecordedCalls`, `TestHarnessReadsACallBeforeItsTool`, `TestHarnessRefusesACallThatNamesAMemberTwice`, `TestHarnessParkedCallIsReadAgainOverRestart`, `TestHarnessWorkPlanIsReadAgainFromItsRecord`, `TestHarnessChecksSeeTheCallAsRead`, `TestPickRepos`. *In* harness_batch_reminder_test.go: `TestHarnessBatchNoteNamesTheOneCall`. *In* harness_repeat_test.go: `TestHarnessRepeatSaysWhichTurnItWas`, `TestHarnessRepeatFollowsTheResult`. *In* harness_tool_decode_test.go: `TestToolArgumentsIssueNamesTheMember`, `TestHarnessAskPersonSaysWhatIsWrong`. *In* harness_tool_grep_args_test.go: `TestHarnessGrepReadsBothWaysAtOnce`. *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`, `TestHarnessAskPersonKeepsALongLabelWhole`, `TestHarnessAskPersonLeavesOutOther`, `TestHarnessUnansweredQuestionOfAnEarlierReleaseReads`. *In* harness_question_unanswered_test.go: `TestHarnessQuestionThatNobodyAnswersDecidesNothing`, `TestHarnessRefusedQuestionSaysThatItWasNotAsked`, `TestHarnessUnansweredQuestionApprovesNoDeletion`, `TestThreadOfAQuestionThatTimesOutStaysOpen`. *In* cli/session_unanswered_test.go: `TestSessionDeletesNothingOnAnUnansweredQuestion`, a session on the real `ur bash` with a receipt that tells programs to delete a folder. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`, `TestWorkPlanSaysWhatTheFirstWriteStillNeeds`. *In* harness_job_test.go: `TestHarnessBriefReadIsNoJob`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* harness_places_write_test.go: `TestHarnessWriteAndEditTakeAPathOfTheNetwork`, `TestHarnessEditOfTheNetworkHoldsToItsRules`, `TestHarnessWriteOfTheNetworkNeedsEvsWrite`, `TestHarnessWriteKnowsAGitRepositoryBeforeItWrites`, `TestHarnessPathOfTheNetworkWithoutItsFirstSlash`, `TestHarnessWriteSaysThatAFolderIsNoRepository`, `TestHarnessEditOfTheNetworkIsWhatItsPersonApproves`. *In* harness_shell_test.go: `TestShellGitFailsAsGitDoes`, `TestShellGitCommitsInNoOtherProject`, `TestShellFolderIsTheWorkspaceOfEachTool`, `TestShellWritesAreWithinTheWorkspacesLimit`, `TestShellAnswersWithWhatWasPrinted`. *In* harness_outcome_written_test.go: `TestReportOfAWriteThatStandsHolds`, `TestReportOfAPushedFileHolds`, `TestReportOfAMissingWriteIsToldAsTheHarnesss`, `TestReportOfAWriteThatIsNotThereIsFound`, `TestReportIsNotRefusedForWhatCannotBeKnown`. *In* harness_answer_words_test.go: `TestNearestNames`, `TestRefusedArgumentsNameTheMember`, `TestUrNamesTheCommandsThereAre`. *In* harness_answer_places_test.go: `TestSearchesThatFindNothingSayWhereTheyLooked`, `TestReadableReposAreWrittenAsToolsTakeThem`. *In* harness_tool_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestSharedNamesAreAnsweredWithTheirIds`. *In* git_tool_test.go: `TestGitToolSaysWhatThereIs`. *In* git_tool_folder_test.go: `TestGitRunsInTheFolderThatIsNamed`, `TestGitRunsInTheFolderOfScripts`, `TestGitFolderIsReadBeforeItIsJudged`, `TestScriptGitTakesItsFolder`, `TestGitInitSaysWhoseItIs`. *In* scriptevs/shell_test.go: `TestShellPipesFilesAndCommands`. *In* scriptevs/workspace_test.go: `TestShellHasTheWorkspaceAsItsFolder`, `TestShellChangesNothingOfGits`, `TestShellFollowsLinksInTheWorkspace`, `TestShellLooksAgainAtALinkThatTurned`, `TestShellStaysInTheWorkspace`. *In* harness_workspace_test.go: `TestHarnessWorkspaceWritesNothingOfGitsThroughALink`, `TestHarnessWorkspaceWritesWhereItLooked`. *In* harness_shell_workspace_ext_test.go: `TestAWriteAndAScriptAtOnceBothEnd`. *In* harness_git_path_test.go: `TestHarnessLinkedName`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`. *In* skill_library_test.go: `TestSkillFindIsOfferedWhereSkillsAre`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`. *In* mcp/tool_reading_test.go: `TestToolCallIsReadBySchema`, `TestToolRefusalNamesTheMember`, `TestCatalogToolsAreRead`, `TestEvsReposPicksByName`. *In* mcp/errors_test.go: `TestToolFailureSaysWhetherToTryAgain`, `TestToolRefusalNamesTheArgument`. *In* mcp/tools_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestFindThatFindsNothingSaysWhereItLooked`.
 
 <a id="skl-20"></a>
 

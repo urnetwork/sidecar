@@ -373,6 +373,7 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 		m := userText(content)
 		m.cacheSummary = harnessIsCustomMessageOf(entry, harnessCompactionSummaryCustomType)
 		m.cacheOpening = harnessIsCustomMessageOf(entry, harnessOpeningCustomType)
+		m.harnessNote = !m.cacheSummary && !m.cacheOpening
 		return m, nil
 	case HarnessPiEntryMessage:
 	default:
@@ -385,7 +386,8 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	}
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(message.Blocks(), item, false)}, nil
+		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(message.Blocks(), item, false),
+			harnessNote: string(message.Field(harnessNoteMember)) == "true" || message.Field(harnessResultOfMember) != nil}, nil
 	case HarnessPiRoleAssistant:
 		rendered := &InferMessage{Role: InferRoleAssistant}
 		var carry planReasoning
@@ -442,8 +444,11 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 			if note := message.callRead(); note != "" {
 				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + note})
 			}
+			if repeat := message.repeatText(); repeat != "" {
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + repeat})
+			}
 			if meter := message.TurnMeter(); meter != nil {
-				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.Text()})
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.ModelText()})
 			}
 		}
 		return &InferMessage{Role: InferRoleTool, ToolCallId: message.ToolCallId(), Parts: parts}, nil

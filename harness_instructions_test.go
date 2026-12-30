@@ -600,7 +600,7 @@ func TestHarnessStandingInstructionsRunSnapshot(t *testing.T) {
 	for i, text := range []string{"First instruction.", "Second instruction."} {
 		request := world.router.made()[i]
 		_, got := InferCacheSaltCut(request.Messages[0].Text())
-		want := strings.Join([]string{world.skill.text, harnessStrongLimits, text}, "\n\n")
+		want := strings.Join([]string{world.skill.text, []*harnessAgent{first, second}[i].toolSet.ownText(harnessStrongLimits), text}, "\n\n")
 		// the spec's instructions open the first message (entry 25 §50.4), then the prompt's situation note, then its
 		// words (harness_situation_prompt.go)
 		if got != want || len(request.Messages) != 4 || request.Messages[1].Text() != "Agent spec instruction." ||
@@ -816,7 +816,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := &harnessToolSet{coreSkill: "core skill\n\n" + harnessStrongLimits, skills: []*HarnessToolSkill{{Name: SupportSkillName, Text: "support skill"}}}
+	set := &harnessToolSet{coreSkill: (&harnessToolSet{}).ownText("core skill\n\n" + harnessStrongLimits), skills: []*HarnessToolSkill{{Name: SupportSkillName, Text: "support skill"}}}
 	sections := harnessStrengthSections(HarnessStrengthStrong, saltLine, "core skill", set, "Person's rule.", false)
 	now := time.UnixMilli(1_765_000_000_000)
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))

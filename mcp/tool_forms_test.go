@@ -66,3 +66,14 @@ func TestNoToolAnswersAThingInAFormOfItsOwn(t *testing.T) {
 		t.Fatalf("the check finds %q in a schema that has one", found)
 	}
 }
+
+// A date's form is shown by an example: Gemma 4 never learned the letters of the other way (DESIGN-COMPUTE §31.5's table).
+func TestNoToolShowsADateByLetters(t *testing.T) {
+	encoded, err := os.ReadFile("catalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, found := range regexp.MustCompile(`(?i)\byyyy`).FindAllIndex(encoded, -1) {
+		t.Errorf("the catalog says %q", encoded[max(0, found[0]-60):min(len(encoded), found[1]+20)])
+	}
+}

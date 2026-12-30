@@ -81,6 +81,15 @@ func (self *harnessAgent) deadlineMeter(at time.Time) *HarnessDeadlineMeter {
 	return meter
 }
 
+// The clock as the model reads it: the time alone while the first pass has nothing to count, which is what every run is in
+// until its plan says more.
+func (self *HarnessDeadlineMeter) modelText() string {
+	if self.Phase == "first pass" && !self.PhaseOnly && self.Total == 0 && self.Remaining == 0 && self.Behind == 0 {
+		return fmt.Sprintf("%d of %d min", self.Used, self.Window)
+	}
+	return self.text()
+}
+
 // The whole allowed time is public. The private first-pass target never is.
 func (self *HarnessDeadlineMeter) text() string {
 	label := self.Phase

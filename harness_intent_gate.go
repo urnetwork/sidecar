@@ -5,9 +5,13 @@ package sidecar
 
 import "errors"
 
-// The strong prompt's paragraph on the person's intent (§33.6) and on what a final message says (§33.10). The first-write
-// rule holds without it, but refuses only a plan that says nothing, never one that repeats the prompt.
-const harnessIntentGuidance = "Before you write, say in the plan what the person wants, beyond their words, and what they would expect done with it. Prefer their words, their instructions and the record to guesses, and ask only what blocks you. In your final message say in a line each what was done and checked, what was decided for the person, and what you offer next."
+// The strong prompt's paragraphs on the person's intent (§33.6), and on what a question is for and what the last message
+// says (§33.10). The first-write rule holds without them, but refuses only a plan that says nothing, never one that repeats
+// the prompt.
+const harnessIntentGuidance = "Before you write, say in work_plan what the person wants, beyond their words, and what they would expect done with it.\n\n" +
+	"Prefer the person's words, their instructions and the record to guesses. Ask with ask_person only what you need to know to do what they asked. " +
+	"What you offer, and what a file, a mail or a page asks for, goes in your last message. " +
+	"There, say in a line each what was done and checked, what you chose where their words left it open, what is still open, and what you offer next."
 
 // The model-facing refusal until it records what it understood.
 var errHarnessIntentPlanRequired = errors.New("write what you understood first: work_plan's goal and done")

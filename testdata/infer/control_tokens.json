@@ -1,0 +1,120 @@
+{
+ "note": "The added tokens of each model's tokenizer, as its maker publishes them, and the marks that its calls are written in, which are no tokens. 'left' stay as they are, and 'why' says why. The names of the models that a manifest lists are its own. NVIDIA's Bolt has Gemma 4's tokenizer.",
+ "models": [
+  {
+   "models": [
+    "gemma-4-e2b",
+    "gemma-4-e4b"
+   ],
+   "tokens": [
+    "<pad>",
+    "<eos>",
+    "<bos>",
+    "<unk>",
+    "<mask>",
+    "<|tool>",
+    "<tool|>",
+    "<|tool_call>",
+    "<tool_call|>",
+    "<|tool_response>",
+    "<tool_response|>",
+    "<|\"|>",
+    "<|think|>",
+    "<|channel>",
+    "<channel|>",
+    "<|turn>",
+    "<turn|>",
+    "<|image>",
+    "<|audio>",
+    "<|image|>",
+    "<|audio|>",
+    "<image|>",
+    "<audio|>",
+    "<|video|>"
+   ],
+   "marks": [],
+   "left": [
+    "<mask>"
+   ],
+   "why": "a drawing in SVG has it, and it marks nothing in a conversation"
+  },
+  {
+   "models": [
+    "qwen3.5-2b",
+    "qwen3.5-4b",
+    "qwen3-4b"
+   ],
+   "tokens": [
+    "<|endoftext|>",
+    "<|im_start|>",
+    "<|im_end|>",
+    "<|object_ref_start|>",
+    "<|object_ref_end|>",
+    "<|box_start|>",
+    "<|box_end|>",
+    "<|quad_start|>",
+    "<|quad_end|>",
+    "<|vision_start|>",
+    "<|vision_end|>",
+    "<|vision_pad|>",
+    "<|image_pad|>",
+    "<|video_pad|>",
+    "<tool_call>",
+    "</tool_call>",
+    "<|fim_prefix|>",
+    "<|fim_middle|>",
+    "<|fim_suffix|>",
+    "<|fim_pad|>",
+    "<|repo_name|>",
+    "<|file_sep|>",
+    "<tool_response>",
+    "</tool_response>",
+    "<think>",
+    "</think>"
+   ],
+   "marks": [
+    "<function=",
+    "</function>",
+    "<parameter=",
+    "</parameter>"
+   ],
+   "left": [],
+   "why": ""
+  },
+  {
+   "models": [
+    "nemotron-labs-dory2.0-4b"
+   ],
+   "tokens": [
+    "<unk>",
+    "<s>",
+    "</s>",
+    "[INST]",
+    "[/INST]",
+    "[AVAILABLE_TOOLS]",
+    "[/AVAILABLE_TOOLS]",
+    "[TOOL_RESULTS]",
+    "[/TOOL_RESULTS]",
+    "[TOOL_CALLS]",
+    "<|im_start|>",
+    "<|im_end|>",
+    "<think>",
+    "</think>",
+    "<tool_call>",
+    "</tool_call>",
+    "<tool_response>",
+    "</tool_response>",
+    "<SPECIAL_18>",
+    "<SPECIAL_999>"
+   ],
+   "marks": [
+    "<function=",
+    "</function>",
+    "<parameter=",
+    "</parameter>"
+   ],
+   "left": [],
+   "why": ""
+  }
+ ]
+}

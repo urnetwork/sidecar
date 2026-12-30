@@ -15,6 +15,9 @@ import (
 // Only the receiving harness stamps a verified person's own message.
 const harnessPersonMember = "personMessage"
 
+// On a message that the Harness itself steers its agent with.
+const harnessNoteMember = "harnessNote"
+
 // A source id points at a message in this run. Only text enters the summary.
 type harnessPersonMessage struct {
 	id   string

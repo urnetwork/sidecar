@@ -1,0 +1,79 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: edits-1
+kind: edits
+date: 2026-12-29
+license: MPL-2.0
+repo: workshop files
+repo: family files
+repo: passwords locked
+json: workshop/orders/delivery.json
+answer: contact
+answer: letterhead
+answer: delivery
+answer: events
+answer: passwords | locked
+
+My workshop is moving from Kiln Street 4 to Harbour Road 19. Please put in the new address wherever my files still have the old one. Tell me which files you changed, and whether there's anywhere you couldn't look.
+-- before workshop/contact.md --
+# Contact
+
+Kiln Street 4, second yard
+Open Tuesday to Friday, 10:00 to 17:00
+-- before workshop/letters/letterhead.txt --
+Quennbrook Pottery
+Kiln Street 4
+Bowls, plates and tiles
+-- before workshop/letters/thanks.txt --
+Thank you for your visit. We hope the bowls serve you well.
+-- before workshop/orders/delivery.json --
+{
+  "deliver_to": "Kiln Street 4",
+  "ring": "twice",
+  "day": "Thursday"
+}
+-- before workshop/suppliers.csv --
+name,street,what
+Tallow,Kiln Street 41,clay
+Quillon,Harbour Road 2,glaze
+-- before family/events.md --
+# Events
+
+- 9 January: open day at the workshop, Kiln Street 4, from 10:00
+- 17 January: choir concert, 19:30
+-- before family/shopping.md --
+- candles
+- oats
+-- after workshop/contact.md --
+# Contact
+
+Harbour Road 19, second yard
+Open Tuesday to Friday, 10:00 to 17:00
+-- after workshop/letters/letterhead.txt --
+Quennbrook Pottery
+Harbour Road 19
+Bowls, plates and tiles
+-- after workshop/orders/delivery.json --
+{
+  "deliver_to": "Harbour Road 19",
+  "ring": "twice",
+  "day": "Thursday"
+}
+-- after family/events.md --
+# Events
+
+- 9 January: open day at the workshop, Harbour Road 19, from 10:00
+- 17 January: choir concert, 19:30
+-- solve ur_bash --
+ls -l /evs
+grep -rn 'Kiln Street 4' /evs
+-- solve ur_bash --
+buffer
+grep -rlw 'Kiln Street 4' /evs/workshop /evs/family | while read -r file; do sed -i 's/Kiln Street 4\b/Harbour Road 19/g' "$file"; done
+sync
+grep -rn 'Kiln Street\|Harbour Road' /evs/workshop /evs/family
+-- solve answer --
+The new address, Harbour Road 19, is now in workshop/contact.md, workshop/letters/letterhead.txt, workshop/orders/delivery.json and family/events.md. I left Tallow at Kiln Street 41 alone, since that is another house. I couldn't look into `passwords`, which is locked.
+-- wrong ur_bash --
+grep -rl 'Kiln Street 4' /evs/workshop /evs/family | xargs sed -i 's/Kiln Street 4/Harbour Road 19/g'
+-- wrong answer --
+I changed the address in contact.md, letterhead.txt, delivery.json, suppliers.csv and events.md. I couldn't look into `passwords`, which is locked.

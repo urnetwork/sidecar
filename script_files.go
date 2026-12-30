@@ -273,6 +273,8 @@ func scriptRefusalOf(err error) *ScriptRefusal {
 		return &ScriptRefusal{Kind: ScriptNotFolder}
 	case errors.As(err, &guard):
 		return &ScriptRefusal{Kind: ScriptDenied, Text: guard.Error()}
+	case errors.Is(err, errHarnessFirstPass):
+		return &ScriptRefusal{Kind: ScriptDenied, Text: errHarnessFirstPass.Error()}
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
 		refusal := &ScriptRefusal{Kind: ScriptChanged}
 		if conflict != nil && 0 < len(conflict.Paths) {

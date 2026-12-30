@@ -8,11 +8,48 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode"
 )
 
+// The strong prompt's sentence, which agent_launch says too.
 const harnessBatchReminder = "Make the calls that don't depend on each other in one response."
+
+// What the reminder says after three reads in a row that didn't need one another. A read of one file each has a better way
+// than three calls at once, where the agent has a shell.
+const (
+	harnessBatchNote      = "[sidecar] Your last 3 calls didn't need one another. Make such calls together, in one response."
+	harnessBatchFilesNote = "[sidecar] Your last 3 calls read one file each. One call reads several: cat "
+)
+
+// The reminder for messages that end with three such reads. It holds the three paths only where they are plain names.
+func (self *harnessAgent) batchNote(messages []*HarnessPiMessage) string {
+	_, _, scripts := self.toolSet.tool(HarnessToolUrBash)
+	_, _, commands := self.toolSet.tool(harnessToolBash)
+	if !scripts && !commands {
+		return harnessBatchNote
+	}
+	paths := []string{}
+	for _, message := range messages[max(0, len(messages)-6):] {
+		for _, call := range message.ToolCalls() {
+			read := struct {
+				Path   string          `json:"path"`
+				Offset json.RawMessage `json:"offset"`
+				Limit  json.RawMessage `json:"limit"`
+			}{}
+			if call.Name != "read" || json.Unmarshal(call.recordedArguments(), &read) != nil || read.Offset != nil || read.Limit != nil ||
+				!self.run.plainName(read.Path) || slices.Contains(paths, read.Path) || !scripts && isEvsPlaceText(read.Path) {
+				return harnessBatchNote
+			}
+			paths = append(paths, read.Path)
+		}
+	}
+	if len(paths) != 3 {
+		return harnessBatchNote
+	}
+	return harnessBatchFilesNote + strings.Join(paths, " ")
+}
 
 // Keep paths, ids and ordinary words recognizable in both JSON strings and
 // free text. Copies never outlive this comparison.
@@ -117,7 +154,8 @@ func (self *harnessAgent) deliverBatchReminder(ctx context.Context, messages *[]
 	self.stateLock.Unlock()
 	now := self.harness.clock.Now()
 	const kind = harnessBatchReminderCustomType
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, harnessBatchReminder, false)
+	text := self.batchNote(*messages)
+	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, text, false)
 	untrusted := self.run.Tainted()
 	if err := self.journalWith(ctx, entry, nil, untrusted, "batch reminder"); err != nil {
 		self.harness.log.Warningf("[harness]a batching reminder was not journaled: %v", err)
@@ -127,5 +165,5 @@ func (self *harnessAgent) deliverBatchReminder(ctx context.Context, messages *[]
 	self.stateLock.Lock()
 	self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: tokens})
 	self.stateLock.Unlock()
-	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, harnessBatchReminder, false, nil, now.UnixMilli()).journaledAs(entry, untrusted), messages)
+	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, text, false, nil, now.UnixMilli()).journaledAs(entry, untrusted), messages)
 }

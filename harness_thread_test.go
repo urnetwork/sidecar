@@ -216,7 +216,7 @@ func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	if !harnessThreadTestRequestHolds(requests[1], followUp) || harnessThreadTestRequestHolds(requests[0], "Before you finish, 2") {
 		t.Fatal("the second call does not carry the follow-up")
 	}
-	if !harnessThreadTestRequestHolds(requests[0], "Before you finish, account for what you leave.") {
+	if !harnessThreadTestRequestHolds(requests[0], "Before you finish, account for what you leave") {
 		t.Fatal("the strong harness's prompt lacks the taught paragraph")
 	}
 	work, err := world.world.harness.WorkState(world.agent.Id(), world.agent.Run().Id())
@@ -326,7 +326,7 @@ func TestThreadEndCheckWeakFilesItselfWithoutAFollowUp(t *testing.T) {
 	if len(requests) != 1 {
 		t.Fatalf("%d model calls: a weak harness gets no follow-up", len(requests))
 	}
-	if harnessThreadTestRequestHolds(requests[0], "Before you finish, account for what you leave.") {
+	if harnessThreadTestRequestHolds(requests[0], "Before you finish, account for what you leave") {
 		t.Fatal("a weak harness got the taught paragraph")
 	}
 	counted := world.counted(t)

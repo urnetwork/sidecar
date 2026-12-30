@@ -421,11 +421,11 @@ func inferFreshToolCallId() string {
 }
 
 // What a conversation of params' call in mode opens with, without its earlier turns.
-func inferEngineConfigOf(params *inferEngineGenerateParams, system string, mode inferEngineMode) (*inferEngineConversationConfig, error) {
-	config := &inferEngineConversationConfig{System: system, Mode: mode, Thinking: params.Effort != InferEffortOff, Sampling: params.Sampling}
+func inferEngineConfigOf(params *inferEngineGenerateParams, pool *inferEnginePool, system string, mode inferEngineMode) (*inferEngineConversationConfig, error) {
+	config := &inferEngineConversationConfig{Template: pool.template, System: system, Mode: mode, Thinking: params.Effort != InferEffortOff, Sampling: params.Sampling}
 	switch mode {
 	case inferEngineModeTools:
-		tools, err := inferEngineToolsJson(params.Tools)
+		tools, err := inferEngineToolsJson(params.Tools, pool.defuser)
 		if err != nil {
 			return nil, err
 		}
@@ -452,19 +452,19 @@ func (self *inferEngineHelper) begin(running *inferEngineRunning, instance *infe
 }
 
 // Runs one turn of a generate on instance as config has it, giving each event to emit, and answers it. The conversation
-// is continued where the instance holds key's of config with exactly these earlier turns, and opened from them otherwise.
-// A turn that fails or is stopped closes its conversation, never to be reused (#2807).
+// goes on where the instance holds the first of these turns (infer_engine_continue.go), and is opened from them
+// otherwise. A turn that fails or is stopped closes its conversation, never to be reused (#2807).
 func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *inferEngineInstance, params *inferEngineGenerateParams,
 	config *inferEngineConversationConfig, history []*inferEngineMessage, last *inferEngineMessage, emit func(event *InferEvent)) (*inferEngineTurn, error) {
-	message, err := json.Marshal(last)
+	turns := slices.Concat(history, []*inferEngineMessage{last})
+	message, err := instance.next(params.Conversation, config, turns)
 	if err != nil {
 		return nil, err
 	}
-	historyHash, err := inferEngineHistoryHash(config, history)
-	if err != nil {
-		return nil, err
-	}
-	if instance.conversation == nil || instance.key != params.Conversation || instance.history != historyHash {
+	if message == nil {
+		if message, err = json.Marshal(last); err != nil {
+			return nil, err
+		}
 		instance.closeConversation()
 		if 0 < len(history) {
 			config.History, err = json.Marshal(history)
@@ -481,7 +481,7 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 	}
 	args := &inferEngineSendArgs{MaxOutput: params.MaxOutput}
 	if config.Mode == inferEngineModeTools {
-		args.ToolChoice = params.ToolChoice
+		args.ToolChoice = instance.defuser.text(params.ToolChoice)
 	}
 	if !running.sending(instance.conversation) {
 		instance.closeConversation()
@@ -504,7 +504,7 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 			turn.message.ToolCalls = append(turn.message.ToolCalls, &inferEngineFunctionCall{
 				Id:       id,
 				Type:     "function",
-				Function: inferEngineFunctionCallBody{Name: call.Name, Arguments: inferEngineArguments(arguments)},
+				Function: inferEngineFunctionCallBody{Name: instance.defuser.text(call.Name), Arguments: instance.defuser.arguments(arguments)},
 			})
 			emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: call.Name}})
 			emit(&InferEvent{Kind: InferEventToolCallArgs, ToolCall: &InferToolCall{Id: id, Arguments: arguments}})
@@ -517,10 +517,13 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 		return nil, err
 	}
 	if 0 < text.Len() {
-		turn.message.Content = []*inferEngineContentPart{{Type: "text", Text: text.String()}}
+		// as the next call brings it back, where a control token that the model wrote as text is broken
+		turn.message.Content = []*inferEngineContentPart{{Type: "text", Text: instance.defuser.text(text.String())}}
 	}
-	// the conversation now holds the earlier turns, the message sent and the answer
-	instance.history, err = inferEngineHistoryHash(config, slices.Concat(history, []*inferEngineMessage{last, turn.message}))
+	// the conversation now holds every turn and the answer
+	turns = append(turns, turn.message)
+	instance.turnCount = len(turns)
+	instance.history, err = inferEngineHistoryHash(config, turns)
 	if err != nil {
 		instance.closeConversation()
 		return nil, err
@@ -561,10 +564,6 @@ func (self *inferEngineHelper) stream(ctx context.Context, params *inferEngineGe
 // The body of a generate: its turns on an engine it holds until it returns, their events given to emit as they come,
 // and their usage, or why it failed.
 func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGenerateParams, running *inferEngineRunning, emit func(event *InferEvent)) (*InferUsage, error) {
-	system, history, last, err := inferEngineConversationOf(params.Messages)
-	if err != nil {
-		return nil, newInferError(InferErrorEngineFailed, "the conversation does not convert: %s", err)
-	}
 	pool := func() *inferEnginePool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -572,6 +571,10 @@ func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGener
 	}()
 	if pool == nil {
 		return nil, newInferError(InferErrorEngineFailed, "no engine of handle %d", params.Handle)
+	}
+	system, history, last, err := inferEngineConversationOf(params.Messages, pool.defuser)
+	if err != nil {
+		return nil, newInferError(InferErrorEngineFailed, "the conversation does not convert: %s", err)
 	}
 	inferEngineMarkTurns(params.RunMark, slices.Concat(history, []*inferEngineMessage{last}))
 	mode := inferEngineModePlain
@@ -581,7 +584,7 @@ func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGener
 	case params.Schema != nil:
 		mode = inferEngineModeSchema
 	}
-	config, configErr := inferEngineConfigOf(params, system, mode)
+	config, configErr := inferEngineConfigOf(params, pool, system, mode)
 	opening := [sha256.Size]byte{}
 	if configErr == nil {
 		opening, configErr = inferEngineOpeningHash(config)
@@ -612,7 +615,7 @@ func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGener
 	}
 	if schemaAfter && !turn.called {
 		// the model answered without a tool, so the answer is the schema's, on a final turn
-		config, err := inferEngineConfigOf(params, system, inferEngineModeSchema)
+		config, err := inferEngineConfigOf(params, pool, system, inferEngineModeSchema)
 		if err != nil {
 			return nil, err
 		}

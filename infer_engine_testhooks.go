@@ -130,6 +130,11 @@ func (self *inferEngineFixtureConversation) send(message json.RawMessage, args *
 	return &usage, nil
 }
 
+// See inferEngineConversation. Each message is the script's to answer, so none is made of several.
+func (self *inferEngineFixtureConversation) joined(turns []*inferEngineMessage) (json.RawMessage, error) {
+	return nil, errInferEngineTurnsUnfit
+}
+
 // See inferEngineConversation. Safe to call again.
 func (self *inferEngineFixtureConversation) cancel() {
 	self.cancelOnce.Do(func() { close(self.canceled) })

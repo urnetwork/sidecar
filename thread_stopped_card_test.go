@@ -25,7 +25,7 @@ func TestThreadStoppedCardRecoversOnlyTheExactCanceledQuestion(t *testing.T) {
 		return harnessQuestionEntryIdentity{Key: "entry", NodeId: NewId(), ItemSha256: [32]byte{1}, ChainSha256: [32]byte{2}}
 	}
 	doc := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion, Prompt: harnessQuestionPromptPosition{Entry: entry(), Order: 1},
-		Records: []harnessQuestionRecord{{Turn: entry(), TurnCount: 1, CallId: "question", Request: *request, Resolution: request.recommend(at, HarnessQuestionCanceled)}}}
+		Records: []harnessQuestionRecord{{Turn: entry(), TurnCount: 1, CallId: "question", Request: *request, Resolution: request.resolution(at, HarnessQuestionCanceled)}}}
 	harness.threads.questionStopped(request)
 	agent.threadsLeftOpen(nil, &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true})
 	thread := world.counted(t)["Which cache size?"]
@@ -84,7 +84,8 @@ func TestThreadStoppedCardRecoversOnlyTheExactCanceledQuestion(t *testing.T) {
 	if err := harness.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err == nil {
 		t.Fatal("already resolved question")
 	}
-	doc.Records[0].Resolution = request.recommend(at, HarnessQuestionCanceled)
+	// nobody answered in time, so nothing was decided
+	doc.Records[0].Resolution = request.unanswered(at, HarnessQuestionTimeout)
 	doc.Records[0].Request.Questions[1].Options[0].Preview = "Changed preview"
 	save()
 	if err := harness.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err == nil {

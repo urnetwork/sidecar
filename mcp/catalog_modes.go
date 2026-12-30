@@ -234,8 +234,8 @@ var mcpCatalogAgentRows = []*mcpCatalogAgentRow{
 			"destinations, content, DNS queries or IP addresses.",
 		input: mcpCatalogObject(map[string]*jsonschema.Schema{
 			"key":  mcpCatalogString("an agent key's id; omitted, the calling key's, or every key's for a role that sees charges"),
-			"from": mcpCatalogString("the first UTC day, YYYY-MM-DD"),
-			"to":   mcpCatalogString("the last UTC day, YYYY-MM-DD"),
+			"from": mcpCatalogString("the first UTC day, like 2026-03-14"),
+			"to":   mcpCatalogString("the last UTC day, like 2026-03-14"),
 		}),
 	},
 	{

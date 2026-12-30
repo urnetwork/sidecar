@@ -160,6 +160,35 @@
           "index_sha256": "a2e8cbe501109cdaf1c8b4d75474b597c59a8f188644e0a0150ff1fbdc25590d"
         }
       ],
+      "template": {
+        "name": "gemma-4.jinja",
+        "sha256": "572707bbee3074d3c033306e502d6b812e76136268fd2c96b705ea55d7a3038f"
+      },
+      "control_tokens": [
+        "<pad>",
+        "<eos>",
+        "<bos>",
+        "<unk>",
+        "<|tool>",
+        "<tool|>",
+        "<|tool_call>",
+        "<tool_call|>",
+        "<|tool_response>",
+        "<tool_response|>",
+        "<|\"|>",
+        "<|think|>",
+        "<|channel>",
+        "<channel|>",
+        "<|turn>",
+        "<turn|>",
+        "<|image>",
+        "<|audio>",
+        "<|image|>",
+        "<|audio|>",
+        "<image|>",
+        "<audio|>",
+        "<|video|>"
+      ],
       "decode_rates": [
         {
           "device": "Galaxy S26 Ultra",
@@ -206,6 +235,35 @@
           "sha256": "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d",
           "index_sha256": "e204cf823eeafb45e197bb39a2ae102e3c65c5cb9b80bd7a621d63ded7f5fb3b"
         }
+      ],
+      "template": {
+        "name": "gemma-4.jinja",
+        "sha256": "572707bbee3074d3c033306e502d6b812e76136268fd2c96b705ea55d7a3038f"
+      },
+      "control_tokens": [
+        "<pad>",
+        "<eos>",
+        "<bos>",
+        "<unk>",
+        "<|tool>",
+        "<tool|>",
+        "<|tool_call>",
+        "<tool_call|>",
+        "<|tool_response>",
+        "<tool_response|>",
+        "<|\"|>",
+        "<|think|>",
+        "<|channel>",
+        "<channel|>",
+        "<|turn>",
+        "<turn|>",
+        "<|image>",
+        "<|audio>",
+        "<|image|>",
+        "<|audio|>",
+        "<image|>",
+        "<audio|>",
+        "<|video|>"
       ],
       "decode_rates": [
         {

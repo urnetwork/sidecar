@@ -128,6 +128,13 @@ type HarnessSettings struct {
 	WeakLoopRepeatCount int
 	// Continuations of a cut final answer per prompt. Non-positive allows none.
 	AnswerContinuationCount int
+	// How often a prompt's end is told what stands open by the run's own record (harness_run_end.go): 1. Zero never.
+	EndFactsCount int `settings:"zero"`
+	// The messages that a run gets once a guard has ended it, to say where it stands, with none of its calls run: 1. Zero
+	// ends it without a word.
+	GuardAnswerCount int `settings:"zero"`
+	// The changed files that a prompt's end names to its person: 10. Zero names none.
+	EndChangedCount int `settings:"zero"`
 	// Total verification attempts, including the first. Below one gives only the initial check.
 	CheckAttemptCount int
 	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
@@ -181,6 +188,8 @@ type HarnessSettings struct {
 	NoProgressTurnCount     int
 	WeakNoProgressTurnCount int
 	ProgressHistoryCount    int
+	// The most files that the status line names of those that the session changed. The others are counted.
+	MeterChangedCount int
 	// Maximum file cards an agent can request through ur open, which only lists matches.
 	OpenCardCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
@@ -241,6 +250,15 @@ type HarnessSettings struct {
 	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile, with
 	// skill_read, so an agent on it reads the area skills its system message lists (DESIGN-COMPUTE §20.9; QD-1869).
 	SmallToolNames []string
+	// What the small set gains where the agent's model runs on this device (harness_local_text.go): ur_bash, the network's
+	// files as bash knows them, and evs_repos, which alone gives the address that git clones. Empty adds nothing.
+	LocalToolNames []string
+	// Where it names any, all the tools of an agent on a model of this device: a small model takes the first tool that
+	// sounds right, so it is given few that don't overlap. Without work_plan among them its changes wait for no plan.
+	LocalOnlyToolNames []string
+	// The text on ur in the system text of an agent on a model of this device that has ur_bash: skill_standing_local.md.
+	// Empty leaves it out.
+	LocalStandingText string
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), and in a message with sections no more
 	// than they leave of the item, so a message journals within it (harnessPiSystemToolRuns). A run's start or a historical strength change that declares more journals the rest in system messages that
@@ -294,8 +312,8 @@ type HarnessSettings struct {
 	NearestPathEntryCount int
 	// Return immediately after asking an attended question. Disable for models that need the answer in the tool result.
 	AskAndContinue bool
-	// How long an attended question waits before using the recommendation, where its program names no time of its own
-	// (Program.QuestionTimeout). Zero waits until an answer or stop.
+	// How long an attended question waits before the run goes on with nothing decided, where its program names no time of
+	// its own (Program.QuestionTimeout). Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
 	// The most ask_person calls one prompt makes in strong harness (§33.5): 3, unless the bench sets another (§33.12).
 	// A call past it is refused.
@@ -583,11 +601,15 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ClearingErrorByteCount:       1024,
 		ClearingMinimumFraction:      0.25,
 		ProgressHistoryCount:         1024,
+		MeterChangedCount:            3,
 		LoopRepeatCount:              3,
 		WeakLoopRepeatCount:          5,
 		NoProgressTurnCount:          10,
 		WeakNoProgressTurnCount:      30,
 		AnswerContinuationCount:      2,
+		EndFactsCount:                1,
+		GuardAnswerCount:             1,
+		EndChangedCount:              10,
 		CheckAttemptCount:            3,
 		CheckEvidenceByteCount:       4096,
 		CheckParseCount:              8,
@@ -632,6 +654,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolSkillFind, HarnessToolThreadFile, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop, HarnessToolReportProblem,
 		},
+		LocalToolNames:         []string{HarnessToolUrBash, HarnessToolEvsRepos},
+		LocalStandingText:      SkillStandingLocalText(),
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
 		ToolsLoadNameByteCount: 128,
@@ -770,6 +794,17 @@ type HarnessSituationSettings struct {
 	DeviceLabelByteCount int `settings:"zero"`
 	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
 	CommitCount int `settings:"zero"`
+	// The person's repositories that the note names to an agent on a model of this device: 30, and as many bytes of them as
+	// RepoByteCount. Zero leaves them out.
+	RepoCount     int `settings:"zero"`
+	RepoByteCount int `settings:"zero"`
+	// What the note says is in them: of the first RepoFilesCount, 8, up to RepoFilesNameCount names each, 6, in
+	// RepoFilesByteCount bytes together, 400. A prompt waits RepoFilesTimeout at most to learn it, 2 seconds. Zero of any
+	// leaves it out.
+	RepoFilesCount     int           `settings:"zero"`
+	RepoFilesNameCount int           `settings:"zero"`
+	RepoFilesByteCount int           `settings:"zero"`
+	RepoFilesTimeout   time.Duration `settings:"zero"`
 }
 
 // The note's defaults, which are also its ceilings.
@@ -780,6 +815,12 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
+		RepoCount:            30,
+		RepoByteCount:        1200,
+		RepoFilesCount:       8,
+		RepoFilesNameCount:   6,
+		RepoFilesByteCount:   400,
+		RepoFilesTimeout:     2 * time.Second,
 	}
 }
 

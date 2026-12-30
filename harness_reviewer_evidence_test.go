@@ -392,8 +392,8 @@ func TestHarnessReviewMeter(t *testing.T) {
 		t.Fatalf("second check %q %v", second, err)
 	}
 	meter := agent.settleMeter(t.Context(), &harnessResponseUsage{Billing: harnessMeterLocal, ContextWindow: 200_000}, 1)
-	if strings.Contains(meter.Text(), "reviewer") || !strings.HasSuffix(meter.PersonText(), "\nreviewer 2 checks, $0.24") {
-		t.Fatalf("the worker reads %q, the person %q", meter.Text(), meter.PersonText())
+	if strings.Contains(meter.ModelText(), "reviewer") || !strings.HasSuffix(meter.PersonText(), "\nreviewer 2 checks, $0.24") {
+		t.Fatalf("the worker reads %q, the person %q", meter.ModelText(), meter.PersonText())
 	}
 }
 

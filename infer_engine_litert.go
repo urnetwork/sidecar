@@ -91,6 +91,7 @@ type inferEngineLiteRtApi struct {
 	thinkingConfigDelete          func(config uintptr)
 	conversationConfigCreate      func(out *uintptr) int32
 	conversationConfigSetSession  func(config uintptr, sessionConfig uintptr) int32
+	conversationConfigSetTemplate func(config uintptr, template string) int32
 	conversationConfigSetSystem   func(config uintptr, contentJson string) int32
 	conversationConfigSetMessages func(config uintptr, messagesJson string) int32
 	conversationConfigSetTools    func(config uintptr, toolsJson string) int32
@@ -148,6 +149,7 @@ func (self *inferEngineLiteRtApi) symbols() []inferEngineLiteRtSymbolOf {
 		{name: "litert_lm_thinking_config_delete", function: &self.thinkingConfigDelete},
 		{name: "litert_lm_conversation_config_create", function: &self.conversationConfigCreate},
 		{name: "litert_lm_conversation_config_set_session_config", function: &self.conversationConfigSetSession},
+		{name: "litert_lm_conversation_config_set_prompt_template", function: &self.conversationConfigSetTemplate},
 		{name: "litert_lm_conversation_config_set_system_message", function: &self.conversationConfigSetSystem},
 		{name: "litert_lm_conversation_config_set_messages", function: &self.conversationConfigSetMessages},
 		{name: "litert_lm_conversation_config_set_tools", function: &self.conversationConfigSetTools},
@@ -417,6 +419,13 @@ func (self *inferEngineLiteRtModel) create(config *inferEngineConversationConfig
 	}); err != nil {
 		return nil, err
 	}
+	if config.Template != "" {
+		if err := api.do("litert_lm_conversation_config_set_prompt_template", func() int32 {
+			return api.conversationConfigSetTemplate(conversationConfig, config.Template)
+		}); err != nil {
+			return nil, err
+		}
+	}
 	if config.System != "" {
 		// the message's content alone
 		system, err := json.Marshal([]*inferEngineContentPart{{Type: "text", Text: config.System}})
@@ -463,7 +472,7 @@ func (self *inferEngineLiteRtModel) create(config *inferEngineConversationConfig
 	}); err != nil {
 		return nil, err
 	}
-	return &inferEngineLiteRtConversation{model: self, conversation: conversation, schema: string(config.Schema)}, nil
+	return &inferEngineLiteRtConversation{model: self, conversation: conversation, template: config.Template, schema: string(config.Schema)}, nil
 }
 
 // Gives conversationConfig the call's temperature and top-p, each the model's usual one where the call names the other
@@ -514,6 +523,8 @@ func (self *inferEngineLiteRtModel) close() {
 type inferEngineLiteRtConversation struct {
 	model        *inferEngineLiteRtModel
 	conversation uintptr
+	// what it was opened with
+	template string
 	// schema mode: the JSON schema each answer follows
 	schema string
 	// a copy of an opening that was sent nothing yet, and about how many tokens it has that an earlier call read
@@ -663,6 +674,59 @@ func (self *inferEngineLiteRtConversation) close() {
 	self.model.api.conversationDelete(self.conversation)
 }
 
+// See inferEngineConversation. The library takes one message a send and no list of them. So the text of all the turns, as
+// the engine itself renders them, is sent as one message's, the marks between the turns in it, and is held against what a
+// conversation of their own would read. The person's texts alone go this way: any other turn starts and ends otherwise.
+func (self *inferEngineLiteRtConversation) joined(turns []*inferEngineMessage) (json.RawMessage, error) {
+	if slices.ContainsFunc(turns, func(turn *inferEngineMessage) bool {
+		return turn.Role != string(InferRoleUser) || slices.ContainsFunc(turn.Content, func(part *inferEngineContentPart) bool { return part.Type != "text" })
+	}) {
+		return nil, errInferEngineTurnsUnfit
+	}
+	rendered := func(turns ...*inferEngineMessage) (string, error) {
+		config := &inferEngineConversationConfig{Template: self.template, Mode: inferEngineModePlain}
+		last, err := json.Marshal(turns[len(turns)-1])
+		if err != nil {
+			return "", err
+		}
+		if 1 < len(turns) {
+			if config.History, err = json.Marshal(turns[:len(turns)-1]); err != nil {
+				return "", err
+			}
+		}
+		conversation, err := self.model.create(config)
+		if err != nil {
+			return "", err
+		}
+		defer conversation.close()
+		return conversation.render(last)
+	}
+	probe, err := rendered(inferEngineLiteRtUserTurn(inferEngineLiteRtProbe))
+	if err != nil {
+		return nil, err
+	}
+	before, after, _ := strings.Cut(probe, inferEngineLiteRtProbe)
+	whole, err := rendered(turns...)
+	if err != nil {
+		return nil, err
+	}
+	text, begins := strings.CutPrefix(whole, before)
+	text, ends := strings.CutSuffix(text, after)
+	if !begins || !ends {
+		return nil, errInferEngineTurnsUnfit
+	}
+	message, err := inferEngineLiteRtUserMessage(text)
+	if err != nil {
+		return nil, err
+	}
+	if read, err := self.render(message); err != nil {
+		return nil, err
+	} else if read != whole {
+		return nil, errInferEngineTurnsUnfit
+	}
+	return message, nil
+}
+
 // The text the model would read were message sent now: for a conversation that was sent nothing, all of it from its start.
 func (self *inferEngineLiteRtConversation) render(message json.RawMessage) (string, error) {
 	var text *byte
@@ -682,7 +746,7 @@ func (self *inferEngineLiteRtConversation) clone(schema string) (*inferEngineLit
 	}); err != nil {
 		return nil, err
 	}
-	return &inferEngineLiteRtConversation{model: self.model, conversation: conversation, schema: schema}, nil
+	return &inferEngineLiteRtConversation{model: self.model, conversation: conversation, template: self.template, schema: schema}, nil
 }
 
 // An opening in LiteRT-LM v0.21.0, whose C API reads no opening on its own: a conversation reads its system text and tools
@@ -715,8 +779,13 @@ type inferEngineLiteRtOpening struct {
 const inferEngineLiteRtProbe = "QZPROBEZQ"
 
 // A message of the person's with text.
+func inferEngineLiteRtUserTurn(text string) *inferEngineMessage {
+	return &inferEngineMessage{Role: string(InferRoleUser), Content: []*inferEngineContentPart{{Type: "text", Text: text}}}
+}
+
+// The same as the library takes it.
 func inferEngineLiteRtUserMessage(text string) (json.RawMessage, error) {
-	return json.Marshal(&inferEngineMessage{Role: string(InferRoleUser), Content: []*inferEngineContentPart{{Type: "text", Text: text}}})
+	return json.Marshal(inferEngineLiteRtUserTurn(text))
 }
 
 // See inferEngineModel.

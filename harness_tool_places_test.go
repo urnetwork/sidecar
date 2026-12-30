@@ -164,6 +164,10 @@ func TestWhatOneHarnessToolAnswersTheOthersTake(t *testing.T) {
 			}
 		}
 		for id, text := range call(calls) {
+			if strings.Contains(text, ErrEvsDeleteFolder.Error()) {
+				// the address was understood, and a folder isn't what a deletion takes
+				continue
+			}
 			for _, refused := range []string{"outside the workspace", "/evs is your person's network", "no repository has this name", "more than one repository",
 				"which repository?", "names two places", "name two places", "path is names joined", "address is another network's", "Arguments ", "the arguments do not read", " takes "} {
 				if strings.Contains(text, refused) {
