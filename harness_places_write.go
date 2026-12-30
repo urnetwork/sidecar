@@ -77,6 +77,9 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	}
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
 	place, err := harnessPlaceFile(places, network, path)
+	if edit == nil && errors.Is(err, ErrRepoNameUnknown) {
+		err = refusalSaying(ErrRepoNameUnknown, err.Error()+". Only your person makes a new one: ask them for it")
+	}
 	if err != nil {
 		return nil, harnessDesignCheckedError(network, err)
 	}
