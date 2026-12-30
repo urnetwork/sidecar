@@ -776,7 +776,9 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 				// nobody takes the island over any more
 				return nil, "", false
 			}
-			if err != nil || !record.StoreLeft {
+			// a storage that went from here to our servers is another device's once it went on from there: this device only
+			// cleans up what is left of it
+			if err != nil || !record.StoreLeft && !self.hostedRepos().goesOnward() {
 				return answer(thisId)
 			}
 		}

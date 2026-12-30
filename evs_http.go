@@ -1178,7 +1178,11 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	}
 	response, err := sendByRepo(ctx, endpoint.repoRoute, call.repoId, func(hosted bool) (*evsHttpResponse, error) {
 		if hosted {
-			return self.sendHosted(ctx, call, endpoint.repoRoute)
+			response, err := self.sendHosted(ctx, call, endpoint.repoRoute)
+			if endpoint.observeStoreMove != nil && endpoint.repoRoute.wentOn(err) {
+				endpoint.observeStoreMove(err)
+			}
+			return response, err
 		}
 		return self.sendTo(ctx, call, endpoint)
 	})
