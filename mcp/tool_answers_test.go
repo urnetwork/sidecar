@@ -1,8 +1,8 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_testhooks
 
-// SKL-20. Every answer that a test of this package gets from a tool is held to the one written form of each thing. The tests
-// below hold every tool of the daemon's catalog to it, over the made-up data of the tool's own tests, and hand what each
-// tool answers to each one that takes such a thing.
+// SKL-20. Every tool of the daemon's catalog is held to the one written form of each thing, over the made-up data of the
+// tool's own tests, and what each tool answers is handed to each one that takes such a thing. Tests that install the test
+// hooks can't run inside another, so a build with them has no part in it.
 
 package mcp
 
@@ -11,7 +11,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -19,62 +18,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
-
-// The members whose own meaning keeps another form.
-var testMcpToolForms = sidecartest.NewToolForms(map[string]string{
-	"mail_read data.attachments.link": "a file in a message is a resource of MCP",
-	"* resource":                      "a resource of MCP, which holds an answer that is too long, is read by its own address",
-})
-
-// One call that a tool answered, with the session it was made in.
-type testAnsweredCall struct {
-	server    *McpServer
-	hello     *sidecar.DaemonHello
-	tool      string
-	arguments map[string]any
-	answer    []byte
-}
-
-// The answered calls, kept only where a test asks for them.
-var testAnsweredCalls struct {
-	stateLock sync.Mutex
-	kept      bool
-	calls     []*testAnsweredCall
-}
-
-// Holds one answer to the standard, and keeps the call where a test wants it.
-func (self *testMcpConn) holdAnswer(params any, response *testMcpResponse) {
-	self.t.Helper()
-	encoded, err := json.Marshal(params)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	call := struct {
-		Name      string         `json:"name"`
-		Arguments map[string]any `json:"arguments"`
-	}{}
-	result := struct {
-		StructuredContent json.RawMessage `json:"structuredContent"`
-		Content           []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}{}
-	if json.Unmarshal(encoded, &call) != nil || json.Unmarshal(response.Result, &result) != nil {
-		return
-	}
-	answer := []byte(result.StructuredContent)
-	if len(answer) == 0 && len(result.Content) != 0 {
-		answer = []byte(result.Content[0].Text)
-	}
-	for _, issue := range testMcpToolForms.Issues(call.Name, answer) {
-		self.t.Error(issue)
-	}
-	testAnsweredCalls.stateLock.Lock()
-	defer testAnsweredCalls.stateLock.Unlock()
-	if testAnsweredCalls.kept {
-		testAnsweredCalls.calls = append(testAnsweredCalls.calls, &testAnsweredCall{server: self.server, hello: self.hello, tool: call.Name, arguments: call.Arguments, answer: answer})
-	}
-}
 
 // The tests whose calls show the tools' answers. A tool that none of them calls fails TestEveryToolAnswersInTheOneForm.
 var testAnsweringTests = []func(t *testing.T){

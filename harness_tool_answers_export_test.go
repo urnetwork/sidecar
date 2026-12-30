@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows && !sidecar_testhooks
 
 // What the Harness's tools answer over the made-up data of their own tests, for the check of the one written form
 // (harness_tool_answers_test.go; INTEGRATION.md SKL-20).

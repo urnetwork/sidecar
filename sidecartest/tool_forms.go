@@ -62,7 +62,7 @@ type ToolForms struct {
 }
 
 func NewToolForms(reasons map[string]string) *ToolForms {
-	return &ToolForms{reasons: maps.Clone(reasons), used: map[string]bool{}}
+	return &ToolForms{reasons: reasons, used: map[string]bool{}}
 }
 
 // The exceptions that no answer needed.

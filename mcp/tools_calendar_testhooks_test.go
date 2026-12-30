@@ -28,6 +28,18 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
+// The calendar's answers are held to the one written form here, where a link can be opened (testMcpConn.holdAnswer).
+func init() {
+	for name, reason := range map[string]string{
+		"calendar_list data.text.events.start": "an event keeps the zone it is in",
+		"calendar_list data.text.events.end":   "an event keeps the zone it is in",
+		"calendar_list data.text.events.uid":   "an event's uid is the one that its calendar has",
+		"calendar_add data.events.uid":         "an event's uid is the one that its calendar has",
+	} {
+		testMcpToolReasons[name] = reason
+	}
+}
+
 // alice's synthetic account, whose app password is a canary no result may hold.
 const (
 	testMcpCalendarUser     = "alice"
