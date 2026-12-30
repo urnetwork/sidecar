@@ -1,0 +1,15 @@
+ur acl start: give a network its first access rules
+
+For a network that has no rules of its own yet. It shows the rules that a new
+Team starts with, whom they let in and whom they shut out, and saves them after
+your yes. Then change them one by one with ur acl rule.
+
+Examples:
+  ur acl start
+      shows the first rules, and saves them after your yes
+  ur acl start --network=plum-home
+      the same, for one of several networks
+
+See also:
+  ur acl show
+  ur acl rule add

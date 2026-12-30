@@ -1,0 +1,24 @@
+ur program run: start a program again
+
+Asks you in the terminal for what the program needs and you didn't give, and
+starts it here. ur harness --agent, which it names at the end, follows it. In an
+enclave, and for a template, ur asks you before it starts.
+
+Options:
+  <program>  the program's id, or a template's name where you made only one from
+      it, such as ci-gate
+  --input=<input>  something it asks for, as in name=value; for a file, the
+      file's path. Give it again for another
+  --deadline=<time>  when it has to be done, such as 2026-12-29T17:00:00Z; not
+      with --enclave
+  --enclave=<name>  run it in this enclave of yours
+
+Examples:
+  ur program run 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      starts it, and asks for what it needs
+  ur program run 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --input=month=2026-12
+      the same, with the month given
+
+See also:
+  ur program show
+  ur program schedule

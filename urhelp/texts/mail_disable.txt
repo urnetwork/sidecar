@@ -1,0 +1,14 @@
+ur mail disable: receive no more mail on this computer
+
+Asks you first, and says whether another of the network's devices goes on
+receiving. This computer then takes no mail, and sends none to addresses
+outside the network. Your mail and addresses stay. ur mail enable turns it on
+again. For the whole network it is ur admin mail disable.
+
+Examples:
+  ur mail disable
+      turns mail off here, after your yes
+
+See also:
+  ur mail enable
+  ur mail status

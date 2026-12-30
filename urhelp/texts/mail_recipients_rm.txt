@@ -1,0 +1,18 @@
+ur mail recipients rm: have mail to someone wait for your approval again
+
+Takes back a yes that you gave with an earlier message. ur asks you first, and
+says so where there was nothing to take back. Mail that was sent stays sent.
+
+Options:
+  <alias>  the address of yours that the mail goes out from, whole
+  <recipient>  the address that it goes to
+
+Examples:
+  ur mail recipients rm dana@plum-home.example sam@post.example
+      the next message from dana to sam waits for your approval
+  ur mail recipients rm garden@plum-home.example shop@seeds.example
+      what goes from garden to the shop does
+
+See also:
+  ur mail send
+  ur approvals

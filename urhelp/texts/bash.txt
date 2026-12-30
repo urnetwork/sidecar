@@ -1,0 +1,38 @@
+ur bash: work with your files in a shell, or run a script on them
+
+With a script it runs that and ends with its status. By itself in a terminal it
+is a shell to type in: help lists what is there, Tab completes, and exit leaves.
+Either way it runs inside ur and starts no other program. /evs/<name> is your
+repository of that name, saved as you change it, or all at once between buffer
+and sync. /tmp is this computer's. It has the usual Unix commands and ur's own
+without the word ur, and ifconfig shows ur's tunnel. A script may run for 10
+minutes. With --enclave one command runs with real bash and its programs in an
+enclave of yours, after your yes.
+
+Options:
+  <script>  the script in quotes, or a file with one. Left out, the script is
+      what comes on standard input
+  <argument>  what the script gets as $1, $2 and so on; after -c the first is $0
+  -c  the next word is the script, and never a file's name
+  --enclave  in the enclave where your agents work, or with =<name> in that one
+  <command>  one command for the enclave, in quotes
+  --missing  show which commands your scripts asked for that ur bash doesn't
+      have. =on tells URnetwork their names once a day, never a script or who you
+      are, and =off doesn't; it is off until you turn it on
+
+Examples:
+  ur bash
+      a shell to type in, in your terminal
+  ur bash "ls -l /evs/lantern | head"
+      the first files of the repository lantern
+  ur bash "grep -rl TODO /evs/house | wc -l"
+      how many files of house have a TODO
+  ur bash tidy.sh /evs/house
+      a script from a file, with one argument
+  ur bash --enclave "python3 -V"
+      a program that needs a real machine
+
+See also:
+  ur evs
+  ur enclave
+  ur harness

@@ -1,0 +1,15 @@
+ur models pull: get a model onto this computer
+
+Downloads the model, checks it, and shows how far it is. Then it runs here, with
+no cost and with nothing sent out. Ctrl-C ends the watching and not the
+download; the same command later goes on where it was.
+
+Examples:
+  ur models pull local-gemma-4-e4b-off
+      downloads that model
+  ur models pull local-gemma-4-e4b-off --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur models remove
+  ur infer

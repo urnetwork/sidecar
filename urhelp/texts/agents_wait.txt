@@ -1,0 +1,18 @@
+ur agents wait: wait until an agent on this computer is done, for its answer
+
+Waits up to 30 seconds for an agent of ur's own Harness here, and prints its
+last message as JSON. Run it again to wait longer. An agent uses it for one that
+it started.
+
+Options:
+  <agent>  the agent's name, or its id where two have the same name
+
+Examples:
+  ur agents wait lantern-fix
+      its answer, once it has one
+  ur agents wait 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the same by the agent's id
+
+See also:
+  ur agents stop
+  ur harness show

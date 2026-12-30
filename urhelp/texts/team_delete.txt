@@ -1,0 +1,16 @@
+ur team delete: delete a Team that you own, for everybody
+
+You sign in for this, and then type the Team's name once more. Its data is
+removed and every member's access ends, which can't be undone. Everybody keeps
+their own account.
+
+Examples:
+  ur team delete plum-team
+      deletes plum-team, once you typed its name again
+  ur team delete "Garden friends"
+      a Team whose name has a space in it
+
+See also:
+  ur takeout
+  ur team leave
+  ur account

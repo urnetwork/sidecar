@@ -73,6 +73,26 @@ func HarnessCommandHelp(words []string) string {
 	return ""
 }
 
+// The usage line of each command that HarnessCommandUsage serves at a terminal, where every one also takes --json and
+// --network. One that reads standard input ends in " < <file>".
+func HarnessCommandLines() []string {
+	lines := []string{}
+	for _, command := range harnessUrCommands() {
+		if _, ok := harnessTerminalCommand(strings.Fields(command.name)); !ok {
+			continue
+		}
+		line := command.help()
+		if command.input != "" {
+			line, _, _ = strings.Cut(line, " (")
+		}
+		if line += " [--json] [--network=<net>]"; command.input != "" {
+			line += " < <file>"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
 // Shell argv is already tokenized. Quote every word for the shared in-process parser. Single quotes
 // in a word stay literal. No shell sees this string.
 func harnessTerminalLine(words []string) string {

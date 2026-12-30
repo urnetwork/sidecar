@@ -303,7 +303,11 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		self.templates = gallery
 		return nil
 	case line == "/guide":
-		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
+		guide := urHarnessConsoleFullGuide
+		if columns := self.threadPage.columns; 0 < columns {
+			guide = urHarnessConsoleGuideDocument(columns)
+		}
+		_, err := self.transcript.WriteString("\n" + guide)
 		return err
 	case line == "/help":
 		view.notice("/guide · /redact · /threads · /templates · /skills · /model <name> · /follow <text> · /queued · /back [message] · /jobs · /stop <job> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
@@ -466,7 +470,7 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 		return frame.layout(size, "")
 	}
 	if title == "" {
-		guide := "Get more from your AI · /guide\n"
+		guide := urHarnessConsoleShortGuide
 		if !self.shortGuide {
 			guide = urHarnessConsoleGuideDocument(size.columns)
 		}

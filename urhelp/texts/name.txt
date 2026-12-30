@@ -1,0 +1,23 @@
+ur name: your network's name, and what to do when others want it
+
+Shows the name, its address, the X account it was claimed with, who claims it
+from you, and your cases with their ids. An owner or admin can claim the name of
+their X account. If another network has that name, it hears of it and has 7 days
+to object. You sign in for this in your browser.
+
+Options:
+  --text=<text>  your words, which only the people of URnetwork read
+  --link=<url>  a public page that shows it, which the other side can see too; can
+      be given more than once
+
+Examples:
+  ur name
+      the name, and what is open
+  ur name claim
+      claims the name of your X account
+  ur name object --text="We have used this name since 2019"
+      keeps your name for now, and a person decides
+
+See also:
+  ur signup
+  ur account

@@ -1,0 +1,23 @@
+ur admin idp add: connect a sign-in provider to the Team
+
+First add URnetwork as an application at the provider, which gives you the
+client id. People can sign in through the provider from then on, and their own
+way too until you require it. You agree in your browser.
+
+Options:
+  --issuer=<issuer>        the provider's address, such as https://plum.okta.example
+  --client-id=<client_id>  the id that the provider gave the application
+  --client-auth=<client_auth>
+      how the Team proves itself there: private_key_jwt, by the key of ur admin
+      idp key, or client_secret, for which ur asks hidden; private_key_jwt if
+      left out
+
+Examples:
+  ur admin idp add --issuer=https://id.plum.example --client-id=0oa5x1
+      by the Team's key
+  ur admin idp add --issuer=$url --client-id=$id --client-auth=client_secret
+      by a secret, with the address in $url and the id in $id
+
+See also:
+  ur admin idp key
+  ur admin idp require

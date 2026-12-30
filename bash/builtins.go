@@ -1164,7 +1164,7 @@ var longOptions = map[string]byte{"allexport": 'a', "braceexpand": 'B', "emacs":
 // The letters of $- in bash's order. "|" stands for pipefail, which has none.
 func sortedFlags(flags string) string {
 	out := strings.Builder{}
-	for _, letter := range "abefhkmnptuvxBCEHPT|cs" {
+	for _, letter := range "abefhikmnptuvxBCEHPT|cs" {
 		if strings.ContainsRune(flags, letter) {
 			out.WriteRune(letter)
 		}

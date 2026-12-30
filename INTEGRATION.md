@@ -127,7 +127,7 @@ The scenarios below remain the integration test agenda. Do not use live provider
 | Concurrent unpairing | Let a disk timer expire with a retry, then restart both islands. | Run `TestPairingNetConcurrentUnpairsResumePendingHandOffs` in `sidecartest` with the plain, `sidecar_testhooks` and `sidecar_leaktest` profiles. Check the pending hand-off on each new engine. |
 | Public and member routes | In each supported language, visit the public Burner and Bot pages and their counterparts under `/app`. Check each account mode with the beta enabled and disabled. | In `mmm/ur.io/react/tests`, check `app-route-pages.test.mjs` and `app-beta-mode.test.mjs`. Each public page must resolve once. The member screen must pass through its own beta section. |
 | Approval after the page turn ends | Wait for the first turn to settle, then decide the parked request. | Run `TestPageHarnessAsksApprovalOnThePage` at the root. Check that the page receives the decision and the next turn reports the result. |
-| Console exit | Enter a prompt and exit through a real terminal. Drain the terminal output before checking the daemon calls. | Run `TestBareUrConsoleOnPty` in `cli`. Check the prompt, screen restoration and absence of a request to close the session. |
+| Console exit | Enter a prompt and exit through a real terminal. Drain the terminal output before checking the daemon calls. | Run `TestUrHarnessConsoleOnPty` in `cli`. Check the prompt, screen restoration and absence of a request to close the session. |
 | Device reconnect | Replace the connection during a client-limit refusal. Observe the hold before lifting the refusal. | Run `TestClientLimitRetriesInALoopKeepTheBackoff` in the SDK. Check the backoff and its reset after the quiet period. |
 | Signed-out crash prompt | Queue a report while signed out, wait for the first credential poll, then sign in. | Run `TestCrashReportPromptShowsOnlyWhenACrashReportWaits` in the SDK. Check both empty and pending report queues. |
 | Migration monitor | Compare the last registered schema with a linked revision beyond the catalog, with and without the device columns. | In the isolated server environment, run `TestMigrationsDeviceClientVersionPublicationBoundary` in `monitor`. The unknown revision must give one `cannot-observe` warning in either case. |
@@ -208,7 +208,7 @@ This document refers to it rather than repeating it.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
-  SKL-1 to SKL-20 and SHL-1 to SHL-17 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
+  SKL-1 to SKL-20 and SHL-1 to SHL-19 gate the library of skills, `ur bash` and the help of `ur`, which are in this release (CO-220, CO-228, CO-257).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -1126,10 +1126,13 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) SHL-1 to SHL-17. All are the
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) and the help of
+every command (§7.11) SHL-1 to SHL-19. All are the
 repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
+
+A prompt on `ur harness`'s command line (CO-257, DESIGN-COMPUTE.md §7.11) adds BOT-15, the repository's own Go tests too.
 
 Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. They need the real apps, so 10.7's
 leg-runs and hours don't count them either.
@@ -1441,8 +1444,9 @@ parentheses.
 | [BOT-10](#bot-10) | Done means checked | P0 | M11; retries at M13a, enclaves at M14 | stack (ScriptedModel, fake engine); live (one cheap model in an enclave) |
 | [BOT-11](#bot-11) | A stronger mentor, paired in one tap | P1 | M12a | stack (ScriptedModel as agent and as mentor, hosted); live (one cheap model with one strong mentor) |
 | [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, strong harness) |
-| [BOT-13](#bot-13) | Type `ur`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [BOT-13](#bot-13) | Type `ur harness`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
 | [BOT-14](#bot-14) | The agent asks when a choice is yours, and says what it understood | P1 | M11 | stack (ScriptedModel) |
+| [BOT-15](#bot-15) | One prompt on the command line, and its answer | P1 | M11 | package tests |
 
 **ENC.** Enclaves and machines in my own cloud
 
@@ -2219,6 +2223,8 @@ parentheses.
 | [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
 | [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
 | [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
+| [SHL-18](#shl-18) | A shell to type in | P1 | third pass, on M13a | package tests |
+| [SHL-19](#shl-19) | Every command tells what it does, and plain `ur` is that alone | P1 | third pass, on M13a | package tests |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2450,7 +2456,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-13](#himp-13), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-18](#cache-18) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-10](#irev-10) |
 | CO-60 | Say why pairing a stronger mentor pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
-| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
+| CO-61 | `ur harness` opens the console (CO-257): session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9), [PICK-13](#pick-13) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
@@ -2607,6 +2613,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
 | CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
 | CO-256 | `ifconfig` shows all that is known of the tunnel, to agents too | [SHL-17](#shl-17) |
+| CO-257 | Help for every command, plain `ur` is help alone, `ur harness` opens the console or answers a prompt, and `ur bash` is a shell to type in | [BOT-13](#bot-13), [BOT-15](#bot-15), [SHL-18](#shl-18), [SHL-19](#shl-19) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3548,7 +3555,7 @@ itself (10.1).
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
-| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17) |
+| `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -7173,26 +7180,27 @@ evs, gkm; outside: ScriptedModel.
 
 <a id="bot-13"></a>
 
-##### BOT-13. Type `ur`, and every key does one thing
+##### BOT-13. Type `ur harness`, and every key does one thing
 
-*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, UI-32, UI-34, UI-35, UI-36*
+*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, CO-257, UI-32, UI-34, UI-35, UI-36*
 
-A person types `ur` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
+A person types `ur harness` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
 always goes to the prompt, Ctrl-C always clears it, a run stops only from the Stop pill, and leaving keeps the agents
 working.
 
 **Who:** sam (a laptop's terminal), an agent on a scripted model with a long task, three earlier prompts in Sam's
 record from his phone.
 
-1. Sam types `ur`. The console opens on Sam's session with "Get more from your AI" and its five lines, and the pills
-   under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
+1. Sam types `ur harness`. The console opens on Sam's session with "Get more from your AI" and its five lines, then
+   "Say what you want done, and your agent picks the tools" and its five: what to ask for, what waits for his yes,
+   `/evs`, how to run a command himself and where help is. The pills are under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
    brings back the draft. Ctrl-R finds a prompt by a word, and Enter puts it in the prompt.
 2. Sam sends a long task. While it runs, Escape and Ctrl-C at an empty prompt stop nothing; Down moves to the pills,
    where Stop has appeared; Escape goes back to the prompt. Sam opens Model, then Agents: each takes over the screen,
    and Escape returns to the prompt each time.
 3. Sam types half a prompt and presses Ctrl-C: the prompt is empty, and the run goes on. Down, Stop, Enter: the run
    stops. Sam starts another and presses Ctrl-D: the console closes, and the agent keeps working in the daemon. Sam
-   types `ur` again: the session is as it was, the hint says one agent is still working, and the draft is back.
+   types `ur harness` again: the session is as it was, the hint says one agent is still working, and the draft is back.
 
 **Holds**
 
@@ -7202,8 +7210,9 @@ record from his phone.
   never shows.
 - Untrusted text reaches the screen with its control characters removed, as the line renderer's does.
 
-**Also:** `ur` with stdin that isn't a terminal speaks MCP. `ur --plain` gives the line renderer. A request that waits
-shows the Needs you pill, whose takeover answers it where its rule allows. `/guide` shows the welcome again.
+**Also:** `ur` alone prints help, with a terminal and without one, and `ur mcp` speaks MCP (CO-257). `ur harness --plain`
+gives the line renderer. A request that waits shows the Needs you pill, whose takeover answers it where its rule allows.
+`/guide` shows the welcome again, whole at 40, 80 and 120 columns, and `console.guide` set to `short` makes it two lines.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, Abort, AddListener); CLI: `ur`, `ur harness`, `ur --help`;
 services: evs, api, compute; outside: ScriptedModel, a pseudo-terminal.
@@ -7256,6 +7265,16 @@ any write until Dana taps Go.
 `ur harness instructions`; services: evs, api, compute; outside: ScriptedModel.
 
 *In* `user_bot_intent_test.go`, `TestE2eUserBot14`. *Builds on* DESIGN-COMPUTE §33; DESIGN-UI.md T32 to T34.
+
+<a id="bot-15"></a>
+
+##### BOT-15. One prompt on the command line, and its answer
+
+*P1 · M11 · package tests · from CO-257; DESIGN-COMPUTE §7.11*
+
+**It holds when** — Dana types `ur harness "add up what we spent on the garden in May"` and the sum alone is on stdout. The same holds of `-c`, of words without quotes, of a file or a pipe as the prompt, and of a pipe beside one, whose text reaches the model fenced and taints the run. `--agent` goes on in the first prompt's session. The statuses are 0, 1, 2, 4 and 130, and what the agent does meanwhile is on stderr, where that is a terminal. An approval is asked at Dana's terminal, and the agent goes on with her yes. Without a terminal nothing is approved: stderr says what waits and with which commands it goes on. Ctrl-C stops the run and says how to go on. A prompt is Dana's own words where she typed it, or said so when her terminal asked. From a script without her yes it isn't sent, and without a terminal, on one that nobody looks at, or under a harness it is an unknown run's. "rnus" starts nothing and names `runs`
+
+*In* cli/cmd_harness_prompt_test.go: `TestUrHarnessAnswersAPrompt`, `TestUrHarnessPromptIsThePersonsOnlyFromTheirTerminal`, `TestUrHarnessPromptStatus`, `TestUrHarnessPromptWrongUse`, `TestUrHarnessPromptKeepsItsStreamsApart`, `TestUrHarnessPromptWaitsForAYes`, `TestUrHarnessPromptAsksAtTheTerminal`, `TestUrHarnessPromptGoesOnInItsSession`, `TestUrHarnessPromptStopsAtCtrlC`, `TestUrHarnessReadsAPipe`, `TestUrHarnessWordsAreToldApart`, `TestUrHarnessPromptElsewhereIsThePersonsAlone`. *In* cli/cmd_harness_prompt_remote_test.go: `TestUrHarnessPromptInASessionElsewhere`. *In* cli/cmd_harness_typed_unix_test.go: `TestUrTypedHereTellsAShellFromAScript`. *In* cli/daemon_harness_prompt_test.go: `TestDaemonHarnessAnswersPromptsOfUrHarness`. *In* harness_prompt_material_test.go: `TestHarnessPromptMaterialIsNeverAnOrder`, `TestHarnessSteerTakesNoMaterial`. *In* harness_daemon_test.go: `TestUrHarnessHarnessAncestorInputTaints`.
 
 #### ENC. Enclaves and machines in my own cloud
 
@@ -23925,6 +23944,26 @@ model that caches by itself.
 An agent's shell and an agent of ours are told the same, within three limits, each with its test: nothing of the computer beside the tunnel, nothing that `bridge_list` hides, not even a count, and no name that a member chose. A new part of the view fails a test until it is judged for agents
 
 *In* cli/tun_status_test.go: `TestUrBashShowsTheTunnel`, `TestTunStatusTellsAllThatTheDaemonKnows`, `TestTunStatusTellsOfSharedBlocks`, `TestUrBashIfconfigWithoutANetwork`. *In* tunnel_view_test.go, the limits: `TestAnAgentIsToldNothingOfTheComputer`, `TestAnAgentIsToldOfNothingThatBridgeListHides`, `TestAnAgentIsToldNoNames`, `TestEachPartOfATunnelIsJudgedForAnAgent`; and `TestTunnelViewReadsAState`, `TestAnAgentIsToldOfTheHostsTunnel`, `TestAnAppsTunnelIsItsVpn`, `TestAgentTunnelViewReadsTheBridge`, `TestAgentTunnelViewReadsTheLog`, `TestShellShowsTheTunnel`. *In* scriptevs/tunnel_test.go: `TestIfconfigSaysAllThatIsKnownOfTheTunnel`, `TestIfconfigCutsALongList`, `TestIfconfigSaysWhetherTheTunnelIsUp`, `TestIfconfigSaysWhereDefaultTrafficGoes`, `TestIfconfigKnowsEachStateAndWait`. *In* bash/commands_interface_test.go: `TestIfconfigPrintsATunnel`, `TestIfconfigRefusesWhatItCannotDo`, `TestIfconfigIsNamedForItsLikes`. *In* device/bridge_link_status_test.go: `TestBridgeLinkStatusesSayHowEachStands`. What the two ifconfigs have in common is in bash/testdata/compat/network.txt (SHL-9, SHL-16)
+
+<a id="shl-18"></a>
+
+##### SHL-18. A shell to type in
+
+*P1 · third pass, on M13a · package tests · from CO-257; §61.13*
+
+**It holds when** — `ur bash` with no script, at a terminal, begins with at most eight lines on what it is, and names only commands that are there. Each case of the language that SHL-9 has does the same typed as in a script, but for what bash does otherwise where a person types, which is one list with its reasons. The folder, variables, functions, aliases, options and an open buffer are there for the next line. A command that isn't whole goes on after a second prompt. Ctrl-C ends a command that sleeps, loops or waits for input, with 130 in `$?` and the shell as it was, and clears a line. Ctrl-D and `exit` leave with the last status. Up brings back what was typed, and nothing of it is on the disk. Tab completes a repository's name and a file below it. A command that asks the person gets their answer, and a no ends that command alone. `help` has every command, and `help <command>` prints what the command's own help does. On a real terminal, its settings are after `exit`, a terminate, a hang-up and a crash what they were before. Without a terminal, an empty input ends with 0
+
+*In* bash/session_test.go: `TestSessionKeepsWhatACommandDoes`, `TestSessionIsLeft`, `TestSessionNeedsMore`, `TestSessionGoesOnAfterAnInterrupt`, `TestSessionRunsInTheBackground`, `TestSessionIsOnATerminal`, `TestSessionTakesTheCallersCommands`, `TestSessionCompletes`, `TestCommandGroupsHaveEveryCommand`, `TestEveryCommandHasHelp`. *In* bash/compat/session_test.go: `TestWhatIsTypedDoesAsAScriptDoes`. *In* urbash/session_test.go: `TestSessionFindsTheNetworkAsItIs`, `TestSessionKeepsABuffer`, `TestANoEndsTheCommandAlone`. *In* cli/line_editor_test.go: `TestLineKeysOfBytes`, `TestLineIsEdited`, `TestLineEnds`, `TestLineHistory`, `TestLineCompletes`, `TestLineStandsBelowWhatIsPrinted`, `TestLineShowsTheRowsAroundTheCursor`, `TestLineOnAPlainTerminal`. *In* cli/cmd_bash_shell_test.go: `TestUrShellKeepsWhatALineDoes`, `TestUrShellCommandGoesOn`, `TestUrShellInterrupts`, `TestUrShellCommandReadsTheTerminal`, `TestUrShellHistory`, `TestUrShellCompletes`, `TestUrShellCommandAsksThePerson`, `TestUrShellHelp`, `TestUrShellEndsFromOutside`, `TestUrBashWithoutAScript`. *In* cli/cmd_bash_shell_unix_test.go: `TestUrShellOnARealTerminal`. Windows' console is by hand.
+
+<a id="shl-19"></a>
+
+##### SHL-19. Every command tells what it does, and plain `ur` is that alone
+
+*P1 · third pass, on M13a · package tests · from CO-257; §7.11*
+
+**It holds when** — each command of `ur` and each one below it has a text, with every option, fixed word and argument of its own usage lines, and no text names one that isn't there. Every example is taken by the parser that the command itself has. No line is wider than 80 columns. `-h`, `--help`, `-?`, `--?`, `ur help <command>` and `ur <command> help` print the same page on stdout with status 0, at every level, with no daemon, network or sign-in, and never where the word is a script's, a prompt's or another program's. A wrong use is one line of what is wrong, the usage of the nearest command and how to ask, on stderr with status 2, and names what a slip of the hand meant. An option that every command may have is read before the command too. `ur` alone prints the help of `ur -h` with a terminal and without one, reads nothing and asks no daemon, and says how to sign in only where nobody has. It never speaks MCP and never opens the console, and `ur --plain` is no command. An agent in a run reads the same texts, with the options that it has there. All of it as data, for the docs, has every command, sorted and the same from run to run, with those that others start marked. `ur doctor` names a harness whose entry starts plain `ur`, in each of their settings files, and what puts the right one there. What a text says of an option is what the option does
+
+*In* cli/help_test.go: `TestUrHelpIsAskedInEveryWay`, `TestUrHelpOfEveryCommand`, `TestUrRgHelpHasRipgrepsText`, `TestUrHelpLeavesOthersWords`, `TestUrWrongUseNamesTheNearest`, `TestUrAloneIsHelp`, `TestUrHelpDataHasEveryCommand`, `TestUrHelpForAnAgentInARun`. *In* cli/help_texts_test.go: `TestUrHelpTexts`, `TestUrHelpUsageIsTheProgramsOwn`. *In* cli/cmd_doctor_test.go: `TestDoctorNamesAHarnessThatStartsPlainUr`. *In* cli/command_words_test.go: `TestUrCommandFirst`, `TestUrHarnessCommandWrongUse`. *In* cli/cmd_option_words_test.go: `TestUrOptionWords`. *In* cli/harness_console_terminal_test.go: `TestUrHarnessConsolePreservesCommandRoutes`. *In* cli/harness_console_live_unix_test.go: `TestUrHarnessConsoleOnPty`. *In* mcp/harness_install_plain_test.go: `TestHarnessPlainUrServersAreNamed`. *In* urhelp and urhelp/urhelptest: the reading of a text, the page, the nearest name, and the check that finds what a text lacks. That the sentences are true is by reading.
 
 #### TUNE. Tuning in the app
 

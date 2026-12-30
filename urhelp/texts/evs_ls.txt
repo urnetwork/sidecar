@@ -1,0 +1,19 @@
+ur evs ls: what is in a folder of a repository, by the repository's id
+
+The first line is the folder and its version. Folders end in /. For everyday
+use ur ls takes names and has the options of ls.
+
+Options:
+  <path>  the folder, such as docs/guide; the top of the repository if left out
+  -l  before each file, whether its old versions are kept: on, off, or index for
+      a file of the search index
+
+Examples:
+  ur evs ls 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the top of the repository
+  ur evs ls 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 -l --ref=draft docs
+      the folder docs in the branch draft, with each file's setting
+
+See also:
+  ur ls
+  ur evs versioning

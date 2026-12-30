@@ -1,0 +1,13 @@
+ur socket listeners: which devices offer a name
+
+Several devices can offer the same name. This shows each one that proves who it
+is, and whether it serves now.
+
+Examples:
+  ur socket listeners build/cache
+      who offers build/cache
+  ur socket listeners plum-home:build/cache
+      the same in the network plum-home
+
+See also:
+  ur socket ls

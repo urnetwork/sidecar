@@ -1,0 +1,19 @@
+ur keys rotate: give a repository new keys now
+
+ur does this by itself every 30 days, and before the next save after somebody
+left. Run it when you don't want to wait. New saves then use the new keys. Files
+that are there keep the ones they were saved with until they are saved again or
+you run ur evs rekey. The command is your yes: it asks nothing more.
+
+Options:
+  <repo_id>  the repository's id, as ur repo ls shows it
+
+Examples:
+  ur keys rotate 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      new keys for that repository
+  ur keys rotate 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur repo ls
+  ur evs rekey

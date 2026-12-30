@@ -1,0 +1,18 @@
+ur bridge activate: allow a share that the other network has accepted
+
+For the admin who invited them. Shows who accepted, what they reach and the key
+that their admin was shown: compare it with them, and say no where it differs.
+It holds for the time that you give, after your yes.
+
+Options:
+  --for=<time>  1h, 1d, 7d or 30d; 7d if left out
+
+Examples:
+  ur bridge activate 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      allows it for a week
+  ur bridge activate 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --for=30d
+      for a month
+
+See also:
+  ur bridge invite
+  ur bridge end

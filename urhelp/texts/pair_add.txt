@@ -1,0 +1,17 @@
+ur pair add: pair this device with another one of the network
+
+With no device it opens pairing here for a few minutes, after your yes, and
+lists the devices you can pair with. With one it offers that device a pairing,
+or takes the one it offered, and shows a number. Run the same on the other
+device, and say yes on both only if they show the same number. A no cancels it
+on both.
+
+Examples:
+  ur pair add
+      opens pairing here, and lists the devices
+  ur pair add kitchen
+      pairs with kitchen, once both numbers are the same
+
+See also:
+  ur pair ls
+  ur devices

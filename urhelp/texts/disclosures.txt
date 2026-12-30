@@ -1,0 +1,23 @@
+ur disclosures: what each model provider and service can see
+
+For every provider and service that ur can use for models, machines and search:
+in one line what it can and can't see of yours, whether ur asks you before the
+first use, and whether you have said yes. The texts are signed, so nobody on the
+way can change them. They are in your terminal's language where there is one.
+
+Options:
+  <id>         the id that ur disclosures shows first on each line, such as
+      models:tiers
+  --in=<net>   one of your networks, by its name; without it the one that this
+      folder's .ur file names, or else the only one this computer is in
+  --json       JSON, for a program to read
+
+Examples:
+  ur disclosures
+      all of them, and what you said yes to
+  ur disclosures ack models:tiers
+      shows one in full, and takes your yes
+
+See also:
+  ur models tiers
+  ur models

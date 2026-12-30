@@ -1,0 +1,17 @@
+ur result read: read an answer that was shortened
+
+An agent reads an answer of a tool in its own run, or a message that you wrote
+there. It prints as much as fits, and says from which line to go on where there
+is more.
+
+Options:
+  <id>  the id that the shortened answer names
+
+Examples:
+  ur result read 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the answer from its start
+  ur result read 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      the same, for a program
+
+See also:
+  ur jobs read

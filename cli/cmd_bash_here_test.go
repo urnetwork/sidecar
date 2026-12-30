@@ -194,12 +194,12 @@ func TestUrBashHere(t *testing.T) {
 		{args: []string{"echo x > /evs/notes/refused; echo $?"}, stdout: "1\n", stderr: "bash: line 1: /evs/notes/refused: not here\n", saves: 1},
 		{args: []string{"ls /evs/mail/sam@plum.example"}, stdout: "20261227-saturday\n"},
 		{args: []string{"echo x > /tmp/made; cat /tmp/made; cat /etc/hosts"}, stdout: "x\n", stderr: "cat: /etc/hosts: No such file or directory\n", code: 1},
-		{args: []string{"share; ur share"}, stderr: "ur share: daemon rpc -32002: shares were asked for\nur share: daemon rpc -32002: shares were asked for\n", code: 1},
+		{args: []string{"share; ur share"}, stderr: "ur share: shares were asked for\nur share: shares were asked for\n", code: 1},
 		{args: []string{"python3 x.py"}, stderr: "bash: line 1: python3: command not found\nur bash starts no program; ur bash --enclave runs one on a machine of yours\n", code: 127},
 		{args: []string{"ur hook"}, stderr: "ur: hook isn't for a script\n", code: 1},
 		{args: []string{"read < ⟦ask:text:Demo⟧"}, stderr: "ur bash: a value that only you type goes to an enclave; use ur bash --enclave\n", code: urExitUsage},
 		{args: []string{"./none.sh"}, stderr: "ur bash: ./none.sh: no such file\n", code: urExitUsage},
-		{args: []string{"--nosuch", "x"}, stderr: "ur bash: no option --nosuch\n\n" + urBashUsage, code: urExitUsage},
+		{args: []string{"--nosuch", "x"}, stderr: "ur bash: no option --nosuch" + testUrBashUsage(), code: urExitUsage},
 	} {
 		daemon, socketPath := startTestScriptDaemon(t)
 		cli, stdout, stderr := newTestUrCli(socketPath)

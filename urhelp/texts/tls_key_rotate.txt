@@ -1,0 +1,17 @@
+ur tls key rotate: make a new TLS key for this device now
+
+Asks you first, since the network can get only so many certificates. The old
+key serves until the new one's certificate is there, so nothing is cut off.
+
+Options:
+  --suspected  somebody else may have the old key: its certificates are revoked
+      once the new one serves
+
+Examples:
+  ur tls key rotate
+      a new key, after your yes
+  ur tls key rotate --suspected
+      the same, and nobody can use the old one
+
+See also:
+  ur tls account status

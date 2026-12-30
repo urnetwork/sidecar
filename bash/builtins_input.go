@@ -65,8 +65,11 @@ func (self *builtinCall) read() error {
 			return self.fail(1, "`%s': not a valid identifier", name)
 		}
 	}
-	if prompt := optionValue(given, "p", ""); prompt != "" && self.isTerminal(&Call{Stdin: input}, 0) {
-		io.WriteString(plainWriter(self.handler.Stderr), prompt)
+	if self.isTerminal(&Call{Stdin: input}, 0) {
+		if terminal, ok := terminalOf(input); ok && hasOption(given, "s") && terminal.SetEcho(false) == nil {
+			defer terminal.SetEcho(true)
+		}
+		io.WriteString(plainWriter(self.handler.Stderr), optionValue(given, "p", ""))
 	}
 	if wait == 0 {
 		// only asks whether there is something to read
@@ -91,6 +94,19 @@ func (self *builtinCall) read() error {
 		return statusError(1)
 	}
 	return nil
+}
+
+// The person's terminal as a caller gives it for a script's input, where it can stop showing what is typed.
+type EchoInput interface {
+	SetEcho(on bool) error
+}
+
+func terminalOf(input io.Reader) (terminal EchoInput, ok bool) {
+	if shared := sharedOf(input); shared != nil {
+		input = shared.reader
+	}
+	terminal, ok = input.(EchoInput)
+	return terminal, ok
 }
 
 // A character of a line, and whether a backslash stood before it.

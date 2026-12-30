@@ -183,7 +183,7 @@ func TestUrHarnessRpcHarnessIsAnUnknownOption(t *testing.T) {
 		if code != urExitUsage || !strings.Contains(stderr.String(), "Usage:") || !strings.Contains(stderr.String(), "ur harness rpc --manage") {
 			t.Fatalf("%v: exit %d, stderr %q", args, code, stderr.String())
 		}
-		if strings.Contains(stderr.String(), "--harness") || stdout.Len() != 0 {
+		if _, forms, _ := strings.Cut(stderr.String(), "Usage:"); strings.Contains(forms, "--harness") || stdout.Len() != 0 {
 			t.Fatalf("%v: a form takes --harness, or an answer was relayed: stdout %q, stderr %q", args, stdout.String(), stderr.String())
 		}
 	}

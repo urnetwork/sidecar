@@ -1,0 +1,24 @@
+ur harness continue: go on from an earlier run, here or elsewhere
+
+Starts a new run with the whole context of an earlier one, on this computer, in
+an enclave or on another device. It gets the conversation, not the files that
+lay open. ur shows what it takes with it and asks you in the terminal first. A
+run that is still going on can only be forked, with --at.
+
+Options:
+  --at=<node>  fork the run at this step, by its id or the first characters that
+      ur harness show prints; from the end if left out
+  --model=<name>  another model; the run's own if left out
+  --name=<name>  the new session's name
+  --enclave=<name>  start it in this enclave of yours
+  --device=<device>  start it on this device of yours, by its name or id
+
+Examples:
+  ur harness continue 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      a new session that knows what that run knew
+  ur harness continue 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device=dana-laptop
+      the same on another device
+
+See also:
+  ur harness runs
+  ur harness show

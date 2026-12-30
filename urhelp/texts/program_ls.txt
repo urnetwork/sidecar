@@ -1,0 +1,24 @@
+ur program ls: your programs: what runs, what is scheduled, and the rest
+
+Shows them in parts: running, scheduled, favorites, recent and all, each with
+its id, its progress and what it waits for. Agents from other tools are listed
+at the end.
+
+Options:
+  --running    only those that run now
+  --scheduled  only those with a schedule
+  --favorites  only your favorites, by id and name
+  --search=<text>
+      of the recent ones and of all, only those with this in their name or
+      description
+
+Examples:
+  ur program ls
+      every program
+  ur program ls --running
+      what is at work now
+  ur program ls --search=report
+      the ones about reports
+
+See also:
+  ur program show

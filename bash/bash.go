@@ -71,6 +71,13 @@ type Args struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// Commands that take the place of bash's own of the same name, as help and history do where a person types.
+	Builtins map[string]Command
+	// How wide the person's terminal is, where the three streams are one, nil where they aren't. A terminal's input may be
+	// an EchoInput.
+	Columns func() int
+	// Called before a crash of a command goes on, so that a terminal can be put back as it was. Nil calls nothing.
+	Crashed func()
 }
 
 // Runs a script and answers its exit status. An error is a limit it met or a caller's mistake, never the script's own
@@ -79,11 +86,8 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if args == nil || args.Files == nil {
 		return StatusUsage, errNoFiles
 	}
-	settings := args.Settings
-	if settings == nil {
-		settings = DefaultSettings()
-	}
-	stdout, stderr, name := orDiscard(args.Stdout), orDiscard(args.Stderr), cmp.Or(args.Name, "bash")
+	shell := newShell(args)
+	settings, stdout, stderr, name := shell.settings, orDiscard(args.Stdout), orDiscard(args.Stderr), cmp.Or(args.Name, "bash")
 	if settings.ScriptByteCount < len(text) {
 		fmt.Fprintf(stderr, "bash: the script is longer than %d bytes\n", settings.ScriptByteCount)
 		return StatusUsage, nil
@@ -94,26 +98,6 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	defer stop(nil)
 	budget := newOutputBudget(settings.OutputByteCount, func() { stop(ErrOutputLimit) })
 	defer budget.end()
-	shell := &shell{
-		settings:   settings,
-		files:      newDeviceFiles(args.Files),
-		commands:   commandsWith(args.Commands),
-		missing:    args.Missing,
-		interfaces: args.Interfaces,
-		user:       cmp.Or(args.User, "user"),
-		host:       cmp.Or(args.Host, "ur"),
-		now:        args.Now,
-		zone:       args.Zone,
-	}
-	if shell.now == nil {
-		shell.now = time.Now
-	}
-	if shell.zone == nil {
-		shell.zone = time.Local
-	}
-	shell.started = shell.now()
-	shell.pid = int(shellPids().Add(100)) - 100
-	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
 	script := newScript(shell, name, 0, !args.IsFile)
 	status, err := script.run(yielding(stopCtx), &scriptArgs{
 		environ: args.Env, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
@@ -130,6 +114,37 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		return 1, nil
 	}
 	return status, nil
+}
+
+func newShell(args *Args) *shell {
+	made := &shell{
+		settings:   args.Settings,
+		files:      newDeviceFiles(args.Files),
+		commands:   commandsWith(args.Commands),
+		missing:    args.Missing,
+		interfaces: args.Interfaces,
+		user:       cmp.Or(args.User, "user"),
+		host:       cmp.Or(args.Host, "ur"),
+		now:        args.Now,
+		zone:       args.Zone,
+		builtins:   args.Builtins,
+		columns:    args.Columns,
+		crashed:    args.Crashed,
+		terminals:  []any{args.Stdin, args.Stdout, args.Stderr},
+	}
+	if made.settings == nil {
+		made.settings = DefaultSettings()
+	}
+	if made.now == nil {
+		made.now = time.Now
+	}
+	if made.zone == nil {
+		made.zone = time.Local
+	}
+	made.started = made.now()
+	made.pid = int(shellPids().Add(100)) - 100
+	made.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
+	return made
 }
 
 // The core commands with the caller's over them.

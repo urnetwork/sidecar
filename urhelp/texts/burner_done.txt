@@ -1,0 +1,17 @@
+ur burner done: end a login that you need no more
+
+Leaves the site's mailing lists, burns the login's address where no other login
+uses it, and puts the login in the trash for 30 days. ur shows all of it first,
+asks you, and then needs this computer's unlock. The account at the site is
+still there: delete that at the site before. Status 1 says that a step failed;
+the same command again goes on.
+
+Examples:
+  ur burner done shop.example
+      shows what will happen, and does it after your yes
+  ur burner done dana@meadow-4821.plum-home.example
+      the same, by the login's address
+
+See also:
+  ur burner put-back
+  ur burner logins

@@ -52,7 +52,7 @@ func runUrRg(ctx context.Context, cli *urCli, args []string, grep bool) int {
 		err = cli.callDaemon(ctx, sidecar.DaemonMethodRg, &params, false, result)
 	}
 	if err != nil {
-		fmt.Fprintln(cli.stderr, urTerminalText(err.Error()))
+		fmt.Fprintln(cli.stderr, urTerminalText(urPlainReason(err.Error())))
 		return 2
 	}
 	print := func(out io.Writer, printed string, terminal bool) {

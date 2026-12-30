@@ -1,0 +1,24 @@
+ur agents ask: ask a teammate to let you use a session of theirs
+
+Without --prompt you ask only to see whether it is working. With it you ask to
+give it tasks, whose cost they carry up to a limit. The person whose session it
+is decides. ur asks you in the terminal before it sends the request, and a new
+yes replaces the access you have.
+
+Options:
+  <agent>  the session's name, or <device>/<session> as ur agents team shows it
+      where two have the same name
+  --prompt  ask to give it tasks and to stop it; it needs --limit
+  --limit=<usd>  the most that your tasks may cost them, such as 5 or 2.50
+  --for=<duration>  how long, such as 12h or 7d, 30d at most; 24h if left out
+  --reason=<text>  why, in your words; they read it with the request
+
+Examples:
+  ur agents ask lantern-build
+      to see whether it works, for a day
+  ur agents ask lantern-build --prompt --limit=5 --for=7d
+      to give it tasks for a week, for 5 dollars at most
+
+See also:
+  ur agents asked
+  ur agents use

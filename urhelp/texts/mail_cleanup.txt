@@ -1,0 +1,21 @@
+ur mail cleanup: go through the senders worth a look, one by one
+
+Shows one sender after another, with how much they sent in 60 days and how much
+of it you opened: k keeps them, b blocks, u unsubscribes and blocks, l leaves
+them for later. Nobody is blocked until you say y under the list of your
+choices. You can stop at any time: the choices are kept, and another device can
+go on with them. It runs on a terminal.
+
+Options:
+  --spam  only the senders of what is in spam
+
+Examples:
+  ur mail cleanup
+      goes through them, or on from where you stopped
+  ur mail cleanup --spam
+      the senders of spam alone
+
+See also:
+  ur mail block
+  ur mail blocked
+  ur mail rule

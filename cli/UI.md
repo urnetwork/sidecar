@@ -7,15 +7,17 @@ in the spellings `ur` implements, one section a command, so `ur <command> -h` an
 
 ## ur
 
-Run `ur` on a foreground terminal to open the console on the signed-in daemon.
-`ur harness` opens it too. Use `--agent <name>` or `--model <name>` with
-`ur harness` to choose one. Use `ur --plain` for a line at a time, or
-`ur --help` for commands. Bare `ur` with piped input speaks MCP.
+`ur` by itself prints help. Run `ur harness` on a foreground terminal to open the
+console on the signed-in daemon, with `--agent <name>` or `--model <name>` to
+choose one. Use `ur harness --plain` for a line at a time.
 
-The session starts with **Get more from your AI**. Type `/guide` to see it
-again. Set `console.guide` to `short` in your Harness settings for a one-line
-welcome. The prompt sits above a hint and the pills. A newer verified release
-can put `ur 2026.12.5-1 is out · ur update` in the hint once a day.
+The session starts with **Get more from your AI**, and under it how to work with
+tools: what to ask for, what waits for your yes, where your files are, how to run
+a command yourself and where help is. Type `/guide` to see it again. Set
+`console.guide` to `short` in your Harness settings for a welcome of two lines.
+
+The prompt sits above a hint and the pills. A newer verified release can put
+`ur 2026.12.5-1 is out · ur update` in the hint once a day.
 The hint reads the last check on this device.
 
 | Key | Action |
@@ -26,7 +28,7 @@ The hint reads the last check on this device.
 | Left, Right | Move the cursor or move between pills. |
 | Enter | Send the prompt, steer a running agent, open a pill or choose the selected row. |
 | Ctrl-R | Search your own recorded prompts. Enter copies the selected result to the draft. |
-| Ctrl-D | Leave the run open. The daemon keeps the draft in memory for the next `ur`. |
+| Ctrl-D | Leave the run open. The daemon keeps the draft in memory for the next `ur harness`. |
 | PgUp, PgDn | Scroll the session. |
 | Tab | Complete a unique slash command, @name or local path. |
 | Alt-Enter | Insert a new line. |
@@ -40,6 +42,22 @@ credit. **Needs you** brings back a pending question, disclosure or approval.
 Requests restricted to another device say where to answer them. While work
 is running, choose **Stop** and press Enter on the turn to stop it.
 No keyboard shortcut stops a run.
+
+### A prompt
+
+```text
+ur harness "add up what we spent on the garden in May"
+ur harness -c "ls"                              a prompt that reads like a command
+ur harness < question.md                        the prompt from a file or a pipe
+cat may.csv | ur harness "add these up"         the prompt, and what it is about
+ur harness --agent=garden "and in June?"        a second prompt in that session
+```
+
+It runs the prompt, prints the answer and ends. The answer alone is on stdout, or
+with `--json` the run's events. A question is asked at your terminal. Without one
+nothing is approved: stderr says what waits and how to go on. Exit status: 0 done,
+1 failed or stopped at a limit, 2 a wrong use, 4 something waits for you, 130
+Ctrl-C, which stops the run.
 
 ## ur socket (§9.9)
 
@@ -1006,7 +1024,7 @@ ur approvals take-back <id> [--network=<net>]         approvals.take_back, after
 daemon. It stays as long as the daemon's status says `update_required`, and closes nothing.
 
 - `ur status`: a line `version:` under the network. `ur doctor`: a finding.
-- Bare `ur`: a line of its own above the pills, read again with the open threads.
+- `ur harness`: a line of its own above the pills, read again with the open threads.
 - Every other command: once on stderr after its work, and only where stdout is a terminal, so no script and no agent
   reads it. It asks a daemon that runs and starts none.
 

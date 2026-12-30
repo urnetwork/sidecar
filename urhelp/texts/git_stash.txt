@@ -1,0 +1,19 @@
+ur git stash: put your changes aside, and bring them back later
+
+Your files go back to the last commit. New files that git doesn't know stay
+where they are. Without a word it does push.
+
+Options:
+  push  put them aside; the same as nothing
+
+Examples:
+  ur git stash
+      puts your changes aside
+  ur git stash pop
+      brings the newest back
+  ur git stash list
+      what is put aside
+
+See also:
+  ur git switch
+  ur git commit

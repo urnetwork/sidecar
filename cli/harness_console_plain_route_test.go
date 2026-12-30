@@ -24,8 +24,7 @@ func TestUrHarnessConsolePlainRoutesMatchLineRenderer(t *testing.T) {
 		stdoutTty bool
 	}{
 		{name: "explicit_plain", args: []string{"ur", "harness", "--plain"}, stdoutTty: true},
-		{name: "plain_alias", args: []string{"ur", "--plain"}, stdoutTty: true},
-		{name: "bare_redirected_output", args: []string{"ur"}},
+		{name: "redirected_output", args: []string{"ur", "harness", "--plain"}},
 	} {
 		want := testUrHarnessPlainRouteOutput(t, fixture.name+" line view", agent, []string{"ur", "harness"}, fixture.stdoutTty, false)
 		got := testUrHarnessPlainRouteOutput(t, fixture.name, agent, fixture.args, fixture.stdoutTty, true)

@@ -1,0 +1,15 @@
+ur harness register-key: let this device open sessions on others
+
+Registers this device's SSH key with your network, which sessions on your other
+devices and enclaves need. It gives no access by itself. ur shows the network,
+the device and the key's fingerprint, and asks you first.
+
+Examples:
+  ur harness register-key
+      registers the key, after your yes
+  ur harness register-key --network=plum-home
+      for this one of your networks
+
+See also:
+  ur harness ls
+  ur harness request

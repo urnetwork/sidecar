@@ -1,0 +1,20 @@
+ur storage offline: keep a repository's files here, to open them offline
+
+What you opened of it, and what you open from now on, stays on this device
+however full the cache is. It gets nothing by itself. ur storage status lists
+the repositories that are kept so.
+
+Options:
+  <repo>  the repository's id: what follows id: in its address, as ur repo ls
+      shows it
+  on | off  keep its files, or let the cache delete them as it needs room
+
+Examples:
+  ur storage offline 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 on
+      keeps them
+  ur storage offline 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 off
+      as any other
+
+See also:
+  ur storage cache
+  ur storage status

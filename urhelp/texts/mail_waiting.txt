@@ -1,0 +1,15 @@
+ur mail waiting: your mail that has not gone out yet
+
+Lists each message that still waits to be sent, newest first: its id, when you
+wrote it, to whom and its subject. Where another device sends for this one, it
+says to look there.
+
+Examples:
+  ur mail waiting
+      what has not gone out yet
+  ur mail waiting --json
+      the same, for a program
+
+See also:
+  ur mail cancel
+  ur mail status

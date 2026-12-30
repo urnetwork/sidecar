@@ -113,7 +113,7 @@ func urGuessedCommand(words []string) string {
 		if (words[at] == "-name" || words[at] == "-iname") && at+1 < len(words) {
 			pattern = words[at+1]
 		}
-		return fmt.Sprintf("ur find takes a glob or words, here: ur find --pattern=%s\nUnix find with its own options over the network's files: ur bash \"find /evs -name %s\"", urShellWord(pattern), urShellWord(pattern))
+		return fmt.Sprintf("ur find takes a glob or words, here: ur find %s\nUnix find with its own options over the network's files: ur bash \"find /evs -name %s\"", urShellWord(pattern), urShellWord(pattern))
 	}
 	guess := words[0]
 	if 1 < len(words) {

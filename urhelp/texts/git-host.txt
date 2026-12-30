@@ -1,0 +1,18 @@
+ur git-host: git hosts outside URnetwork, for your agents
+
+Your agents clone, fetch and push there with your SSH key, without ever seeing
+it, and each push asks you first. By itself this shows the name on their
+commits, your keys, the hosts you confirmed, and the repositories that they may
+read without asking. Every change asks you first, in the terminal.
+
+Examples:
+  ur git-host key add
+      makes an SSH key, and shows the line to add at your host
+  ur git-host add git.plum.example
+      confirms a host of your own
+  ur git-host allow git@git.plum.example:dana/lantern.git
+      lets your agents read one repository
+
+See also:
+  ur git
+  ur repo

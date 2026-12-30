@@ -96,7 +96,7 @@ func TestInstallCodexUsage(t *testing.T) {
 		if exit := cli.main(t.Context(), args); exit != test.exit {
 			t.Errorf("%s returned %d, want %d: %s", test.name, exit, test.exit, stderr)
 		}
-		usage := stdout.String() + stderr.String()
+		usage := strings.Join(strings.Fields(stdout.String()+stderr.String()), " ")
 		if !strings.Contains(usage, "ur install [<harness>...] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--project]") ||
 			!strings.Contains(usage, "ur install [<harness>...] --gateway [--default]") {
 			t.Errorf("%s did not show the supported usage: %s%s", test.name, stdout, stderr)

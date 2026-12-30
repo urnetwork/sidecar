@@ -29,7 +29,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -54,7 +53,10 @@ const urListenersDisclosureId = "listeners:publish"
 const urListenersWholeDevice = "device"
 
 // A command line ur listeners cannot take.
-var errUrListenersUsage = errors.New("ur listeners: see ur listeners --help")
+// A port that is none.
+func urListenersPortError(port string) error {
+	return &urExitError{code: urExitUsage, err: fmt.Errorf("%q is no port: one is a number, as in 3000, 3000/tcp or 51820/udp", port)}
+}
 
 // Registers ur listeners and its ur status section.
 func init() {
@@ -237,7 +239,7 @@ func runUrListenersFirstRun(ctx context.Context, cli *urCli, network string) err
 // A label set or cleared, on the person's confirmation.
 func runUrListenersLabel(ctx context.Context, cli *urCli, network string, port string, text string, serviceType string, clear bool) error {
 	if _, _, err := sidecar.ParseListenersPort(port); err != nil {
-		return errUrListenersUsage
+		return urListenersPortError(port)
 	}
 	question := fmt.Sprintf("Label %s %q for every device of the network to read?", port, text)
 	if clear {
@@ -268,7 +270,7 @@ func runUrListenersHide(ctx context.Context, cli *urCli, network string, port st
 	device := port == urListenersWholeDevice
 	if !device {
 		if _, _, err := sidecar.ParseListenersPort(port); err != nil {
-			return errUrListenersUsage
+			return urListenersPortError(port)
 		}
 	}
 	reply := &sidecar.DaemonListenersStatusReply{}

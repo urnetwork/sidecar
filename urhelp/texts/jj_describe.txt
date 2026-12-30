@@ -1,0 +1,16 @@
+ur jj describe: give changes a description
+
+Whatever comes after them is written again on top.
+
+Options:
+  <rev>  the changes; the current one if left out
+
+Examples:
+  ur jj describe -m "Fix the date in the footer"
+      the current change
+  ur jj describe qpv -m "Fix both dates in the footer"
+      an earlier one
+
+See also:
+  ur jj commit
+  ur jj log

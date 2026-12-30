@@ -1,0 +1,19 @@
+ur mail delete: put messages in the trash, or take them out again
+
+The trash keeps a message for 30 days, and then it is erased from all of your
+devices. Until then --undo brings it back, so ur doesn't ask. It needs a
+terminal, and an agent can't do it this way.
+
+Options:
+  <message>  the id that ur mail ls shows first on each line; again for each
+  --undo  take them out of the trash
+
+Examples:
+  ur mail delete 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      into the trash
+  ur mail delete --undo 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      out again
+
+See also:
+  ur mail mark
+  ur mail block

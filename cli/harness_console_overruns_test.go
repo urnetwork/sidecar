@@ -125,7 +125,7 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 	}
 	const down = "\x1b[B"
 
-	show("Needs you", false)
+	show("[Needs you", false)
 	send("half a pro")
 	screen.overrunSnapshot(ctx, view.overrunRead(ctx))
 	show("[Needs you 1]", true)
@@ -155,7 +155,7 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 		answers[0].PolicyRevision != strings.Repeat("a", 64) {
 		t.Fatalf("the stop %+v", answers)
 	}
-	show("Needs you", false)
+	show("[Needs you", false)
 
 	// a new question, kept
 	overruns.set(testUrOverrunQuestion(9))
@@ -173,7 +173,7 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 	open()
 	overruns.set(&sidecar.ComputeOverrunsView{CanAnswer: true, Providers: []*sidecar.ComputeProviderStatus{{Provider: "saygm", State: "kept", Revision: 12}}})
 	screen.overrunSnapshot(ctx, view.overrunRead(ctx))
-	show("Needs you", false)
+	show("[Needs you", false)
 	if screen.input.focus != urHarnessFocusPrompt {
 		t.Fatal("a closed question kept the keys")
 	}
@@ -189,7 +189,7 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 	member.CanAnswer = false
 	overruns.set(member)
 	screen.overrunSnapshot(ctx, view.overrunRead(ctx))
-	show("Needs you", false)
+	show("[Needs you", false)
 	if len(overruns.answered()) != 2 {
 		t.Fatalf("answers %+v", overruns.answered())
 	}

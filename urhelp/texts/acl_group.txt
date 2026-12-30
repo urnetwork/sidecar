@@ -1,0 +1,20 @@
+ur acl group: groups of people, for the access rules
+
+A group is a name for people that a rule can use as --src=group:<name>. ur shows
+whom a change lets in and shuts out, and saves it after your yes. ur acl show
+lists the groups.
+
+Options:
+  <group>  the group's name, such as ops; group:ops does too
+  <email>  a person's email address; more than one may be given
+
+Examples:
+  ur acl group add ops dana@plum.example
+      makes the group ops if there is none, with Dana in it
+  ur acl group remove ops dana@plum.example
+      takes Dana out of it
+
+See also:
+  ur acl rule
+  ur acl role
+  ur acl show

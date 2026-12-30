@@ -1,0 +1,17 @@
+ur id rm: remove an address
+
+New mail to it is refused from then on, and mail that arrived stays. It waits
+for your approval, which ur asks for here where this computer can.
+
+Options:
+  <name>  what stands before the @, such as garden
+
+Examples:
+  ur id rm garden
+      removes garden, at your network
+  ur id rm garden --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur mail address rm
+  ur id ls

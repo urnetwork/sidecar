@@ -71,6 +71,9 @@ func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 type HarnessSettings struct {
 	// Limits shared with a device rendering a failed delivery.
 	DeliveryReview *DeliveryReviewSettings
+	// What ur help <command> tells an agent, for the command's words and its usage line as the agent has it. Nil, or an
+	// empty answer, leaves the usage line alone. ur's daemon has the texts of ur's own help here.
+	CommandText func(command []string, usage string) string
 	// Per-host sample cadence, headroom and placement settings (§35).
 	Hosts HarnessHostSettings
 	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.

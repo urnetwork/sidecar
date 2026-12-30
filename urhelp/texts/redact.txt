@@ -1,0 +1,20 @@
+ur redact: take a secret out of your history, and keep it out
+
+Type the secret, which isn't shown. ur says where it was found and who may have
+read it, and after your yes it puts a mark in its place, in what your devices
+kept and from now on. ur keeps no copy of it. A password that went out should be
+changed too. Only a person can do this.
+
+Options:
+  <string>  the secret itself; without it ur asks for it, so that it doesn't stay
+      in your shell's history
+
+Examples:
+  ur redact
+      asks for the secret, and shows where it is
+  ur redact "plum-1948-lantern"
+      the same, with the secret on the command line
+
+See also:
+  ur redactions
+  ur secrets

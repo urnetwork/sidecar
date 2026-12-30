@@ -1,0 +1,21 @@
+ur record query: read the entries of a record
+
+Prints the newest entries of a record: when, by which device and agent, of what
+kind, and what each says. What others wrote from sources that nobody checked is
+named and not shown. Agents use it to see what was done before. It narrows by
+--run=<id>, --agent=<name>, --kind=<kind>, --entry=<id>, --since=<time> and
+--until=<time>, a time being like 2026-12-29T15:12:00Z.
+
+Options:
+  <log>  vault, your own; team, the Team's; directory, where agents say what they
+      work on; or a log's id
+
+Examples:
+  ur record query vault
+      the newest entries of your own record
+  ur record query team --json
+      those of the Team, for a program
+
+See also:
+  ur record export
+  ur history

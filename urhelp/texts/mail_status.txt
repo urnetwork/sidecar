@@ -1,0 +1,18 @@
+ur mail status: whether mail comes in and goes out, and if not, why
+
+Shows whether mail is on, whether this computer receives and sends, and from
+when the network can write to addresses outside it. It also names what is in
+the way: an approval that waits, storage that is full, an address rule, or a
+trash that couldn't be emptied. The mail apps that connect to this computer are
+listed where something about their connection is worth knowing.
+
+Examples:
+  ur mail status
+      the state of the network's mail on this computer
+  ur mail status --network=plum-home
+      the same for the network plum-home
+
+See also:
+  ur mail records
+  ur mail waiting
+  ur status

@@ -1,0 +1,20 @@
+ur storage export: write all of the storage into a folder, encrypted
+
+On the device that has the storage. Keep the export somewhere else: your 12
+recovery words open it. It brings everything back while your network's storage
+is on your own devices, not once URnetwork has it. If it is cut short, run it
+again with the same folder to go on.
+
+Options:
+  <dir>  the folder to write to
+
+Examples:
+  ur storage export ~/backup/plum
+      into this folder
+  ur storage export /Volumes/backup/plum --network=plum-home
+      that of the network plum-home, onto a disk
+
+See also:
+  ur storage restore
+  ur storage import
+  ur takeout

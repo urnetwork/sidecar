@@ -1,0 +1,32 @@
+ur mail send: write a message and send it after your yes
+
+Takes the text from a file, a pipe or what you type. ur then names who gets it
+and asks you before it sends anything. The first mail to somebody outside the
+network also waits for an approval, which ur asks for here or on another device
+of yours; it goes out once that is given, and Ctrl-C takes it back. Status 1
+says that somebody got nothing.
+
+Options:
+  --to=<address>  who gets it; again for each further address. At least one of
+      --to, --cc and --bcc is needed
+  --cc=<address>  who gets a copy
+  --bcc=<address>  who gets a copy that the others don't see
+  --from=<address>  the address of yours that it comes from; needed only where you
+      have more than one
+  --subject=<text>  its subject; none if left out
+  --file=<path>  the file with the text, or - for standard input; if left out what
+      is piped in, or what you type until Ctrl-D
+  --attach=<path>  a file to send along; again for each. The text may be empty then
+
+Examples:
+  ur mail send --to=sam@post.example --subject="The garden plan"
+      write the text here, end it with Ctrl-D and say yes
+  ur mail send --to=sam@post.example --file=note.txt --attach=plan.pdf
+      the text of note.txt, with a file
+  echo "Dinner is at 7" | ur mail send --to=lee@plum-home.example --subject=Hi
+      the text from a pipe
+
+See also:
+  ur mail reply
+  ur mail waiting
+  ur mail recipients

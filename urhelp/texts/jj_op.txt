@@ -1,0 +1,14 @@
+ur jj op: the steps you took, and going back to one
+
+Each command that changed something is a step: ur jj undo takes back the last,
+and restore goes back to any.
+
+Examples:
+  ur jj op log
+      the steps, newest first
+  ur jj op restore 3f2a91c04b7d
+      as it was after that step
+
+See also:
+  ur jj undo
+  ur jj evolog

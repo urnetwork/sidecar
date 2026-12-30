@@ -1,0 +1,20 @@
+ur threads finish: answer a question, or bring open work to its end
+
+Shows what it will do and asks you, on your terminal. A question gets your
+answer and its agent goes on. Work is merged, or put into a pull request, as
+you say when asked. A problem is marked as fixed.
+
+Options:
+  --all  all open work that can be finished, shown together and done after one yes;
+      questions aren't among it
+  --repo=<dir>  with --all: the work of this folder's repository alone
+
+Examples:
+  ur threads finish 01a2c0c8cf40cc73c0355bf388cf31d4
+      one thread
+  ur threads finish --all --repo=lantern
+      all the open work in lantern
+
+See also:
+  ur threads drop
+  ur threads

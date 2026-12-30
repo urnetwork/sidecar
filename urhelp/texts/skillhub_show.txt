@@ -1,0 +1,16 @@
+ur skillhub show: read one guide, or a file that comes with it
+
+Prints the guide. Where it comes with scripts or examples, name one to get it as
+it is.
+
+Options:
+  <file>  one of the guide's files, by the path that the guide names
+
+Examples:
+  ur skillhub show postgres-to-mysql
+      the guide
+  ur skillhub show postgres-to-mysql scripts/types.py > types.py
+      one of its files, saved here
+
+See also:
+  ur skillhub search

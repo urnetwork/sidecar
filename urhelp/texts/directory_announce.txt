@@ -1,0 +1,14 @@
+ur directory announce: show the Team something of yours
+
+The Team doesn't see a repository that you made until you announce it.
+Announcing says that it is there, and gives nobody access.
+
+Examples:
+  ur directory announce repo 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      shows that repository to the Team, after your yes
+  ur directory announce repo 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --topics=web
+      and lets it be found under web
+
+See also:
+  ur directory revoke
+  ur directory ls

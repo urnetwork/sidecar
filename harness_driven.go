@@ -490,7 +490,7 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 	if len(input.images) != 0 {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: "this agent's harness takes text alone, so the pictures were not sent and nothing was started"}
 	}
-	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, origin: input.origin, inbox: input.inbox}
+	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, material: input.material, origin: input.origin, inbox: input.inbox}
 	// the message taken from the queue and not in the record yet, nil for the run's own, which it gives back itself
 	// (runPrompt)
 	var taken *harnessQueued
@@ -526,6 +526,9 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 
 // Journals and shows a message for the agent, answering its entry and what the harness is sent.
 func (self *HarnessDriven) deliver(ctx context.Context, agent *harnessAgent, item *harnessQueued, newMessages *[]*HarnessPiMessage) (string, string, error) {
+	if item.material != "" {
+		return "", "", errors.New("this agent's harness takes a prompt alone, so nothing was started: put what you piped in a file and name it")
+	}
 	message := NewHarnessPiUserMessage(item.text, nil, agent.harness.clock.Now().UnixMilli())
 	message.decisions = item.decisions
 	harnessStampPerson(message, item.origin)

@@ -1,0 +1,21 @@
+ur harness deadline: see or change when a run has to be done
+
+By itself it shows the run's deadline, how far its first pass is, and what comes
+later. A change is asked in the terminal first.
+
+Commands:
+  extend <duration>  give it more time, such as 15m or 2h
+  change <time>      a new deadline, such as 2026-12-29T17:00:00Z, no later than
+      that of the run it works for
+  remove             no deadline
+  stop               stop the run now
+
+Examples:
+  ur harness deadline garden
+      when it is due, and what is done
+  ur harness deadline garden extend 30m
+      half an hour more, after your yes
+
+See also:
+  ur harness plan
+  ur harness settings

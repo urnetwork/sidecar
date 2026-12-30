@@ -1,0 +1,26 @@
+ur name case: see a case about a name, and answer in it
+
+With the id alone it shows what happened, what was decided, and what you can do
+until when. ur asks you before it sends anything, and says who reads it.
+
+Commands:
+  answer  send your answer to the claim
+  appeal  have another person look at the decision
+  more-time  take 7 more days to answer, once
+  withdraw  take back your own claim
+  take  take the name that you were given, and give up the one you have
+
+Options:
+  <case_id>  the case's id, as ur name shows it
+
+Examples:
+  ur name case 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the case so far
+  ur name case 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 answer --text="It is ours"
+      sends your answer, after your yes
+  ur name case 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 more-time
+      7 more days to answer
+
+See also:
+  ur name
+  ur name object

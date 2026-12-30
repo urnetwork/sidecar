@@ -115,7 +115,7 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 	}
 	name := sidecar.HarnessSanitizeLine(result.Name)
 	if result.Schedule != nil {
-		cli.printf("Started template %s on enclave %s, run %s.\nWhat it comes to shows in ur program status %s; its schedule stays as it is.\n",
+		cli.printf("Started template %s on enclave %s, run %s.\nWhat it comes to shows in ur program show %s; its schedule stays as it is.\n",
 			name, sidecar.HarnessSanitizeLine(result.Enclave), result.Run, result.Program)
 		return nil
 	}

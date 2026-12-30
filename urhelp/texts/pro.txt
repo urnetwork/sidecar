@@ -1,0 +1,26 @@
+ur pro: your Pro plan: what it costs, buying it and ending it
+
+By itself it shows your plan, how it is paid and until when, or what Pro costs
+where you have none. You sign in on the terminal for this command alone. Only
+you can change the plan, never an agent. A plan paid in an app store ends there:
+ur gives you the page. A Team has a plan of its own, which ur admin team shows.
+
+Options:
+  end     stop renewing a plan paid by card, after your yes. You keep Pro until
+      what is paid runs out, and ur pro resume takes this back until then
+  resume  renew it again, after your yes
+  --network=<net>  one of your account's networks, by its name or id; the one
+      that you sign in to if left out
+
+Examples:
+  ur pro
+      your plan, or what Pro costs
+  ur pro end
+      Pro ends with the time that is paid
+  ur pro resume
+      Pro renews after all
+
+See also:
+  ur pro buy
+  ur compute billing
+  ur admin team

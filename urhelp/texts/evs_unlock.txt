@@ -1,0 +1,14 @@
+ur evs unlock: let a locked repository drop old versions again
+
+Files can have their versions turned off again, and old history can be dropped.
+Only an admin of the repository can unlock it. ur asks you first.
+
+Examples:
+  ur evs unlock 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      asks, and then unlocks it
+  ur evs unlock 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      a repository of the network plum-home
+
+See also:
+  ur evs lock
+  ur history drop

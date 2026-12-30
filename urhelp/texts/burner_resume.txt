@@ -1,0 +1,14 @@
+ur burner resume: let a paused address receive again
+
+Mail that was refused meanwhile comes only where its sender tries again. A
+burned address can't come back.
+
+Examples:
+  ur burner resume meadow-4821
+      its mail arrives again
+  ur burner resume dana@meadow-4821.plum-home.example
+      the same, by the whole address
+
+See also:
+  ur burner pause
+  ur burner ls

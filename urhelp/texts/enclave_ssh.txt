@@ -1,0 +1,19 @@
+ur enclave ssh: a shell in an enclave, or one command there
+
+Does the same as ur ssh. ur checks the enclave before it connects, so there is
+no key to compare.
+
+Options:
+  <host>  the enclave's name, or <name>.<network>
+  --user=<user>  agent, the agents' own account, or root; agent if left out
+  <command>  one command in quotes, which runs and ends; a shell if left out
+
+Examples:
+  ur enclave ssh build
+      a shell in the enclave build
+  ur enclave ssh build "df -h"
+      one command there
+
+See also:
+  ur ssh
+  ur enclave attach

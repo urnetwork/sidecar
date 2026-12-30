@@ -54,7 +54,7 @@ The other answers are the recommended ones.
 
 **Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
 
-**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text), CO-249 to CO-253. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246, CO-248 (its commands against the real ones) and CO-254 and CO-256 (`ifconfig`). CO-255 is another branch's. The next free numbers are §62 and CO-257.
+**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text), CO-249 to CO-253. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246, CO-248 (its commands against the real ones), CO-254 and CO-256 (`ifconfig`) and CO-257 (help for every command, plain `ur` as help alone, `ur harness` with a prompt, and a shell to type in). Taken on other branches: CO-255, CO-258 (the tunnel's helper), CO-259 (Bot chooses a model), CO-260 (the engine's fork) and CO-261 (one path in every form). The next free numbers are §62 and CO-264.
 
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
@@ -1126,6 +1126,8 @@ All before the first release.
 > CO-254: "I think the `ur bash` tool `ifconfig` should show the ur tunnel configuration" (2026-12-29)
 
 > CO-256: Asked "One question on ifconfig: our own agents see the address and block, but not whether the tunnel is up, because no agent tool tells them that today. I'd let them see up or down and nothing more, so they know before trying to reach another device. Is that OK with you?": "sounds good. i want to include as much information about the tunnel as we can - ip address (v4/v6), state, mtu, etc" (2026-12-29)
+
+> CO-257: "the `ur ...` tool needs detailed help with passing the `-h` of `--?` flags. each subcommand should have its own help, e.g. `ur git -h` . Teh top level `ur` without args not in tty mode should print help. in tty mode it should run the tty harness, and the tty harness should have an intro message that explains how to use tools."; "`ur bash` also in tty should have an intro message"; "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp"; and the last, which stands where they differ, "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help. `ur harness` should also eval a prompt when given similar to how 1ur bash` can eval a command" (2026-12-29). The shell is DESIGN-COMPUTE.md's 61.13, and the rest its 7.11
 
 **Status.** Drafted 2026-12-28. A trial ran (below). No code of ours is changed. The owner has decided every question (CO-231, CO-232), and it is part of the first release.
 

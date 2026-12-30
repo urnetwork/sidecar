@@ -1,0 +1,25 @@
+ur mail search: find messages by their words
+
+Looks in the senders, subjects and texts, newest first, and leaves out spam and
+the trash. A message has to have every word. Each hit shows its id, which ur
+mail read takes. Where something wasn't searched, ur says what.
+
+Options:
+  <query>  words in one pair of quotes, such as "invoice march". A phrase has its
+      own quotes, OR stands between two that will do, -word leaves out, and from:,
+      to: and subject: look there alone
+  --older  all of your mail; only recent mail if left out
+  --limit=<n>  how many messages; 20 if left out
+
+Examples:
+  ur mail search "invoice march"
+      recent messages with both words
+  ur mail search 'from:dana "garden plan"' --older
+      dana's messages with that phrase, however old
+  ur mail search "boat OR ferry" --limit=5
+      the newest five with either word
+
+See also:
+  ur mail read
+  ur mail ls
+  ur search

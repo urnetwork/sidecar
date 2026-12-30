@@ -386,12 +386,20 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 	if err := harnessUrRefusal(words); err != nil {
 		return refuse(err.Error())
 	}
-	if words[0] == "help" {
+	if words = harnessHelpWords(words); words[0] == "help" {
 		lines := []string{}
 		for _, command := range harnessUrCommands() {
-			if _, _, ok := self.commandTool(ctx, command); ok {
-				lines = append(lines, command.help())
+			if _, _, ok := self.commandTool(ctx, command); !ok {
+				continue
 			}
+			if len(words) == 1 {
+				lines = append(lines, command.help())
+			} else if slices.Equal(strings.Fields(command.name), words[1:]) {
+				lines = append(lines, self.harness.commandText(command))
+			}
+		}
+		if len(lines) == 0 {
+			return refuse("No such command in this run. Try ur help.")
 		}
 		return &HarnessScriptAnswer{Stdout: strings.Join(lines, "\n") + "\n"}, false, nil
 	}

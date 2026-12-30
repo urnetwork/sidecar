@@ -1,0 +1,15 @@
+ur result: the whole of an answer that an agent saw shortened
+
+A long answer of a tool reaches an agent as its first and last lines, with an id
+for the rest. The agent reads on by that id. The whole answer is in the record
+too, where ur harness show has it for you.
+
+Examples:
+  ur result read 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the answer from its start
+  ur result read 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      the same, for a program
+
+See also:
+  ur harness show
+  ur record

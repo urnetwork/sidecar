@@ -1,0 +1,20 @@
+ur gateway token: a key of one hour for a tool, printed alone
+
+Codex and Claude Code start this by themselves when they need a new key. It
+prints the key only once it is sure that ur itself answers at the gateway's
+address, and nothing else on standard output. A key made in a terminal isn't
+tied to a running tool.
+
+Options:
+  --harness=<h>  the tool the key is for, such as codex or claude, which has to
+      have a grant
+
+Examples:
+  ur gateway token --harness=codex
+      a key for Codex
+  ur gateway token --harness=claude --agent=garden
+      a key for the grant named garden
+
+See also:
+  ur gateway grants
+  ur install

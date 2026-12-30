@@ -1342,6 +1342,7 @@ func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBoo
 	settings.Instance = instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = cloudBoot != ""
+	settings.Harness.CommandText = urAgentCommandText
 	return settings
 }
 
