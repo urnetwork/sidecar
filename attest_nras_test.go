@@ -569,7 +569,7 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 	}
 	nonce := []byte("the device's derived GPU nonce!!!")[:32]
 	evidence := &AttestGpuEvidence{Items: []*AttestGpuEvidenceItem{{Evidence: "ZXZpZGVuY2UgMA==", Certificate: "Y2VydCAw"}, {Evidence: "ZXZpZGVuY2UgMQ==", Certificate: "Y2VydCAx"}}}
-	args := &attestGpuArgs{Evidence: evidence, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}
+	args := &attestGpuArgs{Evidence: evidence, Count: 2, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}
 	verdict, err := client.verifyGpus(context.Background(), args)
 	if err != nil {
 		t.Fatal(err)
@@ -618,10 +618,10 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 	before := len(server.dialer.asked())
 	unknown := *world.profile
 	unknown.GpuModel = "an unknown gpu"
-	if _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: evidence, Nonce: nonce, Policy: world.policy, Profile: &unknown, Now: testAttestNow}); err == nil {
+	if _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: evidence, Count: 2, Nonce: nonce, Policy: world.policy, Profile: &unknown, Now: testAttestNow}); err == nil {
 		t.Fatal("a GPU model with no architecture passed")
 	}
-	if _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: &AttestGpuEvidence{Items: evidence.Items[:1]}, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}); err == nil {
+	if _, err := client.verifyGpus(context.Background(), &attestGpuArgs{Evidence: &AttestGpuEvidence{Items: evidence.Items[:1]}, Count: 2, Nonce: nonce, Policy: world.policy, Profile: world.profile, Now: testAttestNow}); err == nil {
 		t.Fatal("one GPU's evidence passed for a profile of two")
 	}
 	if after := len(server.dialer.asked()); after != before {

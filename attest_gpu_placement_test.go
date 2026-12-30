@@ -412,6 +412,8 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 	profile.GpuCount, profile.GpuModel = 1, "b200"
 	profile.GpuDriverMin, profile.GpuTopology = p.GpuDriverMin, p.GpuTopology
 	profile.GpuVbiosReleases = p.GpuVbiosReleases
+	model := changes.Providers[0].Models[0]
+	model.GpuCount = 1
 	args := &ComputePolicyBuildArgs{Changes: changes}
 	changes.Roots.NvidiaNras = []string{testAttestMeasured("nras certificate", 32)}
 	builder.settings.SellerPolicySignable = false
@@ -446,6 +448,24 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 		t.Fatal("reader gate lost on recheck")
 	}
 	builder.settings.SellerPolicySignable = true
+
+	// a change of the model keeps how many cards it uses on the same pin, and names it for another
+	change := func(providerModelId string, gpuCount uint32) (*ComputePolicyBuild, error) {
+		return builder.Build(&ComputePolicyBuildArgs{Previous: build.Policy, Changes: &ComputePolicyChangeSet{Models: []*ComputePolicyModelChange{
+			{Provider: "teetest", Model: model.Model, ProviderModelId: providerModelId, GpuCount: gpuCount}}}})
+	}
+	for _, test := range []struct {
+		providerModelId string
+		gpuCount        uint32
+	}{{providerModelId: model.ProviderModelId}, {providerModelId: "chute-test-0002", gpuCount: 1}} {
+		if changed, err := change(test.providerModelId, test.gpuCount); err != nil || changed.Policy.Provider("teetest").Models[0].GpuCount != 1 {
+			t.Fatalf("the model at %s: %v", test.providerModelId, err)
+		}
+	}
+	if _, err := change("chute-test-0002", 0); err == nil || !strings.Contains(err.Error(), "gpu_count must be there") {
+		t.Fatalf("another chute without its count: %v", err)
+	}
+
 	profile.GpuVbiosReleases = append(profile.GpuVbiosReleases, profile.GpuVbiosReleases[0])
 	if _, err := builder.Build(args); err == nil {
 		t.Fatal("duplicate BIOS version")

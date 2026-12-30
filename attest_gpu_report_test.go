@@ -302,7 +302,7 @@ func TestAttestGpuTopologyRefused(t *testing.T) {
 			copy(named, make([]byte, attestDeviceLinkByteCount))
 			device.sign(attestDeviceFieldCards, named)
 		}), says: "links other GPUs"},
-		{name: "mixed chips", cards: with(blackwell, 7, newTestCards(t, attestChipBlackwellB300, 1)[0]), says: "different chips"},
+		{name: "mixed chips", cards: with(blackwell, 7, newTestCards(t, attestChipBlackwellB300, 8)[7]), says: "different chips"},
 		{name: "mixed modes", cards: edited(blackwell, 7, func(device *testDevice) { device.signMode(attestDeviceModeSingle) }), says: "different modes"},
 		{name: "one Blackwell card in Hopper's mode", cards: edited(blackwell[:1], 0, func(device *testDevice) { device.signMode(attestDeviceModePpcie) }), says: "whole board"},
 		{name: "Hopper cards that say their links are encrypted", cards: newTestCards(t, attestChipHopper, 2), says: "only Blackwell"},

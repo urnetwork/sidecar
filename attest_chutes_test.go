@@ -333,6 +333,7 @@ func TestChutesInstanceNotInEvidenceRefused(t *testing.T) {
 func TestChutesCertificateIsTheQuotes(t *testing.T) {
 	world := newTestChutesWorld(t)
 	template := *world.leaf.certificate
+	template.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
 	template.NotBefore, template.NotAfter = testAttestNow.Add(-48*time.Hour), testAttestNow.Add(-24*time.Hour)
 	der, err := x509.CreateCertificate(rand.Reader, &template, &template, testChutesRsaKey().Public(), testChutesRsaKey())
 	if err != nil {
