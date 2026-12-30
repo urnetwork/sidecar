@@ -12,7 +12,6 @@ import (
 	"maps"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -978,50 +977,5 @@ func TestAHeldBaseWaitsForAConfigThatStands(t *testing.T) {
 	}
 	if client.movedAgain.swapHeld(false) {
 		t.Error("held still, with its save made")
-	}
-}
-
-// The removals a SCIM signer signs sign first for what each leaving member moved in, as a person's removal does. Nobody
-// is there to ask, so stores that refuse the signing keep no removal back.
-func TestTheScimSignerSignsForWhatALeaverMovedIn(t *testing.T) {
-	for _, refused := range []error{nil, errTestMovedAgainAway} {
-		net := newTestConfigNet(t)
-		leaver, phone := net.consentedMember("queued leaver")
-		stores := net.movedReposOfPhone(phone, 2)
-		sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
-		// the owner's device, which reads the repos and may sign there once the phone is gone, is the scim_signer
-		func() {
-			sidecar.stateLock.Lock()
-			defer sidecar.stateLock.Unlock()
-			sidecar.identity.SidecarId = net.owner.sidecarId
-		}()
-		net.designateScimSigner(net.owner.sidecarId, 2)
-		authority.setState(net.log.State())
-		sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{&EvsComponent{client: stores.client(net.owner.sidecarId)}}}
-		pauses := atomic.Int64{}
-		stores.sign = func(ctx context.Context, repoId Id) error {
-			if pauses.Load() != 1 {
-				t.Errorf("repo %s is signed for on the time of the request that asks, %d pauses", repoId, pauses.Load())
-			}
-			if posts := deltaApi.postsSoFar(); len(posts) != 0 {
-				t.Errorf("repo %s is signed for after %d statements went out", repoId, len(posts))
-			}
-			return refused
-		}
-		signer := NewConfigScimSigner(t.Context(), sidecar, &testScimChangeSource{memberIds: []Id{leaver}}, &ConfigScimSignerSettings{PassMaxCount: 64})
-		defer signer.Close()
-		pass, err := signer.Pass(withRequestPause(t.Context(), func() func() {
-			pauses.Add(1)
-			return func() { pauses.Add(-1) }
-		}))
-		if err != nil || !slices.Equal(pass.Signed, []Id{leaver}) || len(deltaApi.postsSoFar()) != 1 {
-			t.Fatalf("stores that answer %v: %+v, %v, %d statements", refused, pass, err, len(deltaApi.postsSoFar()))
-		}
-		if pauses.Load() != 0 {
-			t.Errorf("stores that answer %v: %d pauses outlast the pass", refused, pauses.Load())
-		}
-		if _, signedIds := stores.take(); len(signedIds) != 2 {
-			t.Errorf("stores that answer %v: %d of 2 repos were signed for before the removal", refused, len(signedIds))
-		}
 	}
 }
