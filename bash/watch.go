@@ -89,6 +89,38 @@ func (self *Call) say(format string, values ...any) {
 	}
 }
 
+// A watch that also hears what a command that ran took its words for, where a writer hardly meant that. The command prints
+// what it always prints, so a terminal isn't told.
+type HintWatch interface {
+	Watch
+	Hint(text string)
+}
+
+func (self *Call) hint(format string, values ...any) {
+	if self.shell == nil {
+		return
+	}
+	if watch, ok := self.shell.watch.(HintWatch); ok {
+		watch.Hint(fmt.Sprintf(format, values...))
+	}
+}
+
+// Whether a pattern has \d where that is the letter d.
+func hasDigitLetter(pattern string) bool {
+	for i := 0; i+1 < len(pattern); i++ {
+		if pattern[i] != '\\' {
+			continue
+		}
+		if i += 1; pattern[i] == 'd' {
+			return true
+		}
+	}
+	return false
+}
+
+// A count in braces that a basic pattern has without its backslashes, and that looks for the braces then.
+var plainCount = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^\\]\{\d+(?:,\d*)?\}`) })
+
 // Says which file isn't there, where a command of two names says only that one isn't: its source, or the folder that the
 // target goes into.
 func (self *Call) sayAbsent(ctx context.Context, err error, source string, target string) {

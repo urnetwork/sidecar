@@ -311,7 +311,11 @@ func (self *sedParser) compile(text string, folds bool, lines bool) (*regex, err
 	if self.extended {
 		args.kind = regexSedExtended
 	}
-	pattern, err := args.compile(self.unescape(text, false))
+	unescaped := self.unescape(text, false)
+	if hasDigitLetter(unescaped) {
+		self.call.hint(`\d is no digit in sed: it stood for the letter d here. Write [0-9]`)
+	}
+	pattern, err := args.compile(unescaped)
 	switch {
 	case errors.Is(err, errRegexClassPlace):
 		return nil, err
@@ -456,6 +460,22 @@ func (self *sedParser) readText(command *sedCommand, first bool) {
 	command.text += self.plainText(out.String())
 }
 
+// Says that a backslash was taken away that was to be part of \n or \t, where the text of a, i or c begins at from. With no
+// blank before the backslash and a word after it, a\name is a way to write the text itself.
+func (self *sedParser) hintLostBackslash(name byte, from int) {
+	if len(self.text) <= from || self.text[from] != 'n' && self.text[from] != 't' || from < 2 {
+		return
+	}
+	isWord := from+1 < len(self.text) && 'a' <= self.text[from+1] && self.text[from+1] <= 'z'
+	if letter := self.text[from]; isWord && !isSedBlank(int(self.text[from-2])) {
+		return
+	} else if letter == 'n' {
+		self.call.hint(`The text that sed's %c puts in begins with the letter "n": right after %c, sed takes a backslash away, so \n is no line end there. Leave it out: the text gets a line of its own anyway`, name, name)
+	} else {
+		self.call.hint(`The text that sed's %c puts in begins with the letter "t": right after %c, sed takes a backslash away. For a tab there write \\t`, name, name)
+	}
+}
+
 // A text without the backslashes that guard its characters.
 func (self *sedParser) plainText(text string) string {
 	text = self.unescape(text, true)
@@ -533,6 +553,7 @@ func (self *sedParser) arguments(command *sedCommand) error {
 			return self.fail("expected \\ after `a', `c' or `i'")
 		case c == '\\':
 			// a line of its own begins after it, or the text itself
+			at := self.at
 			if c = self.nextWord(); c == sedEnd {
 				self.pending = command
 				return nil
@@ -541,6 +562,7 @@ func (self *sedParser) arguments(command *sedCommand) error {
 				for self.back(c); 0 < self.at && isSedBlank(int(self.text[self.at-1])); {
 					self.at -= 1
 				}
+				self.hintLostBackslash(command.name, at)
 			}
 		default:
 			self.back(c)

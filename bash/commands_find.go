@@ -592,6 +592,9 @@ func (self *finder) one(ctx context.Context) (findTest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to compile regular expression %s: %s", quoteOperand(value), err)
 		}
+		if hasDigitLetter(value) {
+			call.hint(`\d is no digit in find: it stood for the letter d here. Write [0-9]`)
+		}
 		return func(_ context.Context, file *found) bool { return compiled.MatchString(file.name) }, nil
 	case "-type", "-xtype":
 		kinds := strings.Split(value, ",")
