@@ -377,7 +377,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 		return nil, nil, err
 	}
 	now := clockOrReal(self.Clock).Now()
-	times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
+	times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), view.history.lastTime(head), now)
 	result := &ProgramScheduleResult{Due: times.due, Next: times.next, Missed: times.missed}
 	if times.due.IsZero() {
 		return result, nil, nil
@@ -565,7 +565,7 @@ func (self *ProgramScheduler) finishOnce(ctx context.Context, scheduleId Id, res
 		if err != nil {
 			return err
 		}
-		times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(head.body.GetLastTimeMillis()), clockOrReal(self.Clock).Now())
+		times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), view.history.lastTime(head), clockOrReal(self.Clock).Now())
 		if !times.due.IsZero() && !result.personal {
 			terminal.Due = times.due
 			result.Missed = true

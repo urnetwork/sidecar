@@ -657,7 +657,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			if err != nil {
 				return nil, err
 			}
-			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
+			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), view.history.lastTime(head), now)
 			row.NextRun = times.next
 			if !times.due.IsZero() && !now.After(times.due.Add(max(time.Duration(body.GetCatchUpMinutes())*time.Minute, self.standing.program.ScheduleStartGrace))) {
 				row.NextRun = times.due

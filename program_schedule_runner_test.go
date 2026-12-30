@@ -283,6 +283,13 @@ func TestProgramScheduleChangeBesideTheRunnersClaim(t *testing.T) {
 				turned := after(base, off)
 				return []*programScheduleVersion{turned, after(turned, approve)}
 			}},
+		{name: "a change that tells of another run than the runner's", state: programScheduleStateOff, outcome: ProgramScheduleRunning,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				return []*programScheduleVersion{after(base, func(version *programScheduleVersion) {
+					off(version)
+					version.body.LastTimeMillis, version.body.LastRunId, version.body.LastOutcome = 200, NewId().Bytes(), ProgramScheduleRunning
+				})}
+			}},
 	} {
 		catalog, base, claim, done := testProgramRunnerChain()
 		more := c.more(base, claim, done)
@@ -309,28 +316,13 @@ func TestProgramScheduleChangeBesideTheRunnersClaim(t *testing.T) {
 		}
 	}
 
-	// neither says which of the two stands
-	for name, more := range map[string]func(base, claim *programScheduleVersion) []*programScheduleVersion{
-		"two changes": func(base, claim *programScheduleVersion) []*programScheduleVersion {
-			return []*programScheduleVersion{after(base, off), after(base, approve)}
-		},
-		"two claims": func(base, claim *programScheduleVersion) []*programScheduleVersion {
-			return []*programScheduleVersion{claim, after(base, func(version *programScheduleVersion) {
-				version.writer, version.enclaveWriter, version.body.LastTimeMillis = claim.writer, true, 201
-				version.body.LastRunId, version.body.LastOutcome = NewId().Bytes(), ProgramScheduleRunning
-			})}
-		},
-		"a change that tells of another run": func(base, claim *programScheduleVersion) []*programScheduleVersion {
-			return []*programScheduleVersion{claim, after(base, func(version *programScheduleVersion) {
-				off(version)
-				version.body.LastTimeMillis, version.body.LastRunId, version.body.LastOutcome = 200, NewId().Bytes(), ProgramScheduleRunning
-			})}
-		},
-	} {
-		catalog, base, claim, _ := testProgramRunnerChain()
-		catalog.versions = append([]*programScheduleVersion{base}, more(base, claim)...)
-		if _, err := catalog.history(); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
-			t.Errorf("%s: %v", name, err)
-		}
+	// one runner's two claims of one version: nothing says which of its runs was the schedule's
+	catalog, base, claim, _ := testProgramRunnerChain()
+	catalog.versions = []*programScheduleVersion{base, claim, after(base, func(version *programScheduleVersion) {
+		version.writer, version.enclaveWriter, version.body.LastTimeMillis = claim.writer, true, 201
+		version.body.LastRunId, version.body.LastOutcome = NewId().Bytes(), ProgramScheduleRunning
+	})}
+	if _, err := catalog.history(); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+		t.Errorf("two claims: %v", err)
 	}
 }
