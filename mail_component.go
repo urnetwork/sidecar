@@ -420,6 +420,11 @@ func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant 
 	}
 	binding.Evs, binding.Engine = evs, engine
 	binding.Gkm, binding.FileStatement = evs.args.Gkm, evs.args.FileStatement
+	if binding.Network == nil {
+		// the mailcfg reader spells the member's own addresses by the label that the last start kept, while the first pass
+		// still reads the zone
+		binding.Network = self.networkRow
+	}
 	self.binding = &binding
 	run.fillBinding = &binding
 	return &binding
