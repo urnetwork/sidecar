@@ -68,7 +68,10 @@ func TestRecordErasureEndsAnEntry(t *testing.T) {
 		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: redaction},
 		{entryLogId: sourceLogId, erasureLogId: otherLogId, reason: person},
 	} {
-		reader := NewRecordReader(&RecordReaderArgs{SidecarId: NewId(), Store: evsTestDiskStore(t)})
+		// with no authorization state each eraser would read as removed as compromised, whose erasure only hides
+		reader := NewRecordReader(&RecordReaderArgs{
+			SidecarId: NewId(), Store: evsTestDiskStore(t), Auth: func() RecordAuthView { return mergeReaderAuth{} },
+		})
 		log := reader.readLog(logId)
 		read := func(kind RecordKind, writtenIn Id, body []byte) *RecordReadEntry {
 			return &RecordReadEntry{LogId: logId, EntryId: NewId(), State: RecordEntryLive, Body: body, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
