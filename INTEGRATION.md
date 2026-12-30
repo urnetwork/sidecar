@@ -186,7 +186,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 613 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 614 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -457,7 +457,7 @@ are the designer's notes for the TIER and CACHE tests these lanes make buildable
 ### 4.6 The second-pass fold
 
 On 2026-12-15 the owner asked to fold [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) into the designs (QD-1838).
-Entries 1 to 30 are folded. Section 10.10 holds 613 tests through NOTICE
+Entries 1 to 30 are folded. Section 10.10 held 613 tests through NOTICE
 ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). Each fold updates §1, 10.4 to 10.7, 10.9 and 10.10.
 Section 11 says which of them are scheduled.
 
@@ -475,7 +475,7 @@ These are DESIGN.md §22's tiers, with DESIGN-COMPUTE §18 for compute:
 |---|---|---|---|
 | T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds and fakes), `sidecartest/fault` (the FS schedules and FI invariants), `sidecartest/computetest` | Most of the evidence. The tip shards run it at every new tip (5.4) |
 | T3 | The same schedules on server's real stores | `server/sidecart3`, the `*_t3_test.go` files, `server/sidecar-t3.sh` | The default-store scenarios (S1, S3, S4, S6, S8, S10) passed on 2026-12-16. Rows that add sidecars fail by design until the T3 sidecars seam lands (lane 47). No shard runs T3 |
-| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | *2026-12-24:* every one of section 10's 613 cases has its test, and section 11 says which are scheduled (5.2) |
+| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | *2026-12-24:* every one of section 10's 614 cases has its test, and section 11 says which are scheduled (5.2) |
 | T4 | Physical device cells | none | Not run; it needs the owner's devices |
 | T5, T6 | Load, and production-like runs | none | Not run |
 
@@ -501,7 +501,7 @@ credentials are throwaway keys, never from vault; every knob is a settings field
 - **The shared close** (`case_close_test.go`, over `sidecartest.CaseClose`) makes 10.3's ten checks at the end of a
   case. `TestEveryScheduledUserTestMakesTheSharedClose` lets no scheduled user test go without it but those
   `scheduled_close_test.go` gives a reason for; `scheduled-close-owed.txt`, which named those still to do, is empty.
-- **Tests.** Each of the 613 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
+- **Tests.** Each of the 614 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
   for an "also" case that needs another world. `user-tests.tsv` lists the cases with their variants. A test that
   can't run yet skips and names what is missing. Section 11 has them all.
 - **The suite's own tests**: the baseline cases (hosts, evs, gkm, blogger, the IT bridge, mail, dns and certs, the
@@ -995,7 +995,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **613 tests** in 49 areas: 289 P0, 303 P1 and 21 P2. It assumes the first version is all of
+This section plans **614 tests** in 50 areas: 290 P0, 303 P1 and 21 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. Every one has its test since 2026-12-24, and [section
 11](#11-the-schedule-area-by-area) says which are scheduled. A test's "Builds on" line names what it stands on.
@@ -1134,7 +1134,8 @@ The privacy tiers (DESIGN-COMPUTE.md §59) add PMT-1 to PMT-5, which gate this r
 them yet.
 
 The owner's design of 2026-12-24 (DESIGN-UI.md) adds SITE-8 to SITE-10, MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2,
-LOGIN-DONE-1 and BOUNCE-1, which aren't counted there yet either.
+LOGIN-DONE-1 and BOUNCE-1. BOUNCE-1 runs on the stack and is counted. The others are held by tests of the module, the sdk
+and the website, which 10.7 doesn't count.
 
 ### 10.1 What a test is, and is not
 
@@ -24251,9 +24252,16 @@ model that caches by itself.
 
 **It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
 
+*In* sidecare2e/user_mail_burner_bounce_test.go: `TestE2eUserBounce1`, which asks our DNS as a sender's mail server
+does; server/model/mail_burned_model_test.go: `TestMailBurnedLabelAnswersTheNullMxForGood`,
+`TestMailBurnTakenBackIsNotMadeAgain`; mail_burner_test.go: `TestMailBurnerReceivesThenABurnedLabelGets550`,
+`TestMailBurnerABurnedLabelIsNeverDrawnAgain`; mail_burner_bounce_test.go. The part with a stock Postfix and unbound
+runs under `sidecare2e/bounce1-private.sh` alone, in a Linux image that has both programs; it hasn't run yet
+(2026-12-29).
+
 ## 11. The schedule, area by area
 
-*Generated 2026-12-27 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
+*Generated 2026-12-29 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
@@ -24310,7 +24318,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | HOME | 11 | 3 | 7 | 1 | 16 | 16 | 54 | 0 | 0 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
-| MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 14 | 1 | 3 |
+| MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 15 | 0 | 3 |
 | NET | 7 | 3 | 4 | 0 | 11 | 11 | 12 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
 | FIND | 4 | 2 | 2 | 0 | 7 | 7 | 11 | 0 | 0 |
@@ -24342,7 +24350,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | IMP | 23 | 12 | 11 | 0 | 23 | 22 | 14 | 1 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 10 | 7 | 0 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
-| BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
+| BW | 16 | 8 | 7 | 1 | 32 | 32 | 9 | 1 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 1 | 0 | 0 |
 | TEE | 14 | 10 | 4 | 0 | 14 | 14 | 10 | 14 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
@@ -24354,7 +24362,8 @@ which could pass here, that owner decision 1599 took out (10.1).
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **613** | **289** | **303** | **21** | **703** | **689** | **625** | **45** | **51** |
+| BOUNCE | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
+| **All** | **614** | **290** | **303** | **21** | **704** | **690** | **627** | **43** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24501,7 +24510,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [MAIL-3](#mail-3) | P1 | hosted, store | `Rotation` (hosted) | — |
 | [MAIL-4](#mail-4) | P0 | hosted | `Agent`, `Complaint`, `DailyQuota`, `SendAcrossEdgeRestart` (hosted) | live leg: Gmail, Outlook, Yahoo test accounts |
 | [MAIL-5](#mail-5) | P1 | hosted, store | — | — |
-| [MAIL-6](#mail-6) | P1 | hosted, store | — | `Model`: no model can be chosen for spam yet (B20, DESIGN.md 15.9) |
+| [MAIL-6](#mail-6) | P1 | hosted, store | `Model` (default) | — |
 | [MAIL-7](#mail-7) | P1 | hosted, store | `Lan`, `LargeMailbox`, `WrongPasswords` (hosted, store) | — |
 | [MAIL-8](#mail-8) | P2 | hosted | — | live leg: a test domain |
 <!-- /schedule -->
@@ -24616,7 +24625,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [ENC-1](#enc-1) | P0 | fake-provider | `BadProviders`, `MapsListener`, `PhoneDies`, `ProviderLifecycle`, `TwoPeople` (fake-provider) | live leg: reference provider, Hippius, Cathedral, Lium, each after its gate |
 | [ENC-2](#enc-2) | P1 | default | `AgentRepo`, `HostedReport` (default) | — |
 | [ENC-3](#enc-3) | P1 | default | `Held`, `HostedCrossingConsent`, `HouseholdMail`, `Mailbox`, `MailboxKeys`, `Unconsented` (default) | — |
-| [ENC-4](#enc-4) | P1 | none | `IncarnationMail`, `Indexer` (default) | every variant: no release has a second provider, a persistent volume or a balance countdown. The test below holds the rest; live leg: an enclave provider |
+| [ENC-4](#enc-4) | P1 | none | `IncarnationMail`, `Indexer` (default) | every variant: the broker takes one enclave provider, no offer has a volume that outlives a restart, and no app has a balance countdown. The test below holds the rest; live leg: an enclave provider |
 | [ENC-5](#enc-5) | P0 | fake-clouds | `ConsoleKill`, `GooglePrice`, `Invite`, `Member`, `Resume`, `SignInHereAws`, `SlowBoot`, `SlowBootAws`, `Store` (fake-clouds) | `Live`: it needs a Google Cloud and an AWS account, URnetwork's OAuth client at Google and published indexer images and templates; live leg: GCP and AWS test accounts |
 | [ENC-6](#enc-6) | P1 | fake-clouds | `DiskElsewhere`, `ImageUpdate`, `Launch`, `Refused`, `Rules`, `Store` (fake-clouds) | `Live`: it needs Google Cloud and AWS accounts, published enclave images and a release that signs what they measure to; `DiskRead`: dm-crypt needs a block device, root and the ur_enclave build, which the test container has not; `StoreDisk`: dm-crypt needs a block device, root and the ur_enclave build, which the test container has not. TestE2eUserEnc6Store holds the rest; live leg: GCP TDX and SEV-SNP, AWS SEV-SNP |
 | [ENC-7](#enc-7) | P1 | default | `Alone` (default) | — |
@@ -25109,7 +25118,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [BW-8](#bw-8) | P0 | hosted, store | `BadServers` (hosted, store) | — |
 | [BW-9](#bw-9) | P1 | hosted, store | — | — |
 | [BW-10](#bw-10) | P0 | hosted, store | — | — |
-| [BW-11](#bw-11) | P1 | hosted, store | — | `Model`: no model can be chosen for spam yet (DESIGN.md 15.9, Q-UI-42) |
+| [BW-11](#bw-11) | P1 | hosted, store | `Model` (hosted, store) | — |
 | [BW-12](#bw-12) | P2 | hosted, store | — | — |
 | [BW-13](#bw-13) | P0 | hosted, store | `Members` (hosted) | — |
 | [BW-14](#bw-14) | P1 | hosted, store | — | — |
@@ -25143,11 +25152,11 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [TEE-2](#tee-2) | P0 | default | `ColdBroker`, `ThreeMachines` (default) | `NamedCustodians`: no device names the custodian of a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
 | [TEE-3](#tee-3) | P0 | default | `CreateSheet`, `OwnCloudEnclave` (default) | — |
 | [TEE-4](#tee-4) | P0 | default | — | `CustodyEvidence`: no device accepts custody evidence for a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
-| [TEE-5](#tee-5) | P0 | default | — | `AnyVerifiedSeller`: nothing starts a run at another verified seller (DESIGN-COMPUTE.md 19, infer-m15-02) |
+| [TEE-5](#tee-5) | P0 | default | — | `AnyVerifiedSeller`: no build has an approved reader of a seller's prices, without which no run starts at another verified seller (QD-2130, CO-145) |
 | [TEE-6](#tee-6) | P0 | default | `CloudRegions`, `CustodianRow`, `OwnCloudRow` (default) | `AnonymousCreate`: nothing creates an enclave at Hippius: the broker takes Cathedral's provider alone (CO-143, CO-145); `EvidenceElsewhere`: no enclave is created at an attested provider (CO-143, CO-145); `MemberGrant`: no indexer runs on an anonymous holder's machine (CO-143, CO-145); `Weights`: no build has a GPU enclave or takes a weights file (CO-143, CO-145) |
-| [TEE-7](#tee-7) | P0 | default | — | `CheapestSeller`: nothing starts a run at another verified seller or reads a seller's own price (QD-2130, QD-1836) |
-| [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no build reads a seller's own price (QD-2130) |
-| [TEE-9](#tee-9) | P1 | default | — | `CheapestBy`: nothing can offer Cheapest by without a second seller and a reader of its prices (QD-2179, QD-2181) |
+| [TEE-7](#tee-7) | P0 | default | — | `CheapestSeller`: no build has an approved reader of a seller's prices, without which no run starts at another verified seller, and the broker takes one seller (QD-2130, QD-1836) |
+| [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no build has an approved reader of a seller's prices (QD-2130) |
+| [TEE-9](#tee-9) | P1 | default | — | `CheapestBy`: nothing can offer Cheapest by without a second seller and an approved reader of its prices (QD-2179, QD-2181) |
 | [TEE-10](#tee-10) | P0 | default | `MilanCustodian`, `OwnCloudEnclave` (default) | `InferenceSmt`: a device reads a TEE seller's evidence of type tdx alone, so no seller's SEV-SNP machine can be called |
 | [TEE-11](#tee-11) | P0 | default | — | `VbiosFloor`: no machine with GPUs passes in any build (QD-2142). TestE2eUserTee11 holds the uncovered machines; `GpuBehindTwoHosts`: no machine with GPUs passes in any build (QD-2142); `Ppcie`: no machine with GPUs passes in any build (QD-2142), and nothing measures a machine's topology |
 | [TEE-12](#tee-12) | P1 | default | `Custodian` (default) | — |
@@ -25376,6 +25385,14 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [NOTICE-12](#notice-12) | P0 | default | — | — |
 | [NOTICE-13](#notice-13) | P0 | default | — | — |
 | [NOTICE-14](#notice-14) | P1 | default | — | — |
+<!-- /schedule -->
+
+#### 11.4.13 BOUNCE: an address that is gone (the owner's design of 2026-12-24)
+
+<!-- schedule: BOUNCE -->
+| Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
+| --- | --- | --- | --- | --- |
+| [BOUNCE-1](#bounce-1) | P0 | hosted | — | — |
 <!-- /schedule -->
 
 ## Appendix A: the compute end-to-end tasks handed to you
