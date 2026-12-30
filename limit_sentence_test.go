@@ -37,6 +37,8 @@ func TestLimitSentenceNamesTheLimitItsNumberAndWhatLiftsIt(t *testing.T) {
 		{refusal: &QuotaRefusal{LimitKey: "evs_subscribers_per_repo", Limit: 1000, Used: 1000, Upgrade: true},
 			want: "This repo has reached the limit of 1,000 connected devices."},
 		{refusal: &QuotaRefusal{LimitKey: "evs_drop_previews_per_day"}, want: "This repo can't have more removal previews now."},
+		{refusal: &QuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", Limit: 1 << 30, Used: 1 << 30, RetryAfterMs: 7_200_000},
+			want: "Your network has reached the limit of 1.0 GB of uploads for history removals a day. Try again in 2 hours."},
 		{refusal: &QuotaRefusal{LimitKey: "compute_balance", Limit: 9, Upgrade: true},
 			want: "Your network's compute balance can't cover more storage on URnetwork's servers. Adding credit lifts this."},
 		{refusal: &QuotaRefusal{LimitKey: "team", Upgrade: true}, want: "This needs the Team plan."},
