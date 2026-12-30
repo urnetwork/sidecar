@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/timezone"
 )
 
 func TestAnIdIsWrittenOneWayAndReadInEach(t *testing.T) {
@@ -47,30 +49,55 @@ func TestTheStartOfAnIdMeansOneThatTheCallerReads(t *testing.T) {
 	}
 }
 
-func TestATimeIsWrittenOneWayAndReadInEach(t *testing.T) {
-	at := time.Date(2026, 12, 29, 15, 12, 0, 500_000_000, time.UTC)
-	if got := ToolTimeText(at.In(time.FixedZone("", 3600))); got != "2026-12-29T15:12:00Z" {
-		t.Errorf("written %s", got)
+func testTimeZone(t *testing.T, name string) *TimeZone {
+	t.Helper()
+	location, err := timezone.Load(name)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if ToolTimeText(time.Time{}) != "" || ToolMillisText(0) != "" || ToolMillisText(at.UnixMilli()) != "2026-12-29T15:12:00Z" {
-		t.Error("no time, or one in milliseconds, is written otherwise")
+	return &TimeZone{Location: location, Name: name, IsNetworks: true}
+}
+
+// Every time in an answer has the network's hour and offset, and a time in a call is taken in each form that has one meaning.
+func TestATimeIsWrittenOneWayAndReadInEach(t *testing.T) {
+	chicago, none := testTimeZone(t, "America/Chicago"), (*TimeZone)(nil)
+	at := time.Date(2026, 12, 29, 15, 12, 0, 500_000_000, time.UTC)
+	for _, check := range []struct{ got, want string }{
+		{chicago.TimeText(at.In(time.FixedZone("", 3600))), "2026-12-29T09:12:00-06:00"}, {chicago.MillisText(at.UnixMilli()), "2026-12-29T09:12:00-06:00"},
+		{chicago.TimeText(time.Date(2026, 7, 1, 4, 30, 0, 0, time.UTC)), "2026-06-30T23:30:00-05:00"},
+		{chicago.TimeText(time.Time{}), ""}, {chicago.MillisText(0), ""}, {chicago.DayText(0), ""},
+		// an evening in America is the next day in UTC
+		{chicago.DayText(time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC).UnixMilli()), "2026-12-29"},
+		{chicago.TextOf("2026-12-29T15:12:00Z"), "2026-12-29T09:12:00-06:00"}, {chicago.TextOf(""), ""}, {chicago.TextOf("soon"), "soon"},
+		{none.TimeText(at), "2026-12-29T15:12:00Z"}, {none.MillisText(at.UnixMilli()), "2026-12-29T15:12:00Z"}, {ToolTimeText(at), "2026-12-29T15:12:00Z"},
+	} {
+		if check.got != check.want {
+			t.Errorf("written %q, not %q", check.got, check.want)
+		}
 	}
 	whole := time.Date(2026, 12, 29, 15, 12, 0, 0, time.UTC)
 	for text, want := range map[string]time.Time{
 		"2026-12-29T15:12:00Z": whole, "2026-12-29T16:12:00+01:00": whole, "2026-12-29t15:12:00z": whole, "2026-12-29T15:12:00.5Z": at,
-		"1798557120000": whole, " 2026-12-29T15:12:00Z ": whole, "2026-12-29": time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), "": {},
+		"1798557120000": whole, " 2026-12-29T15:12:00Z ": whole, "2026-12-29T09:12:00": whole, "2026-12-29 09:12": whole,
+		"2026-12-29": time.Date(2026, 12, 29, 6, 0, 0, 0, time.UTC), "": {},
 	} {
-		if read, err := ParseToolTime(text, false); err != nil || !read.Equal(want) {
+		if read, err := chicago.Parse(text, false); err != nil || !read.Equal(want) {
 			t.Errorf("%q: %s, %v; want %s", text, read, err, want)
 		}
 	}
-	if end, err := ParseToolTime("2026-12-29", true); err != nil || end.Format(time.DateTime) != "2026-12-29 23:59:59" {
-		t.Errorf("a date for an end: %s, %v", end, err)
+	if end, err := chicago.Parse("2026-12-29", true); err != nil || end.UTC().Format(time.DateTime) != "2026-12-30 05:59:59" {
+		t.Errorf("a day for an end: %s, %v", end, err)
 	}
-	for text, want := range map[string]error{"2026-12-29T15:12:00": ErrToolTimeZone, "2026-12-29 15:12": ErrToolTimeZone, "yesterday": ErrToolTime, "2026": ErrToolTime, "1767020000": ErrToolTime} {
-		if read, err := ParseToolTime(text, false); !errors.Is(err, want) || !IsToolFormError(err) {
+	if day, err := none.Parse("2026-12-29", false); err != nil || !day.Equal(time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("a day without a zone: %s, %v", day, err)
+	}
+	for text, want := range map[string]error{"2026-11-01T01:30": ErrToolTimeOffset, "2026-03-08 02:30": ErrToolTimeOffset, "yesterday": ErrToolTime, "2026": ErrToolTime, "1767020000": ErrToolTime} {
+		if read, err := chicago.Parse(text, false); !errors.Is(err, want) || !IsToolFormError(err) {
 			t.Errorf("%q: %s, %v; want %v", text, read, err, want)
 		}
+	}
+	if _, err := chicago.Parse("2026-11-01T01:30", false); !strings.Contains(err.Error(), "2026-11-01T01:30:00-05:00") || !strings.Contains(err.Error(), "2026-11-01T01:30:00-06:00") {
+		t.Errorf("an hour that comes twice doesn't name both: %v", err)
 	}
 }
 

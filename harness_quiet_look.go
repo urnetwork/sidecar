@@ -130,7 +130,7 @@ func (self *harnessQuietLook) version(ctx context.Context, place harnessShellPla
 		return held
 	}
 	text := check(string(read.content))
-	held.text, held.time = &text, ToolMillisText(read.version.TimeMillis)
+	held.text, held.time = &text, harnessTimeZoneOf(self.network).MillisText(read.version.TimeMillis)
 	held.isOwn = read.agentId != nil && *read.agentId == agentId
 	return held
 }

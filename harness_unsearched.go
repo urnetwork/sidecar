@@ -52,7 +52,7 @@ type harnessMailbox struct {
 	count int
 	// There are more than were counted.
 	isMore bool
-	// The day of the newest, "" for none.
+	// The day of the newest in the network's time zone, "" for none.
 	newest string
 }
 
@@ -90,13 +90,13 @@ func (self *HarnessMailTools) mailbox(ctx context.Context) (*harnessMailbox, err
 	if err != nil {
 		return nil, err
 	}
-	box := &harnessMailbox{isMore: page.Next != nil}
+	box, zone := &harnessMailbox{isMore: page.Next != nil}, self.zone()
 	for _, entry := range page.Entries {
 		if entry == nil || entry.Entry == nil {
 			continue
 		}
 		box.count += 1
-		if day, _, _ := strings.Cut(ToolMillisText(int64(entry.Entry.GetTime())), "T"); box.newest < day {
+		if day := zone.DayText(int64(entry.Entry.GetTime())); box.newest < day {
 			box.newest = day
 		}
 	}

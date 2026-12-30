@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 )
@@ -50,6 +51,8 @@ func TestMain(m *testing.M) {
 			TempDir: filepath.Join(gitDir, "lfs", "tmp"),
 		}))
 	}
+	// a Sidecar's own zone is the network's where that has none, so that no answer has this computer's
+	time.Local = time.UTC
 	// connect's message pools start a goroutine that never ends, at their first use: here, so that no test's synctest bubble
 	// is the first and then waits for it
 	connect.MessagePoolCounts()

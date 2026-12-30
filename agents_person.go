@@ -1374,7 +1374,7 @@ func (self *AgentsClient) SendAsPerson(ctx context.Context, args *AgentPersonSen
 	if err != nil {
 		return nil, agentToolSendError(err)
 	}
-	return agentSendToolResultOf(sent), nil
+	return agentSendToolResultOf(sent, nil), nil
 }
 
 // The person's reply, answer to all or close in args.Thread: the thread found in the member's repos, its recipient

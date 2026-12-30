@@ -98,10 +98,14 @@ type urSettings struct {
 	// What such a script has as /tmp, "" for the computer's own, and with it where the script starts, "" for /tmp.
 	ScriptTemporary string
 	ScriptFolder    string
-	// What such a script's environment, zone and clock are, nil for the usual and for the computer's.
+	// What such a script's environment, zone and clock are, nil for the usual, for the network's zone and for the
+	// computer's clock.
 	ScriptEnvironment map[string]string
 	ScriptZone        *time.Location
 	ScriptClock       sidecar.Clock
+	// How long a script waits for the daemon to say the network's zone, one that has to be started included, before it goes
+	// by this device's own: 10 s.
+	ScriptZoneTimeout time.Duration
 	// How long a relay, a control call or an app's start waits for a daemon it spawned to answer: 20 s, past a cold
 	// start's keychain and Argon2id run on a slow host and past DaemonSettleTimeout.
 	SpawnWaitTimeout time.Duration
@@ -256,6 +260,7 @@ func defaultUrSettings() *urSettings {
 		HandOverQuietTimeout:     5 * time.Second,
 		DaemonEndTimeout:         90 * time.Second,
 		ScriptTimeout:            10 * time.Minute,
+		ScriptZoneTimeout:        10 * time.Second,
 		CallTimeout:              35 * time.Second,
 		KeyStoreOperationTimeout: 10 * time.Second,
 		HostProbeTimeout:         10 * time.Second,

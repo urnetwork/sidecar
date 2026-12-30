@@ -34,7 +34,7 @@ func mcpDirectoryAnnouncement(call *McpCall, stub *sidecar.DirectoryStub) *mcpDi
 	return &mcpDirectoryAnnouncementOut{
 		AnnouncementId: sidecar.ToolIdTextOf(stub.AnnouncementId), Kind: stub.Kind, Version: stub.Version, Display: stub.Display,
 		SidecarId: sidecar.ToolIdTextOf(stub.SidecarId), MemberId: sidecar.ToolIdTextOf(stub.MemberId), Tainted: stub.Tainted,
-		RenewedTime: sidecar.ToolMillisText(stub.RenewedMillis), Expires: sidecar.ToolMillisText(stub.ExpiresMillis),
+		RenewedTime: call.timeZone().MillisText(stub.RenewedMillis), Expires: call.timeZone().MillisText(stub.ExpiresMillis),
 		RunId: sidecar.ToolIdTextOf(stub.RunId), Repo: mcpDirectoryRepo(call, stub.RepoId), Requests: stub.Requests, IdentifierTrust: stub.IdentifierTrust,
 		Identifiers: stub.Identifiers, Services: stub.Services, Matches: stub.Matches, UntrustedWithheld: stub.UntrustedWithheld, Untrusted: stub.Untrusted,
 	}
@@ -91,8 +91,8 @@ func mcpDirectoryAsked(call *McpCall, stub *sidecar.DirectoryRequestStub) *mcpDi
 	out := &mcpDirectoryAskedOut{
 		RequestId: sidecar.ToolIdTextOf(stub.RequestId), RequesterSidecarId: sidecar.ToolIdTextOf(stub.RequesterSidecarId), State: stub.State,
 		TargetKind: stub.TargetKind, Target: sidecar.ToolIdTextOf(stub.Target), TcpPorts: stub.TcpPorts, Subject: sidecar.ToolIdTextOf(stub.Subject),
-		SubjectIsMember: stub.SubjectIsMember, Access: stub.Access, Expires: sidecar.ToolMillisText(stub.GrantExpiresMillis),
-		NotAfter: sidecar.ToolMillisText(stub.NotAfterMillis), FiledBy: stub.FiledBy, Endorsement: stub.Endorsement, Tainted: stub.Tainted, Mine: stub.Mine,
+		SubjectIsMember: stub.SubjectIsMember, Access: stub.Access, Expires: call.timeZone().MillisText(stub.GrantExpiresMillis),
+		NotAfter: call.timeZone().MillisText(stub.NotAfterMillis), FiledBy: stub.FiledBy, Endorsement: stub.Endorsement, Tainted: stub.Tainted, Mine: stub.Mine,
 		Decidable: stub.Decidable, UntrustedWithheld: stub.UntrustedWithheld, Untrusted: stub.Untrusted,
 	}
 	if stub.TargetKind == "repo" {
@@ -101,7 +101,7 @@ func mcpDirectoryAsked(call *McpCall, stub *sidecar.DirectoryRequestStub) *mcpDi
 	for _, decision := range stub.Decisions {
 		out.Decisions = append(out.Decisions, &mcpDirectoryDecisionOut{
 			DeciderSidecarId: sidecar.ToolIdTextOf(decision.DeciderSidecarId), Outcome: decision.Outcome, Eligible: decision.Eligible,
-			Subject: sidecar.ToolIdTextOf(decision.Subject), Expires: sidecar.ToolMillisText(decision.GrantExpiresMillis),
+			Subject: sidecar.ToolIdTextOf(decision.Subject), Expires: call.timeZone().MillisText(decision.GrantExpiresMillis),
 			StatementPosition: decision.StatementPosition, UntrustedWithheld: decision.UntrustedWithheld, Untrusted: decision.Untrusted,
 		})
 	}

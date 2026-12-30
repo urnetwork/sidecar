@@ -244,7 +244,7 @@ func (self *AgentsTools) promptAnswer(ctx context.Context, caller *AgentsToolCal
 			says = agentPromptUnseen
 		}
 	}
-	result := agentSendToolResultOf(&met)
+	result := agentSendToolResultOf(&met, self.zone())
 	return &AgentsToolAnswer{Text: result.text() + says, Data: result}
 }
 

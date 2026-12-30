@@ -18,12 +18,20 @@ func (self *AgentsTools) places(ctx context.Context) *EvsPlaces {
 	return self.args.Places(ctx)
 }
 
+// The zone that the answers' times are in, nil for an app's or a terminal's, which take UTC.
+func (self *AgentsTools) zone() *TimeZone {
+	if self.args.Zone == nil {
+		return nil
+	}
+	return self.args.Zone()
+}
+
 // The answer as a model reads it. Without places it is an app's or a terminal's, which stays.
 func (self *AgentsTools) shown(ctx context.Context, answer *AgentsToolAnswer) *AgentsToolAnswer {
 	if self.args.Places == nil {
 		return answer
 	}
-	places := self.args.Places(ctx)
+	places, zone := self.args.Places(ctx), self.zone()
 	repo := func(text string) string {
 		repoId, err := ParseId(text)
 		if err != nil {
@@ -37,6 +45,9 @@ func (self *AgentsTools) shown(ctx context.Context, answer *AgentsToolAnswer) *A
 		}
 		shown := *entry
 		shown.AgentRepo, shown.Run = repo(entry.AgentRepo), ToolIdTextOf(entry.Run)
+		for _, text := range []*string{&shown.Started, &shown.Retired, &shown.Updated, &shown.Deadline} {
+			*text = zone.TextOf(*text)
+		}
 		return &shown
 	}
 	shown := *answer
@@ -55,6 +66,7 @@ func (self *AgentsTools) shown(ctx context.Context, answer *AgentsToolAnswer) *A
 		for _, message := range data.Messages {
 			inbox := *message
 			inbox.Id, inbox.Thread, inbox.Repo, inbox.Refs = ToolIdTextOf(message.Id), ToolIdTextOf(message.Thread), repo(message.Repo), nil
+			inbox.Created = zone.TextOf(message.Created)
 			for _, ref := range message.Refs {
 				written := &AgentToolRef{Repo: repo(ref.Repo), Path: ref.Path, Version: ref.Version}
 				if repoId, err := ParseId(ref.Repo); err == nil {
@@ -89,6 +101,7 @@ func (self *AgentsTools) shown(ctx context.Context, answer *AgentsToolAnswer) *A
 				for _, run := range match.Runs {
 					ran := *run
 					ran.RunId = ToolIdTextOf(run.RunId)
+					ran.Started, ran.LastActivity, ran.Ended = zone.TextOf(run.Started), zone.TextOf(run.LastActivity), zone.TextOf(run.Ended)
 					found.Runs = append(found.Runs, &ran)
 				}
 				team.Matches = append(team.Matches, &found)

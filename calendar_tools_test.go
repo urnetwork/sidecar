@@ -269,13 +269,19 @@ func TestCalendarDisabledByPolicy(t *testing.T) {
 }
 
 // A listing of a day is that day in the calendar's own zone: an evening west of Greenwich is on it, and the evening
-// before is not; a window given as times is those times; and one with no hour between its ends is refused.
+// before is not; a window given as times is those times; and one with no hour between its ends is refused. Beside the event's
+// own hour stands that of the network's clocks.
 func TestCalendarListDayIsTheCalendars(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	newYork, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
 	}
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	networks := &sidecar.TimeZone{Location: chicago, Name: "America/Chicago", IsNetworks: true}
 	links := &testCalendarToolLinks{secrets: map[sidecar.Id]string{}}
 	link := stand.caldavLink("personal")
 	link.TimeZone, link.Default = "America/New_York", true
@@ -285,6 +291,7 @@ func TestCalendarListDayIsTheCalendars(t *testing.T) {
 		Transport: func() (*sidecar.CalendarTransport, error) { return stand.transport, nil },
 		Policy:    func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
 		Clock:     stand.clock,
+		TimeZone:  func() *sidecar.TimeZone { return networks },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -325,6 +332,9 @@ func TestCalendarListDayIsTheCalendars(t *testing.T) {
 		titles := []string{}
 		for _, event := range listed.Events {
 			titles = append(titles, event.Title)
+			if event.Title == "Breakfast" && (event.Start != "2026-12-10T08:00:00-05:00" || event.NetworkStart != "2026-12-10T07:00:00-06:00" || event.NetworkEnd != "2026-12-10T09:00:00-06:00") {
+				t.Errorf("an event of New York in a network of Chicago is %+v", event)
+			}
 		}
 		if !slices.Equal(titles, window.want) {
 			t.Errorf("%s to %s lists %q", window.start, window.end, titles)

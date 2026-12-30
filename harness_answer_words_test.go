@@ -39,11 +39,11 @@ func TestRefusedArgumentsNameTheMember(t *testing.T) {
 	network.record = newHarnessTestRecord(network)
 	world := newHarnessDesignTestWorld(t, network, nil, nil)
 	for _, c := range []struct{ name, args, want string }{
-		{name: HarnessToolRecordQuery, args: `{"since":"` + given + `"}`, want: "since: a time is like 2026-12-29T15:12:00Z"},
+		{name: HarnessToolRecordQuery, args: `{"since":"` + given + `"}`, want: "since: a time is like 2026-12-29T09:12:00-06:00, and a day like 2026-12-29"},
 		{name: HarnessToolRecordQuery, args: `{"run":"` + given + `"}`, want: "run takes an id as a tool wrote it"},
 		{name: HarnessToolRecordQuery, args: `{"action":"` + given + `"}`, want: "action takes an action's id, 64 hexadecimal digits"},
 		{name: HarnessToolRecordQuery, args: `{"kind":"clam"}`, want: "kind takes a record kind's name. The nearest: claim"},
-		{name: HarnessToolRecordAppend, args: `{"kind":"claim","expires":"` + given + `"}`, want: "expires: a time is like 2026-12-29T15:12:00Z"},
+		{name: HarnessToolRecordAppend, args: `{"kind":"claim","expires":"` + given + `"}`, want: "expires: a time is like 2026-12-29T09:12:00-06:00, and a day like 2026-12-29"},
 	} {
 		_, err := world.call(t, c.name, c.args)
 		if !errors.Is(err, errHarnessRecordArgument) || err.Error() != c.want {
@@ -52,14 +52,14 @@ func TestRefusedArgumentsNameTheMember(t *testing.T) {
 	}
 	reader := &SearchTrustReader{}
 	for want, args := range map[string]*SearchToolArgs{
-		"filters.since: a time is like 2026-12-29T15:12:00Z":       {Query: "x", Filters: &SearchToolFilters{Since: given}},
-		"repos: no repository has the name or id \"" + given + `"`: {Query: "x", Repos: []string{given}},
-		"filters.member takes an id as a tool wrote it":            {Query: "x", Filters: &SearchToolFilters{Member: given}},
-		"search needs a query, or filters":                         {},
-		"scope repo and ref need repos":                            {Query: "x", Scope: "repo"},
-		"include takes spam and trash":                             {Query: "x", Include: []string{given}},
+		"filters.since: a time is like 2026-12-29T09:12:00-06:00, and a day like 2026-12-29": {Query: "x", Filters: &SearchToolFilters{Since: given}},
+		"repos: no repository has the name or id \"" + given + `"`:                           {Query: "x", Repos: []string{given}},
+		"filters.member takes an id as a tool wrote it":                                      {Query: "x", Filters: &SearchToolFilters{Member: given}},
+		"search needs a query, or filters":                                                   {},
+		"scope repo and ref need repos":                                                      {Query: "x", Scope: "repo"},
+		"include takes spam and trash":                                                       {Query: "x", Include: []string{given}},
 	} {
-		if _, err := searchToolRequest(args, reader, 10, NewEvsPlaces(&EvsPlacesArgs{})); !errors.Is(err, ErrSearchToolArguments) || err.Error() != want ||
+		if _, err := searchToolRequest(args, reader, 10, NewEvsPlaces(&EvsPlacesArgs{}), nil); !errors.Is(err, ErrSearchToolArguments) || err.Error() != want ||
 			harnessSearchError(err).Error() != want || !errors.Is(harnessSearchError(err), errHarnessSearchArguments) {
 			t.Errorf("search answered %v, not %q", err, want)
 		}

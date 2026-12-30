@@ -103,7 +103,7 @@ func TestEvsFindAnswersEveryPart(t *testing.T) {
 		t.Errorf("a find has %v, and the tool answers %v", found, told)
 	}
 	found := &sidecar.FileFindResult{Coverage: []string{"plum: searched"}, Away: &sidecar.FileReposAway{Count: 2, Line: "2 repos not searched"}}
-	if told := mcpFindOutOf(nil, found, func(text string) string { return text }); told.Away != found.Away || !slices.Equal(told.Coverage, found.Coverage) {
+	if told := mcpFindOutOf(nil, nil, found, func(text string) string { return text }); told.Away != found.Away || !slices.Equal(told.Coverage, found.Coverage) {
 		t.Errorf("the tool answers %+v", told)
 	}
 }

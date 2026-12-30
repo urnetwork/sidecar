@@ -264,6 +264,11 @@ type SidecarSettings struct {
 	// The time the Sidecar reads and waits on (clock.go). Nil, the default, is real time; a test
 	// passes sidecartest's FakeClock. connect's own timers stay real (X9).
 	Clock Clock
+	// This device's own time zone, such as America/Chicago, "" where it can't tell. A network without a time zone gets it
+	// from an Owner's device (config_time_zone.go), so a host sets it where that device is a person's: timezone.Device.
+	// An enclave's says UTC, since the zone of the computer it runs on is nobody's. Nil, the default, gives the network
+	// none, and the system's stands in for a network without one.
+	DeviceTimeZone func() string
 	// The process's support log (DESIGN-COMPUTE §28.7; support_log.go), which a host opens once for its process and
 	// every Sidecar it runs writes through: ur daemon's ring, or an app's. Nil, the default, writes nothing.
 	SupportLog SupportLogWriter

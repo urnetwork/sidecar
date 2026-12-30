@@ -85,8 +85,9 @@ func harnessRunSizes(ctx context.Context, tool *harnessDesignTool, call *Harness
 	result.SetSource(vault.String())
 	listing := &harnessRunSizesOut{Log: ToolIdText(vault), ByAgent: harnessSizeGroupsOf(sizes.ByAgent), ByDevice: harnessSizeGroupsOf(sizes.ByDevice),
 		Size: sizes.NodeByteCount, BlobSize: sizes.BlobByteCount, VaultSize: sizes.VaultByteCount, Runs: []*harnessRunSizeOut{}}
+	zone := harnessTimeZoneOf(network)
 	for _, run := range sizes.Runs {
-		row := harnessRunSizeOf(run)
+		row := harnessRunSizeOf(run, zone)
 		if row.AgentLabel != "" {
 			if err := result.Untrusted(ctx); err != nil {
 				return nil, err
@@ -139,7 +140,7 @@ type harnessRunSizeOut struct {
 }
 
 // One session's size as a tool shows it.
-func harnessRunSizeOf(run *SessionRunSize) *harnessRunSizeOut {
+func harnessRunSizeOf(run *SessionRunSize, zone *TimeZone) *harnessRunSizeOut {
 	idText := func(id *Id) string {
 		if id == nil {
 			return ""
@@ -148,7 +149,7 @@ func harnessRunSizeOf(run *SessionRunSize) *harnessRunSizeOut {
 	}
 	return &harnessRunSizeOut{
 		Run: ToolIdText(run.RunId), Agent: idText(run.AgentId), AgentLabel: run.AgentLabel, Model: run.Model, Device: ToolIdText(run.WriterSidecarId),
-		Continues: idText(run.ContinuesRunId), HelperOf: idText(run.HelperOfRunId), FirstTime: ToolMillisText(run.FirstMillis), Time: ToolMillisText(run.LastMillis),
+		Continues: idText(run.ContinuesRunId), HelperOf: idText(run.HelperOfRunId), FirstTime: zone.MillisText(run.FirstMillis), Time: zone.MillisText(run.LastMillis),
 		NodeCount: run.NodeCount, BlobCount: run.BlobCount, Size: run.NodeByteCount, BlobSize: run.BlobByteCount, WithheldCount: run.WithheldCount,
 		DroppedCount: run.DroppedCount, ErasedCount: run.ErasedCount, UncheckedCount: run.UncheckedCount, VouchedBy: idText(run.VouchedBy), Open: run.Open,
 		ClaimKnown: run.ClaimKnown, ClaimedBy: run.ClaimedBy,

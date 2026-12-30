@@ -134,7 +134,7 @@ func (self *SearchTools) addNear(ctx context.Context, env *SearchToolEnv, args *
 	// a session of its own, whose cursors push out none of the caller's
 	session := NewId()
 	defer self.EndSession(session)
-	nearEnv := &SearchToolEnv{Session: session, Visible: env.Visible, Places: env.Near.Places, Secret: env.Secret, ExcludeMail: true,
+	nearEnv := &SearchToolEnv{Session: session, Visible: env.Visible, Places: env.Near.Places, Zone: env.Zone, Secret: env.Secret, ExcludeMail: true,
 		Admit: func(repoId Id, path string) bool {
 			return (env.Near.Repo == nil || env.Near.Repo(repoId)) && (env.Admit == nil || env.Admit(repoId, path))
 		}}

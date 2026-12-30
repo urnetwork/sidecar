@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
@@ -46,7 +47,11 @@ type Args struct {
 	// What ifconfig shows.
 	Interfaces func(ctx context.Context) ([]*bash.Interface, error)
 	Now        func() time.Time
-	Zone       *time.Location
+	// The zone of a script that names none in TZ, nil for that of OwnZone.
+	Zone *time.Location
+	// Answers that zone and the words for whose it is, as calc.Args.ZoneText has them. It is asked once, by the first
+	// command that needs a zone. Nil for the system's.
+	OwnZone func() (zone *time.Location, text string)
 	// Nil for the defaults.
 	Settings     *Settings
 	BashSettings *bash.Settings
@@ -127,7 +132,16 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 		}
 		evsFiles.begin()
 	}
-	calc := calcCommand(self.HasHeader)
+	ownZone := sync.OnceValues(func() (*time.Location, string) {
+		if self.Zone != nil || self.OwnZone == nil {
+			return self.Zone, ""
+		}
+		return self.OwnZone()
+	})
+	calc := calcCommand(self.HasHeader, func() string {
+		_, text := ownZone()
+		return text
+	})
 	commands := map[string]bash.Command{"calc": calc}
 	for name, command := range self.Commands {
 		if name == "calc" {
@@ -170,7 +184,11 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 	}
 	return evsFiles, begin, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, self.Now),
-		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, Watch: self.Watch, Say: self.Say, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now, Zone: self.Zone,
+		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, Watch: self.Watch, Say: self.Say, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now,
+		ZoneOf: func() *time.Location {
+			zone, _ := ownZone()
+			return zone
+		},
 		Stdin: self.Stdin, Stdout: self.Stdout, Stderr: stderr, Builtins: self.Builtins, Columns: self.Columns, Crashed: self.Crashed,
 	}, nil
 }

@@ -36,14 +36,14 @@ func harnessTableToRemember(name string, table *ToolTable, facts [3]string) *har
 
 // The tables that the script read and that the run didn't write, and then those of its earlier calls.
 func (self *harnessShellNoter) sourceTables() []*harnessRememberedTable {
-	sources := []*harnessRememberedTable{}
+	sources, zone := []*harnessRememberedTable{}, harnessTimeZoneOf(self.look.network)
 	for _, read := range self.seen.reads {
 		name := self.shown(read.place)
 		if held := self.memory.file(name); held != nil && held.isMade || slices.ContainsFunc(sources, func(source *harnessRememberedTable) bool { return source.name == name }) {
 			continue
 		}
 		if table := ToolTableOf(read.place.path, read.content); table != nil {
-			sources = append(sources, harnessTableToRemember(name, table, harnessFileFacts(read, table)))
+			sources = append(sources, harnessTableToRemember(name, table, harnessFileFacts(read, table, zone)))
 		}
 	}
 	for _, table := range self.memory.tablesRead() {

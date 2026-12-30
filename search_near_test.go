@@ -113,6 +113,22 @@ func TestSearchSaysWhatIsNear(t *testing.T) {
 	}
 }
 
+// A time without an offset is the network's in what is looked up beside, as it is in the search itself.
+func TestSearchNearHasTheNetworksTimes(t *testing.T) {
+	world := newTestSearchNearWorld(t)
+	written, err := time.Parse(time.RFC3339, world.search(t, world.env(), &SearchToolArgs{Query: "hull"}).Hits[0].Time)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := world.env()
+	env.Zone = &TimeZone{Location: time.FixedZone("", 12*3600)}
+	hourBefore := written.Add(-time.Hour).In(env.Zone.Location).Format("2006-01-02T15:04:05")
+	near := world.search(t, env, &SearchToolArgs{Query: "pitch rope kiln", Filters: &SearchToolFilters{Since: hourBefore}}).Near
+	if !strings.HasSuffix(near, "pitch 1, rope 2, kiln 0") {
+		t.Errorf("since %s there: %s", hourBefore, near)
+	}
+}
+
 // What a search in vain looks up beside takes no cursor from the session that asked, so a hit it was given before still opens.
 func TestSearchNearKeepsTheSessionsHits(t *testing.T) {
 	world := newTestSearchNearWorld(t)

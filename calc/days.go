@@ -278,7 +278,13 @@ func eachDate(self *evaluator, one *node, values []value) value {
 func eachToday(self *evaluator, _ *node, _ []value) value {
 	now := self.now()
 	day, zone := now.Format(time.DateOnly), "by this device's clock"
-	if now.Location() != time.Local {
+	text := ""
+	if self.zoneText != nil {
+		text = self.zoneText()
+	}
+	if text != "" {
+		zone = "in " + text
+	} else if now.Location() != time.Local {
 		zone = "in " + now.Location().String()
 	}
 	addOnce(&self.facts.told, "today is "+day+" "+zone)

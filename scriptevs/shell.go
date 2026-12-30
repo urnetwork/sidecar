@@ -97,6 +97,10 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			return Interfaces(view, nil), nil
 		}
 	}
+	ownZone := func() (*time.Location, string) { return time.UTC, "" }
+	if script.Zone != nil {
+		ownZone = func() (*time.Location, string) { return script.Zone.Location, script.Zone.Text() }
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Watch: watch, Say: script.Say, Folders: folders,
 		Evs: &Evs{
@@ -117,7 +121,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
 		},
-		Temporary: temporary, Commands: commands, Interfaces: interfaces, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+		Temporary: temporary, Commands: commands, Interfaces: interfaces, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, OwnZone: ownZone, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
 	end := &sidecar.HarnessScriptEnd{Temporary: kept, Folders: folders, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {

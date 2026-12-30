@@ -125,7 +125,7 @@ type cellJson struct {
 
 func (self *run) answer(ctx context.Context, text string, statements []*statement) error {
 	facts := newFacts()
-	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts, now: self.args.Now}
+	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts, now: self.args.Now, zoneText: self.args.ZoneText}
 	if evaluator.now == nil {
 		evaluator.now = time.Now
 	}

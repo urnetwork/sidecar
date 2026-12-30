@@ -145,11 +145,13 @@ type McpHolderOffline struct {
 	Holder   string `json:"holder"`
 	HolderId string `json:"holder_id"`
 	Since    string `json:"since,omitempty"`
+	// Since, which McpError.zoned writes in a call's zone.
+	since time.Time
 }
 
 // The holder offline names: an *EvsOfflineRead's or an *EvsHolderOfflineError's, its id "" where none was heard.
-func mcpHolderOffline(holderId sidecar.Id, holder string, since time.Time) *McpHolderOffline {
-	offline := &McpHolderOffline{Holder: holder, Since: sidecar.ToolTimeText(since)}
+func mcpHolderOffline(holderId sidecar.Id, holder string, since time.Time, zone *sidecar.TimeZone) *McpHolderOffline {
+	offline := &McpHolderOffline{Holder: holder, Since: zone.TimeText(since), since: since}
 	if holderId != (sidecar.Id{}) {
 		offline.HolderId = holderId.String()
 	}
@@ -207,7 +209,7 @@ func (self *McpResult) SetOffline(read *sidecar.EvsOfflineRead) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.offline = mcpHolderOffline(read.HolderId, read.Holder, read.Since)
+	self.offline = mcpHolderOffline(read.HolderId, read.Holder, read.Since, self.call.timeZone())
 }
 
 // Lowers the trust to member, for data another member wrote.

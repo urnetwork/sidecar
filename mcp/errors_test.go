@@ -107,7 +107,7 @@ func TestToolFailureSaysWhetherToTryAgain(t *testing.T) {
 		{err: errMcpAnswerFailed, tier: McpTierWrite, starts: "the tool failed at writing its answer. ", advice: look},
 		{err: errMcpReasonSecret, tier: McpTierRead, starts: "the tool failed, and its reason holds a credential", advice: again, retryable: true},
 	} {
-		answer := mcpTierError(c.err, c.tier)
+		answer := mcpTierError(c.err, c.tier, nil)
 		if code, retryable := mcpErrorCode(t, answer); code != McpCodeFailed || retryable != c.retryable {
 			t.Errorf("%v of tier %d answers %d, retryable %t", c.err, c.tier, code, retryable)
 		}
@@ -116,7 +116,7 @@ func TestToolFailureSaysWhetherToTryAgain(t *testing.T) {
 		}
 	}
 	// what is explained already keeps its own words
-	if answer := mcpTierError(errMcpLocked, McpTierWrite); strings.Contains(answer.Error(), look) {
+	if answer := mcpTierError(errMcpLocked, McpTierWrite, nil); strings.Contains(answer.Error(), look) {
 		t.Errorf("a lock reads %q", answer)
 	}
 	env := newTestToolEnv(t)
@@ -127,8 +127,8 @@ func TestToolFailureSaysWhetherToTryAgain(t *testing.T) {
 func TestToolRefusalNamesTheArgument(t *testing.T) {
 	const given = "0123-not-an-id"
 	for want, err := range map[string]error{
-		"since: a time is like 2026-12-29T15:12:00Z": func() error {
-			_, err := mcpRecordTime(given, false)
+		"since: a time is like 2026-12-29T09:12:00-06:00, and a day like 2026-12-29": func() error {
+			_, err := mcpRecordTime(nil, given, false)
 			return mcpRefusalNaming(err, errMcpRecordArgument, "since", sidecar.ToolTakesTime)
 		}(),
 		"member takes an id as a tool wrote it": func() error {

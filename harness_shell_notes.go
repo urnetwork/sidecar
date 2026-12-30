@@ -861,12 +861,12 @@ func (self *harnessShellNoter) stayedCount() int {
 
 // The other files that a script had read before it saved one, a table with its rows and days.
 func (self *harnessShellNoter) readBefore(save *harnessShellSave) []string {
-	names, said := []string{}, []string{}
+	names, said, zone := []string{}, []string{}, harnessTimeZoneOf(self.look.network)
 	for _, read := range self.seen.reads[:save.readCount] {
 		if name := self.shown(read.place); read.place != save.place && !slices.Contains(names, name) {
 			names = append(names, name)
 			if table := ToolTableOf(read.place.path, read.content); table != nil {
-				name += harnessTableWords(harnessFileFacts(read, table))
+				name += harnessTableWords(harnessFileFacts(read, table, zone))
 			}
 			said = append(said, name)
 		}
@@ -893,7 +893,7 @@ func harnessTableWords(facts [3]string) string {
 }
 
 // How many rows or lines a file has, its days and when it was last changed.
-func harnessFileFacts(read *harnessShellRead, table *ToolTable) [3]string {
+func harnessFileFacts(read *harnessShellRead, table *ToolTable, zone *TimeZone) [3]string {
 	facts := [3]string{}
 	switch {
 	case table == nil && read.content != nil:
@@ -910,7 +910,7 @@ func harnessFileFacts(read *harnessShellRead, table *ToolTable) [3]string {
 		}
 	}
 	if at := read.version.TimeMillis; at != 0 {
-		facts[2] = "last changed " + harnessNoteDay(at)
+		facts[2] = "last changed " + zone.DayText(at)
 	}
 	return facts
 }
@@ -1016,11 +1016,11 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 		facts  [3]string
 		said   string
 	}
-	settings := self.seen.settings
+	settings, zone := self.seen.settings, harnessTimeZoneOf(self.look.network)
 	files := []*toldFile{}
 	add := func(read *harnessShellRead) {
 		file := &toldFile{name: self.shown(read.place), read: read, table: ToolTableOf(read.place.path, read.content)}
-		if file.facts = harnessFileFacts(read, file.table); file.table != nil {
+		if file.facts = harnessFileFacts(read, file.table, zone); file.table != nil {
 			file.header = file.table.Header
 		}
 		files = append(files, file)
@@ -1271,7 +1271,7 @@ func (self *harnessShellNoter) older(ctx context.Context, read *harnessShellRead
 	if read.version.Version < 2 || read.version.Copied || read.place.ref != "" || self.memory.isTold("older\x00"+name) {
 		return ""
 	}
-	versions := []*harnessFileVersion{{version: read.version.Version, time: ToolMillisText(read.version.TimeMillis)}}
+	versions := []*harnessFileVersion{{version: read.version.Version, time: harnessTimeZoneOf(self.look.network).MillisText(read.version.TimeMillis)}}
 	if read.content != nil {
 		text := self.seen.check(string(read.content))
 		versions[0].text = &text
@@ -1306,10 +1306,4 @@ func (self *harnessShellNoter) alikeNames() []harnessShellPlace {
 		return []harnessShellPlace{}
 	}
 	return alike
-}
-
-// The day of a time that is kept in milliseconds, in the network's zone.
-func harnessNoteDay(millis int64) string {
-	day, _, _ := strings.Cut(ToolMillisText(millis), "T")
-	return day
 }

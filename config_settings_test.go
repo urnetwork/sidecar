@@ -199,7 +199,7 @@ func TestServiceSettingsFieldsDefaultsAndClosedValues(t *testing.T) {
 }
 
 // A reader whose config.proto stops at directory = 6, as every build before the Settings fields does: it parses a
-// ServiceSettings that sets all three, reads fields 1 to 6 as written, and keeps 7 to 9 as unknown fields through a
+// ServiceSettings that sets all three, reads fields 1 to 6 as written, and keeps the later ones as unknown fields through a
 // re-sign, so an older admin's device filing other settings drops none of them; and this build takes an older writer's
 // bytes with the three at their defaults, record_cost on.
 func TestAnOlderReaderSkipsTheSettingsFields(t *testing.T) {
@@ -233,6 +233,7 @@ func TestAnOlderReaderSkipsTheSettingsFields(t *testing.T) {
 		MailStrict:        true,
 		RecordCost:        protocol.RecordCostMode_RECORD_COST_MODE_OFF,
 		RecordRequired:    true,
+		TimeZone:          &protocol.NetworkTimeZone{Name: "America/Chicago", SetAtMs: 1_798_557_120_000},
 	}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(written)
 	if err != nil {
@@ -253,7 +254,7 @@ func TestAnOlderReaderSkipsTheSettingsFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstSix := proto.Clone(written).(*protocol.ServiceSettings)
-	firstSix.MailStrict, firstSix.RecordCost, firstSix.RecordRequired = false, protocol.RecordCostMode_RECORD_COST_MODE_UNSPECIFIED, false
+	firstSix.MailStrict, firstSix.RecordCost, firstSix.RecordRequired, firstSix.TimeZone = false, protocol.RecordCostMode_RECORD_COST_MODE_UNSPECIFIED, false, nil
 	seenSettings := &protocol.ServiceSettings{}
 	if err := proto.Unmarshal(seenBytes, seenSettings); err != nil || !proto.Equal(seenSettings, firstSix) {
 		t.Fatalf("the older reader read %v: %v", seenSettings, err)

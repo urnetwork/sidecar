@@ -299,7 +299,7 @@ func mcpTeamMembers(state *sidecar.ConfigState, memberFilter sidecar.Id) (*mcpTe
 }
 
 // The agent sidecars and Delegations of state, filtered to one sponsor's where sponsorFilter is set.
-func mcpTeamAgents(state *sidecar.ConfigState, sponsorFilter sidecar.Id) *mcpTeamAgentsOut {
+func mcpTeamAgents(state *sidecar.ConfigState, sponsorFilter sidecar.Id, zone *sidecar.TimeZone) *mcpTeamAgentsOut {
 	out := &mcpTeamAgentsOut{Version: state.Pin().GetVersion(), Agents: []*mcpTeamAgentOut{}, Delegations: []*mcpTeamDelegationOut{}}
 	sidecarIds := state.SidecarIds()
 	slices.SortFunc(sidecarIds, sidecar.Id.Cmp)
@@ -318,7 +318,7 @@ func mcpTeamAgents(state *sidecar.ConfigState, sponsorFilter sidecar.Id) *mcpTea
 			Ephemeral: facts.Ephemeral,
 			Revoked:   facts.Row.GetRevokedAt() != 0,
 			Parked:    state.Parked(sidecarId),
-			NotAfter:  sidecar.ToolMillisText(facts.Row.GetNotAfter()),
+			NotAfter:  zone.MillisText(facts.Row.GetNotAfter()),
 		}
 		for _, tagId := range facts.TagIds {
 			agent.TagIds = append(agent.TagIds, tagId.String())
@@ -339,7 +339,7 @@ func mcpTeamAgents(state *sidecar.ConfigState, sponsorFilter sidecar.Id) *mcpTea
 			DelegationId: hex.EncodeToString(delegation.GetDelegationId()),
 			SignerId:     mcpIdText(delegation.GetSigner()),
 			TagIds:       []string{},
-			NotAfter:     sidecar.ToolMillisText(delegation.GetNotAfter()),
+			NotAfter:     zone.MillisText(delegation.GetNotAfter()),
 			Ended:        delegation.GetEndedAt() != 0,
 			Admissions:   delegation.GetAdmissions(),
 			MaxAdmits:    delegation.GetMaxAdmits(),
@@ -354,7 +354,7 @@ func mcpTeamAgents(state *sidecar.ConfigState, sponsorFilter sidecar.Id) *mcpTea
 }
 
 // The grants in force for this sidecar, filtered to one action where action is set.
-func mcpAclGrants(network McpTeamNetwork, state *sidecar.ConfigState, action protocol.AclAction, now time.Time) *mcpAclGrantsOut {
+func mcpAclGrants(network McpTeamNetwork, state *sidecar.ConfigState, action protocol.AclAction, now time.Time, zone *sidecar.TimeZone) *mcpAclGrantsOut {
 	out := &mcpAclGrantsOut{Version: state.Pin().GetVersion(), Grants: []*mcpAclGrantOut{}}
 	for _, grant := range network.Grants(now) {
 		if action != protocol.AclAction_ACL_ACTION_UNSPECIFIED && !slices.Contains(grant.Actions, action) {
@@ -364,7 +364,7 @@ func mcpAclGrants(network McpTeamNetwork, state *sidecar.ConfigState, action pro
 			GrantId:      hex.EncodeToString(grant.GrantId),
 			Actions:      []string{},
 			Targets:      []string{},
-			Expires:      sidecar.ToolMillisText(grant.ExpiresMs),
+			Expires:      zone.MillisText(grant.ExpiresMs),
 			PortsLimited: grant.PortsLimited,
 		}
 		if 0 < len(grant.SourceRuleId) {
@@ -412,7 +412,7 @@ func mcpAclGrantsView(call *McpCall, result *McpResult) (any, error) {
 	}
 	out := &mcpAclGrantsResourceOut{
 		Version: state.Pin().GetVersion(),
-		Grants:  mcpAclGrants(network, state, protocol.AclAction_ACL_ACTION_UNSPECIFIED, time.UnixMilli(state.TimeMs())).Grants,
+		Grants:  mcpAclGrants(network, state, protocol.AclAction_ACL_ACTION_UNSPECIFIED, time.UnixMilli(state.TimeMs()), call.timeZone()).Grants,
 		Members: members.Members,
 		Keys:    []*mcpAclKeyOut{},
 	}
@@ -423,7 +423,7 @@ func mcpAclGrantsView(call *McpCall, result *McpResult) (any, error) {
 				Purpose:  strings.TrimPrefix(strings.ToLower(key.GetPurpose().String()), "key_purpose_"),
 				MemberId: memberId.String(),
 				Revoked:  key.GetRevokedAt() != 0,
-				NotAfter: sidecar.ToolMillisText(key.GetNotAfter()),
+				NotAfter: call.timeZone().MillisText(key.GetNotAfter()),
 			})
 		}
 	}
@@ -475,7 +475,7 @@ func addTeamTools(catalog *McpCatalog) {
 		}
 		result.Member()
 		result.SetSource("config:agents")
-		return mcpTeamAgents(state, sponsorFilter), nil
+		return mcpTeamAgents(state, sponsorFilter, call.timeZone()), nil
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpAclGrantsIn]{
@@ -499,7 +499,7 @@ func addTeamTools(catalog *McpCatalog) {
 		result.Member()
 		result.SetSource("config:acl_grants")
 		result.SetResource(McpAclGrantsUri)
-		return mcpAclGrants(network, state, action, mcpCallNow(call)), nil
+		return mcpAclGrants(network, state, action, mcpCallNow(call), call.timeZone()), nil
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpAclCheckIn]{
