@@ -813,6 +813,10 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 				if path, written := urDaemonLogPath(stateDirectory); written {
 					err = fmt.Errorf("%w; its log is %s", err, path)
 				}
+				// each start moves an earlier one's away, so this is the one that was started
+				if crash, crashed := urDaemonCrashAt(stateDirectory, 0); crashed {
+					err = fmt.Errorf("%w; it crashed, as %s says", err, crash.path)
+				}
 			}
 			return nil, &urNoDaemonError{err: err}
 		case <-time.After(self.settings.SpawnRetryInterval):

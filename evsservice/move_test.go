@@ -1032,6 +1032,34 @@ func TestMoveBackUpWaitsForNoRemovalThatEndedAWhileAgo(t *testing.T) {
 	}
 }
 
+// The removal's end was written by a clock that ran ahead and was set right since, as a device's own may be: the return does
+// not wait until that time has come. It arrives at the first call, which waits once for a delete that may still land.
+func TestMoveBackUpIsNotHeldByAClockThatWasSetBack(t *testing.T) {
+	now := sidecartest.DefaultClockStart()
+	for _, ahead := range []time.Duration{time.Second, evsShredSettleWait - time.Second, evsShredSettleWait, 24 * time.Hour} {
+		tombstone := &EvsRepoRead{WrittenAt: now.Add(ahead), Object: &protocol.EvsRepoObject{
+			State: protocol.EvsRepoState_EVS_REPO_MOVED, MigrationId: testId("the move away").Bytes(), StateMs: now.Add(ahead - time.Minute).UnixMilli(),
+			MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND, MovedFrees: protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE,
+		}}
+		for _, whole := range []bool{false, true} {
+			arrived, err := decideArriveAgain(testId("back up"), whole, now)(tombstone)
+			if ahead < evsShredSettleWait {
+				// the store's own clock, which may be a little ahead of this one
+				if refusal := (*EvsRepoRefusal)(nil); arrived != nil || !errors.As(err, &refusal) || refusal.RetryAfter != evsShredSettleWait {
+					t.Errorf("%s ahead, whole %t: %v, %v", ahead, whole, arrived, err)
+				}
+				continue
+			}
+			if err != nil || !evsRepoArrives(arrived.GetState(), whole) {
+				t.Errorf("%s ahead, whole %t: the return is held: %v", ahead, whole, err)
+			}
+		}
+		if !evsRemovalMayLand(tombstone, now) {
+			t.Errorf("%s ahead: the arrival waits for no delete", ahead)
+		}
+	}
+}
+
 // A removal that runs once more, since something of the repo was left after its end, says so before its first delete: a
 // repo that comes back meanwhile is told to wait, and finds all or nothing. One that finds the end written by another run
 // deletes nothing more.

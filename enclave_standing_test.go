@@ -141,8 +141,8 @@ func TestEnclaveStandsAfterAFailedStart(t *testing.T) {
 	}
 }
 
-// Only the newest start of the settings, held as failed by the broker under its own bootstrap, leaves the incarnation
-// before it standing. Anything else the broker says stays as it said it.
+// Only the newest start of the settings, held as failed or ended by the broker under its own bootstrap, leaves the
+// incarnation before it standing. Anything else the broker says stays as it said it.
 func TestEnclaveStandingView(t *testing.T) {
 	settings := DefaultEnclaveSettings()
 	sidecarId := testConfigId("the room that ran")
@@ -163,6 +163,9 @@ func TestEnclaveStandingView(t *testing.T) {
 		stands bool
 	}{
 		"held as failed": {stands: true},
+		"ended before it was let in": {stands: true, change: func(_ *EnclaveSettingsFile, _ *EnclaveLifecycleTarget, view *protocol.EnclaveView) {
+			view.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+		}},
 		"still on its way": {change: func(_ *EnclaveSettingsFile, _ *EnclaveLifecycleTarget, view *protocol.EnclaveView) {
 			view.State = protocol.EnclaveState_ENCLAVE_STATE_ATTESTING
 		}},

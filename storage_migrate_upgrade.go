@@ -116,7 +116,8 @@ func storageHostedLogClosed(inUse StorageStoreRef, limits *QuotaLimits) bool {
 
 // A whole move's repos: the config repo, then every other repo state names, each this device's to move where it may
 // read and administer it at that state, and what the log takes of a statement by which it joins the admins of one it
-// may not.
+// may not. A deleted one isn't among them: its store refuses every read of it, so it stays there, deleted, until its
+// restore window ends (storageRestorableRepos), and a move neither asks about it nor waits for it.
 func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.Time) ([]*SidecarMigrationRepo, error) {
 	repos, err := storageMigrationReposFrom(state, sidecarId, now)
 	if err != nil {
@@ -129,6 +130,7 @@ func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.T
 	if configRepoId, ok := acl.ConfigRepoId(); ok {
 		repos = append([]*SidecarMigrationRepo{{RepoId: configRepoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG}}, repos...)
 	}
+	repos = slices.DeleteFunc(repos, func(repo *SidecarMigrationRepo) bool { return storageSecondDeleted(acl.Repo(repo.RepoId)) })
 	for _, repo := range repos {
 		access := acl.EvsAccess(AclSidecarSubject(sidecarId), repo.RepoId, AclTokenAudienceEvs, now)
 		if row := acl.Repo(repo.RepoId); row != nil {

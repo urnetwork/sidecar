@@ -1475,7 +1475,8 @@ fence     evacuation's fences raise the head's fence and set fence_ms (GC raises
           so a pending record or an unadopted segment simply stays
 refuse    every refusal rests on a head read from the cluster (a cached step 4 that would refuse reruns with a GET),
           and one on a repo/ that is keying, arriving or deleted on a repo/ read from it, since another process may
-          have opened or restored the repo within the 5 s that this one keeps what it read;
+          have opened or restored the repo within the 5 s that this one keeps what it read, which holds for the
+          segments and the path-map parts that go before a push too;
           one the head or a terminal repo/ state settles for good (5a, 5c's shredding and ref rules, DROP_KIND and
           VERSIONING from a config or mailcfg repo, a git-mode ref or a creates-only ref, 5d's pins and an
           index_epoch below the head's, 5e's epoch and tail, 5f, 5g's path and removal checks, 11.12's rekey rule) is
@@ -2769,7 +2770,10 @@ restore    POST /evs/v1/repos/<id>/restore (admin; ur evs restore): deleted -> a
            object read, under the restored deletion or one before it; a repo past deleted answers 409 SHREDDING; §19.10's groups step sends it, the route alone,
            for a repo its state shows restored, so a repo/ a recovery's place created deleted while evs's
            projection trailed the RepoRestore returns without waiting for the reconciler's daily walk (owner
-           decision 618)
+           decision 618). A device asks the route before it files the RepoRestore too: a store that the storage moved to
+           since the deletion holds nothing of the repo, 404, and then nothing is filed, nor where no store answers. In the
+           middle of a move to the hosted store the log is there already, and the old holder judges by it, so where that
+           holder gives the device no answer the RepoRestore is filed, and the holder restores the repo once it reads it
 start      taskworker, 7 d 10 min after the RepoDelete's entry, once the newest projection holds no RepoRestore of its
            deletion_id, which api takes only within 7 d (§8.8): deleted -> shredding by If-Match; exactly one of
            restore and start wins, as the log says; members get a hint, drop RK_g and caches, and mirrors drop the
@@ -4524,7 +4528,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
-          is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
+          is not there. So does the restore of a deleted repo, which the old holder keeps while it can be restored
+          (11.12). The device's subscriptions are leased at the hosted store as it goes over, and those of a
           repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Each ask that
           the hosted store answers so leases the repo at the old holder too, whose hint stream the device keeps open
           until the move is over, so it hears at once what others write there
@@ -4629,7 +4634,9 @@ named     an Owner's confirmed choice of another store indexer (`ur indexer add 
           SetStoreIndexer) signs two designations in one act, with one presence check: the new device's with store,
           then the old one's without, its services kept, or its retirement where it runs none. The new one is an
           Owner's own consented daemon: never a member's device, a paired one or an app's, and no enclave on either
-          side. The choice moves nothing yet, and choosing the old holder again before the move starts takes it back
+          side. The statement itself moves nothing, and it is all the yes the move needs (§7.9's handoff row; owner
+          decision 1593): the device named begins it by itself (who, below). Choosing the old holder again before that
+          takes it back
 first     the network's first store indexer signs one designation, and the store it takes over is the designating
           device's island, which becomes the network store in place and is held there until it is taken, over
           restarts and an upgrade too. The one named is an Owner's own daemon, which the designating device may have
@@ -4911,7 +4918,9 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           home before anything was entered, the merge waits for the store at home again, and the move home takes the
           device's name off the log, or the storage could go to no other place and that device couldn't be removed.
           So it does with the first device, which only cleans up by then, but not where our servers never held one of
-          the network's folders: it may be on that device alone, whose name then stays
+          the network's folders: it may be on that device alone, whose name then stays. A device that still uses the
+          store the storage had gone up from goes over to its new place once our servers say that a repo went on to a
+          device. The first device does so when all it had has come there, and ends its cleaning up from its new place
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.

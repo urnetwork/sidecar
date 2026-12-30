@@ -1384,9 +1384,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// ends after everything this daemon runs has said what it had to, and before the instance's lock goes back: the next
 	// daemon writes the same file
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
+	crashFile := newUrDaemonCrashFile(cli.settings.DaemonLog)
 	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
 	idledOut := func() bool { return false }
 	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		// not as a panic ends it, whose stack the file takes
+		crashFile.end()
 		return runErr, urSupportStopReason(stopping, runErr, idledOut())
 	})
 	var log sidecar.Logger
@@ -1412,6 +1415,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.FileDocuments = filedoc.NewTools(nil)
 	settings.Ingest.Scrub.Environment = urEnviron
+	settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()
 	// a Community network's held store runs evs and gkm in this process (storageengines)
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
@@ -1532,6 +1536,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
+	if cli.inApp == nil {
+		crashed, err := crashFile.start(stateDirectory)
+		if err != nil {
+			log.Warningf("[ur]a crash of this daemon will leave no trace: %s", err)
+		}
+		if crashed {
+			log.Warningf("[ur]the daemon before this one crashed, and ur doctor names its trace")
+		}
+	}
 	if !ephemeral {
 		// under the instance's lock, and before its networks are opened (daemon_release.go)
 		allowOlder, _ := options.Bool("--allow-older")
@@ -1777,7 +1790,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	})
 	// §16.7's restore points, which ingest and run_restore share, and which each network's executed drops reach
 	// (MCP-M10-01's restore_drop.go)
-	restorePoints := mcp.NewRestorePoints(&mcp.RestorePointsArgs{Clock: settings.Clock, Ingest: settings.Ingest, Log: log})
+	restorePoints := mcp.NewRestorePoints(&mcp.RestorePointsArgs{Clock: settings.Clock, Ingest: settings.Ingest, Log: log, GitLocalOnly: settings.Evs.GitLocalOnly})
 	if urlsErr != nil {
 		network.noSidecar = urlsErr.Error()
 		log.Warningf("[ur]%s", urlsErr)

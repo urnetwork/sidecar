@@ -337,7 +337,7 @@ func runUrDoctor(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		checks = append(checks,
 			urDoctorCheck{name: "Instance " + name},
-			urDoctorCheck{name: "Daemon and unit", read: view.daemon},
+			urDoctorCheck{name: "Daemon and unit", read: view.daemonAndCrashes},
 			urDoctorCheck{name: "Sign-in and keys", read: view.identity},
 			urDoctorCheck{name: "Gateway", read: view.gateway},
 			urDoctorCheck{name: "Mail records", read: view.mailRecords},

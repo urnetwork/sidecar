@@ -53,6 +53,8 @@ type storageHostedReposArgs struct {
 	View func() *storageHostedView
 	// Whether the store in use goes into the hosted one as a second device's does (storage_merge_home.go), nil for never.
 	Merging func() bool
+	// Whether the store in use is this device's own and still has what its move brings to the hosted one, nil for never.
+	Brings func() bool
 	// Which of repoIds the hosted store holds.
 	Ask func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error)
 	// Reads the log on from where it is now.
@@ -89,6 +91,8 @@ type storageHostedRepos struct {
 	repoIds   map[Id]bool
 	// The log is with the hosted store.
 	logThere bool
+	// Our servers said that a repo went on from there to a device, which this device has yet to go over to.
+	onward bool
 	// When the hosted store was asked last, and the sources the log named then.
 	askedAt      time.Time
 	askedSources []Id
@@ -330,7 +334,7 @@ func (self *storageHostedRepos) clear() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.loaded = true
-	self.repoIds, self.logThere = map[Id]bool{}, false
+	self.repoIds, self.logThere, self.onward = map[Id]bool{}, false, false
 	self.droppedCount += 1
 	self.keepWithLock()
 }
@@ -560,6 +564,29 @@ func (self *storageHostedRepos) left(ctx context.Context, repoId Id, err error) 
 	return self.has(repoId)
 }
 
+// See storageRepoRoute. A device whose own store still has a repo of its move stays with it: no other device has that one.
+// To one that goes over to a store of its own the answer is late, and about the store that it leaves.
+func (self *storageHostedRepos) wentOn(err error) bool {
+	claim, moved := StorageMoveClaimOf(err)
+	if !moved || claim.Mode != StorageModeNetwork || self.merging() || self.args.Brings != nil && self.args.Brings() {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.goesOver {
+		return false
+	}
+	self.onward = true
+	return true
+}
+
+// Whether the storage went on from our servers to a device that this one has yet to go over to (wentOn).
+func (self *storageHostedRepos) goesOnward() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.onward
+}
+
 // See storageRepoRoute.
 func (self *storageHostedRepos) hostedEvs() (StorageEndpoint, error) {
 	return self.args.Evs()
@@ -646,6 +673,10 @@ var sidecarHostedReposCame func(sidecar *Sidecar)
 // Hears that the network's log came to the hosted store. Nil in a build without a runner of moves (storage_move_run.go).
 var sidecarHostedLogCame func(sidecar *Sidecar)
 
+// Whether a Sidecar's own store is in use and still has what its move brings to the hosted one. Nil in a build that holds
+// no store (storage_upgrade_clean.go).
+var sidecarBringsStore func(sidecar *Sidecar) bool
+
 // This Sidecar's list, kept with its store tracker, which holds nothing that keeps the Sidecar.
 func (self *Sidecar) hostedRepos() *storageHostedRepos {
 	tracker := self.storeTracker()
@@ -713,6 +744,10 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 			}
 			state, err := sidecar.verifiedConfigState()
 			return err == nil && record.StoreMerge.of(state.genesisChain)
+		},
+		Brings: func() bool {
+			sidecar := device.Value()
+			return sidecar != nil && sidecarBringsStore != nil && sidecarBringsStore(sidecar)
 		},
 		Evs: endpoint((*StorageStoreHandle).Evs),
 		Gkm: endpoint((*StorageStoreHandle).Gkm),

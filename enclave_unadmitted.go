@@ -77,11 +77,45 @@ func enclaveRanTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (Enc
 	return target, bootstrap, nil
 }
 
-// What the broker's view says of target. A later start that this member saved, and that the broker holds as failed, was
-// never admitted and has no machine: the enclave is as it was before it, stopped, at the price that start was asked for.
-// When target ended is not told, and its cause is the record's to say. Any other view stays as it is.
+// Whether file's newest start, in a room of the broker's, named a guest and never ran, after one that did run. Once its room has ended and the guest
+// is revoked it came to nothing, and the settings are to say so (EnclaveProvisioner.settleFailed).
+func enclaveUnsettled(file *EnclaveSettingsFile) bool {
+	if file == nil || len(file.Incarnations) < 2 || file.Provider != EnclaveProviderCathedral || file.Label != "" {
+		return false
+	}
+	last := file.Incarnations[len(file.Incarnations)-1]
+	if last == nil || last.SidecarId == nil || *last.SidecarId == (Id{}) || EnclaveStepRunning <= last.Step {
+		return false
+	}
+	earlier := *file
+	earlier.Incarnations = file.Incarnations[:len(file.Incarnations)-1]
+	ran := enclaveLastAdmitted(&earlier)
+	return ran != nil && ran.Step == EnclaveStepRunning
+}
+
+// The number of file's newest start after the incarnation standing, 0 for none, and whether a keeper made every one of
+// them by itself.
+func enclaveKeeperTried(file *EnclaveSettingsFile, standing uint64) (uint64, bool) {
+	newest := uint64(0)
+	for _, state := range file.Incarnations {
+		if state.Incarnation <= standing {
+			continue
+		}
+		if !enclaveKeeperStarted(state) {
+			return 0, false
+		}
+		newest = state.Incarnation
+	}
+	return newest, true
+}
+
+// What the broker's view says of target. A later start that this member saved, and that the broker holds as failed or
+// ended, was never admitted and has no machine: the enclave is as it was before it, stopped, at the price that start was
+// asked for. When target ended is not told, and its cause is the record's to say; a hold is of the whole network. Any
+// other view stays as it is.
 func enclaveStandingView(file *EnclaveSettingsFile, target EnclaveLifecycleTarget, view *protocol.EnclaveView) *protocol.EnclaveView {
-	if !enclaveUnfinished(file) || view.GetState() != protocol.EnclaveState_ENCLAVE_STATE_FAILED || !bytes.Equal(view.GetEnclaveId(), file.EnclaveId.Bytes()) {
+	ended := view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED || view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+	if !enclaveUnfinished(file) || !ended || !bytes.Equal(view.GetEnclaveId(), file.EnclaveId.Bytes()) {
 		return view
 	}
 	started, standing := file.Incarnations[len(file.Incarnations)-1], enclaveLastAdmitted(file)
@@ -90,8 +124,11 @@ func enclaveStandingView(file *EnclaveSettingsFile, target EnclaveLifecycleTarge
 		view.GetIncarnation() != started.Incarnation || !bytes.Equal(view.GetBootstrapSha256(), startedHash[:]) {
 		return view
 	}
-	hash := EnclaveBootstrapSha256(standing.Bootstrap)
-	return &protocol.EnclaveView{EnclaveId: view.GetEnclaveId(), Incarnation: standing.Incarnation, Role: view.GetRole(),
+	hash, failure := EnclaveBootstrapSha256(standing.Bootstrap), ""
+	if view.GetFailure() == EnclaveFailureHold {
+		failure = EnclaveFailureHold
+	}
+	return &protocol.EnclaveView{Failure: failure, EnclaveId: view.GetEnclaveId(), Incarnation: standing.Incarnation, Role: view.GetRole(),
 		State: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, Provider: view.GetProvider(), Shape: view.GetShape(), Label: view.GetLabel(),
 		PricePerHour: view.GetPricePerHour(), BootstrapSha256: hash[:]}
 }

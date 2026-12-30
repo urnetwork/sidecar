@@ -6,6 +6,8 @@ package evsservice
 // and after each refusal: a refused lease leaves the head as it was, and creates none.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -184,6 +186,70 @@ func TestASaveRightAfterAnArrivalOpenedOnAnotherProcessLands(t *testing.T) {
 		}
 		if !fixture.clock.Now().Equal(start) {
 			t.Error("the clock moved")
+		}
+	}
+}
+
+// A save's segments go before its push, and the parts of a path map before their epoch: right after an arrival was opened,
+// or a deletion restored, on one process, another that still holds what it read of repo/ takes them too. While the repo
+// really is so, they are refused after one more read of repo/.
+func TestWhatGoesBeforeASaveLandsRightAfterAnArrivalOpenedOnAnotherProcess(t *testing.T) {
+	for _, state := range []protocol.EvsRepoState{protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_DELETED} {
+		fixture := newPushFixture(t, nil)
+		fixture.auth.setRepo(fixture.check.repoId, &EvsRepoFacts{Kind: protocol.RepoKind_REPO_KIND_GENERAL, NetworkId: fixture.check.networkId})
+		plan := fixture.plan()
+		fixture.create(plan, "a")
+		fixture.requireCommitted(fixture.push(plan), 1)
+		fixture.awaitStepEights()
+		token := fixture.token(fixture.check.signerId)
+		segment := testSegment(fixture.check.repoId, 4096, 73)
+		segmentId := sha256.Sum256(segment)
+		part, mapSha256 := fixture.mapPart()
+		partBody := mustMarshal(t, &protocol.EvsPathMapRequest{PathMapSha256: mapSha256, Part: part})
+		sends := map[string]func(other *EvsEngine) *httptest.ResponseRecorder{
+			"segment": func(other *EvsEngine) *httptest.ResponseRecorder {
+				path := "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(testId("the save"))
+				return fixture.requestOn(other, http.MethodPut, path, token, segment)
+			},
+			"map part": func(other *EvsEngine) *httptest.ResponseRecorder {
+				return fixture.requestOn(other, http.MethodPost, "/path-epoch", token, partBody)
+			},
+		}
+		active, closed := fixture.repoObjectNow(), fixture.repoObjectNow()
+		closed.State = state
+		code := protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+		if state == protocol.EvsRepoState_EVS_REPO_ARRIVING {
+			closed.MigrationId = testId("the move").Bytes()
+		} else {
+			code = protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED
+			closed.DeletionId, closed.StateSigner, closed.StateMs = testId("deletion").Bytes(), fixture.check.signerId.Bytes(), fixture.clock.Now().UnixMilli()
+		}
+		for name, send := range sends {
+			fixture.putRepoObjectNow(closed)
+			// each on a process of its own, since the first one's read of repo/ is the next one's too
+			other := fixture.otherEngine()
+			if _, read := fixture.repoStateOn(other); read != code {
+				t.Fatalf("%s: a reader's read on the other process: %s", state, read)
+			}
+			requests := fixture.host.Blobs.WatchRequests("meta-1")
+			requireRefusal(t, send(other), http.StatusConflict, code)
+			readCount := 0
+			for _, request := range requests() {
+				if request == sidecartest.FaultOpGet+" "+RepoKey(fixture.check.repoId) {
+					readCount += 1
+				}
+			}
+			if readCount != 1 {
+				t.Errorf("%s: a %s was refused after %d reads of repo/", state, name, readCount)
+			}
+
+			fixture.putRepoObjectNow(active)
+			if _, read := fixture.repoStateOn(other); read != code {
+				t.Fatalf("%s: the other process no longer holds what it read: %s", state, read)
+			}
+			if sent := send(other); sent.Code != http.StatusOK {
+				t.Errorf("%s: a %s right after the repo opened: %d %s", state, name, sent.Code, refusalOf(t, sent).GetCode())
+			}
 		}
 	}
 }

@@ -49,6 +49,7 @@ func (self *StorageMoves) LookFor(ctx context.Context, direction StorageHomeDire
 // Whether a yes to a is one to b: the same way, the same store, the same devices.
 func storageHomeLooksEqual(a *StorageHomeLook, b *StorageHomeLook) bool {
 	return a.Direction == b.Direction && storageSameStore(a.Source, b.Source) && a.NeedsSecond == b.NeedsSecond &&
+		slices.Equal(a.DeletedRepoIds, b.DeletedRepoIds) &&
 		slices.EqualFunc(a.Places, b.Places, func(a *StorageHomePlace, b *StorageHomePlace) bool {
 			return a.ClientId == b.ClientId && a.Name == b.Name && a.Enclave == b.Enclave &&
 				a.EndsMs == b.EndsMs && storageStaysEqual(a.Stays, b.Stays)

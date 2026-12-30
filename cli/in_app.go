@@ -272,6 +272,11 @@ func (self *urInAppDaemon) refusesSidecars() bool {
 	return self.draining || !self.closeAt.IsZero()
 }
 
+// Whether what this process starts leaves outside the person's VPN. Nil is ur, whose programs go where its own calls go.
+func (self *urInAppDaemon) programsLeaveVpn() bool {
+	return self != nil && self.args.ProgramsLeaveVpn
+}
+
 // See sidecar.InAppDaemon.
 func (self *urInAppDaemon) Close() {
 	func() {

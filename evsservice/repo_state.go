@@ -297,10 +297,11 @@ const evsReturnRetryAfter = time.Minute
 
 // The wait of an arrival at a tombstone whose frees ended a moment ago, since a delete of theirs may still land
 // (evsRemovalMayLand). The tombstone stays as it is meanwhile: once it is arriving nothing tells how it stood, and a driver
-// that lost the first answer would be let in by the second.
+// that lost the first answer would be let in by the second. One written by a clock that was set back since, as a device's
+// may be, tells nothing by its time: it turns arriving, and the arrival waits instead (awaitRemovedCopy).
 func refuseFreesJustEnded(tombstone *EvsRepoRead, at time.Time) error {
 	if tombstone.Object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE || tombstone.WrittenAt.IsZero() ||
-		evsShredSettleWait <= at.Sub(tombstone.WrittenAt) {
+		evsShredSettleWait <= at.Sub(tombstone.WrittenAt).Abs() {
 		return nil
 	}
 	refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that moved away was removed a moment ago")

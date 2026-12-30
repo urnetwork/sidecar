@@ -4084,7 +4084,8 @@ A laptop that was closed for a month opens, catches up without losing edits, and
 - The old version holds at the change it doesn't know, says an update is needed, and signs, seals and approves
   nothing. The new one checks that change and carries on.
 - Each late key is judged at its own point in the log, the unsent edits are delivered once, and no alarm is raised.
-- The wrong clock is shown and fixed before anything is signed.
+- The wrong clock is shown, and no statement takes its time: a device signs by api's clock (DESIGN §7.4, owner decision
+  316), and the sequencer dates each entry of the log (DESIGN §7.9).
 - The new pass opens the keychain and the old one does not. A copy of it from before the rotation opens nothing sealed
   since, and nothing else changed.
 

@@ -755,7 +755,11 @@ func (self *EvsRepo) deletionCall(now bool) *evsCall {
 // §11.12's restore: files RepoRestore of the deletion the newest verified config state holds for the repo, then
 // POST /evs/v1/repos/<id>/restore. A deletion that state shows restored already is not filed again, which the log
 // would refuse: the route alone goes, since the call after that statement may have never reached evs, and a repo that
-// stands active answers it as done. A repo past deleted answers 409 SHREDDING.
+// stands active answers it as done. A repo past deleted answers 409 SHREDDING. evs is asked before the statement too: a
+// storage that moved since the deletion holds nothing of the repo, and the log would call it restored for good
+// (ErrEvsRestoreMoved). In the middle of a move to the hosted store the repo can be where this device gets no answer, for as
+// long as the deletion can be undone: the statement is filed then, and the store that holds the repo restores it as it reads
+// that in the log (evsservice/reconcile.go). The call still says that the repo is not there yet.
 func (self *EvsRepo) Restore(ctx context.Context) error {
 	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
 		return err
@@ -780,18 +784,32 @@ func (self *EvsRepo) restoreNewest(ctx context.Context) (bool, error) {
 	}
 	restored := deletion.GetRestoredAt() != 0
 	if !restored {
+		// one that evs holds waits for the statement
+		err := self.client.http.callMessage(ctx, self.restoreCall(), nil)
+		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+			return false, ErrEvsRestoreMoved
+		}
+		if err != nil && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) && !evsRepoStillToLeave(err) {
+			return false, err
+		}
 		restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}
 		if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
 			return false, fmt.Errorf("evs: RepoRestore: %w", err)
 		}
 	}
-	return !restored, self.callLifecycle(ctx, &evsCall{
+	return !restored, self.callLifecycle(ctx, self.restoreCall())
+}
+
+// The POST that restores the repo at evs.
+func (self *EvsRepo) restoreCall() *evsCall {
+	return &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/restore",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/restore",
 		repoId: self.repoId,
 		role:   evsScopeAdmin,
-	})
+		retry:  true,
+	}
 }
 
 // §11.12's shred: Delete with now, never restorable, then the repo's keys and pins here go (§10.8:

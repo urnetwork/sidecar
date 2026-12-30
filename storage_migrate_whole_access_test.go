@@ -228,7 +228,8 @@ func TestAStorageBroughtHomeNamesNobodyOnTheWayToOurServers(t *testing.T) {
 			t.Fatal("the move home ends nothing that the log says of other devices")
 		}
 		for again := range 2 {
-			if err := errors.Join(access.Switch(t.Context()), access.Leaves(t.Context(), unplaced)); err != nil {
+			// the store in use stays api's, which hears the statements here: nothing serves the one at home
+			if err := access.Leaves(t.Context(), unplaced); err != nil {
 				t.Fatalf("%s: the end of the move: %v", c.name, err)
 			}
 			posts := len(log.deltaApi.postsSoFar())

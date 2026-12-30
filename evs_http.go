@@ -134,6 +134,9 @@ type EvsHolderOfflineError struct {
 	// (storage_follow.go's joined row), or the hosted store alone says that the repo is on its way (its arrives row), which
 	// names no holder.
 	Moving bool
+	// The holder that is away is the one that the network's storage is leaving: this device uses the hosted store, which has the
+	// log by then (storage_follow.go).
+	Left bool
 }
 
 // The code and what it means, with nothing of the holder's.
@@ -166,6 +169,14 @@ func EvsHolderOfflineOf(err error) (*EvsHolderOfflineError, bool) {
 		return offline, true
 	}
 	return nil, false
+}
+
+// Whether err says that the call's repo is with the store that the network's storage is leaving, which gave this device no
+// answer. The log went to the hosted store first, and the store that is left judges by it (StorageService.FollowHostedLog), so
+// a statement on the repo reaches it all the same.
+func evsRepoStillToLeave(err error) bool {
+	offline, away := EvsHolderOfflineOf(err)
+	return away && (offline.Moving || offline.Left)
 }
 
 // A service token for an audience url with scopes, Sidecar.ServiceToken's shape: for an in-process caller only.
@@ -1178,7 +1189,11 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	}
 	response, err := sendByRepo(ctx, endpoint.repoRoute, call.repoId, func(hosted bool) (*evsHttpResponse, error) {
 		if hosted {
-			return self.sendHosted(ctx, call, endpoint.repoRoute)
+			response, err := self.sendHosted(ctx, call, endpoint.repoRoute)
+			if endpoint.observeStoreMove != nil && endpoint.repoRoute.wentOn(err) {
+				endpoint.observeStoreMove(err)
+			}
+			return response, err
 		}
 		return self.sendTo(ctx, call, endpoint)
 	})
