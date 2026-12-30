@@ -18,6 +18,8 @@ type testReportWorld struct {
 	agent    *harnessAgent
 	workshop *harnessTestEvsRepo
 	network  *testHarnessNamedNetwork
+	// The device whose repository lantern git reaches.
+	writer *evsTestWriter
 	// Whether git reaches no network.
 	away atomic.Bool
 }
@@ -27,7 +29,7 @@ func newTestReportWorld(t *testing.T) *testReportWorld {
 	writer, network := newGitTestFolderNetwork(t)
 	workshopId := network.repoNamed(t, "house")
 	network.names[workshopId] = "workshop"
-	shell, git, world := &testHarnessShell{repoId: workshopId}, testGitFolderSpec(writer), &testReportWorld{t: t, workshop: network.repos[workshopId], network: network}
+	shell, git, world := &testHarnessShell{repoId: workshopId}, testGitFolderSpec(writer), &testReportWorld{t: t, workshop: network.repos[workshopId], network: network, writer: writer}
 	reaches := git.New
 	git.New = func(harness *Harness) (HarnessTool, error) {
 		tool, err := reaches(harness)
@@ -111,6 +113,7 @@ func TestReportOfAWriteThatStandsHolds(t *testing.T) {
 // A push is how a file of a Git repository is written, so what its commits changed is, and what a push that failed held isn't.
 func TestReportOfAPushedFileHolds(t *testing.T) {
 	world := newTestReportWorld(t)
+	world.writer.server.know("config.json", "src/README.md")
 	git := func(id string, argv string) [3]string {
 		return [3]string{id, HarnessToolGit, `{"args":[` + argv + `]}`}
 	}
@@ -127,6 +130,9 @@ func TestReportOfAPushedFileHolds(t *testing.T) {
 	}
 	world.away.Store(false)
 	world.run("Done.", git("q", `"-C","lamp","push","-u","origin","main"`))
+	if version, _ := world.writer.world.head(); version != 1 {
+		t.Fatalf("lantern stands at version %d after its first push", version)
+	}
 	for _, name := range append(pushed, "ur://"+world.network.identity.NetworkId.String()+"/lantern/config.json") {
 		if found := world.finds("I updated " + name + " (2 bytes)."); found != "" && !(strings.HasSuffix(name, "README.md") && strings.Contains(found, "has 3 bytes")) {
 			t.Errorf("%s, once it is pushed: %s", name, found)
