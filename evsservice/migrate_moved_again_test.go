@@ -142,8 +142,10 @@ func TestMovedIsSignedAgainByAnotherAdminAlone(t *testing.T) {
 		t.Fatalf("signed a third time: %d", code)
 	}
 	world.requireServed("a third time", third)
+	// 403 SCOPE: a device that evs holds to be no admin yet asks again on it with a newer token (signMovedAgain), and a
+	// bad statement's 400 would end that
 	requireRefusal(t, world.call(world.otherToken, http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{Moved: again}),
-		http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	world.requireServed("an admin that was", third)
 	world.requireActivated()
 }
