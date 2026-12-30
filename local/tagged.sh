@@ -34,7 +34,7 @@ cli|.|ur_enclave|linux
 # a tag, or one test file's name|its packages|what runs its tests
 elsewhere='pagestack_member|cli|the staged browser of ur.io, whose Playwright fixture builds them and starts them beside it
 safety_bench|.|the release pipeline, once for each safety model it carries (safety_bench_release_test.go)
-sidecar_alone_days|sidecartest/passeddays|by hand on linux/amd64 itself, no emulation (sidecartest/passeddays/passed_days_test.go)
+sidecar_alone_days|sidecartest/passeddays|by hand on linux/amd64 or linux/arm64 itself, no emulation (sidecartest/passeddays/passed_days_test.go)
 program_template_eval_room_linux_test.go|.|make rooms-test
 sidecar_check|check|make check
 sidecar_go_toolchain|goapp goappbuilder|make go-apps-test

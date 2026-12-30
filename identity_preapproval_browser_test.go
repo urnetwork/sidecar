@@ -73,6 +73,12 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveTeamAuthKey}) {
 		t.Errorf("asked for %v", saver.asked)
 	}
+	// the sheet is the key origin's own, where nothing else says which network the devices join
+	said := saver.facts[len(saver.facts)-1]
+	if network := slices.IndexFunc(said, func(line *ApprovalLine) bool { return line.Id == HarnessSaveFactNetwork }); network < 0 ||
+		!slices.ContainsFunc(said[network].Values, func(value *ApprovalNoteValue) bool { return value.Text == world.net.networkId.String() }) {
+		t.Errorf("the question doesn't name the network: %v", testFactTexts(said))
+	}
 	authKey, err := ParseAuthKey(made.AuthKey, nil)
 	if err != nil || authKey.Bearer() != bearer || made.AuthKeyId != (Id{4}) || len(ended) != 0 {
 		t.Fatalf("made %v, ended %v: %v", made.AuthKeyId, ended, err)
