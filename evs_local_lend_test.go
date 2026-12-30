@@ -72,6 +72,27 @@ func testLentOwnCount(t *testing.T, run func(dir string, args ...string) string,
 	return count
 }
 
+// An agent may have the daemon mount a clone (ur mount add), and can write its config: the monitor that it names, which git asks
+// as it packs what the clone keeps, does not run.
+func TestEvsLentCloneRunsNoMonitor(t *testing.T) {
+	mount, _, clone, run := newTestLentClone(t)
+	marker, program := filepath.Join(t.TempDir(), "ran"), filepath.Join(t.TempDir(), "program")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho ran >> '"+marker+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(clone, "config", "core.fsmonitor", program)
+	if lending, err := mount.LendStore(context.Background(), clone); err != nil || !lending.Lent {
+		t.Fatalf("it came to %+v, %v", lending, err)
+	}
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		t.Errorf("the daemon ran the clone's monitor: %v", err)
+	}
+	run(clone, "repack", "-A", "-d", "-l", "-q")
+	if _, err := os.Lstat(marker); err != nil {
+		t.Fatalf("a person's own repack doesn't run it, so the test shows nothing: %v", err)
+	}
+}
+
 // A clone borrows its pushed history, keeps its own commit, loses nothing to a prune after main was forced over on
 // another device, and has everything again before the store goes.
 func TestEvsLentCloneReadsEveryObject(t *testing.T) {
