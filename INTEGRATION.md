@@ -24063,7 +24063,9 @@ model that caches by itself.
 
 *P0 · this release, on M6 · by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
 
-**It holds when** — As TUN-11, from the packages and from install.sh, with `ip route`, `ip rule` and `resolvectl` as they were at the end. SELinux lets the descriptor pass. Default traffic goes without a mark, on sockets bound to the interface, and is held on a kernel before 5.7. systemd-networkd, which by default removes rules that aren't its own, is seen to leave ours or the tunnel says so
+**It holds when** — As TUN-11, from the packages and from install.sh, with `ip route`, `ip rule` and `resolvectl` as they were at the end. SELinux lets the descriptor pass. Default traffic goes without a mark, on sockets bound to the interface, and is held on a kernel before 5.7. systemd-networkd, which by default removes rules that aren't its own, is seen to leave ours or the tunnel puts them on again. `cli/ur-tun-helper/try-on-linux.sh` does most of it by itself: what Linux answers to the helper's own calls (`TestRealKernelTakesWhatTheTunnelNeeds`, in a network namespace of its own), the internet traffic with bound sockets round it, another account, either side killed, the network's return, sleep, a name, and install and removal by `ur`
+
+**Done so far** — 2026-12-30, in two virtual machines on arm64 with an internet of their own: Ubuntu 26.04 (Linux 7.0, systemd 259, systemd-networkd) and Fedora 44 (Linux 6.19, systemd 259, NetworkManager, SELinux enforcing). Both passed each part that they tried: the helper's own calls, the internet traffic, IPv6 too, with bound sockets round it, another account, either side killed, the network gone and back, a name, and nothing left. `ur`'s own install hasn't run yet. Not tried: sleep, x86-64, a real network, a firewall such as Fedora Workstation's firewalld, whose IPv6 path filter may drop the answers to bound sockets, the packages, Debian, Arch and WSL2
 
 <a id="tun-13"></a>
 

@@ -16,7 +16,7 @@ ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd6
 
 # ur-tun-helper, the root program that opens ur tun's tunnel (DESIGN.md §17.11.1), for the systems that have it. `make
 # tun-helper OUT=<directory>` lands each at <directory>/<os>/<arch>/ur-tun-helper, beside that target's ur.
-TUN_HELPER_TARGETS ?= darwin/amd64 darwin/arm64
+TUN_HELPER_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
 
 # What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
 # in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.
@@ -29,7 +29,7 @@ TUN_HELPER_TARGETS ?= darwin/amd64 darwin/arm64
 # beside it on a release branch (§4.9).
 GO_APPS ?=
 GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
-.PHONY: build engine tun-helper enclave go-apps
+.PHONY: build engine tun-helper try-linux enclave go-apps
 
 build:
 	@test -n "$(GO_APPS)" || { echo "make build: name the OUT of make go-apps in GO_APPS, or GO_APPS=none" >&2; exit 2; }
@@ -59,6 +59,17 @@ tun-helper:
 		echo "ur-tun-helper $$os/$$arch"; \
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
 			$(GO) build -trimpath -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-tun-helper" ./ur-tun-helper ; \
+	done
+
+# What cli/ur-tun-helper/try-on-linux.sh needs on a computer with no Go: `make try-linux OUT=<directory> ARCH=<arm64|amd64>`
+# puts it there with the script, in one folder to copy.
+ARCH ?= $(shell go env GOARCH)
+try-linux:
+	mkdir -p "$(OUT)"
+	cp ur-tun-helper/try-on-linux.sh ur-tun-helper/units/* "$(OUT)/"
+	@set -e; for part in "build -trimpath -o $(OUT)/ur-tun-helper ./ur-tun-helper" "build -o $(OUT)/try ./ur-tun-helper/try" \
+		"test -c -o $(OUT)/kernel ./ur-tun-helper" "build -gcflags=-N -o $(OUT)/ur ./ur"; do \
+		env GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) $$part; \
 	done
 
 # The enclave image's ur (enclave/image/README.md), with the tag that puts the daemon's guest in it, at

@@ -7,7 +7,8 @@
 #   3  another account gets nothing of yours; and whichever side is killed, all of it goes
 #   4  if you say yes: the network goes and comes back while the tunnel is up
 #   5  if you say yes: the computer sleeps while the tunnel is up
-#   6  a small tunnel with a name, and all of it is gone afterwards; and ur installs its helper, sees it, and removes it
+#   6  a small tunnel with a name, and all of it is gone afterwards
+#   7  ur installs its helper, sees it, and removes it
 #
 # Run it as yourself, from any folder: sh cli/ur-tun-helper/try-on-linux.sh
 # It asks what to leave out first, and then sudo may ask for your password. In 2 to 5 the computer's internet traffic goes
@@ -130,7 +131,7 @@ fi
 
 older=yes network=no sleeps=no
 if [ "${1:-}" = "" ]; then
-	echo "Two questions, then it runs by itself, but for one Enter in part 4 and one yes in part 6."
+	echo "Two questions, then it runs by itself, but for one Enter in part 4 and one yes in part 7."
 	if ask "Part 4: you turn the network off and on again, about a minute. Include it?"; then network=yes; fi
 	if ask "Part 5: the computer sleeps for about 30 seconds and wakes by itself. Everything on it stops meanwhile. Include it?"; then sleeps=yes; fi
 elif [ -n "${TRY_NETWORK:-}" ]; then
@@ -240,14 +241,17 @@ else
 	else leave_out "5  sleep"; fi
 fi
 
-begin 6 "A small tunnel with a name, and ur's own install"
+install=yes
+if [ "$older" = no ] || [ -e "$units/ur-tun-helper@.socket" ] || [ -e /usr/lib/systemd/system/ur-tun-helper@.socket ]; then
+	install=no
+	leave_out "7  ur's own install: no ur lies beside this script, or ur tun's helper is on this computer already"
+fi
+begin 6 "A small tunnel with a name"
 "$work/try" tunnel "$mine" || bad=yes
 gone "all of it is off"
-if [ "$older" = no ]; then
-	echo "       no ur lies beside this script, so its install isn't tried"
-elif [ -e "$units/ur-tun-helper@.socket" ] || [ -e /usr/lib/systemd/system/ur-tun-helper@.socket ]; then
-	echo "       ur tun's helper is on this computer already, so its install isn't tried"
-else
+finish
+if [ "$install" = yes ]; then
+	begin 7 "ur installs its helper, sees it, and removes it"
 	echo "   This checkout's ur installs its helper${1:+, without a question}"
 	installed=yes
 	"$work/ur" tun helper install ${1:+--yes} || bad=yes
@@ -261,8 +265,8 @@ else
 		echo "  yes  ur removed it whole"
 		installed=no
 	fi
+	finish
 fi
-finish
 
 echo
 echo "The helper's words in the journal, with no address, name or interface in them:"

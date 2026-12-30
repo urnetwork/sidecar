@@ -4,7 +4,7 @@ Only root may open a tunnel, and ur runs as you. So ur tun asks once to install
 this helper, and later runs ask nothing. It opens the tunnel and sets its
 addresses, routes and names, and it runs only while a tunnel is up. Alone, this
 command shows whether the helper is installed, whether it answers, and whether
-this ur has a newer one. Macs have it so far.
+this ur has a newer one. Macs have it, and Linux where systemd runs.
 
 Examples:
   ur tun helper

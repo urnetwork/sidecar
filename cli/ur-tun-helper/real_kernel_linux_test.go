@@ -147,7 +147,12 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	}
 	kernel := &linuxKernel{busPath: "/nonexistent"}
 	network := testNetwork(t, kernel)
-	before, err := kernel.routes()
+	// the kernel adds its own routes to a new address a little later, and takes them off again by itself
+	routes := func() ([]heldRoute, error) {
+		held, err := kernel.routes()
+		return slices.DeleteFunc(held, func(held heldRoute) bool { return held.protocol == unix.RTPROT_KERNEL }), err
+	}
+	before, err := routes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +225,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	ways("after it", map[string][2]string{"198.51.100.7": {"net0", "net0"}, "2001:db8:2::7": {"net0", "net0"}})
 
 	nothingLeft := func(what string) {
-		after, err := kernel.routes()
+		after, err := routes()
 		afterRules, rulesErr := kernel.rules()
 		if !slices.Equal(after, before) || !slices.Equal(afterRules, beforeRules) {
 			err = errors.Join(err, fmt.Errorf("before %v %v, now %v %v", before, beforeRules, after, afterRules))
