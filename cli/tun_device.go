@@ -127,6 +127,8 @@ var (
 	errUrTunYield = errors.New("ur tun yields to the app's bridge")
 	// The tun is closed.
 	errUrTunClosed = errors.New("ur tun is down")
+	// The root helper that holds the tun ended (§17.11.1): the tun ends, and comes back (bridge_wire.go's returnLostTun).
+	errUrTunHelperLost = errors.New("ur's tunnel helper ended")
 	// A dial to an address of the network that ur tun has no route for on this host.
 	errUrTunCarriesNot = errors.New("ur tun has no route on this host for the address")
 	// A read dropped segments its batch had no room for; the read goes on.

@@ -5,8 +5,8 @@
 // spawned ifconfig or route:
 //
 //	device     utun<n>, up, its MTU the settings'; the tun shows that name, since macOS names a utun itself. Only root
-//	           may create one, and a daemon that runs as the person is refused in words that send them to no sudo:
-//	           a daemon run that way is root's own instance, with none of theirs enrolled
+//	           may create one: this file's is root's own daemon's, and a daemon that runs as the person has the
+//	           helper's (tun_helper_darwin.go)
 //	addresses  this host's overlay /32s on the device, point to point (SIOCAIFADDR), so the kernel picks one as the
 //	           source of what the tun carries
 //	routes     each of Bridge.Routes() through the device, written to the routing socket with the device's link address
@@ -61,16 +61,15 @@ import (
 )
 
 func init() {
-	urTunPlatform = newUrTunDarwinSystem
+	urTunPlatform = newUrTunHelperSystem
 }
 
 // The name wireguard's tun takes for a utun whose number the kernel picks.
 const urTunDarwinDeviceName = "utun"
 
 // What a daemon that runs as the person reads: the right it lacks and the ways it has.
-const urTunDarwinPrivilegeText = "ur tun on macOS needs a daemon that runs as root, since only root may create a " +
-	"utun, and this one runs as you: this release installs no helper to lend it that right. ur bridge works without " +
-	"a tun over the userspace stack, and an instance of root's own, enrolled from root's account, carries one"
+const urTunDarwinPrivilegeText = "ur tun needs its helper on macOS, since only root may open a tunnel there, and ur " +
+	"runs as you: at a terminal, " + urTunHelperRefusal + ". ur bridge works without a tunnel"
 
 // Why the default route stays off the tun under exits on macOS, besides a refusal of the kernel's.
 var (
