@@ -7048,6 +7048,9 @@ paths:
       operationId: networkNameXFinish
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UrIdempotencyKey"
       requestBody:
         required: true
         content:
@@ -7057,12 +7060,21 @@ paths:
       responses:
         "200":
           description: Done, or a refusal in `error`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameOfferResult"
+        "400":
+          $ref: "#/components/responses/IdempotencyKeyInvalid"
         "403":
           $ref: "#/components/responses/ClientJwtRefused"
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
 
   /network/name/claim:
     post:
@@ -7078,6 +7090,9 @@ paths:
       operationId: networkNameClaim
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UrIdempotencyKey"
       requestBody:
         required: true
         content:
@@ -7087,12 +7102,21 @@ paths:
       responses:
         "200":
           description: Done, or a refusal in `error`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameClaimResult"
+        "400":
+          $ref: "#/components/responses/IdempotencyKeyInvalid"
         "403":
           $ref: "#/components/responses/ClientJwtRefused"
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
 
   /network/name/claim-cancel:
     post:
@@ -7104,6 +7128,9 @@ paths:
       operationId: networkNameClaimCancel
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UrIdempotencyKey"
       requestBody:
         required: true
         content:
@@ -7113,12 +7140,21 @@ paths:
       responses:
         "200":
           description: Done, or a refusal in `error`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameDoneResult"
+        "400":
+          $ref: "#/components/responses/IdempotencyKeyInvalid"
         "403":
           $ref: "#/components/responses/ClientJwtRefused"
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
 
   /network/name/hand-over:
     post:
@@ -7132,6 +7168,9 @@ paths:
       operationId: networkNameHandOver
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UrIdempotencyKey"
       requestBody:
         required: true
         content:
@@ -7141,12 +7180,21 @@ paths:
       responses:
         "200":
           description: Done, or a refusal in `error`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameHandOverResult"
+        "400":
+          $ref: "#/components/responses/IdempotencyKeyInvalid"
         "403":
           $ref: "#/components/responses/ClientJwtRefused"
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
 
   /network/name/object:
     post:
@@ -7159,6 +7207,9 @@ paths:
       operationId: networkNameObject
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UrIdempotencyKey"
       requestBody:
         required: true
         content:
@@ -7168,12 +7219,21 @@ paths:
       responses:
         "200":
           description: Done, or a refusal in `error`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NetworkNameDoneResult"
+        "400":
+          $ref: "#/components/responses/IdempotencyKeyInvalid"
         "403":
           $ref: "#/components/responses/ClientJwtRefused"
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
 
   /network/name/show-handle:
     post:
@@ -12367,6 +12427,117 @@ paths:
 
 components:
   parameters:
+    # The API's own idempotency key and its answers (IdempotentReplayed, the
+    # three responses and IdempotencyRefusal below) stand in both documents,
+    # the same to the letter: the server's spec tests join the two.
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: false
+      x-request-option: true
+      description: |
+        Makes the request safe to retry. The server keeps the answer to a
+        request that carries a key, and answers a repeat with the same key
+        with that answer instead of running the request again. A request
+        without a key runs as it always has.
+
+        Use one key per operation: a new key for each new operation, such as
+        a user's action, even when its request is the same as an earlier
+        one's. Send the same key, with the same request, on every retry of
+        the operation while its outcome is unknown: no answer (a failure in
+        transport), a 409 `idempotency_in_progress`, or an answer that is not
+        kept (below). An answer that is kept ends the operation. Give each
+        operation a deadline of a minute or so, well inside the time its
+        answer is kept (5 minutes at the least): at the deadline the operation
+        has failed with its outcome unknown, so report it as failed and stop
+        sending its key; trying again is a new operation, with a new key. Do
+        not send one key with two different requests, or two copies of a
+        request with one key at once. A server that answers with
+        `X-UR-Idempotency: 1` runs a request once for each key even when a
+        second copy arrives while the first runs.
+
+        A key is 16 to 255 printable ASCII characters (`!` to `~`); a random
+        UUID is a good key. The server also takes the key in
+        `X-UR-Idempotency-Key` (the `UrIdempotencyKey` parameter), the header
+        URnetwork's own clients send. The two name one key: send either, or
+        both with the same key; a request that sends two different keys is
+        refused.
+
+        On a route that authenticates its caller, a key belongs to the
+        caller: the network of a network token with the user and roles the
+        token carries, the client of a client JWT, or the API key. A retry
+        with a renewed token of the same caller finds the key, and a repeat's
+        credential is checked again before it gets the kept answer.
+        On a route that reads no credential (`security: []`), a key belongs to
+        the route alone, so send a random key. On a route whose credential is
+        optional (its `security` lists `{}` beside `BearerAuth`), a key
+        belongs to the caller when the request carries a credential, and to
+        the route when it does not.
+
+        The server keeps an answer that is final: a 2xx or 3xx, or a 4xx
+        other than 401, 402, 403, 408, 409, 412, 425 and 429. A repeat gets
+        the kept answer (its status, headers and body) with
+        `Idempotent-Replayed: true`, for 10 minutes after it was kept; on a
+        route that lists the 503 below, a success is kept for 24 hours. A
+        route that keeps its answers for a shorter time says so: 5 minutes,
+        on some routes whose answer is a credential. Any other answer, every
+        5xx included, is not kept, and a retry with the key runs again. When
+        the record of keys cannot be reached, a keyed request runs as one
+        without a key, or, on a route that lists the 503 below, is refused.
+
+        The record of keys answers for itself in these cases, with an
+        `IdempotencyRefusal` JSON body:
+        - 400 `idempotency_key_invalid`: the key is malformed. Nothing ran.
+        - 409 `idempotency_in_progress`, with `Retry-After`: another request
+          with the key is still running. Nothing ran; retry with the same key
+          and request.
+        - 409 `idempotency_answer_not_retained`: the request with the key
+          ran, and its answer was too large to keep. It does not run again
+          with this key.
+        - 409 `idempotency_outcome_unknown`, on a route that lists the 503
+          below: a request with the key ended without an answer, and may have
+          completed. It does not run again with this key: report the operation
+          as failed, and check whether it took effect before trying again with
+          a new key. A route that says its answer commits with its effect
+          answers it only when the database's reply to its own commit was lost
+          and it could not read whether the commit landed.
+        - 422 `idempotency_key_reused`: the key was sent before with a
+          different request (another path, query or body, or other values of a
+          header that changes what the route does, such as the x402 payment
+          headers). Nothing ran; a new request takes a new key. A route whose
+          body holds a secret (a password, a code, a sign-in token) binds the
+          key to its body instead, and says so: the same key with another body
+          is a new request, which runs, and that route never answers 422.
+        - 503 `idempotency_unavailable`, with `Retry-After`, on a route that
+          lists it: the record cannot be reached, so the request was refused
+          rather than run without it. Nothing ran; retry with the same key.
+
+        A keyed request whose body is over 1 MiB is refused with 413 and a
+        plain text body, and does not run, unless its route names a larger
+        bound.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 255
+        pattern: "^[!-~]+$"
+      example: 8e3d2c1b-0a9f-4e8d-b7c6-a5f4e3d2c1b0
+    UrIdempotencyKey:
+      in: header
+      name: X-UR-Idempotency-Key
+      required: false
+      x-request-option: true
+      description: |
+        The idempotency key (see `Idempotency-Key`) in the header URnetwork's
+        own clients send. The two headers name one key, kept and answered
+        alike: send either, or both with the same key. A request that sends
+        two different keys is refused with 400 `idempotency_key_invalid`, and
+        does not run.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 255
+        pattern: "^[!-~]+$"
+      example: 8e3d2c1b-0a9f-4e8d-b7c6-a5f4e3d2c1b0
     GkmGroupId:
       in: path
       name: group_id
@@ -12491,6 +12662,51 @@ components:
           example: A client token cannot administer the network. Use the network's root token or an API key.
     # The answers the record of idempotency keys gives for itself (the
     # IdempotencyKey parameter), for the routes that take a key.
+    IdempotencyKeyInvalid:
+      description: |
+        The idempotency key is malformed: not 16 to 255 printable ASCII
+        characters, or two different keys in `Idempotency-Key` and
+        `X-UR-Idempotency-Key`. Nothing ran (`idempotency_key_invalid`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/IdempotencyRefusal"
+    IdempotencyConflict:
+      description: |
+        A keyed request that did not run, when `code` is one of these:
+        - `idempotency_in_progress`: another request with the same
+          idempotency key is still running. Retry after `Retry-After` with
+          the same key and request; the retry gets that request's answer once
+          it is kept.
+        - `idempotency_answer_not_retained`: the request with this key ran,
+          and its answer was too large to keep. It does not run again with
+          this key.
+        - `idempotency_outcome_unknown`, only on a route that lists the 503
+          `IdempotencyUnavailable`: a request with this key ended without an
+          answer, and may have completed. It does not run again with this
+          key; report the operation as failed, and check whether it took
+          effect before trying again with a new key. A route whose answer
+          commits with its effect answers it only when the database's reply
+          to its own commit was lost and it could not read whether the commit
+          landed. /pay/gamma/intent and /pay/gift/gamma-intent then answer it
+          to a request without a key too.
+      headers:
+        Retry-After:
+          description: Seconds to wait before the retry, with `idempotency_in_progress`.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/IdempotencyRefusal"
+    IdempotencyKeyReused:
+      description: |
+        The idempotency key was sent before with a different request. Nothing
+        ran (`idempotency_key_reused`); a new request takes a new key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/IdempotencyRefusal"
     AgentKeyRefused:
       description: |
         The bearer token is an agent key: an API key made with caps, or the
@@ -12806,6 +13022,14 @@ components:
           schema:
             $ref: "#/components/schemas/GatewayMessagesError"
   headers:
+    IdempotentReplayed:
+      description: |
+        `true` on an answer that was kept for the request's idempotency key
+        and is given again, instead of the request running again (the
+        `Idempotency-Key` parameter). Absent otherwise.
+      schema:
+        type: string
+        const: "true"
     GkmRetryAfter:
       description: |
         Seconds before the same request goes again, on every 503 of gkm's: 60,
@@ -12941,6 +13165,28 @@ components:
       name: x-api-key
       description: The same token, where a program sends its key in this header.
   schemas:
+    IdempotencyRefusal:
+      type: object
+      description: |
+        The body of an answer the record of idempotency keys gives in place
+        of the route's (the `Idempotency-Key` parameter).
+      required:
+        - error
+        - code
+      properties:
+        error:
+          type: string
+          description: What happened and what to do next.
+        code:
+          type: string
+          enum:
+            - idempotency_key_invalid
+            - idempotency_in_progress
+            - idempotency_answer_not_retained
+            - idempotency_outcome_unknown
+            - idempotency_key_reused
+            - idempotency_unavailable
+
     # ----- the model gateway on a person's own computer (DESIGN-COMPUTE §8) -----
 
     GatewayResponsesRequest:
