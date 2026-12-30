@@ -725,6 +725,10 @@ func TestServerMcpImportsNoSidecar(t *testing.T) {
 		read += 1
 		for _, spec := range parsed.Imports {
 			path, _ := strconv.Unquote(spec.Path.Value)
+			if path == sidecarPath+"/sidecartest/realhosts" && strings.HasSuffix(entry.Name(), "_test.go") {
+				// the guard that keeps its tests off the network, which no program links
+				continue
+			}
 			if path == sidecarPath || strings.HasPrefix(path, sidecarPath+"/") {
 				t.Errorf("server/mcp/%s imports %s", entry.Name(), path)
 			}
