@@ -17,8 +17,8 @@ func init() {
 	sidecar.RegisterHarnessShell(shell{})
 }
 
-// The Harness's shell (sidecar's harness_shell.go): each script by itself, but for its agent's /tmp, which is in memory and
-// goes with the agent.
+// The Harness's shell (sidecar's harness_shell.go): each script by itself, but for its agent's /tmp, which is the agent's
+// workspace (workspace.go), or in memory where that is on no disk.
 type shell struct{}
 
 // Unix names that a command of ur has too. In a script they are Unix's, and ur's come with ur before them.
@@ -28,8 +28,20 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	settings := bash.DefaultSettings()
 	settings.RunTimeout = script.Timeout
 	temporary, ok := script.Temporary.(bash.Files)
-	if !ok {
+	if !ok && script.Workspace == nil {
 		temporary = bash.NewMemoryFiles(settings, script.Now)
+	}
+	// what the agent keeps from one script to the next: the workspace stays by itself
+	kept := script.Temporary
+	if script.Workspace == nil {
+		kept = temporary
+	} else {
+		files, err := openWorkspaceFiles(script.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		defer files.Close()
+		temporary = files
 	}
 	stdout, stderr := &ends{most: script.OutputByteCount}, &ends{most: script.OutputByteCount}
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -50,7 +62,12 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		}
 		_, _ = io.WriteString(call.Stdout, answer.Stdout)
 		if answer.Stderr != "" {
-			fmt.Fprintf(call.Stderr, "ur %s: %s\n", words[0], strings.TrimSuffix(answer.Stderr, "\n"))
+			said := strings.TrimSuffix(answer.Stderr, "\n")
+			if name := "ur " + words[0]; !strings.HasPrefix(said, name+": ") && !strings.HasPrefix(said, name+" ") {
+				// an error that has the command's name already
+				said = name + ": " + strings.TrimPrefix(said, words[0]+": ")
+			}
+			fmt.Fprintln(call.Stderr, said)
 		}
 		return answer.Status
 	}
@@ -62,7 +79,12 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			}
 		}
 	}
+	var watch bash.Watch
+	if script.Watch != nil {
+		watch = scriptWatch{watch: script.Watch}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
+		Watch: watch,
 		Evs: &Evs{
 			Call: script.Files,
 			Say:  func(text string) { fmt.Fprintf(stderr, "bash: %s\n", text) },
@@ -72,7 +94,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		},
 		Temporary: temporary, Commands: commands, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
-	end := &sidecar.HarnessScriptEnd{Temporary: temporary, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	end.Status = status
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause
@@ -83,6 +105,33 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	}
 	end.Stdout, end.Stderr = stdout.String(), stderr.String()
 	return end, err
+}
+
+// Tells the Harness what a script's commands look for and move.
+type scriptWatch struct {
+	watch sidecar.HarnessScriptWatch
+}
+
+func (self scriptWatch) Search(search *bash.Search) bash.SearchWatch {
+	heard := self.watch.Search(&sidecar.HarnessScriptSearch{Patterns: search.Patterns, Fixed: search.Fixed, Names: search.Names, PlainBars: search.PlainBars, Places: search.Places})
+	if heard == nil {
+		return nil
+	}
+	return heard
+}
+
+func (self scriptWatch) Moved(from string, to string) { self.watch.Moved(from, to) }
+
+func (self scriptWatch) Replaced(name string, number int, line []byte, start int, end int) {
+	self.watch.Replaced(name, number, line, start, end)
+}
+
+func (self scriptWatch) Unchanged(name string, commands string) { self.watch.Unchanged(name, commands) }
+
+func (self scriptWatch) Skipped(ranCount int, count int) { self.watch.Skipped(ranCount, count) }
+
+func (self scriptWatch) Unclosed(mark string, line int, text string) {
+	self.watch.Unclosed(mark, line, text)
 }
 
 func contains(names []string, name string) bool {

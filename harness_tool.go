@@ -66,8 +66,12 @@ type HarnessToolResult struct {
 	commandTainted *HarnessRun
 	// The calls whose results a job tool's own result holds.
 	resultOf []string
+	// What this is of, where a model's own call gets it as text and others by its members (harness_read_text.go).
+	answerKind string
 	// What a terminal's rg prints on its standard error, apart from Text and checked as Text is.
 	diagnostics string
+	// What is near a search that found nothing. It is checked by itself, and then stands last in Text too, after the status.
+	near string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.

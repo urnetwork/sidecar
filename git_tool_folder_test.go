@@ -9,14 +9,41 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The git tool over a network with a Git repository, lantern, and a repository of files, house.
+// A network with a Git repository, lantern, which writer's evs holds, and a repository of files, house.
+func newGitTestFolderNetwork(t *testing.T) (*evsTestWriter, *testHarnessNamedNetwork) {
+	t.Helper()
+	writer := newEvsTestWriter(t)
+	writer.world.mode = protocol.EvsRefMode_EVS_REF_GIT
+	network := newTestHarnessNamedNetwork("house")
+	network.repoKinds[writer.world.repoId] = protocol.RepoKind_REPO_KIND_GENERAL
+	network.repos[writer.world.repoId] = newHarnessTestEvsRepo(writer.world.repoId)
+	network.names[writer.world.repoId] = "lantern"
+	network.identity.ClientId = NewId()
+	return writer, network
+}
+
+// The registered git tool but for its way to evs, which is writer's.
+func testGitFolderSpec(writer *evsTestWriter) *HarnessToolSpec {
+	spec := *harnessToolSpecs[HarnessToolGit]
+	spec.New = func(harness *Harness) (HarnessTool, error) {
+		tool := NewGitTool(harness, nil)
+		tool.evsOf = func(context.Context, *HarnessCall, *GitRemoteUrl) (*EvsClient, error) { return writer.test.client, nil }
+		return tool, nil
+	}
+	return &spec
+}
+
+// The git tool over that network.
 func newGitTestFolderWorld(t *testing.T) (*gitTestToolWorld, *testHarnessNamedNetwork) {
 	t.Helper()
 	world := newGitTestToolWorld(t, nil)
-	network := newTestHarnessNamedNetwork("lantern", "house")
+	writer, network := newGitTestFolderNetwork(t)
 	world.tool.harness = &Harness{network: network, clock: RealClock{}}
+	world.tool.evsOf = func(context.Context, *HarnessCall, *GitRemoteUrl) (*EvsClient, error) { return writer.test.client, nil }
 	return world, network
 }
 
@@ -78,7 +105,6 @@ func TestGitRunsInTheFolderThatIsNamed(t *testing.T) {
 		{folder: "/evs/lantern/src", sentinel: errGitToolFolder, words: "git -C lamp, with paths from there"},
 		{folder: "/evs/lantern@draft", sentinel: errGitToolFolder, words: "git -C lamp, with paths from there"},
 		{folder: "/evs", sentinel: errGitToolFolder, words: "and /evs isn't in it: git -C lamp"},
-		{folder: "/tmp/garden", sentinel: errGitToolFolder, words: "and /tmp/garden isn't in it: git -C lamp"},
 		{folder: "/evs/zebra", sentinel: ErrRepoNameUnknown, words: "no repository has this name or id"},
 	} {
 		for _, argv := range [][]string{{"init"}, {"commit", "-m", "Initial"}} {
@@ -96,6 +122,53 @@ func TestGitRunsInTheFolderThatIsNamed(t *testing.T) {
 	world.clone(network, "lantern", "second")
 	text, err = world.answer("/evs/lantern", "status")
 	want(text, err, errGitToolFolder, "git -C lamp or -C second")
+}
+
+// What scripts call /tmp is the workspace: git works in the folder there that is named, by its whole path or by going to it,
+// and a clone stands where its directory says.
+func TestGitRunsInTheFolderOfScripts(t *testing.T) {
+	world, network := newGitTestFolderWorld(t)
+	world.clone(network, "lantern", "lamp")
+	world.clone(network, "lantern", "second")
+	world.write("lamp/src/a.txt", "one\n")
+	for _, one := range []struct {
+		folder string
+		argv   []string
+		want   string
+	}{
+		{folder: "/tmp/lamp", argv: []string{"status", "-s"}, want: "?? src/\n"},
+		{argv: []string{"-C", "/tmp/lamp", "status", "-s"}, want: "?? src/\n"},
+		{folder: "/tmp", argv: []string{"-C", "/tmp/second", "status", "-s"}, want: ""},
+		{folder: "/tmp/new", argv: []string{"init"}, want: "Initialized empty Git repository in new/.git/\n" + gitInitNote},
+	} {
+		if text, err := world.answer(one.folder, one.argv...); err != nil || text != one.want {
+			t.Errorf("from %q git %v: %q, %v", one.folder, one.argv, text, err)
+		}
+	}
+	for _, folder := range []string{"/tmp/lamp/src", "lamp/src"} {
+		if text, err := world.answer("", "-C", folder, "status"); !errors.Is(err, errGitToolFolder) || !strings.Contains(err.Error(), "git -C lamp, with paths from there") {
+			t.Errorf("git -C %s: %q, %v", folder, text, err)
+		}
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: "c", ToolName: HarnessToolGit, Workspace: world.workspace})
+	url := EvsRepoIdUrl(network.identity, network.repoNamed(t, "lantern"))
+	for args, want := range map[string][]string{
+		`{"args":["clone","lantern","/tmp/work"]}`:                     {"clone", url, "work"},
+		`{"args":["clone","/evs/lantern","/tmp/work"]}`:                {"clone", url, "work"},
+		`{"args":["-C","/tmp/deep","clone","lantern"]}`:                {"-C", "deep", "clone", url, "lantern"},
+		`{"args":["-C","/tmp/deep","clone","lantern","/tmp/work"]}`:    {"clone", url, "work"},
+		`{"args":["clone","ur://lantern","--branch","main","/tmp/x"]}`: {"clone", url, "--branch", "main", "x"},
+		`{"args":["init","garden"]}`:                                   {"-C", "garden", "init"},
+		`{"args":["-C","deep","init","garden"]}`:                       {"-C", "deep/garden", "init"},
+		`{"args":["-C","deep","init","/tmp/garden"]}`:                  {"-C", "garden", "init"},
+		`{"args":["init","lantern"]}`:                                  {"-C", "lantern", "init"},
+		`{"args":["init","/evs/lantern"]}`:                             {"init", url},
+		`{"args":["-C","/tmp","status"]}`:                              {"status"},
+	} {
+		if argv, err := world.tool.argv(call, []byte(args)); err != nil || !slices.Equal(argv, want) {
+			t.Errorf("%s is read as %q, %v", args, argv, err)
+		}
+	}
 }
 
 // A write by way of a folder of the network is a write to each of the checks before it, and needs a plan as any does.
@@ -131,6 +204,9 @@ func TestScriptGitTakesItsFolder(t *testing.T) {
 			t.Errorf("%s runs as %q, not %q", line, words, want)
 		}
 	}
+	if words := harnessScriptGitWords(WithHarnessScriptFolder(t.Context(), "/tmp/deep"), []string{"git", "clone", "lantern"}); !slices.Equal(words, []string{"git", "-C", "/tmp/deep", "clone", "lantern"}) {
+		t.Errorf("a clone from a folder of the workspace runs as %q", words)
+	}
 	for _, folder := range []string{"", harnessShellFolder} {
 		if words := harnessScriptGitWords(WithHarnessScriptFolder(t.Context(), folder), []string{"git", "status"}); len(words) != 2 {
 			t.Errorf("from %q it runs as %q", folder, words)
@@ -138,17 +214,28 @@ func TestScriptGitTakesItsFolder(t *testing.T) {
 	}
 }
 
-// A history begun in the workspace is no repository of the person's, and the answer says so.
+// A history begun in the workspace is no repository of the person's, and the answer says so, with who makes one. A clone that a
+// script made from a folder of the network says where it is.
 func TestGitInitSaysWhoseItIs(t *testing.T) {
 	world, _ := newGitTestFolderWorld(t)
-	if text, err := world.answer("", "init"); err != nil || !strings.HasPrefix(text, "Initialized empty Git repository in ") || !strings.Contains(text, "in your workspace alone, and no repository of your person's") {
+	if text, err := world.answer("", "init"); err != nil || !strings.HasPrefix(text, "Initialized empty Git repository in ") || !strings.HasSuffix(text, gitInitNote) {
 		t.Errorf("git init: %q, %v", text, err)
 	}
-	parsed := &GitParsedArgs{Command: "clone", Args: []string{"clone", "ur://orchard/lantern", "lamp"}}
-	if note := world.tool.placeNote(WithHarnessScriptFolder(t.Context(), "/tmp"), parsed, "lamp"); note != "lamp is in your workspace, which a script sees through git alone: git -C lamp <command>\n" {
-		t.Errorf("a script's clone: %q", note)
+	if text, err := world.answer("", "init", "/evs/garden"); !errors.Is(err, ErrGitInitNeedsPerson) {
+		t.Errorf("a new repository: %q, %v", text, err)
 	}
-	if note := world.tool.placeNote(t.Context(), parsed, "lamp"); note != "" {
-		t.Errorf("a clone of the model's own: %q", note)
+	parsed := &GitParsedArgs{Command: "clone", Args: []string{"clone", "ur://orchard/lantern", "lamp"}}
+	for folder, want := range map[string]string{"/evs/lantern": "The clone is at /tmp/lamp\n", "/tmp": "", "/tmp/deep": "", "": ""} {
+		ctx := t.Context()
+		if folder != "" {
+			ctx = WithHarnessScriptFolder(ctx, folder)
+		}
+		if note := world.tool.placeNote(ctx, world.workspace, parsed, "lamp"); note != want {
+			t.Errorf("a clone from %q: %q", folder, note)
+		}
+	}
+	// where the workspace is on no disk a script doesn't see it
+	if note := world.tool.placeNote(WithHarnessScriptFolder(t.Context(), "/tmp"), nil, parsed, "lamp"); note != "lamp is in your workspace, which a script sees through git alone: git -C lamp <command>\n" {
+		t.Errorf("a clone on a page: %q", note)
 	}
 }

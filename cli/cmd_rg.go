@@ -37,6 +37,7 @@ func runUrRg(ctx context.Context, cli *urCli, args []string, grep bool) int {
 	params := struct {
 		sidecar.RgArgs
 		Network string `json:"network,omitempty"`
+		Near    bool   `json:"near,omitempty"`
 	}{}
 	if len(args) > 0 && strings.HasPrefix(args[0], "--network=") {
 		params.Network = strings.TrimPrefix(args[0], "--network=")
@@ -44,6 +45,9 @@ func runUrRg(ctx context.Context, cli *urCli, args []string, grep bool) int {
 	}
 	params.Args = args
 	params.Grep = grep
+	// what is near a search in vain is for a person's eyes, and nothing in a pipe
+	params.Near = cli.stdoutIsTerminal != nil && cli.stdoutIsTerminal()
+	params.RgArgs.Near = params.Near
 	result, err := sidecar.RgLocal(ctx, &params.RgArgs, func(ctx context.Context, params *sidecar.DaemonRgSparseParams, result *sidecar.DaemonRgSparseResult) error {
 		return cli.callDaemon(ctx, sidecar.DaemonMethodRgSparse, params, false, result)
 	})

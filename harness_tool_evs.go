@@ -572,6 +572,8 @@ type harnessEvsWriteOut struct {
 	PushId     string `json:"push_id,omitempty"`
 	QueueId    string `json:"queue_id,omitempty"`
 	QueueCount int    `json:"queue_count,omitempty"`
+	// What it changed, from the version it was made on (harness_changed.go).
+	Changed string `json:"changed,omitempty"`
 }
 
 // The queued change a write names as its base, nil for none: its queue_id, bare or as `queued:<id>`.
@@ -735,7 +737,7 @@ func harnessEvsRootList(ctx context.Context, tool *harnessDesignTool, call *Harn
 	out.cut(limit)
 	result := newHarnessDesignResult(call)
 	result.SetSource("evs:repos")
-	return result.toolResult(network, out, nil)
+	return harnessPlaceAnswer(harnessAnswerFolder)(result.toolResult(network, out, nil))
 }
 
 // evs_list: a directory's children at the newest version, the refused ones omitted.
@@ -803,7 +805,7 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 		out.Entries = append(out.Entries, shown)
 	}
 	out.cut(self.limit)
-	return result.toolResult(network, out, nil)
+	return harnessPlaceAnswer(harnessAnswerFolder)(result.toolResult(network, out, nil))
 }
 
 // Keeps limit entries at most, and counts the rest.
@@ -874,7 +876,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 		}
 		out.Versions = append(out.Versions, shown)
 	}
-	return result.toolResult(network, out, nil)
+	return harnessPlaceAnswer(harnessAnswerHistory)(result.toolResult(network, out, nil))
 }
 
 // evs_read's file: its repo, path and version as named, or as its hit names them, a file's hit standing alone.
@@ -1178,7 +1180,17 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 	details := *out
 	details.Content = ""
 	details.Guidance = ""
-	return result.toolResult(network, out, &details)
+	return harnessPlaceAnswer(harnessAnswerFile)(result.toolResult(network, out, &details))
+}
+
+// A result as the answer of a read of this kind (HarnessToolResult.answerKind).
+func harnessPlaceAnswer(kind string) func(result *HarnessToolResult, err error) (*HarnessToolResult, error) {
+	return func(result *HarnessToolResult, err error) (*HarnessToolResult, error) {
+		if result != nil {
+			result.answerKind = kind
+		}
+		return result, err
+	}
 }
 
 // One evs_write or evs_delete as planned before anything is written: what it reaches, judged by the guard and §8, and
@@ -1438,11 +1450,16 @@ func harnessEvsWriteFile(ctx context.Context, repo harnessEvsRepo, plan *harness
 }
 
 // evs_write and evs_delete: the W push, or for the outward case what the gate's effect came to.
-func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
+func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (answer *HarnessToolResult, err error) {
 	plan, err := harnessEvsWritePlanOf(ctx, tool, network, args)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err == nil {
+			call.wrotePlace(EvsPlace{RepoId: plan.repoId, Path: plan.path}, int64(len(plan.content)), plan.remove)
+		}
+	}()
 	result := newHarnessDesignResult(call)
 	result.SetSource("evs:" + plan.repoId.String())
 	if plan.outward {
@@ -1491,7 +1508,8 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			harnessEvsActivity(ctx, call, network, plan.repoId, "", plan.path, written.PathVersion, kind)
 		}
 		result.Meter(int64(len(plan.content)))
-		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: written.PathVersion, PushId: written.PushId.String()}, nil)
+		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: written.PathVersion, PushId: written.PushId.String(),
+			Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
 	}
 	if !errors.Is(err, ErrEvsGitRef) {
 		return nil, harnessEvsError(err)
@@ -1519,5 +1537,6 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		return nil, harnessEvsError(err)
 	}
 	result.Meter(int64(len(plan.content)))
-	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: committed.PathVersion, PushId: committed.PushId.String()}, nil)
+	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: committed.PathVersion, PushId: committed.PushId.String(),
+		Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
 }

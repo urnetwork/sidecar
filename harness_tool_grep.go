@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -243,6 +244,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	matchCount := 0
 	limitReached := false
 	linesTruncated := false
+	near := newHarnessNearSearch(&HarnessScriptSearch{Patterns: []string{grep.Pattern}, Fixed: grep.Literal}, DefaultHarnessNearSettings(), harnessRunOf(ctx).checkedText, nil)
 	searchFile := func(name string, display string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -261,8 +263,12 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 			return nil
 		}
 		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		near.File(display)
 		for i, line := range lines {
 			if !matcher.MatchString(line) {
+				if matchCount == 0 {
+					near.Line(i+1, []byte(line))
+				}
 				continue
 			}
 			if limit <= matchCount {
@@ -301,7 +307,11 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	}
 	if matchCount == 0 {
 		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: held}
-		return &HarnessToolResult{Text: strings.Join(append([]string{"No matches found"}, nothing.lines(ctx)...), "\n"), Trust: HarnessToolTrusted}, nil
+		lines := append([]string{"No matches found"}, nothing.lines(ctx)...)
+		if near.hasNear() {
+			lines = append(lines, harnessOwnLines(near.text(DefaultHarnessNoteSettings(), nil)))
+		}
+		return &HarnessToolResult{Text: strings.Join(lines, "\n"), Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(outputLines, len(outputLines), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")
@@ -363,6 +373,18 @@ func (self *harnessFindTool) Mode() string {
 // A read.
 func (self *harnessFindTool) Tier() string {
 	return HarnessToolTierRead
+}
+
+// What is near a search that found nothing, "" where that is nothing, or holds what the daemon doesn't show.
+func (self *harnessFindTool) near(ctx context.Context, args FileFindArgs, settings *FileFindSettings, now time.Time, sets []*fileNameSet) string {
+	near := harnessRunOf(ctx).checkedText(nearFileNames(ctx, args, settings, now, sets))
+	if near == "" || self.harness == nil || self.harness.network == nil {
+		return near
+	}
+	if matcher, err := self.harness.network.SecretMatcher(); err != nil || matcher([]byte(near)) {
+		return ""
+	}
+	return near
 }
 
 // Lists matching paths as Pi's find does, in Go.
@@ -479,6 +501,9 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	if len(results) == 0 {
 		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: searched, network: everywhere, names: true, query: find.Query}
 		results = append([]string{"No files found matching pattern"}, nothing.lines(ctx)...)
+		if near := self.near(ctx, options, settings, now, sets); near != "" {
+			results = append(results, harnessOwnLines(near))
+		}
 	}
 	if found.Remaining > 0 {
 		results = append(results, fmt.Sprintf("%d more. Narrow the search.", found.Remaining))

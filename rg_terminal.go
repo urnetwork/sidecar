@@ -33,7 +33,7 @@ func RgLocal(ctx context.Context, in *RgArgs, ask RgSparseAsk) (*RgResult, error
 	}
 	settings := DefaultHarnessSettings()
 	workspace := &harnessWorkspace{root: root, capByteCount: settings.WorkspaceDesktopByteCount}
-	tool := &harnessRgTool{local: workspace, host: &rgSparseTerminalHost{dir: dir, ask: ask}, settings: settings, search: defaultHarnessRgSettings(), apart: true}
+	tool := &harnessRgTool{local: workspace, host: &rgSparseTerminalHost{dir: dir, ask: ask}, settings: settings, search: defaultHarnessRgSettings(), apart: true, near: in.Near}
 	return tool.searchArgs(ctx, in)
 }
 

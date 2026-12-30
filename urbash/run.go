@@ -31,6 +31,8 @@ type Args struct {
 	HasHeader func(rows [][]string) (named bool, told bool)
 	// Says more of a command there is none of.
 	Missing func(name string) string
+	// Hears what the script looks for and moves, nil for nobody.
+	Watch bash.Watch
 	// The person's name in the network and the device's, for whoami and hostname.
 	User string
 	Host string
@@ -104,7 +106,7 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	}
 	status, err := bash.Run(ctx, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
-		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, Watch: args.Watch, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
 	if status == bash.StatusUsage && err == nil {

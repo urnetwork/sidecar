@@ -275,7 +275,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
-	result.text = ran.result.Text
+	result.text = self.answerText(ctx, call, ran.result)
 	result.details = ran.result.Details
 	result.keep = ran.keep
 	result.untrusted = ran.result.Trust == HarnessToolUntrusted

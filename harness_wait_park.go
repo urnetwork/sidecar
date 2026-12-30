@@ -792,7 +792,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			result.files = ran.files
 			// what the run's check reads of the write, as of one that never waited
 			result.readback, result.writtenPath, result.executed = call.readback, ran.result.writtenPath, entry.toolCall
-			result.text = ran.result.Text
+			result.text = entry.agent.answerText(ctx, call, ran.result)
 			result.keep = ran.keep
 			result.untrusted = ran.result.Trust == HarnessToolUntrusted
 			if result.keep && entry.calendar != nil {

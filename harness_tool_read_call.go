@@ -50,12 +50,14 @@ func harnessReadCall(schema *harnessToolSchema, tool HarnessTool, spec *HarnessT
 // The tools of the workspace that go to the network's files for a path of /evs, and whether /evs itself is one for them.
 var harnessPlaceTools = map[string]bool{"read": false, "write": false, "edit": false, "ls": true, "find": true, "grep": true}
 
-// ur_bash's own folder, which no other tool sees, and what a tool of the workspace says to a path in it.
+// What a script calls its agent's workspace, and what a tool of the workspace says to a path there where it isn't: on ur.io's
+// page scripts have a folder of their own (harness_shell_workspace.go).
 const (
 	harnessShellFolder = "/tmp"
 	// How a write says that it means a folder evs of the workspace, where there is none yet.
 	harnessOwnEvsFolder       = ". For a new folder evs in your workspace, begin the path with ./evs/"
 	harnessShellFolderRefusal = `"path" is in ur_bash's own folder ` + harnessShellFolder + `, which no other tool sees. Use ur_bash there, a path of your workspace here, or /evs/<repository>/<path> for a file that your person finds.`
+	harnessShellFolderNote    = harnessShellFolder + " as your workspace"
 )
 
 // Reads the path of a tool of the workspace that is one of /evs but for its first /, evs/<repository>/<file>, as the
@@ -71,8 +73,14 @@ func (self *harnessAgent) readPlace(ctx context.Context, reading *ToolReading) {
 	value, _ := readHarnessToolSchemaJSON(reading.args)
 	object, _ := value.(map[string]any)
 	given, _ := object["path"].(string)
-	if _, _, scripts := self.toolSet.tool(HarnessToolUrBash); scripts && (given == harnessShellFolder || strings.HasPrefix(given, harnessShellFolder+"/")) {
-		reading.refusal = harnessShellFolderRefusal
+	if _, _, scripts := self.toolSet.tool(HarnessToolUrBash); scripts && harnessInShellFolder(given) {
+		held, ok := harnessShellPath(self.checkingWorkspace(), given)
+		if !ok {
+			reading.refusal = harnessShellFolderRefusal
+			return
+		}
+		object["path"] = held
+		reading.say(object, harnessShellFolderNote)
 		return
 	}
 	rooted := evsPlaceRooted(given)
@@ -107,9 +115,14 @@ func (self *harnessAgent) readPlace(ctx context.Context, reading *ToolReading) {
 		return
 	}
 	object["path"] = rooted
+	reading.say(object, `"path" as one of /evs, your person's network`)
+}
+
+// Takes object for the call's arguments, with a note on how it was read.
+func (self *ToolReading) say(object map[string]any, note string) {
 	if args, err := harnessToolReadingJson(object); err == nil {
-		reading.args = args
-		reading.notes = append(reading.notes, `"path" as one of /evs, your person's network`)
+		self.args = args
+		self.notes = append(self.notes, note)
 	}
 }
 

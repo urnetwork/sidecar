@@ -636,6 +636,12 @@ DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is
 
 > CO-253: "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29)
 
+> CO-267: "go ahead with all of these. the search offering nearby matches with stats on how much they match would be very useful given we likely have that data from the search pass" (2026-12-30), on three proposals: show what just changed; never answer for the person; suggest the next step
+
+> CO-268: "i want our first goal to be to get bolt to 100% success on the tasks with general tool fixes, and then we can do the brnchmarks with gemma. using broken tools for the benchmarks is just a waste of time" (2026-12-30)
+
+> CO-269: "understood but i want us to try to get as close to 100% as possible. i do think that the more we clean up the output and improve the tools, the better the model will get. for example on the choir year, if this is from a search output, perhaps we need to make sure we include the column headers in the search output" (2026-12-30)
+
 **Status.** Drafted 2026-12-28. No code is changed and nothing paid has run. The owner has decided every question (CO-220), six of them against the recommendation: Q-SKL-1, 2, 3, 5, 7 and 8. All three parts are in sidecar's first release.
 
 ### Summary
@@ -1287,7 +1293,7 @@ Without it, a script runs here: `ur bash <script>`, `ur bash -c <script> [<name>
 | our Harness in an enclave | real bash, as now, with EVS at `/evs` |
 | Claude Code, Codex and others | their own bash, from which `ur bash` can be called |
 
-**What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; a `/tmp` in memory that lives as long as the agent; and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is read at `/evs/<name>` and changed in the agent's workspace, where it has its files already. `/evs/mail` isn't there: the agent reads mail with its mail tools.
+**What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; the agent's workspace as `/tmp`, so that what one tool makes the next one finds (on ur.io's page a folder in its memory); and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is read at `/evs/<name>` and changed in the agent's workspace, where it has its files already. `/evs/mail` isn't there: the agent reads mail with its mail tools.
 
 **When a command needs the person** (found while building). It waits by itself, the script ends there, and what it had printed is kept. A yes runs that one command and not the rest of the script, which nobody was shown.
 

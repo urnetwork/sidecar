@@ -44,6 +44,9 @@ type finder struct {
 	acts                       bool
 	// How -regex is written, by -regextype's name for it.
 	regexType string
+	// The globs that names have to fit, and whether any did.
+	nameGlobs   []string
+	nameMatched bool
 	// The last test that takes a pattern, for the word on one that the shell has spread.
 	patternWord string
 	pruned      bool
@@ -101,13 +104,28 @@ options:
 		call.Fail("%s", err)
 		return 1
 	}
+	// a folder that no name could have made fit wasn't looked for
+	at := slices.Index(words, "-type")
+	filesOnly := 0 <= at && at+1 < len(words) && words[at+1] == "f" && !slices.ContainsFunc(words, func(word string) bool { return slices.Contains([]string{"-o", "-or", "!", "-not", ","}, word) })
+	var watched *watchedSearch
+	if 0 < len(finder.nameGlobs) {
+		watched = call.watchSearch(&Search{Patterns: finder.nameGlobs, Names: true, Places: starts})
+		defer func() { watched.end(false) }()
+	}
 	for _, start := range starts {
 		visit := func(name string, info fs.FileInfo, depth int) {
 			if depth < finder.least || finder.most < depth || finder.quit {
 				return
 			}
+			if !filesOnly || info == nil || !info.IsDir() {
+				watched.entry(name, info)
+			}
 			file := &found{name: name, info: info, depth: depth, start: start}
-			if test(ctx, file) && !finder.acts {
+			fits := test(ctx, file)
+			if fits || finder.nameMatched {
+				watched.end(true)
+			}
+			if fits && !finder.acts {
 				call.print("%s\n", name)
 			}
 		}
@@ -467,6 +485,18 @@ func (self *finder) one(ctx context.Context) (findTest, error) {
 			return matcher.MatchString(text)
 		}, nil
 	}
+	// a test of names, whose glob and whose finds are noted
+	named := func(test findTest, err error) (findTest, error) {
+		if err != nil {
+			return nil, err
+		}
+		self.nameGlobs = append(self.nameGlobs, value)
+		return func(ctx context.Context, file *found) bool {
+			fits := test(ctx, file)
+			self.nameMatched = self.nameMatched || fits
+			return fits
+		}, nil
+	}
 	now := self.now
 	switch word {
 	case "-maxdepth", "-mindepth":
@@ -482,7 +512,7 @@ func (self *finder) one(ctx context.Context) (findTest, error) {
 			}
 		})
 	case "-name", "-iname":
-		return glob(value, word == "-iname", func(file *found) string { return path.Base(file.name) })
+		return named(glob(value, word == "-iname", func(file *found) string { return path.Base(file.name) }))
 	case "-links", "-inum", "-uid", "-gid":
 		compare, err := findNumber(value)
 		if err != nil {
@@ -529,7 +559,7 @@ func (self *finder) one(ctx context.Context) (findTest, error) {
 			return true
 		}, nil
 	case "-path", "-wholename", "-ipath", "-iwholename":
-		return glob(value, strings.HasPrefix(word, "-i"), func(file *found) string { return file.name })
+		return named(glob(value, strings.HasPrefix(word, "-i"), func(file *found) string { return file.name }))
 	case "-lname", "-ilname":
 		return glob(value, word == "-ilname", func(file *found) string {
 			target, _ := call.Files.Readlink(ctx, call.Path(file.name))

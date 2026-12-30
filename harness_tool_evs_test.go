@@ -33,8 +33,10 @@ type harnessTestEvsRepo struct {
 
 	stateLock sync.Mutex
 	files     map[string]*harnessTestEvsFile
-	writes    []*EvsWritePathsArgs
-	reads     []*EvsReadArgs
+	// each path's versions before the one in files, which a read that names one finds
+	older  map[string][]*harnessTestEvsFile
+	writes []*EvsWritePathsArgs
+	reads  []*EvsReadArgs
 	// the read's context, as the receipt gate would see it
 	readContexts []*EvsReadContext
 	// a Community store's holder away: a read or history of a path the repo does not hold answers it, as one of what
@@ -43,7 +45,7 @@ type harnessTestEvsRepo struct {
 }
 
 func newHarnessTestEvsRepo(repoId Id) *harnessTestEvsRepo {
-	return &harnessTestEvsRepo{repoId: repoId, files: map[string]*harnessTestEvsFile{}}
+	return &harnessTestEvsRepo{repoId: repoId, files: map[string]*harnessTestEvsFile{}, older: map[string][]*harnessTestEvsFile{}}
 }
 
 // Puts a file's version, signed by signer with provenance.
@@ -115,9 +117,14 @@ func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) 
 	if !ok {
 		return nil, ErrEvsPathAbsent
 	}
-	return &EvsHistory{Path: args.Path, HeadVersion: 9, Versions: []*EvsHistoryVersion{{Version: file.info.Version,
-		CommitVersion: file.info.CommitVersion, PushId: file.info.PushId, SignerSidecarId: file.info.SignerSidecarId,
-		Time: file.info.Time}}}, nil
+	history := &EvsHistory{Path: args.Path, HeadVersion: 9}
+	versions := append(slices.Clone(self.older[args.Path]), file)
+	slices.Reverse(versions)
+	for _, file := range versions {
+		history.Versions = append(history.Versions, &EvsHistoryVersion{Version: file.info.Version, CommitVersion: file.info.CommitVersion,
+			PushId: file.info.PushId, SignerSidecarId: file.info.SignerSidecarId, Time: file.info.Time})
+	}
+	return history, nil
 }
 
 func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
@@ -125,6 +132,11 @@ func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs,
 	self.reads = append(self.reads, args)
 	self.readContexts = append(self.readContexts, evsReadContextOf(ctx))
 	file, ok := self.files[args.Path]
+	for _, older := range self.older[args.Path] {
+		if args.Version != 0 && older.info.Version == args.Version {
+			file, ok = older, true
+		}
+	}
 	offline := self.offline
 	self.stateLock.Unlock()
 	if !ok && offline != nil {
@@ -135,6 +147,12 @@ func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs,
 	}
 	if !ok {
 		return nil, ErrEvsPathAbsent
+	}
+	if guard := evsContentGuardOf(ctx); guard != nil && !guard.contentTainted() && (file.info.Provenance == nil || file.info.Provenance.Tainted) {
+		// as EvsRepo.admitVersion does, before anything is given
+		if err := guard.taintContent(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := out.Write(file.content); err != nil {
 		return nil, err
@@ -152,6 +170,9 @@ func (self *harnessTestEvsRepo) WritePaths(ctx context.Context, args *EvsWritePa
 	self.writes = append(self.writes, args)
 	result := &EvsWritePathsResult{PushId: NewId(), Version: 10}
 	for _, write := range args.Writes {
+		if file := self.files[write.Path]; file != nil {
+			self.older[write.Path] = append(self.older[write.Path], file)
+		}
 		if write.Remove {
 			delete(self.files, write.Path)
 		} else {

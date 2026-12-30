@@ -3,8 +3,10 @@ package urbash
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"maps"
@@ -62,6 +64,9 @@ type evsState struct {
 	// The version each path was last read or saved at, and how often the script itself has saved it.
 	placeVersions map[placeKey]*Version
 	placeSaves    map[placeKey]*placeSave
+	// The sums of the contents that the script read or saved whole. By them a change that changes nothing, as that of a
+	// sed -i without a match, is known: it is no save, and counts towards no limit.
+	versionSums map[*Version][sha256.Size]byte
 	// The paths that are being saved, each until its channel is closed: two saves of one path wait for each other.
 	placesSaving map[placeKey]chan struct{}
 	// Folders the script made, which EVS has once a file is in them.
@@ -94,7 +99,7 @@ type listing struct {
 // stop is called with the reason where the script may not go on.
 func NewEvsFiles(evs Evs, settings *Settings, now func() time.Time, stop func(err error)) *EvsFiles {
 	return &EvsFiles{evsState: &evsState{evs: evs, settings: settings, now: now, stop: stop,
-		placeListings: map[placeKey]*listing{}, openFiles: map[placeKey]*openFile{}, placeChangeCounts: map[placeKey]int{}, placeVersions: map[placeKey]*Version{}, placeSaves: map[placeKey]*placeSave{}, placesSaving: map[placeKey]chan struct{}{}, madeFolders: map[placeKey]bool{}}}
+		placeListings: map[placeKey]*listing{}, openFiles: map[placeKey]*openFile{}, placeChangeCounts: map[placeKey]int{}, placeVersions: map[placeKey]*Version{}, placeSaves: map[placeKey]*placeSave{}, versionSums: map[*Version][sha256.Size]byte{}, placesSaving: map[placeKey]chan struct{}{}, madeFolders: map[placeKey]bool{}}}
 }
 
 var _ bash.CommandFiles = (*EvsFiles)(nil)
@@ -315,11 +320,16 @@ func (self *EvsFiles) find(ctx context.Context, operation string, name string) (
 	return place, kind, nil
 }
 
-// Finds a name that something is to be made at. Nothing is made beside the repositories.
+// Finds a name that something is to be made at. Nothing is made beside the repositories, and in one that isn't there only
+// once the person made it.
 func (self *EvsFiles) findNew(ctx context.Context, operation string, name string) (*Place, placeKind, error) {
 	place, kind, err := self.find(ctx, operation, name)
-	if errors.Is(err, fs.ErrNotExist) && !strings.Contains(strings.Trim(name, "/"), "/") {
-		err = pathError(operation, name, fs.ErrPermission)
+	if errors.Is(err, fs.ErrNotExist) {
+		if strings.Contains(strings.Trim(name, "/"), "/") {
+			err = pathError(operation, name, self.writable(&Place{}))
+		} else {
+			err = pathError(operation, name, fs.ErrPermission)
+		}
 	}
 	return place, kind, err
 }
@@ -706,13 +716,33 @@ func (self *evsState) baseOf(ctx context.Context, place *Place) (base *Version, 
 	return base, saveCount, err
 }
 
-// Notes the version that was read of a path, unless the script saved the path since it had done so saveCount times.
-func (self *evsState) noteVersion(place *Place, version *Version, saveCount int) {
+// Notes the version that was read of a path, and the sum of its content, unless the script saved the path since it had done
+// so saveCount times.
+func (self *evsState) noteVersion(place *Place, version *Version, saveCount int, sum [sha256.Size]byte) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if save := self.placeSaves[place.key()]; save == nil || save.count == saveCount {
-		self.placeVersions[place.key()] = version
+		self.keepVersionWithLock(place.key(), version)
+		self.versionSums[version] = sum
 	}
+}
+
+func (self *evsState) keepVersionWithLock(key placeKey, version *Version) {
+	delete(self.versionSums, self.placeVersions[key])
+	self.placeVersions[key] = version
+}
+
+// Whether a change leaves its file as it was.
+func (self *evsState) isSameWithLock(change *Change) bool {
+	if change.Remove || change.Base == nil {
+		return false
+	}
+	content := change.Content
+	if change.opened != nil {
+		content = change.opened.content
+	}
+	sum, ok := self.versionSums[change.Base]
+	return ok && sum == sha256.Sum256(content)
 }
 
 func (self *evsState) saveCountOf(place *Place) int {
@@ -742,7 +772,7 @@ func (self *EvsFiles) content(ctx context.Context, place *Place) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	self.noteVersion(place, version, saveCount)
+	self.noteVersion(place, version, saveCount, sha256.Sum256(held.Bytes()))
 	return held.Bytes(), nil
 }
 
@@ -842,12 +872,12 @@ func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	reader, writer := io.Pipe()
-	begun := &begunWriter{writer: writer, begun: make(chan struct{})}
+	begun := &begunWriter{writer: writer, begun: make(chan struct{}), sum: sha256.New()}
 	ended, saveCount := make(chan error, 1), self.saveCountOf(place)
 	go func() {
 		version, err := self.evs.Read(ctx, place, begun)
 		if err == nil {
-			self.noteVersion(place, version, saveCount)
+			self.noteVersion(place, version, saveCount, [sha256.Size]byte(begun.sum.Sum(nil)))
 		} else {
 			err = pathError("read", name, err)
 		}
@@ -877,15 +907,17 @@ func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash
 	return made, nil
 }
 
-// Tells when the first bytes come.
+// Tells when the first bytes come, and what all of them add up to.
 type begunWriter struct {
 	writer io.Writer
 	begun  chan struct{}
 	once   sync.Once
+	sum    hash.Hash
 }
 
 func (self *begunWriter) Write(data []byte) (int, error) {
 	self.once.Do(func() { close(self.begun) })
+	self.sum.Write(data)
 	return self.writer.Write(data)
 }
 
@@ -1176,18 +1208,22 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	replaced := 0
-	for repo := range changes.repoChanges {
-		if repo.Git {
-			// git has what was there
-			continue
-		}
-		for _, change := range changes.saved(repo) {
-			if change.Base != nil {
-				replaced += 1
+	replaced := func() (count int) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for repo := range changes.repoChanges {
+			if repo.Git {
+				// git has what was there
+				continue
+			}
+			for _, change := range changes.saved(repo) {
+				if change.Base != nil && !self.isSameWithLock(change) {
+					count += 1
+				}
 			}
 		}
-	}
+		return count
+	}()
 	if err := self.allowReplacing(ctx, replaced); err != nil {
 		return err
 	}
@@ -1216,7 +1252,7 @@ func (self *evsState) saveRepo(ctx context.Context, repo *Repo, shown string, ch
 	defer end()
 	self.stateLock.Lock()
 	for _, change := range changes.changes(repo) {
-		if !self.freshenWithLock(repo, change) {
+		if !self.freshenWithLock(repo, change) || self.isSameWithLock(change) {
 			changes.drop(repo, change)
 		}
 	}
@@ -1288,7 +1324,10 @@ func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Versi
 		if save.count, save.version = save.count+1, nil; !change.Remove && i < len(versions) {
 			save.version = versions[i]
 		}
-		self.placeVersions[key] = save.version
+		self.keepVersionWithLock(key, save.version)
+		if save.version != nil {
+			self.versionSums[save.version] = sha256.Sum256(change.Content)
+		}
 		// the folders on its way are listed again
 		for folder := change.Path; folder != ""; {
 			if folder = path.Dir(folder); folder == "." {
@@ -1302,7 +1341,7 @@ func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Versi
 
 func (self *EvsFiles) Mkdir(ctx context.Context, name string) error {
 	place, kind, err := self.find(ctx, "mkdir", name)
-	if errors.Is(err, fs.ErrNotExist) && !strings.Contains(strings.Trim(name, "/"), "/") {
+	if errors.Is(err, fs.ErrNotExist) {
 		return pathError("mkdir", name, self.writable(&Place{}))
 	}
 	if err != nil {

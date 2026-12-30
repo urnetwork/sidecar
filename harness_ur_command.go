@@ -38,7 +38,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "calc", usage: "'<Excel formula>' [table] [--by <columns>] (or a table in stdin)", tool: HarnessToolUrBash, input: "command", isPart: true},
 		{name: "open", usage: "<path or words>", tool: "find", positionals: "pattern"},
 		{name: "search", usage: "<words>", tool: "search", positionals: "query"},
-		{name: "evs read", usage: "<path>", tool: "evs_read", positionals: "path"},
+		{name: "evs read", usage: "<path> [--version <n>]", tool: "evs_read", positionals: "path"},
 		{name: "evs list", usage: "<path>", tool: "evs_list", positionals: "path"},
 		{name: "evs history", usage: "<path>", tool: "evs_history", positionals: "path"},
 		{name: "evs write", usage: "<path> [--base-version <n>] (contents in stdin)", tool: "evs_write", positionals: "path", input: "content"},
@@ -85,6 +85,17 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "support ls", tool: HarnessToolSupportList},
 		{name: "support read", usage: "<entry>", tool: HarnessToolSupportRead, positionals: "entry"},
 	}
+}
+
+// The words of a command that a terminal knows by another name (CO-253).
+func harnessUrSameWords(words []string) []string {
+	switch {
+	case 0 < len(words) && words[0] == "cat":
+		return append([]string{"evs", "read"}, words[1:]...)
+	case 1 < len(words) && words[0] == "evs" && words[1] == "log":
+		return append([]string{"evs", "history"}, words[2:]...)
+	}
+	return words
 }
 
 // A stable help line that never includes untrusted input.
@@ -171,6 +182,9 @@ func harnessUrRefusal(words []string) error {
 		return errors.New("Use the web_fetch tool.")
 	}
 	switch name {
+	case "repo create":
+		return errors.New("Only your person makes a repository: ask them for it. They press New repository in the app under Storage, or run " +
+			strings.Join(append([]string{"ur"}, words[:min(len(words), 3)]...), " ") + ".")
 	case "models set", "program share", "settings confirm", "agents revoke",
 		"agents team", "agents ask", "agents asked", "agents answer", "agents answers", "agents use", "agents share", "agents end":
 		return errors.New("Only the person can run that command.")
