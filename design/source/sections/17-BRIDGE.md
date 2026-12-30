@@ -1127,7 +1127,7 @@ The helper compares each `set` with what it has put on and changes the differenc
 - *One's own build* of `ur` has no signature of ours. Its own `ur tun helper install` writes the word `own-build` behind the person's number in root's plist, and the helper then hears any program of that account. Only root writes that file, after the password, and the question says what it means. So no program in the account can switch the check off, and a release's `ur tun helper install` takes the word out again.
 - *Agents.* The helper sees the daemon, whoever typed the command, so it can't tell an agent. The daemon can: `tun.up` and `tun.down` stay the person's (owner decision 1171), and installing and removing the helper is refused to a caller with a harness process among its ancestors.
 
-**What the check of our signature holds off,** as the kernel answered on Darwin 27.2, 2026-12-29:
+**What the check of our signature holds off,** as the kernel answered on Darwin 27.2, 2026-12-29. No Mac of ours has a signed `ur` yet, so other companies' signed programs and Apple's stood in for it:
 
 | Who calls | The kernel's word | Heard |
 |---|---|---|
