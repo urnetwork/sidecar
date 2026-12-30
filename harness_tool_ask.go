@@ -20,7 +20,7 @@ const harnessAskPersonSchema = `{
   "type": "object", "additionalProperties": false,
   "properties": {
     "withdraw": {"type": "string", "description": "The id of a pending question, instead of questions."},
-    "why": {"type": "string", "minLength": 1, "maxLength": 300},
+    "why": {"type": "string", "minLength": 1, "maxLength": 300, "description": "With withdraw alone."},
     "questions": {"type": "array", "minItems": 1, "maxItems": 4, "items": {
       "type": "object", "additionalProperties": false, "required": ["question", "header", "options"],
       "properties": {
@@ -48,7 +48,7 @@ const harnessAskPersonDescription = "The person's time is worth far more than an
 	"Ask about their desired outcome before taking any action the answer would change. Never ask if a plan is ready. " +
 	"Put the recommended choice first. The Harness adds a free-text Other choice. Question and choice indices start at zero. " +
 	"Otherwise, take a sensible default and name it. If nobody answers, nothing is decided: your recommendation is not a yes. " +
-	"Go on with what the answer won't change. Leave work it would change. " +
+	"Do everything else that they asked, also a part of the same request that can be done as things are now. " +
 	"If you settle it yourself, withdraw the question with withdraw and why. " +
 	"An answer grants no approval or disclosure authority."
 

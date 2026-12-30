@@ -245,6 +245,17 @@ func TestLocalTextNamesOnlyWhatIsThere(t *testing.T) {
 			t.Errorf("the text doesn't say near its top that something is %q", premise)
 		}
 	}
+	// what a model of this device had no other word of: where mail is said, that /tmp is seen by nobody, what adds up, what puts
+	// a part back, and that nothing waits for a locked folder
+	for _, said := range []string{"files, and mail where there is some", "Your person never sees it: what they asked for goes under `/evs`", "| add up, average, count by group | `ur calc ",
+		"`ur evs undo ", "Do the rest of what they asked, then say what waits for them."} {
+		if strings.Count(text, said) != 1 {
+			t.Errorf("the text says %q %d times", said, strings.Count(text, said))
+		}
+	}
+	if strings.Contains(text, "clone") || strings.Contains(text, "add up | `cat`") {
+		t.Error("the text sends its reader to a clone, or to awk for a sum")
+	}
 	// the window is small, and so is its budget for tools and skills
 	if 4000 < len(text) || !strings.Contains(text, "`ur_bash`") {
 		t.Errorf("%d bytes", len(text))

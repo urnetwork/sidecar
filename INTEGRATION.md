@@ -16261,7 +16261,11 @@ that sets the weak model's no-progress limit to 34 and a cost stop of 3 times th
 
 *In* `user_hstr_test.go`, `TestE2eUserHstr3`; harness_progress_test.go, `TestHarnessProgressMeterStopsOnlyAtTheShownLimit`,
 `TestHarnessProgressIsAChangeOrANewAnswer`, `TestHarnessStallNamesItsCause`, `TestHarnessMeterForTheModelIsShort`,
-`TestHarnessMeterNamesWhatTheRunChanged`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
+`TestHarnessMeterNamesWhatTheRunChanged`; and for the one look at a run's open points before its last message,
+harness_run_end_test.go, `TestHarnessTellsOnceWhatIsOpenAtTheEnd`, `TestHarnessRefusedChangeIsNotThePersonsNo`,
+`TestHarnessEndTellsWhatAScriptCouldNotDo`, `TestHarnessGuardsEndHasALastMessage`, `TestHarnessEndTellsMovedFromDeleted`,
+`TestHarnessEndNamesTheChangedFiles`, harness_unsearched_test.go, `TestAnEndNamesWhereARunNeverLooked`, and
+harness_copies_test.go, `TestRunEndsWithWhatIsNotPushed`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
 IC-35.
 
 <a id="hstr-4"></a>
