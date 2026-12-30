@@ -418,7 +418,9 @@ func (self *harnessAgent) settleAhead(ctx context.Context) (bool, string, error)
 }
 
 // Ends every item a child still has, once nothing more of it can be kept: the run is over, or the person asked for
-// something else. Each is listed as tried, unless there is no delivery to list it beside.
+// something else. Each is listed as tried, unless there is no delivery to list it beside. The step of one whose child
+// still worked ends here too: what the child says of its end waits for a turn that this run no longer takes, and until
+// then the card of an ended run would show the step at work.
 func (self *harnessAgent) leaveLaterItems(ctx context.Context) error {
 	d := &self.delivery
 	if d.checkpoint == "" {
@@ -436,7 +438,7 @@ func (self *harnessAgent) leaveLaterItems(ctx context.Context) error {
 			// no turn comes back to it
 			self.removeLaterCopy(ctx, &item.copied)
 		}
-		failures = append(failures, err)
+		failures = append(failures, err, self.recordStep(ctx, item.child.step.finish(AgentWorkFailed)))
 	}
 	return errors.Join(failures...)
 }

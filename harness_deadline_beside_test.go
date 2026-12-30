@@ -106,6 +106,58 @@ func TestHarnessDeadlineLaterItemBringsItsMarks(t *testing.T) {
 	}
 }
 
+// DUE-9. An item put aside while its child still works ends its step with it, so the card of the run that ends there
+// marks it. The child's own word, which only a later turn takes, then records nothing more.
+func TestHarnessDeadlineLaterItemPutAsideEndsItsStep(t *testing.T) {
+	device := newTestLaterDevice(t, "Index")
+	ctx, agent := t.Context(), device.agent
+	work := &agent.run.work
+	work.stateLock.Lock()
+	work.current = &agentWorkGoal{revision: 1, goal: "Sort the output", steps: []agentWorkStepState{{step: AgentWorkStep{
+		Id: "Index", Title: "Index", State: AgentWorkTodo, Pass: AgentWorkLater, Estimate: 5, Agent: &AgentWorkLaunch{Instructions: "Index it"}}}}}
+	work.stateLock.Unlock()
+	receipt := &harnessStepReceipt{Goal: 1, Step: "Index", Launch: "first", State: AgentWorkDoing}
+	if err := agent.recordStep(ctx, receipt); err != nil {
+		t.Fatal(err)
+	}
+	shown := func() string {
+		card := &HarnessRunCard{}
+		work.fillCard(card)
+		return strings.Join(card.Lines(), "\n")
+	}
+	const step, mark = "Index · about 5 min", " · tried, not kept"
+	if text := shown(); !strings.Contains(text, step) || strings.Contains(text, mark) {
+		t.Fatalf("the card of an item under way shows\n%s", text)
+	}
+
+	item := device.item(t, "Index", "index.json", "[]")
+	item.child.step = receipt
+	agent.delivery.beside = []*harnessLaterItem{item}
+	if err := agent.leaveLaterItems(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if text := shown(); !strings.Contains(text, step+mark) {
+		t.Fatalf("the card of an item put aside shows\n%s", text)
+	}
+
+	if err := agent.recordStep(ctx, receipt.finish(AgentWorkFailed)); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := (&harnessTestRunReader{journal: device.world.journal}).Nodes(ctx, agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := 0
+	for _, node := range nodes {
+		if node.Entry.Type() == HarnessPiEntryCustom && node.Entry.object.str("customType") == harnessStepEntry {
+			ends++
+		}
+	}
+	if ends != 2 {
+		t.Fatalf("the step's start and its one end left %d entries", ends)
+	}
+}
+
 // DUE-5, DESIGN 7.8. Where the run may not take what the child read, since that would cross with its container and no
 // person is asked here, nothing of the child's files is read, and the item is still told as tried.
 func TestHarnessDeadlineLaterItemHoldsWhatItMayNotTake(t *testing.T) {
