@@ -64,6 +64,8 @@ type DaemonStorageLookHomeReply struct {
 	NeedByteCount int64                 `json:"need_byte_count,omitempty"`
 	NeedsSecond   bool                  `json:"needs_second,omitempty"`
 	Refusal       *DaemonStorageRefusal `json:"refusal,omitempty"`
+	// What was deleted and can't be restored any more once the storage has moved.
+	DeletedRepoIds []Id `json:"deleted_repo_ids,omitempty"`
 }
 
 // The daemon's methods for moving the storage home, into a device or into an enclave.
@@ -124,6 +126,7 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 	}
 	reply := &DaemonStorageLookHomeReply{
 		Blocked: look.Blocked, BlockedName: look.BlockedName, NeedByteCount: look.NeedByteCount, NeedsSecond: look.NeedsSecond,
+		DeletedRepoIds: look.DeletedRepoIds,
 	}
 	reply.Migration = newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
 		MigrationId: look.MigrationId, State: SidecarMigrationPending, Source: look.Source, Repos: StorageMovingRepos(look.Repos),

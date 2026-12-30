@@ -6,8 +6,13 @@
 package sidecar
 
 import (
+	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -117,47 +122,18 @@ func TestStorageUpgradeGoesOnPastReposThatTheStoreRefusesIt(t *testing.T) {
 	unwrittenId, thereId := create("a vault that nobody has written to"), create("a vault made with our servers")
 
 	home := world.atHome()
-	mover := home.sidecar
-	mover.setAuthority(&storageJoinTestAuthority{testActAuthority: &testActAuthority{}, state: net.log.State()})
-	cluster, err := home.service().Backend().BlobStore().FirstCluster()
-	if err != nil {
-		t.Fatal(err)
-	}
+	home.sidecar.setAuthority(&storageJoinTestAuthority{testActAuthority: &testActAuthority{}, state: net.log.State()})
 	for repoId, state := range map[Id]protocol.EvsRepoState{
 		usedId: protocol.EvsRepoState_EVS_REPO_ACTIVE, closedId: protocol.EvsRepoState_EVS_REPO_MOVING, unwrittenId: protocol.EvsRepoState_EVS_REPO_KEYING,
 	} {
 		object := evsTestRepoObject(state, "")
-		object.RepoId, object.NetworkId = repoId.Bytes(), net.networkId.Bytes()
 		if state == protocol.EvsRepoState_EVS_REPO_MOVING {
 			object.MigrationId = NewId().Bytes()
 		}
-		content, err := MarshalEvsRepoObject(object)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := cluster.PutIfNoneMatch(ctx, EvsRepoObjectKey(repoId), content, nil); err != nil {
-			t.Fatal(err)
-		}
+		putTestStorageRepo(t, home, repoId, object)
 	}
-	refuses := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		status, _ := EvsRefusalStatus(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
-		evsTestRefuse(writer, &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}})
-	})
-	engine := mover.StorageMigrations()
-	if engine == nil {
-		t.Fatal("the migration engine did not open")
-	}
-	migration := testStorageMove(StorageMoveStageFiles)
-	migration.Upgrade, migration.Repos = &SidecarMigrationToHosted{LogMoveId: NewId()}, nil
-	migration.Source = StorageStoreRef{Mode: StorageModeNetwork, HolderId: &net.owner.sidecarId, GenesisSha256: net.chain0()}
-	run := &storageUpgradeRun{
-		mover: &storageTeamMover{sidecar: mover}, engine: engine, migration: migration,
-		held: &storageUpgradeSource{
-			service: home.service(), ref: migration.Source, state: net.log.State(),
-			identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()},
-		},
-		source: evsTestPipeClient(t, refuses, evsTestDiskStore(t), nil), destination: evsTestPipeClient(t, http.NotFoundHandler(), evsTestDiskStore(t), nil),
-	}
+	run := newTestStorageUpgradeLook(t, home, http.NotFoundHandler())
+	migration := run.migration
 	// a second look finds what the first one wrote down
 	for look := range 2 {
 		if look == 1 {
@@ -180,5 +156,259 @@ func TestStorageUpgradeGoesOnPastReposThatTheStoreRefusesIt(t *testing.T) {
 	}
 	if err := run.moveFiles(ctx); err != nil || !migration.Upgrade.Closed {
 		t.Errorf("with nothing of its own left the move ended with %v, the store here closed to new repos: %t", err, migration.Upgrade.Closed)
+	}
+}
+
+// A store answers its own device, or our servers this one, that it has no right to a repo.
+func refuseTestScope(writer http.ResponseWriter, _ *http.Request) {
+	status, _ := EvsRefusalStatus(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	evsTestRefuse(writer, &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}})
+}
+
+// Writes object as home's store has the repo.
+func putTestStorageRepo(t *testing.T, home *storageMergeTestHome, repoId Id, object *protocol.EvsRepoObject) {
+	t.Helper()
+	cluster, err := home.service().Backend().BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	object.RepoId, object.NetworkId = repoId.Bytes(), home.home.networkId.Bytes()
+	content, err := MarshalEvsRepoObject(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, etag, err := ReadEvsRepoObject(t.Context(), cluster, repoId)
+	if errors.Is(err, ErrEvsRepoNotFound) {
+		_, err = cluster.PutIfNoneMatch(t.Context(), EvsRepoObjectKey(repoId), content, nil)
+	} else if err == nil {
+		_, err = cluster.PutIfMatch(t.Context(), EvsRepoObjectKey(repoId), etag, content, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A run of the move from home's store at its files, with nothing in its record yet. The store refuses its own device every
+// repo, so what is in use is read from the disk, and hosted answers for our servers.
+func newTestStorageUpgradeLook(t *testing.T, home *storageMergeTestHome, hosted http.Handler) *storageUpgradeRun {
+	t.Helper()
+	net := home.home
+	engine := home.sidecar.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the migration engine did not open")
+	}
+	migration := testStorageMove(StorageMoveStageFiles)
+	migration.Upgrade, migration.Repos = &SidecarMigrationToHosted{LogMoveId: NewId()}, nil
+	migration.Source = StorageStoreRef{Mode: StorageModeNetwork, HolderId: &net.owner.sidecarId, GenesisSha256: net.chain0()}
+	return &storageUpgradeRun{
+		mover: &storageTeamMover{sidecar: home.sidecar}, engine: engine, migration: migration,
+		held: &storageUpgradeSource{
+			service: home.service(), ref: migration.Source, state: net.log.State(),
+			identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()},
+		},
+		source:      evsTestPipeClient(t, http.HandlerFunc(refuseTestScope), evsTestDiskStore(t), nil),
+		destination: evsTestPipeClient(t, hosted, evsTestDiskStore(t), nil),
+	}
+}
+
+// A device that came to the network since the log went to our servers deletes a folder that is still in the store here, whose
+// own log doesn't know that device: the store refuses it, and the log alone has the deletion. The store here takes it from
+// there up to a day later. Until then the folder is in use for nobody, and no reason to end the move as failed.
+func TestStorageUpgradeWaitsForADeletionThatOnlyTheLogHas(t *testing.T) {
+	ctx := t.Context()
+	world := newStorageMergeHomeWorld(t)
+	net := world.home
+	repoId := testConfigId("a folder")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	home := world.atHome()
+	putTestStorageRepo(t, home, repoId, evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, ""))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: net.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes()})
+	home.sidecar.setAuthority(&storageJoinTestAuthority{testActAuthority: &testActAuthority{}, state: net.log.State()})
+	run := newTestStorageUpgradeLook(t, home, http.NotFoundHandler())
+	for _, state := range []protocol.EvsRepoState{protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_DELETED} {
+		if state == protocol.EvsRepoState_EVS_REPO_DELETED {
+			putTestStorageRepo(t, home, repoId, evsTestRepoObject(state, "deletion"))
+		}
+		if err := run.takeRepos(ctx); err != nil || len(run.migration.Repos) != 0 {
+			t.Fatalf("%s here: the move takes %d folders, %v", state, len(run.migration.Repos), err)
+		}
+		if empty, err := run.homeEmpty(ctx); empty || err != nil {
+			t.Errorf("%s here: the store is empty: %t, and the move ends with: %v", state, empty, err)
+		}
+	}
+}
+
+// Another member deletes a folder that their own device was to bring. This device has no right to it with our servers, and
+// nothing of it there to take back, so the move goes on. The folder leaves the move's record once the store here has the
+// deletion too, and one that is restored is again its member's to bring.
+func TestStorageUpgradeGoesOnPastAMembersDeletedFolder(t *testing.T) {
+	ctx := t.Context()
+	world := newStorageMergeHomeWorld(t)
+	net := world.home
+	_, theirs := net.consentedMember("another member")
+	repoId, deletionId := testConfigId("a vault of theirs"), NewId().Bytes()
+	net.mustPost(theirs, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	home := world.atHome()
+	run := newTestStorageUpgradeLook(t, home, http.HandlerFunc(refuseTestScope))
+	authority := &storageJoinTestAuthority{testActAuthority: &testActAuthority{}}
+	home.sidecar.setAuthority(authority)
+	for _, look := range []struct {
+		when string
+		// what the log takes first, nil for nothing
+		entry      proto.Message
+		signedType bridge.SignedType
+		// the folder as the store here has it
+		object *protocol.EvsRepoObject
+		stays  bool
+	}{
+		{when: "before", object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, ""), stays: true},
+		{when: "with the deletion in the log alone", signedType: bridge.SignedType_SIGNED_REPO_DELETE,
+			entry:  &protocol.RepoDelete{RepoId: repoId.Bytes(), DeletionId: deletionId},
+			object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, ""), stays: true},
+		{when: "once the store here has it", object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion")},
+		{when: "once the folder is restored", signedType: bridge.SignedType_SIGNED_REPO_RESTORE,
+			entry:  &protocol.RepoRestore{RepoId: repoId.Bytes(), DeletionId: deletionId},
+			object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, ""), stays: true},
+	} {
+		switch entry := look.entry.(type) {
+		case *protocol.RepoDelete:
+			entry.Header = net.header()
+		case *protocol.RepoRestore:
+			entry.Header = net.header()
+		}
+		if look.entry != nil {
+			net.mustPost(theirs, look.signedType, look.entry)
+		}
+		authority.setState(net.log.State())
+		putTestStorageRepo(t, home, repoId, look.object)
+		if err := run.takeRepos(ctx); err != nil {
+			t.Errorf("%s: the look at the log ended the move: %v", look.when, err)
+		}
+		repo := run.migration.repo(repoId)
+		if stays := repo != nil && repo.Stays != nil && !repo.Admin; stays != look.stays || !stays && repo != nil {
+			t.Errorf("%s: the move has the folder as %+v, left to its member: %t, want %t", look.when, repo, stays, look.stays)
+		}
+		if empty, err := run.homeEmpty(ctx); empty || err != nil {
+			t.Errorf("%s: the store here is empty: %t, %v", look.when, empty, err)
+		}
+	}
+}
+
+// The last looks of a move run beside a network that goes on: another device makes a folder with the hosted store, and the
+// store here reads that far in the log only a while later, after a restart of this device seconds later. It gives this
+// device no right to a folder that its log doesn't know, nor to a teammate's own. Neither is a reason to end the move: the
+// first is nothing that this store has, and the second stays here until its member's device brings it (owner decision 1619).
+func TestStorageUpgradeLooksPastWhatItsOwnLogGivesNoRightTo(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	net := world.home
+	phone := net.device("the person's phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	teammateId, theirs := net.consentedMember("a teammate")
+	create := func(device testConfigDevice, label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	vaultId := create(theirs, "the teammate's vault", protocol.RepoKind_REPO_KIND_VAULT)
+
+	home := world.atHome()
+	t.Cleanup(home.sidecar.InstallAuthority(&testEnclaveLogAuthority{testActAuthority: newTestActAuthority(), log: net.log}))
+	service := home.service()
+	cluster, err := service.Backend().BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	object := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "")
+	object.RepoId, object.NetworkId, object.Kind, object.StateMs = vaultId.Bytes(), net.networkId.Bytes(), protocol.RepoKind_REPO_KIND_VAULT, 5
+	content, err := MarshalEvsRepoObject(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cluster.PutIfNoneMatch(t.Context(), EvsRepoObjectKey(vaultId), content, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// the store's evs answers for a repo as its guard does: by the scopes that the store's own log gives the caller
+	// (StorageAuthenticator)
+	refused, laterId := map[string]int{}, testConfigId("a folder made with our servers")
+	source := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		state, err := service.ConfigSequencer().State(request.Context(), net.networkId)
+		if err != nil {
+			t.Errorf("the store's own log: %v", err)
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			t.Error(err)
+		}
+		scopes, err := StorageExchangeScopes(&AclGateSnapshot{Pin: state.Pin(), Config: state, Acl: acl}, net.owner.sidecarId, AclTokenAudienceEvs, home.sidecar.clock.Now())
+		if err != nil {
+			t.Errorf("the store gives its own device no scopes: %v", err)
+		}
+		code := protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND
+		repo := strings.TrimPrefix(request.URL.Path, "/evs/v1/repos/")
+		if !slices.ContainsFunc([]Id{vaultId, laterId}, func(repoId Id) bool {
+			return repo == evsUrlId(repoId) && slices.Contains(scopes, evsRepoScope(repoId, evsScopeRead))
+		}) {
+			code = protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE
+			refused[repo] += 1
+		}
+		status, _ := EvsRefusalStatus(code)
+		body, err := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
+		if err != nil {
+			t.Error(err)
+		}
+		writer.Header().Set("Content-Type", evsHttpContentType)
+		writer.WriteHeader(status)
+		writer.Write(body)
+	})
+	engine := home.sidecar.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the migration engine did not open")
+	}
+	if _, err := engine.List(); err != nil {
+		t.Fatal(err)
+	}
+	migration := testStorageMove(StorageMoveStageCleaning)
+	migration.Repos, migration.ByteCount = nil, 0
+	migration.Source = StorageStoreRef{Mode: StorageModeNetwork, HolderId: &net.owner.sidecarId, GenesisSha256: net.chain0()}
+	migration.Upgrade = &SidecarMigrationToHosted{LogMoveId: NewId(), Closed: true}
+	if err := engine.save(migration); err != nil {
+		t.Fatal(err)
+	}
+	run := &storageUpgradeRun{
+		mover: &storageTeamMover{sidecar: home.sidecar}, engine: engine, migration: migration,
+		held: &storageUpgradeSource{
+			service: service, ref: migration.Source, state: net.log.State(),
+			identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()},
+		},
+		source: evsTestPipeClient(t, source, evsTestDiskStore(t), nil),
+	}
+
+	create(phone, "a folder made with our servers", protocol.RepoKind_REPO_KIND_GENERAL)
+	if state, _, err := run.heldRights(t.Context()); err != nil || state.Pin().GetVersion() != net.n-1 {
+		t.Fatalf("the store's log is at %d, not one entry behind the network's %d: %v", state.Pin().GetVersion(), net.n, err)
+	}
+	if err := run.takeRepos(t.Context()); err != nil {
+		t.Fatalf("the move ends at its look: %v", err)
+	}
+	for what, repoId := range map[string]Id{"the folder made with our servers": laterId, "the teammate's vault": vaultId} {
+		if refused[evsUrlId(repoId)] == 0 {
+			t.Errorf("the store gives its device a right to %s, so this look proves nothing", what)
+		}
+	}
+	if migration.repo(laterId) != nil {
+		t.Error("the move takes a folder that was never here")
+	}
+	if vault := migration.repo(vaultId); vault == nil || vault.Finished() || vault.Stays == nil || *vault.Stays != teammateId {
+		t.Errorf("the teammate's vault, in use here until their device brings it, stands as %+v", vault)
+	}
+	if empty, err := run.homeEmpty(t.Context()); err != nil || empty {
+		t.Errorf("the store that holds the teammate's vault may go: %t, %v", empty, err)
 	}
 }

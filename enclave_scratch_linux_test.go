@@ -5,6 +5,11 @@
 // backing file, reads as an error, never as other bytes (§11.9: a host that changes a block makes reads fail, not lie).
 // It needs root, losetup, integritysetup, cryptsetup and mkfs.ext4, which a privileged Linux runner gives, and skips
 // with the reason elsewhere.
+//
+// By hand: no script here has such a machine. The kernel of Docker's machine on a Mac, where local/tagged.sh --linux runs
+// this build's other tests, has no dm-integrity, and enclave/image/room-test.sh doesn't name this test. As root on Linux:
+//
+//	go test -count=1 -tags ur_enclave -run '^TestEnclaveScratchAlteredBlockReadsError$' .
 
 package sidecar
 

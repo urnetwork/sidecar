@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// By hand, on linux/amd64 itself: the package takes the place of the kernel's clock_gettime, which no emulation of that
+// processor gives, so it ends at once in a container on another. No script here has such a machine.
+//
+//	go test -count=1 -tags sidecar_alone_days -ldflags=-checklinkname=0 ./sidecartest/passeddays
 func TestDaysPassForTheWallClockAlone(t *testing.T) {
 	before := time.Now()
 	Pass(96 * time.Hour)

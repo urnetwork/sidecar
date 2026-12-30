@@ -39,6 +39,20 @@ that DESIGN-COMPUTE §41.19 gives measured agents on a Linux kernel, in a contai
 network, since macOS makes no such room. It pulls nothing: its image, `postgres:18` unless
 `SIDECAR_ROOMS_IMAGE` names another, must be on this machine. `test.sh --cadence nightly` runs it.
 
+## The tests behind a tag of their own
+
+`go test ./...` leaves out a test file whose build tag it isn't given, without a word. `local/tagged.sh`, or
+`make tagged-test`, runs those of the builds it names on this machine, and `test.sh` runs it on each merge.
+`local/tagged.sh --linux`, or `make tagged-linux-test`, runs those that need a Linux kernel, in a container of their own
+with no network; the nightly run has it. The container's root may make namespaces, mounts and cgroups of its own, and
+Docker's filter of system calls is off in it, so run nothing there but these tests. It pulls nothing: its image, the end-to-end tests' `sidecar-test-e2e-worker:2`
+(server's `sidecare2e/container/README.md`) unless `SIDECAR_TAGGED_IMAGE` names another, must be on this machine. Its
+container lacks some of what an enclave has, and a test that needs that skips and says what. `enclave/image/room-test.sh`
+runs those in the enclave's own image.
+
+The script keeps no test's name: it asks go which files a build alone has. `make check` fails on a test file that neither a
+leg nor this script has, and that the script doesn't say something else runs (`local/tagged.sh --list`).
+
 ## What waits for the fork
 
 This runs a stock MinIO, `cgr.dev/chainguard/minio` pinned by digest, since upstream's Docker Hub and

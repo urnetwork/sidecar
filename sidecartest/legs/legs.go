@@ -80,6 +80,7 @@ func DefaultLegs() []*Leg {
 		{Name: "tests cgo linux/amd64", Module: ".", Goos: "linux", Goarch: "amd64", Cgo: true, Packages: allPackages, Runner: RunnerNone, Why: "no C toolchain for linux/amd64 on this host"},
 		{Name: "tests cgo windows/amd64", Module: ".", Goos: "windows", Goarch: "amd64", Cgo: true, Packages: allPackages, Runner: RunnerNone, Why: "no C toolchain for windows/amd64 on this host"},
 		{Name: "tests cli linux/amd64", Module: "cli", Goos: "linux", Goarch: "amd64", Packages: allPackages, Runner: RunnerContainer},
+		{Name: "tests cli windows/amd64", Module: "cli", Goos: "windows", Goarch: "amd64", Packages: allPackages, Runner: RunnerCompileOnly, Why: "no attested windows runner"},
 		{Name: "tests smtpproof linux/amd64", Module: "smtpproof", Goos: "linux", Goarch: "amd64", Packages: allPackages, Runner: RunnerContainer},
 		{Name: "tests mlsinterop linux/amd64", Module: "mlsinterop", Goos: "linux", Goarch: "amd64", Packages: allPackages, Runner: RunnerContainer},
 		{Name: "gomobile android/arm64", Module: ".", Goos: "android", Goarch: "arm64", Cgo: true, Tags: []string{"sdk_mobile_bind"}, Packages: allPackages, Runner: RunnerCells, Why: "SDK-M10-06's cells run it"},

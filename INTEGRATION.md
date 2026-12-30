@@ -1970,7 +1970,7 @@ parentheses.
 | [TIER-13](#tier-13) | In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | stack (FakeInferenceProvider) |
 | [TIER-14](#tier-14) | A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | stack (recorded harnesses) |
 | [TIER-15](#tier-15) | Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | stack |
-| [TIER-16](#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | P0 | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
+| [TIER-16](#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set by the person's own sign-in alone | P0 | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
 | [TIER-17](#tier-17) | A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | stack (FakeStores, a test clock) |
 | [TIER-18](#tier-18) | Six plans, in one order, everywhere they are listed | P2 | M13a | stack (Node, a headless browser) |
 | [TIER-19](#tier-19) | Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | P0 | M12a | stack (a test clock) |
@@ -4811,7 +4811,8 @@ decide.
 
 **Who:** ana with a run in a private repo, ben with an agent in a harness, the repo admin's phone.
 
-1. Ana's run is announced. Ben's agent lists active runs, then searches for agents on the task.
+1. The Team's devices announce runs by themselves, which every release has off (`AnnounceUnasked`, DESIGN §16.11, owner
+   decision 1487), and Ana's run is announced. Ben's agent lists active runs, then searches for agents on the task.
 2. Ben's agent requests read on the private repo. The admin's phone is woken, and the person approves. Ben's devices
    read it.
 3. Ben's agent asks to reach Ana's worker. Ana approves, and the agent dials the announced port once.
@@ -20509,7 +20510,7 @@ START-1's.
 
 <a id="tier-16"></a>
 
-##### TIER-16. Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web
+##### TIER-16. Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set by the person's own sign-in alone
 
 *P0 · M12a · stack (FakeStores, a test clock); live (Stripe test mode) · from CO-122*
 
@@ -20518,8 +20519,7 @@ cap stops them.
 
 **Who:** dana on Compute Mini, a new payer, its grant $9.38; her phone and ur.io.
 
-1. In the app, Dana looks for pay as you go: its state, and a link to ur.io where the store allows one. On ur.io she
-   turns it on with the defaults.
+1. In the app, Dana looks for pay as you go and reads its state. On ur.io she turns it on with the defaults.
 2. Her agents spend the grant, then on, past $60.
 3. She sets the cap to $40, and spends past it.
 4. Her first invoice fails, finally.
@@ -20531,7 +20531,9 @@ cap stops them.
 - At $50 of blocks Stripe invoices early; until that first invoice is paid, no more than $50 is given.
 - Past the $40 cap no block comes, and the next-plan sheet opens with "Raise your cap on the web".
 - The failed invoice suspends pay as you go, reverses its unpaid blocks, and the states follow.
-- No app and no `ur` command sets pay as you go; §9.8's threshold top-up doesn't exist.
+- Only the person's own full sign-in sets pay as you go: on ur.io's page, in an app that isn't a store's build, or with
+  `ur compute paygo on`. A store's build never does, and an API key, a device's sign-in, a guest's or a limited one and
+  another site's page are refused (owner decision 1478). §9.8's threshold top-up doesn't exist.
 
 *Uses* sdk: `Compute` (Paygo, Balance, Upsell); CLI: `ur compute paygo`; services: compute, api, taskworker; outside:
 FakeStores.
@@ -21539,7 +21541,8 @@ child's tools follow the API.
 **Who:** dana's agent on a TEE model, with a mentor (§31.10's paired model); three TEE instances; a second agent on a
 Messages model whose children have narrower tool sets.
 
-1. A dropped connection is retried; a check fails twice and the run takes a fresh attempt (§31.9).
+1. A connection drops and the model's answer is lost: the run asks Dana, and her Retry sends the call again, since it may
+   have been paid for (owner decision 1246). A check fails twice and the run takes a fresh attempt (§31.9).
 2. The agent launches two children on the same model and profile, and consults its mentor three times.
 3. The Messages agent launches a child whose tool set is half its own.
 
@@ -21943,7 +21946,7 @@ Every setting a run sends that a provider counts in the prefix is set at the run
 where the provider allows; the settings no run sends are never sent; `tool_use` inputs serialize canonically.
 
 **Who:** dana's runs on a Messages model and a Responses model; a mid-run change of effort; a tool narrowed mid-run; a
-run on a Chat Completions model whose effort changes.
+run on a Chat Completions model, and one on her own plan, whose effort changes.
 
 1. Each run starts with its model, its effort and its tools. It has no service tier, output schema, verbosity, parallel
    tool call or image setting to choose.
@@ -21955,7 +21958,8 @@ run on a Chat Completions model whose effort changes.
   or an image setting: the provider's own default stands, and nothing can change it mid-run.
 - On Messages the effort change goes in a mid-conversation system message, and on Responses in a
   `configuration_update` item, with `allowed_tools` narrowing the tool; neither prefix breaks.
-- On the Chat Completions model the effort change is a planned break, labeled so.
+- On the Chat Completions model, and on a person's own plan whose company names no item for it, the effort change is the
+  next request's own, a planned break, labeled so (§50.4 rule 2, D-CACHE-23, D-CACHE-27).
 - Both key orders serialize to the same bytes.
 
 *Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider.

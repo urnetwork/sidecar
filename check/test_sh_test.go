@@ -44,9 +44,11 @@ fi
 exit 0
 `
 
-// The fixture's Makefile: two modules, and make check, leaktest, stack-test and rooms-test as calls of the stub.
+// The fixture's Makefile: two modules, and make check, leaktest, stack-test, rooms-test, tagged-test and tagged-linux-test as
+// calls of the stub.
 const testShFixtureMakefile = "GO ?= go\n\nmodules := . nested\n\n" +
-	"check:\n\t$(GO) make-check\n\nleaktest:\n\t$(GO) make-leaktest\n\nstack-test:\n\t$(GO) make-stack-test\n\nrooms-test:\n\t$(GO) make-rooms-test\n"
+	"check:\n\t$(GO) make-check\n\nleaktest:\n\t$(GO) make-leaktest\n\nstack-test:\n\t$(GO) make-stack-test\n\nrooms-test:\n\t$(GO) make-rooms-test\n\n" +
+	"tagged-test:\n\t$(GO) make-tagged-test\n\ntagged-linux-test:\n\t$(GO) make-tagged-linux-test\n"
 
 // One run of test.sh in a fixture.
 type testShRun struct {
@@ -160,6 +162,7 @@ func TestTestShRunsEveryMergePhaseWithCountOne(t *testing.T) {
 		{"nested", "test -race -count=1 -timeout 30m -tags sidecar_testhooks ./..."},
 		{"sidecar", "test -race -count=1 -timeout 30m -tags sidecar_leaktest ./sidecartest/..."},
 		{"sidecar", "make-check"},
+		{"sidecar", "make-tagged-test"},
 	}
 	if len(run.calls) != len(want) {
 		t.Fatalf("%d calls, want %d: %v", len(run.calls), len(want), run.calls)
@@ -178,7 +181,7 @@ func TestTestShRunsEveryMergePhaseWithCountOne(t *testing.T) {
 			t.Errorf("call %d sees GOMAXPROCS=%s, not the 3 the run inherited", index+1, call[3])
 		}
 	}
-	for _, footer := range []string{"phase race . ok", "phase testhooks nested ok", "phase leak ok", "phase check ok"} {
+	for _, footer := range []string{"phase race . ok", "phase testhooks nested ok", "phase leak ok", "phase check ok", "phase tagged ok"} {
 		if !strings.Contains(run.output, footer) {
 			t.Errorf("no footer %q:\n%s", footer, run.output)
 		}
@@ -357,7 +360,7 @@ func TestTestShPlansEveryModuleOfThisTree(t *testing.T) {
 			}
 		}
 	}
-	for _, phase := range []string{"phase leak:", "phase check:", "phase legs:", "phase stack:", "phase rooms:", "dry run, nothing ran"} {
+	for _, phase := range []string{"phase leak:", "phase check:", "phase tagged:", "phase legs:", "phase stack:", "phase rooms:", "phase tagged-linux:", "dry run, nothing ran"} {
 		if !strings.Contains(string(output), phase) {
 			t.Errorf("no %q planned:\n%s", phase, output)
 		}

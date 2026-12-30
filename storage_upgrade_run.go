@@ -528,7 +528,8 @@ func storageUpgradeRepoFailed(err error) bool {
 }
 
 // Brings the record's repos up to the log: those that were made since come in, and one that was deleted before it opened
-// with the hosted store leaves, its hidden copy taken back. A deleted repo that is restored comes in again.
+// with the hosted store leaves, its hidden copy taken back. One that is another member's to bring leaves once the store here
+// has its deletion too. A deleted repo that is restored comes in again.
 func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 	state, err := self.mover.sidecar.verifiedConfigState()
 	if err != nil {
@@ -545,7 +546,7 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 	}
 	kept := []*SidecarMigrationRepo{}
 	for _, repo := range self.migration.Repos {
-		if deleted(repo.RepoId) && !storageUpgradeOpened(repo.Step) {
+		if repo.Admin && deleted(repo.RepoId) && !storageUpgradeOpened(repo.Step) {
 			if err := self.takeBack(ctx, repo); err != nil {
 				return err
 			}
@@ -558,6 +559,10 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 			}
 			if home.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
 				// as one that nobody has written to below, though the yes listed it
+				continue
+			}
+			if deleted(repo.RepoId) && !storageUpgradeInUse(home) {
+				// another member's own: this move has nothing of it with the hosted store, which would refuse this device
 				continue
 			}
 		}

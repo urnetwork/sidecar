@@ -65,19 +65,24 @@ func testEnc6CandidateAdmissionRefusesPersistentDisk(t *testing.T, cloud string)
 	genesis := world.genesis(network)
 	enclaveId := network.Id(cloud + " persistent enclave")
 	enclaveTag := "enclave-" + hex.EncodeToString(enclaveId.Bytes())
-	policy := `{"tagOwners":{"tag:enclave":["autogroup:admin"],"tag:` + enclaveTag + `":["autogroup:admin"]}}`
+	// a policy that names the enclave's own tag gives it no owners (acl_validate.go)
+	policy := `{"tagOwners":{"tag:enclave":["autogroup:admin"],"tag:` + enclaveTag + `":[],"tag:replacement":["autogroup:admin"]}}`
 	plan, _ := network.SaveAclPolicy([]byte(policy), nil)
 	var tags []sidecar.Id
 	acl, err := network.State().Acl()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"enclave", enclaveTag} {
+	for _, name := range []string{"enclave", enclaveTag, "replacement"} {
 		tag, ok := sidecartest.AclTagAtom(plan, name)
-		if !ok || !acl.CanApplyTag(owner.SidecarId, tag) {
-			t.Fatalf("signed policy did not authorize the Owner to apply tag:%s", name)
+		if !ok || acl.CanApplyTag(owner.SidecarId, tag) != (name != enclaveTag) {
+			t.Fatalf("the signed policy holds tag:%s %t, or lets the Owner apply it by its owners against its row", name, ok)
 		}
 		tags = append(tags, tag)
+	}
+	enclaveTags, plainTags := tags[:2], tags[2:]
+	if enclaveTags[0] != sidecar.EnclaveTagAtom() || enclaveTags[1] != sidecar.EnclaveIdTagAtom(enclaveId) {
+		t.Fatalf("a policy's tag:enclave and tag:%s are %v, not the tags of an enclave's admission", enclaveTag, enclaveTags)
 	}
 
 	// The current, ordinary designated Store is a calibration, not an admitted confidential incarnation.
@@ -113,35 +118,42 @@ func testEnc6CandidateAdmissionRefusesPersistentDisk(t *testing.T, cloud string)
 		t.Fatalf("start fake cloud replacement: %+v, %v", status, err)
 	}
 
-	// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave. The policy's own
-	// tags of these names are not the derived atoms an enclave's admission names (QD-1531), so the disk's bit rides on
-	// neither.
+	// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave. Under a tag that is
+	// no enclave's there is no enclave whose disk the bit could mean.
 	replacement := network.Device(vm.VmId, sidecar.Id{})
 	expires := network.Clock().Now().Add(time.Hour).UnixMilli()
 	const persistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
-	admit := network.Admission(replacement, tags, false, expires, persistentDisk)
-	signed := network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
 	before := proto.Clone(client.Pin()).(*bridge.AuthPin)
-	network.MustRefuse(signed, sidecar.ErrConfigRule) // API 403, unchanged tip, refusal by independent tail and rows readers.
-	client = world.standing(reader, network)
-	verdict := client.Log().Check(signed, network.Clock().Now().UnixMilli())
-	if verdict.Accepted() || !errors.Is(verdict.Refusal, sidecar.ErrConfigRule) ||
-		!strings.Contains(verdict.Refusal.Error(), "bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>") {
-		t.Fatalf("independent client's capability verdict: %v", verdict.Refusal)
-	}
-	if !proto.Equal(client.Pin(), before) || client.State().SidecarRow(replacement.SidecarId) != nil {
-		t.Fatal("the refused confidential replacement reached the client's signed admission state")
+	for _, refused := range []struct {
+		name         string
+		tags         []sidecar.Id
+		capabilities uint32
+		says         string
+	}{
+		{name: "a plain tag with a disk", tags: plainTags, capabilities: persistentDisk, says: "bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>"},
+	} {
+		signed := network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, network.Admission(replacement, refused.tags, false, expires, refused.capabilities))
+		network.MustRefuse(signed, sidecar.ErrConfigRule) // API 403, unchanged tip, refusal by independent tail and rows readers.
+		client = world.standing(reader, network)
+		verdict := client.Log().Check(signed, network.Clock().Now().UnixMilli())
+		if verdict.Accepted() || !errors.Is(verdict.Refusal, sidecar.ErrConfigRule) || !strings.Contains(verdict.Refusal.Error(), refused.says) {
+			t.Fatalf("%s: independent client's verdict: %v", refused.name, verdict.Refusal)
+		}
+		if !proto.Equal(client.Pin(), before) || client.State().SidecarRow(replacement.SidecarId) != nil {
+			t.Fatalf("%s: the refused confidential replacement reached the client's signed admission state", refused.name)
+		}
+		t.Logf("%s, %s, at config pin %d: API 403 and independent %v", cloud, refused.name, before.GetVersion(), verdict.Refusal)
 	}
 	requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
 	calls := fake.Calls()
 	if len(calls) != 2 || calls[0].Operation != computetest.FakeEnclaveCreate || calls[1].Operation != computetest.FakeEnclaveStatus {
 		t.Fatalf("unexpected cloud provider operations in the admission check: %+v", calls)
 	}
-	t.Logf("%s signed replacement at config pin %d: API 403 and independent %v, original Store unchanged, fake cloud calls create/status only", cloud, before.GetVersion(), verdict.Refusal)
+	t.Logf("%s: original Store unchanged, fake cloud calls create/status only", cloud)
 
-	// Control the same identity, tags, Owner and expiry by admitting it only as an ordinary tagged device.
+	// Control the same identity, Owner and expiry by admitting it only as an ordinary tagged device.
 	// Do not designate this control or use stripping the required bit as a confidential-Store fallback.
-	ordinary := network.Admission(replacement, tags, false, expires, 0)
+	ordinary := network.Admission(replacement, plainTags, false, expires, 0)
 	landed := network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, ordinary))
 	client = world.standing(reader, network)
 	state := client.State()
@@ -152,6 +164,18 @@ func testEnc6CandidateAdmissionRefusesPersistentDisk(t *testing.T, cloud string)
 	}
 	requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
 	t.Logf("%s ordinary tagged admission control landed at pin %d", cloud, landed.Pin.GetVersion())
+
+	// A policy's tag:enclave and tag:enclave-<id> are the tags of an enclave's own admission (DESIGN-COMPUTE 11.4, 16.5), so
+	// the same policy lets the Owner admit the enclave with a disk of its own (owner decisions 816, 817). Its admission alone
+	// moves no Store.
+	enclave := network.Device(cloud+" enclave with its disk", sidecar.Id{})
+	landed = network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, network.Admission(enclave, enclaveTags, false, expires, persistentDisk)))
+	client = world.standing(reader, network)
+	if row := client.State().SidecarRow(enclave.SidecarId); row == nil || row.GetAdmittedAt() != landed.Pin.GetVersion() || row.GetCapabilities() != persistentDisk {
+		t.Fatalf("the enclave's own admission with its disk did not land: %+v", row)
+	}
+	requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
+	t.Logf("%s enclave with its disk landed at pin %d", cloud, landed.Pin.GetVersion())
 }
 
 // D-TEAM-35 designates the new holder and drops the old Store flag at move start, not completion. This is a

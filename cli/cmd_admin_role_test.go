@@ -185,6 +185,10 @@ func TestUrAdminMembersRoleSaysWhatBecameOfIt(t *testing.T) {
 	if code := world.ur([]string{"y"}, words...); code != urExitFailed || world.asked != "" || len(roles.changed) != 0 || !strings.Contains(world.errs.String(), "nothing to change") {
 		t.Errorf("the role they have: exit %d, asked %q, %s", code, world.asked, world.errs)
 	}
+	roles.err = sidecar.ErrSidecarApprovalAuthority
+	if code := world.ur([]string{"y"}, words...); code != urExitFailed || world.asked != "" || !strings.Contains(world.errs.String(), "ur approve lists it there") {
+		t.Errorf("on a computer that its person never confirmed: exit %d, asked %q, %s", code, world.asked, world.errs)
+	}
 	roles.err = nil
 	roles.plan = &sidecar.SidecarRolePlan{MemberId: world.ana, Needed: 1, Digest: "d4", Roles: []*sidecar.TeamAccessRoleChange{{MemberId: world.ana, Before: "admin", After: "member"}}}
 	if code := world.ur([]string{"n"}, words...); code != urExitOk || len(roles.changed) != 0 || !strings.Contains(world.out.String(), "nothing changed") || strings.Contains(world.out.String(), "must sign") {
@@ -275,6 +279,7 @@ func TestUrAdminChangesSignsTheOneShown(t *testing.T) {
 		"no device of their own":         func(proposal *sidecar.TeamAccessProposal) { proposal.NoDevice = true },
 		"an Owner has to sign it first":  func(proposal *sidecar.TeamAccessProposal) { proposal.OwnerFirst = true },
 		"doesn't count":                  func(proposal *sidecar.TeamAccessProposal) { proposal.MaySign = false },
+		"ur approve lists it there":      func(proposal *sidecar.TeamAccessProposal) { proposal.MaySign = false },
 		"no such change":                 func(proposal *sidecar.TeamAccessProposal) { proposal.ProposalId = "other" },
 	} {
 		changed := *proposal

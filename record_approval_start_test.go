@@ -249,6 +249,18 @@ func TestNoStartOpensEverything(t *testing.T) {
 	}
 }
 
+// The approval of request that the person at the spend world's laptop, which asked, gives with its unlock, as stored.
+func testUnlockDecision(t *testing.T, spend *testSpendWorld, request *StoredApprovalRequest) []byte {
+	t.Helper()
+	requestSha256, payloadSha256 := request.Sha256(), request.Action.PayloadSha256()
+	return testRecordStored(t, testSpendSignedBy(t, spend.laptop, spend.keys[spend.laptop], &protocol.ApprovalDecision{
+		ApprovalId: request.Request.GetApprovalId(), RequestSha256: requestSha256[:], PayloadSha256: payloadSha256[:],
+		Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE), Uses: 1, NotAfterMillis: request.Request.GetNotAfterMillis(),
+		ApproverMemberId: spend.member.Bytes(), Channel: uint32(ApprovalChannelUnlock), RequesterSidecarId: request.Request.GetRequesterSidecarId(),
+		AuthPin: spend.pin, Version: approvalDecisionVersionUnlock,
+	}))
+}
+
 // The mark a call carries reaches the ledger and nothing else: it stands after a restart, the request doesn't say it, a
 // start joins no request without it, and a decision by the unlock is kept for the marked request alone.
 func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
@@ -257,6 +269,8 @@ func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
 	expose := proto.Clone(testBuildableActions()["bridge_expose"]).(*protocol.CanonicalAction)
 	expose.TargetSidecarId, expose.ExpiresMillis = world.spend.laptop.Bytes(), world.clock.Now().Add(24*time.Hour).UnixMilli()
 	stored := buildTestAction(t, expose)
+	// as the bridge registers one for the ports it lets in
+	world.lookups[SidecarActionExpose] = world.effect.lookup
 	own := func() *SidecarAction {
 		action := world.action(stored)
 		action.RunId, action.AgentId = nil, nil
@@ -292,15 +306,7 @@ func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
 			t.Error("the word stands for other bytes under the id")
 		}
 	}
-	unlocked := func(request *StoredApprovalRequest) []byte {
-		requestSha256, payloadSha256 := request.Sha256(), request.Action.PayloadSha256()
-		return testRecordStored(t, testSpendSignedBy(t, world.spend.laptop, world.spend.keys[world.spend.laptop], &protocol.ApprovalDecision{
-			ApprovalId: request.Request.GetApprovalId(), RequestSha256: requestSha256[:], PayloadSha256: payloadSha256[:],
-			Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE), Uses: 1, NotAfterMillis: request.Request.GetNotAfterMillis(),
-			ApproverMemberId: world.spend.member.Bytes(), Channel: uint32(ApprovalChannelUnlock), RequesterSidecarId: request.Request.GetRequesterSidecarId(),
-			AuthPin: world.spend.pin, Version: approvalDecisionVersionUnlock,
-		}))
-	}
+	unlocked := func(request *StoredApprovalRequest) []byte { return testUnlockDecision(t, world.spend, request) }
 	for _, request := range []*StoredApprovalRequest{unknown, agents} {
 		if _, err := world.inbox.Receive(t.Context(), unlocked(request)); !errors.Is(err, ErrApprovalUnlockLasting) || len(world.state(request.ApprovalId()).Decisions) != 0 {
 			t.Errorf("an unlock of a request that the person didn't start: %v", err)

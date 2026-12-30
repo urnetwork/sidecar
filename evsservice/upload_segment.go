@@ -138,7 +138,10 @@ func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalRep
 // §11.12's refused row for an upload, before anything else of the route, from repo/ cached at most 5 s: a deleted
 // repo answers 409 REPO_DELETED and one past it 409 SHREDDING, keying and active pass, and a deleted repo that is
 // taking its history back in a recovery takes its admin's segments (reseed.go's reseedAdmitsDeleted; §11.13), never
-// a closure upload or a drop's, which no re-seed sends. A request the guard passed by the exception alone (reseedAdmitted) is
+// a closure upload or a drop's, which no re-seed sends. An arriving or a deleted repo is refused only from a repo/ read
+// from the cluster, as a push's is (evsRepoStateMovesOn): the save that sends the segment would end there.
+//
+// A request the guard passed by the exception alone (reseedAdmitted) is
 // taken only through it, and every other answer to it is 403 SCOPE, the guard's refusal had the exception not
 // applied (QD-977): a keying or active repo/ above all, as between the RepoDelete reaching the gate's state and
 // repo/ showing deleted, and one past deleted or never written; a repo/ or projection evs cannot read takes nothing
@@ -173,6 +176,26 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) (arriving bool, ok b
 	if !self.answerTransition(request, err) {
 		return false, false
 	}
+	if arriving, ok := self.uploadAdmits(request, read, marked); ok {
+		return arriving, true
+	}
+	if refusal := checkRepoState(read.Object, self.settings.InstanceFormat); refusal != nil && read.Cached && evsRepoStateMovesOn(refusal) {
+		// another process may have opened or restored the repo since this one read it
+		read, err = self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
+		if !self.answerTransition(request, err) {
+			return false, false
+		}
+		if arriving, ok := self.uploadAdmits(request, read, marked); ok {
+			return arriving, true
+		}
+	}
+	request.RefuseRepo(repoStateRefusal(read.Object))
+	return false, false
+}
+
+// Whether a repo in the state of read takes the upload, and whether as a part of the history that a migration's mover
+// brings. marked says that it is a closure's or a drop's.
+func (self *EvsEngine) uploadAdmits(request *EvsRequest, read *EvsRepoRead, marked bool) (arriving bool, ok bool) {
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		return false, true
@@ -191,7 +214,6 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) (arriving bool, ok b
 			return false, true
 		}
 	}
-	request.RefuseRepo(repoStateRefusal(read.Object))
 	return false, false
 }
 
