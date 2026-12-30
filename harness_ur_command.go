@@ -390,3 +390,13 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 	}
 	return reading.Arguments(), nil
 }
+
+// Shell argv is already tokenized. Quote every word for the shared in-process parser. Single quotes
+// in a word stay literal. No shell sees this string.
+func harnessTerminalLine(words []string) string {
+	quoted := make([]string, 0, len(words))
+	for _, word := range words {
+		quoted = append(quoted, "'"+strings.ReplaceAll(word, "'", "'\\''")+"'")
+	}
+	return strings.Join(quoted, " ")
+}

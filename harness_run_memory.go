@@ -27,8 +27,9 @@ type harnessRunMemory struct {
 	// The files that the run changed, by the order of their first change.
 	files []*harnessRemembered
 	// The tables that it read and left as they are.
-	tables    []*harnessRememberedTable
-	said      map[string]bool
+	tables []*harnessRememberedTable
+	// What was said, and at which turn.
+	said      map[string]int
 	byteCount int64
 	// What the prompt at hand left open, whether it tried a change, and whether it changed a file of the network
 	// (harness_open_facts.go).
@@ -87,23 +88,27 @@ func (self *harnessAgent) runMemory(runId Id) *harnessRunMemory {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.runDone == nil || self.runDoneRunId != runId {
-		self.runDone, self.runDoneRunId = &harnessRunMemory{said: map[string]bool{}, turn: self.shownTurn}, runId
+		self.runDone, self.runDoneRunId = &harnessRunMemory{said: map[string]int{}, turn: self.shownTurn}, runId
 	}
 	return self.runDone
 }
 
 // Whether something was said in this run before, and that it is now.
-func (self *harnessRunMemory) isTold(key string) bool {
+func (self *harnessRunMemory) isTold(key string) bool { return self.toldAt(key) != 0 }
+
+// At which turn something was said in this run before, 0 for not yet, and that it is now.
+func (self *harnessRunMemory) toldAt(key string) int {
 	if self == nil {
-		return false
+		return 0
 	}
+	turn := max(1, self.atTurn())
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.said[key] {
-		return true
+	if before := self.said[key]; before != 0 {
+		return before
 	}
-	self.said[key] = true
-	return false
+	self.said[key] = turn
+	return 0
 }
 
 func (self *harnessRunMemory) fileWithLock(name string) *harnessRemembered {
@@ -207,9 +212,11 @@ func (self *harnessRunMemory) heldBefore(phrase string) []string {
 // What the run did to a file that isn't there, "" where that wasn't it.
 func (self *harnessRunMemory) goneText(name string) string {
 	file := self.file(name)
-	switch {
-	case file == nil || !file.isGone:
+	if file == nil || !file.isGone {
 		return ""
+	}
+	file.name, file.movedTo, file.origin = HarnessSanitizeLine(file.name), HarnessSanitizeLine(file.movedTo), HarnessSanitizeLine(file.origin)
+	switch {
 	case file.movedTo != "":
 		return file.name + " was moved by this run to " + file.movedTo
 	case file.isMade || file.version == 0:
@@ -291,5 +298,5 @@ func (self *harnessRunMemory) emptiedText(folder string) string {
 	if len(said) == 0 {
 		return ""
 	}
-	return folder + " is empty. This run " + strings.Join(said, " and ")
+	return HarnessSanitizeLine(folder) + " is empty. This run " + strings.Join(said, " and ")
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -340,13 +341,13 @@ func (self *EvsFiles) find(ctx context.Context, operation string, name string) (
 func (self *EvsFiles) findNew(ctx context.Context, operation string, name string) (*Place, placeKind, error) {
 	place, kind, err := self.find(ctx, operation, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		err = pathError(operation, name, self.repoAbsent(ctx, name))
+		err = pathError(operation, name, self.noRepository(ctx, name))
 	}
 	return place, kind, err
 }
 
-// Why nothing can be made at a name whose repository isn't there.
-func (self *EvsFiles) repoAbsent(ctx context.Context, name string) error {
+// Why nothing is made at a name whose repository isn't there: that it isn't and, where evs tells it, which ones are.
+func (self *EvsFiles) noRepository(ctx context.Context, name string) error {
 	repo, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
 	if at := strings.LastIndexByte(repo, '@'); 0 < at {
 		repo = repo[:at]
@@ -365,7 +366,15 @@ func (self *EvsFiles) repoAbsent(ctx context.Context, name string) error {
 	if teller, ok := self.evs.(AbsentTeller); ok {
 		return &bash.Refusal{Text: teller.RepoAbsent(repo, repos)}
 	}
-	return &bash.Refusal{Text: "there is no repository " + repo}
+	return &bash.Refusal{Text: "there is no repository " + strconv.Quote(repo)}
+}
+
+// See bash.ReasonFiles.
+func (self *EvsFiles) Reason(ctx context.Context, name string) error {
+	if _, err := self.place(ctx, name); errors.Is(err, fs.ErrNotExist) {
+		return self.noRepository(ctx, name)
+	}
+	return nil
 }
 
 func (self *EvsFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
@@ -1380,7 +1389,7 @@ func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Versi
 func (self *EvsFiles) Mkdir(ctx context.Context, name string) error {
 	place, kind, err := self.find(ctx, "mkdir", name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return pathError("mkdir", name, self.repoAbsent(ctx, name))
+		return pathError("mkdir", name, self.noRepository(ctx, name))
 	}
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package scriptevs
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,17 +24,20 @@ func TestShellSaysWhatRepositoryIsMissing(t *testing.T) {
 			}
 			return nil
 		}
+		said := []string{}
 		end, err := shell{}.RunScript(t.Context(), &sidecar.HarnessScript{
 			Text: "mkdir /evs/attic; cp /evs/notes/a.txt /evs/attic/a.txt; echo x > /evs/notess/b.txt; cat /evs/attic/a.txt", Files: files,
 			Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 5000,
+			Say: func(text string) { said = append(said, text) },
 		})
 		if err != nil || end.Status != 1 || end.Stdout != "" {
 			t.Fatalf("%q: %+v, %v", maker, end, err)
 		}
-		want := "[sidecar] " + sidecar.RepoAbsentNote("attic", maker, false) + "\n" +
-			"mkdir: cannot create directory '/evs/attic': there is no repository \"attic\". There is one: notes\n" +
+		if want := []string{sidecar.RepoAbsentNote("attic", maker, false), sidecar.RepoAbsentNote("notess", maker, false)}; !slices.Equal(said, want) {
+			t.Errorf("for %q it is told %q, want %q", maker, said, want)
+		}
+		want := "mkdir: cannot create directory '/evs/attic': there is no repository \"attic\". There is one: notes\n" +
 			"cp: cannot create regular file '/evs/attic/a.txt': there is no repository \"attic\". There is one: notes\n" +
-			"[sidecar] " + sidecar.RepoAbsentNote("notess", maker, false) + "\n" +
 			"bash: line 1: /evs/notess/b.txt: there is no repository \"notess\". There is one: notes\n" +
 			"cat: /evs/attic/a.txt: No such file or directory\n"
 		if end.Stderr != want {

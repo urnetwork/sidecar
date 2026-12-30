@@ -259,6 +259,14 @@ func (self *TreeFiles) Readlink(ctx context.Context, name string) (string, error
 	return target, err
 }
 
+func (self *TreeFiles) Reason(ctx context.Context, name string) error {
+	files, inner, _ := self.part(name)
+	if part, ok := files.(ReasonFiles); ok {
+		return part.Reason(ctx, inner)
+	}
+	return nil
+}
+
 func (self *TreeFiles) SetTime(ctx context.Context, name string, changed time.Time) error {
 	return self.on(ctx, "chtimes", name, true, func(files Files, inner string) error { return files.SetTime(ctx, inner, changed) })
 }

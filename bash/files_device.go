@@ -202,6 +202,13 @@ func (self *deviceFiles) Space(ctx context.Context, name string) (total int64, f
 	return 0, 0, pathError("stat", name, ErrUnsupported)
 }
 
+func (self *deviceFiles) Reason(ctx context.Context, name string) error {
+	if files, ok := self.Files.(ReasonFiles); ok {
+		return files.Reason(ctx, name)
+	}
+	return nil
+}
+
 func (self *deviceFiles) SetTime(ctx context.Context, name string, changed time.Time) error {
 	if _, ok, err := self.deviceInfo(name); ok {
 		return err

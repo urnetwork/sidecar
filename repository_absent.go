@@ -31,6 +31,8 @@ const (
 	RepoMakerAsked RepoMaker = "asked"
 	// The caller's person, by their own doing.
 	RepoMakerPerson RepoMaker = "person"
+	// Nobody is told here: who runs the script says it after it, with what else the script did (harness_absent.go).
+	RepoMakerTold RepoMaker = "told"
 )
 
 // The most repositories that a line names.
@@ -75,13 +77,14 @@ func repoCreateText(name string, git bool) string {
 func RepoAbsentNote(name string, maker RepoMaker, git bool) string {
 	command := repoCreateText(name, git)
 	switch maker {
+	case RepoMakerTold:
+		return ""
 	case RepoMakerSelf:
 		return command + " makes it"
 	case RepoMakerAsked:
-		return "Your person makes a new repository, and " + command + " asks them for it. The request is kept, so do all the rest of the work now: you hear when they answer"
+		return "Your person makes a new repository, and " + command + " asks them for it. The request is kept, so do all the rest of what they asked now: you hear when they answer"
 	}
-	return "A new repository is made by your person alone. You can't make one, and no command of yours does. " +
-		"Do all the rest of the work, everything that doesn't need it. Then ask them in your last message to make it: " + command
+	return "A new repository is made by your person alone. Do all the rest of what they asked now. Then ask them in your last message to run: " + command
 }
 
 // Who makes a repository for this agent, by the commands that it can give.

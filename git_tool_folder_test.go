@@ -229,7 +229,7 @@ func TestGitInitSaysWhoseItIs(t *testing.T) {
 		t.Errorf("git init: %q, %v", text, err)
 	}
 	if text, err := world.answer("", "init", "/evs/attic"); !errors.Is(err, ErrGitInitNeedsPerson) || !strings.HasPrefix(err.Error(), `nothing was made: there is no repository "attic". There are `) ||
-		!strings.HasSuffix(err.Error(), "Then ask them in your last message to make it: ur repo create attic --git") {
+		!strings.HasSuffix(err.Error(), "Then ask them in your last message to run: ur repo create attic --git") {
 		t.Errorf("a new repository: %q, %v", text, err)
 	}
 }

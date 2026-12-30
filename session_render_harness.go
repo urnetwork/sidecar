@@ -335,12 +335,23 @@ func sessionHarnessParts(blocks []*HarnessPiBlock, item *SessionRenderItem, quot
 	return append(parts, images...)
 }
 
+// The text blocks of blocks with every line quoted that looks like one of ours, for words that nothing shows to be ours.
+func sessionHarnessQuoted(blocks []*HarnessPiBlock) []*HarnessPiBlock {
+	quoted := slices.Clone(blocks)
+	for i, block := range quoted {
+		if block.Type() == HarnessPiBlockText {
+			quoted[i] = NewHarnessPiTextBlock(harnessQuoteOwnLines(block.Text()))
+		}
+	}
+	return quoted
+}
+
 // text as the model reads it from item: between the markers where item is untrusted.
 func sessionHarnessFence(item *SessionRenderItem, text string) string {
 	if !item.Untrusted {
 		return text
 	}
-	return HarnessUntrustedText(item.Sender, text)
+	return harnessUntrustedFence(item.Sender, text)
 }
 
 // The message a context node renders to, nil for none. A node is untrusted where its entry says so, or its caller does.
@@ -360,13 +371,13 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	switch entry.Type() {
 	case HarnessPiEntryCompaction:
 		summary, _, _, _ := entry.Compaction()
-		m := userText(sessionHarnessCompactionLead + summary)
+		m := userText(sessionHarnessCompactionLead + harnessQuoteOwnLines(summary))
 		m.cacheSummary = true
 		return m, nil
 	case HarnessPiEntryBranchSummary:
 		summary := ""
 		json.Unmarshal(entry.Field("summary"), &summary)
-		return userText(sessionHarnessBranchLead + summary), nil
+		return userText(sessionHarnessBranchLead + harnessQuoteOwnLines(summary)), nil
 	case HarnessPiEntryCustomMessage:
 		content := ""
 		json.Unmarshal(entry.Field("content"), &content)
@@ -386,8 +397,11 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	}
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(message.Blocks(), item, false),
-			harnessNote: string(message.Field(harnessNoteMember)) == "true" || message.Field(harnessResultOfMember) != nil}, nil
+		blocks, isNote := message.Blocks(), string(message.Field(harnessNoteMember)) == "true" || message.Field(harnessResultOfMember) != nil
+		if item.Untrusted && !isNote {
+			blocks = sessionHarnessQuoted(blocks)
+		}
+		return &InferMessage{Role: InferRoleUser, Parts: sessionHarnessParts(blocks, item, false), harnessNote: isNote}, nil
 	case HarnessPiRoleAssistant:
 		rendered := &InferMessage{Role: InferRoleAssistant}
 		var carry planReasoning
@@ -422,7 +436,8 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	case HarnessPiRoleToolResult:
 		if untrustedWriter {
 			// The reader could not establish authorship for the entire
-			// result. Keep the record's text in the untrusted-data fence.
+			// result, so that no line of it is taken for ours. Keep the
+			// record's text in the untrusted-data fence.
 			marked := *item
 			marked.Untrusted = true
 			if marked.Sender == "" {
@@ -430,17 +445,21 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 			}
 			item = &marked
 		}
-		parts := sessionHarnessParts(message.Blocks(), item, true)
+		blocks, cutNotice := message.Blocks(), ""
 		// a result past the model's cap: its view, then the Harness's notice (harness_tool_result.go)
 		if cut := harnessResultCapRead(message); cut != nil {
 			if shown, notice, ok := cut.view(message.Text(), entry.Id()); ok {
-				parts = sessionHarnessParts([]*HarnessPiBlock{NewHarnessPiTextBlock(shown)}, item, true)
-				if !untrustedWriter {
-					parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + notice})
-				}
+				blocks, cutNotice = []*HarnessPiBlock{NewHarnessPiTextBlock(shown)}, notice
 			}
 		}
+		if untrustedWriter {
+			blocks = sessionHarnessQuoted(blocks)
+		}
+		parts := sessionHarnessParts(blocks, item, true)
 		if !untrustedWriter {
+			if cutNotice != "" {
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + cutNotice})
+			}
 			if note := message.callRead(); note != "" {
 				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + note})
 			}
@@ -459,13 +478,13 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	case HarnessPiRoleBashExecution:
 		command := ""
 		json.Unmarshal(message.Field("command"), &command)
-		return userText("$ " + command + "\n" + message.Text()), nil
+		return userText("$ " + command + "\n" + harnessQuoteOwnLines(message.Text())), nil
 	case HarnessPiRoleCompactionSummary:
-		m := userText(sessionHarnessCompactionLead + message.Text())
+		m := userText(sessionHarnessCompactionLead + harnessQuoteOwnLines(message.Text()))
 		m.cacheSummary = true
 		return m, nil
 	case HarnessPiRoleBranchSummary:
-		return userText(sessionHarnessBranchLead + message.Text()), nil
+		return userText(sessionHarnessBranchLead + harnessQuoteOwnLines(message.Text())), nil
 	}
 	// a system message in the context's nodes, or a role this build does not know: nothing
 	return nil, nil

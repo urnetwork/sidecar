@@ -27,9 +27,10 @@ func TestRepoAbsentWords(t *testing.T) {
 	}
 	connect.AssertEqual(t, RepoAbsentNote("attic", RepoMakerSelf, false), "ur repo create attic makes it")
 	connect.AssertEqual(t, RepoAbsentNote("my notes", RepoMakerAsked, true),
-		"Your person makes a new repository, and ur repo create 'my notes' --git asks them for it. The request is kept, so do all the rest of the work now: you hear when they answer")
-	connect.AssertEqual(t, RepoAbsentNote("attic", RepoMakerPerson, false), "A new repository is made by your person alone. You can't make one, and no command of yours does. "+
-		"Do all the rest of the work, everything that doesn't need it. Then ask them in your last message to make it: ur repo create attic")
+		"Your person makes a new repository, and ur repo create 'my notes' --git asks them for it. The request is kept, so do all the rest of what they asked now: you hear when they answer")
+	connect.AssertEqual(t, RepoAbsentNote("attic", RepoMakerPerson, false), "A new repository is made by your person alone. "+
+		"Do all the rest of what they asked now. Then ask them in your last message to run: ur repo create attic")
+	connect.AssertEqual(t, RepoAbsentNote("attic", RepoMakerTold, false), "")
 }
 
 // A write into a repository that isn't there says so with what the agent can do: ask its person where it has the command

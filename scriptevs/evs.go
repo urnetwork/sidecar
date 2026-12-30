@@ -50,7 +50,9 @@ func (self *Evs) RepoAbsent(name string, repos []string) string {
 	defer self.absentLock.Unlock()
 	if !slices.Contains(self.absent, name) {
 		self.absent = append(self.absent, name)
-		self.Say(sidecar.RepoAbsentNote(name, self.maker, false))
+		if note := sidecar.RepoAbsentNote(name, self.maker, false); note != "" {
+			self.Say(note)
+		}
 	}
 	return sidecar.RepoAbsentText(name, repos)
 }

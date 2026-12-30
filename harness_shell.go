@@ -187,7 +187,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	agentId := call.AgentId()
 	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId, seen: seen,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
-	files.maker = call.agent.repoMaker(ctx)
+	files.maker = RepoMakerTold
 	files.held = func(ctx context.Context, params *ScriptSaveParams) *ScriptRefusal {
 		return call.agent.heldSave(ctx, newHarnessQuietLook(self.harness.network, self.harness.clock, guard), seen, params)
 	}
@@ -218,7 +218,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
 		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
-		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Say: seen.noteSaid,
+		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
+		// one line, whatever a name in it holds
+		Say: func(text string) { seen.noteSaid(HarnessSanitizeLine(text)) },
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
 			if err == nil {
@@ -257,7 +259,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	if end != nil {
 		result = &harnessShellResult{ExitCode: end.Status, TimedOut: end.TimedOut, Stdout: end.Stdout, Stderr: end.Stderr}
 		noter := &harnessShellNoter{look: newHarnessQuietLook(self.harness.network, self.harness.clock, guard), places: harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()), seen: seen, script: in.Command, stdout: end.Stdout,
-			stderr: end.Stderr, status: end.Status, agentId: agentId, memory: memory, workspace: workspace}
+			stderr: end.Stderr, status: end.Status, agentId: agentId, memory: memory, workspace: workspace, maker: call.agent.repoMaker(ctx)}
 		notes := noter.notes(ctx)
 		result.Said, result.Changed, result.Near, result.Files = seen.saidText(), notes.changed, notes.near, notes.files
 	}
@@ -280,7 +282,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
+	return &HarnessToolResult{Text: text, isQuoted: true, Details: details, Trust: trust}, nil
 }
 
 // The result as the model reads it, fenced where something untrusted went into it, and refused where it holds one of the

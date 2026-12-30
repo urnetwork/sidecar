@@ -310,6 +310,13 @@ func TestScriptsOverEvs(t *testing.T) {
 				"bash: line 1: /evs/new/c: no repository new beside notes, twin~91c0, twin~91c1\n" +
 				"mkdir: cannot create directory '/evs/new/d': no repository new beside notes, twin~91c0, twin~91c1\n" +
 				"mkdir: cannot create directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\n"},
+		// with a / at its end too, where a disk says of a folder that isn't there that it is none
+		{script: "mv todo.md /evs/new/; cp todo.md /evs/new/; mv todo.md 2026 /evs/new/; cp -t /evs/new todo.md; mv todo.md none/; mv todo.md 2026 none/; ls", stdout: "2026\ntodo.md\n",
+			stderr: "mv: cannot move 'todo.md' to '/evs/new/': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"cp: cannot create regular file '/evs/new/': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"mv: target '/evs/new/': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"cp: target directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"mv: cannot move 'todo.md' to 'none/': Not a directory\nmv: target 'none/': No such file or directory\n"},
 		{script: "mkdir /evs/new; echo $?; rm -rf /evs/notes; echo $?; ls; touch /evs/x; mv todo.md /evs/y; ls", stdout: "1\n1\n2026\ntodo.md\n2026\ntodo.md\n",
 			stderr: "mkdir: cannot create directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\nrm: cannot remove '/evs/notes': a repository is removed by the person alone: ur evs delete 3f2a000000000000\n" +
 				"touch: cannot touch '/evs/x': no repository x beside notes, twin~91c0, twin~91c1\nmv: cannot move 'todo.md' to '/evs/y': no repository y beside notes, twin~91c0, twin~91c1\n"},

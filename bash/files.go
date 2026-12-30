@@ -29,6 +29,12 @@ type Files interface {
 	SetTime(ctx context.Context, name string, changed time.Time) error
 }
 
+// Files that know more than an error's name of why nothing can be made at a name are also this. nil where they don't.
+type ReasonFiles interface {
+	Files
+	Reason(ctx context.Context, name string) error
+}
+
 // What Sys answers of an entry that is there by its name and no part of the files around it, as the .git of a repository's
 // folder is. ls shows it and a name reaches it. What goes through whole folders, grep -r, find, cp -r, du and tar, passes
 // it by.

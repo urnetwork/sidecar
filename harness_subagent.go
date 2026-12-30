@@ -191,7 +191,7 @@ func (self *Harness) StartSubagent(ctx context.Context, start *HarnessSubagentSt
 	}
 	subagent.unsubscribe = agent.Subscribe(subagent.observe)
 	agent.followWork(subagent.workEnded)
-	if err := agent.PromptAs(ctx, subagent.origin, start.Task, nil); err != nil {
+	if err := agent.PromptAs(ctx, subagent.origin, harnessQuoteOwnLines(start.Task), nil); err != nil {
 		subagent.unsubscribe()
 		agent.Close()
 		return nil, err
@@ -452,7 +452,7 @@ func (self *HarnessSubagent) steer(ctx context.Context, steer *HarnessSubagentSt
 			return err
 		}
 	}
-	err := self.agent.deliverWake(ctx, &harnessQueued{wake: true, followUp: steer.FollowUp, origin: self.origin, text: steer.Text})
+	err := self.agent.deliverWake(ctx, &harnessQueued{wake: true, followUp: steer.FollowUp, origin: self.origin, text: harnessQuoteOwnLines(steer.Text)})
 	if errors.Is(err, ErrHarnessAgentClosed) {
 		return errHarnessSubagentEnded
 	}
