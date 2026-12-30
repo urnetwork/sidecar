@@ -3501,7 +3501,9 @@ paths:
         mode, and the source frees the repo's objects as a shred's phases 1 to 6
         do, keys first, a preservation hold stopping them as it stops a shred,
         `moved` staying as the store's tombstone; `ACTIVE` is an abort back from
-        `MOVING` under the same migration. A retry that finds its own target state
+        `MOVING` under the same migration. A completion to a store of the network's
+        own, network or island, waits for the proof of
+        `/evs/v1/repos/{repo_id}/move/proof`: until it is whole it is refused. A retry that finds its own target state
         answers 200. No body in the answer.
         Cross-log migrations use the protected source cut route.
 
@@ -3560,7 +3562,8 @@ paths:
         "429":
           description: |
             `BUSY`: the repo is moving under another migration, a completion comes
-            with no cut-over before it, or the record changed under every attempt.
+            with no cut-over before it or without the proof it needs, or the record
+            changed under every attempt.
             Nothing is refused.
           content:
             application/x-protobuf:
@@ -3651,6 +3654,99 @@ paths:
                 $ref: "#/components/schemas/EvsRefusalReply"
         "503":
           description: The source cannot answer now.
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsRefusalReply"
+
+  /evs/v1/repos/{repo_id}/move/proof:
+    servers:
+      - url: https://evs.bringyour.com
+    post:
+      tags:
+        - Storage
+      summary: Prove that a moving repo's destination holds what this store does
+      description: |
+        Needs `admin`, on a repo that is `MOVING` under the request's migration.
+        The mover of a repo to a store of the network's own reads the repo back
+        from that store's disk and sends the count and the digest of a run of at
+        most 4,000 of its keys, from `after`, where the last answer's `through`
+        ended, to `through`, empty for the repo's end. This store folds the same run of its own and
+        moves its proof on only when the two are the same. `unnamed` lists the keys
+        of the run that no version names and the destination doesn't hold.
+
+        A run that is proven already, or starts elsewhere than the proof stands,
+        changes nothing and is answered with how far the repo is proven, so a
+        request whose answer was lost is sent again. `differs` says that the rows
+        are others: nothing changed, and the mover copies what is missing and
+        proves again from there. An abort and a new cut start the proof anew.
+        Once it is `whole`, `/evs/v1/repos/{repo_id}/move` takes the completion.
+
+        Every answer but a 200 is an `EvsRefusalReply`, whose code fixes the
+        status; a 429 or 503 carries `Retry-After`.
+      operationId: evsRepoMoveProof
+      security:
+        - ServiceTokenAuth: []
+      parameters:
+        - $ref: "#/components/parameters/EvsRepoId"
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema:
+              $ref: "#/components/schemas/EvsMoveProofRequest"
+      responses:
+        "200":
+          description: How far the repo is proven, and whether the run differs.
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsMoveProofReply"
+        "400":
+          description: |
+            `INVALID`: a body out of shape, no migration id, a digest of another
+            length, `through` not after `after`, or a key no run can name.
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsRefusalReply"
+        "401":
+          description: The token does not verify for `evs`, or a revocation voids it.
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsRefusalReply"
+        "403":
+          description: "`SCOPE`: not a sidecar's token, or below `admin`."
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsRefusalReply"
+        "404":
+          description: "`NOT_FOUND`: the repo is not placed, or its record is not written."
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsRefusalReply"
+        "409":
+          description: |
+            A state with no cut to prove: `MOVED` with `moved_to`, `REPO_KEYING`,
+            `REPO_DELETED` or `SHREDDING`.
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsRefusalReply"
+        "429":
+          description: |
+            `BUSY`: the repo is not moving, or under another migration or a protected
+            cut, it was cut again since the run was read, or the record changed under
+            every attempt. Nothing is refused.
+          content:
+            application/x-protobuf:
+              schema:
+                $ref: "#/components/schemas/EvsRefusalReply"
+        "503":
+          description: Unavailable, with `Retry-After`. evs's clock is unsure, or a store did not answer.
           content:
             application/x-protobuf:
               schema:
@@ -18008,6 +18104,21 @@ components:
         sidecar protocol/evs.proto's `EvsMoveRequest`: the migration's id, the
         state `to`, `MOVING`, `MOVED` or `ACTIVE`, and for `MOVED` alone
         `moved_to`, the destination's mode.
+      type: string
+      format: binary
+
+    EvsMoveProofRequest:
+      description: |
+        sidecar protocol/evs.proto's `EvsMoveProofRequest`: the migration's id,
+        the run's `after` and `through`, its `object_count` and `sha256`, and
+        `unnamed`, at most 4,000 keys.
+      type: string
+      format: binary
+
+    EvsMoveProofReply:
+      description: |
+        sidecar protocol/evs.proto's `EvsMoveProofReply`: `through`, how far the
+        repo is proven, `whole`, and `differs`.
       type: string
       format: binary
 
