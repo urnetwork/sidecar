@@ -23731,6 +23731,9 @@ point       <state>/net/<network_id>/restore/<run_id>/, file class restore (§5.
   base      HEAD's commit id, plus an exact sealed copy of every file differing from HEAD at run start
             (modified, staged or untracked; .gitignore honored), found through git's stat cache; clean files
             restore from HEAD's blobs; files over the cap are hash-only
+            The daemon's git runs no program that a config names for the repository, a hook, a monitor, a filter or
+            a submodule's among them, and fetches nothing: a file whose blob isn't here has an unknown base, a
+            submodule changes only as its commit does
   start_ns  the baseline walk's start; a file whose ctime (Windows: ChangeTime) is later than start_ns when
             the walk reaches it has an unknown base (not exact)
   ledger    per path, a chain of observations: edit{run, hook event hash, before_sha256, after_sha256},
@@ -30992,7 +30995,7 @@ flush    FlushServiceDebits debits the journal with no payout and releases what 
          FlushServiceDebits at period 12 each and the totals lane and its drain at 8 (owner decisions 521, 522)
 ```
 
-**Usage batches** (§11.13, edges' leases): every 60 s each producer sends one `UsageBatch` (20.7) of at most 1,000 events, a larger window splitting into several batches each under its own id, applied once by `batch_id` and flushed on SIGTERM; its stored-byte deltas move 20.7's nightly count; evs re-reads `OverLimit` every 5 s, so writes overshoot by about a minute, an answer past 200,000 networks (a setting) being cut and counted, the rest reading as not over (owner decisions [522](#od-522), [524](#od-524)).
+**Usage batches** (§11.13, edges' leases): every 60 s each producer sends one `UsageBatch` (20.7) of at most 1,000 events, a larger window splitting into several batches each under its own id, applied once by `batch_id` and flushed on SIGTERM, for 10 s at most (mxedge 5 s): what api has not answered for as the process ends is lost, and its log says how much; its stored-byte deltas move 20.7's nightly count; evs re-reads `OverLimit` every 5 s, so writes overshoot by about a minute, an answer past 200,000 networks (a setting) being cut and counted, the rest reading as not over (owner decisions [522](#od-522), [524](#od-524)).
 
 ```text
 adds     an upload adds its segment's size, a committed push its record's length; evacuation moves records into
