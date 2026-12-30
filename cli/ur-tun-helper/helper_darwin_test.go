@@ -1,0 +1,713 @@
+// The helper over a real socket and a kernel that only writes down what it is asked, in folders of the test's own. No
+// test needs root, and none changes the computer.
+
+package main
+
+import (
+	"bytes"
+	"errors"
+	"go/parser"
+	"go/token"
+	"io"
+	"log"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	routing "golang.org/x/net/route"
+	"golang.org/x/sys/unix"
+
+	"github.com/urnetwork/sidecar/cli/tunhelper"
+)
+
+const testTunnelIndex = 90
+
+func TestMain(m *testing.M) {
+	log.SetOutput(io.Discard)
+	os.Exit(m.Run())
+}
+
+// A kernel with a table of its own. asked is each change in order, "+" on and "-" off.
+type testKernel struct {
+	held      []heldRoute
+	addresses []netip.Addr
+	asked     []string
+	// what it refuses to put on or take off, nil for nothing
+	refuse func(route route, on bool) bool
+	// the end of the tunnel's pipe the test keeps
+	packets *os.File
+}
+
+func (self *testKernel) open() (*os.File, string, int, error) {
+	device, packets, err := os.Pipe()
+	self.packets = packets
+	return device, "utun9", testTunnelIndex, err
+}
+
+func (self *testKernel) address(name string, address netip.Addr, on bool) error {
+	at := slices.Index(self.addresses, address)
+	switch {
+	case on:
+		self.addresses = append(self.addresses, address)
+	case at < 0:
+		return unix.EADDRNOTAVAIL
+	default:
+		self.addresses = slices.Delete(self.addresses, at, at+1)
+	}
+	return nil
+}
+
+func (self *testKernel) route(route route, on bool) error {
+	sign := map[bool]string{true: "+", false: "-"}[on]
+	self.asked = append(self.asked, sign+route.To.String())
+	if self.refuse != nil && self.refuse(route, on) {
+		return unix.EPERM
+	}
+	at := slices.IndexFunc(self.held, func(held heldRoute) bool { return held.To == route.To && held.usable() })
+	if on {
+		if 0 <= at {
+			return unix.EEXIST
+		}
+		self.held = append(self.held, heldRoute{route: route, flags: unix.RTF_UP | unix.RTF_STATIC})
+		return nil
+	}
+	if at < 0 || self.held[at].route != route {
+		return unix.ESRCH
+	}
+	self.held = slices.Delete(self.held, at, at+1)
+	return nil
+}
+
+func (self *testKernel) table() ([]heldRoute, error) {
+	return slices.Clone(self.held), nil
+}
+
+func (self *testKernel) has(to string) bool {
+	return slices.ContainsFunc(self.held, func(held heldRoute) bool { return held.To == netip.MustParsePrefix(to) })
+}
+
+// A computer on a network of its own: a default route by 192.0.2.1 on interface 4, and that link.
+func newTestKernel(more ...heldRoute) *testKernel {
+	return &testKernel{held: append([]heldRoute{
+		testHeld("0.0.0.0/0", "192.0.2.1", 4, 0), testHeld("192.0.2.0/24", "", 4, 0),
+	}, more...)}
+}
+
+func testHeld(to string, gateway string, index int, flags int) heldRoute {
+	held := heldRoute{route: route{To: netip.MustParsePrefix(to), Index: index}, flags: unix.RTF_UP | flags}
+	if gateway != "" {
+		held.Gateway = netip.MustParseAddr(gateway)
+	}
+	return held
+}
+
+func newTestHelper(t *testing.T, kernel *testKernel) *helper {
+	return &helper{uid: uint32(os.Getuid()), kernel: kernel, runDirectory: t.TempDir(), namesDirectory: t.TempDir()}
+}
+
+// ur's end of a helper's connection, and what serve ended with.
+type testCaller struct {
+	t     *testing.T
+	conn  *net.UnixConn
+	ended chan error
+}
+
+func callTestHelper(t *testing.T, helper *helper) *testCaller {
+	t.Helper()
+	directory, err := os.MkdirTemp("/tmp", "ur-th")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(directory) })
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(directory, "s"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	conn, err := net.DialUnix("unix", nil, listener.Addr().(*net.UnixAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := &testCaller{t: t, conn: conn, ended: make(chan error, 1)}
+	go func() {
+		defer accepted.Close()
+		caller.ended <- helper.serve(accepted)
+	}()
+	t.Cleanup(func() { conn.Close() })
+	return caller
+}
+
+func (self *testCaller) send(message any) {
+	self.t.Helper()
+	wire, err := tunhelper.Encode(message)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := self.conn.Write(wire); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Opens a tunnel, and answers the descriptor that came with it.
+func (self *testCaller) open() *os.File {
+	self.t.Helper()
+	self.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+	header, rights := make([]byte, 4), make([]byte, unix.CmsgSpace(4))
+	_, rightsByteCount, _, _, err := self.conn.ReadMsgUnix(header, rights)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	welcome := &tunhelper.Welcome{}
+	if err := tunhelper.Read(io.MultiReader(bytes.NewReader(header), self.conn), welcome); err != nil {
+		self.t.Fatal(err)
+	}
+	if welcome.Device != "utun9" || welcome.Protocol != tunhelper.Protocol || welcome.Build != tunhelper.Build {
+		self.t.Fatalf("welcome %+v", welcome)
+	}
+	messages, err := unix.ParseSocketControlMessage(rights[:rightsByteCount])
+	if err != nil || len(messages) != 1 {
+		self.t.Fatalf("%d messages beside the welcome, %v", len(messages), err)
+	}
+	fds, err := unix.ParseUnixRights(&messages[0])
+	if err != nil || len(fds) != 1 {
+		self.t.Fatalf("%d descriptors, %v", len(fds), err)
+	}
+	return os.NewFile(uintptr(fds[0]), "tunnel")
+}
+
+func (self *testCaller) set(wanted *tunhelper.Set) *tunhelper.Done {
+	self.t.Helper()
+	self.send(wanted)
+	done := &tunhelper.Done{}
+	if err := tunhelper.Read(self.conn, done); err != nil {
+		self.t.Fatal(err)
+	}
+	return done
+}
+
+func (self *testCaller) end() error {
+	self.t.Helper()
+	self.conn.Close()
+	return self.wait()
+}
+
+func (self *testCaller) wait() error {
+	self.t.Helper()
+	select {
+	case err := <-self.ended:
+		return err
+	case <-time.After(30 * time.Second):
+		self.t.Fatal("the helper goes on")
+		return nil
+	}
+}
+
+func testSet() *tunhelper.Set {
+	return &tunhelper.Set{
+		Addresses: []netip.Addr{netip.MustParseAddr("100.72.3.7")},
+		Routes:    []netip.Prefix{netip.MustParsePrefix("100.72.0.0/16")},
+		Zones:     []string{"plum.ur.network", "72.100.in-addr.arpa"},
+		Resolver:  netip.MustParseAddr("100.72.0.53"),
+	}
+}
+
+// Nothing of ours is on: the table is as it was, and no file is left.
+func requireNothingLeft(t *testing.T, helper *helper, before []heldRoute) {
+	t.Helper()
+	kernel := helper.kernel.(*testKernel)
+	if !slices.Equal(kernel.held, before) || 0 < len(kernel.addresses) {
+		t.Fatalf("left on: %v %v", kernel.held, kernel.addresses)
+	}
+	for _, directory := range []string{helper.runDirectory, helper.namesDirectory} {
+		if entries, err := os.ReadDir(directory); err != nil || 0 < len(entries) {
+			t.Fatalf("left in %s: %v %v", directory, entries, err)
+		}
+	}
+}
+
+func TestTunnelFromOpenToEnd(t *testing.T) {
+	kernel := newTestKernel()
+	before := slices.Clone(kernel.held)
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	device := caller.open()
+	defer device.Close()
+
+	done := caller.set(testSet())
+	if *done != (tunhelper.Done{Names: true}) {
+		t.Fatalf("done %+v", done)
+	}
+	if !kernel.has("100.72.0.0/16") || !slices.Equal(kernel.addresses, testSet().Addresses) {
+		t.Fatalf("on: %v %v", kernel.held, kernel.addresses)
+	}
+	name, err := os.ReadFile(filepath.Join(helper.namesDirectory, "plum.ur.network"))
+	if err != nil || !strings.HasSuffix(string(name), "\nnameserver 100.72.0.53\n") || !strings.HasPrefix(string(name), "# ur tun ") {
+		t.Fatalf("%q %v", name, err)
+	}
+
+	// the descriptor is the tunnel's: what goes in comes out of it, and it is the only one, so its close is seen
+	if _, err := kernel.packets.Write([]byte("packet")); err != nil {
+		t.Fatal(err)
+	}
+	packet := make([]byte, 16)
+	if count, err := device.Read(packet); err != nil || string(packet[:count]) != "packet" {
+		t.Fatalf("%q %v", packet[:count], err)
+	}
+	device.Close()
+	if _, err := kernel.packets.Write([]byte("packet")); !errors.Is(err, unix.EPIPE) {
+		t.Fatalf("the helper kept a descriptor: %v", err)
+	}
+
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, helper, before)
+}
+
+func TestHelloAloneOpensNothing(t *testing.T) {
+	helper := newTestHelper(t, newTestKernel())
+	caller := callTestHelper(t, helper)
+	// a later ur says a later protocol, and is told this one's
+	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol + 6})
+	welcome := &tunhelper.Welcome{}
+	if err := tunhelper.Read(caller.conn, welcome); err != nil {
+		t.Fatal(err)
+	}
+	if *welcome != (tunhelper.Welcome{Protocol: tunhelper.Protocol, Build: tunhelper.Build}) {
+		t.Fatalf("welcome %+v", welcome)
+	}
+	if err := caller.wait(); err != nil {
+		t.Fatal(err)
+	}
+	if helper.kernel.(*testKernel).packets != nil {
+		t.Fatal("a tunnel was opened")
+	}
+}
+
+func TestAnotherAccountIsNotHeard(t *testing.T) {
+	helper := newTestHelper(t, newTestKernel())
+	helper.uid += 1
+	caller := callTestHelper(t, helper)
+	if err := caller.wait(); err == nil || !strings.Contains(err.Error(), "another account") {
+		t.Fatalf("ended with %v", err)
+	}
+	if _, err := caller.conn.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("it was answered: %v", err)
+	}
+}
+
+func TestOutOfBoundsEndsTheTunnel(t *testing.T) {
+	for name, ask := range map[string]func(caller *testCaller){
+		"no hello":       func(caller *testCaller) { caller.send(testSet()) },
+		"no protocol":    func(caller *testCaller) { caller.send(&tunhelper.Hello{Open: true}) },
+		"a second hello": func(caller *testCaller) { caller.open(); caller.send(&tunhelper.Hello{Protocol: 1, Open: true}) },
+		"a public address": func(caller *testCaller) {
+			caller.open()
+			caller.set(testSet())
+			caller.send(&tunhelper.Set{Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.9")}})
+		},
+		"a default route as a route": func(caller *testCaller) {
+			caller.open()
+			caller.set(testSet())
+			caller.send(&tunhelper.Set{Routes: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1")}})
+		},
+		"a file elsewhere": func(caller *testCaller) {
+			caller.open()
+			caller.send(&tunhelper.Set{Zones: []string{"../x.ur.network"}, Resolver: netip.MustParseAddr("100.72.0.53")})
+		},
+	} {
+		kernel := newTestKernel()
+		before := slices.Clone(kernel.held)
+		helper := newTestHelper(t, kernel)
+		caller := callTestHelper(t, helper)
+		ask(caller)
+		if err := caller.wait(); err == nil {
+			t.Errorf("%s: it ended as if asked to", name)
+		}
+		requireNothingLeft(t, helper, before)
+	}
+}
+
+func TestSetChangesOnlyTheDifference(t *testing.T) {
+	kernel := newTestKernel()
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet())
+	kernel.asked = nil
+	caller.set(testSet())
+	if 0 < len(kernel.asked) {
+		t.Fatalf("the same again asked %v", kernel.asked)
+	}
+	wanted := testSet()
+	wanted.Routes = []netip.Prefix{netip.MustParsePrefix("100.73.0.0/16")}
+	wanted.Zones = wanted.Zones[:1]
+	wanted.Addresses = nil
+	caller.set(wanted)
+	if !slices.Equal(kernel.asked, []string{"-100.72.0.0/16", "+100.73.0.0/16"}) || 0 < len(kernel.addresses) {
+		t.Fatalf("asked %v, addresses %v", kernel.asked, kernel.addresses)
+	}
+	if entries, _ := os.ReadDir(helper.namesDirectory); len(entries) != 1 {
+		t.Fatalf("names %v", entries)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWhatOthersHaveStaysTheirs(t *testing.T) {
+	kernel := newTestKernel(
+		testHeld("10.0.0.0/8", "", 7, 0),
+		testHeld("172.16.5.0/24", "", 7, unix.RTF_IFSCOPE),
+		testHeld("100.64.0.0/10", "", 8, 0),
+		testHeld("100.73.0.0/16", "", 8, 0),
+		// a VPN whose default route comes in parts
+		testHeld("192.0.0.0/2", "", 9, 0),
+	)
+	before := slices.Clone(kernel.held)
+	helper := newTestHelper(t, kernel)
+	os.WriteFile(filepath.Join(helper.namesDirectory, "plum.ur.network"), []byte("nameserver 192.0.2.53\n"), 0o644)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	for _, to := range []string{"10.1.0.0/16", "172.16.5.0/24", "100.73.0.0/16", "192.168.9.0/24", "192.0.2.0/24"} {
+		wanted.Routes = append(wanted.Routes, netip.MustParsePrefix(to))
+	}
+	done := caller.set(wanted)
+	// inside another's 10.0.0.0/8, another's very range, and the computer's own link
+	if done.LeftCount != 3 || done.FailedCount != 0 || done.Names {
+		t.Fatalf("done %+v", done)
+	}
+	for to, on := range map[string]bool{"10.1.0.0/16": false, "172.16.5.0/24": true, "100.72.0.0/16": true, "192.168.9.0/24": true} {
+		if slices.ContainsFunc(kernel.held, func(held heldRoute) bool {
+			return held.To == netip.MustParsePrefix(to) && held.Index == testTunnelIndex
+		}) != on {
+			t.Errorf("%s: %v", to, !on)
+		}
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	if name, _ := os.ReadFile(filepath.Join(helper.namesDirectory, "plum.ur.network")); string(name) != "nameserver 192.0.2.53\n" {
+		t.Fatalf("another's file is %q", name)
+	}
+	if !slices.Equal(kernel.held, before) {
+		t.Fatalf("the table is %v", kernel.held)
+	}
+}
+
+// An address where the computer's link or another tunnel reaches would answer in that host's place.
+func TestAddressTakesNoHostsPlace(t *testing.T) {
+	kernel := newTestKernel(testHeld("192.168.1.0/24", "", 4, 0), testHeld("100.64.0.0/10", "", 8, 0), testHeld("100.72.3.9/32", "", 8, 0))
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	for _, address := range []string{"192.168.1.1", "100.72.3.9", "10.4.4.4"} {
+		wanted.Addresses = append(wanted.Addresses, netip.MustParseAddr(address))
+	}
+	if done := caller.set(wanted); done.FailedCount != 2 {
+		t.Fatalf("done %+v", done)
+	}
+	if !slices.Equal(kernel.addresses, []netip.Addr{netip.MustParseAddr("100.72.3.7"), netip.MustParseAddr("10.4.4.4")}) {
+		t.Fatalf("on: %v", kernel.addresses)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A link where the helper writes or reads leads it nowhere, whoever could put one there.
+func TestFilesFollowNoLink(t *testing.T) {
+	helper := newTestHelper(t, newTestKernel())
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	list := `[{"to":"192.0.2.0/24","gateway":"","index":4}]`
+	if err := os.WriteFile(elsewhere, []byte(list), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{
+		filepath.Join(helper.namesDirectory, "."+leftPrefix+helper.owner()),
+		filepath.Join(helper.namesDirectory, "plum.ur.network"),
+		helper.leftPath(strconv.Itoa(int(helper.uid)) + ".77"),
+	} {
+		if err := os.Symlink(elsewhere, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	if done := caller.set(testSet()); done.Names {
+		t.Fatal("a name went on over another's link")
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(elsewhere); err != nil || string(content) != list {
+		t.Fatalf("a link was followed: %q %v", content, err)
+	}
+	if asked := helper.kernel.(*testKernel).asked; slices.Contains(asked, "-192.0.2.0/24") {
+		t.Fatalf("a linked list was obeyed: %v", asked)
+	}
+}
+
+func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
+	kernel := newTestKernel(testHeld("::/0", "fe80::1", 4, 0))
+	before := slices.Clone(kernel.held)
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic = true
+	for _, address := range []string{
+		"198.51.100.53", "2001:db8::53", // resolvers past the default route: each goes round
+		"192.0.2.1", "192.0.2.9", "127.0.0.1", "fe80::1", "100.72.9.9", // its own gateway, its link, itself, and the tunnel's
+	} {
+		wanted.Keep = append(wanted.Keep, netip.MustParseAddr(address))
+	}
+	if done := caller.set(wanted); *done != (tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}) {
+		t.Fatalf("done %+v", done)
+	}
+	if !slices.Equal(kernel.asked, []string{
+		"+100.72.0.0/16", "+198.51.100.53/32", "+2001:db8::53/128", "+0.0.0.0/1", "+128.0.0.0/1", "+::/1", "+8000::/1",
+	}) {
+		t.Fatalf("asked %v", kernel.asked)
+	}
+	// the same again finds its own ways round in the table, and changes nothing
+	kernel.asked = nil
+	caller.set(wanted)
+	if 0 < len(kernel.asked) {
+		t.Fatalf("the same again asked %v", kernel.asked)
+	}
+
+	// another network: the ways round follow its gateway
+	kernel.held[0] = testHeld("0.0.0.0/0", "203.0.113.1", 5, 0)
+	before[0] = kernel.held[0]
+	caller.set(wanted)
+	if !slices.Equal(kernel.asked, []string{"-198.51.100.53/32", "+198.51.100.53/32"}) {
+		t.Fatalf("asked %v", kernel.asked)
+	}
+	if !slices.ContainsFunc(kernel.held, func(held heldRoute) bool {
+		return held.To.String() == "198.51.100.53/32" && held.Gateway.String() == "203.0.113.1" && held.Index == 5
+	}) {
+		t.Fatalf("the table is %v", kernel.held)
+	}
+
+	// off again, with the halves before the ways round
+	kernel.asked = nil
+	wanted.DefaultTraffic = false
+	if done := caller.set(wanted); done.DefaultTraffic != "" {
+		t.Fatalf("done %+v", done)
+	}
+	if !slices.Equal(kernel.asked, []string{
+		"-8000::/1", "-::/1", "-128.0.0.0/1", "-0.0.0.0/1", "-2001:db8::53/128", "-198.51.100.53/32",
+	}) {
+		t.Fatalf("asked %v", kernel.asked)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, helper, before)
+}
+
+func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
+	refuse := func(refused ...string) func(route route, on bool) bool {
+		return func(route route, on bool) bool { return on && slices.Contains(refused, route.To.String()) }
+	}
+	ipv6 := testHeld("::/0", "fe80::1", 4, 0)
+	for name, c := range map[string]struct {
+		more           []heldRoute
+		refuse         func(route route, on bool) bool
+		noDefault      bool
+		defaultTraffic string
+	}{
+		"no way out":              {noDefault: true, defaultTraffic: tunhelper.DefaultNoDefaultRoute},
+		"another VPN's half":      {more: []heldRoute{testHeld("128.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"another VPN's IPv6 half": {more: []heldRoute{testHeld("::/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"a refused half":          {refuse: refuse("128.0.0.0/1"), defaultTraffic: tunhelper.DefaultRefused},
+		"IPv6 refused":            {more: []heldRoute{ipv6}, refuse: refuse("8000::/1"), defaultTraffic: tunhelper.DefaultRefused},
+		"no IPv6 to lose":         {refuse: refuse("::/1", "8000::/1"), defaultTraffic: tunhelper.DefaultOn},
+	} {
+		kernel := newTestKernel(c.more...)
+		if c.noDefault {
+			kernel.held = kernel.held[1:]
+		}
+		before := slices.Clone(kernel.held)
+		kernel.refuse = c.refuse
+		helper := newTestHelper(t, kernel)
+		caller := callTestHelper(t, helper)
+		device := caller.open()
+		wanted := testSet()
+		wanted.DefaultTraffic = true
+		wanted.Keep = []netip.Addr{netip.MustParseAddr("198.51.100.53")}
+		done := caller.set(wanted)
+		if *done != (tunhelper.Done{Names: true, DefaultTraffic: c.defaultTraffic}) {
+			t.Errorf("%s: done %+v", name, done)
+		}
+		on := c.defaultTraffic == tunhelper.DefaultOn
+		if kernel.has("198.51.100.53/32") != on || !kernel.has("100.72.0.0/16") || slices.ContainsFunc(kernel.held, func(held heldRoute) bool {
+			return held.Index == testTunnelIndex && held.To.Bits() == 1
+		}) != on {
+			t.Errorf("%s: the table is %v", name, kernel.held)
+		}
+		device.Close()
+		if err := caller.end(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		requireNothingLeft(t, helper, before)
+	}
+}
+
+func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
+	kernel := newTestKernel()
+	before := slices.Clone(kernel.held)
+	helper := newTestHelper(t, kernel)
+	dead, device, err := helper.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device.Close()
+	wanted := testSet()
+	wanted.DefaultTraffic = true
+	wanted.Keep = []netip.Addr{netip.MustParseAddr("198.51.100.53")}
+	dead.set(wanted)
+
+	// while it lives, another run of the same person's leaves its things alone
+	hello := func() {
+		caller := callTestHelper(t, helper)
+		caller.send(&tunhelper.Hello{Protocol: 1})
+		if err := caller.wait(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hello()
+	if entries, _ := os.ReadDir(helper.namesDirectory); len(entries) != 2 || !kernel.has("198.51.100.53/32") {
+		t.Fatalf("a living run lost its things: %v %v", entries, kernel.held)
+	}
+
+	// its death: the system closes its file, and the tunnel's own routes go with the daemon's descriptor
+	dead.left.Close()
+	kernel.held = slices.DeleteFunc(kernel.held, func(held heldRoute) bool { return held.Index == testTunnelIndex })
+	kernel.addresses = nil
+	hello()
+	requireNothingLeft(t, helper, before)
+
+	// a restart of the computer empties the folder of files, and leaves the names
+	owner := strconv.Itoa(int(helper.uid)) + ".77"
+	left := filepath.Join(helper.namesDirectory, "plum.ur.network")
+	os.WriteFile(left, []byte(namePrefix+owner+nameSuffix+"\nnameserver 100.72.0.53\n"), 0o644)
+	other := filepath.Join(helper.namesDirectory, "pear.ur.network")
+	os.WriteFile(other, []byte(namePrefix+"99.77"+nameSuffix+"\nnameserver 100.72.0.53\n"), 0o644)
+	hello()
+	if _, err := os.Stat(left); err == nil {
+		t.Fatal("a name with nobody behind it stays")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("another person's name went")
+	}
+}
+
+func TestRouteMessagesReadBack(t *testing.T) {
+	for _, want := range []route{
+		{To: netip.MustParsePrefix("100.72.0.0/16"), Index: 90},
+		{To: netip.MustParsePrefix("0.0.0.0/1"), Index: 90},
+		{To: netip.MustParsePrefix("8000::/1"), Index: 90},
+		{To: netip.MustParsePrefix("100.72.3.7/32"), Index: 90},
+		{To: netip.MustParsePrefix("198.51.100.53/32"), Gateway: netip.MustParseAddr("192.0.2.1"), Index: 4},
+		{To: netip.MustParsePrefix("2001:db8::53/128"), Gateway: netip.MustParseAddr("2001:db8::1"), Index: 4},
+		{To: netip.MustParsePrefix("2001:db8::53/128"), Gateway: netip.MustParseAddr("fe80::1"), Index: 4},
+	} {
+		wire, err := routeMessage(want, true, 77, 3).Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		messages, err := routing.ParseRIB(routing.RIBTypeRoute, wire)
+		if err != nil || len(messages) != 1 {
+			t.Fatalf("%v: %d messages, %v", want, len(messages), err)
+		}
+		message := messages[0].(*routing.RouteMessage)
+		got, ok := parseRoute(message)
+		if !ok || got.route != want || message.Type != unix.RTM_ADD {
+			t.Errorf("%v reads back as %v", want, got)
+		}
+		// a link-local gateway carries its interface
+		if gateway, ok := message.Addrs[unix.RTAX_GATEWAY].(*routing.Inet6Addr); ok && want.Gateway.IsLinkLocalUnicast() && gateway.ZoneID != 4 {
+			t.Errorf("%v names interface %d", want, gateway.ZoneID)
+		}
+	}
+}
+
+// This Mac's own table reads, and has what every computer has.
+func TestTableReads(t *testing.T) {
+	held, err := (&darwinKernel{}).table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(held, func(held heldRoute) bool { return held.To.Contains(netip.MustParseAddr("127.0.0.1")) }) {
+		t.Fatalf("%d routes, none of this computer itself", len(held))
+	}
+}
+
+func TestLogNamesNothingOfTheNetwork(t *testing.T) {
+	written := &bytes.Buffer{}
+	log.SetOutput(written)
+	defer log.SetOutput(io.Discard)
+	helper := newTestHelper(t, newTestKernel())
+	caller := callTestHelper(t, helper)
+	caller.open().Close()
+	caller.set(testSet())
+	caller.send(&tunhelper.Set{Routes: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Zones: []string{"plum.example"}})
+	log.Printf("ended: %v", caller.wait())
+	for _, private := range []string{"100.72", "0.0.0.0", "plum", "utun", "192.0.2"} {
+		if strings.Contains(written.String(), private) {
+			t.Errorf("the log has %q: %s", private, written)
+		}
+	}
+	if !strings.Contains(written.String(), "a tunnel is open") {
+		t.Fatalf("the log is %q", written)
+	}
+}
+
+// What the program can do at all is what it imports: nothing that dials, listens on a network or starts a program.
+func TestImportsAreTheListed(t *testing.T) {
+	allowed := []string{
+		"bytes", "encoding/binary", "encoding/json", "errors", "fmt", "io", "log", "net", "net/netip", "os", "os/signal",
+		"path/filepath", "slices", "strconv", "strings", "syscall", "time", "unsafe",
+		"golang.org/x/net/route", "golang.org/x/sys/unix", "github.com/urnetwork/sidecar/cli/tunhelper",
+	}
+	for _, pattern := range []string{"*.go", "../tunhelper/*.go"} {
+		paths, _ := filepath.Glob(pattern)
+		if len(paths) == 0 {
+			t.Fatalf("no file at %s", pattern)
+		}
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, imported := range file.Imports {
+				if name, _ := strconv.Unquote(imported.Path.Value); !slices.Contains(allowed, name) {
+					t.Errorf("%s imports %s", path, name)
+				}
+			}
+			source, _ := os.ReadFile(path)
+			for _, call := range []string{"net.Dial", "net.Listen", "os.StartProcess", "syscall.Exec", "syscall.ForkExec"} {
+				if strings.Contains(string(source), call) {
+					t.Errorf("%s calls %s", path, call)
+				}
+			}
+		}
+	}
+}

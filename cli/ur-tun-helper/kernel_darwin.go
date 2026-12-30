@@ -1,0 +1,276 @@
+// The system calls: a utun, its addresses, and the routing table. The structures are <net/if.h>'s,
+// <netinet6/in6_var.h>'s and <net/route.h>'s.
+
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"net"
+	"net/netip"
+	"os"
+	"unsafe"
+
+	routing "golang.org/x/net/route"
+	"golang.org/x/sys/unix"
+
+	"github.com/urnetwork/sidecar/cli/tunhelper"
+)
+
+// <sys/sys_domain.h> and <net/if_utun.h>.
+const (
+	sysprotoControl = 2
+	utunControlName = "com.apple.net.utun_control"
+	utunOptIfname   = 2
+)
+
+type darwinKernel struct {
+	// numbers each routing message
+	sequence int
+}
+
+// Opens a utun, which the kernel numbers, sets its MTU and turns it on.
+func (self *darwinKernel) open() (*os.File, string, int, error) {
+	fd, err := unix.Socket(unix.AF_SYSTEM, unix.SOCK_DGRAM, sysprotoControl)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	device := os.NewFile(uintptr(fd), "utun")
+	name, index, err := func() (string, int, error) {
+		control := &unix.CtlInfo{}
+		copy(control.Name[:], utunControlName)
+		if err := unix.IoctlCtlInfo(fd, control); err != nil {
+			return "", 0, err
+		}
+		if err := unix.Connect(fd, &unix.SockaddrCtl{ID: control.Id}); err != nil {
+			return "", 0, err
+		}
+		name, err := unix.GetsockoptString(fd, sysprotoControl, utunOptIfname)
+		if err != nil {
+			return "", 0, err
+		}
+		link, err := net.InterfaceByName(name)
+		if err != nil {
+			return "", 0, errors.New("the utun is not there")
+		}
+		mtu := &unix.IfreqMTU{MTU: tunhelper.Mtu}
+		copy(mtu.Name[:], name)
+		up := &ifreqFlags{Flags: unix.IFF_UP}
+		copy(up.Name[:], name)
+		return name, link.Index, errors.Join(ioctl(unix.AF_INET, unix.SIOCSIFMTU, mtu), ioctl(unix.AF_INET, unix.SIOCSIFFLAGS, up))
+	}()
+	if err != nil {
+		device.Close()
+		return nil, "", 0, err
+	}
+	return device, name, index, nil
+}
+
+// struct ifreq with ifr_flags.
+type ifreqFlags struct {
+	Name  [unix.IFNAMSIZ]byte
+	Flags int16
+	_     [14]byte
+}
+
+// struct ifreq with ifr_addr.
+type ifreqAddr struct {
+	Name [unix.IFNAMSIZ]byte
+	Addr unix.RawSockaddrInet4
+}
+
+// struct ifaliasreq.
+type ifaliasreq struct {
+	Name      [unix.IFNAMSIZ]byte
+	Addr      unix.RawSockaddrInet4
+	Broadaddr unix.RawSockaddrInet4
+	Mask      unix.RawSockaddrInet4
+}
+
+// struct in6_aliasreq, with in6_addrlifetime in it.
+type in6Aliasreq struct {
+	Name       [unix.IFNAMSIZ]byte
+	Addr       unix.RawSockaddrInet6
+	Dstaddr    unix.RawSockaddrInet6
+	Prefixmask unix.RawSockaddrInet6
+	Flags      int32
+	Expire     int64
+	Preferred  int64
+	Vltime     uint32
+	Pltime     uint32
+}
+
+// SIOCAIFADDR_IN6, _IOW('i', 26, struct in6_aliasreq); IN6_IFF_NODAD, no search for a second holder of an address that
+// is this tunnel's alone; and ND6_INFINITE_LIFETIME.
+const (
+	siocaifaddrIn6      = 0x8080691a
+	in6IffNodad         = 0x0020
+	nd6InfiniteLifetime = 0xffffffff
+)
+
+// An IPv4 address as a point-to-point one, its own other end, as wg-quick sets a utun's. An IPv6 one goes with the
+// tunnel, so it needs no taking off.
+func (self *darwinKernel) address(name string, address netip.Addr, on bool) error {
+	if address.Is4() {
+		own := unix.RawSockaddrInet4{Len: unix.SizeofSockaddrInet4, Family: unix.AF_INET, Addr: address.As4()}
+		if !on {
+			request := &ifreqAddr{Addr: own}
+			copy(request.Name[:], name)
+			return ioctl(unix.AF_INET, unix.SIOCDIFADDR, request)
+		}
+		request := &ifaliasreq{Addr: own, Broadaddr: own, Mask: own}
+		copy(request.Name[:], name)
+		request.Mask.Addr = [4]byte{255, 255, 255, 255}
+		return ioctl(unix.AF_INET, unix.SIOCAIFADDR, request)
+	}
+	if !on {
+		return nil
+	}
+	request := &in6Aliasreq{
+		Addr:       unix.RawSockaddrInet6{Len: unix.SizeofSockaddrInet6, Family: unix.AF_INET6, Addr: address.As16()},
+		Prefixmask: unix.RawSockaddrInet6{Len: unix.SizeofSockaddrInet6, Family: unix.AF_INET6},
+		Flags:      in6IffNodad,
+		Vltime:     nd6InfiniteLifetime,
+		Pltime:     nd6InfiniteLifetime,
+	}
+	copy(request.Name[:], name)
+	for i := range request.Prefixmask.Addr {
+		request.Prefixmask.Addr[i] = 0xff
+	}
+	return ioctl(unix.AF_INET6, siocaifaddrIn6, request)
+}
+
+// One ioctl on a socket of its own.
+func ioctl[T any](family int, request uint, argument *T) error {
+	fd, err := unix.Socket(family, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(request), uintptr(unsafe.Pointer(argument))); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+// Writes the route's message to a routing socket. The kernel's refusal is the write's.
+func (self *darwinKernel) route(route route, on bool) error {
+	self.sequence += 1
+	wire, err := routeMessage(route, on, os.Getpid(), self.sequence).Marshal()
+	if err != nil {
+		return err
+	}
+	fd, err := unix.Socket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	// it would hear every change of the table otherwise
+	unix.Shutdown(fd, unix.SHUT_RD)
+	_, err = unix.Write(fd, wire)
+	return err
+}
+
+// The message that puts route on or takes it off. One with no gateway names its interface in the gateway's place. A
+// gateway's way names the interface too, so that one two interfaces reach takes the right one.
+func routeMessage(route route, on bool, id int, sequence int) *routing.RouteMessage {
+	message := &routing.RouteMessage{
+		Version: unix.RTM_VERSION,
+		Type:    unix.RTM_DELETE,
+		Flags:   unix.RTF_UP | unix.RTF_STATIC,
+		Index:   route.Index,
+		ID:      uintptr(id),
+		Seq:     sequence,
+		Addrs:   make([]routing.Addr, unix.RTAX_IFP+1),
+	}
+	if on {
+		message.Type = unix.RTM_ADD
+	}
+	message.Addrs[unix.RTAX_DST] = routeAddr(route.To.Addr())
+	message.Addrs[unix.RTAX_GATEWAY] = &routing.LinkAddr{Index: route.Index}
+	if route.To.IsSingleIP() {
+		message.Flags |= unix.RTF_HOST
+	} else if bitCount := route.To.Addr().BitLen(); bitCount == 32 {
+		message.Addrs[unix.RTAX_NETMASK] = &routing.Inet4Addr{IP: [4]byte(net.CIDRMask(route.To.Bits(), bitCount))}
+	} else {
+		message.Addrs[unix.RTAX_NETMASK] = &routing.Inet6Addr{IP: [16]byte(net.CIDRMask(route.To.Bits(), bitCount))}
+	}
+	if route.Gateway.IsValid() {
+		message.Flags |= unix.RTF_GATEWAY
+		gateway := route.Gateway
+		if gateway.Is6() && gateway.IsLinkLocalUnicast() {
+			// the kernel keeps a link-local address's interface in its second 16 bits
+			octets := gateway.As16()
+			binary.BigEndian.PutUint16(octets[2:4], uint16(route.Index))
+			gateway = netip.AddrFrom16(octets)
+		}
+		message.Addrs[unix.RTAX_GATEWAY] = routeAddr(gateway)
+		message.Addrs[unix.RTAX_IFP] = &routing.LinkAddr{Index: route.Index}
+	}
+	return message
+}
+
+func routeAddr(address netip.Addr) routing.Addr {
+	if address.Is4() {
+		return &routing.Inet4Addr{IP: address.As4()}
+	}
+	return &routing.Inet6Addr{IP: address.As16()}
+}
+
+func (self *darwinKernel) table() ([]heldRoute, error) {
+	held := []heldRoute{}
+	for _, family := range []int{unix.AF_INET, unix.AF_INET6} {
+		wire, err := routing.FetchRIB(family, routing.RIBTypeRoute, 0)
+		if err != nil {
+			return nil, err
+		}
+		messages, err := routing.ParseRIB(routing.RIBTypeRoute, wire)
+		if err != nil {
+			return nil, err
+		}
+		for _, message := range messages {
+			if message, ok := message.(*routing.RouteMessage); ok {
+				if parsed, ok := parseRoute(message); ok {
+					held = append(held, parsed)
+				}
+			}
+		}
+	}
+	return held, nil
+}
+
+// A route of the table: where it goes with its mask's length, the whole address for a host's, and its gateway.
+func parseRoute(message *routing.RouteMessage) (heldRoute, bool) {
+	addr := func(i int) netip.Addr {
+		if i < len(message.Addrs) {
+			switch value := message.Addrs[i].(type) {
+			case *routing.Inet4Addr:
+				return netip.AddrFrom4(value.IP)
+			case *routing.Inet6Addr:
+				return netip.AddrFrom16(value.IP)
+			}
+		}
+		return netip.Addr{}
+	}
+	to, mask := addr(unix.RTAX_DST), addr(unix.RTAX_NETMASK)
+	if !to.IsValid() {
+		return heldRoute{}, false
+	}
+	bitCount := to.BitLen()
+	if message.Flags&unix.RTF_HOST == 0 {
+		if mask.IsValid() {
+			bitCount, _ = net.IPMask(mask.AsSlice()).Size()
+		} else if to.IsUnspecified() {
+			bitCount = 0
+		}
+	}
+	prefix, err := to.Prefix(bitCount)
+	if err != nil {
+		return heldRoute{}, false
+	}
+	parsed := heldRoute{route: route{To: prefix, Index: message.Index}, flags: message.Flags}
+	if message.Flags&unix.RTF_GATEWAY != 0 {
+		parsed.Gateway = addr(unix.RTAX_GATEWAY)
+	}
+	return parsed, true
+}
