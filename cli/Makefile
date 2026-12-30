@@ -14,6 +14,10 @@ TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windo
 # <directory>/<os>/<arch>/ur-engine, .exe on windows, beside that target's ur.
 ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
+# ur-tun-helper, the root program that opens ur tun's tunnel (DESIGN.md §17.11.1), for the systems that have it. `make
+# tun-helper OUT=<directory>` lands each at <directory>/<os>/<arch>/ur-tun-helper, beside that target's ur.
+TUN_HELPER_TARGETS ?= darwin/amd64 darwin/arm64
+
 # What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
 # in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.
 # It also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). `make build GO_APPS=<directory>` puts the
@@ -25,7 +29,7 @@ ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd6
 # beside it on a release branch (§4.9).
 GO_APPS ?=
 GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
-.PHONY: build engine enclave go-apps
+.PHONY: build engine tun-helper enclave go-apps
 
 build:
 	@test -n "$(GO_APPS)" || { echo "make build: name the OUT of make go-apps in GO_APPS, or GO_APPS=none" >&2; exit 2; }
@@ -47,6 +51,14 @@ engine:
 		echo "ur-engine $$os/$$arch"; \
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOEXPERIMENT=greenteagc \
 			$(GO) build -trimpath -tags ur_engine -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-engine$$suffix" ./ur-engine ; \
+	done
+
+tun-helper:
+	@set -e; for target in $(TUN_HELPER_TARGETS); do \
+		os=$${target%/*}; arch=$${target#*/}; \
+		echo "ur-tun-helper $$os/$$arch"; \
+		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
+			$(GO) build -trimpath -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-tun-helper" ./ur-tun-helper ; \
 	done
 
 # The enclave image's ur (enclave/image/README.md), with the tag that puts the daemon's guest in it, at
