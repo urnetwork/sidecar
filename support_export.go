@@ -123,12 +123,14 @@ func (self *SupportClient) Export(ctx context.Context, args *SupportExportArgs, 
 	if args == nil {
 		args = &SupportExportArgs{}
 	}
+	// in both forms, as SentBundle takes it
+	clientRef := ToolIdDigits(args.ClientRef)
 	switch {
 	case args.Entry != "" && !supportEntryPattern.MatchString(args.Entry):
 		return supportRefused(SupportRefusalNotFound)
-	case args.ClientRef != "" && supportClientRefBytes(args.ClientRef) == nil:
+	case clientRef != "" && supportClientRefBytes(clientRef) == nil:
 		return supportRefused(SupportRefusalNotFound)
-	case args.Entry == "" && args.ClientRef == "":
+	case args.Entry == "" && clientRef == "":
 		return SupportExportLog(self.log, args.Host, self.settings, self.clock, out)
 	}
 	items := []*supportOutboxItem{}
@@ -153,7 +155,7 @@ func (self *SupportClient) Export(ctx context.Context, args *SupportExportArgs, 
 			}
 		}
 	} else {
-		item, err := self.outboxItem(args.ClientRef)
+		item, err := self.outboxItem(clientRef)
 		if errors.Is(err, errSupportOutboxItemAbsent) {
 			return supportRefused(SupportRefusalNotFound)
 		}

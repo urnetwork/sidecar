@@ -114,6 +114,11 @@ func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 	}
 	fixture := supportSentReadFixture{backend: backend, clock: clock, instance: instance, enrollment: enrollment, running: running}
 	fixture.requireBundle(t)
+	// support_send answers the client_ref with dashes, and the person gives it as they read it
+	written := ToolIdTextOf(supportSentReadClientRef)
+	if document, err := running.SupportSentBundleForNetwork(t.Context(), enrollment.networkId, written); err != nil || written == supportSentReadClientRef || document == nil {
+		t.Fatalf("the enrolled read of %s returned %+v, %v", written, document, err)
+	}
 	return fixture
 }
 
