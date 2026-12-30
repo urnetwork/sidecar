@@ -202,9 +202,10 @@ func attachedHookOf(key mcpAttachedKey, event *HookEvent, payload []byte) *sidec
 		if (event.Harness == "grok" || event.Harness == "codex") && !hook.End && event.Model != "" && event.Cwd != "" && !event.Unknown && !event.Drifted {
 			hook.FirstCapture = true
 		}
-	} else if event.locked && !hook.Start && !event.Unknown && !event.Drifted {
+	} else if event.locked && !hook.Start && !hook.End && !event.Unknown && !event.Drifted {
 		// A locked network's run cannot take the event, which binds nothing. A
-		// session bound before stays, offered to nobody until the unlock.
+		// session bound before stays, offered to nobody until the unlock, unless
+		// the event is its end.
 		hook.Locked = true
 	} else if !hook.End {
 		// A drifted or unbound event cannot establish or renew a task route,

@@ -732,7 +732,7 @@ func TestLockedTaintReachesACommandFirst(t *testing.T) {
 // (owner decision 1716). The session's own end does, and so do a start that no run took and an event that ur can't read,
 // as an event that no run took does on an open network.
 func TestLockedEventLeavesTheOpenSession(t *testing.T) {
-	env := newHookTestEnv(t)
+	env := newLockedHookTestEnv(t)
 	var noted *HookEvent
 	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
 		noted = captured.Event
@@ -740,6 +740,7 @@ func TestLockedEventLeavesTheOpenSession(t *testing.T) {
 	})
 	harness := env.harness(claudeHookHarness)
 	key := mcpAttachedKey{network: env.networkId, process: harness.Process().Identity, binary: claudeHookHarness}
+	env.lock()
 	for _, c := range []struct {
 		event  string
 		fields map[string]any
@@ -755,7 +756,9 @@ func TestLockedEventLeavesTheOpenSession(t *testing.T) {
 		{event: "SomethingNew", state: sidecar.SidecarStateLocked},
 		{event: "Stop", state: sidecar.SidecarStateOnline},
 	} {
-		env.network.setState(c.state)
+		if c.state == sidecar.SidecarStateOnline {
+			env.unlock()
+		}
 		noted = nil
 		payload := harness.Payload("ours", c.event, c.fields)
 		if err := harness.Hook(payload); err != nil {
