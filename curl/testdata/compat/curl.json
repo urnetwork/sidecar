@@ -1,0 +1,2569 @@
+[
+ {
+  "script": "curl http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "stderr": "\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS http://site.example/hello -o got.txt && cat got.txt",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0,
+   "changes": [
+    "file 5891b5b522d5df08 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -sO http://site.example/pages/one.txt; cat one.txt",
+  "real": {
+   "stdout": "page one.txt\n",
+   "status": 0,
+   "changes": [
+    "file 1d74647871a281cd /tmp/w/one.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -sSLo got.txt http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "status": 0,
+   "changes": [
+    "file 5891b5b522d5df08 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s http://site.example/hello http://site.example/pages/x",
+  "real": {
+   "stdout": "hello\npage x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example/hello -o a.out http://site.example/pages/x -o b.out; cat a.out b.out",
+  "real": {
+   "stdout": "hello\npage x\n",
+   "status": 0,
+   "changes": [
+    "file 5891b5b522d5df08 /tmp/w/a.out",
+    "file 36e236ab675b1630 /tmp/w/b.out"
+   ]
+  }
+ },
+ {
+  "script": "curl -s --output-dir made --create-dirs -o in/got.txt http://site.example/hello; cat made/in/got.txt",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0,
+   "changes": [
+    "folder /tmp/w/made",
+    "folder /tmp/w/made/in",
+    "file 5891b5b522d5df08 /tmp/w/made/in/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -o - http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -OJ 'http://site.example/named/x?as=attachment;filename=\"given.txt\"'; cat given.txt",
+  "real": {
+   "stdout": "named\n",
+   "status": 0,
+   "changes": [
+    "file 1b47eeb14fafb7fc /tmp/w/given.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -OJi 'http://site.example/named/x?as=attachment;filename=given.txt'; cat given.txt",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Disposition: attachment;filename=given.txt\r\nContent-Length: 6\r\n\r\nnamed\n",
+   "status": 0,
+   "changes": [
+    "file 2b7e939448eadb0e /tmp/w/given.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s --remote-name-all http://site.example/pages/p1 http://site.example/pages/p2; cat p1 p2",
+  "real": {
+   "stdout": "page p1\npage p2\n",
+   "status": 0,
+   "changes": [
+    "file d310d17fc2e5803e /tmp/w/p1",
+    "file 0618f00ec69c699a /tmp/w/p2"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -R -o got.txt http://site.example/dated; date -u -r got.txt +%s",
+  "real": {
+   "stdout": "1796119200\n",
+   "status": 0,
+   "changes": [
+    "file 028e6110d27a5761 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s http://site.example/hello > got.txt; cat got.txt",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0,
+   "changes": [
+    "file 5891b5b522d5df08 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s --skip-existing -o a.txt http://site.example/hello; cat a.txt",
+  "real": {
+   "stdout": "alpha\nbeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --no-clobber -o a.txt http://site.example/hello; cat a.txt a.txt.1",
+  "real": {
+   "stdout": "alpha\nbeta\nhello\n",
+   "status": 0,
+   "changes": [
+    "file 5891b5b522d5df08 /tmp/w/a.txt.1"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -o got.txt http://site.example/size/0; echo $?; cat got.txt",
+  "real": {
+   "stdout": "0\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s http://site.example/size/0",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -o got.txt http://site.example/status/204; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -o none/got.txt http://site.example/hello; echo $?",
+  "real": {
+   "stdout": "23\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -o none/got.txt http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: Failed to open the file none/got.txt: No such file or directory\n\ncurl: (23) client returned ERROR on write of 6 bytes\n",
+   "status": 23
+  }
+ },
+ {
+  "script": "curl -sS -o dir http://site.example/hello; echo $?",
+  "real": {
+   "stdout": "23\n",
+   "stderr": "curl: (23) client returned ERROR on write of 6 bytes\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl http://site.example/hello -o a.out -o b.out",
+  "real": {
+   "stdout": "",
+   "stderr": "\nWarning: Got more output options than URLs\n",
+   "status": 0,
+   "changes": [
+    "file 5891b5b522d5df08 /tmp/w/a.out"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -OJ 'http://site.example/named/x?as=attachment;filename=a.txt'; echo $?; cat a.txt",
+  "real": {
+   "stdout": "23\nalpha\nbeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl --create-dirs -o a.txt/got.txt http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: Failed to open the file a.txt/got.txt: Not a directory\n\ncurl: (23) client returned ERROR on write of 6 bytes\n",
+   "status": 23
+  }
+ },
+ {
+  "script": "curl -C 3 -o none/got.txt http://site.example/range",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: cannot open 'none/got.txt'\ncurl: (23) Failed writing received data to disk/application\n",
+   "status": 23
+  }
+ },
+ {
+  "script": "curl -o 'http' -O",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (2) no URL specified\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -sO http://site.example/; echo $?; ls",
+  "real": {
+   "stdout": "0\na.txt\nb.txt\nbin.dat\ncurl_response\ndata.json\ndir\nempty.txt\nhalf.txt\nheaders.txt\njar.txt\nold.txt\noptions.conf\npic.png\nurls.txt\n",
+   "status": 0,
+   "changes": [
+    "file 59fd335bfef43734 /tmp/w/curl_response"
+   ]
+  }
+ },
+ {
+  "script": "curl -O http://site.example/pages/folder/",
+  "real": {
+   "stdout": "",
+   "stderr": "\n",
+   "status": 0,
+   "changes": [
+    "file 67c7e7986f0e970c /tmp/w/folder"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -OJ 'http://site.example/named/x?as=attachment;filename=\"../up/../../evil.txt\"'; ls",
+  "real": {
+   "stdout": "a.txt\nb.txt\nbin.dat\ndata.json\ndir\nempty.txt\nevil.txt\nhalf.txt\nheaders.txt\njar.txt\nold.txt\noptions.conf\npic.png\nurls.txt\n",
+   "status": 0,
+   "changes": [
+    "file 1b47eeb14fafb7fc /tmp/w/evil.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -O 'http://site.example/pages/with?query=1'; ls",
+  "real": {
+   "stdout": "a.txt\nb.txt\nbin.dat\ndata.json\ndir\nempty.txt\nhalf.txt\nheaders.txt\njar.txt\nold.txt\noptions.conf\npic.png\nurls.txt\nwith\n",
+   "status": 0,
+   "changes": [
+    "file d30100ac68f85356 /tmp/w/with"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -o got.txt http://site.example/size/200000; wc -c got.txt",
+  "real": {
+   "stdout": "200000 got.txt\n",
+   "status": 0,
+   "changes": [
+    "file 8ddf9b2317645923 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s --remove-on-error -o got.txt http://site.example/short; echo $?; ls",
+  "real": {
+   "stdout": "18\na.txt\nb.txt\nbin.dat\ndata.json\ndir\nempty.txt\nhalf.txt\nheaders.txt\njar.txt\nold.txt\noptions.conf\npic.png\nurls.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -si http://site.example/headers",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: application/json; charset=utf-8\r\nX-One: 1\r\nx-two:  two words \r\nX-Many: a\r\nX-Quote: \"q\"\\\r\nX-Many: b\r\nX-Empty:\r\nContent-Length: 3\r\n\r\nok\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sI http://site.example/hello",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -D head.txt http://site.example/headers; cat head.txt",
+  "real": {
+   "stdout": "ok\nHTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: application/json; charset=utf-8\r\nX-One: 1\r\nx-two:  two words \r\nX-Many: a\r\nX-Quote: \"q\"\\\r\nX-Many: b\r\nX-Empty:\r\nContent-Length: 3\r\n\r\n",
+   "status": 0,
+   "changes": [
+    "file f44c8be9b2f0c64b /tmp/w/head.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -D - http://site.example/headers",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: application/json; charset=utf-8\r\nX-One: 1\r\nx-two:  two words \r\nX-Many: a\r\nX-Quote: \"q\"\\\r\nX-Many: b\r\nX-Empty:\r\nContent-Length: 3\r\n\r\nok\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -H 'X-One: 1' -H 'Accept: text/html' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nX-One: 1\r\nAccept: text/html\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -H @headers.txt http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nX-File: from a file\r\nX-Second: 2\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -A tester/1 -e http://site.example/from http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: tester/1\r\nAccept: */*\r\nReferer: http://site.example/from\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --compressed http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nAccept-Encoding: deflate, gzip, br, zstd\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -H 'Host: other.example' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: other.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sv http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "stderr": "> GET /hello HTTP/1.1\r\n> Host: site.example\r\n> User-Agent: curl/8.14.1\r\n> Accept: */*\r\n> \r\n< HTTP/1.1 200 OK\r\n< Server: cases\r\n< Content-Type: text/plain\r\n< Content-Length: 6\r\n< \r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sSv -d a=1 http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 3\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\na=1",
+   "stderr": "> POST /echo HTTP/1.1\r\n> Host: site.example\r\n> User-Agent: curl/8.14.1\r\n> Accept: */*\r\n> Content-Length: 3\r\n> Content-Type: application/x-www-form-urlencoded\r\n> \r\n< HTTP/1.1 200 OK\r\n< Server: cases\r\n< Content-Type: text/plain\r\n< Content-Length: 152\r\n< \r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -A '' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -H 'X-Nothing;' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nX-Nothing:\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -H 'Accept:' -H 'User-Agent:' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -H @none.txt http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -H: error encountered when reading a file\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl -sS -D none/head.txt http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (23) Failed writing received data to disk/application\n",
+   "status": 23
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: Failed to open none/head.txt\ncurl: (23) Failed writing received data to disk/application\n",
+   "status": 23
+  }
+ },
+ {
+  "script": "curl -D none/head.txt http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: Failed to open none/head.txt\ncurl: (23) Failed writing received data to disk/application\n",
+   "status": 23
+  }
+ },
+ {
+  "script": "curl -s -H 'x-lower:tight' -H 'X-Dup: 1' -H 'X-Dup: 2' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nx-lower:tight\r\nX-Dup: 1\r\nX-Dup: 2\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -H 'not a header' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -i http://site.example/interim",
+  "real": {
+   "stdout": "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\ndone\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -i http://site.example/folded",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nX-Folded: one\r\n  two\r\nContent-Length: 3\r\n\r\nok\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sI http://site.example/hello http://site.example/dated",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\nHTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nLast-Modified: Tue, 01 Dec 2026 10:00:00 GMT\r\nContent-Length: 6\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -D head.txt http://site.example/hello http://site.example/dated; cat head.txt",
+  "real": {
+   "stdout": "hello\ndated\nHTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\nHTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nLast-Modified: Tue, 01 Dec 2026 10:00:00 GMT\r\nContent-Length: 6\r\n\r\n",
+   "status": 0,
+   "changes": [
+    "file 5015f7574f3955d6 /tmp/w/head.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -d a=1 http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 3\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\na=1",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -d a=1 -d b=2 http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 7\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\na=1&b=2",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -d @b.txt http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 12\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\none twothree",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --data-binary @b.txt http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 15\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\none two\r\nthree\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --data-raw @b.txt http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 6\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n@b.txt",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --data-urlencode 'q=a b&c' --data-urlencode '=x=y' --data-urlencode 'plain text' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 26\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nq=a+b%26c&x%3Dy&plain+text",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --data-urlencode name@a.txt --data-urlencode @a.txt http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 36\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nname=alpha%0Abeta%0A&alpha%0Abeta%0A",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --json '{\"a\":1}' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --json @data.json --json ',' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: 23\r\n\r\n{\"name\":\"lamp\",\"n\":3}\n,",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -G -d q=1 -d 'r=2' 'http://site.example/echo?p=0'",
+  "real": {
+   "stdout": "GET /echo?p=0&q=1&r=2 HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --url-query 'q=a b' --url-query '+raw=%20' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo?q=a+b&raw=%20 HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -T a.txt http://site.example/echo",
+  "real": {
+   "stdout": "PUT /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 11\r\n\r\nalpha\nbeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -T a.txt http://site.example/echo/",
+  "real": {
+   "stdout": "PUT /echo/a.txt HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 11\r\n\r\nalpha\nbeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo piped | curl -s -T - http://site.example/echo",
+  "real": {
+   "stdout": "PUT /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\npiped\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "PUT /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\n\r\npiped\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo piped | curl -s -d @- http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 5\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\npiped",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -X DELETE http://site.example/echo",
+  "real": {
+   "stdout": "DELETE /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -X PATCH -d x=1 -H 'Content-Type: text/plain' http://site.example/echo",
+  "real": {
+   "stdout": "PATCH /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Type: text/plain\r\nContent-Length: 3\r\n\r\nx=1",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -d '' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 0\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -d @empty.txt http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 0\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -T empty.txt http://site.example/echo",
+  "real": {
+   "stdout": "PUT /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 0\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -G -d '' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -d @none.txt http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -d: error encountered when reading a file\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl -s -T none.txt http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: cannot open 'none.txt'\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl -T none.txt http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: cannot open 'none.txt'\ncurl: try 'curl --help' or 'curl --manual' for more information\ncurl: (26) Failed to open/read local data from file/application\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl -d @none.txt http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: Failed to open none.txt\ncurl: option -d: error encountered when reading a file\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl --url-query q=1 'http://site.example:x/echo'",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) Could not parse the URL, failed to set query\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl -d a=1 -T a.txt http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: You can only select one HTTP request method! You asked for both PUT \nWarning: (-T, --upload-file) and POST (-d, --data).\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -d a=1 -I http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: You can only select one HTTP request method! You asked for both POST \nWarning: (-d, --data) and HEAD (-I, --head).\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -d a=1 -F b=2 http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: You can only select one HTTP request method! You asked for both POST \nWarning: (-d, --data) and multipart formpost (-F, --form).\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -s -I -G -d q=1 http://site.example/hello",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -d '&a' -d '' -d b http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 5\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n&a&&b",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --data-binary @bin.dat http://site.example/echo | od -c | tail -4",
+  "real": {
+   "stdout": "0000200   w   w   -   f   o   r   m   -   u   r   l   e   n   c   o   d\n0000220   e   d  \\r  \\n  \\r  \\n   a  \\0   b 001 377  \\n 200   t   a   i\n0000240   l\n0000241\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -T '{a.txt,b.txt}' http://site.example/echo/",
+  "real": {
+   "stdout": "PUT /echo/a.txt HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 11\r\n\r\nalpha\nbeta\nPUT /echo/b.txt HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 15\r\n\r\none two\r\nthree\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -0 http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.0\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --request-target '*' -X OPTIONS http://site.example/echo -o /dev/null -w '%{http_code}\\n'",
+  "real": {
+   "stdout": "404\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F a=1 -F 'b=two words' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 254\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\ntwo words\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F f=@a.txt http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 203\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nalpha\nbeta\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'f=@a.txt;type=text/x;filename=other.txt' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 203\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"f\"; filename=\"other.txt\"\r\nContent-Type: text/x\r\n\r\nalpha\nbeta\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'f=<a.txt' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 159\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nalpha\nbeta\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'f=@pic.png' -F 'g=@a.txt;type=text/plain' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 347\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"f\"; filename=\"pic.png\"\r\nContent-Type: image/png\r\n\r\npic\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"g\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nalpha\nbeta\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'g=@bin.dat' http://site.example/echo | tail -c 65 | head -c 11 | od -c",
+  "real": {
+   "stdout": "0000000   a  \\0   b 001 377  \\n 200   t   a   i   l\n0000013\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'f=@a.txt,b.txt' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 576\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"f\"\r\nContent-Type: multipart/mixed; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nalpha\nbeta\n\r\n--BOUNDARY\r\nContent-Disposition: attachment; filename=\"b.txt\"\r\nContent-Type: text/plain\r\n\r\none two\r\nthree\n\r\n--BOUNDARY--\r\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --form-string 'a=@a.txt;type=x' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 161\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n@a.txt;type=x\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo piped | curl -s -F 'f=@-;filename=in.txt' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 199\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"f\"; filename=\"in.txt\"\r\nContent-Type: text/plain\r\n\r\npiped\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'a=1;headers=\"X-Part: yes\"' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 162\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\nX-Part: yes\r\n\r\n1\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F a= http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 148\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F f=@empty.txt http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 196\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"f\"; filename=\"empty.txt\"\r\nContent-Type: text/plain\r\n\r\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F a http://site.example/echo; echo $?",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "curl: option -F: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -F a http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: Illegally formatted input field\ncurl: option -F: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -F f=@none.txt http://site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (26) Failed to open/read local data from file/application\n",
+   "status": 26
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: (26) Failed to open/read local data from file/application: none.txt: No such file or directory\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl -s -F 'a=\"quoted; \\\"value\\\"\"' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 163\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nquoted; \"value\"\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'na\"me=1' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 155\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"na%22me\"\r\n\r\n1\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'a=1;type=application/json' -F '=nameless' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 275\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\nContent-Type: application/json\r\n\r\n1\r\n--BOUNDARY\r\nContent-Disposition: form-data\r\n\r\nnameless\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -F 'a=1;odd=2' http://site.example/echo -s",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 149\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--BOUNDARY--\r\n",
+   "stderr": "Warning: skip unknown form field: odd=2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F 'a=long;encoder=base64' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 191\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"a\"\r\nContent-Transfer-Encoding: base64\r\n\r\nbG9uZw==\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F '=(;type=multipart/alternative' -F '=one' -F '=two;type=text/html' -F '=)' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 423\r\nContent-Type: multipart/form-data; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: form-data\r\nContent-Type: multipart/alternative; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\n\r\none\r\n--BOUNDARY\r\nContent-Type: text/html\r\n\r\ntwo\r\n--BOUNDARY--\r\n\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -F a=1 -H 'Content-Type: multipart/mixed' http://site.example/echo",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 150\r\nContent-Type: multipart/mixed; boundary=BOUNDARY\r\n\r\n--BOUNDARY\r\nContent-Disposition: attachment; name=\"a\"\r\n\r\n1\r\n--BOUNDARY--\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -u ann:secret http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAuthorization: Basic YW5uOnNlY3JldA==\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://ann:secret@site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAuthorization: Basic YW5uOnNlY3JldA==\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --oauth2-bearer token http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAuthorization: Bearer token\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -u ann:secret 'http://site.example/redirect/302?to=/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAuthorization: Basic YW5uOnNlY3JldA==\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -u ann:secret 'http://site.example/redirect/302?to=http://other.example/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: other.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL --location-trusted -u ann:secret 'http://site.example/redirect/302?to=http://other.example/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: other.example\r\nAuthorization: Basic YW5uOnNlY3JldA==\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -H 'Authorization: mine' 'http://site.example/redirect/302?to=http://other.example/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: other.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -u ann: http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAuthorization: Basic YW5uOg==\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -u ann http://site.example/echo < /dev/null",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAuthorization: Basic YW5uOg==\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "stderr": "Enter host password for user 'ann':\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: option -u: there is no terminal here to ask for the password. Write it after a colon, -u name:password, or -u name: for none\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --disallow-username-in-url http://ann:secret@site.example/echo",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (67) URL rejected: Credentials was passed in the URL when prohibited\n",
+   "status": 67
+  }
+ },
+ {
+  "script": "curl -s -u ann:other http://bob:s%40c@site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nAuthorization: Basic YW5uOm90aGVy\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -H 'Authorization: mine' 'http://site.example/redirect/302?to=https://site.example/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -b 'a=1; b=2' http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: a=1; b=2\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -b jar.txt http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: wide=yes; kept=from-file\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -b jar.txt https://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: safe=only-https; wide=yes; kept=from-file\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -b jar.txt http://www.site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: www.site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: wide=yes\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c out.txt 'http://site.example/cookie/x?set=a%3D1&set=b%3D2%3B%20Path%3D/%3B%20HttpOnly'; cat out.txt",
+  "real": {
+   "stdout": "cookie: \n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\n#HttpOnly_site.example\tFALSE\t/\tFALSE\t0\tb\t2\nsite.example\tFALSE\t/cookie/\tFALSE\t0\ta\t1\n",
+   "status": 0,
+   "changes": [
+    "file 658be517d9059f21 /tmp/w/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -c out.txt 'http://site.example/cookie?set=a%3D1' && curl -s -b out.txt http://site.example/echo",
+  "real": {
+   "stdout": "cookie: \nGET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: a=1\r\n\r\n",
+   "status": 0,
+   "changes": [
+    "file 6df720af23661ba1 /tmp/w/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -sL -b '' 'http://site.example/redirect/302?to=/echo&cookie=a%3D1'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Domain%3Dsite.example%3B%20Secure'",
+  "real": {
+   "stdout": "cookie: \n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c - 'https://site.example/cookie?set=a%3D1%3B%20Domain%3Dsite.example%3B%20Secure'",
+  "real": {
+   "stdout": "cookie: \n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\n.site.example\tTRUE\t/\tTRUE\t0\ta\t1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c out.txt http://site.example/hello; cat out.txt",
+  "real": {
+   "stdout": "hello\n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\n",
+   "status": 0,
+   "changes": [
+    "file 46b05971e8b9b8f7 /tmp/w/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -b none.txt http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Domain%3Dother.example'",
+  "real": {
+   "stdout": "cookie: \n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Domain%3Dexample'",
+  "real": {
+   "stdout": "cookie: \n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -b jar.txt -j http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: wide=yes\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -b jar.txt -b extra=1 http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: wide=yes; kept=from-file; extra=1\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c - 'http://site.example/cookie/deep/x?set=a%3D1&set=a%3D2&set=c%3D%22q%22'",
+  "real": {
+   "stdout": "cookie: \n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\nsite.example\tFALSE\t/cookie/deep/\tFALSE\t0\tc\t\"q\"\nsite.example\tFALSE\t/cookie/deep/\tFALSE\t0\ta\t2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Max-Age%3D0&set=__Host-b%3D1'",
+  "real": {
+   "stdout": "cookie: \n# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by libcurl! Edit at your own risk.\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -b a=1 'http://site.example/redirect/302?to=http://other.example/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: other.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nCookie: a=1\r\n\r\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: other.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -c none/out.txt http://site.example/hello; echo $?",
+  "real": {
+   "stdout": "hello\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/redirect/302?to=/hello'",
+  "real": {
+   "stdout": "moved\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL 'http://site.example/redirect/302?to=/hello'",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sLi 'http://site.example/redirect/301?to=hello'",
+  "real": {
+   "stdout": "HTTP/1.1 301 Moved\r\nServer: cases\r\nContent-Type: text/plain\r\nLocation: hello\r\nContent-Length: 6\r\n\r\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "curl -sL -d a=1 'http://site.example/redirect/302?to=/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -d a=1 'http://site.example/redirect/307?to=/echo'",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 3\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\na=1",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -d a=1 'http://site.example/redirect/303?to=/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL --post301 -d a=1 'http://site.example/redirect/301?to=/echo'",
+  "real": {
+   "stdout": "POST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 3\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\na=1",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -T a.txt 'http://site.example/redirect/308?to=/echo'",
+  "real": {
+   "stdout": "PUT /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 11\r\n\r\nalpha\nbeta\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -e ';auto' 'http://site.example/redirect/302?to=/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nReferer: http://site.example/redirect/302?to=/echo\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -X DELETE 'http://site.example/redirect/302?to=/echo'",
+  "real": {
+   "stdout": "DELETE /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sLI 'http://site.example/redirect/302?to=/hello'",
+  "real": {
+   "stdout": "HTTP/1.1 302 Moved\r\nServer: cases\r\nContent-Type: text/plain\r\nLocation: /hello\r\nContent-Length: 6\r\n\r\nHTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL 'http://site.example/redirect/302?to=https://site.example/hello'",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/redirect/302?to='",
+  "real": {
+   "stdout": "moved\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -L --max-redirs 2 http://site.example/circle",
+  "real": {
+   "stdout": "",
+   "stderr": "\n\n\ncurl: (47) Maximum (2) redirects followed\n",
+   "status": 47
+  }
+ },
+ {
+  "script": "curl -L --max-redirs 0 'http://site.example/redirect/302?to=/hello'",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (47) Maximum (0) redirects followed\n",
+   "status": 47
+  }
+ },
+ {
+  "script": "curl -sSL 'http://site.example/redirect/302?to=ftp://site.example/x'; echo $?",
+  "real": {
+   "stdout": "7\n",
+   "stderr": "curl: (7) Failed to connect to site.example port 21 after N ms: Could not connect to server\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "1\n",
+   "stderr": "curl: (1) Protocol \"ftp\" not supported (in redirect). Only http:// and https:// are here\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -L --proto-redir =https 'http://site.example/redirect/302?to=http://site.example/hello'",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (1) Protocol \"http\" disabled (in redirect)\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "curl -sL 'http://site.example/redirect/302?to=/pages/a%20b'",
+  "real": {
+   "stdout": "page a%20b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL 'http://site.example/redirect/302?to=//other.example/echo'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: other.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL 'http://site.example/pages/../redirect/302?to=../echo?x'",
+  "real": {
+   "stdout": "GET /echo?x HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo piped | curl -sSL -T - 'http://site.example/redirect/307?to=/echo'; echo $?",
+  "real": {
+   "stdout": "65\n",
+   "stderr": "curl: (65) seek callback returned error 2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL 'http://site.example/redirect/302?to=/echo' -o got.txt -w '%{num_redirects} %{url_effective}\\n'",
+  "real": {
+   "stdout": "1 http://site.example/echo\n",
+   "status": 0,
+   "changes": [
+    "file 69287ab9bd07048f /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -r 0-3 http://site.example/range",
+  "real": {
+   "stdout": "0123",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -r 5- http://site.example/range",
+  "real": {
+   "stdout": "56789",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -r -3 http://site.example/range",
+  "real": {
+   "stdout": "789",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -C - -o half.txt http://site.example/range; cat half.txt",
+  "real": {
+   "stdout": "0123456789",
+   "status": 0,
+   "changes": [
+    "file 84d89877f0d4041e /tmp/w/half.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -C 7 http://site.example/range",
+  "real": {
+   "stdout": "789",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -z '2026-12-01 10:00:00 UTC' http://site.example/dated; echo $?",
+  "real": {
+   "stdout": "dated\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -z '2020-01-01' http://site.example/dated",
+  "real": {
+   "stdout": "dated\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --etag-save tag.txt http://site.example/etag; cat tag.txt; curl -s --etag-compare tag.txt -w '%{http_code}\\n' http://site.example/etag",
+  "real": {
+   "stdout": "tagged\n\"v1\"\n304\n",
+   "status": 0,
+   "changes": [
+    "file 17860995ca253954 /tmp/w/tag.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -sS --max-filesize 100 http://site.example/size/50 | wc -c",
+  "real": {
+   "stdout": "50\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS --max-filesize 10 http://site.example/size/50; echo $?",
+  "real": {
+   "stdout": "63\n",
+   "stderr": "curl: (63) Maximum file size exceeded\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS --max-filesize 3 http://site.example/chunked; echo $?",
+  "real": {
+   "stdout": "one63\n",
+   "stderr": "curl: (63) Exceeded the maximum allowed file size (3) with 3 bytes\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS -C - -o half.txt 'http://site.example/range?not'; echo $?; cat half.txt",
+  "real": {
+   "stdout": "33\n01234",
+   "stderr": "curl: (33) HTTP server does not seem to support byte ranges. Cannot resume.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS -r 0-1 -C 5 http://site.example/range",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -C: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: --continue-at is mutually exclusive with --range\ncurl: option -C: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -r 0-1 -C 5 http://site.example/range",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: --continue-at is mutually exclusive with --range\ncurl: option -C: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -s -r 5 http://site.example/range",
+  "real": {
+   "stdout": "56789",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -C 10 http://site.example/range; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -z a.txt http://site.example/dated -o /dev/null -w '%{http_code}\\n'",
+  "real": {
+   "stdout": "304\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -z nonsense http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -z nonsense http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "stderr": "Warning: Failed to get filetime: No such file or directory\nWarning: Illegal date format for -z, --time-cond (and not a filename). \nWarning: Disabling time condition. See curl_getdate(3) for valid date syntax.\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --etag-compare none.txt http://site.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nIf-None-Match: \"\"\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --compressed 'http://site.example/packed/gzip?text=some+text%0A'",
+  "real": {
+   "stdout": "some text\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --compressed 'http://site.example/packed/deflate?text=some+text%0A'",
+  "real": {
+   "stdout": "some text\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --compressed 'http://site.example/packed/bare-deflate?text=some+text%0A'",
+  "real": {
+   "stdout": "some text\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --compressed 'http://site.example/packed/br?text=some+text%0A'",
+  "real": {
+   "stdout": "some text\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --compressed 'http://site.example/packed/zstd?text=some+text%0A'",
+  "real": {
+   "stdout": "some text\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/packed/gzip?text=some+text%0A' | gzip -d",
+  "real": {
+   "stdout": "some text\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example/chunked",
+  "real": {
+   "stdout": "one\ntwo!\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example/unsized",
+  "real": {
+   "stdout": "until the end\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s https://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -f http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl http://site.example/nothing",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (52) Empty reply from server\n",
+   "status": 52
+  }
+ },
+ {
+  "script": "curl -s --compressed 'http://site.example/packed/identity?text='",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -f http://site.example/status/404",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (22) The requested URL returned error: 404\n",
+   "status": 22
+  }
+ },
+ {
+  "script": "curl -s -f http://site.example/status/500; echo $?",
+  "real": {
+   "stdout": "22\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS --fail-with-body http://site.example/status/404; echo $?",
+  "real": {
+   "stdout": "status 404\n22\n",
+   "stderr": "curl: (22) The requested URL returned error: 404\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl http://nowhere.example/",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (6) Could not resolve host: nowhere.example\n",
+   "status": 6
+  }
+ },
+ {
+  "script": "curl http://site.example:81/",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (7) Failed to connect to site.example port 81 after N ms: Could not connect to server\n",
+   "status": 7
+  }
+ },
+ {
+  "script": "curl -sS http://site.example/short; echo $?",
+  "real": {
+   "stdout": "short18\n",
+   "stderr": "curl: (18) end of response with 15 bytes missing\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS http://site.example/chunk-cut; echo $?",
+  "real": {
+   "stdout": "one\ntwo\n18\n",
+   "stderr": "curl: (18) transfer closed with outstanding read data remaining\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS http://site.example/chunk-bad; echo $?",
+  "real": {
+   "stdout": "56\n",
+   "stderr": "curl: (56) chunk hex-length char not a hex digit: 0x7a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS http://site.example/garbage; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "stderr": "curl: (1) Received HTTP/0.9 when not allowed\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS http://site.example/colonless; echo $?",
+  "real": {
+   "stdout": "8\n",
+   "stderr": "curl: (8) Header without colon\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS http://site.example/head-long; echo $?",
+  "real": {
+   "stdout": "56\n",
+   "stderr": "curl: (56) Too large response headers: 308067 > 307200\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS --compressed http://site.example/claimed/gzip; echo $?",
+  "real": {
+   "stdout": "61\n",
+   "stderr": "curl: (61) Error while processing content unencoding: incorrect header check\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS --compressed http://site.example/claimed/odd; echo $?",
+  "real": {
+   "stdout": "61\n",
+   "stderr": "curl: (61) Unrecognized content encoding type. libcurl understands deflate, gzip, br, zstd content encodings.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl https://wrong.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (60) SSL: no alternative certificate subject name matches target hostname 'wrong.example'\nMore details here: https://curl.se/docs/sslcerts.html\n\ncurl failed to verify the legitimacy of the server and therefore could not\nestablish a secure connection to it. To learn more about this situation and\nhow to fix it, please visit the webpage mentioned above.\n",
+   "status": 60
+  }
+ },
+ {
+  "script": "curl https://expired.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (60) SSL certificate problem: certificate has expired\nMore details here: https://curl.se/docs/sslcerts.html\n\ncurl failed to verify the legitimacy of the server and therefore could not\nestablish a secure connection to it. To learn more about this situation and\nhow to fix it, please visit the webpage mentioned above.\n",
+   "status": 60
+  }
+ },
+ {
+  "script": "curl https://stranger.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (60) SSL certificate problem: unable to get local issuer certificate\nMore details here: https://curl.se/docs/sslcerts.html\n\ncurl failed to verify the legitimacy of the server and therefore could not\nestablish a secure connection to it. To learn more about this situation and\nhow to fix it, please visit the webpage mentioned above.\n",
+   "status": 60
+  }
+ },
+ {
+  "script": "curl https://site.example:80/hello -sS; echo $?",
+  "real": {
+   "stdout": "35\n",
+   "stderr": "curl: (35) TLS connect error: error:0A000126:SSL routines::unexpected eof while reading\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "35\n",
+   "stderr": "curl: (35) TLS connect error: unexpected eof while reading\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS -m 1 http://site.example/hang; echo $?",
+  "real": {
+   "stdout": "28\n",
+   "stderr": "curl: (28) Operation timed out after N milliseconds with 0 bytes received\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS -m 1 http://site.example/stall; echo $?",
+  "real": {
+   "stdout": "first28\n",
+   "stderr": "curl: (28) Operation timed out after N milliseconds with 5 out of 10 bytes received\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --raw http://site.example/chunked",
+  "real": {
+   "stdout": "4\r\none\n\r\n5;name=x\r\ntwo!\n\r\n0\r\nX-Trailer: end\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --ignore-content-length http://site.example/short; echo $?",
+  "real": {
+   "stdout": "short0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --compressed http://site.example/torn/gzip | wc -c",
+  "real": {
+   "stdout": "14\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example/status/404",
+  "real": {
+   "stdout": "status 404\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example/bad-length; echo $?",
+  "real": {
+   "stdout": "8\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -o /dev/null -w '%{http_code}\\n' http://site.example/hello",
+  "real": {
+   "stdout": "200\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '\\n%{response_code} %{content_type} %{size_download} %{size_header} %{num_headers} %{scheme} %{method} %{http_version}\\n' http://site.example/headers",
+  "real": {
+   "stdout": "ok\n\n200 application/json; charset=utf-8 3 177 9 http GET 1.1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -o got.txt -w '%{filename_effective} %{url} %{url_effective} %{urlnum} %{exitcode} %{errormsg}\\n' http://site.example/hello",
+  "real": {
+   "stdout": "got.txt http://site.example/hello http://site.example/hello 0 0 \n",
+   "status": 0,
+   "changes": [
+    "file 5891b5b522d5df08 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -w '%header{x-many} %header{X-ONE} [%header{none}]\\n' http://site.example/headers",
+  "real": {
+   "stdout": "ok\na 1 []\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{header_json}\\n' http://site.example/headers",
+  "real": {
+   "stdout": "ok\n{\"server\":[\"cases\"],\n\"content-type\":[\"application/json; charset=utf-8\"],\n\"x-one\":[\"1\"],\n\"x-two\":[\"two words\"],\n\"x-many\":[\"a\",\"b\"],\n\"x-quote\":[\"\\\"q\\\"\\\\\"],\n\"x-empty\":[\"\"],\n\"content-length\":[\"3\"]\n}\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{redirect_url}\\n' 'http://site.example/redirect/302?to=/hello'",
+  "real": {
+   "stdout": "moved\nhttp://site.example/hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{stderr}to stderr\\n%{stdout}to stdout\\n' http://site.example/hello",
+  "real": {
+   "stdout": "hello\nto stdout\n",
+   "stderr": "to stderr\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%output{facts.txt}%{http_code}\\n%output{>>facts.txt}more\\n' http://site.example/hello; cat facts.txt",
+  "real": {
+   "stdout": "hello\n200\nmore\n",
+   "status": 0,
+   "changes": [
+    "file a898668f592b73d3 /tmp/w/facts.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -w '%{url.host} %{url.port} %{url.path} %{url.query} %{url.scheme} %{url.user} %{url.fragment}\\n' 'http://ann:x@site.example/echo?q=1#part' -o /dev/null",
+  "real": {
+   "stdout": "site.example 80 /echo q=1 http ann part\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{remote_ip} %{remote_port} %{num_connects} %{num_redirects} %{num_retries}\\n' http://site.example/hello",
+  "real": {
+   "stdout": "hello\n127.0.0.1 80 1 0 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{size_upload} %{size_request}\\n' -d abc -o /dev/null http://site.example/hello",
+  "real": {
+   "stdout": "3 153\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sL -w '%{size_header} %{size_request} %{size_download} %{num_redirects} %{num_headers}\\n' 'http://site.example/redirect/302?to=/hello'",
+  "real": {
+   "stdout": "hello\n179 179 6 1 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '' http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{nothing}\\n' http://site.example/hello",
+  "real": {
+   "stdout": "hello\n\n",
+   "stderr": "curl: unknown --write-out variable: 'nothing'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{onerror}failed %{exitcode}: %{errormsg}\\n' http://nowhere.example/",
+  "real": {
+   "stdout": "failed 6: Could not resolve host: nowhere.example\n",
+   "status": 6
+  }
+ },
+ {
+  "script": "curl -s -w '%{http_code} %{exitcode}\\n' http://site.example:81/; echo $?",
+  "real": {
+   "stdout": "000 7\n7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w @none.txt http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -w: error encountered when reading a file\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl -s -w '%% \\t|\\n \\q %x %{http_code' http://site.example/hello",
+  "real": {
+   "stdout": "hello\n% \t|\n \\q %x %{http_code",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{onerror}not said' http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{certs}%{num_certs} %{http_connect} %{ssl_verify_result} %{proxy_used}\\n' http://site.example/hello",
+  "real": {
+   "stdout": "hello\n0 000 0 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -w '%{referer}|%{ftp_entry_path}|%{urle.path}\\n' -e there http://site.example/hello",
+  "real": {
+   "stdout": "hello\nthere||/hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --retry 3 http://site.example/flaky/2",
+  "real": {
+   "stdout": "busy\nbusy\nwell\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl --retry 2 http://site.example/flaky/1",
+  "real": {
+   "stdout": "busy\nwell\n",
+   "stderr": "\nWarning: Problem : HTTP error. Will retry in 1 second. 2 retries left.\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --retry 2 --retry-delay 1 http://site.example/flaky/1 -o got.txt -w '%{num_retries}\\n'; cat got.txt",
+  "real": {
+   "stdout": "1\nwell\n",
+   "status": 0,
+   "changes": [
+    "file 718bdcfd1af83d31 /tmp/w/got.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl --retry 1 --retry-connrefused --retry-delay 1 http://site.example:81/",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (7) Failed to connect to site.example port 81 after N ms: Could not connect to server\nWarning: Problem : connection refused. Will retry in 1 second. 1 retry left.\n\ncurl: (7) Failed to connect to site.example port 81 after N ms: Could not connect to server\n",
+   "status": 7
+  }
+ },
+ {
+  "script": "curl -sS --retry 1 --retry-all-errors --retry-delay 1 http://site.example/short",
+  "real": {
+   "stdout": "shortshort",
+   "stderr": "curl: (18) end of response with 15 bytes missing\ncurl: (18) end of response with 15 bytes missing\n",
+   "status": 18
+  }
+ },
+ {
+  "script": "curl -s --retry 1 --retry-delay 1 http://site.example/flaky/5; echo $?",
+  "real": {
+   "stdout": "busy\nbusy\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sS -f --retry 1 --retry-delay 1 http://site.example/flaky/5; echo $?",
+  "real": {
+   "stdout": "22\n",
+   "stderr": "curl: (22) The requested URL returned error: 503\ncurl: (22) The requested URL returned error: 503\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl --retry x http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --retry: expected a proper numerical parameter\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --retry 1 'http://site.example/flaky/1?after=2'",
+  "real": {
+   "stdout": "busy\nwell\n",
+   "stderr": "\nWarning: Problem : HTTP error. Will retry in 2 seconds. 1 retry left.\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl --retry 1 --retry-max-time 1 'http://site.example/flaky/1?after=5'",
+  "real": {
+   "stdout": "busy\n",
+   "stderr": "\nWarning: The Retry-After: time would make this command line exceed the maximum \nWarning: allowed time for retries.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --retry 2 http://site.example/status/404",
+  "real": {
+   "stdout": "status 404\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --retry 0 http://site.example/flaky/1",
+  "real": {
+   "stdout": "busy\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/[1-3]'",
+  "real": {
+   "stdout": "page 1\npage 2\npage 3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/{one,two}'",
+  "real": {
+   "stdout": "page one\npage two\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/{a,b}-[01-03:2]' -o 'got_#1_#2.txt'; cat got_*",
+  "real": {
+   "stdout": "page a-01\npage a-03\npage b-01\npage b-03\n",
+   "status": 0,
+   "changes": [
+    "file 7b2b2ce99b1d5a76 /tmp/w/got_a_01.txt",
+    "file e3f82b1a9a6b49e7 /tmp/w/got_a_03.txt",
+    "file c6b34e971a5860b6 /tmp/w/got_b_01.txt",
+    "file 96ecc1f5c661a2b2 /tmp/w/got_b_03.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/[a-c]'",
+  "real": {
+   "stdout": "page a\npage b\npage c\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -g 'http://site.example/pages/{x}[1]'",
+  "real": {
+   "stdout": "page {x}[1]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/{one,two}' --remote-name-all; cat one two",
+  "real": {
+   "stdout": "page one\npage two\n",
+   "stderr": "cat: one: No such file or directory\ncat: two: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "curl 'http://site.example/pages/{}'",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) empty string within braces in URL position 28:\nhttp://site.example/pages/{}\n                           ^\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl 'http://site.example/pages/[1-'",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) bad range in URL position 30:\nhttp://site.example/pages/[1-\n                             ^\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl 'http://site.example/pages/{a,b'",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) unmatched brace in URL position 27:\nhttp://site.example/pages/{a,b\n                          ^\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl 'http://site.example/pages/[3-1]'",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) bad range in URL position 32:\nhttp://site.example/pages/[3-1]\n                               ^\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl 'http://site.example/pages/x]'",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) unmatched close brace/bracket in URL position 28:\nhttp://site.example/pages/x]\n                           ^\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/\\[1\\]'",
+  "real": {
+   "stdout": "page [1]\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/{a,b}' -o 'got_#3.txt'; ls",
+  "real": {
+   "stdout": "a.txt\nb.txt\nbin.dat\ndata.json\ndir\nempty.txt\ngot_#3.txt\nhalf.txt\nheaders.txt\njar.txt\nold.txt\noptions.conf\npic.png\nurls.txt\n",
+   "status": 0,
+   "changes": [
+    "file d0ae0039d3c63059 /tmp/w/got_#3.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/pages/{,x}'",
+  "real": {
+   "stdout": "page \npage x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example/pages/1 --next -s -d a=1 http://site.example/echo",
+  "real": {
+   "stdout": "page 1\nPOST /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\nContent-Length: 3\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\na=1",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -K options.conf",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: from config\r\nAccept: */*\r\nX-Config: yes\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --url http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --url @urls.txt; ls",
+  "real": {
+   "stdout": "a.txt\nb.txt\nbin.dat\ndata.json\ndir\nempty.txt\nhalf.txt\nheaders.txt\njar.txt\nold.txt\none\noptions.conf\npic.png\ntwo\nurls.txt\n",
+   "status": 0,
+   "changes": [
+    "file fce5aec33b55493e /tmp/w/one",
+    "file 23d378b2fe477417 /tmp/w/two"
+   ]
+  }
+ },
+ {
+  "script": "curl -s -X GET http://site.example/hello --http1.1 -4 -N --tcp-nodelay --no-keepalive",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -- http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'url=http://site.example/hello\\nsilent\\n' | curl -K -",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "g() { curl -sL -m 30 \"$1\" -o \"$2\"; }; g 'http://site.example/redirect/302?to=/pages/a' a.html & g http://site.example/pages/b b.html & wait; cat a.html b.html",
+  "real": {
+   "stdout": "page a\npage b\n",
+   "status": 0,
+   "changes": [
+    "file 7558cc1c3643d5a0 /tmp/w/a.html",
+    "file d0ae0039d3c63059 /tmp/w/b.html"
+   ]
+  }
+ },
+ {
+  "script": "curl -s --path-as-is http://site.example/a/../echo",
+  "real": {
+   "stdout": "no such page\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example/a/../echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --stderr said.txt -S http://nowhere.example/; cat said.txt",
+  "real": {
+   "stdout": "curl: (6) Could not resolve host: nowhere.example\n",
+   "status": 0,
+   "changes": [
+    "file 5e031266a3db859a /tmp/w/said.txt"
+   ]
+  }
+ },
+ {
+  "script": "curl -sS --no-silent http://nowhere.example/",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (6) Could not resolve host: nowhere.example\n",
+   "status": 6
+  }
+ },
+ {
+  "script": "curl",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl ''",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option : blank argument where content is expected\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -s -o ''  http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -o: blank argument where content is expected\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -s",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (2) no URL specified\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --none http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --none: is unknown\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --max-tim 3 http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --max-tim: is unknown\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: option --max-tim: is unknown. The nearest is --max-time\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -m",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -m: requires parameter\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -K none.conf http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: cannot read config from 'none.conf'\ncurl: option -K: error encountered when reading a file\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl --stderr none/said.txt http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "stderr": "Warning: Warning: Failed to open none/said.txt\n\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "hello\n",
+   "stderr": "Warning: Failed to open none/said.txt\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl --etag-save none/tag.txt http://site.example/etag",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: Failed creating file for saving etags: \"none/tag.txt\". Skip this \nWarning: transfer\ncurl: no transfer performed\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl --url @none.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --url: error encountered when reading a file\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 26
+  }
+ },
+ {
+  "script": "curl http://site.example/hello --next",
+  "real": {
+   "stdout": "hello\n",
+   "stderr": "\ncurl: (2) no URL specified\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --next http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: missing URL before --next\ncurl: option --next: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -sm",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -sm: requires parameter\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --max-redirs -5 http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --max-redirs: expected a proper numerical parameter\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --retry -1 http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --retry: expected a positive numerical parameter\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --no-max-time 3 http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --no-max-time: the given option cannot be reversed with a --no- prefix\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -s -m1x http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s -m 2.5 --connect-timeout 1.x http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option --connect-timeout: too large number\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl --proto ftp-x http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "stderr": "Warning: unrecognized protocol 'ftp-x'\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl --proto =https http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (1) Protocol \"http\" disabled\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "curl --max-filesize 3x http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "Warning: unsupported max-filesize unit. Use G, M, K or B\ncurl: option --max-filesize: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -m x http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: option -m: expected a proper numerical parameter\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl http://site.example/a b",
+  "real": {
+   "stdout": "no such page\n",
+   "stderr": "\ncurl: (6) Could not resolve host: b\n",
+   "status": 6
+  }
+ },
+ {
+  "script": "curl 'http://site.example/a b'",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) URL rejected: Malformed input to a URL function\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl ftp://site.example/x",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (7) Failed to connect to site.example port 21 after N ms: Could not connect to server\n",
+   "status": 7
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: (1) Protocol \"ftp\" not supported. Only http:// and https:// are here\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "curl odd://site.example/x",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (1) Protocol \"odd\" not supported\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: (1) Protocol \"odd\" not supported. Only http:// and https:// are here\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "curl http://site.example:99999/",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (3) URL rejected: Port number was not a decimal number between 0 and 65535\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "curl http:///x",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (6) Could not resolve host: x\n",
+   "status": 6
+  }
+ },
+ {
+  "script": "curl -f --fail-with-body http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: You must select either --fail or --fail-with-body, not both.\ncurl: option --fail-with-body: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -k https://stranger.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "stderr": "\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: option -k: certificates are always checked here, and a good one needs no option. Leave it out\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -x http://site.example:3128 http://site.example/hello",
+  "real": {
+   "stdout": "",
+   "stderr": "\ncurl: (7) Failed to connect to site.example port 3128 after N ms: Could not connect to server\n",
+   "status": 7
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "curl: option -x: there is no proxy to choose here: the network's exit is the way out. Leave it out\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -s HTTP://SITE.example/echo",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: SITE.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://site.example?x=1",
+  "real": {
+   "stdout": "no such page\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s 'http://site.example/echo#part'",
+  "real": {
+   "stdout": "GET /echo HTTP/1.1\r\nHost: site.example\r\nUser-Agent: curl/8.14.1\r\nAccept: */*\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s http://0x7f.1/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -s --no-verbose --no-fail http://site.example/hello",
+  "real": {
+   "stdout": "hello\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sX HEAD http://site.example/hello -m 2 -i",
+  "real": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\n",
+   "status": 28
+  },
+  "ours": {
+   "stdout": "HTTP/1.1 200 OK\r\nServer: cases\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sZ http://site.example/pages/a http://site.example/pages/b -o a.out -o b.out; cat a.out b.out",
+  "real": {
+   "stdout": "page a\npage b\n",
+   "status": 0,
+   "changes": [
+    "file 7558cc1c3643d5a0 /tmp/w/a.out",
+    "file d0ae0039d3c63059 /tmp/w/b.out"
+   ]
+  }
+ },
+ {
+  "script": "curl -sZ --parallel-max 1 'http://site.example/pages/[1-5]' | sort",
+  "real": {
+   "stdout": "page 1\npage 2\npage 3\npage 4\npage 5\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "curl -sZ http://site.example/pages/a -o a.out http://nowhere.example/ -o b.out; ls",
+  "real": {
+   "stdout": "a.out\na.txt\nb.txt\nbin.dat\ndata.json\ndir\nempty.txt\nhalf.txt\nheaders.txt\njar.txt\nold.txt\noptions.conf\npic.png\nurls.txt\n",
+   "status": 0,
+   "changes": [
+    "file 7558cc1c3643d5a0 /tmp/w/a.out"
+   ]
+  }
+ },
+ {
+  "script": "curl -Z",
+  "real": {
+   "stdout": "",
+   "stderr": "curl: (2) no URL specified\ncurl: try 'curl --help' or 'curl --manual' for more information\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "curl -sZ --fail-early -f http://site.example/status/404; echo $?",
+  "real": {
+   "stdout": "22\n",
+   "status": 0
+  }
+ }
+]

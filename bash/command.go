@@ -177,6 +177,10 @@ func (self *Call) openInput(ctx context.Context, name string) (io.ReadCloser, er
 }
 
 // Opens a file, or one of the call's own streams by its device's name.
+func (self *Call) OpenStream(ctx context.Context, name string, flag int) (File, error) {
+	return self.openStream(ctx, name, flag)
+}
+
 func (self *Call) openStream(ctx context.Context, name string, flag int) (File, error) {
 	if name == "" {
 		return nil, pathError("open", name, fs.ErrNotExist)

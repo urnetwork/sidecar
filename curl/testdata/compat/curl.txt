@@ -1,0 +1,369 @@
+# What curl does over HTTP and HTTPS, against the server of package curl/compat. Its paths say what they answer: /echo gives
+# back the request, /status/404 that status, /redirect/302?to=... a redirect. Files are those of tree.sh.
+
+## output
+normal: curl http://site.example/hello
+normal: curl -s site.example/hello
+normal: curl -sS http://site.example/hello -o got.txt && cat got.txt
+normal: curl -sO http://site.example/pages/one.txt; cat one.txt
+normal: curl -sSLo got.txt http://site.example/hello
+normal: curl -s http://site.example/hello http://site.example/pages/x
+normal: curl -s http://site.example/hello -o a.out http://site.example/pages/x -o b.out; cat a.out b.out
+normal: curl -s --output-dir made --create-dirs -o in/got.txt http://site.example/hello; cat made/in/got.txt
+normal: curl -s -o - http://site.example/hello
+normal: curl -s -OJ 'http://site.example/named/x?as=attachment;filename="given.txt"'; cat given.txt
+normal: curl -s -OJi 'http://site.example/named/x?as=attachment;filename=given.txt'; cat given.txt
+normal: curl -s --remote-name-all http://site.example/pages/p1 http://site.example/pages/p2; cat p1 p2
+normal: curl -s -R -o got.txt http://site.example/dated; date -u -r got.txt +%s
+normal: curl -s http://site.example/hello > got.txt; cat got.txt
+normal: curl -s --skip-existing -o a.txt http://site.example/hello; cat a.txt
+normal: curl -s --no-clobber -o a.txt http://site.example/hello; cat a.txt a.txt.1
+empty: curl -s -o got.txt http://site.example/size/0; echo $?; cat got.txt
+empty: curl -s http://site.example/size/0
+empty: curl -s -o got.txt http://site.example/status/204; echo $?
+error: curl -s -o none/got.txt http://site.example/hello; echo $?
+error: curl -o none/got.txt http://site.example/hello
+error: curl -sS -o dir http://site.example/hello; echo $?
+error: curl http://site.example/hello -o a.out -o b.out
+error: curl -s -OJ 'http://site.example/named/x?as=attachment;filename=a.txt'; echo $?; cat a.txt
+error: curl --create-dirs -o a.txt/got.txt http://site.example/hello
+error: curl -C 3 -o none/got.txt http://site.example/range
+error: curl -o 'http' -O
+corner: curl -sO http://site.example/; echo $?; ls
+corner: curl -O http://site.example/pages/folder/
+corner: curl -s -OJ 'http://site.example/named/x?as=attachment;filename="../up/../../evil.txt"'; ls
+corner: curl -s -O 'http://site.example/pages/with?query=1'; ls
+corner: curl -s -o got.txt http://site.example/size/200000; wc -c got.txt
+corner: curl -s --remove-on-error -o got.txt http://site.example/short; echo $?; ls
+
+## headers
+normal: curl -si http://site.example/headers
+normal: curl -sI http://site.example/hello
+normal: curl -s -D head.txt http://site.example/headers; cat head.txt
+normal: curl -s -D - http://site.example/headers
+normal: curl -s -H 'X-One: 1' -H 'Accept: text/html' http://site.example/echo
+normal: curl -s -H @headers.txt http://site.example/echo
+normal: curl -s -A tester/1 -e http://site.example/from http://site.example/echo
+normal: curl -s --compressed http://site.example/echo
+normal: curl -s -H 'Host: other.example' http://site.example/echo
+normal: curl -sv http://site.example/hello
+normal: curl -sSv -d a=1 http://site.example/echo
+empty: curl -s -A '' http://site.example/echo
+empty: curl -s -H 'X-Nothing;' http://site.example/echo
+empty: curl -s -H 'Accept:' -H 'User-Agent:' http://site.example/echo
+error: curl -s -H @none.txt http://site.example/echo
+error: curl -sS -D none/head.txt http://site.example/hello
+differs: with -S ours says what curl says without -s: which file
+error: curl -D none/head.txt http://site.example/hello
+corner: curl -s -H 'x-lower:tight' -H 'X-Dup: 1' -H 'X-Dup: 2' http://site.example/echo
+corner: curl -s -H 'not a header' http://site.example/echo
+corner: curl -s -i http://site.example/interim
+corner: curl -s -i http://site.example/folded
+corner: curl -sI http://site.example/hello http://site.example/dated
+corner: curl -s -D head.txt http://site.example/hello http://site.example/dated; cat head.txt
+
+## data
+normal: curl -s -d a=1 http://site.example/echo
+normal: curl -s -d a=1 -d b=2 http://site.example/echo
+normal: curl -s -d @b.txt http://site.example/echo
+normal: curl -s --data-binary @b.txt http://site.example/echo
+normal: curl -s --data-raw @b.txt http://site.example/echo
+normal: curl -s --data-urlencode 'q=a b&c' --data-urlencode '=x=y' --data-urlencode 'plain text' http://site.example/echo
+normal: curl -s --data-urlencode name@a.txt --data-urlencode @a.txt http://site.example/echo
+normal: curl -s --json '{"a":1}' http://site.example/echo
+normal: curl -s --json @data.json --json ',' http://site.example/echo
+normal: curl -s -G -d q=1 -d 'r=2' 'http://site.example/echo?p=0'
+normal: curl -s --url-query 'q=a b' --url-query '+raw=%20' http://site.example/echo
+normal: curl -s -T a.txt http://site.example/echo
+normal: curl -s -T a.txt http://site.example/echo/
+normal: echo piped | curl -s -T - http://site.example/echo
+differs: curl asks first whether a body of unknown size may come (Expect), and ours sends it at once
+normal: echo piped | curl -s -d @- http://site.example/echo
+normal: curl -s -X DELETE http://site.example/echo
+normal: curl -s -X PATCH -d x=1 -H 'Content-Type: text/plain' http://site.example/echo
+empty: curl -s -d '' http://site.example/echo
+empty: curl -s -d @empty.txt http://site.example/echo
+empty: curl -s -T empty.txt http://site.example/echo
+empty: curl -s -G -d '' http://site.example/echo
+error: curl -s -d @none.txt http://site.example/echo
+error: curl -s -T none.txt http://site.example/echo
+error: curl -T none.txt http://site.example/echo
+error: curl -d @none.txt http://site.example/echo
+error: curl --url-query q=1 'http://site.example:x/echo'
+error: curl -d a=1 -T a.txt http://site.example/echo
+error: curl -d a=1 -I http://site.example/echo
+error: curl -d a=1 -F b=2 http://site.example/echo
+corner: curl -s -I -G -d q=1 http://site.example/hello
+corner: curl -s -d '&a' -d '' -d b http://site.example/echo
+corner: curl -s --data-binary @bin.dat http://site.example/echo | od -c | tail -4
+corner: curl -s -T '{a.txt,b.txt}' http://site.example/echo/
+corner: curl -s -0 http://site.example/echo
+corner: curl -s --request-target '*' -X OPTIONS http://site.example/echo -o /dev/null -w '%{http_code}\n'
+
+## forms
+normal: curl -s -F a=1 -F 'b=two words' http://site.example/echo
+normal: curl -s -F f=@a.txt http://site.example/echo
+normal: curl -s -F 'f=@a.txt;type=text/x;filename=other.txt' http://site.example/echo
+normal: curl -s -F 'f=<a.txt' http://site.example/echo
+normal: curl -s -F 'f=@pic.png' -F 'g=@a.txt;type=text/plain' http://site.example/echo
+normal: curl -s -F 'g=@bin.dat' http://site.example/echo | tail -c 65 | head -c 11 | od -c
+normal: curl -s -F 'f=@a.txt,b.txt' http://site.example/echo
+normal: curl -s --form-string 'a=@a.txt;type=x' http://site.example/echo
+normal: echo piped | curl -s -F 'f=@-;filename=in.txt' http://site.example/echo
+normal: curl -s -F 'a=1;headers="X-Part: yes"' http://site.example/echo
+empty: curl -s -F a= http://site.example/echo
+empty: curl -s -F f=@empty.txt http://site.example/echo
+error: curl -s -F a http://site.example/echo; echo $?
+error: curl -F a http://site.example/echo
+error: curl -F f=@none.txt http://site.example/echo
+differs: ours names the file
+corner: curl -s -F 'a="quoted; \"value\""' http://site.example/echo
+corner: curl -s -F 'na"me=1' http://site.example/echo
+corner: curl -s -F 'a=1;type=application/json' -F '=nameless' http://site.example/echo
+corner: curl -F 'a=1;odd=2' http://site.example/echo -s
+corner: curl -s -F 'a=long;encoder=base64' http://site.example/echo
+corner: curl -s -F '=(;type=multipart/alternative' -F '=one' -F '=two;type=text/html' -F '=)' http://site.example/echo
+corner: curl -s -F a=1 -H 'Content-Type: multipart/mixed' http://site.example/echo
+
+## sign-in
+normal: curl -s -u ann:secret http://site.example/echo
+normal: curl -s http://ann:secret@site.example/echo
+normal: curl -s --oauth2-bearer token http://site.example/echo
+normal: curl -sL -u ann:secret 'http://site.example/redirect/302?to=/echo'
+normal: curl -sL -u ann:secret 'http://site.example/redirect/302?to=http://other.example/echo'
+normal: curl -sL --location-trusted -u ann:secret 'http://site.example/redirect/302?to=http://other.example/echo'
+normal: curl -sL -H 'Authorization: mine' 'http://site.example/redirect/302?to=http://other.example/echo'
+empty: curl -s -u ann: http://site.example/echo
+error: curl -s -u ann http://site.example/echo < /dev/null
+differs: there is no terminal here to ask for the password, and an empty one is nobody's
+error: curl --disallow-username-in-url http://ann:secret@site.example/echo
+corner: curl -s -u ann:other http://bob:s%40c@site.example/echo
+corner: curl -sL -H 'Authorization: mine' 'http://site.example/redirect/302?to=https://site.example/echo'
+
+## cookies
+normal: curl -s -b 'a=1; b=2' http://site.example/echo
+normal: curl -s -b jar.txt http://site.example/echo
+normal: curl -s -b jar.txt https://site.example/echo
+normal: curl -s -b jar.txt http://www.site.example/echo
+normal: curl -s -c out.txt 'http://site.example/cookie/x?set=a%3D1&set=b%3D2%3B%20Path%3D/%3B%20HttpOnly'; cat out.txt
+normal: curl -s -c out.txt 'http://site.example/cookie?set=a%3D1' && curl -s -b out.txt http://site.example/echo
+normal: curl -sL -b '' 'http://site.example/redirect/302?to=/echo&cookie=a%3D1'
+normal: curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Domain%3Dsite.example%3B%20Secure'
+normal: curl -s -c - 'https://site.example/cookie?set=a%3D1%3B%20Domain%3Dsite.example%3B%20Secure'
+empty: curl -s -c out.txt http://site.example/hello; cat out.txt
+empty: curl -s -b none.txt http://site.example/echo
+corner: curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Domain%3Dother.example'
+corner: curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Domain%3Dexample'
+corner: curl -s -b jar.txt -j http://site.example/echo
+corner: curl -s -b jar.txt -b extra=1 http://site.example/echo
+corner: curl -s -c - 'http://site.example/cookie/deep/x?set=a%3D1&set=a%3D2&set=c%3D%22q%22'
+corner: curl -s -c - 'http://site.example/cookie?set=a%3D1%3B%20Max-Age%3D0&set=__Host-b%3D1'
+corner: curl -sL -b a=1 'http://site.example/redirect/302?to=http://other.example/echo'
+differs: a cookie that was given for one host stays with it, as -u and -H Cookie do
+error: curl -s -c none/out.txt http://site.example/hello; echo $?
+
+## redirects
+normal: curl -s 'http://site.example/redirect/302?to=/hello'
+normal: curl -sL 'http://site.example/redirect/302?to=/hello'
+normal: curl -sLi 'http://site.example/redirect/301?to=hello'
+normal: curl -sL -d a=1 'http://site.example/redirect/302?to=/echo'
+normal: curl -sL -d a=1 'http://site.example/redirect/307?to=/echo'
+normal: curl -sL -d a=1 'http://site.example/redirect/303?to=/echo'
+normal: curl -sL --post301 -d a=1 'http://site.example/redirect/301?to=/echo'
+normal: curl -sL -T a.txt 'http://site.example/redirect/308?to=/echo'
+normal: curl -sL -e ';auto' 'http://site.example/redirect/302?to=/echo'
+normal: curl -sL -X DELETE 'http://site.example/redirect/302?to=/echo'
+normal: curl -sLI 'http://site.example/redirect/302?to=/hello'
+normal: curl -sL 'http://site.example/redirect/302?to=https://site.example/hello'
+empty: curl -s 'http://site.example/redirect/302?to='
+error: curl -L --max-redirs 2 http://site.example/circle
+error: curl -L --max-redirs 0 'http://site.example/redirect/302?to=/hello'
+error: curl -sSL 'http://site.example/redirect/302?to=ftp://site.example/x'; echo $?
+differs: the refusal says which schemes are here
+error: curl -L --proto-redir =https 'http://site.example/redirect/302?to=http://site.example/hello'
+corner: curl -sL 'http://site.example/redirect/302?to=/pages/a%20b'
+corner: curl -sL 'http://site.example/redirect/302?to=//other.example/echo'
+corner: curl -sL 'http://site.example/pages/../redirect/302?to=../echo?x'
+corner: echo piped | curl -sSL -T - 'http://site.example/redirect/307?to=/echo'; echo $?
+corner: curl -sL 'http://site.example/redirect/302?to=/echo' -o got.txt -w '%{num_redirects} %{url_effective}\n'
+
+## ranges
+normal: curl -s -r 0-3 http://site.example/range
+normal: curl -s -r 5- http://site.example/range
+normal: curl -s -r -3 http://site.example/range
+normal: curl -s -C - -o half.txt http://site.example/range; cat half.txt
+normal: curl -s -C 7 http://site.example/range
+normal: curl -s -z '2026-12-01 10:00:00 UTC' http://site.example/dated; echo $?
+normal: curl -s -z '2020-01-01' http://site.example/dated
+normal: curl -s --etag-save tag.txt http://site.example/etag; cat tag.txt; curl -s --etag-compare tag.txt -w '%{http_code}\n' http://site.example/etag
+normal: curl -sS --max-filesize 100 http://site.example/size/50 | wc -c
+error: curl -sS --max-filesize 10 http://site.example/size/50; echo $?
+error: curl -sS --max-filesize 3 http://site.example/chunked; echo $?
+error: curl -sS -C - -o half.txt 'http://site.example/range?not'; echo $?; cat half.txt
+error: curl -sS -r 0-1 -C 5 http://site.example/range
+differs: with -S ours says what curl says without -s: which options
+error: curl -r 0-1 -C 5 http://site.example/range
+corner: curl -s -r 5 http://site.example/range
+corner: curl -s -C 10 http://site.example/range; echo $?
+corner: curl -s -z a.txt http://site.example/dated -o /dev/null -w '%{http_code}\n'
+corner: curl -s -z nonsense http://site.example/hello
+corner: curl -z nonsense http://site.example/hello
+empty: curl -s --etag-compare none.txt http://site.example/echo
+
+## answers
+normal: curl -s --compressed 'http://site.example/packed/gzip?text=some+text%0A'
+normal: curl -s --compressed 'http://site.example/packed/deflate?text=some+text%0A'
+normal: curl -s --compressed 'http://site.example/packed/bare-deflate?text=some+text%0A'
+normal: curl -s --compressed 'http://site.example/packed/br?text=some+text%0A'
+normal: curl -s --compressed 'http://site.example/packed/zstd?text=some+text%0A'
+normal: curl -s 'http://site.example/packed/gzip?text=some+text%0A' | gzip -d
+normal: curl -s http://site.example/chunked
+normal: curl -s http://site.example/unsized
+normal: curl -s https://site.example/hello
+normal: curl -s -f http://site.example/hello
+empty: curl http://site.example/nothing
+empty: curl -s --compressed 'http://site.example/packed/identity?text='
+error: curl -f http://site.example/status/404
+error: curl -s -f http://site.example/status/500; echo $?
+error: curl -sS --fail-with-body http://site.example/status/404; echo $?
+error: curl http://nowhere.example/
+error: curl http://site.example:81/
+error: curl -sS http://site.example/short; echo $?
+error: curl -sS http://site.example/chunk-cut; echo $?
+error: curl -sS http://site.example/chunk-bad; echo $?
+error: curl -sS http://site.example/garbage; echo $?
+error: curl -sS http://site.example/colonless; echo $?
+error: curl -sS http://site.example/head-long; echo $?
+error: curl -sS --compressed http://site.example/claimed/gzip; echo $?
+error: curl -sS --compressed http://site.example/claimed/odd; echo $?
+error: curl https://wrong.example/hello
+error: curl https://expired.example/hello
+error: curl https://stranger.example/hello
+error: curl https://site.example:80/hello -sS; echo $?
+differs: another library's words
+error: curl -sS -m 1 http://site.example/hang; echo $?
+error: curl -sS -m 1 http://site.example/stall; echo $?
+corner: curl -s --raw http://site.example/chunked
+corner: curl -s --ignore-content-length http://site.example/short; echo $?
+corner: curl -s --compressed http://site.example/torn/gzip | wc -c
+corner: curl -s http://site.example/status/404
+corner: curl -s http://site.example/bad-length; echo $?
+
+## write-out
+normal: curl -s -o /dev/null -w '%{http_code}\n' http://site.example/hello
+normal: curl -s -w '\n%{response_code} %{content_type} %{size_download} %{size_header} %{num_headers} %{scheme} %{method} %{http_version}\n' http://site.example/headers
+normal: curl -s -o got.txt -w '%{filename_effective} %{url} %{url_effective} %{urlnum} %{exitcode} %{errormsg}\n' http://site.example/hello
+normal: curl -s -w '%header{x-many} %header{X-ONE} [%header{none}]\n' http://site.example/headers
+normal: curl -s -w '%{header_json}\n' http://site.example/headers
+normal: curl -s -w '%{redirect_url}\n' 'http://site.example/redirect/302?to=/hello'
+normal: curl -s -w '%{stderr}to stderr\n%{stdout}to stdout\n' http://site.example/hello
+normal: curl -s -w '%output{facts.txt}%{http_code}\n%output{>>facts.txt}more\n' http://site.example/hello; cat facts.txt
+normal: curl -s -w '%{url.host} %{url.port} %{url.path} %{url.query} %{url.scheme} %{url.user} %{url.fragment}\n' 'http://ann:x@site.example/echo?q=1#part' -o /dev/null
+normal: curl -s -w '%{remote_ip} %{remote_port} %{num_connects} %{num_redirects} %{num_retries}\n' http://site.example/hello
+normal: curl -s -w '%{size_upload} %{size_request}\n' -d abc -o /dev/null http://site.example/hello
+normal: curl -sL -w '%{size_header} %{size_request} %{size_download} %{num_redirects} %{num_headers}\n' 'http://site.example/redirect/302?to=/hello'
+empty: curl -s -w '' http://site.example/hello
+error: curl -s -w '%{nothing}\n' http://site.example/hello
+error: curl -s -w '%{onerror}failed %{exitcode}: %{errormsg}\n' http://nowhere.example/
+error: curl -s -w '%{http_code} %{exitcode}\n' http://site.example:81/; echo $?
+error: curl -s -w @none.txt http://site.example/hello
+corner: curl -s -w '%% \t|\n \q %x %{http_code' http://site.example/hello
+corner: curl -s -w '%{onerror}not said' http://site.example/hello
+corner: curl -s -w '%{certs}%{num_certs} %{http_connect} %{ssl_verify_result} %{proxy_used}\n' http://site.example/hello
+corner: curl -s -w '%{referer}|%{ftp_entry_path}|%{urle.path}\n' -e there http://site.example/hello
+
+## retries
+normal: curl -s --retry 3 http://site.example/flaky/2
+normal: curl --retry 2 http://site.example/flaky/1
+normal: curl -s --retry 2 --retry-delay 1 http://site.example/flaky/1 -o got.txt -w '%{num_retries}\n'; cat got.txt
+normal: curl --retry 1 --retry-connrefused --retry-delay 1 http://site.example:81/
+normal: curl -sS --retry 1 --retry-all-errors --retry-delay 1 http://site.example/short
+error: curl -s --retry 1 --retry-delay 1 http://site.example/flaky/5; echo $?
+error: curl -sS -f --retry 1 --retry-delay 1 http://site.example/flaky/5; echo $?
+error: curl --retry x http://site.example/hello
+corner: curl --retry 1 'http://site.example/flaky/1?after=2'
+corner: curl --retry 1 --retry-max-time 1 'http://site.example/flaky/1?after=5'
+corner: curl -s --retry 2 http://site.example/status/404
+empty: curl -s --retry 0 http://site.example/flaky/1
+
+## patterns
+normal: curl -s 'http://site.example/pages/[1-3]'
+normal: curl -s 'http://site.example/pages/{one,two}'
+normal: curl -s 'http://site.example/pages/{a,b}-[01-03:2]' -o 'got_#1_#2.txt'; cat got_*
+normal: curl -s 'http://site.example/pages/[a-c]'
+normal: curl -s -g 'http://site.example/pages/{x}[1]'
+normal: curl -s 'http://site.example/pages/{one,two}' --remote-name-all; cat one two
+empty: curl 'http://site.example/pages/{}'
+error: curl 'http://site.example/pages/[1-'
+error: curl 'http://site.example/pages/{a,b'
+error: curl 'http://site.example/pages/[3-1]'
+error: curl 'http://site.example/pages/x]'
+corner: curl -s 'http://site.example/pages/\[1\]'
+corner: curl -s 'http://site.example/pages/{a,b}' -o 'got_#3.txt'; ls
+corner: curl -s 'http://site.example/pages/{,x}'
+
+## options
+normal: curl -s http://site.example/pages/1 --next -s -d a=1 http://site.example/echo
+normal: curl -K options.conf
+normal: curl -s --url http://site.example/hello
+normal: curl -s --url @urls.txt; ls
+normal: curl -s -X GET http://site.example/hello --http1.1 -4 -N --tcp-nodelay --no-keepalive
+normal: curl -s -- http://site.example/hello
+normal: printf 'url=http://site.example/hello\nsilent\n' | curl -K -
+normal: g() { curl -sL -m 30 "$1" -o "$2"; }; g 'http://site.example/redirect/302?to=/pages/a' a.html & g http://site.example/pages/b b.html & wait; cat a.html b.html
+normal: curl -s --path-as-is http://site.example/a/../echo
+normal: curl -s http://site.example/a/../echo
+normal: curl -s --stderr said.txt -S http://nowhere.example/; cat said.txt
+normal: curl -sS --no-silent http://nowhere.example/
+empty: curl
+empty: curl ''
+empty: curl -s -o ''  http://site.example/hello
+error: curl -s
+error: curl --none http://site.example/hello
+error: curl --max-tim 3 http://site.example/hello
+differs: ours names the nearest option there is
+error: curl -m
+error: curl -K none.conf http://site.example/hello
+error: curl --stderr none/said.txt http://site.example/hello
+differs: curl says "Warning:" twice there
+error: curl --etag-save none/tag.txt http://site.example/etag
+error: curl --url @none.txt
+error: curl http://site.example/hello --next
+error: curl --next http://site.example/hello
+error: curl -sm
+error: curl --max-redirs -5 http://site.example/hello
+error: curl --retry -1 http://site.example/hello
+error: curl --no-max-time 3 http://site.example/hello
+corner: curl -s -m1x http://site.example/hello
+corner: curl -s -m 2.5 --connect-timeout 1.x http://site.example/hello
+error: curl --proto ftp-x http://site.example/hello
+error: curl --proto =https http://site.example/hello
+error: curl --max-filesize 3x http://site.example/hello
+error: curl -m x http://site.example/hello
+error: curl http://site.example/a b
+error: curl 'http://site.example/a b'
+error: curl ftp://site.example/x
+differs: the refusal says which schemes are here
+error: curl odd://site.example/x
+differs: the refusal says which schemes are here
+error: curl http://site.example:99999/
+error: curl http:///x
+error: curl -f --fail-with-body http://site.example/hello
+error: curl -k https://stranger.example/hello
+differs: certificates are always checked here
+error: curl -x http://site.example:3128 http://site.example/hello
+differs: there is no proxy here, and the refusal says what to do
+corner: curl -s HTTP://SITE.example/echo
+corner: curl -s http://site.example?x=1
+corner: curl -s 'http://site.example/echo#part'
+corner: curl -s http://0x7f.1/hello
+corner: curl -s --no-verbose --no-fail http://site.example/hello
+corner: curl -sX HEAD http://site.example/hello -m 2 -i
+differs: ours takes the answer to HEAD as one without a body, whichever option asked for it, and doesn't wait for one
+
+## parallel
+normal: curl -sZ http://site.example/pages/a http://site.example/pages/b -o a.out -o b.out; cat a.out b.out
+normal: curl -sZ --parallel-max 1 'http://site.example/pages/[1-5]' | sort
+error: curl -sZ http://site.example/pages/a -o a.out http://nowhere.example/ -o b.out; ls
+empty: curl -Z
+corner: curl -sZ --fail-early -f http://site.example/status/404; echo $?
