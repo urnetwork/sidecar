@@ -631,11 +631,15 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-28",
 				why:   "as cmd_harness_test.go: the fake daemon answers that the summary goes on after the WaitMs it was asked for, as the daemon does; its firing proves nothing",
 			},
+			"cli/daemon_search_passive_erase_test.go time.After": {
+				since: "2026-12-29",
+				why:   "moves the fake clock on beside a daemon at work on real sockets, which doesn't say when it next waits on that clock; a pause's end proves nothing, at most five let time pass, and the test's own deadline fails it",
+			},
 			"cli/daemon_search_record_filters_test.go time.After": {
 				since: "2026-12-28",
 				why:   "searches again over a daemon's real socket until the index of a run that it pushes by itself is there, and a spin would take the processor from it; its end only takes the next look, and the test's own deadline fails it",
 			},
-			"directory_notice_wake_test.go time.After": {
+			"directory_wake_paths_test.go time.After": {
 				since: "2026-12-28",
 				why:   "moves the fake clock on beside a device at work on a real disk, which doesn't say when it next waits on that clock; a step's end proves nothing, and a test whose upkeep never comes runs into the go tool's own limit",
 			},
@@ -661,6 +665,10 @@ func defaultCheckSettings() *checkSettings {
 			},
 			"sidecar_wake_ends_test.go time.Sleep": {
 				since: "2026-12-28",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"storage_component_test.go time.Sleep": {
+				since: "2026-12-29",
 				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
 			},
 			"storage_home_run_test.go time.Sleep": {
