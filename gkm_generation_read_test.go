@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // What counts as a whole read of a repo's generations (gkm_generation_read.go), on the engine's flows over the fake gkm:
 // the listing read to its end; one that grew while it was read, a re-formed group this device has not followed, a gkm
