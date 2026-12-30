@@ -140,6 +140,11 @@ func (self *testNoteWorld) answer(t *testing.T, script string, run func(script *
 	self.calls += 1
 	id := strings.Repeat("s", self.calls)
 	self.router.script(harnessToolsCall(shellCall(id, script)), harnessTextCall("Done."))
+	if self.agent.harness.settings.EndFactsCount != 0 {
+		// after the look at what is open, where something is
+		self.router.script(harnessTextCall("Done."))
+		defer self.router.leave()
+	}
 	harnessPromptIdle(t, self.agent, "go on")
 	harnessAwaitIdle(t, self.agent)
 	made := self.router.made()
