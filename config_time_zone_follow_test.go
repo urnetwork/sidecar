@@ -58,18 +58,43 @@ func (self *testTimeZoneWorld) device(name string, zone string, memberId sidecar
 	return running, self.standing(running, self.network)
 }
 
-// Waits until client has a head with a time zone, at version or after it, and answers its state.
-func (self *testTimeZoneWorld) next(client *sidecar.ConfigClient, version uint64) *sidecar.ConfigState {
+// Waits until one of the clients has a head with a time zone, which it may have written itself, and then until each has
+// it. No client is told of a head before there is one: it would hold that api keeps it back.
+func (self *testTimeZoneWorld) given(clients ...*sidecar.ConfigClient) {
 	self.t.Helper()
 	ctx, cancel := context.WithTimeout(self.ctx, configFollowTestTimeout)
 	defer cancel()
-	for ; ; version += 1 {
-		state, err := client.WaitFor(ctx, version)
-		if err != nil {
-			self.t.Fatalf("no head with a time zone before %d, the device is at %d: %v", version, client.Pin().GetVersion(), err)
-		}
-		if settings, known := state.HeadSettings(); known && settings.GetTimeZone() != nil {
-			return state
+	firstCtx, cancelFirst := context.WithCancel(ctx)
+	defer cancelFirst()
+	type given struct {
+		version uint64
+		err     error
+	}
+	first := make(chan given, len(clients))
+	for _, client := range clients {
+		go func() {
+			for {
+				version := client.Pin().GetVersion()
+				if settings, known := client.State().HeadSettings(); known && settings.GetTimeZone() != nil {
+					first <- given{version: client.Pin().GetVersion()}
+					return
+				}
+				if _, err := client.WaitPast(firstCtx, version); err != nil {
+					first <- given{err: err}
+					return
+				}
+			}
+		}()
+	}
+	head := <-first
+	if head.err != nil {
+		self.t.Fatalf("no device has a head with a time zone: %v", head.err)
+	}
+	for i, client := range clients {
+		if state, err := client.WaitFor(ctx, head.version); err != nil {
+			self.t.Fatalf("device %d is at %d and not at %d: %v", i, client.Pin().GetVersion(), head.version, err)
+		} else if settings, known := state.HeadSettings(); !known || settings.GetTimeZone() == nil {
+			self.t.Fatalf("device %d has no time zone at %d", i, client.Pin().GetVersion())
 		}
 	}
 }
@@ -95,9 +120,7 @@ func TestTwoDevicesGiveANetworkOneTimeZone(t *testing.T) {
 	owner := world.network.Owner().MemberId
 	laptop, laptopClient := world.device("laptop", "America/Chicago", owner)
 	desk, deskClient := world.device("desk", "Europe/Berlin", owner)
-	version := world.network.Tip().GetVersion()
-	world.next(laptopClient, version)
-	world.next(deskClient, version)
+	world.given(laptopClient, deskClient)
 	one, two := laptop.TimeZone(), desk.TimeZone()
 	if !one.IsNetworks || !two.IsNetworks || one.Name != two.Name || !one.Since.Equal(two.Since) || one.Name != "America/Chicago" && one.Name != "Europe/Berlin" {
 		t.Fatalf("the laptop has %+v, the desk %+v", one, two)
@@ -146,9 +169,7 @@ func TestTheFirstOwnersDeviceWithAPlaceGivesTheTimeZone(t *testing.T) {
 		t.Errorf("the server has %+v", zone)
 	}
 	laptop, laptopClient := world.device("laptop", "America/Chicago", owner)
-	version := world.network.Tip().GetVersion()
-	world.next(laptopClient, version)
-	world.next(phoneClient, version)
+	world.given(laptopClient, phoneClient)
 	for name, running := range map[string]*sidecar.Sidecar{"the laptop": laptop, "the member's phone": phone} {
 		if zone := running.TimeZone(); !zone.IsNetworks || zone.Name != "America/Chicago" || zone.Since.IsZero() {
 			t.Errorf("%s has %+v", name, zone)
