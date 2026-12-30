@@ -12,7 +12,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,7 +46,7 @@ func attestGpuVersion(value string) ([3]uint32, bool) {
 
 // NVIDIA's form of a Linux driver's version, whose last component always
 // has two digits, as 595.91.07 has.
-var attestGpuDriverPattern = regexp.MustCompile(`^([1-9][0-9]{2})\.([1-9][0-9]{0,2})\.([0-9]{2})$`)
+var attestGpuDriverPattern = &lazyRegexp{expression: `^([1-9][0-9]{2})\.([1-9][0-9]{0,2})\.([0-9]{2})$`}
 
 // A driver's version in that form alone.
 func attestGpuDriver(value string) ([3]uint32, bool) {
