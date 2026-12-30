@@ -112,7 +112,7 @@ func (self regexArgs) compile(patterns ...string) (*regex, error) {
 	if settings == nil {
 		settings = DefaultSettings()
 	}
-	compiled := &regex{source: strings.Join(patterns, "\n"), unicode: !self.bytes, word: regexClass("word", !self.bytes && (self.kind != regexPerl || self.wide)), ctx: self.ctx,
+	compiled := &regex{source: strings.Join(patterns, "\n"), unicode: !self.bytes, word: regexClass("word", !self.bytes && (self.kind != regexPerl || self.wide)), rust: self.kind == regexRust, ctx: self.ctx,
 		tryCount: settings.PatternTryCount, pageCount: int(settings.HoldByteCount / (1 << regexPageBits / 8)), longest: self.kind != regexPerl && self.kind != regexRust}
 	ways := []*regexNode{}
 	for _, pattern := range patterns {
@@ -132,6 +132,8 @@ func (self regexArgs) compile(patterns ...string) (*regex, error) {
 		compiled.node = regexSequence(&regexNode{operation: regexOpTextStart}, compiled.node, &regexNode{operation: regexOpTextEnd})
 	case self.begins:
 		compiled.node = regexSequence(&regexNode{operation: regexOpTextStart}, compiled.node)
+	case self.words && self.kind == regexRust:
+		compiled.node = regexSequence(&regexNode{operation: regexOpWordStartHalf}, compiled.node, &regexNode{operation: regexOpWordEndHalf})
 	case self.words && compiled.node.isWordAt(false, compiled.word) && compiled.node.isWordAt(true, compiled.word):
 		compiled.node = regexSequence(&regexNode{operation: regexOpWordStart}, compiled.node, &regexNode{operation: regexOpWordEnd})
 	case self.words:
@@ -143,7 +145,7 @@ func (self regexArgs) compile(patterns ...string) (*regex, error) {
 	}
 	compiled.node.each(func(node *regexNode) {
 		switch node.operation {
-		case regexOpBoundary, regexOpNoBoundary, regexOpWordStart, regexOpWordEnd:
+		case regexOpBoundary, regexOpNoBoundary, regexOpWordStart, regexOpWordEnd, regexOpWordStartHalf, regexOpWordEndHalf:
 			compiled.edges = true
 		}
 	})
@@ -152,6 +154,7 @@ func (self regexArgs) compile(patterns ...string) (*regex, error) {
 		return nil, err
 	}
 	compiled.fast = compiled.node.compileGo(compiled.longest, compiled.word)
+	compiled.mayBeEmpty = compiled.rust && compiled.fast != nil && compiled.fast.MatchString("")
 	return compiled, nil
 }
 

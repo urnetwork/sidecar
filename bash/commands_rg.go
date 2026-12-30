@@ -736,10 +736,11 @@ func (self *rgCore) parts(content []byte) {
 		group := [][]int{}
 		for ; i < len(matches) && matches[i][0] < len(content); i++ {
 			// matches on lines that are next to each other go together
-			if end != start && end < bytes.LastIndexByte(content[:matches[i][0]], self.end)+1 {
+			line := bytes.LastIndexByte(content[:matches[i][0]], self.end) + 1
+			if end != start && end < line {
 				break
 			}
-			if to := matches[i][1]; to <= start || content[to-1] != self.end {
+			if to := matches[i][1]; to <= line || content[to-1] != self.end {
 				end = max(end, lineEnd(to))
 			} else {
 				end = max(end, to)
