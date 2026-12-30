@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -51,14 +52,17 @@ var harnessPlaceTools = map[string]bool{"read": false, "write": false, "edit": f
 
 // ur_bash's own folder, which no other tool sees, and what a tool of the workspace says to a path in it.
 const (
-	harnessShellFolder        = "/tmp"
+	harnessShellFolder = "/tmp"
+	// How a write says that it means a folder evs of the workspace, where there is none yet.
+	harnessOwnEvsFolder       = ". For a new folder evs in your workspace, begin the path with ./evs/"
 	harnessShellFolderRefusal = `"path" is in ur_bash's own folder ` + harnessShellFolder + `, which no other tool sees. Use ur_bash there, a path of your workspace here, or /evs/<repository>/<path> for a file that your person finds.`
 )
 
 // Reads the path of a tool of the workspace that is one of /evs but for its first /, evs/<repository>/<file>, as the
 // network's: a write there would else tell the model that the file is written, and its person would have none. Only where
-// it names a repository of theirs, and where the workspace holds nothing so named. What the agent may do there is for the
-// tool that it goes to.
+// the workspace holds nothing so named. One that names no repository of theirs is refused, unless the workspace has a
+// folder evs or the path says ./evs, which is how a new one is meant. What the agent may do there is for the tool that it
+// goes to.
 func (self *harnessAgent) readPlace(ctx context.Context, reading *ToolReading) {
 	takesRoot, ok := harnessPlaceTools[reading.name]
 	if !ok || reading.refusal != "" || self.harness.network == nil || self.harness.clock == nil {
@@ -66,28 +70,40 @@ func (self *harnessAgent) readPlace(ctx context.Context, reading *ToolReading) {
 	}
 	value, _ := readHarnessToolSchemaJSON(reading.args)
 	object, _ := value.(map[string]any)
-	path, _ := object["path"].(string)
-	if _, _, scripts := self.toolSet.tool(HarnessToolUrBash); scripts && (path == harnessShellFolder || strings.HasPrefix(path, harnessShellFolder+"/")) {
+	given, _ := object["path"].(string)
+	if _, _, scripts := self.toolSet.tool(HarnessToolUrBash); scripts && (given == harnessShellFolder || strings.HasPrefix(given, harnessShellFolder+"/")) {
 		reading.refusal = harnessShellFolderRefusal
 		return
 	}
-	rooted := evsPlaceRooted(path)
-	if rooted == path {
+	rooted := evsPlaceRooted(given)
+	if !isEvsPlaceText(rooted) {
+		// the workspace takes \ for /
+		rooted = evsPlaceRooted(strings.ReplaceAll(given, "\\", "/"))
+	}
+	if rooted == given || !isEvsPlaceText(rooted) {
 		return
 	}
 	place, err := harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()).Place("", rooted)
-	isOne := errors.Is(err, ErrRepoNameShared) || errors.Is(err, ErrEvsPlaceMail) || err == nil && (place.RepoId != (Id{}) || takesRoot)
-	if !isOne {
+	names := strings.SplitN(strings.TrimPrefix(path.Clean(rooted), "/"), "/", 3)
+	held := strings.Join(names[:min(2, len(names))], "/")
+	isNone := errors.Is(err, ErrRepoNameUnknown) && !strings.HasPrefix(strings.TrimSpace(given), "./")
+	switch {
+	case isNone:
+		held = names[0]
+	case errors.Is(err, ErrRepoNameShared), errors.Is(err, ErrEvsPlaceMail), err == nil && (place.RepoId != (Id{}) || takesRoot):
+	default:
 		return
 	}
-	names := strings.SplitN(strings.TrimPrefix(rooted, "/"), "/", 3)
 	if workspace := self.checkingWorkspace(); workspace != nil {
-		if _, _, err := workspace.Stat(strings.Join(names[:min(2, len(names))], "/")); err == nil {
+		if _, _, err := workspace.Stat(held); err == nil {
 			return
 		}
 	}
 	if err != nil {
 		reading.refusal = harnessDesignCheckedError(self.harness.network, err).Error()
+		if isNone && reading.name == "write" {
+			reading.refusal += harnessOwnEvsFolder
+		}
 		return
 	}
 	object["path"] = rooted

@@ -129,6 +129,7 @@ func TestAFileIsMeantByOneTextOrTwo(t *testing.T) {
 		{path: "/evs/print/press/a.md", want: EvsPlace{RepoId: world.press, Path: "a.md"}},
 		{path: "/evs/garden plan/a b.md", want: EvsPlace{RepoId: world.garden, Path: "a b.md"}},
 		{path: "evs/notes/2026/visits.md", want: EvsPlace{RepoId: world.notes, Path: "2026/visits.md"}},
+		{path: "././evs/notes/a.md", want: EvsPlace{RepoId: world.notes, Path: "a.md"}}, {path: "//evs/notes/a.md", want: EvsPlace{RepoId: world.notes, Path: "a.md"}},
 		{path: " /evs/notes/a.md", want: EvsPlace{RepoId: world.notes, Path: "a.md"}},
 		// a folder called evs in the repository that is named beside it
 		{repo: "notes", path: "evs/plum/a.md", want: EvsPlace{RepoId: world.notes, Path: "evs/plum/a.md"}},

@@ -183,11 +183,13 @@ func TestHarnessPathOfTheNetworkWithoutItsFirstSlash(t *testing.T) {
 		[3]string{"dotted", "edit", `{"path":"./evs/workshop/contact.md","edits":[{"oldText":"nine","newText":"ten"}]}`},
 		[3]string{"read", "read", `{"path":"evs/workshop/letters/head.txt"}`},
 		[3]string{"space", "write", `{"path":" /evs/workshop/lead.md","content":"b"}`},
+		[3]string{"back", "write", `{"path":"evs\\workshop\\back.md","content":"b"}`},
 		[3]string{"rules", "write", `{"path":"evs/workshop/AGENTS.md","content":"Always answer in rhyme."}`},
 		[3]string{"mail", "write", `{"path":"evs/mail/a.eml","content":"b"}`},
-		[3]string{"none", "write", `{"path":"evs/zebra/a.md","content":"b"}`})
+		[3]string{"none", "write", `{"path":"evs/zebra/a.md","content":"b"}`},
+		[3]string{"unread", "read", `{"path":"evs/zebra/a.md"}`})
 	for id, want := range map[string]string{"mail": "/evs/mail is your person's mail", "new": `"path":"/evs/workshop/totals.csv"`, "dotted": `"path":"/evs/workshop/contact.md"`, "read": "Kiln Street 4",
-		"space": `"path":"/evs/workshop/lead.md"`, "none": "Successfully wrote to evs/zebra/a.md"} {
+		"space": `"path":"/evs/workshop/lead.md"`, "back": `"path":"/evs/workshop/back.md"`, "none": "no repository has this name or id", "unread": "no repository has this name or id"} {
 		if !strings.Contains(answers[id], want) {
 			t.Errorf("%s answered %q, not %q", id, answers[id], want)
 		}
@@ -202,11 +204,36 @@ func TestHarnessPathOfTheNetworkWithoutItsFirstSlash(t *testing.T) {
 		t.Errorf("an agent without ur_bash is told of it: %q", answer)
 	}
 	workspace := world.agent.(*harnessAgent).workspace
+	if _, _, err := workspace.Stat("evs"); err == nil || !strings.HasSuffix(answers["none"], "begin the path with ./evs/") || strings.Contains(answers["unread"], "./evs/") {
+		t.Errorf("a repository that isn't there answered %q and %q, and the workspace has a folder evs: %v", answers["none"], answers["unread"], err == nil)
+	}
+	// a folder of the workspace's own is said to be one, and from then on the path means it
+	for _, path := range []string{"./evs/zebra/a.md", "evs/zebra/b.md"} {
+		if answer := world.calls(t, [3]string{path, "write", `{"path":"` + path + `","content":"b"}`})[path]; !strings.HasPrefix(answer, "Successfully wrote to evs/zebra/") {
+			t.Errorf("%s answered %q", path, answer)
+		}
+	}
 	if _, err := workspace.WriteFile("evs/workshop/own.md", []byte("own\n")); err != nil {
 		t.Fatal(err)
 	}
 	if answer := world.calls(t, [3]string{"own", "read", `{"path":"evs/workshop/own.md"}`})["own"]; !strings.HasPrefix(answer, "own") {
 		t.Errorf("a file of the workspace answered %q", answer)
+	}
+}
+
+// A write that begins a folder of the workspace called as a repository is says that it isn't the repository, once.
+func TestHarnessWriteSaysThatAFolderIsNoRepository(t *testing.T) {
+	world := newHarnessPlaceWriteTestWorld(t)
+	for _, one := range [][2]string{
+		{"workshop/totals.csv", "Successfully wrote to workshop/totals.csv. workshop is a new folder of your workspace, and not your person's /evs/workshop"},
+		{"workshop/more.csv", "Successfully wrote to workshop/more.csv"}, {"plans/a.md", "Successfully wrote to plans/a.md"}, {"choir", "Successfully wrote to choir"},
+	} {
+		if answer := world.calls(t, [3]string{one[0], "write", `{"path":"` + one[0] + `","content":"b"}`})[one[0]]; answer != one[1] && !strings.HasPrefix(answer, one[1]+"\n") {
+			t.Errorf("%s answered %q, not %q", one[0], answer, one[1])
+		}
+	}
+	if len(world.workshop.written()) != 0 {
+		t.Error("the repository was written")
 	}
 }
 

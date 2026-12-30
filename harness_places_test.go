@@ -174,7 +174,10 @@ func TestHarnessEvsWriteNamesOneFileOfTheMainVersion(t *testing.T) {
 // A deletion takes one file, by its own name: a folder would take what a person's approval guards with it.
 func TestHarnessEvsDeleteTakesNoFolder(t *testing.T) {
 	world := newHarnessPlacesTestWorld(t)
+	// one that a person is asked for, too: they would allow more than they read
+	world.familyFiles.put(".ur/steps.md", "one\n", world.network.identity.SidecarId, &EvsPushProvenance{})
 	for args, want := range map[string]error{
+		`{"path":"/evs/family/.ur","base_version":3}`:  ErrEvsDeleteFolder,
 		`{"path":"/evs/family/2026","base_version":3}`: ErrEvsDeleteFolder, `{"path":"/evs/family/2026/","base_version":3}`: ErrEvsPlaceFolder,
 		`{"path":"/evs/family/visits.md/","base_version":3}`: ErrEvsPlaceFolder, `{"repo":"/evs/family/2026/","path":"","base_version":3}`: ErrEvsPlaceFolder,
 	} {
@@ -182,8 +185,8 @@ func TestHarnessEvsDeleteTakesNoFolder(t *testing.T) {
 			t.Errorf("%s: %v; want %v", args, err, want)
 		}
 	}
-	if len(world.familyFiles.writes) != 0 {
-		t.Error("a folder was deleted")
+	if len(world.familyFiles.writes) != 0 || len(world.network.effects) != 0 {
+		t.Error("a folder was deleted, or the person was asked for it")
 	}
 	if _, err := world.call(t, HarnessToolEvsDelete, `{"path":"/evs/family/visits.md","base_version":3}`); err != nil {
 		t.Errorf("a file: %v", err)

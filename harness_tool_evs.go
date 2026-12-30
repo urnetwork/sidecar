@@ -1344,6 +1344,16 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	if !plan.outward {
 		return nil, ErrHarnessToolUngated
 	}
+	if plan.remove {
+		// before the person is asked for a deletion that wouldn't be done
+		repo, err := harnessEvsRepoOf(network, plan.repoId)
+		if err != nil {
+			return nil, err
+		}
+		if err := EvsRemovesFile(ctx, repo, plan.path); err != nil {
+			return nil, harnessEvsError(err)
+		}
+	}
 	summary := ""
 	if len(call.announcedApprovals) != 0 {
 		base, pushId, err := harnessEvsParkedBase(ctx, tool, network, plan)

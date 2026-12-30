@@ -37,7 +37,7 @@ func EvsRemovesFile(ctx context.Context, repo interface {
 }
 
 // What evs_read says over the list of a folder that it was asked to read.
-const harnessEvsFolderNote = "a folder, whose files evs_read reads by their paths"
+const harnessEvsFolderNote = "a folder: read its files by their paths"
 
 // evs_read on a folder or on nothing at all: its list, as evs_list gives it.
 func (self *harnessEvsReadIn) folder(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork) (*HarnessToolResult, error) {

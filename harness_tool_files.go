@@ -390,6 +390,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if held == "." {
 		return nil, fmt.Errorf("%w: the workspace itself is no file", ErrHarnessWorkspacePath)
 	}
+	note := harnessNewFolderNote(ctx, workspace, held)
 	err = workspace.withMutation(held, func() error {
 		// Classify the file that actually stands at the front of the
 		// write queue. An earlier snapshot may predate another write.
@@ -421,7 +422,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: "Successfully wrote to " + held, Trust: HarnessToolTrusted, writtenPath: held}, nil
+	return &HarnessToolResult{Text: "Successfully wrote to " + held + note, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
 
 // One replacement.
