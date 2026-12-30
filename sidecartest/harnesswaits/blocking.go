@@ -18,6 +18,9 @@ import (
 var Exceptions = map[string]string{
 	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":                                                   "Revoke the app control when its daemon session disconnects.",
 	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                                                         "A completed control call releases its disconnect watcher.",
+	"harness_attached_keychain.go:awaitKeychainOpen:<-self.ctx.Done()":                                                  "This device's network ends the host's wait for its keychain.",
+	"harness_attached_keychain.go:awaitKeychainOpen:<-instanceChanged":                                                  "The host of a connected harness's session hears of the unlock beside it. No run, agent or call waits, and a computer may stand locked for days.",
+	"harness_attached_keychain.go:awaitKeychainOpen:<-changed":                                                          "The same for the network's own lock.",
 	"harness_memory.go:keepMemory:<-kept":                                                                               "What an answered run learned is written, for MemoryKeepTimeout at most.",
 	"harness_memory.go:keepMemory:<-expired":                                                                            "Past that the write goes on behind the run, which never waits for the store.",
 	"harness_memory.go:keepMemory:<-ctx.Done()":                                                                         "A stop ends that write.",
