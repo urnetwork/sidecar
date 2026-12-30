@@ -223,7 +223,6 @@ func TestStorageBringMeetsTheListenersRepoMadeMeanwhile(t *testing.T) {
 	test := newStorageClashTest(t)
 	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
 	made := test.heldRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "")
-	storageClashTestInboxRows(test)
 	create := func(net *testConfigNet, repoId Id) {
 		net.nextBaseFeatures(AuthFeatureListeners)
 		if verdict := net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
@@ -236,6 +235,13 @@ func TestStorageBringMeetsTheListenersRepoMadeMeanwhile(t *testing.T) {
 	create(source, listeners.RepoId)
 	held := []*SidecarMigrationRepo{}
 	run := storageBringTestRun(test, nil)
+	// a list of listeners is known as one by the verified log of the very store that the migration names
+	for client, net := range map[*EvsClient]*testConfigNet{test.sourceClient: source, test.destinationClient: destination} {
+		client.args.NetworkId = net.networkId
+		client.args.Config = func() GkmAuthView { return net.log.State() }
+	}
+	run.migration.Source.GenesisSha256 = bytes.Clone(source.log.State().genesisChain[:])
+	run.migration.Destination.GenesisSha256 = bytes.Clone(destination.log.State().genesisChain[:])
 	run.keys = &StorageMigrateKeys{}
 	run.mergeAccess = &StorageMigrationMergeAccess{
 		Repos: func(context.Context) ([]*SidecarMigrationRepo, error) { return held, nil },
