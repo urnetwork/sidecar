@@ -562,6 +562,52 @@ func TestGkmUpkeepRenewsTheHostedKeyWhileHomeIsSilent(t *testing.T) {
 	}
 }
 
+// A store at home that is off as this device asks what it holds of its keys, after a group was re-formed, owes that answer for
+// as long as it is off. The hosted store beside it gets a new pair before the one there lapses all the same, and the
+// forwarding Delegation's key. Home gets that same pair once it is back.
+func TestGkmUpkeepRenewsTheHostedKeysWhileHomeOwesACheck(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t)
+	settings := DefaultGkmSettings()
+	api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}}
+	fixture.upkeep.args.Api = api
+	fixture.upkeep.args.forwardingKey = func() ([]byte, []byte, error) {
+		return []byte("the phone's Delegation"), []byte("its component's key"), nil
+	}
+	requireTaken := func(when string, home int, hosted int, forwarding int) {
+		t.Helper()
+		atHome, _ := api.gkmTestUpkeepApi.readerKeyCounts()
+		if atHosted, _ := api.hosted.readerKeyCounts(); atHome != home || atHosted != hosted || len(api.delegationKeys) != forwarding {
+			t.Fatalf("%s: home took %d keys, the hosted store %d, and the forwarding key was sent %d times, not %d, %d and %d",
+				when, atHome, atHosted, len(api.delegationKeys), home, hosted, forwarding)
+		}
+	}
+	fixture.upkeep.pass(t.Context())
+	requireTaken("before the move", 1, 0, 1)
+
+	fixture.clock.Advance(settings.UpkeepInterval)
+	api.homeSilent.Store(true)
+	fixture.upkeep.CheckReaderKey()
+	api.beside.Store(true)
+	fixture.upkeep.pass(t.Context())
+	requireTaken("with the first repo", 1, 1, 2)
+	fixture.clock.Advance(settings.ReaderKeyReplaceAge)
+	fixture.upkeep.pass(t.Context())
+	requireTaken("once the key is due, with home still off", 1, 2, 3)
+	renewed := &protocol.ReaderKey{}
+	if err := proto.Unmarshal(api.hosted.readerKeys[1].GetBody(), renewed); err != nil {
+		t.Fatal(err)
+	}
+	if lapses := time.UnixMilli(renewed.GetNotAfter()); lapses.Before(fixture.clock.Now().Add(settings.ReaderKeyReplaceAge)) {
+		t.Fatalf("the hosted store's key lapses at %v, now %v", lapses, fixture.clock.Now())
+	}
+
+	api.homeSilent.Store(false)
+	fixture.upkeep.pass(t.Context())
+	if atHome, _ := api.gkmTestUpkeepApi.readerKeyCounts(); atHome != 2 || !proto.Equal(api.readerKeys[1], api.hosted.readerKeys[1]) {
+		t.Fatalf("home is back and took %d keys, the last of them another than the hosted store's", atHome)
+	}
+}
+
 // The reader key of this device's forwarding Delegation is put at gkm once by its setup, and a store that the network moved
 // to has none of it, so the upkeep puts it there again as the store is read: at a move, once a day, and while the hosted
 // store holds a part of the repos.

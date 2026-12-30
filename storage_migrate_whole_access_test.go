@@ -166,6 +166,66 @@ func TestStorageMoveDowngradeProposal(t *testing.T) {
 	}
 }
 
+// A storage that comes home from our servers while a later device still waits to bring its own there takes that device's name
+// off the log at its switch, once: the storage may go to another device of the network then, and that device may be removed.
+// One that had given its store over keeps its name, for what it brought is told by it.
+func TestAStorageBroughtHomeNamesNobodyOnTheWayToOurServers(t *testing.T) {
+	for _, gives := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		log.bringsFiles(t)
+		net, given := log.net, testConfigDevice{}
+		if gives {
+			given = net.designated("the desktop that gave its store over")
+			net.mustPost(given, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedMergeSet(given, "the desktop's store"))
+		}
+		laptop, tablet := net.designated("the laptop that waits"), net.designated("the tablet that waits")
+		log.follow()
+		genesis := bytes.Clone(net.log.State().genesisChain[:])
+		home := StorageStoreRef{Mode: StorageModeIsland, HolderId: &log.signer.sidecarId, GenesisSha256: genesis}
+		kept := storageStateStoreRef(home.clone())
+		if err := errors.Join(log.sidecar.BeginStoreMoveDurably(), log.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreArriving = &kept
+		})); err != nil {
+			t.Fatal(err)
+		}
+		goesUp := func() bool {
+			return (&storageHomeStanding{state: net.log.State(), inUse: home}).goesUp()
+		}
+		if !goesUp() || !gives && checkDeviceRevokeMoving(net.log.State(), laptop.sidecarId, DeviceRevokeLost) == nil {
+			t.Fatal("CONTROL FAILED: the devices that wait hold nothing back")
+		}
+
+		access, err := openStorageWholeAccess(t.Context(), log.sidecar, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: genesis}, home, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for again := range 2 {
+			if err := access.Switch(t.Context()); err != nil {
+				t.Fatalf("a device gave its store over %t: the switch: %v", gives, err)
+			}
+			posts := len(log.deltaApi.postsSoFar())
+			if posts != 2 {
+				t.Fatalf("a device gave its store over %t: %d statements after switch %d, not the ends of two designations", gives, posts, again+1)
+			}
+			if again == 0 {
+				for index := range posts {
+					log.land(t, index)
+				}
+				log.follow()
+			}
+		}
+		state := net.log.State()
+		if _, stands := state.HostedStoreMerge(given.sidecarId); stands != gives || goesUp() != gives {
+			t.Errorf("a device gave its store over %t: its entry stands %t, and the storage is on its way to our servers %t", gives, stands, goesUp())
+		}
+		for _, device := range []testConfigDevice{laptop, tablet} {
+			if err := checkDeviceRevokeMoving(state, device.sidecarId, DeviceRevokeLost); err != nil {
+				t.Errorf("a device gave its store over %t: one that brought nothing can't be removed: %v", gives, err)
+			}
+		}
+	}
+}
+
 // A log whose sequencer answers a release as the test says.
 type testLogReleaser struct {
 	ConfigProjectionReader
