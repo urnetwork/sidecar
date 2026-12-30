@@ -590,6 +590,9 @@ type recordReadLog struct {
 	redactionErasureIds map[Id]bool
 	otherErasureMillis  map[Id]int64
 	openErasures        map[Id]*recordOpenErasure
+	// the entries an erasure named that neither a redaction nor an expiry made, each with the log that erasure is of, nil
+	// for none: no replacement stands for one (endedWithLock)
+	endedEntryIds map[recordMergedErased]bool
 	// each stream's ref id and verified pushes, in version order
 	streamRefIds map[Id]Id
 	streamPushes map[Id][]*RecordReadPush
@@ -3022,6 +3025,7 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 			log.erasedKeys[*key] = true
 		}
 		log.takeErasureWithLock(erasure, body)
+		log.endWithLock(log.logId, body)
 		if ok {
 			for _, entryId := range body.GetEntryIds() {
 				if len(entryId) == len(Id{}) {
@@ -3117,6 +3121,14 @@ func (self *RecordReader) noteExpired(logId Id, entryIds []Id) {
 	log.markExpiredWithLock()
 }
 
+// Takes the entries of an erasure this device runs, body's, as ended before evs holds it: noteErased follows, and shows them.
+func (self *RecordReader) noteEnded(logId Id, body *protocol.ErasureBody) {
+	log := self.readLog(logId)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log.endWithLock(logId, body)
+}
+
 // Takes an erasure this device runs before evs holds it: entryIds erased and keys refused here at once, so an ingest
 // pass refuses the entries from now and no decrypted copy outlives the ERASE (record_erase.go).
 func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlotKey) {
@@ -3204,6 +3216,11 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 			log.hideWithLock(entry)
 		}
 		return
+	}
+	if merged {
+		log.endWithLock(sourceLogId, body)
+	} else {
+		log.endWithLock(log.logId, body)
 	}
 	for _, entryId := range body.GetEntryIds() {
 		if len(entryId) != len(Id{}) {

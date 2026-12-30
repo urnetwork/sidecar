@@ -1,12 +1,14 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The history rewrite where devices stop in it at once (DESIGN-COMPUTE §37.9; RECORD.md section 6.4): whose replacement
-// of a piece stands once the original is gone, a part its writer wrote more than once, and when a redaction is done that
-// another device left an erasure of. Every value is made up.
+// of a piece stands once the original is gone, a part its writer wrote more than once, when a redaction is done that
+// another device left an erasure of, and what becomes of an entry that one device erases as another redacts a value in it.
+// Every value is made up.
 
 package sidecar_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"strings"
@@ -251,5 +253,168 @@ func TestRedactionIsNotDoneWhileAnotherDevicesErasureIsOwed(t *testing.T) {
 			world.requireGone("amber lock", laptop, phone)
 		}
 		testShareAlarms(t, laptop.testRecordDevice, phone.testRecordDevice)
+	}
+}
+
+// Does something once, just before the device's next ERASE reaches the store.
+type testShareErasingTap struct {
+	sidecar.RecordStreams
+	erasing func()
+}
+
+func (self *testShareErasingTap) Erase(ctx context.Context, repoId sidecar.Id, erase *sidecar.RecordStreamErase) (*sidecar.RecordStreamCommit, error) {
+	if erasing := self.erasing; erasing != nil {
+		self.erasing = nil
+		erasing()
+	}
+	return self.RecordStreams.Erase(ctx, repoId, erase)
+}
+
+// The person erases an entry on their laptop while their phone, which has not read that, redacts a value in it. The erasure
+// wins whichever of the two the vault takes first: both devices, and each once it is restarted, read the entry as erased from
+// then on, never the phone's replacement, and the replacement's key and body go as well. So it is with an entry whose days
+// ran out, and with a part in pieces.
+func TestRedactionOfAnEntryThatWasErasedMeanwhile(t *testing.T) {
+	const value = "orchard-7f3a9c-north"
+	pieces := []string{"by the lake: " + value[:9], value[9:] + " in the boathouse"}
+	for _, c := range []struct {
+		name string
+		// the erasure is through as the phone writes its replacement, else the redaction before the erasure's first ERASE
+		erasedFirst bool
+		reason      sidecar.RecordErasureReason
+		inPieces    bool
+	}{
+		{name: "erased, then replaced", erasedFirst: true, reason: sidecar.RecordErasureReasonPerson},
+		{name: "replaced, then erased", reason: sidecar.RecordErasureReasonPerson},
+		{name: "expired, then replaced", erasedFirst: true, reason: sidecar.RecordErasureReasonRetention},
+		{name: "replaced, then expired", reason: sidecar.RecordErasureReasonRetention},
+		{name: "a part in pieces, erased, then replaced", erasedFirst: true, reason: sidecar.RecordErasureReasonPerson, inPieces: true},
+		{name: "a part in pieces, replaced, then erased", reason: sidecar.RecordErasureReasonPerson, inPieces: true},
+	} {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, c.name)()
+			world := newTestRecordWorld(t)
+			laptop, phone := world.shareDevice(1, nil), world.shareDevice(2, nil)
+			tap := &testShareErasingTap{RecordStreams: laptop.tap.RecordStreams}
+			laptop.tap.RecordStreams = tap
+			for _, device := range []*testShareDevice{laptop, phone} {
+				world.admit(device.testRecordDevice)
+				if err := device.list.JoinKeysForTest(laptop.list); err != nil {
+					t.Fatal(err)
+				}
+			}
+			drafts := []*sidecar.RecordDraft{testRecordNote(nil, strings.Join(pieces, ""))}
+			if c.inPieces {
+				runId := sidecar.NewId()
+				world.runs.StartRun(runId)
+				drafts = nil
+				for index := range pieces {
+					drafts = append(drafts, &sidecar.RecordDraft{
+						Kind: sidecar.RecordKindSessionBlob, Source: sidecar.RecordSourceObserved, RunId: &runId, Rides: true,
+						Body: testSharePieceOf(index, pieces...),
+					})
+				}
+			}
+			entryIds := []sidecar.Id{}
+			for _, ref := range laptop.write(drafts...) {
+				entryIds = append(entryIds, ref.EntryId)
+			}
+			var eraseErr error
+			erase := func() {
+				if _, eraseErr = laptop.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+					LogId: world.vaultId, EntryIds: entryIds, Reason: c.reason, Confirmed: c.reason == sidecar.RecordErasureReasonPerson,
+				}); eraseErr == nil {
+					eraseErr = laptop.record.Flush(t.Context())
+				}
+			}
+			// the phone's replacements, and how many of them still open
+			replacements := func() (count int, open int) {
+				for _, stored := range world.storedEntries(phone.sidecarId) {
+					if sidecar.RecordKind(stored.header.GetKind()) == sidecar.RecordKindRedacted {
+						count += 1
+						if stored.body != nil {
+							open += 1
+						}
+					}
+				}
+				return count, open
+			}
+			if c.erasedFirst {
+				// the phone has read the entry and found the value, and is about to sign the first replacement
+				erased := false
+				phone.locks = func(body []byte) bool {
+					header, err := sidecar.ParseStoredRecordHeader(body)
+					if err == nil && !erased && sidecar.RecordKind(header.Header.GetKind()) == sidecar.RecordKindRedacted {
+						erased = true
+						erase()
+					}
+					return false
+				}
+				phone.redact(value)
+				for range 4 {
+					phone.attempt(1)
+					if erased {
+						break
+					}
+				}
+			} else {
+				// the laptop has read all that the vault held, and drawn the keys that it is to take
+				tap.erasing = func() {
+					phone.redact(value)
+					phone.attempt(4)
+					for _, entryId := range entryIds {
+						if entry := phone.shown(entryId); entry.State != sidecar.RecordEntryRedacted {
+							t.Fatalf("the entry reads %s after the phone's redaction", entry.State)
+						}
+					}
+				}
+				erase()
+			}
+			if eraseErr != nil {
+				t.Fatal(eraseErr)
+			}
+			if count, open := replacements(); count != len(entryIds) || open != count {
+				t.Fatalf("%d replacements, of which %d open, for %d entries", count, open, len(entryIds))
+			}
+			want := sidecar.RecordEntryErased
+			if c.reason == sidecar.RecordErasureReasonRetention {
+				want = sidecar.RecordEntryExpired
+			}
+			requireErased := func(when string) {
+				t.Helper()
+				for _, reads := range []struct {
+					device string
+					reader *sidecar.RecordReader
+				}{
+					{device: "the laptop", reader: laptop.record.Reader()}, {device: "the phone", reader: phone.record.Reader()},
+					{device: "the laptop, restarted", reader: laptop.cold().Reader()}, {device: "the phone, restarted", reader: phone.cold().Reader()},
+				} {
+					if err := reads.reader.Sync(t.Context(), world.vaultId); err != nil {
+						t.Fatal(err)
+					}
+					for _, entryId := range entryIds {
+						if entry, ok := reads.reader.Entry(world.vaultId, entryId); !ok || entry.State != want || entry.Redacted != nil || len(entry.BodyBytes()) != 0 {
+							t.Fatalf("%s: %s reads the entry as %s, want %s, replaced by %+v", when, reads.device, entry.State, want, entry.Redacted)
+						}
+					}
+				}
+			}
+			requireErased("while the replacement still opens")
+			for range 6 {
+				phone.attempt(1)
+				laptop.attempt(1)
+			}
+			requireErased("in the end")
+			if count, open := replacements(); count != len(entryIds) || open != 0 {
+				t.Fatalf("%d replacements in the end, of which %d open, for %d entries", count, open, len(entryIds))
+			}
+			for _, gone := range []string{value, value[:9], value[9:], "lake", "boathouse"} {
+				world.requireGone(gone, laptop, phone)
+			}
+			if !laptop.done() || !phone.done() {
+				t.Fatalf("the redaction ends as %+v on the laptop, %+v on the phone", laptop.view().Progress, phone.view().Progress)
+			}
+			testShareAlarms(t, laptop.testRecordDevice, phone.testRecordDevice)
+		}()
 	}
 }
