@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,13 +66,19 @@ func newTestDaemonTeamLink(t *testing.T, bySession bool) *testDaemonTeamLink {
 		t.Fatal(err)
 	}
 	world.answers = answers
+	// before the clock is read, so that it is a device of theirs at that time
+	own := network.device("this member's other computer", network.ownerMemberId)
+	network.admitDevice(owner, own, 0)
+	world.own = own.sidecarId
 
 	binding := testBindingFields()
 	binding.NetworkId, binding.SidecarId, binding.IssuedAt = network.networkId, owner.sidecarId, time.UnixMilli(network.timeMs)
 	_, clientSeed := testBindingSeeds()
 	instance, _ := newTestSshEnrollment(t, binding, &sidecarIdentityKeys{identitySeed: owner.key.Seed(), clientKeySeed: clientSeed}, binding.Generation)
 	core := newTestSshEnrolledSidecar(t, instance, network.networkId)
-	world.core = core
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	core.ctx, world.core = ctx, core
 	settings := *core.settings
 	directory := *settings.Directory
 	directory.AccessRequests = true
@@ -83,8 +90,6 @@ func newTestDaemonTeamLink(t *testing.T, bySession bool) *testDaemonTeamLink {
 	world.clock.now = time.UnixMilli(at)
 	core.clock, answers.clock = world.clock, world.clock
 	client := newTestSshConfigClient(t, network)
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
 	core.configFollower.Store(&SidecarConfigFollower{sidecar: core, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client,
 		ctx: ctx, cancel: cancel, clock: world.clock, log: core.log})
 	t.Cleanup(core.InstallAuthority(client.Authority()))
@@ -113,9 +118,6 @@ func newTestDaemonTeamLink(t *testing.T, bySession bool) *testDaemonTeamLink {
 		t.Fatal(err)
 	}
 	testFileSshKey(network, owner, testConfigId("the daemon's own key"), signer.PublicKey().(ssh.CryptoPublicKey).CryptoPublicKey().(ed25519.PublicKey))
-	own := network.device("this member's other computer", network.ownerMemberId)
-	network.admitDevice(owner, own, 0)
-	world.own = own.sidecarId
 	world.before = network.log.State()
 
 	detach, err := core.InstallSshDeviceHarnesses(RemoteHarnessHost{Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
@@ -215,6 +217,22 @@ func (self *testDaemonTeamLink) way(ctx context.Context) context.Context {
 	})
 }
 
+// Agent's work, which runs nothing here, ends as a run does once a stop reaches it: whoever asked hears of the stop only
+// then. The caller holds the agent's lock.
+func testHarnessEndsWhenStoppedWithLock(agent *harnessAgent) {
+	idle := make(chan struct{})
+	agent.idle = idle
+	agent.cancelRun = sync.OnceFunc(func() {
+		// the stop holds the agent's lock
+		go func() {
+			agent.stateLock.Lock()
+			defer agent.stateLock.Unlock()
+			agent.running, agent.stopping, agent.guests = false, false, nil
+			close(idle)
+		}()
+	})
+}
+
 // Waits for the record to say that count links ended.
 func (self *testDaemonTeamLink) awaitEnded(t *testing.T, count int) {
 	t.Helper()
@@ -251,8 +269,11 @@ func TestDaemonTeamAgentOfATeammate(t *testing.T) {
 
 	// while it works for its own person it takes no task, and there is nothing of the guest's to stop
 	testHarnessAtWork(world.devices.agent)
+	world.devices.agent.workActivity.setRunning(world.devices.agent.id, true)
+	operation := world.devices.agent.workActivity.begin(world.devices.agent.id, world.devices.agent.harness.clock, "fixture model", false, nil)
+	defer operation.finish()
 	if use := world.use(t, world.ref); use.Work != TeamAgentWorks || use.CanSend || use.CanStop {
-		t.Errorf("at work for its person it is told as %+v", use)
+		t.Errorf("at work for its person it is told as %s, can send %v, can stop %v", use.Work, use.CanSend, use.CanStop)
 	}
 	task := &DaemonTeamAgentTaskParams{Ref: world.ref, TaskId: NewId(), Text: "check this"}
 	if err := world.call(t, DaemonMethodTeamAgentTask, task, nil); !errors.Is(err, ErrTeamAgentBusy) {
@@ -276,6 +297,7 @@ func TestDaemonTeamAgentOfATeammate(t *testing.T) {
 		world.devices.agent.stateLock.Lock()
 		defer world.devices.agent.stateLock.Unlock()
 		world.devices.agent.guests = work.guests
+		testHarnessEndsWhenStoppedWithLock(world.devices.agent)
 	}()
 	if use := world.use(t, world.ref); use.CanSend || !use.CanStop || use.Answer == nil || use.Answer.State != TeamAgentAnswerWorking {
 		t.Errorf("at work for the guest it is told as %+v", use)
@@ -350,10 +372,6 @@ func TestDaemonTeamAgentWayIsNarrow(t *testing.T) {
 	}
 	world.awaitEnded(t, 1)
 
-	device := func(id Id) error {
-		_, _, err := world.core.requestedDeviceManagementBy(t.Context(), teamAgentWayOf(world.way(t.Context())), "device:"+id.String())
-		return err
-	}
 	dials := world.dials.Load()
 	if err := world.keeper.withLink(world.way(t.Context()), world.own, func(context.Context, *HarnessRemoteSession) error { return nil }); !errors.Is(err, ErrRemoteHarnessUnavailable) {
 		t.Errorf("one of the person's own devices: %v", err)
@@ -363,11 +381,16 @@ func TestDaemonTeamAgentWayIsNarrow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if grant := acl.requestedManagement(AclSidecarSubject(world.devices.net.owner.sidecarId), AclSidecarSubject(world.own), world.clock.Now(), nil); !slices.Equal(grant, aclGrantsOfSingleAgents) {
-		t.Fatalf("the row names no session of the person's own device: %q", grant)
+	// a row that allowed one of another member's gives nothing at a device of the person's own
+	from, own, at := AclSidecarSubject(world.devices.net.owner.sidecarId), AclSidecarSubject(world.own), world.clock.Now()
+	if member := acl.harnessDeviceMember(own, at.UnixMilli()); member == (Id{}) || member != acl.harnessDeviceMember(from, at.UnixMilli()) {
+		t.Fatalf("the device isn't the person's own: %s", member)
 	}
-	if err := device(world.own); !errors.Is(err, ErrHarnessRpcRefused) {
-		t.Errorf("one of the person's own devices, under such a row: %v", err)
+	if grant := acl.requestedManagement(from, own, at, nil); grant != nil {
+		t.Errorf("a row gives one of the person's own devices: %q", grant)
+	}
+	if session, requested, err := world.core.requestedDeviceManagementBy(t.Context(), teamAgentWayOf(world.way(t.Context())), "device:"+world.own.String()); session != nil || requested || err != nil {
+		t.Errorf("one of the person's own devices, under such a row: opened %v, asked for %v, %v", session != nil, requested, err)
 	}
 	if world.dials.Load() != dials {
 		t.Errorf("%d dials to the person's own device", world.dials.Load()-dials)
