@@ -78,6 +78,8 @@ type harnessChange struct {
 	isOutside bool
 	// The other names in the folder where it stands now. Nil where they aren't known.
 	beside []string
+	// What is to be said of the day in its new name, and of how the names look that were there before.
+	dayNews, formNews string
 	// Nothing is left in the folder that it is gone from, or that is gone too.
 	isLast, isFolderGone bool
 	// The caller wrote it itself in this run, and what it held was no version of the person's.
@@ -108,6 +110,9 @@ func (self *harnessChange) checked(check func(text string) string) *harnessChang
 		held := *source
 		held.header = check(source.header)
 		checked.sources = append(checked.sources, &held)
+	}
+	if checked.dayNews != "" {
+		checked.dayNews = HarnessSanitizeLine(check(self.dayNews))
 	}
 	for _, text := range []**string{&checked.before, &checked.after} {
 		if *text != nil && utf8.ValidString(**text) {
@@ -152,7 +157,13 @@ func harnessChangedText(changes []*harnessChange, readCount int, settings *Harne
 	for _, group := range groups {
 		lines := group[0].lines(group, lineCount, settings)
 		// each folder once
-		for _, line := range append(harnessArrivedLines(group, settings), harnessLeftLines(group)...) {
+		arrived := harnessArrivedLines(group, settings)
+		for _, change := range group {
+			if change.formNews != "" {
+				arrived = append(arrived, change.formNews)
+			}
+		}
+		for _, line := range append(arrived, harnessLeftLines(group)...) {
 			if !folders[line] {
 				folders[line], lines = true, append(lines, line)
 			}
@@ -410,7 +421,13 @@ func (self *harnessChange) lines(group []*harnessChange, lineCount int, settings
 		count := harnessCounted(len(group), "file", "files")
 		switch {
 		case self.movedTo != "":
-			return []string{fmt.Sprintf("moved %s from %s to %s%s: %s", count, path.Dir(self.path), path.Dir(self.movedTo), self.outsideWords(), harnessNoteNames(names, settings))}
+			lines := []string{fmt.Sprintf("moved %s from %s to %s%s: %s", count, path.Dir(self.path), path.Dir(self.movedTo), self.outsideWords(), harnessNoteNames(names, settings))}
+			for _, change := range group {
+				if change.dayNews != "" && len(lines) <= lineCount {
+					lines = append(lines, "  "+HarnessSanitizeLine(path.Base(change.path))+": "+change.dayNews)
+				}
+			}
+			return lines
 		case self.removed:
 			return []string{fmt.Sprintf("deleted %s of %s: %s", count, path.Dir(self.path), harnessNoteNames(names, settings))}
 		}
@@ -421,7 +438,11 @@ func (self *harnessChange) lines(group []*harnessChange, lineCount int, settings
 		if self.isOutside {
 			return []string{"moved " + self.path + " to " + self.movedTo + self.outsideWords()}
 		}
-		return []string{"moved " + self.path + " to " + self.movedTo + self.ownWords()}
+		lines := []string{"moved " + self.path + " to " + self.movedTo + self.ownWords()}
+		if self.dayNews != "" {
+			lines = append(lines, "  "+self.dayNews)
+		}
+		return lines
 	case self.removed:
 		return []string{"deleted " + self.path + self.ownWords()}
 	case !self.stood:

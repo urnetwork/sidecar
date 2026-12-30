@@ -15,6 +15,7 @@
 //	         rare words comes before one that holds common ones
 //	names    the same for a search by name, over the names it went through. One for an ending, as *.csv, looks at endings
 //	inside   for a search by name, the same count over what the files hold, where the caller could read them
+//	days     a search for the form of a day, as YYYY-MM-DD, is answered with those that the texts have (harness_days.go)
 //	there    where nothing is near: the files that were looked at, by name where they are few, or else how many there are
 //	         of each ending or in each folder
 //
@@ -114,6 +115,9 @@ type harnessNearSearch struct {
 	names []string
 	// It looks for the ending of a name alone.
 	isEnding bool
+	// It looks for a day or a year by its form (harness_days.go), and the files looked at for one.
+	isDayForm bool
+	dayFiles  []*harnessDayFile
 	// For a search by name: the count over the texts of those files, nil where nobody looked, and how many weren't read.
 	inside      *harnessNearSearch
 	unreadCount int
@@ -155,6 +159,7 @@ func newHarnessNearSearch(search *HarnessScriptSearch, settings *HarnessNearSett
 	self := &harnessNearSearch{settings: settings, search: search, check: check, done: done, tokenKinds: map[string]int{}}
 	self.words = harnessNearWords(search, settings)
 	self.wordFileCounts = make([]int, len(self.words))
+	self.isDayForm = harnessIsDayForm(search)
 	self.isEnding = search.Names && 0 < len(search.Patterns) && !slices.ContainsFunc(search.Patterns, func(pattern string) bool {
 		ending, ok := strings.CutPrefix(pattern, "*.")
 		return !ok || ending == "" || strings.ContainsFunc(ending, func(r rune) bool { return !harnessNearLetter(r) })
@@ -296,6 +301,9 @@ func (self *harnessNearSearch) File(name string) {
 		return
 	}
 	self.countedCount, self.current = self.fileCount, &harnessNearFile{name: name}
+	if self.isDayForm && len(self.dayFiles) < self.settings.HeldCount {
+		self.dayFiles = append(self.dayFiles, &harnessDayFile{name: name})
+	}
 	if self.search.Names {
 		if !slices.ContainsFunc(self.search.Patterns, func(pattern string) bool { return strings.Contains(pattern, "/") }) {
 			name = path.Base(name)
@@ -309,10 +317,13 @@ func (self *harnessNearSearch) File(name string) {
 
 func (self *harnessNearSearch) Line(number int, line []byte) {
 	file := self.current
-	if self.isFull || file == nil || len(self.words) == 0 {
+	if self.isFull || file == nil || len(self.words) == 0 && !self.isDayForm {
 		return
 	}
 	self.byteCount += int64(len(line))
+	if self.isDayForm && 0 < number {
+		self.lookForDay(file.name, number, line)
+	}
 	held := uint64(0)
 	for start := 0; start < len(line); {
 		r, size := utf8.DecodeRune(line[start:])
@@ -455,6 +466,9 @@ func (self *harnessNearSearch) hasNear() bool {
 // What the answer says of it, "" for a search that had nothing to look at. header gives the names of the columns that a
 // line of a file is under, "" for none.
 func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(name string, line int) string) string {
+	if text := self.dayText(settings, header); text != "" {
+		return text
+	}
 	if self.fileCount == 0 || len(self.words) == 0 {
 		return ""
 	}

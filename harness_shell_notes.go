@@ -699,6 +699,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 			continue
 		}
 		change.movedTo, change.beside = self.shown(*place), self.beside(ctx, *place)
+		change.dayNews = harnessNewNameDay(change.path, change.movedTo, self.text(self.read(ctx, save.place, save.base)))
 		if target.base != 0 {
 			continue
 		}
@@ -743,6 +744,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 		}
 		shown = append(shown, &one)
 	}
+	self.withNameForms(shown)
 	self.memory.changed(changes)
 	lines := append(self.oddReplacements(ctx), self.stillStands(ctx)...)
 	if text := harnessChangedText(shown, self.stayedCount(), settings.HarnessNoteSettings, self.seen.check); text != "" {
@@ -884,7 +886,7 @@ func harnessFileFacts(read *harnessShellRead, table *ToolTable) [3]string {
 
 // Reads the files whose names a search in vain went through, within bounds, for what stands in them.
 func (self *harnessShellNoter) lookInside(ctx context.Context, search *harnessNearSearch) {
-	if !search.search.Names || search.isEnding || len(search.words) == 0 {
+	if !search.search.Names || search.isEnding || len(search.words) == 0 && !search.isDayForm {
 		return
 	}
 	settings := self.seen.settings
