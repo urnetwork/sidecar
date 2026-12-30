@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"golang.zx2c4.com/wintun"
 
 	"github.com/urnetwork/sidecar/tunhelper"
 )
@@ -168,4 +169,143 @@ func TestRealWindowsSpeedWithoutThePipe(t *testing.T) {
 	opened.close()
 	<-ended
 	t.Logf("into the tunnel: %d packets and %d Mbit a second, of %d sent", count/4, count/4*tunhelper.Mtu*8/1_000_000, sentCount)
+}
+
+// Where a program's packets go while the default routes' halves lead into an adapter that has no address of a family:
+// nowhere, and never beside the tunnel. With the tunnel's own address they go into it.
+func TestRealWindowsWithoutAnAddress(t *testing.T) {
+	system := realTestSystem(t)
+	opened, err := system.open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.close()
+	from := func(network string, to string) string {
+		conn, err := net.Dial(network, to)
+		if err != nil {
+			return err.Error()
+		}
+		defer conn.Close()
+		if _, err := conn.Write([]byte("x")); err != nil {
+			return conn.LocalAddr().String() + ", and then " + err.Error()
+		}
+		host, _, _ := net.SplitHostPort(conn.LocalAddr().String())
+		return host
+	}
+	for _, family := range []struct {
+		network string
+		to      string
+		halves  []netip.Prefix
+		own     netip.Addr
+	}{
+		{"udp4", "198.51.100.1:9", halves4, netip.MustParseAddr("100.127.255.1")},
+		{"udp6", "[2001:db8:1::1]:9", halves6, netip.MustParseAddr("fdb6:481e:ea1d::7")},
+	} {
+		before := from(family.network, family.to)
+		t.Logf("%s without the tunnel: from %s", family.network, before)
+		for _, half := range family.halves {
+			if err := system.route(route{To: half, Luid: opened.luid()}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		without := from(family.network, family.to)
+		t.Logf("%s with the halves, and no address: from %s", family.network, without)
+		if without == before {
+			t.Errorf("%s goes out beside the tunnel", family.network)
+		}
+		if err := system.address(opened.luid(), family.own, true); err != nil {
+			t.Fatal(err)
+		}
+		if with := from(family.network, family.to); with != family.own.String() {
+			t.Errorf("%s with an address: from %s", family.network, with)
+		}
+	}
+}
+
+// A new adapter where one of the same number has just gone, as after ur tun down and ur tun.
+func TestRealWindowsOpensOneAfterAnother(t *testing.T) {
+	system := realTestSystem(t)
+	for i := range 4 {
+		opened, err := system.open(0)
+		if err != nil {
+			t.Fatalf("the %dth: %v", i+1, err)
+		}
+		opened.close()
+	}
+}
+
+// How often a new adapter's session doesn't start at the first try, and how long until it does: what open's await is for.
+// It asks Wintun as our app does, right after the adapter. It counts, and fails only where no try helps.
+func TestRealWindowsCountsLateDevices(t *testing.T) {
+	system := realTestSystem(t)
+	lateCount := 0
+	for i := range 20 {
+		guid := system.guid(0)
+		created, err := wintun.CreateAdapter(adapterName, adapterKind, &guid)
+		if err != nil {
+			t.Fatalf("the %dth adapter: %v", i+1, err)
+		}
+		began, first := time.Now(), error(nil)
+		err = await(func() error {
+			session, err := created.StartSession(ringByteCount)
+			if err == nil {
+				session.End()
+			} else if first == nil {
+				first = err
+			}
+			return err
+		})
+		if first != nil {
+			lateCount += 1
+			t.Logf("the %dth: %v at first, and %v after %d ms", i+1, first, err, time.Since(began).Milliseconds())
+		}
+		created.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("%d of 20 were late", lateCount)
+}
+
+// Windows' DNS client reads the rule for names while it is written, and says so in its log where it isn't whole (event
+// 1023), after which it answers no name at all. try-on-windows.ps1 looks there.
+func TestRealWindowsNamesComeWhole(t *testing.T) {
+	system := realTestSystem(t)
+	resolver := netip.MustParseAddr("100.127.255.2")
+	for range 200 {
+		if err := errors.Join(system.names(0, []string{"ur-tun-helper-try.ur.network", "127.100.in-addr.arpa"}, resolver),
+			system.names(0, nil, netip.Addr{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A program of the person's may put another file in the place of the one that Windows just asked about. The test's own
+// program is moved aside while it runs, which Windows allows, and another takes its name.
+func TestRealWindowsInstallsNoOtherFile(t *testing.T) {
+	realTestSystem(t)
+	content, err := ownProgram()
+	if err != nil || len(content) == 0 {
+		t.Fatalf("%d bytes, %v", len(content), err)
+	}
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := errors.Join(os.Remove(path), os.Rename(path+".moved", path)); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ownProgram(); err == nil {
+		t.Error("it would install a file that isn't the one that runs")
+	} else {
+		t.Log(err)
+	}
 }

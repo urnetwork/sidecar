@@ -1,9 +1,9 @@
 // The tunnel's own addresses, for a family in which the network gives this device none (§17.11). A device claims an
 // address only when its person asks (owner decision 1616), and no network gives an IPv6 one. xnu takes no route into an
 // interface that has no address of the route's family (route.c's ifa_ifwithroute_common_locked: ENETUNREACH), and has
-// programs use the address that a route leans on as their own; Windows takes the route, and its programs then have no
-// address to send from. So without these neither the network's routes nor IPv6's halves of the default route would serve
-// anybody, or go on at all.
+// programs use the address that a route leans on as their own; Windows takes the route, and has every IPv4
+// program hear "unreachable host" then. So without these neither the network's routes nor IPv6's halves of the default
+// route would serve anybody, or go on at all.
 //
 //	ipv4   while the device has claimed none
 //	ipv6   while default traffic is wanted, so that IPv6 goes into the tunnel, where the bridge refuses it at once, and

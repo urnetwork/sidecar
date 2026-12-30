@@ -17,20 +17,24 @@
 #   powershell -ExecutionPolicy Bypass -File .\try-on-windows.ps1
 #
 # Windows asks for permission three times: to install, for a second window that does what only an administrator may, and to
-# remove. In 4 to 6 the computer's internet traffic goes into the tunnel for up to half a minute each time. Every program
-# that takes it lets it go by itself, whatever happens, and the helper then takes all of it off. The last step takes
-# everything off again, also when you press Ctrl-C. After a crash in the middle, the same command with -Undo behind it does
-# that alone.
+# remove. In 4 to 6 the computer's internet traffic goes into the tunnel, mostly for half a minute and never for more than
+# three. Every program that takes it lets it go by itself, whatever happens, and the helper then takes all of it off. The
+# last step takes everything off again, also when you press Ctrl-C. After a crash in the middle, the same command with -Undo
+# behind it does that alone.
 #
 # -Unattended is for a computer that nobody sits at, a test's own, from an administrator's terminal: the person is then an
-# account that the script makes and removes, and no window comes. Without ur.exe the helper installs itself.
-param([switch]$Unattended, [switch]$Undo, [switch]$Sleep, [string]$Network = "", [string]$Administrator = "")
+# account that the script makes and removes, and no window comes. Without ur.exe the helper installs itself. -Network ipv4
+# or ipv6 says what the network has to have, so that a run on the wrong one fails.
+param([switch]$Unattended, [switch]$Undo, [string]$Network = "", [string]$Administrator = "")
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $folder = Join-Path $env:ProgramFiles "URnetwork Tunnel Helper"
+# the person's account where the script makes one, and another's
 $account = "ur-tun-try"
+$otherAccount = "ur-tun-try-2"
+$passwords = @{}
 $script:result = "passed"
 
 function Test-Elevated {
@@ -47,37 +51,37 @@ function Yes([string]$what) { Write-Host "  yes  $what" }
 
 function New-TryPassword { return "Aa1!" + [Guid]::NewGuid().ToString("N") }
 
-function Remove-TryAccount {
-  $user = Get-LocalUser -Name $account -ErrorAction SilentlyContinue
+function Remove-TryAccount([string]$name) {
+  $user = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
   if (-not $user) { return }
-  Get-ScheduledTask -TaskName "$account-*" -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
+  Get-ScheduledTask -TaskName "$name.*" -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
   $kept = Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -eq $user.SID.Value }
-  Remove-LocalUser -Name $account
+  Remove-LocalUser -Name $name
   if ($kept) { $kept | Remove-CimInstance -ErrorAction SilentlyContinue }
 }
 
-function New-TryAccount {
-  Remove-TryAccount
-  $script:password = New-TryPassword
-  $secret = ConvertTo-SecureString $script:password -AsPlainText -Force
-  New-LocalUser -Name $account -Password $secret -Description "ur's tunnel helper is being tried" | Out-Null
-  Add-LocalGroupMember -SID "S-1-5-32-545" -Member $account
+# Makes an account with no rights over the computer, and lets it write what it says into the shared folder.
+function New-TryAccount([string]$name) {
+  Remove-TryAccount $name
+  $passwords[$name] = New-TryPassword
+  $secret = ConvertTo-SecureString $passwords[$name] -AsPlainText -Force
+  New-LocalUser -Name $name -Password $secret -Description "ur's tunnel helper is being tried" | Out-Null
+  Add-LocalGroupMember -SID "S-1-5-32-545" -Member $name
   # Performance Log Users: of the groups without rights over the computer, the one whose tasks may run with nobody signed in
-  Add-LocalGroupMember -SID "S-1-5-32-559" -Member $account
-  return (Get-LocalUser -Name $account).SID.Value
+  Add-LocalGroupMember -SID "S-1-5-32-559" -Member $name
+  icacls $shared /grant "${name}:(OI)(CI)M" | Out-Null
+  return (Get-LocalUser -Name $name).SID.Value
 }
 
-# Runs try.exe as the account the script made, with no administrator's rights, by the task scheduler, which needs nobody at
+# Runs try.exe as an account the script made, with no administrator's rights, by the task scheduler, which needs nobody at
 # the screen. Answers the file it writes to.
-function Start-AsTryAccount([string]$arguments, [string]$inputFile = "") {
-  $name = "$account-" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+function Start-AsTryAccount([string]$as, [string]$arguments) {
+  $name = "$as." + [Guid]::NewGuid().ToString("N").Substring(0, 8)
   $output = Join-Path $shared "$name.txt"
-  $from = ""
-  if ($inputFile) { $from = "< `"$inputFile`"" }
-  $command = "/d /c `"`"$shared\try.exe`" $arguments > `"$output`" 2>&1 $from & echo done>>`"$output.done`"`""
+  $command = "/d /c `"`"$shared\try.exe`" $arguments > `"$output`" 2>&1 & echo done>>`"$output.done`"`""
   $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $command
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-  Register-ScheduledTask -TaskName $name -Action $action -Settings $settings -User $account -Password $script:password -RunLevel Limited | Out-Null
+  Register-ScheduledTask -TaskName $name -Action $action -Settings $settings -User $as -Password $passwords[$as] -RunLevel Limited | Out-Null
   Start-ScheduledTask -TaskName $name
   return $output
 }
@@ -90,18 +94,30 @@ function Invoke-AsAdministrator([string]$what) {
       $env:UR_TUN_HELPER_REAL = "1"
       cmd.exe /d /c "`"$here\real.exe`" -test.run TestRealWindows -test.v 2>&1"
     }
-    "network-off" { Get-NetAdapter -Physical | Where-Object Status -eq "Up" | Disable-NetAdapter -Confirm:$false }
-    "network-on" { Get-NetAdapter -Physical | Where-Object Status -eq "Disabled" | Enable-NetAdapter -Confirm:$false }
+    "network-off" {
+      $up = Get-NetAdapter -Physical | Where-Object Status -eq "Up"
+      Set-Content (Join-Path $shared "off") $up.Name
+      $up | Disable-NetAdapter -Confirm:$false
+    }
+    "network-on" {
+      # those alone that this script turned off
+      $off = Join-Path $shared "off"
+      if (Test-Path $off) {
+        Get-Content $off | ForEach-Object { Enable-NetAdapter -Name $_ -Confirm:$false }
+        Remove-Item $off
+      }
+    }
     "other" {
-      New-TryAccount | Out-Null
-      $output = Start-AsTryAccount "other $personSid"
+      New-TryAccount $otherAccount | Out-Null
+      $output = Start-AsTryAccount $otherAccount "other $personSid"
       Wait-Done $output 60
       Get-Content $output -ErrorAction SilentlyContinue
-      Remove-TryAccount
+      Remove-TryAccount $otherAccount
     }
     "undo" {
-      Get-NetAdapter -Physical | Where-Object Status -eq "Disabled" | Enable-NetAdapter -Confirm:$false
-      Remove-TryAccount
+      Invoke-AsAdministrator "network-on"
+      Remove-TryAccount $account
+      Remove-TryAccount $otherAccount
       Get-Service "ur-tun-helper-*" | ForEach-Object {
         sc.exe delete $_.Name | Out-Null
         Stop-Service $_ -Force -ErrorAction SilentlyContinue
@@ -147,12 +163,10 @@ function Ask-Administrator([string]$what) {
 }
 
 # Starts try.exe as the person, and answers the file it writes to.
-function Start-Try([string]$arguments, [string]$inputFile = "") {
-  if ($Unattended) { return (Start-AsTryAccount $arguments $inputFile) }
+function Start-Try([string]$arguments) {
+  if ($Unattended) { return (Start-AsTryAccount $account $arguments) }
   $output = Join-Path $shared ([Guid]::NewGuid().ToString("N") + ".txt")
-  $from = ""
-  if ($inputFile) { $from = "< `"$inputFile`"" }
-  $command = "/d /c `"`"$here\try.exe`" $arguments > `"$output`" 2>&1 $from & echo done>>`"$output.done`"`""
+  $command = "/d /c `"`"$here\try.exe`" $arguments > `"$output`" 2>&1 & echo done>>`"$output.done`"`""
   Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList $command -WindowStyle Hidden
   return $output
 }
@@ -189,6 +203,7 @@ function Get-Pid {
   return $running.ProcessId
 }
 
+$shared = Join-Path $env:PUBLIC "ur-tun-try"
 if ($Undo) {
   if (-not (Test-Elevated)) {
     Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Undo"
@@ -205,7 +220,6 @@ if (Get-Service "ur-tun-helper-*" -ErrorAction SilentlyContinue) {
   exit 1
 }
 
-$shared = Join-Path $env:PUBLIC "ur-tun-try"
 Remove-Item -Recurse -Force $shared -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $shared | Out-Null
 Copy-Item (Join-Path $here "try.exe") $shared
@@ -215,17 +229,16 @@ $helper = Join-Path $here "ur-tun-helper.exe"
 try {
   $personSid = (& (Join-Path $here "try.exe") sid)
   if ($Unattended) {
-    $personSid = New-TryAccount
-    # so that the account may write what it says there
-    icacls $shared /grant "${account}:(OI)(CI)M" | Out-Null
+    $personSid = New-TryAccount $account
   } else {
     Write-Host "Windows asks for permission now, for a second window that does what only an administrator may"
     Start-Process powershell -Verb RunAs -WindowStyle Minimized -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Administrator `"$shared|$personSid`""
     for ($i = 0; $i -lt 300 -and -not (Test-Path (Join-Path $shared "ready")); $i++) { Start-Sleep -Milliseconds 200 }
   }
 
+  $began = Get-Date
   Write-Host "`n0  The helper's own calls, one by one, on an adapter of its own"
-  $said = Ask-Administrator "real"
+  $said = [string](Ask-Administrator "real")
   Write-Host $said.TrimEnd()
   if ($said -match "--- FAIL" -or $said -notmatch "--- PASS") { $script:result = "FAILED" }
 
@@ -251,14 +264,9 @@ try {
 
   Write-Host "`n3  Who may do what"
   Invoke-Try "rights"
-  if ($Unattended) {
-    & (Join-Path $here "try.exe") sid | Out-Null
-    Write-Host "       another account: left out here, where the person is the only one the script makes"
-  } else {
-    $said = Ask-Administrator "other"
-    Write-Host $said.TrimEnd()
-    if ($said -notmatch "  yes ") { $script:result = "FAILED" }
-  }
+  $said = [string](Ask-Administrator "other")
+  Write-Host $said.TrimEnd()
+  if ($said -notmatch "  yes " -or $said -match "  NO ") { $script:result = "FAILED" }
 
   Write-Host "`n4  The computer's internet traffic goes into the tunnel now, for a few seconds"
   Invoke-Try "internet $Network"
@@ -267,7 +275,7 @@ try {
   Write-Host "`n5  Again, for a few seconds each: either side killed"
   $output = Start-Try "hold"
   if (Wait-Holding $output) {
-    if ($Unattended) { Get-Process try | Stop-Process -Force } else { Get-Process try | Stop-Process -Force }
+    Get-Process try | Stop-Process -Force
     Test-Gone "the program that had the tunnel was killed, and the helper took everything off"
   }
   $output = Start-Try "hold"
@@ -281,13 +289,13 @@ try {
   }
 
   Write-Host "`n6  The network goes away for a few seconds and comes back, while the tunnel is up"
-  $go = Join-Path $shared "go.txt"
-  Set-Content $go "go"
-  $output = Start-Try "again 20"
+  $back = Join-Path $shared "back"
+  $output = Start-Try "again $back"
   if (Wait-Holding $output) {
     Ask-Administrator "network-off" | Out-Null
     Start-Sleep 5
     Ask-Administrator "network-on" | Out-Null
+    Set-Content $back "yes"
     Show $output 180
     Test-Gone "all of it is off"
   }
@@ -298,14 +306,21 @@ try {
   if (-not $Unattended) {
     Write-Host "`n8  The computer sleeps while the tunnel is up. Try it? [y/N] " -NoNewline
     if ((Read-Host) -eq "y") {
-      $output = Start-Try "again 60"
+      Remove-Item $back -ErrorAction SilentlyContinue
+      $output = Start-Try "again $back"
       if (Wait-Holding $output) {
-        Write-Host "   Now: put it to sleep, wait 20 seconds, and wake it"
-        Show $output 600
+        Write-Host "   Now: put it to sleep, wait 20 seconds, wake it, and press Enter" -NoNewline
+        Read-Host | Out-Null
+        Set-Content $back "yes"
+        Show $output 180
         Test-Gone "all of it is off"
       }
     }
   }
+
+  $torn = Get-WinEvent -FilterHashtable @{ LogName = "System"; ProviderName = "Microsoft-Windows-DNS-Client"; Id = 1023; StartTime = $began } -ErrorAction SilentlyContinue
+  if ($torn) { No "Windows read the rule for names before it was whole, $(@($torn).Count) times (its event 1023)" }
+  else { Yes "Windows never read a rule for names that wasn't whole" }
 
   Write-Host "`nThe helper's log, which has no address, name or interface in it:"
   Get-ChildItem $folder -Filter "*.log" | ForEach-Object { Get-Content $_.FullName }

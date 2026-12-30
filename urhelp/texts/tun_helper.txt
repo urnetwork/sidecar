@@ -1,16 +1,17 @@
 ur tun helper: the small program that opens ur tun's tunnel as root
 
-Only root may open a tunnel, and ur runs as you. So ur tun asks once to install
-this helper, and later runs ask nothing. It opens the tunnel and sets its
-addresses, routes and names, and it runs only while a tunnel is up. Alone, this
-command shows whether the helper is installed, whether it answers, and whether
-this ur has a newer one. Macs have it, and Linux where systemd runs.
+Only root may open a tunnel, on Windows an administrator, and ur runs as you.
+So ur tun asks once to install this helper, and later runs ask nothing. It
+opens the tunnel and sets its addresses, routes and names, and it runs only
+while a tunnel is up. Alone, this command shows whether the helper is
+installed, whether it answers, and whether this ur has a newer one. Macs and
+Windows have it, and Linux where systemd runs.
 
 Examples:
   ur tun helper
       whether it is there and works
   ur tun helper install --dry-run
-      each command that sudo would run, with nothing changed
+      each step as root or administrator, with nothing changed
   ur tun helper remove
       ends the tunnel and takes the helper away, after your yes
 

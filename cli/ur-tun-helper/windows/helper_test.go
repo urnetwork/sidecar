@@ -158,6 +158,10 @@ func (self *testSystem) route(route route, on bool) error {
 		if 0 <= at {
 			return errThere
 		}
+		if route.Luid < testTunnelLuid && !self.noted(route) {
+			// a crash now would leave it for good
+			panic("a way round goes on that isn't noted: " + route.To.String())
+		}
 		self.held = append(self.held, heldRoute{route: route, connected: true})
 		return nil
 	}
@@ -166,6 +170,16 @@ func (self *testSystem) route(route route, on bool) error {
 	}
 	self.held = slices.Delete(self.held, at, at+1)
 	return nil
+}
+
+// Whether a crash now would have the next start take way off.
+func (self *testSystem) noted(way route) bool {
+	for _, routes := range self.routes {
+		if slices.Contains(routes, way) {
+			return true
+		}
+	}
+	return false
 }
 
 func (self *testSystem) table() ([]heldRoute, error) {
@@ -445,6 +459,38 @@ func TestNoAdapterSaysWhy(t *testing.T) {
 	callTestHelper(t, helper).open()
 }
 
+// A connection that writes down each deadline it is given.
+type testDeadlines struct {
+	net.Conn
+	given chan bool
+}
+
+func (self *testDeadlines) SetReadDeadline(deadline time.Time) error {
+	self.given <- !deadline.IsZero()
+	return self.Conn.SetReadDeadline(deadline)
+}
+
+// Who says nothing is hung up on. Who said hello may be quiet for days.
+func TestHelloAloneHasADeadline(t *testing.T) {
+	ours, theirs := net.Pipe()
+	defer ours.Close()
+	conn := &testDeadlines{Conn: theirs, given: make(chan bool, 2)}
+	go (&helper{system: newTestSystem()}).serve(conn)
+	if !<-conn.given {
+		t.Fatal("a caller may say nothing for ever")
+	}
+	wire, err := tunhelper.Encode(&tunhelper.Hello{Protocol: 1, Open: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ours.Write(wire); err != nil {
+		t.Fatal(err)
+	}
+	if <-conn.given {
+		t.Fatal("a tunnel that is quiet would end")
+	}
+}
+
 func TestOutOfBoundsEndsTheTunnel(t *testing.T) {
 	for name, ask := range map[string]func(caller *testCaller){
 		"no hello":       func(caller *testCaller) { caller.send(testSet()) },
@@ -586,9 +632,12 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	if asked := system.take(); !slices.Equal(asked, []string{"-198.51.100.53/32", "+198.51.100.53/32"}) || !system.has("198.51.100.53/32", testCableLuid) {
 		t.Fatalf("asked %v", asked)
 	}
-	// it comes out, and its route stays a while: the way round goes back to the interface that has a network
+	// it comes out, and its route stays a while, wherever in the table: the way round goes back to the interface that has a
+	// network
 	system.stateLock.Lock()
-	system.held[slices.Index(system.held, cable)].connected = false
+	system.held = slices.DeleteFunc(system.held, func(held heldRoute) bool { return held == cable })
+	cable.connected = false
+	system.held = slices.Insert(system.held, 0, cable)
 	system.stateLock.Unlock()
 	caller.set(wanted)
 	if asked := system.take(); len(asked) != 2 || !system.has("198.51.100.53/32", testWifiLuid) {

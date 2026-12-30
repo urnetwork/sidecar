@@ -27,9 +27,9 @@ const (
 	adapterKind = "URnetwork"
 	// The packets that wait for this program in each direction, a power of two: as our app has it.
 	ringByteCount = 4 * 1024 * 1024
-	// How long a new adapter's half of IP has to come.
-	interfaceTimeout  = 5 * time.Second
-	interfaceInterval = 20 * time.Millisecond
+	// How long a new adapter's device and halves of IP have to come.
+	adapterTimeout  = 5 * time.Second
+	adapterInterval = 20 * time.Millisecond
 
 	// the DNS client's own rules for names, and the group policy's, which stand in their place where there are any
 	namesPath       = `SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig`
@@ -48,7 +48,12 @@ var (
 	createRoute       = iphlpapi.NewProc("CreateIpForwardEntry2")
 	deleteRoute       = iphlpapi.NewProc("DeleteIpForwardEntry2")
 	setInterface      = iphlpapi.NewProc("SetIpInterfaceEntry")
-	createKey         = windows.NewLazySystemDLL("advapi32.dll").NewProc("RegCreateKeyExW")
+	advapi32          = windows.NewLazySystemDLL("advapi32.dll")
+	createKey         = advapi32.NewProc("RegCreateKeyExW")
+	createKeyIn       = advapi32.NewProc("RegCreateKeyTransactedW")
+	ktmw32            = windows.NewLazySystemDLL("ktmw32.dll")
+	createTransaction = ktmw32.NewProc("CreateTransaction")
+	commit            = ktmw32.NewProc("CommitTransaction")
 )
 
 var errAdapterClosed = errors.New("the adapter is closed")
@@ -80,7 +85,11 @@ func (self *windowsSystem) open(number int) (adapter, error) {
 		if opened.closing, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
 			return err
 		}
-		if opened.session, err = created.StartSession(ringByteCount); err != nil {
+		// a new adapter's device comes a moment after the adapter
+		if err := await(func() (err error) {
+			opened.session, err = created.StartSession(ringByteCount)
+			return err
+		}); err != nil {
 			return fmt.Errorf("the adapter didn't start: %w", err)
 		}
 		if opened.alias, err = aliasOf(opened.number); err != nil {
@@ -102,22 +111,26 @@ func (self *windowsSystem) open(number int) (adapter, error) {
 	return opened, nil
 }
 
+// Tries what a new adapter doesn't have in its first moments, until it is there.
+func await(try func() error) error {
+	for deadline := time.Now().Add(adapterTimeout); ; time.Sleep(adapterInterval) {
+		err := try()
+		if !errors.Is(err, windows.ERROR_NOT_FOUND) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || deadline.Before(time.Now()) {
+			return err
+		}
+	}
+}
+
 // Sets the MTU of the interface's half of a family, and has it take nothing from the tunnel: no router's word for its
 // addresses, routes and name servers, whatever ur writes into it, and no search for a second holder of an address that
 // is this tunnel's alone.
 func setUp(luid uint64, family uint16) error {
+	if family == windows.AF_INET6 && !hasIpv6() {
+		return windows.ERROR_NOT_FOUND
+	}
 	row := &windows.MibIpInterfaceRow{Family: family, InterfaceLuid: luid}
-	for deadline := time.Now().Add(interfaceTimeout); ; time.Sleep(interfaceInterval) {
-		err := windows.GetIpInterfaceEntry(row)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, windows.ERROR_NOT_FOUND) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-			return err
-		}
-		if deadline.Before(time.Now()) || family == windows.AF_INET6 && !hasIpv6() {
-			return windows.ERROR_NOT_FOUND
-		}
+	if err := await(func() error { return windows.GetIpInterfaceEntry(row) }); err != nil {
+		return err
 	}
 	row.NlMtu = tunhelper.Mtu
 	row.RouterDiscoveryBehavior, row.ManagedAddressConfigurationSupported, row.OtherStatefulConfigurationSupported = 0, 0, 0
@@ -268,23 +281,31 @@ func (self *windowsSystem) table() ([]heldRoute, error) {
 	return held, nil
 }
 
-// Opens or makes a key that is gone after a restart, however this program ends.
-func openVolatileKey(path string) (registry.Key, error) {
+// Opens or makes a key that is gone after a restart, however this program ends. In a transaction, 0 for none, nobody else
+// sees anything of it before that is committed.
+func openVolatileKey(path string, transaction uintptr) (registry.Key, error) {
 	const volatile = 1
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, err
 	}
 	var key registry.Key
-	if status, _, _ := createKey.Call(uintptr(registry.LOCAL_MACHINE), uintptr(unsafe.Pointer(name)), 0, 0, volatile,
-		registry.QUERY_VALUE|registry.SET_VALUE, 0, uintptr(unsafe.Pointer(&key)), 0); status != 0 {
+	args := []uintptr{uintptr(registry.LOCAL_MACHINE), uintptr(unsafe.Pointer(name)), 0, 0, volatile,
+		registry.QUERY_VALUE | registry.SET_VALUE, 0, uintptr(unsafe.Pointer(&key)), 0}
+	create := createKey
+	if transaction != 0 {
+		create, args = createKeyIn, append(args, transaction, 0)
+	}
+	if status, _, _ := create.Call(args...); status != 0 {
 		return 0, windows.Errno(status)
 	}
 	return key, nil
 }
 
 // Writes or removes the tunnel's rule in the Name Resolution Policy Table: the names of each zone and below it go to
-// resolver, and no other name does. Windows takes a change at once, also for a name that it had just not found.
+// resolver, and no other name does. Windows takes a change at once, also for a name that it had just not found. It reads
+// the table while it is written, and answers no name at all while a rule in it isn't whole (its event 1023), so the
+// rule comes in one transaction.
 func (self *windowsSystem) names(number int, zones []string, resolver netip.Addr) error {
 	path := namesPath + `\` + self.guid(number).String()
 	if len(zones) == 0 {
@@ -300,16 +321,21 @@ func (self *windowsSystem) names(number int, zones []string, resolver netip.Addr
 			return errors.New("the group policy has rules of its own")
 		}
 	}
-	key, err := openVolatileKey(path)
+	transaction, _, err := createTransaction.Call(0, 0, 0, 0, 0, 0, 0)
+	if windows.Handle(transaction) == windows.InvalidHandle {
+		return err
+	}
+	// what isn't committed by then never was
+	defer windows.CloseHandle(windows.Handle(transaction))
+	key, err := openVolatileKey(path, transaction)
 	if err != nil {
 		return err
 	}
-	defer key.Close()
 	suffixes := []string{}
 	for _, zone := range zones {
 		suffixes = append(suffixes, "."+zone)
 	}
-	return errors.Join(
+	if err := errors.Join(
 		key.SetDWordValue("Version", 2),
 		key.SetStringsValue("Name", suffixes),
 		key.SetStringValue("GenericDNSServers", resolver.String()),
@@ -317,12 +343,19 @@ func (self *windowsSystem) names(number int, zones []string, resolver netip.Addr
 		key.SetDWordValue("ConfigOptions", 0x8),
 		key.SetStringValue("IPSECCARestriction", ""),
 		key.SetStringValue("Comment", "ur tun: removed when that tunnel ends"),
-	)
+		key.Close(),
+	); err != nil {
+		return err
+	}
+	if ok, _, err := commit.Call(transaction); ok == 0 {
+		return err
+	}
+	return nil
 }
 
 // Notes a tunnel's ways round it below the service's own key, which nobody but an administrator may write.
 func (self *windowsSystem) remember(number int, routes []route) error {
-	key, err := openVolatileKey(servicesPath + serviceName(self.sid) + `\Left`)
+	key, err := openVolatileKey(servicesPath+serviceName(self.sid)+`\Left`, 0)
 	if err != nil {
 		return err
 	}

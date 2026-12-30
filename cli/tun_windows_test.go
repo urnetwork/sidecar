@@ -302,6 +302,7 @@ func newTestWindowsWorld(t *testing.T) *testWindowsWorld {
 		networkChanged: func() {
 			world.kicks <- struct{}{}
 		},
+		ownAddresses: func() (netip.Addr, netip.Addr) { return urTunOwnIpv4, urTunOwnIpv6 },
 	}
 	return world
 }
@@ -313,7 +314,7 @@ func (self *testWindowsWorld) open(t *testing.T) *urTunWindowsInterface {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { opened.Close() })
-	if calls := self.ipHelper.take(); !slices.Equal(calls, []string{"mtu"}) {
+	if calls := self.ipHelper.take(); !slices.Equal(calls, []string{"mtu", "add address 100.64.117.1"}) {
 		t.Fatalf("opened with %v", calls)
 	}
 	return opened.(*urTunWindowsInterface)
@@ -404,7 +405,11 @@ func TestTunWindowsSetsWhatTheBridgeHolds(t *testing.T) {
 	second := netip.MustParseAddr("100.70.9.10")
 	iface.SetAddresses([]netip.Addr{first, second})
 	iface.SetAddresses([]netip.Addr{second})
-	if calls := world.ipHelper.take(); !slices.Equal(calls, []string{"add address 100.70.9.9", "add address 100.70.9.10", "delete address 100.70.9.9"}) {
+	// with none claimed the adapter has its own again: without one no IPv4 program could send into it
+	iface.SetAddresses(nil)
+	iface.SetAddresses([]netip.Addr{second})
+	if calls := world.ipHelper.take(); !slices.Equal(calls, []string{"delete address 100.64.117.1", "add address 100.70.9.9", "add address 100.70.9.10",
+		"delete address 100.70.9.9", "delete address 100.70.9.10", "add address 100.64.117.1", "delete address 100.64.117.1", "add address 100.70.9.10"}) {
 		t.Fatalf("addresses: %v", calls)
 	}
 	held := netip.MustParsePrefix("192.168.7.0/24")

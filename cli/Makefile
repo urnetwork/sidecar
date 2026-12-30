@@ -15,8 +15,9 @@ TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windo
 ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
 # ur-tun-helper, the root program that opens ur tun's tunnel (DESIGN.md §17.11.1), for the systems that have it. `make
-# tun-helper OUT=<directory>` lands each at <directory>/<os>/<arch>/ur-tun-helper, beside that target's ur.
-TUN_HELPER_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
+# tun-helper OUT=<directory>` lands each at <directory>/<os>/<arch>/ur-tun-helper, beside that target's ur. Windows' is a
+# program of its own, ur-tun-helper.exe, beside which a release has the pinned wintun.dll (owner decision 1704).
+TUN_HELPER_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
 # What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
 # in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.
@@ -55,10 +56,11 @@ engine:
 
 tun-helper:
 	@set -e; for target in $(TUN_HELPER_TARGETS); do \
-		os=$${target%/*}; arch=$${target#*/}; \
+		os=$${target%/*}; arch=$${target#*/}; suffix=; source=./ur-tun-helper; \
+		if [ "$$os" = windows ]; then suffix=.exe; source=./ur-tun-helper/windows; fi; \
 		echo "ur-tun-helper $$os/$$arch"; \
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
-			$(GO) build -trimpath -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-tun-helper" ./ur-tun-helper ; \
+			$(GO) build -trimpath -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-tun-helper$$suffix" $$source ; \
 	done
 
 # What cli/ur-tun-helper/try-on-linux.sh needs on a computer with no Go: `make try-linux OUT=<directory> ARCH=<arm64|amd64>`
