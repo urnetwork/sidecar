@@ -3908,15 +3908,16 @@ has to work from every app, ur.io in the browser included (owner decision 1148).
 - The token is admin-refused and lasts 7 days: `POST /auth/code-create` and every administering route answer it 403.
 - No key, recovery word or token appears in any server store, log or push payload.
 
-**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
-one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; built, in
-no released app). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as
-AppImage and as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130; built, in no released app, for
-Windows, the App Store's Mac app, AppImage and Flatpak, and not built yet for the others, owner decision 1227). The mail goes
-to an outside address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses
-(UI-129; both built, in no released app). The api answers with another genesis than the network's: the phone refuses it.
-Enrollment is cut after each request and resumed: one client, one sidecar id. The key store loses its key: the app says so
-and offers recovery.
+**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with one
+app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; built, in
+no released app). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package,
+as AppImage and as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130, owner decision 1227; built,
+in no released app). The journeys of sdk/cgo/alone do all this with each app's own settings, from
+`TestJourneyStartOnCommunity` and `TestJourneyStartOnPro` on (EVERY-APP.md); the app itself is looked at by hand before
+a release. The mail goes to an outside address, and the phone or the browser proves it itself (UI-127), by the one
+method that every device uses (UI-129; both built, in no released app). The api answers with another genesis than the
+network's: the phone refuses it. Enrollment is cut after each request and resumed: one client, one sidecar id. The key
+store loses its key: the app says so and offers recovery.
 
 If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
 the server removes it after 30 idle days. The sidecar id is still one.
@@ -4451,12 +4452,11 @@ A person copies their sealed store to a USB disk and brings it back on a new mac
 **Also:** The disk is smaller than the store. The export is from another network. A device exports through a holder it
 does not run on.
 
-**Not built yet (2026-12-23).** Step 2's import checks the export whole and then refuses (DESIGN.md §11.13.1).
-
 *Uses* sdk: `Storage.Export`, `Storage.Import`, `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`;
 services: api, connect, sockets.
 
-*In* `user_home6_export_test.go`, `TestE2eUserHome6`. *Builds on* FS-138.
+*In* `user_home6_export_test.go`, `TestE2eUserHome6`. The import is also in `user_home6_restore_test.go` and
+`user_feat_store_restore_test.go`. *Builds on* FS-138.
 
 <a id="home-7"></a>
 
@@ -4758,11 +4758,14 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
   computer, which connect again at once (D-BRIDGE-21; 10.9, choice 48).
 - The server sees ids and no rule text, name, tag or group.
 
-**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits the
-rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is needed
-(UI-135; not built yet). The role holds one chosen management right: Cleo can use that one and no other, and can't give
-anybody, Cleo included, a right that Cleo doesn't have (UI-137; not built yet). Making or removing an Owner takes one Owner's
-signature while the team has one, and two Admins without it change nothing (UI-183; being built).
+**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits
+the rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is
+needed (UI-135). The role holds one chosen management right: Cleo can use that one and no other, and can't give anybody,
+Cleo included, a right that Cleo doesn't have (UI-137). Making or removing an Owner takes one Owner's signature while
+the team has one, and two Admins without it change nothing (UI-183). These three don't run on the stack:
+`TestJourneyChangesTheRules`, `TestJourneyMakesAnOwnRole`, `TestJourneyHoldsAnOwnRole` and `TestJourneyChangesARole` do
+them as each app (sdk/cgo/alone), and in the core `TestWhoGivesAnOwnRolesRights`, `TestAnOwnRolesRightDoesWhatItSays`
+and `TestAnOwnerIsMadeAndTakenByAnOwner` (config_rights_test.go).
 
 *Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`, `ur acl log`, `ur admin`,
 `ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
@@ -4997,7 +5000,8 @@ stranger.
 - After Vic revokes, the session ends and remembered consent clears.
 - Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
   consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
-  not built yet).
+  `TestTeamChargesByRole` and `TestTeamChargesOffEndsEveryMembersCharges` in server/model, and server/oauth's
+  charge_grant_team_off_test.go).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -6078,9 +6082,9 @@ A person picks a model that runs in a TEE: their own device checks the hardware 
   share none, and no one derives it.
 
 **Also:** The collateral is older than the policy allows. A relay swaps the key mid-stream. The provider streams past
-the hold. Dana stops an answer halfway: the charge is the provider's final count, awaited within the call's deadline, and the
-app says that a stopped answer still costs money (UI-134; not built yet). An app changed to cut each answer off just before
-its end pays the same.
+the hold. Dana stops an answer halfway: the charge is the provider's final count, awaited within the call's deadline,
+and the app says that a stopped answer still costs money (UI-134; `TestSidecarBotRunStopIsChargedForAPrivateModelOfOurs`
+in the sdk). An app changed to cut each answer off just before its end pays the same.
 
 *Uses* sdk: `Models` (SetSettings), `NewHarness`, `Disclosures`; CLI: `ur models set --tee-only on`, `ur models`,
 `ur models settings`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
@@ -6558,12 +6562,12 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 - Every person takes a seat, whether active or not, and a read-only person is free. Who joins while every seat is taken
   waits, and gets the first seat that is bought or freed.
 
-**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout on
-ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
-devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
-a Team that can't be made (UI-185; being built). Sam's phone and laptop each kept a storage of their own: both come in, and
-nothing of either is missing (UI-187; being built). Where the move fails after the payment, the page names Support and
-promises no refund (UI-189).
+**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout
+on ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
+devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged
+for a Team that can't be made (UI-185; `TestE2eUserHome7TeamMovesUp`). Sam's phone and laptop each kept a storage of
+their own: both come in, and nothing of either is missing (UI-187; `TestE2eUserHome7IslandsFollowTheNasUp`). Where the
+move fails after the payment, the page names Support and promises no refund (UI-189).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
@@ -6751,7 +6755,7 @@ A person attaches to the agent running on their own desktop from the phone or fr
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
 - In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
   link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
-  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144; `TestE2eUserBot5OtherMember`).
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
@@ -7817,7 +7821,7 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
-2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+2. On the computer a page first suggests the app for Sam's system (UI-117). Sam picks Use the web app with
    "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
    Settings that forgets the answer.
 
@@ -7939,8 +7943,10 @@ installing anything, and the page may do no more than the design lets it.
 
 1. Ben signs in by the hand-off from the ur.io session. The key origin's Worker is admitted like any device. Ben reads
    the directory, the drops, the policy and a record Cleo shared.
-2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's
-   phone does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184; being built).
+2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's phone
+   does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184). The page is
+   ur.io/app's own: `TestJourneyChangesARole`, `TestJourneyChangesTheRules` and `TestJourneyMakesAnOwnRole` do it as the
+   browser, and `TestARoleIsChangedInABrowserOnlyWithThePersonsKey` holds that nothing is signed without the passkey.
 3. Ana revokes the browser while the page is open.
 
 **Holds**
@@ -7980,10 +7986,11 @@ when the page closes.
   never fetches all.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
-**Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not joined yet) gets mail while the page is
-open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
-is open again.
+**Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's store,
+from M13a, while it is online. A person whose only app is ur.io (UI-124;
+`TestJourneyMailComesWhileTheAppIsClosedAndASenderIsBlocked` as the browser) gets mail while the page is open. With it
+closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page is open
+again.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
@@ -13884,9 +13891,9 @@ resolver.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
 5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
-   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
-   addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
-   is lost.
+   (D-UI-140; `TestUrAdminMailDisableAsksThenRunsOneCommand`, `TestMailDisableIsAnAdminsOwnAct`). A message sent while
+   mail is off is refused at once. Dana turns mail on again: the same addresses receive, her saved logins and stored
+   mail are there, and no message accepted before or during the change is lost.
 
 **Holds**
 
@@ -19299,7 +19306,7 @@ Q-TEE-9), §5.4, §16.4; DESIGN-UI.md T62.
 
 *P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CO-43*
 
-*Changed 2026-12-25 for the privacy tiers (DESIGN-COMPUTE.md §59; being built).* A run that has read the person's mail,
+*Changed 2026-12-25 for the privacy tiers (DESIGN-COMPUTE.md §59).* A run that has read the person's mail,
 vault or connected services never reaches an anonymous holder while Privacy light is off, and an EU- or UK-billed network's runs wait for their Owner's choice.
 
 **Who:** dana, whose agent reads her mail; `ptest` on anonymous holders and `qtest`, the same weights on a custodian,
@@ -20642,8 +20649,10 @@ runs nothing is deleted.
   credits a GB; no budget is drawn; the spend view shows Storage on the network's own line.
 - Sam's repo lives on his devices' islands; evs holds nothing hosted for his network until he moves something there, and the
   plan sheet reads "local islands, and 10 GB with us".
-- Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and files
-  keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188; being built).
+- Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and
+  files keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188). The
+  case's own plans include none, so that every byte is charged; the pool of the seats is
+  `TestStorageIncludedFollowsThePaidSeats`' (server/model).
 - At suspension Dana's storage is read-only: reads and exports work, a push that adds bytes is refused, an erasure
   isn't; her top-up makes it writable. No day was named, and nothing was deleted.
 - While its Team runs, nobody at acme is named a day and nothing is deleted. Once the Team has ended too, its Owners and
@@ -22917,7 +22926,7 @@ model that caches by itself.
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
-4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; `TestJourneyDeletesTheAccount` and the three `TestJourneyReadsWhatADeletionLoses…`, as each app). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
@@ -22979,10 +22988,10 @@ model that caches by itself.
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
-4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
-5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
-6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
-7. The Linux app runs where our service isn't installed (UI-133; not built yet). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
+4. On one computer alone, in the desktop app and with `ur` (UI-126; `TestUnlockApprovesThisComputersOwnRequest` and its neighbours, `TestSidecarApprovalsUnlockAsksOnceThePersonApproves`), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; each app's own tests). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; `TestApprovalPageWorded`, and each app's own tests). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
+7. The Linux app runs where our service isn't installed (UI-133; ServiceSetupWiringTest.cpp and ServiceWordsTest.cpp). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
 
 <a id="notice-13"></a>
 
