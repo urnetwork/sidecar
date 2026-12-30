@@ -232,7 +232,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
+	return &HarnessToolResult{Text: text, isQuoted: true, Details: details, Trust: trust}, nil
 }
 
 // The result as the model reads it, fenced where something untrusted went into it, and refused where it holds one of the

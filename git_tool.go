@@ -567,6 +567,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, run.checkedText)
 	// ours, after all that is git's
 	notes := self.cloneNote(ctx, workspace, worktree, cloned)
+	own := []string{notes}
 	if result.ExitCode == 0 {
 		notes += self.placeNote(parsed)
 	}
@@ -614,5 +615,5 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if result.ExitCode != 0 {
 		stderr += fmt.Sprintf("exit status %d\n", result.ExitCode)
 	}
-	return &HarnessToolResult{Text: stdout + stderr + notes, Details: details, Trust: trust}, nil
+	return &HarnessToolResult{Text: stdout + stderr + notes, own: own, Details: details, Trust: trust}, nil
 }

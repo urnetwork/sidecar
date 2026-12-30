@@ -74,6 +74,11 @@ type HarnessToolResult struct {
 	diagnostics string
 	// What is near a search that found nothing. It is checked by itself, and then stands last in Text too, after the status.
 	near string
+	// The lines of Text that are ours, each as it stands there. Any other that begins as ours do is quoted for the model, or all
+	// of them where the tool gives none (harness_own_lines.go).
+	own []string
+	// The tool has quoted Text by itself, since it alone knows its parts.
+	isQuoted bool
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.

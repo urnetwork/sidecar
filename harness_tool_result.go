@@ -214,6 +214,10 @@ func (self *harnessResultCap) view(text string, entryId string) (string, string,
 	if !strings.HasSuffix(head, "\n") {
 		head += "\n"
 	}
+	if text[len(text)-self.TailByteCount-1] != '\n' && harnessBeginsAsOurs(tail) {
+		// it begins in the middle of a line, which the tool's answer didn't quote there
+		tail = harnessOwnLineQuote + tail
+	}
 	left := len(text) - self.HeadByteCount - self.TailByteCount
 	shown := fmt.Sprintf("%s[... lines %d to %d, %d bytes, left out ...]\n%s", head, self.FromLine, self.ToLine, left, tail)
 	notice := fmt.Sprintf("[sidecar] This result has %d lines, and lines %d to %d were left out.", self.LineCount, self.FromLine, self.ToLine)

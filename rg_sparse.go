@@ -221,7 +221,7 @@ func (self *harnessRgOutput) sparseNotices(plan rgWalkPlan) {
 	for _, root := range plan.roots {
 		if search := rgSparseSearchOf(root); search != nil {
 			for _, notice := range search.notices() {
-				self.diagnostic(true, notice)
+				self.say(true, notice)
 			}
 		}
 	}
