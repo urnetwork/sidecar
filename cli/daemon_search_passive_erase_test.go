@@ -229,12 +229,19 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		}
 		return copy
 	}
-	awaitChange := func(ref sidecar.Id, version uint64, pushId sidecar.Id) {
+	// passTime, nil for none, lets time pass while nothing comes
+	awaitChange := func(ref sidecar.Id, version uint64, pushId sidecar.Id, passTime func()) {
 		t.Helper()
 		wait, cancel := context.WithTimeout(ctx, urTestTimeout)
 		defer cancel()
+		var paused <-chan time.Time
 		for {
+			if passTime != nil {
+				paused = time.After(20 * time.Millisecond)
+			}
 			select {
+			case <-paused:
+				passTime()
 			case change := <-changes:
 				if change.RefId != ref || change.Version != version {
 					continue
@@ -277,7 +284,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		history.Versions[0].SignerSidecarId != writerId || history.Versions[0].PushId == (sidecar.Id{}) {
 		t.Fatalf("verifying the control note's committed push: %v", err)
 	}
-	awaitChange(writerRef, history.Versions[0].CommitVersion, history.Versions[0].PushId)
+	awaitChange(writerRef, history.Versions[0].CommitVersion, history.Versions[0].PushId, nil)
 	controlHint := topicVersion()
 	if controlHint <= initialHint {
 		t.Fatal("the ordinary control push did not advance the reader's actual hint topic")
@@ -438,7 +445,18 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 
 	// The writer remains held before its later record publication. Observe
 	// the verified commit and cached removal without a fresh reader query.
-	awaitChange(eraseRef, erase.Version, erase.PushId)
+	// evs hints a repo once an interval, and the index's own pushes took this one's: the erasure's hint goes out at its end,
+	// or at the next one's behind an index's that waited. Far less passes than ends a cursor or begins a resync by itself.
+	const hintIntervalCount = 5
+	if idle := sidecar.DefaultSidecarSettings().Search.CursorTimeout; idle <= hintIntervalCount*hintInterval {
+		t.Fatalf("a cursor lasts %s, which the hint's wait may take", idle)
+	}
+	awaitChange(eraseRef, erase.Version, erase.PushId, func() {
+		if clock.Now().Sub(now) < hintIntervalCount*hintInterval {
+			clock.Advance(hintInterval)
+		}
+	})
+	now = clock.Now()
 	if topicVersion() <= heldHint {
 		t.Fatal("the signed erasure did not advance the reader's actual hint topic")
 	}
