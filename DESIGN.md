@@ -17464,6 +17464,8 @@ order     a repo's history is read to the mover's mirror while the store still t
           repo left behind afterwards has its reservation given back before the mover's clients switch: the hosted
           store then answers for it 409 MOVED naming the island. A reservation that the hosted store does not take now
           holds nothing up, since the repo's arrival asks for it again
+away      a move that finds the other device or the connection away waits and goes on by itself: it looks again after
+          1 s, doubling to 30 s, and at once as the holder of the store in use answers again
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
           at the held store's moved answer, or once api serves the log of the Genesis that device already trusts,
           never on the holder's silence alone: api's log reaches what that device verified, and evs serves it the
@@ -29380,7 +29382,7 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *Accepting a provider's disclosure ([owner decision 1186](#od-1186); not in the code yet, 2026-12-24)* takes the passkey too, once for each acceptance: the disclosure says what that provider sees, and later runs go to it without asking. Withdrawing it takes none. One press that accepts and saves takes one passkey, whose sentence names both.
 - *Two acts that count as one of these saves.* "Always use this other provider" in a run counts as saving the models, and going on with a paused check of a template counts as saving a program.
 
-**After a card payment page was opened in the browser ([owner decision 1184](#od-1184); not in the code yet, 2026-12-24),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
+**After a card payment page was opened in the browser ([owner decision 1184](#od-1184); built, in no released app),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
 
 **ur.io/app in a narrow window ([owner decision 1182](#od-1182); not in the code yet, 2026-12-24).** Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with an accessible name. What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px. People without Sidecar keep today's menu.
 
