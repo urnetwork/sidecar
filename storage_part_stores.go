@@ -178,12 +178,17 @@ func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMi
 	if ctx.Err() != nil {
 		return givenUp
 	}
-	verified, silent, there := repo.Step == SidecarMigrationStepVerified, errors.Is(givenUp, ErrStorageStoreUnreachable) || StoreUnanswered(givenUp), storagePartAbsent
+	// busy is that store's word, and no silence: it has no copy hidden under this id, or was held up over it
+	busy := IsEvsRefusal(givenUp, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	verified, silent := repo.Step == SidecarMigrationStepVerified, errors.Is(givenUp, ErrStorageStoreUnreachable) || !busy && StoreUnanswered(givenUp)
 	if !silent {
-		if there, _, err = storagePartStandingAt(ctx, stores.To, repo.RepoId); err != nil {
+		there, _, err := storagePartStandingAt(ctx, stores.To, repo.RepoId)
+		if err != nil {
 			return errors.Join(givenUp, err)
 		}
 		switch {
+		case busy && there == storagePartArriving:
+			// as after a silence: that copy may be this part's own
 		case !verified:
 			return open()
 		case there == storagePartOpen:
