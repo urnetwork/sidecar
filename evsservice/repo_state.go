@@ -295,10 +295,23 @@ func decideTakeBackDeleted(at time.Time) repoDecide {
 // What a return is told to wait while the frees delete the history it left. No hold keeps them from their end (held.go).
 const evsReturnRetryAfter = time.Minute
 
+// The wait of an arrival at a tombstone whose frees ended a moment ago, since a delete of theirs may still land
+// (evsRemovalMayLand). The tombstone stays as it is meanwhile: once it is arriving nothing tells how it stood, and a driver
+// that lost the first answer would be let in by the second.
+func refuseFreesJustEnded(tombstone *EvsRepoRead, at time.Time) error {
+	if tombstone.Object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE || tombstone.WrittenAt.IsZero() ||
+		evsShredSettleWait <= at.Sub(tombstone.WrittenAt) {
+		return nil
+	}
+	refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that moved away was removed a moment ago")
+	refusal.RetryAfter = evsShredSettleWait
+	return refusal
+}
+
 // A move back up's decision (QD-1559; place.go): a moved tombstone under another migration turns arriving under
-// migrationId; arriving under it done; one whose frees have begun and not ended waits, 429 BUSY; anything else refused
-// 409 REPO_PLACED, a placed repo this store already holds. A whole arrival begins in an empty place: it waits for the end
-// of the frees, begun or not, and is refused where the tombstone keeps a generation floor.
+// migrationId; arriving under it done; one whose frees have begun and not ended, or ended a moment ago, waits, 429 BUSY;
+// anything else refused 409 REPO_PLACED, a placed repo this store already holds. A whole arrival begins in an empty place:
+// it waits for the end of the frees, begun or not, and is refused where the tombstone keeps a generation floor.
 func decideArriveAgain(migrationId sidecar.Id, whole bool, at time.Time) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		object := read.Object
@@ -312,6 +325,9 @@ func decideArriveAgain(migrationId sidecar.Id, whole bool, at time.Time) repoDec
 				refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that moved away is still being removed")
 				refusal.RetryAfter = evsReturnRetryAfter
 				return nil, refusal
+			}
+			if err := refuseFreesJustEnded(read, at); err != nil {
+				return nil, err
 			}
 			next := cloneEvsRepoObject(object)
 			next.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
@@ -347,6 +363,9 @@ func decideMergeArriveAgain(migration evsMigrationPlacement, at time.Time) repoD
 			refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that was given up is still being removed")
 			refusal.RetryAfter = evsReturnRetryAfter
 			return nil, refusal
+		}
+		if err := refuseFreesJustEnded(read, at); err != nil {
+			return nil, err
 		}
 		next := cloneEvsRepoObject(object)
 		next.State = protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
