@@ -38,6 +38,8 @@ type Args struct {
 	Watch bash.Watch
 	// Hears what we say of its commands beside their own words, nil for nobody.
 	Say func(text string)
+	// Hears that a file of the network is open now, and that it is closed again, nil for nobody.
+	Opened func(place *Place, isOpen bool)
 	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
 	Folders *MadeFolders
 	// The command that makes a repository where the caller is who makes them, "" for any other.
@@ -80,6 +82,7 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	evsFiles := NewEvsFiles(args.Evs, settings, args.Now, stop)
+	evsFiles.heard = args.Opened
 	if args.Folders != nil {
 		evsFiles.sessionFolders = args.Folders
 	}
