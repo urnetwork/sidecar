@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // What a script of `ur bash` runs with.
@@ -137,9 +136,8 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		status = max(status, 1)
 	}
 	if absent := evsFiles.absentRepository(); args.Say != nil && args.MakeRepo != "" && absent != "" {
-		if quoted, err := syntax.Quote(absent, syntax.LangBash); err == nil {
-			args.Say(args.MakeRepo + " " + quoted + " makes the repository " + quoted)
-		}
+		quoted := bash.ShownName(absent)
+		args.Say(args.MakeRepo + " " + quoted + " makes the repository " + quoted)
 	}
 	if args.Say != nil && err == nil {
 		if text := emptyFoldersText(evsFiles.emptyFolders(ctx, emptyFolderCount), args.Folders != nil); text != "" {
@@ -158,13 +156,17 @@ func emptyFoldersText(names []string, hasSession bool) string {
 	if hasSession {
 		until = "this session"
 	}
+	shownNames := []string{}
+	for _, name := range names {
+		shownNames = append(shownNames, bash.ShownName("/evs"+name))
+	}
 	switch {
 	case len(names) == 0:
 		return ""
 	case len(names) == 1:
-		return "the folder /evs" + names[0] + " is empty: it is there for " + until + ", and stays once a file is in it"
+		return "the folder " + shownNames[0] + " is empty: it is there for " + until + ", and stays once a file is in it"
 	}
-	shown := "/evs" + strings.Join(names[:min(len(names), emptyFolderCount)], ", /evs")
+	shown := strings.Join(shownNames[:min(len(names), emptyFolderCount)], ", ")
 	if emptyFolderCount < len(names) {
 		shown += " and more"
 	}
