@@ -130,6 +130,37 @@ func TestHarnessTunedRefusesWhatNoTuningMeasured(t *testing.T) {
 	}
 }
 
+// TUNE-13. A person's row counts on each of their devices and in nobody else's runs: another member's device, which a
+// program's other user has too, reads that member's own file, and a tagged sidecar reads none.
+func TestHarnessTunedIsNobodyElses(t *testing.T) {
+	world, config, entry := newTestTunedWorld(t, `"measured_on":"2026-12-14","parse_gates":true`)
+	row := testTunedRow(entry, HarnessTunedSettings{ParseGates: HarnessSwitchOff})
+	if err := setHarnessTuned(t.Context(), config.store, testTunedModel, row, testMemberConfigConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	theirs := testConfigId("another member's device")
+	config.authority.members[theirs], config.authority.consented[theirs] = testConfigId("another member"), true
+	for name, test := range map[string]struct {
+		device Id
+		want   bool
+	}{
+		"the device it was set on": {device: config.phone, want: true}, "the person's second device": {device: config.laptop, want: true},
+		"another member's device": {device: theirs}, "a tagged sidecar": {device: config.tagged},
+	} {
+		world.harness.network = &testHarnessInstructionsNetwork{store: config.storeOf(t, test.device)}
+		if agent := world.agent(t, testTunedModel); (agent.controls.ParseGates == HarnessSwitchOff) != test.want || (agent.personal != nil) != test.want {
+			t.Errorf("%s: %+v, personal %+v", name, agent.controls, agent.personal)
+		}
+		instructions, err := world.harness.runInstructions(t.Context())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if (instructions.tuned[testTunedModel] != nil) != test.want {
+			t.Errorf("%s reads the row: %t", name, !test.want)
+		}
+	}
+}
+
 // TUNE-14. Another model behind the name, another signed row or a field that works differently each bring the release's
 // settings back. Measuring the same row again, or a change to a field the row doesn't name, doesn't.
 func TestHarnessTunedOutOfDate(t *testing.T) {

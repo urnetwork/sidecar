@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -84,21 +85,20 @@ func TestUrTune(t *testing.T) {
 		Subject: &tuning.Subject{Model: "engy-glm-5.2", Strength: sidecar.HarnessStrengthStrong, Counting: tuning.CountCharged},
 		Result:  &tuning.Result{Verdict: paired.Better, Tuned: &tuning.Side{Arm: tuning.Arm{Effort: sidecar.InferEffortMedium}}}}}
 	file := &tuning.FileView{Name: "tuning-engy-glm-5.2-2026-12-24.json", Text: `{"schema": "ur-tuning-1"}`, Sha256: "ab", Summary: "Better: medium"}
+	estimate := &tuning.EstimateView{Subject: view.Subject, Estimate: &tuning.Estimate{LikelyRuns: 288, MostRuns: 504, LikelyNanoUsd: 15_100_000_000, MostNanoUsd: 26_400_000_000,
+		LikelySeconds: 6480, MostSeconds: 11340, Limit: tuning.Limit{NanoUsd: 23_000_000_000}}}
 	warned := true
 	cli, tty, calls := testUrTuneDaemon(t, map[string]func(params *tuning.Params) any{
 		tuning.MethodModels: func(*tuning.Params) any {
 			return []*tuning.ModelView{{Model: "engy-glm-5.2", Pays: "balance"}, {Model: "local-small", Pays: "computer", Why: "it calls no tools"}}
 		},
-		tuning.MethodEstimate: func(*tuning.Params) any {
-			return &tuning.EstimateView{Subject: view.Subject, Estimate: &tuning.Estimate{LikelyRuns: 288, MostRuns: 504, LikelyNanoUsd: 15_100_000_000, MostNanoUsd: 26_400_000_000,
-				LikelySeconds: 6480, MostSeconds: 11340, Limit: tuning.Limit{NanoUsd: 23_000_000_000}}}
-		},
-		tuning.MethodStart:  func(*tuning.Params) any { return view },
-		tuning.MethodStop:   func(*tuning.Params) any { return view },
-		tuning.MethodGo:     func(*tuning.Params) any { return view },
-		tuning.MethodUse:    func(*tuning.Params) any { return nil },
-		tuning.MethodBack:   func(*tuning.Params) any { return nil },
-		tuning.MethodForget: func(*tuning.Params) any { return nil },
+		tuning.MethodEstimate: func(*tuning.Params) any { return estimate },
+		tuning.MethodStart:    func(*tuning.Params) any { return view },
+		tuning.MethodStop:     func(*tuning.Params) any { return view },
+		tuning.MethodGo:       func(*tuning.Params) any { return view },
+		tuning.MethodUse:      func(*tuning.Params) any { return nil },
+		tuning.MethodBack:     func(*tuning.Params) any { return nil },
+		tuning.MethodForget:   func(*tuning.Params) any { return nil },
 		tuning.MethodStatus: func(*tuning.Params) any {
 			return &tuning.StatusView{Revision: 3, Tunings: []*tuning.View{view}, Summaries: map[string]string{id.String(): "Better: medium"}}
 		},
@@ -213,6 +213,35 @@ func TestUrTune(t *testing.T) {
 		t.Fatalf("sent as JSON: %q", out)
 	}
 	asked(tuning.MethodFile, tuning.MethodSend)
+	// every step that answers something prints it as JSON of its own type, whole, and nothing else
+	models := []*tuning.ModelView{{Model: "engy-glm-5.2", Pays: "balance"}, {Model: "local-small", Pays: "computer", Why: "it calls no tools"}}
+	listed := &tuning.StatusView{Revision: 3, Tunings: []*tuning.View{view}, Summaries: map[string]string{id.String(): "Better: medium"}}
+	for _, step := range []struct {
+		args    []string
+		answers []string
+		read    any
+		want    any
+	}{
+		{args: []string{"models"}, read: &[]*tuning.ModelView{}, want: models},
+		{args: []string{"engy-glm-5.2", "--estimate"}, read: &tuning.EstimateView{}, want: estimate},
+		{args: []string{"engy-glm-5.2"}, answers: []string{"y"}, read: &tuning.View{}, want: view},
+		{args: []string{"stop", id.String()}, read: &tuning.View{}, want: view},
+		{args: []string{"go", id.String()}, answers: []string{"y"}, read: &tuning.View{}, want: view},
+		{args: []string{"status"}, read: &tuning.StatusView{}, want: listed},
+		{args: []string{"show", id.String()}, read: &tuning.StatusView{}, want: listed},
+		{args: []string{"send", id.String()}, answers: []string{"y"}, read: &sidecar.SupportSendAnswer{}, want: &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued}}},
+	} {
+		out := run(urExitOk, step.answers, append(step.args, "--json")...)
+		if err := jsonUnmarshalStrict([]byte(out), step.read); err != nil {
+			t.Fatalf("%q as JSON: %v: %q", step.args, err, out)
+		}
+		read, readErr := json.Marshal(step.read)
+		want, wantErr := json.Marshal(step.want)
+		if readErr != nil || wantErr != nil || !bytes.Equal(read, want) {
+			t.Errorf("%q as JSON says %s, not %s: %v, %v", step.args, read, want, readErr, wantErr)
+		}
+	}
+	calls.take()
 	path := filepath.Join(t.TempDir(), "result.json")
 	run(urExitOk, nil, "send", id.String(), "--out="+path)
 	if data, err := os.ReadFile(path); err != nil || string(data) != file.Text {

@@ -24,17 +24,24 @@ func testProviderKeyHarnessEntries() []*InferCatalogEntry {
 	return append(key.catalogEntries(DefaultProviderKeySettings(), DefaultInferSettings()), paid)
 }
 
-// A key that stops asks its person and nobody else, with the reason, the time and the provider's words. Going on calls
-// the same model, a paid one is taken only from a list with prices, and nothing is called before they answer. Where
-// nobody is at the run it ends.
+// A key that stops, at a limit, with its account empty or as a wrong one, asks its person and nobody else, with the
+// reason, the time and the provider's words. Going on calls the same model, a paid one is taken only from a list with
+// prices, and nothing is called before they answer. Where nobody is at the run it ends.
 func TestProviderKeyStopAsks(t *testing.T) {
+	limit := &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonLimit, Model: testProviderKeyOpus, Message: "your limit is reached", RetryAtMs: 9}
+	wrong := &InferError{Code: InferErrorKeyRefused, Model: testProviderKeyOpus, Message: "the provider doesn't take it", ProviderText: NewProviderWords("no such key")}
 	for name, test := range map[string]struct {
 		detached bool
 		choice   string
 		model    string
+		// why the key stops, nil for an account with nothing left
+		failure *InferError
 	}{
 		"go on": {choice: HarnessFailureRetry, model: testProviderKeyOpus}, "a paid model": {choice: PlanLimitPaid, model: harnessTestModel},
 		"dismissed": {}, "nobody is there": {detached: true},
+		"go on at the limit": {choice: HarnessFailureRetry, model: testProviderKeyOpus, failure: limit}, "dismissed at the limit": {failure: limit}, "nobody is there at the limit": {detached: true, failure: limit},
+		"go on with another key": {choice: HarnessFailureRetry, model: testProviderKeyOpus, failure: wrong}, "a wrong key, a paid model": {choice: PlanLimitPaid, model: harnessTestModel, failure: wrong},
+		"a wrong key, dismissed": {failure: wrong}, "a wrong key, nobody is there": {detached: true, failure: wrong},
 	} {
 		t.Log(name)
 		func() {
@@ -45,7 +52,10 @@ func TestProviderKeyStopAsks(t *testing.T) {
 				t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 			}
 			run := &testPlanLimitRun{t: t, router: router, world: world, agent: agent, log: harnessCollect(t, agent)}
-			failure := &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider, Model: testProviderKeyOpus, Message: "no money left", RetryAtMs: 7, ProviderText: NewProviderWords("top up")}
+			failure := test.failure
+			if failure == nil {
+				failure = &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider, Model: testProviderKeyOpus, Message: "no money left", RetryAtMs: 7, ProviderText: NewProviderWords("top up")}
+			}
 			router.script(&harnessScriptedCall{refuse: failure}, harnessTextCall("resumed"))
 			agent.Prompt(t.Context(), "go", nil)
 			if !test.detached {
@@ -54,8 +64,11 @@ func TestProviderKeyStopAsks(t *testing.T) {
 					t.Fatalf("it asks %+v", question)
 				}
 				facts := question.Facts
-				if facts == nil || facts.Code != InferErrorKeyLimit || facts.Reason != InferKeyLimitReasonProvider || facts.ResetAtMs != 7 || facts.ProviderText.Shown() != "top up" || facts.Model != testProviderKeyOpus {
+				if facts == nil || facts.Code != failure.Code || facts.Reason != failure.Reason || facts.ResetAtMs != failure.RetryAtMs || facts.ProviderText != failure.ProviderText || facts.Model != testProviderKeyOpus {
 					t.Errorf("with the facts %+v", facts)
+				}
+				if len(router.made()) != 1 {
+					t.Errorf("a model was called before the person answered")
 				}
 				if test.choice == "" {
 					if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: question.Id, Cancelled: true}); err != nil {

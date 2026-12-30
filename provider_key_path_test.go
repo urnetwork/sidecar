@@ -214,12 +214,24 @@ func testProviderKeyUsageOf(events []*InferEvent) *InferUsage {
 }
 
 // A call goes from this device to the provider with the person's key and to nobody else: no broker, no gate for remote
-// work and no budget of the compute balance is asked. What it cost is on the key, and the key is out of memory after it.
+// work and no budget of the compute balance is asked, and it goes the same with no compute policy at all. What it cost is
+// on the key, and the key is out of memory after it.
 func TestProviderKeyCall(t *testing.T) {
+	for _, policyErr := range []error{nil, errors.New("no policy was ever seen")} {
+		testProviderKeyCallOwn(t, policyErr)
+	}
+}
+
+// One call of TestProviderKeyCall, with no policy where policyErr says why.
+func testProviderKeyCallOwn(t *testing.T, policyErr error) {
+	t.Helper()
 	world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(testProviderKeyMessagesStream))
+	if policyErr != nil {
+		world.policy.setPolicy(nil, policyErr)
+	}
 	events, failed := world.ask(t, t.Context(), testProviderKeyOpus)
 	if failed != nil {
-		t.Fatal(failed)
+		t.Fatalf("with the policy's error %v: %v", policyErr, failed)
 	}
 	if text := testInferText(events); text != "I'll look." || events[len(events)-1].Kind != InferEventEnd {
 		t.Errorf("the answer %q, %v", text, testInferKinds(events))
