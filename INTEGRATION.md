@@ -378,9 +378,8 @@ discovery on real devices, haven't been run.
 - **Nothing finished is held back at the first launch** ([owner decision 1588](DESIGN.md#od-1588)): no share of
   accounts, no observing mode, no older form.
 - **Other companies.** DESIGN-COMPUTE §19.2 lists what each provider of models, enclaves, search or accounts has to
-  show before it serves people, and what stands in its place until then. A party that hasn't passed is left out and
-  doesn't hold the release, but for the two enclave providers and the one provider of models in verified hardware that
-  10.7 names.
+  show before it serves people, and what stands in its place until then. 10.7 names those that the first release waits
+  for. Any other that hasn't passed is left out and doesn't hold it.
 - **Web search** is in the first release, by Brave Search and Parallel ([owner decision 1498](DESIGN.md#od-1498)).
   Each opens by its own gate: G-SRCH-brave and G-SRCH-parallel.
 - **The signed compute policy.** The keys that sign the apps' releases sign it, or the builder's
@@ -2970,8 +2969,8 @@ version 0's.
 - HOME-13 gates this release ([owner decision 1655](DESIGN.md#od-1655) and [1683](DESIGN.md#od-1683)).
 - SITE-11 gates this release, and setting up devices is opened to everybody only once it passes ([owner decision 1356](DESIGN.md#od-1356)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
-  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
-  provider's models.
+  provider of models in verified hardware. Chutes' live leg holds the release (the point on outside parties), and
+  Partner P's only its own models.
 - UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
   owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
 - FL-7 and FL-9 gate version 0 with the rest: entry 20's `ur install <binary>` line and the labs' disclosure texts are
@@ -2984,9 +2983,11 @@ version 0's.
 - CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 gate version 0 with the rest (CO-137).
 - HIMP-13, the Harness2 trial, gates only if the bench runs the trial; until then it is skipped, and the report says
   so.
-- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
-  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
-  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for Cathedral's enclaves
+  ([owner decision 1698](DESIGN.md#od-1698)), for Chutes' models ([1699](DESIGN.md#od-1699)), and for the person's own
+  AWS account, their own Google Cloud, connecting Google and Microsoft accounts, and the Grok plan
+  ([1700](DESIGN.md#od-1700)). The 30-day exit test of those two companies' calendars runs alongside
+  ([1701](DESIGN.md#od-1701)). Any other party is left out of the release until its leg passes, and doesn't hold it.
 - A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
   the tips, as section 7 says.
 
