@@ -62,6 +62,11 @@ type Sidecar struct {
 	// back yet.
 	idleLocked bool
 	resumes    bool
+	// How often this network was locked, whatever locked it (keychainClosed).
+	lockCount atomic.Uint64
+	// Each names the harness of an open session that this device offers, "" for none: one for each host of such sessions
+	// (harness_attached_keychain.go).
+	offeredHarnesses CallbackList[func() string]
 	// Under stateLock: what each ends as the network ends here for good (onNetworkEnd).
 	networkEnds []func()
 	// The requests that a take back of a lasting approval waits on in this process (finishStandingEnd).

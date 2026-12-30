@@ -889,7 +889,7 @@ func (self *AttachedHarnessHost) sealEnding(ctx context.Context, candidate *atta
 // claim is lost keeps it for the word its end sends (tellEnd).
 func (self *AttachedHarnessHost) sealWithLock(ctx context.Context, row *attachedHostSession, held *attachedReservation) {
 	vault, err := self.vault()
-	if err != nil || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil || self.keychainClosed() {
 		return
 	}
 	card, _, again, err := held.reread(ctx, vault, self.clock.Now())

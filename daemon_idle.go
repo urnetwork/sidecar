@@ -8,7 +8,8 @@
 // which `ur indexer add` installs if absent, and a unit-run daemon never idles out at all.
 //
 // The same rule, and the same local requests, say when the instance's keychain locks itself (ServeKeychain; owner
-// decision 284).
+// decision 284). An open session of a harness that this device offers holds the keychain alone (offeredWith; owner
+// decision 1716).
 //
 // uninstall-daemon first retires the device's designations: IndexerSet{retire} for each, which the subject itself
 // may sign (§7.9), confirmed by the person on /dev/tty, never through MCP (D-CORE-13). A retire that cannot land stops
@@ -193,6 +194,9 @@ func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string
 		LastRequest: self.lastRequest,
 		Busy: func() bool {
 			with := self.busyWith()
+			if with == "" {
+				with = self.offeredWith()
+			}
 			if with != "" && with != heldBy {
 				self.log.Infof("[keys]no auto-lock while the daemon is busy: %s", with)
 			}
@@ -300,6 +304,18 @@ func (self *Daemon) busyWith() string {
 	}
 	if self.EndingLosesEnclave() {
 		return "enclave being made"
+	}
+	return ""
+}
+
+// The open session of a harness that a hosted network offers, in a word of the log ("open claude session"), "" for none.
+// It keeps the keychain open and is no part of busy: the daemon and its update already wait for the `ur mcp` session that
+// such a harness holds (idleAt, Quiet).
+func (self *Daemon) offeredWith() string {
+	for _, network := range self.Sidecars() {
+		if harness := network.Sidecar.offeredHarness(); harness != "" {
+			return "open " + harness + " session"
+		}
 	}
 	return ""
 }

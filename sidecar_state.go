@@ -239,6 +239,9 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 		next, result = nextSidecarLifecycle(current, transition)
 		self.lifecycle = next
 		if result == sidecarTransitionApplied {
+			if next.state == SidecarStateLocked && current.state != SidecarStateLocked {
+				self.lockCount.Add(1)
+			}
 			self.idleLocked = transition.idle
 			if transition.idle {
 				self.resumes = current.state == SidecarStateOnline || current.state == SidecarStateOffline

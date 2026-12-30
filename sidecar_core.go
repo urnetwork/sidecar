@@ -151,6 +151,18 @@ func (self *Sidecar) busyWith() string {
 	return ""
 }
 
+// The harness of an open session that this device offers to the person's other devices, "" for none: Claude Code, Codex or
+// a similar program that they started themselves. It keeps the keychain open (owner decision 1716). A daemon needs nothing of
+// it to stay up, whose `ur mcp` session of that program already keeps it.
+func (self *Sidecar) offeredHarness() string {
+	for _, harness := range self.offeredHarnesses.Get() {
+		if name := harness(); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
 // Whether something here is at work that the end of the process would cut short, an agent's turn: what an app asks before
 // it quits. Mail that serves, and a session that only stands open, are none.
 func (self *Sidecar) Working() bool {
