@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A whole read of a repo's generations at gkm (DESIGN-DETAILS 12.2.3's writer's half, QD-761), for the one caller that
 // concludes something from a generation gkm does not name: the bridge ledger's fold, which freezes void a body sealed
 // above every generation the config repo's group formed. A sync alone does not say so much. It ends at its page
