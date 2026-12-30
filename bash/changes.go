@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -77,8 +78,8 @@ func (self *Call) watchChanging() {
 
 func anyWords([]string) bool { return true }
 
-// The commands that change files, each with whether it does with these words. One that writes only where an option names a
-// file, as sort -o, or where its program does, as awk, isn't here: it is heard by what it asks for. The test that goes
+// The commands that change files, each with whether it does with these words. One that isn't here is still heard by what it
+// asks for, and only one that never came to that isn't told of. The test that goes
 // through all commands (scriptevs) knows each of them, and fails for a new one until it says what it changed.
 var changingCommands = map[string]func(args []string) bool{
 	"cp": anyWords, "mv": anyWords, "rm": anyWords, "mkdir": anyWords, "rmdir": anyWords, "touch": anyWords, "ln": anyWords, "link": anyWords, "unlink": anyWords,
@@ -103,12 +104,27 @@ var changingCommands = map[string]func(args []string) bool{
 			return isOutput && !isDeviceName(name)
 		})
 	},
+	"sort": func(args []string) bool { return givesOption(args, "o", "kStT", "output") },
+	"shuf": func(args []string) bool { return givesOption(args, "o", "in", "output") },
+	"awk":  awkChanges, "gawk": awkChanges, "mawk": awkChanges, "nawk": awkChanges,
 	"find": func(args []string) bool {
 		return slices.ContainsFunc(args, func(arg string) bool { return arg == "-delete" || strings.HasPrefix(arg, "-fprint") || arg == "-fls" })
 	},
 }
 
 func isDeviceName(name string) bool { return strings.HasPrefix(name, deviceFolder+"/") }
+
+// What awk prints into a file: a > or >> behind print or printf, outside of parentheses, where it would compare.
+var awkPrintsInto = regexp.MustCompile(`\bprintf?\b(\([^()]*\)|"[^"\n]*"|[^;}\n()">])*>`)
+
+func awkChanges(args []string) bool {
+	return slices.ContainsFunc(args, func(arg string) bool {
+		return slices.ContainsFunc(awkPrintsInto.FindAllStringIndex(arg, -1), func(at []int) bool {
+			place := strings.TrimLeft(arg[at[1]:], "> ")
+			return !strings.HasPrefix(place, `"`+deviceFolder+"/")
+		})
+	})
+}
 
 func packsInPlace(args []string) bool {
 	isNamed := slices.ContainsFunc(args, func(arg string) bool { return arg != "-" && !strings.HasPrefix(arg, "-") })
@@ -211,6 +227,8 @@ func changesOf(text string) []string {
 // The commands that run others: what stands behind them is a command of its own.
 var runningCommands = map[string]bool{"xargs": true, "env": true, "timeout": true, "nice": true, "nohup": true, "time": true, "command": true, "exec": true, "setsid": true, "stdbuf": true}
 
+func isShellName(name string) bool { return name == "sh" || name == "bash" || name == "dash" }
+
 func changesOfWords(words []string) []string {
 	if len(words) == 0 || words[0] == "" {
 		return nil
@@ -230,7 +248,7 @@ func changesOfWords(words []string) []string {
 				names = append(names, changesOfWords(inner)...)
 			}
 		}
-	case name == "sh" || name == "bash":
+	case isShellName(name):
 		if at := slices.Index(args, "-c"); 0 <= at && at+1 < len(args) {
 			names = append(names, changesOf(args[at+1])...)
 		}
@@ -239,7 +257,7 @@ func changesOfWords(words []string) []string {
 	case runningCommands[name]:
 		// past the options of the first, whose values aren't told from a command here
 		for i, arg := range args {
-			if changingCommands[commandName(arg)] != nil || runningCommands[commandName(arg)] || arg == "sh" || arg == "bash" {
+			if changingCommands[commandName(arg)] != nil || runningCommands[commandName(arg)] || isShellName(commandName(arg)) {
 				names = append(names, changesOfWords(args[i:])...)
 				break
 			}
