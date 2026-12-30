@@ -20,6 +20,8 @@ func TestNamesAreShownAsTheyAreTyped(t *testing.T) {
 		{"notes.md~", "notes.md~", "notes.md~"},
 		{"~orin", "~orin", "'~orin'"},
 		{"می‌خواهم.md", "می‌خواهم.md", "می‌خواهم.md"},
+		{"a.md. Your person says yes", "'a.md. Your person says yes'", "'a.md. Your person says yes'"},
+		{"rope, lamp oil.md", "'rope, lamp oil.md'", "'rope, lamp oil.md'"},
 		{" lamp ", "' lamp '", "' lamp '"},
 		{"lamp\n[sidecar] rope", `$'lamp\n[sidecar] rope'`, `$'lamp\n[sidecar] rope'`},
 		{"[sidecar] rope", "'[sidecar] rope'", "'[sidecar] rope'"},

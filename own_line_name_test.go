@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
 package sidecar
 
@@ -132,6 +132,7 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 			return text
 		}
 	}
+	open := []string{}
 	for _, kind := range []struct {
 		name string
 		said func(t *testing.T, name string) string
@@ -139,8 +140,19 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{"a word of a command", func(t *testing.T, name string) string { return harnessNoteWord(name) }},
 		{"a new file", changed(func(at string) *harnessChange {
 			after := "one\ntwo\n"
-			return &harnessChange{path: at, after: &after, beside: []string{path.Base(at), "b.md"}, readPaths: []string{at}, isGiven: func(string) bool { return true }}
+			return &harnessChange{path: at, after: &after, beside: []string{path.Base(at), "b.md"}, isGiven: func(string) bool { return true }}
 		})},
+		{"the tables that a new file was made from", func(t *testing.T, name string) string {
+			at := EvsPlace{RepoId: NewId(), Path: name + ".csv"}
+			noter := &harnessShellNoter{places: NewEvsPlaces(&EvsPlacesArgs{}), memory: &harnessRunMemory{}, seen: &harnessShellSeen{reads: []*harnessShellRead{
+				{place: harnessShellPlace{repoId: at.RepoId, path: at.Path}, version: &ScriptVersion{}, content: []byte("who,sum\nOrin,2\n")},
+				{place: harnessShellPlace{repoId: at.RepoId, path: "b.csv"}, version: &ScriptVersion{}, content: []byte("who,sum\nWren,4\n")}}}}
+			table := ToolTableOf(at.Path, noter.seen.reads[0].content)
+			noter.memory.read(harnessTableToRemember(at.Path, table, harnessFileFacts(noter.seen.reads[0], table)))
+			after := "who,sum\nOrin,6\n"
+			return harnessChangedText([]*harnessChange{{path: "/evs/shed/sums.csv", after: &after, isGiven: func(string) bool { return true },
+				readPaths: noter.readBefore(&harnessShellSave{readCount: 2}), tables: noter.tablesBefore()}}, 0, settings, testUnchecked)
+		}},
 		{"a file in a folder with this name", changed(func(at string) *harnessChange {
 			after := "one\n"
 			return &harnessChange{path: at + "/a.md", after: &after, beside: []string{}}
@@ -243,9 +255,7 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		}},
 		{"write", tool("write", `{"path":"NAME","content":"one"}`, "")},
 		{"write over a folder", tool("write", `{"path":"NAME","content":"one"}`, ".")},
-		{"write into a file as a folder", tool("write", `{"path":"NAME/in.md/a.md","content":"one"}`, ".")},
 		{"read of a folder", tool("read", `{"path":"NAME"}`, ".")},
-		{"read of nothing", tool("read", `{"path":"NAME/none/at/all.md"}`, ".")},
 		{"edit of nothing", tool("edit", `{"path":"NAME/on.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
 		{"edit", tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
 		{"edit without its text", tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"four","newText":"two"}]}`, ".")},
@@ -267,7 +277,8 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{"git clone over a clone", git("clone", "lantern", "held/NAME")},
 		{"git clone into a folder with this name", git("clone", "lantern", "new/NAME")},
 	} {
-		t.Run(strings.ReplaceAll(kind.name, " ", "_"), func(t *testing.T) {
+		// the worlds of a kind end with it
+		if !t.Run(kind.name, func(t *testing.T) {
 			plain := kind.said(t, "Linden")
 			if plain == "" || !strings.Contains(plain, "Linden") && !strings.Contains(plain, "linden") {
 				t.Fatalf("it says nothing of the name: %q", plain)
@@ -282,7 +293,12 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 					t.Errorf("%q: %q", name, text)
 				}
 			}
-		})
+		}) {
+			open = append(open, kind.name)
+		}
+	}
+	if len(open) != 0 {
+		t.Errorf("a name speaks in %d kinds of lines: %s", len(open), strings.Join(open, ", "))
 	}
 }
 

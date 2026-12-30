@@ -86,9 +86,9 @@ type harnessChange struct {
 	isOwn bool
 	// What the file was called before the run, where the run had moved it here. version is of that one.
 	origin string
-	// The files that the caller had read before it wrote this one, with what is to be said of each.
+	// The files that the caller had read before it wrote this one: each by its shown name, with what is to be said of it.
 	readPaths []string
-	// The tables that earlier calls of the run read, for a table that was written without a look at any.
+	// The tables that earlier calls of the run read, said the same way, for a table that was written without a look at any.
 	tables []string
 	// The tables that the run read before it, the call's own first (harness_source_tables.go), and what the two that a table
 	// was made from share.
@@ -491,13 +491,13 @@ func (self *harnessChange) newLines(lineCount int, settings *HarnessNoteSettings
 	}
 	first += ", " + harnessCountedLines(*self.after)
 	if 1 < len(self.readPaths) {
-		first += ", after reading " + harnessCounted(len(self.readPaths), "file", "files") + ": " + harnessNoteNames(self.readPaths, settings)
+		first += ", after reading " + harnessCounted(len(self.readPaths), "file", "files") + ": " + harnessNoteFirst(self.readPaths, settings)
 		if self.shared != "" {
 			first += "; " + self.shared
 		}
 	}
 	if len(self.tables) != 0 {
-		first += "; this run had read " + harnessCounted(len(self.tables), "table", "tables") + ": " + harnessNoteNames(self.tables, settings)
+		first += "; this run had read " + harnessCounted(len(self.tables), "table", "tables") + ": " + harnessNoteFirst(self.tables, settings)
 	}
 	lines, isHeaderShown := append([]string{""}, self.tableLines(settings)...), false
 	if order := harnessTableOrder(ToolTableOf(self.path, []byte(*self.after))); order != "" {

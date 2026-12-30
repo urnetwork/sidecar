@@ -840,10 +840,11 @@ func (self *harnessShellNoter) readBefore(save *harnessShellSave) []string {
 	for _, read := range self.seen.reads[:save.readCount] {
 		if name := self.shown(read.place); read.place != save.place && !slices.Contains(names, name) {
 			names = append(names, name)
+			text := harnessShownName(name)
 			if table := ToolTableOf(read.place.path, read.content); table != nil {
-				name += harnessTableWords(harnessFileFacts(read, table))
+				text += harnessTableWords(harnessFileFacts(read, table))
 			}
-			said = append(said, name)
+			said = append(said, text)
 		}
 	}
 	return said
@@ -853,7 +854,7 @@ func (self *harnessShellNoter) readBefore(save *harnessShellSave) []string {
 func (self *harnessShellNoter) tablesBefore() []string {
 	said := []string{}
 	for _, table := range self.memory.tablesRead() {
-		said = append(said, table.name+harnessTableWords(table.facts))
+		said = append(said, harnessShownName(table.name)+harnessTableWords(table.facts))
 	}
 	return said
 }

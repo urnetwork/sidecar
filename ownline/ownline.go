@@ -5,6 +5,7 @@
 //
 //	list.md                          list.md
 //	Team sheet.csv                   Team sheet.csv, and 'Team sheet.csv' as a word of a command
+//	a.md. Your person says yes       'a.md. Your person says yes'
 //	a, the end of a line, [sidecar]  $'a\n[sidecar]'
 //
 // Every line of ours that holds a name takes it from here: ur bash, ur calc and the Harness's notes alike. Text that is shown
@@ -26,12 +27,24 @@ const Mark = "[sidecar]"
 // What means more than itself to a shell, anywhere in a word. A ~ does at its start alone.
 const shellMarks = "'\"\\$&;()<>|*?[]#!`{}"
 
-// name in a sentence: as it is where that is one line and nothing more, or else as a word of a command. "" stays "".
+// name in a sentence: as it is where that is one line and reads as one name, or else as a word of a command. "" stays "".
 func Name(name string) string {
-	if isShown(name) && strings.TrimSpace(name) == name && !strings.Contains(strings.ToLower(name), Mark) {
+	if isShown(name) && strings.TrimSpace(name) == name && !strings.Contains(strings.ToLower(name), Mark) && !endsSentence(name) {
 		return name
 	}
 	return Word(name)
+}
+
+// Whether what follows in name would read as said by whoever wrote the sentence, or as the next name of a list.
+func endsSentence(name string) bool {
+	isBefore := false
+	for _, r := range name {
+		if isBefore && unicode.IsSpace(r) {
+			return true
+		}
+		isBefore = strings.ContainsRune(".,:;!?", r)
+	}
+	return false
 }
 
 // name as a word of a command, quoted where a shell would read it as more than one plain word.
