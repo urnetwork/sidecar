@@ -544,11 +544,12 @@ func (self *call) outermostDay(sign int) string {
 			if one.kind == valueBlank || self.only != nil && !self.only[i] {
 				continue
 			}
-			if one.kind != valueText || !isDay(one.text) {
+			day := plainDay(one.text)
+			if one.kind != valueText || day == "" {
 				return ""
 			}
-			if made == "" || 0 < strings.Compare(one.text, made)*sign {
-				made = one.text
+			if made == "" || 0 < strings.Compare(day, made)*sign {
+				made = day
 			}
 		}
 	}

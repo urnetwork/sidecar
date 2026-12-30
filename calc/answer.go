@@ -51,7 +51,9 @@ func (self *run) groups(evaluator *evaluator, by []group) ([]*rowGroup, error) {
 			case one.column < 0:
 				keys = append(keys, row.table.name)
 			default:
-				keys = append(keys, self.sheet.cell(self.sheet.columns[one.column], row))
+				key := self.sheet.cell(self.sheet.columns[one.column], row)
+				// one day is one group, however each file writes it
+				keys = append(keys, cmp.Or(plainDay(key), key))
 			}
 		}
 		key := strings.Join(keys, "\x00")
@@ -506,11 +508,12 @@ func (self *run) days(one *table) (first string, last string) {
 			if len(row.cells) <= place || row.cells[place] == "" {
 				continue
 			}
-			if !isDay(row.cells[place]) {
+			day := plainDay(row.cells[place])
+			if day == "" {
 				first = ""
 				break
 			}
-			day := row.cells[place][:10]
+			day = day[:10]
 			if first == "" || day < first {
 				first = day
 			}

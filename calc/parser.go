@@ -191,6 +191,8 @@ func (self *parser) unexpected() error {
 	}
 	before := self.source(last.from, last.to)
 	switch {
+	case one.kind == tokenName && isMonth(one.text) && last.kind == tokenNumber && self.tokens[self.at+1].kind == tokenNumber:
+		return refuse("%s isn't a day that ur calc reads. A day is written 2025-03-14 or 14 March 2025, with all four digits of its year", self.source(last.from, self.tokens[self.at+1].to))
 	case one.kind == tokenEnd && self.at == 0:
 		return refuse("there is nothing to reckon")
 	case one.kind == tokenEnd:

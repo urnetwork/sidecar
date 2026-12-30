@@ -24,6 +24,7 @@ Beyond Excel:
   --by <columns>       a row for each group, with a header. --by file for a row per file
                        --by 'month(day)' reckons them
   days are written 2025-03-14, in answers too: 2025-03-14 + 30, due - today(), 2025-03-14 + 24 months
+                       14 March 2025 and Mar 14, 2025 are read as well
   where <condition>    only those rows: sum(price) where customer = "Ilse" and day >= 2025-03-01
                        =, <>, <, <=, >, >=, like "Il*", with and, or, not. --where <condition> is the same
   --as <name>          what the result's column is called. price * 1.2 is a value for each row, and with a name

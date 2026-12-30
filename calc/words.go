@@ -231,6 +231,11 @@ func expressionOf(words []string) string {
 	if len(words) == 0 {
 		return ""
 	}
+	for at := 0; at+3 <= len(words); at++ {
+		if day := strings.Join(words[at:at+3], " "); plainDay(day) != "" {
+			words = slices.Concat(words[:at], []string{day}, words[at+3:])
+		}
+	}
 	if one := functionNamed(words[0]); one != nil && 1 < len(words) && 1 < len(words[0]) && !slices.ContainsFunc(words[1:], func(word string) bool { return !isArgument(word) }) {
 		return words[0] + "(" + strings.Join(words[1:], ", ") + ")"
 	}
@@ -249,7 +254,7 @@ func expressionOf(words []string) string {
 
 // Whether a word can only be an argument: a number, a day, or a name or a range that is no word of an expression's own.
 func isArgument(word string) bool {
-	if _, ok := readCell(word); ok || isDay(word) {
+	if _, ok := readCell(word); ok || plainDay(word) != "" {
 		return true
 	}
 	return !slices.Contains([]string{"x", "of", "by", "as", "where"}, strings.ToLower(word)) && functionNamed(word) == nil &&

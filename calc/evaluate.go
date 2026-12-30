@@ -752,6 +752,9 @@ func (self *evaluator) compare(one *node, left value, right value) value {
 	case isOther:
 		order = 1
 	default:
+		if plainDay(left.text) != "" && plainDay(right.text) != "" && !(isDay(left.text) && isDay(right.text)) {
+			return self.compareDays(one, left, right)
+		}
 		order = compareTexts(left.text, right.text)
 	}
 	return truthValue(compared(one.operator, order))
@@ -768,11 +771,11 @@ func (self *evaluator) compareDays(one *node, left value, right value) value {
 		if value.kind == valueBlank || value.kind == valueText && nothings[strings.ToLower(value.text)] {
 			return truthValue(one.operator == "<>")
 		}
-		if value.kind != valueText || !isDay(value.text) {
+		if value.kind != valueText || plainDay(value.text) == "" {
 			return fail(failureUnclear, "%s: %q isn't written as a day is, 2025-03-14", self.source(one), shorten(value.show(self.settings), self.settings))
 		}
 	}
-	x, y := strings.Replace(left.text, " ", "T", 1), strings.Replace(right.text, " ", "T", 1)
+	x, y := strings.Replace(plainDay(left.text), " ", "T", 1), strings.Replace(plainDay(right.text), " ", "T", 1)
 	if length := min(len(x), len(y)); length == 10 {
 		x, y = x[:10], y[:10]
 	}

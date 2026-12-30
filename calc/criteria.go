@@ -30,7 +30,9 @@ func criterionOf(one value) (criterion, *failure) {
 	if reading, ok := readCell(made.text); ok && reading.point.ok {
 		made.isNumber, made.number = true, numberValue(reading.point.number, reading.point.places)
 	}
-	if made.isDay = isDay(made.text); !made.isDay && made.text != "" && dayLength(made.text) == len(made.text) {
+	if day := plainDay(made.text); day != "" {
+		made.text, made.isDay = day, true
+	} else if made.text != "" && dayLength(made.text) == len(made.text) {
 		return made, &failure{code: failureUnclear, text: made.text + " can be two days. Write the year first, as in 2025-03-14"}
 	}
 	return made, nil
@@ -43,8 +45,8 @@ func (self criterion) holds(evaluator *evaluator, one value) bool {
 		order = evaluator.meant(one).number.Compare(self.number.number)
 		return compared(self.operator, order)
 	case self.isNumber:
-	case one.kind == valueText && self.isDay && isDay(one.text):
-		x := one.text
+	case one.kind == valueText && self.isDay && plainDay(one.text) != "":
+		x := plainDay(one.text)
 		if len(self.text) == 10 {
 			x = x[:10]
 		}

@@ -2,8 +2,10 @@ package calc
 
 import (
 	"math/big"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,9 +19,56 @@ func dayValue(text string) value { return value{kind: valueText, text: text, isD
 // The empty cell of a column of days. Excel has it for the first day of 1900, which nobody means.
 var missingDay = value{isDay: true}
 
+// A day with its month as a word, which can be only one: 14 March 2025, 14th of March 2025, 14-Mar-2025 and March 14, 2025.
+var wordDay = sync.OnceValue(func() *regexp.Regexp {
+	const month = `(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+	return regexp.MustCompile(`(?i)^(?:(\d{1,2})(?:(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?` + month + `\.?,?[ \t]+|-` + month + `-)|` +
+		month + `\.?[ \t]+(\d{1,2})(?:st|nd|rd|th)?,?[ \t]+)(\d{4})`)
+})
+
+// The day that a text begins with, its month a word, as it is written here, and how much of the text it is, 0 for none.
+func wordDayOf(text string) (day string, length int) {
+	found := wordDay().FindStringSubmatch(text)
+	if found == nil {
+		return "", 0
+	}
+	word := strings.ToLower(found[2] + found[3] + found[4])
+	month := strings.Index("jan feb mar apr may jun jul aug sep oct nov dec", word[:3])/4 + 1
+	number := found[1] + found[5]
+	if day = found[6] + "-" + twoDigits(month) + "-" + strings.Repeat("0", 2-len(number)) + number; !isDay(day) {
+		return "", 0
+	}
+	return day, len(found[0])
+}
+
+func isMonth(word string) bool {
+	_, length := wordDayOf("1 " + word + " 2025")
+	return length != 0
+}
+
+func twoDigits(number int) string {
+	return string([]byte{byte('0' + number/10), byte('0' + number%10)})
+}
+
+// The day that a whole text is, as it is written here, with the time that it has: itself, or with its month as a word. ""
+// for any other text.
+func plainDay(text string) string {
+	if isDay(text) {
+		return text
+	}
+	// most texts are none, and the last of one that is are its year's digits
+	if len(text) < len("1 May 2025") || len("30th of September, 2025")+4 < len(text) || !allDigits(text[len(text)-4:]) {
+		return ""
+	}
+	if day, length := wordDayOf(text); length == len(text) {
+		return day
+	}
+	return ""
+}
+
 // The day that a text is and what follows it, a time as " 08:30" or nothing.
 func partDay(text string) (day string, rest string, ok bool) {
-	if !isDay(text) || strings.Trim(text[10:], "T 0123456789:.+-Z") != "" {
+	if text = plainDay(text); text == "" || strings.Trim(text[10:], "T 0123456789:.+-Z") != "" {
 		return "", "", false
 	}
 	return text[:10], text[10:], true
@@ -31,12 +80,12 @@ func (self *evaluator) dayOf(one *node, day value) (time.Time, *value) {
 		return time.Time{}, &day
 	}
 	shown := shorten(day.show(self.settings), self.settings)
-	if day.kind == valueText && isDay(day.text) {
-		found, err := time.Parse(time.DateOnly, day.text[:10])
+	if text := plainDay(day.text); day.kind == valueText && text != "" {
+		found, err := time.Parse(time.DateOnly, text[:10])
 		if err == nil {
 			return found, nil
 		}
-		failed := fail(failureValue, "%s: there is no day %s", self.source(one), day.text[:10])
+		failed := fail(failureValue, "%s: there is no day %s", self.source(one), text[:10])
 		return time.Time{}, &failed
 	}
 	failed := fail(failureValue, "%s: %q isn't written as a day is, 2025-03-14", self.source(one), shown)

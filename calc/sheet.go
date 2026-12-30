@@ -262,7 +262,7 @@ func (self *sheet) load(at int) *column {
 		if !ok {
 			column.values[i] = textValue(text)
 			column.textCount += 1
-			column.hasDays = column.hasDays || isDay(text)
+			column.hasDays = column.hasDays || plainDay(text) != ""
 			continue
 		}
 		column.numberCount += 1

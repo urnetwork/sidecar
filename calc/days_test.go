@@ -42,11 +42,51 @@ func TestDaysAreAddedToAsInExcel(t *testing.T) {
 		{"2025-02-30 + 1", "there is no day 2025-02-30 (#VALUE!)"}, {"2025-03-14 * 2", "2025-03-14 is read as a day"}, {"\"soon\" + 1", "\"soon\" is neither a number nor a day"},
 		{"2025-03-14 + 1/0", "(#DIV/0!)"}, {"NOW()", "Nearest: today"}, {"datedif(2025-03-14, 2025-06-01, \"d\")", "Nearest: days"},
 		{"DATE_ADD(2025-03-14, 24)", "Nearest: edate(start, months), or a day + a number of days"}, {"5 + 24 months", "\"5\" isn't written as a day is"}, {"5 + 3 days", "\"5\" isn't written as a day is"},
+		{"3/4/2025 + 1", "3/4/2025 can be two days"}, {"14 Mar 25 + 1", "14 Mar 25 isn't a day that ur calc reads"}, {"31 February 2025 + 1", "there is no day 2025-02-31"},
+		{"32 March 2025 + 1", "32 March 2025 isn't a day"}, {"14 Marker 2025", "nothing stands between 14 and Marker"}, {"14 March 2025.5", "14 March 2025.5 isn't a day"},
 		{"100 - today()", "100 - today() takes a day from a number\n"}, {"24 months", "nothing stands between 24 and months"},
 	} {
 		if answer := reckon("", nil, one[0]); answer.status == 0 || answer.out != "" || !strings.Contains(answer.err, one[1]) {
 			t.Errorf("%s = %q %q (%d), expected %s", one[0], answer.out, answer.err, answer.status, one[1])
 		}
+	}
+}
+
+// A day with its month as a word can be only one, in an expression, in quotes and in a cell. An answer has it as any other.
+func TestADaysMonthMayBeAWord(t *testing.T) {
+	for _, one := range [][2]string{
+		{"edate(14 March 2025, 24)", "2027-03-14"}, {"14 March 2025 + 24 months", "2027-03-14"}, {"March 14, 2025 + 1", "2025-03-15"}, {"14 Mar 2025 + 1", "2025-03-15"},
+		{"edate(March 14, 2025, 24)", "2027-03-14"}, {"14-Mar-2025 + 1", "2025-03-15"}, {"14 march 2025 - 1 MAR 2025", "13"}, {"1st of Sept. 2025 + 0", "2025-09-01"},
+		{"December 31st 2025 + 1", "2026-01-01"}, {"edate(\"31 January 2025\", 1)", "2025-02-28"}, {"\"until \" & \"14 March 2025\"", "until 14 March 2025"},
+		{"max(3 May 2025, 14 March 2025)", "2025-05-03"}, {"14 March 2025 = 2025-03-14", "TRUE"}, {"2 April 2025 > 14 March 2025", "TRUE"}, {"MONTH(\"15-Apr-2011\")", "4"},
+	} {
+		if answer := reckon("", nil, one[0]); answer.out != one[1]+"\n" || answer.status != 0 {
+			t.Errorf("%s = %q %q (%d), expected %s", one[0], answer.out, answer.err, answer.status, one[1])
+		}
+	}
+	for _, words := range [][]string{{"edate", "14", "March", "2025", "24"}, {"edate", "March", "14,", "2025", "24"}, {"edate", "14 March 2025", "24"}, {"14", "March", "2025", "+", "24", "months"}} {
+		if answer := reckon("", nil, words...); answer.out != "2027-03-14\n" {
+			t.Errorf("%q = %q %q", words, answer.out, answer.err)
+		}
+	}
+	const visits = "guest,came,went\nOrin,14 March 2025,2 April 2025\nWren,\"March 3, 2025\",2025-06-01\nTess,1-Dec-2024,\nPiet,2025-03-14,30 Apr 2025\n"
+	for _, one := range [][2]string{
+		{"max(came), min(came)", "max(came),min(came)\n2025-03-14,2024-12-01"},
+		{"went - came as nights", "guest,came,went,nights\nOrin,14 March 2025,2 April 2025,19\nWren,\"March 3, 2025\",2025-06-01,90\nTess,1-Dec-2024,,\nPiet,2025-03-14,30 Apr 2025,47"},
+		// one day is one group, however it is written, and groups stand in the order of time
+		{"count(*) by came", "came,count(*)\n2024-12-01,1\n2025-03-03,1\n2025-03-14,2"},
+		{"count(*) by month(came)", "month(came),count(*)\n3,3\n12,1"},
+		{"count(*) where came >= 2025-03-10", "2"}, {"count(*) where came = 14 March 2025", "2"}, {"count(*) where came = \"14 March 2025\"", "2"}, {"count(*) where went > came", "3"},
+		{"countif(came, \"<1 Mar 2025\")", "1"}, {"countif(came, \"14 March 2025\")", "2"}, {"countif(came, \"14 March*\")", "1"},
+		{"B2", "14 March 2025"}, {"B2 + 1", "2025-03-15"},
+	} {
+		if answer := reckon(visits, nil, one[0]); strings.TrimSpace(answer.out) != one[1] || answer.status != 0 {
+			t.Errorf("%s = %q %q (%d), expected %q", one[0], answer.out, answer.err, answer.status, one[1])
+		}
+	}
+	// a column's name comes first where the text can be a sum
+	if answer := reckon("Mar,n\n3,4\n", nil, "14-Mar-2025, n"); answer.out != "14-Mar-2025,n\n-2014,4\n" {
+		t.Errorf("%q %q", answer.out, answer.err)
 	}
 }
 
