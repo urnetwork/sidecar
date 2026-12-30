@@ -284,15 +284,16 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
 	result.readSo = append(placed.read(), ran.result.readSo...)
-	result.note = ran.result.note
 	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
 	if placed != nil && ran.result.answerKind == "" {
 		ran.result.answerKind = harnessAnswerChange
 	}
+	ran.result.tellChange(resolvedCall.Name)
 	result.text = self.answerText(ctx, call, ran.result)
 	result.details = ran.result.Details
+	result.note = ran.result.note
 	result.keep = ran.keep
 	result.untrusted = ran.result.Trust == HarnessToolUntrusted
 	result.searchStub = ran.result.SearchStub

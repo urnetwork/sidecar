@@ -164,6 +164,31 @@ func (self *harnessEvsWriteOut) changeText() string {
 	}
 }
 
+// Sets what a write of one file changed apart from the answer's members, as a line of ours: a member's text has its line
+// breaks written out. write and edit on a path of the network answer with that line alone. evs_write and evs_delete keep
+// their members, by which a signed record of theirs shows who wrote a version (harness_release_writer.go).
+func (self *HarnessToolResult) tellChange(toolName string) {
+	switch {
+	case self.answerKind != "":
+		return
+	case toolName == "write" || toolName == "edit":
+		// one in the workspace has said it in lines already
+		if strings.HasPrefix(self.Text, "{") {
+			self.answerKind = harnessAnswerChange
+		}
+		return
+	case toolName != HarnessToolEvsWrite && toolName != HarnessToolEvsDelete:
+		return
+	}
+	text, changed, ok := harnessScriptWritten(self, self.Text)
+	envelope := &harnessDesignEnvelope{}
+	if !ok || json.Unmarshal([]byte(text), envelope) != nil {
+		return
+	}
+	self.Text, self.Details = strings.TrimSuffix(text, "\n"), envelope.Data
+	self.note = strings.TrimSpace(strings.TrimPrefix(harnessOwnLines(changed+"\n"+self.note), harnessOwnLinePrefix))
+}
+
 func (self *harnessBashResult) text() string {
 	end, notes := "stopped at its time limit", []string{}
 	if self.ExitCode != nil {
