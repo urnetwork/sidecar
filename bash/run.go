@@ -2,6 +2,7 @@ package bash
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"path"
@@ -158,6 +159,15 @@ func commandName(name string) string {
 		return path.Base(name)
 	}
 	return name
+}
+
+func (self *shell) readDir(ctx context.Context, name string) ([]fs.DirEntry, error) {
+	entries, err := self.files.ReadDir(ctx, absolute(ctx, name))
+	if errors.Is(err, fs.ErrPermission) {
+		// a pattern finds nothing in a folder that can't be looked into
+		err = pathError("open", name, fs.ErrNotExist)
+	}
+	return entries, err
 }
 
 func (self *shell) stat(ctx context.Context, name string, follow bool) (fs.FileInfo, error) {

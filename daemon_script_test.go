@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +79,18 @@ func TestScriptOfAnAgentIsGuarded(t *testing.T) {
 	}
 	if read, err := files.read(ctx, &ScriptReadParams{ScriptPlace: place}); err != nil || read.Refusal != nil || runs.taints != 1 {
 		t.Errorf("an untrusted read tainted %d times: %+v, %v", runs.taints, read, err)
+	}
+}
+
+// A fault in the daemon's own code ends the call alone, and the log has its place and nothing of what was read.
+func TestScriptFaultEndsItsCallAlone(t *testing.T) {
+	log := &testLineLogger{}
+	reply, err := scriptServeGuarded(log, func() (any, error) { panic("kiln street") })
+	if said := log.text(); reply != nil || !errors.Is(err, errScriptFault) || !strings.Contains(said, "TestScriptFaultEndsItsCallAlone") || strings.Contains(said, "kiln") {
+		t.Errorf("%v, %v, logged %q", reply, err, said)
+	}
+	if reply, err := scriptServeGuarded(log, func() (any, error) { return 7, nil }); reply != 7 || err != nil {
+		t.Errorf("a call that ends well: %v, %v", reply, err)
 	}
 }
 

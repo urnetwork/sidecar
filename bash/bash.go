@@ -29,6 +29,8 @@ const (
 	StatusCannotRun = 126
 	StatusNotFound  = 127
 	StatusLimit     = 124
+	// See CrashError.
+	StatusCrashed = 70
 	// A command whose output has no reader any more, as one that SIGPIPE ends.
 	StatusPipe = 141
 )
@@ -71,8 +73,8 @@ type Args struct {
 	Stderr io.Writer
 }
 
-// Runs a script and answers its exit status. An error is a limit it met or a caller's mistake, never the script's own
-// failure, which is a status and a line on Stderr.
+// Runs a script and answers its exit status. An error is a limit it met, a fault of this package or a command (*CrashError)
+// or a caller's mistake, never the script's own failure, which is a status and a line on Stderr.
 func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if args == nil || args.Files == nil {
 		return StatusUsage, errNoFiles
@@ -111,10 +113,17 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	shell.started = shell.now()
 	shell.pid = int(shellPids().Add(100)) - 100
 	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
-	script := newScript(shell, name, 0, !args.IsFile)
-	status, err := script.run(yielding(stopCtx), &scriptArgs{
-		environ: args.Env, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
-	}, &text)
+	script, crash, status := newScript(shell, name, 0, !args.IsFile), &runCrash{stop: stop}, 0
+	crashCtx := context.WithValue(stopCtx, runCrashKey{}, crash)
+	err := Guard(crashCtx, func() (err error) {
+		status, err = script.run(yielding(crashCtx), &scriptArgs{
+			environ: args.Env, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),
+		}, &text)
+		return err
+	})
+	if first := crash.first.Load(); first != nil {
+		return StatusCrashed, first
+	}
 	if cause := context.Cause(stopCtx); cause != nil {
 		return StatusLimit, cause
 	}

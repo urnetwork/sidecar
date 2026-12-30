@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/bash"
 )
 
 // A run whose network has the repository notes, one file in it, and the commands that a test gives.
@@ -137,6 +138,22 @@ func TestShellEndsAtACommandThatWaits(t *testing.T) {
 	end, err := run.run(`echo before; for i in 1 2 3 4 5 6 7 8 9 10; do ur mail send $i || true; done; echo after; echo x > /evs/notes/after.txt`)
 	if !errors.Is(err, waits) || end == nil || end.Stdout != "before\n" || len(run.commands) != 1 || len(run.saved) != 0 {
 		t.Errorf("%+v, %v, commands %v, saved %v", end, err, run.commands, run.saved)
+	}
+}
+
+// A command of ur's that fails by a fault of ours ends its script alone, in a pipe too. The agent reads that it wasn't the
+// script's, and the harness gets the place without a word of the script.
+func TestShellOutlivesAPanic(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	run.answer = func(words []string, _ *string) (*sidecar.HarnessScriptAnswer, error) { panic("kiln " + words[1]) }
+	for _, script := range []string{`echo before; mail send; echo after`, `echo before; mail send | cat; echo after`} {
+		end, err := run.run(script)
+		if err != nil || end.Status != bash.StatusCrashed || end.Stdout != "before\n" || end.Stderr != "bash: "+(&bash.CrashError{}).Error()+"\n" {
+			t.Errorf("%s: %+v, %v", script, end, err)
+		}
+		if !strings.Contains(end.Crash, "shell_test.go:") || strings.Contains(end.Crash, "kiln") {
+			t.Errorf("%s: the report is %q", script, end.Crash)
+		}
 	}
 }
 
