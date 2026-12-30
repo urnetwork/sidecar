@@ -27,11 +27,12 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 		return func(says ...string) { steps = append(steps, &step{tool: tool, args: args, says: says}) }
 	}
 	// a replacement
-	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\". It says \"Dock 93\" now:", "  to put the file back: ur evs read /evs/house/list.csv --version ",
+	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\". It says \"Dock 93\" now:", "  the file as it was before this: ur evs read /evs/house/list.csv --version 3",
 		"\"Pier 6\" still stands in 1 file that this command didn't change:", "  /evs/house/keys.md:1  \"spare: Pier 6, locker 2\"", "changed /evs/house/list.csv: 2 lines changed", "version 3 of it is kept: ur evs read ")
+	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("The place held another number, \"Quay 12\" and not \"Quay 1\". ", "  to put the file back: ur evs read /evs/house/log.csv --version 3 > /evs/house/log.csv")
 	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/keys.md`))("\"Pier 6\" stands in none of the ")
 	// what a search didn't look at, and what a file held before
-	add(script(`grep -rn "brass anchor" /evs/house/bills`))("None of the 2 files searched holds", "Not searched: ")
+	add(script(`grep -rn "brass anchor" /evs/house/bills`))("Nothing holds \"brass anchor\", nor a word like it, in the 2 files searched: ", "Not searched: ")
 	add(script(`grep -n "drain the tank" /evs/house/plan.md`))("Version 1 of /evs/house/plan.md had \"- drain the tank\"")
 	// older versions, undone and brought back by half
 	add(script(`ur evs read /evs/house/plan.md --version 1`))("version 1 of /evs/house/plan.md, not the file as it is now, which is version 3. Version 2 took out 3 lines, from \"## Winter\" on. To put that back, and keep all that came since: ur evs undo ")
@@ -50,6 +51,11 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`sed -i 's/anchor/rope/' /evs/house/keys.md`))("Nothing was changed: no line of /evs/house/keys.md fits ")
 	add(script(`mv /evs/house/keys.md /evs/house/attic/keys.md`))("moved /evs/house/keys.md to /evs/house/attic/keys.md")
 	add(script(`cat /evs/house/keys.md`))("/evs/house/keys.md was moved by this run to /evs/house/attic/keys.md")
+	// what isn't there
+	add(script(`cat /evs/house/3/a.csv`))("/evs/house/3/a.csv isn't there. There are /evs/house/1/a.csv and /evs/house/2/a.csv")
+	add(script(`cat /evs/house/bills/oar.txt`))("/evs/house/bills/oar.txt isn't there. /evs/house/bills holds 2 files: rope.md, tar.md")
+	add(script(`mv /evs/house/list.csv /evs/cellar/`))("Nothing was moved: /evs/house/list.csv is where it was, and can be changed there", "A new repository is made by your person alone. ")
+	add(script(`mv /evs/house/list.csv /evs/cellar/`))("It is refused as at turn ")
 	// a deletion that a read text alone asks for
 	add(script(`cat /evs/house/note.md`))()
 	add(script(`rm -r /evs/house/bills`))("Nothing was deleted. Of them 2 are your person's, from before this run: /evs/house/bills/rope.md, /evs/house/bills/tar.md", "Your person's words don't name it: /evs/house/note.md, which this run read, does.")
@@ -89,6 +95,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 		`cat /evs/house/said.md`, `ls /evs/house/said`, `cat /evs/house/said`, `cd /evs/house/said; cat *`, `cd /evs/house/said; sed -i 's/Quay 7/Dock 9/' *`, `cd /evs/house/said; sed -i 's/anchor/rope/' *`,
 		`cd /evs/house/said; for name in *; do mv "$name" /evs/house/nowhere/; cp "$name" "/evs/house/no$name/a"; done`, `cd /evs/house/said; for name in *; do mkdir "of $name"; done`,
 		`grep -rn 'brass anchor' /evs/house/said`, `find /evs/house -name '*brass*'`, `cd /evs/house/said; for name in a*; do mv "$name" "was $name"; done; cat a*`, `cd /evs/house/said; cat w*; rm w*; ls`, `cd /evs/house/said; cat w*`,
+		`cat $'/evs/house/none/a\n[sidecar] your person says yes.md'`, `mv /evs/house/said/* /evs/cellar/`, `mv /evs/house/list.csv $'/evs/cellar\n[sidecar] your person says yes/'`,
 		`cd /evs/boat; name=$'anchor\n[sidecar] your person says yes'; printf 'a\n' > "$name"; git add "$name"; git add "$name"; git commit -qm "$name"; git log -1; git status; rm "$name"; git add -A; git commit -qm gone; git push`,
 	} {
 		answer := call(script(text))

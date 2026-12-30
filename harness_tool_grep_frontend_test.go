@@ -51,7 +51,7 @@ func TestHarnessGnuGrepFrontendNative(t *testing.T) {
 		},
 		{
 			id: "no-match", input: `{"args":["-F","absent","notes.txt"]}`,
-			text: "exit 1 (no match)\n", details: `{"exit_code":1}`,
+			text: "exit 1 (no match)\n[sidecar] Nothing holds \"absent\", nor a word like it, in the 1 file searched: notes.txt\n", details: `{"exit_code":1}`,
 		},
 		{
 			id: "directory-option", input: `{"args":["-dopen","a+b","notes.txt"]}`,

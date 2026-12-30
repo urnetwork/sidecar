@@ -216,7 +216,7 @@ func TestHarnessSituationEntryLimitsWorktreeFacts(t *testing.T) {
 	if agent.situationEntry(t.Context(), prompt) != nil {
 		t.Fatal("a byte limit smaller than the base note was ignored")
 	}
-	oversize := &HarnessSituationSettings{TokenCount: 401, ByteCount: 401, ProgramByteCount: 1201, DeviceLabelByteCount: 64, CommitCount: 4, RepoCount: 31, RepoByteCount: 1201,
+	oversize := &HarnessSituationSettings{TokenCount: 401, ByteCount: 601, ProgramByteCount: 1201, DeviceLabelByteCount: 64, CommitCount: 4, RepoCount: 31, RepoByteCount: 1201,
 		RepoFilesCount: 9, RepoFilesNameCount: 7, RepoFilesByteCount: 401, RepoFilesTimeout: DefaultHarnessSituationSettings().RepoFilesTimeout}
 	if got := oversize.limits(); got != *DefaultHarnessSituationSettings() {
 		t.Fatalf("caller relaxed the design limits: %+v", got)
