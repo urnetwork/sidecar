@@ -965,7 +965,8 @@ func TestMoveGivesUpAHiddenCopy(t *testing.T) {
 
 // A repo whose removal here ended a while ago comes back at the first call, of a storage that comes back whole, of one
 // repo and of a merge's copy alike: a storage brings its repos one after another, and a wait at each would add to its move.
-// Right after the removal's end a delete may still land, so there the arrival waits for it.
+// Right after the removal's end a delete may still land, so there the arrival waits for it, also where its driver lost the
+// answer that said so.
 func TestMoveBackUpWaitsForNoRemovalThatEndedAWhileAgo(t *testing.T) {
 	const alone, whole, merged = 0, 1, 2
 	for kind := range 3 {
@@ -1012,6 +1013,14 @@ func TestMoveBackUpWaitsForNoRemovalThatEndedAWhileAgo(t *testing.T) {
 				requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
 				if wait := refusalOf(t, recorder).GetRetryAfterMs(); int64(wait) != evsShredSettleWait.Milliseconds() {
 					t.Fatalf("kind %d, %s after the removal's end the arrival waits %d ms", kind, passed, wait)
+				}
+				// a driver that never got that answer asks again at once, and hears the same
+				if again := place(back); again.Code != http.StatusTooManyRequests {
+					t.Fatalf("kind %d: the first answer was lost, and the second lets the arrival in while a delete may land: %d", kind, again.Code)
+				}
+				fixture.clock.Advance(evsShredSettleWait)
+				if recorder := place(back); recorder.Code != http.StatusOK || !evsRepoHiddenCopy(fixture.repoObject(repoId).GetState()) {
+					t.Fatalf("kind %d: the arrival after its wait: %d", kind, recorder.Code)
 				}
 				continue
 			}
