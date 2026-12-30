@@ -55,6 +55,13 @@ to put back what version 3 took out, and keep all that came since: ur evs undo '
 	}
 }
 
+func testOlderText(name string, versions []*harnessFileVersion, settings *HarnessNoteSettings) string {
+	if said := harnessOlderTextOf(name, versions, settings); said != nil {
+		return said.text
+	}
+	return ""
+}
+
 // Beside a read stands the newest version that took lines out which aren't there now, or only that older ones are kept.
 func TestOlderTextNamesTheVersionThatTookLinesOut(t *testing.T) {
 	const start, end = "/evs/shed/a.md, 2 lines, version ", ". What each version changed: ur evs history /evs/shed/a.md"
@@ -70,27 +77,27 @@ func TestOlderTextNamesTheVersionThatTookLinesOut(t *testing.T) {
 		{testFileVersions("a\nb\n", "a\n", "a\nb\n"), start + "3 of 2026-11-03, and 2 older ones are kept: ur evs history /evs/shed/a.md"},
 		{testFileVersions("a\nc\n", "a\nb\n"), start + "2 of 2026-11-02, and an older one is kept: ur evs history /evs/shed/a.md"},
 	} {
-		if got := harnessOlderText("/evs/shed/a.md", one.versions, DefaultHarnessNoteSettings()); got != one.want {
+		if got := testOlderText("/evs/shed/a.md", one.versions, DefaultHarnessNoteSettings()); got != one.want {
 			t.Errorf("got\n%s\nwant\n%s", got, one.want)
 		}
 	}
 	// numbers go on from the repository's own, so the versions of a file that came later begin above 1
 	younger := testFileVersions("a\n", "b\n", "a\nc\n", "a\nb\n")
 	younger[2].isAbsent, younger[2].text = true, nil
-	if got := harnessOlderText("/evs/shed/a.md", younger[:3], DefaultHarnessNoteSettings()); got != start+"4 of 2026-11-04, and an older one is kept: ur evs history /evs/shed/a.md" {
+	if got := testOlderText("/evs/shed/a.md", younger[:3], DefaultHarnessNoteSettings()); got != start+"4 of 2026-11-04, and an older one is kept: ur evs history /evs/shed/a.md" {
 		t.Error(got)
 	}
-	if got := harnessOlderText("/evs/shed/a.md", append(testFileVersions("a\n", "a\nb\n")[:1], &harnessFileVersion{version: 1, isAbsent: true}), DefaultHarnessNoteSettings()); got != "" {
+	if got := testOlderText("/evs/shed/a.md", append(testFileVersions("a\n", "a\nb\n")[:1], &harnessFileVersion{version: 1, isAbsent: true}), DefaultHarnessNoteSettings()); got != "" {
 		t.Error(got)
 	}
 	own := testFileVersions("a\nb\nc\n", "a\nb\n")
 	own[0].isOwn = true
-	if got := harnessOlderText("/evs/shed/a.md", own, DefaultHarnessNoteSettings()); got != "" {
+	if got := testOlderText("/evs/shed/a.md", own, DefaultHarnessNoteSettings()); got != "" {
 		t.Error(got)
 	}
 	hidden := testFileVersions("a\nb\nc\n", "a\nb\n")
 	hidden[1].text = nil
-	if got := harnessOlderText("/evs/shed/a.md", hidden, DefaultHarnessNoteSettings()); got != start+"2 of 2026-11-02, and an older one is kept: ur evs history /evs/shed/a.md" {
+	if got := testOlderText("/evs/shed/a.md", hidden, DefaultHarnessNoteSettings()); got != start+"2 of 2026-11-02, and an older one is kept: ur evs history /evs/shed/a.md" {
 		t.Error(got)
 	}
 }

@@ -37,8 +37,10 @@ func TestHarnessReadsAreTextForTheModel(t *testing.T) {
 		[3]string{"folder", HarnessToolEvsRead, `{"path":"/evs/workshop"}`},
 		[3]string{"history", HarnessToolEvsHistory, `{"path":"/evs/workshop/notes/clay.md"}`},
 		[3]string{"repos", "ls", `{"path":"/evs"}`})
-	// in a turn of its own, since what an older version had is said once in a run, to the first that asks
+	// in turns of their own, since what is said of the older versions goes by what the run was told of them before
 	part := world.calls(t, [3]string{"part", "read", `{"path":"/evs/workshop/notes/clay.md","offset":3,"limit":1}`})["part"]
+	older := world.calls(t, [3]string{"older", HarnessToolEvsRead, `{"path":"/evs/workshop/notes/clay.md","version":1}`})["older"]
+	after := world.calls(t, [3]string{"after", "read", `{"path":"/evs/workshop/notes/clay.md"}`})["after"]
 	line := "\n[sidecar] /evs/workshop/notes/clay.md, 4 lines, version 2 of 2026-11-24"
 	const listed = "contact.md\nletters/\nlogo.bin\nnotes/\n[sidecar] /evs/workshop holds 2 files and 2 folders"
 	for name, want := range map[string]string{
@@ -53,8 +55,14 @@ func TestHarnessReadsAreTextForTheModel(t *testing.T) {
 			t.Errorf("%s: got\n%s\nwant\n%s", name, answers[name], want)
 		}
 	}
-	if !strings.HasPrefix(part, "- \"white\", 5 kg\n") || strings.Contains(part, "# Clay") || !strings.Contains(part, line) {
+	if !strings.HasPrefix(part, "- \"white\", 5 kg\n") || strings.Contains(part, "# Clay") || !strings.HasSuffix(part, line+`. It took out 1 line, "- red": ur evs history /evs/workshop/notes/clay.md`) {
 		t.Errorf("a part: %s", part)
+	}
+	if !strings.Contains(older, `[sidecar] version 1 of /evs/workshop/notes/clay.md, not the file as it is now, which is version 2. Version 2 took out 1 line, "- red". To put that back, and keep all that came since: ur evs undo /evs/workshop/notes/clay.md --version 2`) {
+		t.Errorf("an older version: %s", older)
+	}
+	if !strings.HasSuffix(after, line) {
+		t.Errorf("a read after the older version was read: %s", after)
 	}
 	if repos := answers["repos"]; !strings.Contains(repos, "workshop/\n") || !strings.HasSuffix(repos, "[sidecar] /evs holds 3 repositories") {
 		t.Errorf("the repositories: %s", repos)

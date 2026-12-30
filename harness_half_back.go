@@ -194,15 +194,17 @@ func harnessIsOrAre(count int) string {
 type harnessOlderRead struct {
 	name    string
 	version uint64
+	// It asked for no version, and got the file as it is.
+	isNewest bool
 }
 
-// The version that a call of evs_read asked for and got, nil for one that asked for the newest.
+// The version that a call of evs_read got, nil for one that got none.
 func harnessOlderReadOf(args []byte, result *HarnessToolResult) *harnessOlderRead {
 	in, envelope, out := &harnessEvsReadIn{}, &harnessDesignEnvelope{}, &harnessEvsReadOut{}
-	if json.Unmarshal(args, in) != nil || in.Version == 0 || json.Unmarshal([]byte(result.Text), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil {
+	if json.Unmarshal(args, in) != nil || json.Unmarshal([]byte(result.Text), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil || out.Version == 0 {
 		return nil
 	}
-	return &harnessOlderRead{name: out.Path, version: out.Version}
+	return &harnessOlderRead{name: out.Path, version: out.Version, isNewest: in.Version == 0}
 }
 
 func (self *harnessShellSeen) noteOlder(read *harnessOlderRead) {
@@ -211,6 +213,12 @@ func (self *harnessShellSeen) noteOlder(read *harnessOlderRead) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if read.isNewest {
+		if len(self.openedNames) < self.settings.ShownCount && !slices.Contains(self.openedNames, read.name) {
+			self.openedNames = append(self.openedNames, read.name)
+		}
+		return
+	}
 	if len(self.olderReads) < self.settings.VainCount {
 		self.olderReads = append(self.olderReads, read)
 	}
@@ -222,11 +230,17 @@ func (self *harnessShellNoter) olderVersions(ctx context.Context) []string {
 	lines := []string{}
 	for _, read := range self.seen.olderReads {
 		place := self.placeOf(read.name)
-		if place == nil || slices.ContainsFunc(self.seen.saves, func(save *harnessShellSave) bool { return save.place == *place }) {
+		if place == nil {
 			continue
 		}
 		newest := self.look.read(ctx, *place, 0)
 		if newest == nil {
+			continue
+		}
+		if read.version < newest.version.Version {
+			self.memory.readOlder(self.shown(*place), read.version)
+		}
+		if slices.ContainsFunc(self.seen.saves, func(save *harnessShellSave) bool { return save.place == *place }) {
 			continue
 		}
 		if text := self.olderVersion(ctx, read, *place, newest); text != "" {

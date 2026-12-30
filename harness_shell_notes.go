@@ -43,6 +43,9 @@ type HarnessShellNoteSettings struct {
 	SearchCount int
 	// How many files a script may have read for its tables and its older versions to be told of without a reason.
 	ReadCount int
+	// How many files whose text an answer shows are looked at for their older versions, and how many lines it has on those.
+	ShownCount int
+	HintCount  int
 	// How many tables that are alike are told apart, and how many names of a script's listings are looked at for them.
 	AlikeCount  int
 	ListedCount int
@@ -65,7 +68,7 @@ type HarnessShellNoteSettings struct {
 
 func DefaultHarnessShellNoteSettings() *HarnessShellNoteSettings {
 	return &HarnessShellNoteSettings{HarnessNoteSettings: DefaultHarnessNoteSettings(), Near: DefaultHarnessNearSettings(),
-		VainCount: 2, SearchCount: 20, ReadCount: 3, AlikeCount: 6, ListedCount: 5000, FolderCount: 3, Time: 2 * time.Second,
+		VainCount: 2, SearchCount: 20, ReadCount: 3, ShownCount: 10, HintCount: 2, AlikeCount: 6, ListedCount: 5000, FolderCount: 3, Time: 2 * time.Second,
 		InsideCount: 200, InsideTime: time.Second, OlderCount: 4, GoneCount: 3, HoldsCount: 5, HistoryCount: 20, SaidCount: 10}
 }
 
@@ -179,8 +182,9 @@ type harnessShellSeen struct {
 	searched      []*harnessNearSearch
 	isUncounted   bool
 	keptByteCount int64
-	// The older versions of files that it read.
-	olderReads []*harnessOlderRead
+	// The older versions of files that it read, and the files that ur evs read gave it as they are.
+	olderReads  []*harnessOlderRead
+	openedNames []string
 	// What commands of ur gave it to read.
 	texts []*harnessReadText
 	// What was said of its commands, each once, and how much more there was.
@@ -493,6 +497,10 @@ type harnessShellNoter struct {
 	isInVain bool
 	// The names in folders that were looked up.
 	folderNames map[harnessShellPlace][]string
+	// The answer is a read of its files, and shows them however little it gives of them.
+	isOpened bool
+	// What it printed, once that was asked for.
+	printed *harnessPrinted
 }
 
 type harnessShellNotes struct {
@@ -515,7 +523,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 		files = append(files, read)
 	}
 	files = append(files, self.olderVersions(ctx)...)
-	files = append(files, self.goneFrom(ctx)...)
+	files = append(files, self.hints(ctx)...)
 	notes.files = strings.Join(files, "\n")
 	for _, read := range self.seen.reads {
 		self.memory.lookedIn(self.places.Path(read.place.repoId, ""))
@@ -1170,6 +1178,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	}
 	slices.Sort(names)
 	if len(alike) != 0 && self.memory.isTold("alike\x00"+strings.Join(names, "\x00")) {
+		// it is on all of them, and an answer that shows one says nothing of the others again
 		alike = []*toldFile{}
 	}
 	for _, file := range alike {
@@ -1227,12 +1236,13 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 			// a draft of the run's own, whose oddities it may not have seen
 			content := settings.text(file.read.content)
 			odd := (&harnessChange{path: file.name, after: content, sources: self.sourceTables()}).tableLines(settings.HarnessNoteSettings)
-			if len(odd) != 0 && !self.memory.isTold(fmt.Sprintf("own\x00%s\x00%d", file.name, file.read.version.Version)) {
+			key, isShown := fmt.Sprintf("own\x00%s\x00%d", file.name, file.read.version.Version), self.isShown(file.read)
+			if form := self.memory.hintForm(key, isShown); len(odd) != 0 && form != harnessHintKnown {
+				if form == harnessHintAgain {
+					odd = odd[:1]
+				}
 				lines = append([]string{HarnessSanitizeLine(file.name) + ", which this run wrote:"}, odd...)
-			}
-		} else if readCount <= settings.ReadCount {
-			if older := self.older(ctx, file.read); older != "" {
-				lines = append(lines, older)
+				self.memory.hinted(key, isShown)
 			}
 		}
 		if len(lines) != 0 {
@@ -1268,8 +1278,8 @@ func harnessPhrase(text string) string {
 }
 
 // The lines of an older version of a file that hold what a script looked for in that file alone, and that are gone from it.
-func (self *harnessShellNoter) goneFrom(ctx context.Context) []string {
-	lines, settings := []string{}, self.seen.settings
+func (self *harnessShellNoter) goneFrom(ctx context.Context) []*harnessFileHint {
+	lines, settings := []*harnessFileHint{}, self.seen.settings
 	for _, search := range self.seen.single {
 		place := self.placeOf(search.name)
 		if place == nil || place.ref != "" || self.memory.file(self.shown(*place)) != nil {
@@ -1281,7 +1291,7 @@ func (self *harnessShellNoter) goneFrom(ctx context.Context) []string {
 			continue
 		}
 		newest, phrase := self.seen.reads[at], harnessPhrase(harnessPatternText(search.search.Patterns[0], search.search))
-		if phrase == "" || self.memory.isTold("gone\x00"+self.shown(*place)+"\x00"+phrase) {
+		if phrase == "" || self.memory.hintForm("gone\x00"+self.shown(*place)+"\x00"+phrase, false) != harnessHintNew {
 			continue
 		}
 		standing := map[string]bool{}
@@ -1306,8 +1316,9 @@ func (self *harnessShellNoter) goneFrom(ctx context.Context) []string {
 			if 1 < len(gone) {
 				more = " and " + harnessCounted(len(gone)-1, "more line", "more lines")
 			}
-			lines = append(lines, fmt.Sprintf("Version %d of %s had %s%s, which isn't in it any more. That version: ur evs read %s --version %d", version, name,
-				strconv.Quote(harnessNoteLine(gone[0], 0, settings.HarnessNoteSettings)), more, harnessNoteWord(name), version))
+			lines = append(lines, &harnessFileHint{name: self.shown(*place), key: "gone\x00" + self.shown(*place) + "\x00" + phrase,
+				text: fmt.Sprintf("Version %d of %s had %s%s, which isn't in it any more. That version: ur evs read %s --version %d", version, name,
+					strconv.Quote(harnessNoteLine(gone[0], 0, settings.HarnessNoteSettings)), more, harnessNoteWord(name), version)})
 			break
 		}
 	}
@@ -1332,29 +1343,6 @@ func harnessSharedRows(a *ToolTable, b *ToolTable) string {
 		return "1 row stands in both"
 	}
 	return strconv.Itoa(count) + " rows stand in both"
-}
-
-// What there is to say of the older versions of a file that a script read, once a run (harness_versions.go).
-func (self *harnessShellNoter) older(ctx context.Context, read *harnessShellRead) string {
-	name := self.shown(read.place)
-	if read.version.Version < 2 || read.version.Copied || read.place.ref != "" || self.memory.isTold("older\x00"+name) {
-		return ""
-	}
-	versions := []*harnessFileVersion{{version: read.version.Version, time: ToolMillisText(read.version.TimeMillis)}}
-	if read.content != nil {
-		text := self.seen.check(string(read.content))
-		versions[0].text = &text
-	}
-	if newest := self.look.read(ctx, read.place, read.version.Version); newest != nil {
-		versions[0].isOwn = newest.agentId != nil && *newest.agentId == self.agentId
-	}
-	for version := read.version.Version - 1; 0 < version && len(versions) <= self.seen.settings.OlderCount; version -= 1 {
-		versions = append(versions, self.look.version(ctx, read.place, version, self.agentId, self.seen.check))
-		if versions[len(versions)-1].isAbsent {
-			break
-		}
-	}
-	return harnessOlderText(name, versions, self.seen.settings.HarnessNoteSettings)
 }
 
 // The tables of one name in several folders that a script's listing printed, none where they are many.
