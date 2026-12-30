@@ -44,6 +44,9 @@ type harnessEnclaveFiles struct {
 	gid     uint32
 	// The maximum bytes a comparison or edit may read.
 	limit int64
+	// A test's hook between the look for a folder that isn't there and the
+	// making of it, nil outside tests.
+	folderMissing func(held string)
 
 	stateLock sync.Mutex
 	// The folder the agent's commands run in, which its paths start from, or
@@ -239,9 +242,7 @@ func (self *harnessEnclaveFiles) openFile(name string) (*os.File, error) {
 	return file, nil
 }
 
-// Make missing components through admitted directories only. The daemon
-// makes a directory as the mapped root, since a mapped layer takes a new
-// file from no other owner (enclave_container_root_linux.go).
+// Make missing components through admitted directories only.
 func (self *harnessEnclaveFiles) parent(name string) (*os.File, error) {
 	parent, err := self.open(".", unix.O_DIRECTORY|unix.O_RDONLY)
 	if err != nil {
@@ -255,40 +256,65 @@ func (self *harnessEnclaveFiles) parent(name string) (*os.File, error) {
 		held = path.Join(held, component)
 		child, err := self.open(held, unix.O_DIRECTORY|unix.O_RDONLY)
 		if errors.Is(err, fs.ErrNotExist) {
-			// Use a private temporary name until ownership and mode are
-			// established. Only an exclusive rename can install it.
-			tmp := ".ur-save-" + NewId().String()
-			fd := int(parent.Fd())
-			if err = enclaveContainerAsRoot(self.uid, self.gid, func() error { return unix.Mkdirat(fd, tmp, 0o700) }); err == nil {
-				child, err = enclaveContainerOpenAt(parent, tmp, unix.O_DIRECTORY|unix.O_RDONLY, 0, unix.RESOLVE_NO_XDEV|unix.RESOLVE_NO_SYMLINKS)
-				if err == nil {
-					var st unix.Stat_t
-					if err = unix.Fstat(int(child.Fd()), &st); err == nil &&
-						(st.Uid != self.uid || st.Mode&0o777 != 0o700 || st.Nlink > 2) {
-						err = fs.ErrPermission
-					}
-				}
-				if err == nil {
-					err = child.Chown(int(self.uid), int(self.gid))
-				}
-				if err == nil {
-					err = unix.Renameat2(fd, tmp, fd, component, unix.RENAME_NOREPLACE)
-				}
-				if err != nil {
-					unix.Unlinkat(fd, tmp, unix.AT_REMOVEDIR)
-				}
+			if self.folderMissing != nil {
+				self.folderMissing(held)
+			}
+			child, err = self.makeFolder(parent, component)
+			if errors.Is(err, fs.ErrExist) {
+				// Somebody made it since the look: writes to two files run at
+				// once (DESIGN-COMPUTE 34.6), also into one new folder. What
+				// stands there is admitted as if it had been there before.
+				child, err = self.open(held, unix.O_DIRECTORY|unix.O_RDONLY)
 			}
 		}
 		parent.Close()
 		if err != nil {
-			if child != nil {
-				child.Close()
-			}
 			return nil, err
 		}
 		parent = child
 	}
 	return parent, nil
+}
+
+// One new folder in an open one, fs.ErrExist where the name is taken. The
+// daemon makes it as the mapped root, since a mapped layer takes a new file
+// from no other owner (enclave_container_root_linux.go), and under a private
+// temporary name until ownership and mode are established. Only an exclusive
+// rename can install it.
+func (self *harnessEnclaveFiles) makeFolder(parent *os.File, component string) (_ *os.File, returnErr error) {
+	tmp := ".ur-save-" + NewId().String()
+	fd := int(parent.Fd())
+	if err := enclaveContainerAsRoot(self.uid, self.gid, func() error { return unix.Mkdirat(fd, tmp, 0o700) }); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if returnErr != nil {
+			unix.Unlinkat(fd, tmp, unix.AT_REMOVEDIR)
+		}
+	}()
+	folder, err := enclaveContainerOpenAt(parent, tmp, unix.O_DIRECTORY|unix.O_RDONLY, 0, unix.RESOLVE_NO_XDEV|unix.RESOLVE_NO_SYMLINKS)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if returnErr != nil {
+			folder.Close()
+		}
+	}()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(folder.Fd()), &st); err != nil {
+		return nil, err
+	}
+	if st.Uid != self.uid || st.Mode&0o777 != 0o700 || st.Nlink > 2 {
+		return nil, fs.ErrPermission
+	}
+	if err := folder.Chown(int(self.uid), int(self.gid)); err != nil {
+		return nil, err
+	}
+	if err := unix.Renameat2(fd, tmp, fd, component, unix.RENAME_NOREPLACE); err != nil {
+		return nil, err
+	}
+	return folder, nil
 }
 
 // The editor revalidates a previously read file immediately before the

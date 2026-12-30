@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -158,5 +159,72 @@ func TestHarnessEnclaveFileToolsFollowFolder(t *testing.T) {
 		if held, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(held) != want {
 			t.Fatalf("%s holds %q, %v", name, held, err)
 		}
+	}
+}
+
+// FILE-9. Writes to two files run at once, also into a folder that isn't there
+// yet, and both land. The one whose folder came second ended with "file
+// exists", for a file that nobody had made, and its agent's text was in no file.
+func TestHarnessEnclaveFileToolsShareNewFolder(t *testing.T) {
+	root := t.TempDir()
+	f, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &enclaveHarnessService{ctx: t.Context(), check: func(context.Context) error { return nil }}
+	role := &enclaveHarnessRole{active: service}
+	files := &harnessEnclaveFiles{role: role, service: service, root: f, uid: uint32(os.Getuid()), gid: uint32(os.Getgid()), limit: 1024}
+	defer files.Close()
+	workspace := &harnessWorkspace{container: files, capByteCount: 1024, pathLocks: map[string]*sync.Mutex{}}
+	workspace.names.enclave = true
+	workspace.names.setDevice(NewId())
+
+	// neither makes the folder before both have looked for it
+	texts := map[string]string{"out/report.txt": "The heron pump holds pressure.\n", "out/heron-valves.txt": "The heron valve sticks.\n"}
+	var looked, written sync.WaitGroup
+	looked.Add(len(texts))
+	files.folderMissing = func(string) {
+		looked.Done()
+		looked.Wait()
+	}
+	for name, text := range texts {
+		written.Go(func() {
+			if _, err := workspace.WriteFile(name, []byte(text)); err != nil {
+				t.Errorf("%s was not written: %v", name, err)
+			}
+		})
+	}
+	written.Wait()
+	for name, text := range texts {
+		if held, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(held) != text {
+			t.Errorf("%s holds %q, %v", name, held, err)
+		}
+	}
+	for folder, count := range map[string]int{".": 1, "out": len(texts)} {
+		if entries, err := os.ReadDir(filepath.Join(root, folder)); err != nil || len(entries) != count {
+			t.Errorf("%s lists %v, %v", folder, entries, err)
+		}
+	}
+
+	// what took the name meanwhile and is no folder of the container's is refused, as one that stood there before is
+	outside := t.TempDir()
+	for name, plant := range map[string]func(at string) error{
+		"linked": func(at string) error { return os.Symlink(outside, at) },
+		"taken":  func(at string) error { return os.WriteFile(at, []byte("held"), 0o600) },
+	} {
+		files.folderMissing = func(held string) {
+			if err := plant(filepath.Join(root, held)); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := workspace.WriteFile(name+"/a.txt", []byte("escaped")); err == nil {
+			t.Errorf("wrote through %s", name)
+		}
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Errorf("outside the container stand %v, %v", entries, err)
+	}
+	if held, err := os.ReadFile(filepath.Join(root, "taken")); err != nil || string(held) != "held" {
+		t.Errorf("the file in the folder's place holds %q, %v", held, err)
 	}
 }
