@@ -29,6 +29,7 @@ func TestLocalEngineRealTemplatesPrompt(t *testing.T) {
 		}
 		engine := newTestInferStateEngine(t, file, library, 4096)
 		model := engine.host.helper.pools[uint64(engine.handle)].instances[0].model.(*inferEngineLiteRtModel)
+		count := 0
 		for _, one := range templates.Cases {
 			if one.Template != name {
 				continue
@@ -61,7 +62,12 @@ func TestLocalEngineRealTemplatesPrompt(t *testing.T) {
 			if prompt != want {
 				t.Errorf("%s, %s: the engine writes\n%s\nand not\n%s", name, one.Name, prompt, want)
 			}
+			count += 1
 		}
+		if count == 0 {
+			t.Errorf("no conversation of %s was compared", name)
+		}
+		t.Logf("%s: %d conversations compared", name, count)
 		engine.host.Unload(engine.handle)
 	}
 }

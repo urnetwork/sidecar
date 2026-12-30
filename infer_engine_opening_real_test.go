@@ -71,6 +71,7 @@ func newTestInferRealOpenings(t *testing.T) *testInferRealOpenings {
 // What an agent was answered.
 type testInferRealTurn struct {
 	text  string
+	calls []*InferToolCall
 	usage *InferUsage
 	err   *InferError
 	first time.Duration
@@ -92,6 +93,8 @@ func (self *testInferRealTurn) OnEvent(eventJson string) {
 			}
 		}
 		self.text += event.Text
+	case InferEventToolCallEnd:
+		self.calls = append(self.calls, event.ToolCall)
 	case InferEventUsage:
 		self.usage = event.Usage
 	case InferEventError:
