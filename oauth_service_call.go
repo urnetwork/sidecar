@@ -86,6 +86,9 @@ type serviceCallArguments struct {
 	query      string
 	body       string
 	hasBody    bool
+	// the tag of the answer that the device holds to the same read, for a git host alone (oauth_service_held.go): the host
+	// then answers 304 where that one still stands. Empty for every other call.
+	heldTag string
 }
 
 // The arguments of raw, strictly: ErrServiceToolArgs for what does not hold to §25.9's schema, too_large past the
@@ -611,7 +614,7 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		On: "the answer of " + call.Host, Deadline: self.clock.Now().Add(self.settings.CallTimeout)}
 	left := false
 	answer, err := waitForWork(ctx, self.clock, wait, func(callCtx context.Context) (*serviceAnswer, error) {
-		answer, sent, err := self.sendWithin(callCtx, ctx, wait.Deadline, session, call, target, access, filled, values)
+		answer, sent, err := self.sendWithin(callCtx, ctx, wait.Deadline, session, call, target, access, filled, values, arguments.heldTag)
 		left = sent
 		return answer, err
 	})
@@ -621,7 +624,7 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 // The request and its answer within callCtx, which ends at deadline or with ctx, the caller's. An answer at the deadline
 // is late, whether or not callCtx has ended yet.
 func (self *ServiceComponent) sendWithin(callCtx context.Context, ctx context.Context, deadline time.Time, session *ServiceEgressSession, call *ServiceCall,
-	target *url.URL, access *ConnectionAccess, filled []byte, values *humanValues) (*serviceAnswer, bool, error) {
+	target *url.URL, access *ConnectionAccess, filled []byte, values *humanValues, heldTag string) (*serviceAnswer, bool, error) {
 	var sent atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
 		// from here a byte of the request may be on the wire
@@ -644,6 +647,9 @@ func (self *ServiceComponent) sendWithin(callCtx context.Context, ctx context.Co
 	request.Header.Set("Accept", serviceCallAccept)
 	if call.HasBody {
 		request.Header.Set("Content-Type", serviceCallContentType)
+	}
+	if heldTag != "" {
+		request.Header.Set("If-None-Match", heldTag)
 	}
 	failed := func(err error) error {
 		switch {

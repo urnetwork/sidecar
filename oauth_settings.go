@@ -125,6 +125,10 @@ type OauthSettings struct {
 	GitTimeout            time.Duration
 	GitPushMaxByteCount   int64
 	GitAnswerMaxByteCount int
+	// The answers of a git host's API that a device keeps in memory, to ask only whether they still stand
+	// (oauth_service_held.go): 64, each at most 64 KiB.
+	HeldAnswerMaxCount     int
+	HeldAnswerMaxByteCount int
 	// service_call's rates (§25.8): 30 calls a minute per agent, 5 a second per device, 300 a run, and in a tainted run
 	// 50 reads a run.
 	AgentCallMaxCount      int
@@ -301,6 +305,8 @@ func DefaultOauthSettings() *OauthSettings {
 		GitTimeout:                     5 * time.Minute,
 		GitPushMaxByteCount:            256 * 1024 * 1024,
 		GitAnswerMaxByteCount:          16 * 1024 * 1024,
+		HeldAnswerMaxCount:             64,
+		HeldAnswerMaxByteCount:         64 * 1024,
 		AgentCallMaxCount:              30,
 		AgentCallWindow:                time.Minute,
 		DeviceCallMaxCount:             5,
