@@ -301,8 +301,9 @@ func (self *Sidecar) memberRevokeState() (*ConfigState, error) {
 // AuthorityProposal, whose cosigns other admin devices give. Refused through MCP, a hook or an unconfirmed call
 // (D-CORE-13), and with the presence check the log asks run by check, nil for none: a covered act with none is
 // ErrSidecarActPresence, nothing signed. ErrSidecarActPending means the statements are signed and their post goes again;
-// ErrSidecarActRefused that api or a verifier refused them at the tip. A removal that would lose a shared inbox's keys is
-// an *InboxKeysError, nothing signed: SignMemberRevokeWith signs it all the same.
+// ErrSidecarActRefused that api or a verifier refused them at the tip, ErrSidecarApprovalAuthority that this device doesn't
+// approve for its person (approvalCapable). A removal that would lose a shared inbox's keys is an *InboxKeysError, nothing
+// signed: SignMemberRevokeWith signs it all the same.
 func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, planId string, origin SidecarActOrigin, check SidecarPresenceCheck) (*MemberRevocation, error) {
 	return self.SignMemberRevokeWith(ctx, &MemberRemoveArgs{MemberId: memberId, PlanId: planId, Origin: origin, Check: check})
 }
@@ -338,6 +339,10 @@ func (self *Sidecar) confirmedMemberRevoke(ctx context.Context, args *MemberRemo
 	state, plan, err := self.newestMemberRevokePlan(ctx, args.MemberId)
 	if err != nil {
 		return nil, err
+	}
+	if identity := self.currentIdentity(); identity == nil || !state.approvalCapable(identity.SidecarId) {
+		// a person's yes on a device that they never agreed to
+		return nil, ErrSidecarApprovalAuthority
 	}
 	// an empty PlanId is the plan of nobody who was shown one: only who takes every loss goes without
 	shown := func(plan *MemberRevokePlan) bool {
