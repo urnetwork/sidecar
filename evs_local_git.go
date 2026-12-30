@@ -111,7 +111,7 @@ func (self *EvsGitRunner) Version() [3]int {
 // replacement (git-replace(1)) that a person keeps in a repository changes no answer either: evs carries the objects as
 // they are, and what a git-lfs prune or a tip check reads has to be what every other device checks out.
 func (self *EvsGitRunner) environment() []string {
-	return []string{
+	environment := []string{
 		"HOME=" + self.home,
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_NO_REPLACE_OBJECTS=1",
@@ -119,6 +119,10 @@ func (self *EvsGitRunner) environment() []string {
 		"GIT_ASKPASS=",
 		"LC_ALL=C",
 	}
+	if self.settings.GitLocalOnly {
+		environment = append(environment, GitLocalOnlyEnvironment)
+	}
+	return environment
 }
 
 // Runs git with args in dir (none: no -C), bounded by GitCommandTimeout, answering its standard output. A failure is

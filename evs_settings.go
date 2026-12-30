@@ -141,6 +141,10 @@ type EvsSettings struct {
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// Whether the system git reads only repositories on this computer: false. True where what this process starts leaves
+	// outside the person's VPN (InAppDaemonArgs.ProgramsLeaveVpn). What a partial clone left out is then not fetched from
+	// its remote, and the command fails as it does without a network.
+	GitLocalOnly bool
 	// How much longer than GitCommandTimeout a lock of a ref stands before it is one that a stopped git left and is
 	// removed: 1 min (DESIGN-DETAILS 8.5's stuck lock row).
 	GitLockMargin time.Duration

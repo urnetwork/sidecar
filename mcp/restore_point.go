@@ -183,6 +183,8 @@ type RestorePointsArgs struct {
 	Log    sidecar.Logger
 	// The git program; empty is "git" on PATH.
 	Git string
+	// See sidecar.EvsSettings.GitLocalOnly.
+	GitLocalOnly bool
 	// The OS's clock, which file ctimes are compared against: a fake clock cannot stand in for it, since the
 	// filesystem stamps real time. Nil is sidecar.RealClock's.
 	WallClock func() time.Time
@@ -196,6 +198,8 @@ type RestorePoints struct {
 	log       sidecar.Logger
 	git       string
 	wallClock func() time.Time
+	// see RestorePointsArgs
+	gitLocalOnly bool
 
 	stateLock sync.Mutex
 	points    map[restorePointKey]*RestorePoint
@@ -248,6 +252,7 @@ func NewRestorePoints(args *RestorePointsArgs) *RestorePoints {
 		log:                 log,
 		git:                 git,
 		wallClock:           wallClock,
+		gitLocalOnly:        args.GitLocalOnly,
 		points:              map[restorePointKey]*RestorePoint{},
 		rootActivities:      map[string][]*restoreActivity{},
 		rootApplyLocks:      map[string]*sync.Mutex{},
@@ -342,6 +347,9 @@ func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...strin
 	fixed := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-C", dir}
 	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, self.git, append(fixed, args...)...))
 	command.Env = append(sidecar.ProgramEnvironment(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	if self.gitLocalOnly {
+		command.Env = append(command.Env, sidecar.GitLocalOnlyEnvironment)
+	}
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout
 	command.Stderr = io.Discard

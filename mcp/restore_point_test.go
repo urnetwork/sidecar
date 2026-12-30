@@ -10,9 +10,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -527,5 +531,40 @@ func TestRestorePointRunsNoProgramOfTheRepository(t *testing.T) {
 	env.git("status")
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("the person's own git does not run the program, so the test shows nothing: %v", err)
+	}
+}
+
+// In the Linux app every program leaves outside the person's VPN (sidecar.EvsSettings.GitLocalOnly). The points' git reads
+// the person's own repository, with their configuration: one whose remote promises what it lacks makes git ask that remote
+// for a missing object, and with the setting nothing is asked.
+func TestRestorePointWithLocalOnlyReachesNoRemote(t *testing.T) {
+	env := newRestoreTestEnv(t)
+	var requests atomic.Int64
+	remote := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		http.NotFound(writer, request)
+	}))
+	defer remote.Close()
+	// what the test's own shell may forbid, and what a person may allow
+	t.Setenv("GIT_NO_LAZY_FETCH", "0")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file:http:https")
+	t.Setenv("no_proxy", "127.0.0.1")
+	env.git("config", "core.repositoryFormatVersion", "1")
+	env.git("config", "extensions.partialClone", "origin")
+	env.git("config", "remote.origin.url", remote.URL+"/repository")
+	env.git("config", "remote.origin.promisor", "true")
+	missing := strings.Repeat("ab", 20)
+	local := NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.settings, GitLocalOnly: true})
+	if _, err := local.runGit(t.Context(), env.dir, "cat-file", "blob", missing); err == nil {
+		t.Error("git found what is nowhere")
+	}
+	if asked := requests.Swap(0); asked != 0 {
+		t.Errorf("git asked the remote %d times", asked)
+	}
+	if _, err := local.runGit(t.Context(), env.dir, "cat-file", "blob", "HEAD:committed.txt"); err != nil {
+		t.Errorf("a file of this computer: %v", err)
+	}
+	if _, err := env.points.runGit(t.Context(), env.dir, "cat-file", "blob", missing); err == nil || requests.Load() == 0 {
+		t.Fatalf("git doesn't ask the remote without the setting, so the test shows nothing: %v", err)
 	}
 }
