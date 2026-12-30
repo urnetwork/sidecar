@@ -320,6 +320,7 @@ func (self *headCheckTransport) prune() {
 		if exchangeTime.Before(cutoff) {
 			delete(self.peerExchangeTimes, sidecarId)
 			delete(self.peerRotations, sidecarId)
+			delete(self.peerAnswers, sidecarId)
 		}
 	}
 }

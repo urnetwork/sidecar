@@ -20,7 +20,8 @@
 //
 // Each message carries network_id, this side's auth pin, at most HeadCheckMaxListCount each of gens
 // and refs, rotating per peer so a fork between two communicating peers shows within
-// ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, this device's own before those
+// ceil(shared items / 16) exchanges (a message no peer compared keeps its items' turn, and a request that
+// comes again is answered by the same items), at most HeadCheckMaxVetoCount vetoes, this device's own before those
 // it holds for others, which rotate in the places left, and the relay rows' proven and unverified (at most
 // HeadCheckMaxUnverifiedSendCount): about 5.2 KB at its caps, which Call chunks into two envelopes. Any
 // admitted sidecar answers, agents and read_only devices included; the sources answer only what both sides
@@ -139,6 +140,8 @@ type headCheckTransport struct {
 	stateLock sync.Mutex
 	// where each peer's lists rotate from
 	peerRotations map[Id]*headCheckRotation
+	// the last answer each peer was given
+	peerAnswers map[Id]headCheckAnswer
 	// the last exchange with each peer, either way, which the first-exchange hook reads
 	peerExchangeTimes map[Id]time.Time
 	// peers an exchange runs with now, so a hook does not start a second
@@ -152,6 +155,12 @@ type headCheckRotation struct {
 	// this device's own vetoes, and those it holds for others
 	ownVetoes  int
 	peerVetoes int
+}
+
+// An answer to a peer: the request it answered, and where its lists started.
+type headCheckAnswer struct {
+	requestId uint64
+	from      headCheckRotation
 }
 
 // The next message's vetoes. A peer hears this device's own at each exchange, however many a stolen device had this one
@@ -200,6 +209,7 @@ func (self *Subprotocol) AttachHeadCheck(env *HeadCheckEnv) (detach func(), err 
 		roundCount:           NewMonitorValue[uint64](0),
 		wakeCount:            NewMonitorValue[uint64](0),
 		peerRotations:        map[Id]*headCheckRotation{},
+		peerAnswers:          map[Id]headCheckAnswer{},
 		peerExchangeTimes:    map[Id]time.Time{},
 		peerExchangesRunning: map[Id]bool{},
 	}
@@ -267,35 +277,59 @@ func headCheckRotate[T any](items []T, offset *int, maxCount int) []T {
 // rows; to a peer of another current store (otherStore) the gens and refs alone, with no auth pin, veto,
 // proven or unverified pin (D-PROTO-26). errHeadCheckNoState when this device holds no verified
 // state, since there is nothing to send.
-func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*protocol.HeadCheck, error) {
+//
+// answers is the peer's request_id where the message is its result's, else 0. A call whose answer the peer's gate
+// refused goes again under its request_id (rpc_call.go), and the peer read nothing of the first answer: the second
+// carries the same items, or those of the first would wait a whole turn. giveBack puts the rotation back where this
+// message found it, for one that no peer compared; it leaves a rotation that another message moved on.
+func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool, answers uint64) (message *protocol.HeadCheck, giveBack func(), err error) {
 	pin := self.sources.Auth.Pin()
 	if !headCheckPinValid(pin) {
-		return nil, errHeadCheckNoState
+		return nil, nil, errHeadCheckNoState
 	}
 	var ownVetoes, peerVetoes [][]byte
 	gens := self.sources.Gens.GenHeads(peerSidecarId)
 	refs := self.sources.Refs.RefHeads(peerSidecarId)
-	message := &protocol.HeadCheck{NetworkId: self.stop.env.NetworkId.Bytes()}
+	message = &protocol.HeadCheck{NetworkId: self.stop.env.NetworkId.Bytes()}
 	if !otherStore {
 		ownVetoes, peerVetoes = headCheckVetoOrigins(self.sources.Auth)
 		message.Auth = headCheckPinCopy(pin)
 		message.Proven, message.Unverified = self.stop.relayed(peerSidecarId)
 	}
-	func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	rotation := self.peerRotations[peerSidecarId]
+	if rotation == nil {
+		rotation = &headCheckRotation{}
+		self.peerRotations[peerSidecarId] = rotation
+	}
+	from := *rotation
+	answer := self.peerAnswers[peerSidecarId]
+	again := answers != 0 && answer.requestId == answers
+	if again {
+		from = answer.from
+	}
+	next := from
+	message.Gens = headCheckRotate(gens, &next.gens, HeadCheckMaxListCount)
+	message.Refs = headCheckRotate(refs, &next.refs, HeadCheckMaxListCount)
+	if !otherStore {
+		message.Vetoes = next.vetoes(ownVetoes, peerVetoes)
+	}
+	if again {
+		// the first answer moved the rotation on
+		return message, func() {}, nil
+	}
+	*rotation = next
+	if answers != 0 {
+		self.peerAnswers[peerSidecarId] = headCheckAnswer{requestId: answers, from: from}
+	}
+	return message, func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		rotation := self.peerRotations[peerSidecarId]
-		if rotation == nil {
-			rotation = &headCheckRotation{}
-			self.peerRotations[peerSidecarId] = rotation
+		if *rotation == next {
+			*rotation = from
 		}
-		message.Gens = headCheckRotate(gens, &rotation.gens, HeadCheckMaxListCount)
-		message.Refs = headCheckRotate(refs, &rotation.refs, HeadCheckMaxListCount)
-		if !otherStore {
-			message.Vetoes = rotation.vetoes(ownVetoes, peerVetoes)
-		}
-	}()
-	return message, nil
+	}, nil
 }
 
 // The same fields as a HeadCheckResult (§6.5: the same fields and numbers).
@@ -347,7 +381,7 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 	}
 	self.noteExchanged(peerSidecarId)
 	otherStore := self.otherStore(peerSidecarId, request.Peer)
-	reply, err := self.message(peerSidecarId, otherStore)
+	reply, _, err := self.message(peerSidecarId, otherStore, request.RequestId)
 	if err != nil {
 		return nil, headCheckRefusal(err)
 	}
@@ -479,10 +513,16 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 func (self *headCheckTransport) check(ctx context.Context, clientId connect.Id, peer *SubprotocolPeerIdentity) (witness *headCheckWitness, caughtUp bool, returnErr error) {
 	peerSidecarId := peer.SidecarId
 	otherStore := self.otherStore(peerSidecarId, peer)
-	message, err := self.message(peerSidecarId, otherStore)
+	message, giveBack, err := self.message(peerSidecarId, otherStore, 0)
 	if err != nil {
 		return nil, false, err
 	}
+	compared := false
+	defer func() {
+		if !compared {
+			giveBack()
+		}
+	}()
 	body, err := proto.Marshal(message)
 	if err != nil {
 		return nil, false, err
@@ -512,6 +552,7 @@ func (self *headCheckTransport) check(ctx context.Context, clientId connect.Id, 
 	if err != nil {
 		return nil, false, err
 	}
+	compared = true
 	forked := step.forked
 	if self.runActs(ctx, step.acts) {
 		forked = true

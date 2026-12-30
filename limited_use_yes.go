@@ -1,12 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
 // A person's yes that their own API key may be used after an agent read their Google calendar (DESIGN-COMPUTE §25.10;
-// owner decision 1702). The run carries limited_use then (infer_check_marks.go), and a company that trained on what it
-// is sent would break Google's rules, so:
+// owner decisions 1702 and 1708). The run carries limited_use then (infer_check_marks.go), and Google's rules let nobody
+// train AI models on what it read, so:
 //
-//	named   only a company that the signed policy's limited_use line names, as key:<provider>: one whose written terms
-//	        rule out training on what its API gets. A person's or an agent's word names none, and an address of the
-//	        person's own is never one
+//	named   only a company that the signed policy's limited_use line names, as key:<provider>: one that says it doesn't
+//	        train its models on what its API gets unless the customer allows it. OpenAI says so too, and that some
+//	        customers' content may train the systems that detect abuse, which its text tells the person (1708). A
+//	        person's or an agent's word names none, and an address of the person's own is never one
 //	yes     the person's, once for each session and company, given as any disclosure is (disclosure_ack.go): on an
 //	        approval-capable device, at the version shown, never by an agent, MCP, a run, an automatic approval or a
 //	        ui_response, and for the person's own key alone (computeDisclosurePersonal). Its id names the session,

@@ -78,7 +78,8 @@ func newTestShareHost(t *testing.T) *testShareHost {
 		loadCount: sidecar.NewMonitorValue[uint64](0), sidecarRereadTimes: map[tlsListenRereadKey]time.Time{}, shareClaims: newSocketClaimMemo(8)}
 	check := &SocketListenCheck{NetworkId: network, SidecarId: &device, ListenerClientId: client, Namespace: sidecar.SocketNamespaceTls,
 		Name: "tls/443/" + label, View: view, Registration: &sidecar.SocketRegistration{Name: "tls/443/" + label, AppMode: socketDefaultTlsAppMode}}
-	service := &SocketsService{namespaces: newSocketNamespaceRegistry(), removedClients: newSocketRemovedClients(time.Hour), killSet: newSocketKillSet()}
+	// no answer here rests on this gate, whose view each check is given
+	service := &SocketsService{gate: ClosedSocketGate{}, namespaces: newSocketNamespaceRegistry(), removedClients: newSocketRemovedClients(time.Hour), killSet: newSocketKillSet()}
 	service.namespaces.namespaceHooks[sidecar.SocketNamespaceTls] = hooks
 	return &testShareHost{gate: view, check: check, hooks: hooks, facts: facts, service: service, now: now}
 }
@@ -94,7 +95,7 @@ func (self *testShareHost) validate(t *testing.T, want bool) {
 	err := self.hooks.ValidateListen(t.Context(), check)
 	if want {
 		if err != nil || !check.Listen.Allowed || len(check.Listen.GrantId) != 0 || check.Listen.GrantExpireMillis != 0 ||
-			check.Listen.PolicyVersion != self.gate.Position() {
+			check.Listen.PolicyVersion != check.View.Position() {
 			t.Fatalf("share listener = %+v, %v", check.Listen, err)
 		}
 	} else if !errors.Is(err, ErrSocketListenRefused) {
@@ -102,14 +103,27 @@ func (self *testShareHost) validate(t *testing.T, want bool) {
 	}
 }
 
-// The same lookup used for a candidate at Find and a lease at sweep.
-func (self *testShareHost) reusable() bool {
+// The same lookup used for a candidate at Find and a lease at sweep. The
+// lease stands at the position of the view that let it in, as a registration's.
+func (self *testShareHost) judge() (socketListenerCheck, *SocketGateVerdict) {
 	check := self.check
 	name := &socketParsedName{name: check.Name, namespace: check.Namespace}
 	listener := &SocketStoreListener{SidecarId: check.SidecarId, Registration: check.Registration,
-		PolicyVersion: self.gate.Position(), Candidate: &SocketCandidate{ListenerClientId: check.ListenerClientId}}
-	result, verdict := self.service.checkListener(check.View, check.NetworkId, name, listener, self.now)
+		PolicyVersion: check.View.Position(), Candidate: &SocketCandidate{ListenerClientId: check.ListenerClientId}}
+	return self.service.checkListener(check.View, check.NetworkId, name, listener, self.now)
+}
+
+// Whether the lease takes a ticket.
+func (self *testShareHost) reusable() bool {
+	result, verdict := self.judge()
 	return result == socketListenerPassed && verdict != nil && verdict.Allowed
+}
+
+// Whether the lease is refused, and so removed: one that is only not judged
+// yet stands on.
+func (self *testShareHost) ended() bool {
+	result, _ := self.judge()
+	return result == socketListenerRefused
 }
 
 // Registration, step 3 and step 7 rely on the current member, never an
@@ -140,7 +154,7 @@ func TestShareHostRefusedForAnotherMembersDevice(t *testing.T) {
 	h := newTestShareHost(t)
 	h.gate.evidence.Member = sidecar.NewId()
 	h.validate(t, false)
-	if h.reusable() {
+	if !h.ended() {
 		t.Fatal("another member could reuse the page")
 	}
 }
@@ -209,7 +223,7 @@ func (self *testLocalShare) sign(t *testing.T, key *bridge.SigningSeamKey, share
 func (self *testLocalShare) refused(t *testing.T, why string) {
 	t.Helper()
 	self.validate(t, false)
-	if self.reusable() {
+	if !self.ended() {
 		t.Fatalf("%s: a lease goes on", why)
 	}
 }
@@ -364,7 +378,7 @@ func TestShareHostRefusedUnderOff(t *testing.T) {
 	h.validate(t, true)
 	h.gate.evidence.Mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF
 	h.validate(t, false)
-	if h.reusable() {
+	if !h.ended() {
 		t.Fatal("reused a share under off")
 	}
 }
@@ -374,7 +388,7 @@ func TestShareHostRefusedUnverified(t *testing.T) {
 	h := newTestShareHost(t)
 	h.facts.Verified = false
 	h.validate(t, false)
-	if h.reusable() {
+	if !h.ended() {
 		t.Fatal("reused an unverified network")
 	}
 	h.facts.Verified = true
@@ -383,7 +397,7 @@ func TestShareHostRefusedUnverified(t *testing.T) {
 	h.facts.Standing = sidecar.AbuseStandingStandard
 	h.facts.Certs[0].NotAfter = h.now
 	h.validate(t, false)
-	if h.reusable() {
+	if !h.ended() {
 		t.Fatal("reused an expired pair")
 	}
 }
@@ -438,7 +452,7 @@ func TestShareHostSweptOnConsentLoss(t *testing.T) {
 		t.Fatal("not active before the change")
 	}
 	h.gate.evidence = nil
-	if h.reusable() {
+	if !h.ended() {
 		t.Fatal("a revoked listener survived its sweep")
 	}
 	h.validate(t, false)
