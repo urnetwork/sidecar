@@ -8,7 +8,7 @@ yourself. A file with a secret in it is left out of your changes, and named.
 
 Options:
   <jj-argument>  a command below, and its own words
-  -R <dir>  run it in this folder, which is one below the folder you are in
+  -R <dir>  run it in this folder, which is somewhere below the one you are in
   <rev>  one change or commit: @ for the current one, @- for the one before it,
       the first letters of a change's id, the first digits of a commit's, a
       bookmark, or <bookmark>@origin

@@ -3,10 +3,10 @@ ur bash: work with your files in a shell, or run a script on them
 With a script it runs that and ends with its status. By itself in a terminal it
 is a shell to type in: help lists what is there, Tab completes, and exit leaves.
 Either way it runs inside ur and starts no other program. /evs/<name> is your
-repository of that name, saved as you change it, and /tmp is this computer's. It
-has the usual Unix commands and ur's own without the word ur. A script may run
-for 10 minutes. With --enclave one command runs with real bash and its programs
-in an enclave of yours, after your yes.
+repository of that name, saved as you change it, or all at once between buffer
+and sync. /tmp is this computer's. It has the usual Unix commands and ur's own
+without the word ur. A script may run for 10 minutes. With --enclave one command
+runs with real bash and its programs in an enclave of yours, after your yes.
 
 Options:
   <script>  the script in quotes, or a file with one. Left out, the script is

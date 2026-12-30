@@ -8,15 +8,17 @@ has no rebase, cherry-pick, blame or submodules, and sets no config.
 
 Options:
   <git-argument>  a command below, and its own words
-  -C <dir>  run it in this folder, which is one below the folder you are in
+  -C <dir>  run it in this folder, which is somewhere below the one you are in
 
 Examples:
   ur git clone ur://plum-home/id:01a2c0c8-cf40-cc73-c035-5bf388cf31d4 lantern
       a copy of the repository, in the new folder lantern
   ur git -C lantern status --short
       what has changed in that folder
-  ur git log --oneline -5
-      the last five commits, one line each
+  ur git commit -am "Fix the date in the footer"
+      what you changed, as a commit
+  ur git push
+      sends your commits to the repository
 
 See also:
   ur repo

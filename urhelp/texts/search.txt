@@ -1,4 +1,4 @@
-ur search: search files, mail, sessions and records on this device
+ur search: find files, mail, sessions and records by what they say
 
 Searches the encrypted index that this device holds, so nobody sees what you
 look for. It finds files, mail, runs and what agents noted. All words have to be

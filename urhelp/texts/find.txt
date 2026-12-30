@@ -1,12 +1,14 @@
-ur find: find files by a glob or by words that describe them
+ur find: find files by name, or by a few words about them
 
 Looks through every repository that this device reads and the folders here that
 your agents work in. A file is found by its name, and also by the mail or the
-session that it came up in; the line then says so. Files that came from outside
-or that an agent wrote after reading such text are left out and counted.
+session that it came up in; the line then says so. What a file says is for ur
+search. Files that came from outside or that an agent wrote after reading such
+text are left out and counted.
 
 Options:
-  <words>  a glob such as "*.md", or words such as porch lights
+  <words>  words of its name or about it, such as porch lights, or a pattern such as
+      "*.md", where * stands for anything
   --pattern=<glob>  of what the words find, only names that this fits
   --path=<path>  only below this folder: an address such as
       ur://plum-home/lantern/docs, or the full path of a folder here
@@ -22,7 +24,7 @@ Examples:
   ur find "*.pdf"
       every PDF
   ur find plumber invoice
-      files with these words, or that came with mail about them
+      files with these words in their names, or that came with mail about them
   ur find budget --path=ur://plum-home/house --sort=time --limit=5
       the five newest in one repository
 

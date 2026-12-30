@@ -2,7 +2,8 @@ ur tun: reach your network's private addresses from any program here
 
 Adds a network interface to this computer, so that every program on it, and not
 only ur, reaches the addresses and names of your network. It stays up until ur
-tun down, and running ur tun again shows what it carries. Making an interface
+tun down, and running ur tun again shows what it carries. ur bash ifconfig shows
+whether it is up, with its traffic, and never starts it. Making an interface
 takes ur running as root on macOS and Linux, or as administrator on Windows; it
 says so where it may not.
 

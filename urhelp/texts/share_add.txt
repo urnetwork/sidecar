@@ -1,8 +1,9 @@
 ur share add: make a link that gets one file
 
-Prints the link, which you send to the other person. Whoever has it can get the
-file on a device of the network. The file has to stay as it is: where it
-changes the link gets nothing. ur goes on running while the link works.
+Prints the link, which you send to the other person. They get the file on a
+device of the network, with ur share get. The file has to stay as it is and
+where it is: once it changes, the link gets nothing. ur goes on by itself while
+the link works, so this computer has to be on.
 
 Options:
   <path>  the file, one alone; a folder can't be shared this way
