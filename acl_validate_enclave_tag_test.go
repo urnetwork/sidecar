@@ -53,22 +53,24 @@ func (self *testEnclaveTagWorld) incarnation(label string, enclaveId sidecar.Id,
 	return device, self.Sign(sponsor, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
 }
 
-// A policy that lets a member's devices reach one enclave is saved without a tagOwners row for the enclave's tag. The
-// enclave's next incarnation is admitted after it, at api and at every reader, and the rule reaches it; it reaches no
-// other enclave of the same sponsor, and another member still can't admit one under the tag. A row for tag:enclave, which
-// every enclave's admission names, governs none of this.
+// A policy that names one enclave is saved without a tagOwners row for the enclave's tag. Its rule is an ssh rule, the one
+// kind that reaches an agents' enclave by its tag (QD-2105). The enclave's next incarnation is admitted after it, at api
+// and at every reader, and the rule lets its sponsor's device in; it opens no other enclave of the same sponsor, and
+// another member still can't admit one under the tag. A row for tag:enclave, which every enclave's admission names,
+// governs none of this.
 func TestAPolicyThatNamesAnEnclaveAdmitsItsNextIncarnation(t *testing.T) {
 	world := newTestEnclaveTagWorld(t)
 	first, admit := world.incarnation("policy's enclave, first", world.enclaveId, world.sponsorId, world.sponsor)
 	world.MustLand(admit)
-	world.SaveAclPolicy(fmt.Appendf(nil, `{"tagOwners": {"tag:enclave": ["autogroup:member"]},
-  "grants": [{"src": ["autogroup:member"], "dst": [%q], "allow": ["dial"]}]}`, testEnclaveTagText(world.enclaveId)), sidecartest.AclSaveMembers{})
+	saved, _ := world.SaveAclPolicy(fmt.Appendf(nil, `{"tagOwners": {"tag:enclave": ["autogroup:member"]},
+  "grants": [{"src": ["autogroup:member"], "dst": [%q], "allow": ["ssh"], "users": ["agent"]}]}`, testEnclaveTagText(world.enclaveId)), sidecartest.AclSaveMembers{})
 
 	world.MustLand(world.Sign(world.sponsor, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 		world.Revocation(first, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED, 0)))
 	next, admit := world.incarnation("policy's enclave, next", world.enclaveId, world.sponsorId, world.sponsor)
 	world.MustLand(admit)
-	another, admit := world.incarnation("another enclave", world.Id("another enclave"), world.sponsorId, world.sponsor)
+	anotherId := world.Id("another enclave")
+	another, admit := world.incarnation("another enclave", anotherId, world.sponsorId, world.sponsor)
 	world.MustLand(admit)
 	otherId, other := world.ConsentedMember("enclave tag taker")
 	_, admit = world.incarnation("taken enclave", world.enclaveId, otherId, other)
@@ -79,12 +81,11 @@ func TestAPolicyThatNamesAnEnclaveAdmitsItsNextIncarnation(t *testing.T) {
 		if state.SidecarRow(next.SidecarId) == nil || !acl.HasDocument() {
 			return fmt.Errorf("the next incarnation stands %t under a document %t", state.SidecarRow(next.SidecarId) != nil, acl.HasDocument())
 		}
-		source := sidecar.AclSidecarSubject(other.SidecarId)
-		if named := acl.MayDial(source, sidecar.AclSidecarSubject(next.SidecarId), now); !named.Allowed {
-			return fmt.Errorf("the rule doesn't reach the enclave that it names: %+v", named)
+		if err := acl.AllowsSponsorAttachForTest(saved.Local, world.sponsor.SidecarId, next.SidecarId, world.enclaveId, "agent", now); err != nil {
+			return fmt.Errorf("the rule doesn't open the enclave that it names: %w", err)
 		}
-		if unnamed := acl.MayDial(source, sidecar.AclSidecarSubject(another.SidecarId), now); unnamed.Allowed {
-			return fmt.Errorf("the rule reaches an enclave that it doesn't name: %+v", unnamed)
+		if err := acl.AllowsSponsorAttachForTest(saved.Local, world.sponsor.SidecarId, another.SidecarId, anotherId, "agent", now); !errors.Is(err, sidecar.ErrAclEnclaveNoRuleForTest) {
+			return fmt.Errorf("an enclave that the rule doesn't name is answered with %v, not with no rule", err)
 		}
 		return nil
 	})
