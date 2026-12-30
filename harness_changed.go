@@ -694,10 +694,15 @@ func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSett
 		first += self.columnWords(after)
 	}
 	if self.isOwn && 0 < compared.changedCount+compared.addedCount {
-		// what the caller itself had written before is no news to it
-		pairs = slices.DeleteFunc(pairs, func(pair *harnessChangedPair) bool { return pair.after == -1 })
-		for _, pair := range pairs {
-			pair.before = -1
+		// what the caller itself had written before is no news to it. The comparison is asked for more than once, and stays
+		// as it is
+		pairs = []*harnessChangedPair{}
+		for _, pair := range compared.pairs {
+			if pair.after != -1 {
+				came := *pair
+				came.before = -1
+				pairs = append(pairs, &came)
+			}
 		}
 	}
 	lines := append([]string{first}, self.tableLines(settings)...)

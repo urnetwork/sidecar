@@ -55,6 +55,8 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 		// a draft of its own
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, version: 3, isOwn: true, before: text("one\ntwo\n"), after: text("one\nthree\n")},
 			want: "changed /evs/shed/a.md: 1 line changed\n  2 + \"three\""},
+		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, version: 3, isOwn: true, before: text("one\ntwo\nrope\n"), after: text("one\nthree\n")},
+			want: "changed /evs/shed/a.md: 1 line changed, 1 line taken out\n  2 + \"three\""},
 		{change: &harnessChange{path: "/evs/shed/n.csv", after: text("who,sum\nOren,1\n"), isGiven: func(string) bool { return true }}, want: "new /evs/shed/n.csv, 2 lines (columns who,sum)"},
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, removed: true, movedTo: "/tmp/a.md", isOutside: true},
 			want: "moved /evs/shed/a.md to /tmp/a.md, out of your person's files"},
