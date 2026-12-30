@@ -112,7 +112,7 @@ func plainError(name string, err error) error {
 	if name == "" {
 		return err
 	}
-	return errors.New(name + ": " + err.Error())
+	return errors.New(bash.ShownName(name) + ": " + err.Error())
 }
 
 var bareCalc = sync.OnceValue(func() *regexp.Regexp {

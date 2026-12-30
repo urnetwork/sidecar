@@ -123,7 +123,7 @@ func (self *harnessHalfBack) pair(older *harnessFileVersion, newer *harnessFileV
 	if 0 <= wentAt {
 		text += fmt.Sprintf(". %s, which went for it, stood there too, as line %d", quoted(wentAt), wentAt+1)
 	}
-	word, made := harnessNoteWord(HarnessSanitizeLine(self.name)), self.base+1
+	word, made := harnessNoteWord(self.name), self.base+1
 	self.memory.stands("half\x00"+self.name, true, harnessHalfStands(self.name, came, older.version, harnessTexts(then, missing), self.memory.atTurn()))
 	return []string{text, fmt.Sprintf("to undo this and put back what version %d took out: ur evs undo %s --version %d, then ur evs undo %s --version %d", newer.version, word, made, word, newer.version)}
 }
@@ -237,8 +237,8 @@ func (self *harnessShellNoter) olderVersions(ctx context.Context) []string {
 }
 
 func (self *harnessShellNoter) olderVersion(ctx context.Context, read *harnessOlderRead, place harnessShellPlace, newest *harnessShellRead) string {
-	settings, name := self.seen.settings, HarnessSanitizeLine(read.name)
-	word, count := harnessNoteWord(name), newest.version.Version
+	settings, name := self.seen.settings, harnessShownName(read.name)
+	word, count := harnessNoteWord(read.name), newest.version.Version
 	if read.version == count {
 		return fmt.Sprintf("version %d of %s is the newest: this is the file as it is now", count, name)
 	}

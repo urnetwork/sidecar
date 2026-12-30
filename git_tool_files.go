@@ -59,16 +59,16 @@ func (self *GitTool) filesAnswer(ctx context.Context, call *HarnessCall, repoId 
 		}
 	}
 	if parsed.jj || !isAnswered {
-		text := "nothing was changed: " + folder + " saves each file as it is written, and git only reads there, with log, show, diff, grep and status"
+		text := "nothing was changed: " + harnessShownName(folder) + " saves each file as it is written, and git only reads there, with log, show, diff, grep and status"
 		if reads {
-			text = "nothing was read: the versions of " + folder + " are too many for git to read here"
+			text = "nothing was read: the versions of " + harnessShownName(folder) + " are too many for git to read here"
 		}
 		if at := slices.IndexFunc(listing.Entries, func(entry *EvsListEntry) bool { return entry.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE }); 0 <= at {
 			file := places.Path(repoId, string(listing.Entries[at].Name))
 			if harnessCallHasTool(call, self.harness, HarnessToolUrBash) {
-				text += ". A file's versions: ur evs history " + gitWord(file)
+				text += ". A file's versions: ur evs history " + harnessNoteWord(file)
 			} else if harnessCallHasTool(call, self.harness, HarnessToolEvsHistory) {
-				text += ". A file's versions: evs_history with the path " + file
+				text += ". A file's versions: evs_history with the path " + harnessShownName(file)
 			}
 		}
 		return nil, refusalSaying(errGitToolFiles, text)
@@ -90,7 +90,7 @@ func (self *GitTool) filesAnswer(ctx context.Context, call *HarnessCall, repoId 
 	if err != nil {
 		return nil, err
 	}
-	return gitToolAnswer(ctx, 0, stdout, stderr, fmt.Sprintf("[sidecar] %s saves each file as it is written, so nothing is left to %s: %s\n", folder, said[1], held), "", details, HarnessToolTrusted), nil
+	return gitToolAnswer(ctx, 0, stdout, stderr, fmt.Sprintf("[sidecar] %s saves each file as it is written, so nothing is left to %s: %s\n", harnessShownName(folder), said[1], held), "", details, HarnessToolTrusted), nil
 }
 
 // Runs one command that reads on the saves of a repository of files.
@@ -137,7 +137,7 @@ func (self *GitTool) filesHistory(ctx context.Context, call *HarnessCall, repoId
 	}
 	if prefix != "" {
 		if info, err := fileSystem.Lstat(prefix); err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("fatal: cannot change to '%s': No such file or directory", path.Join(folder, prefix))
+			return nil, fmt.Errorf("fatal: cannot change to %s: No such file or directory", gitQuotedName(path.Join(folder, prefix)))
 		}
 	}
 	ran := GitRun(ctx, &GitRunArgs{FileSystem: fileSystem, Dir: folder, Prefix: prefix, Root: folder, Settings: self.settings, Args: parsed.Args})

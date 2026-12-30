@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 const (
@@ -224,7 +226,7 @@ func (self *run) open(ctx context.Context, names []string) error {
 		if name != standardInput {
 			file, err := self.args.Files.Open(ctx, name)
 			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				return fmt.Errorf("%s: %w", ownline.Name(name), err)
 			}
 			defer file.Close()
 			reader, shown = file, name
@@ -233,7 +235,7 @@ func (self *run) open(ctx context.Context, names []string) error {
 		if reader != nil {
 			var err error
 			if data, err = io.ReadAll(io.LimitReader(reader, int64(left)+1)); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				return fmt.Errorf("%s: %w", ownline.Name(name), err)
 			}
 		}
 		if left -= len(data); left < 0 {

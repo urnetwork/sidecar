@@ -104,7 +104,7 @@ func (self *harnessChange) tableLines(settings *HarnessNoteSettings) []string {
 	case flaw.source == nil:
 		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0))
 	default:
-		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0)+". "+HarnessSanitizeLine(flaw.source.name)+" has one: "+harnessNoteLine(flaw.source.header, 0, settings))
+		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0)+". "+harnessShownName(flaw.source.name)+" has one: "+harnessNoteLine(flaw.source.header, 0, settings))
 	}
 	if 0 <= flaw.named {
 		lines = append(lines, fmt.Sprintf("  line %d is the header of a file that was read, counted as a row: %s", flaw.table.Lines[flaw.named], row(flaw.named)))

@@ -119,7 +119,7 @@ const (
 func harnessListedNames(names []string) string { return harnessNamesSaid(names, strconv.Quote) }
 
 // names in a sentence as they are: "/evs/club, /evs/family and 3 more".
-func harnessPlainNames(names []string) string { return harnessNamesSaid(names, HarnessSanitizeLine) }
+func harnessPlainNames(names []string) string { return harnessNamesSaid(names, harnessShownName) }
 
 func harnessNamesSaid(names []string, say func(name string) string) string {
 	shown, byteCount := []string{}, 0

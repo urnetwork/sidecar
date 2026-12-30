@@ -160,7 +160,7 @@ func (self *GitTool) whichWorktree(ctx context.Context, call *HarnessCall, args 
 			which.command = rest[0]
 			words := []string{}
 			for _, word := range rest {
-				words = append(words, gitWord(word))
+				words = append(words, harnessNoteWord(word))
 			}
 			if whole := strings.Join(words, " "); len(whole) <= gitWhichCallLength && !strings.Contains(whole, "\n") {
 				which.command = whole
@@ -288,7 +288,7 @@ func (self *GitTool) placeNote(parsed *GitParsedArgs, folder string) string {
 // The command that makes a repository called name, "" for any.
 func repoCreateCommand(name string) string {
 	if held, err := ConfigRepoNameOf(name, nil); err == nil && held != "" && name != "." {
-		return "ur repo create " + gitWord(held)
+		return "ur repo create " + harnessNoteWord(held)
 	}
 	return "ur repo create and its name"
 }

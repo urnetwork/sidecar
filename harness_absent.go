@@ -45,7 +45,7 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 	isSaid := slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, "Nothing") })
 	switch {
 	case len(moved) == 1:
-		lines = append(lines, "Nothing was moved: "+HarnessSanitizeLine(moved[0])+" is where it was, and can be changed there")
+		lines = append(lines, "Nothing was moved: "+harnessShownName(moved[0])+" is where it was, and can be changed there")
 	case len(moved) != 0:
 		lines = append(lines, "Nothing was moved: "+harnessNoteNames(moved, self.seen.settings.HarnessNoteSettings)+" are where they were, and can be changed there")
 	case isTried && !isSaid && len(self.seen.saves) == 0:
@@ -58,7 +58,7 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 		return append(lines, "It is refused as at turn "+strconv.Itoa(turn)+", for the same reason")
 	}
 	return append(lines, "A new repository is made by your person alone. Do all the rest of what they asked now. Then ask them in your last message to run: ur repo create "+
-		harnessNoteWord(HarnessSanitizeLine(repo)))
+		harnessNoteWord(repo))
 }
 
 // The name that a message says isn't there, "" for a message on something else and for one on a file that was to be made.
@@ -117,7 +117,7 @@ func (self *harnessShellNoter) absentNames(ctx context.Context) []string {
 		} else if said = self.nearestFolder(ctx, word); said == "" {
 			continue
 		}
-		lines = append(lines, HarnessSanitizeLine(word)+" isn't there. "+HarnessSanitizeLine(said))
+		lines = append(lines, harnessShownName(word)+" isn't there. "+HarnessSanitizeLine(said))
 	}
 	return lines
 }
@@ -146,7 +146,7 @@ func (self *harnessShellNoter) nearestFolder(ctx context.Context, name string) s
 			return ""
 		}
 		if len(names) != 0 {
-			return folder + " holds " + harnessHolds(names) + ": " + harnessNoteNames(names, self.seen.settings.HarnessNoteSettings)
+			return harnessShownName(folder) + " holds " + harnessHolds(names) + ": " + harnessNoteNames(names, self.seen.settings.HarnessNoteSettings)
 		}
 	}
 	repos := []string{}

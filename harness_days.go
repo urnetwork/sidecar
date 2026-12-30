@@ -147,7 +147,7 @@ func (self *harnessShellNoter) withNameForms(changes []*harnessChange) {
 		if 1 < len(before) {
 			words = "The " + strconv.Itoa(len(before)) + " that were there before this run begin with a day"
 		}
-		change.formNews = words + ", and " + HarnessSanitizeLine(path.Base(at)) + " doesn't"
+		change.formNews = words + ", and " + harnessShownName(path.Base(at)) + " doesn't"
 	}
 }
 
@@ -259,9 +259,9 @@ func (self *harnessNearSearch) dayText(settings *HarnessNoteSettings, header fun
 		isLetters = isLetters && harnessDayFormOf(pattern, self.search) == "letters"
 	}
 	count := harnessCounted(self.fileCount, "file", "files")
-	first := "Nothing holds " + harnessNoteNames(given, settings) + ", in " + count + " searched."
+	first := "Nothing holds " + harnessNoteFirst(given, settings) + ", in " + count + " searched."
 	if self.search.Names {
-		first = "No name fits " + harnessNoteNames(given, settings) + ", of " + harnessCounted(self.fileCount, "name", "names") + "."
+		first = "No name fits " + harnessNoteFirst(given, settings) + ", of " + harnessCounted(self.fileCount, "name", "names") + "."
 	}
 	if isLetters {
 		first += " The letters stand for themselves."

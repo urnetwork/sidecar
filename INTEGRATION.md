@@ -23783,6 +23783,8 @@ model that caches by itself.
 
 *In* tool_table_test.go, harness_changed_test.go, harness_replaced_test.go, harness_near_test.go, harness_quiet_look_test.go, harness_shell_notes_test.go, harness_shell_text_test.go, harness_read_text_test.go, harness_versions_test.go, harness_half_back_test.go, harness_run_memory_test.go, harness_unsearched_test.go, harness_held_deletion_test.go, harness_source_tables_test.go, harness_absent_test.go, harness_missed_test.go, harness_days_test.go, bash/hints_test.go, harness_rg_near_test.go, file_find_near_test.go, search_near_test.go: all. *In* bash/watch_test.go: all. *In* scriptevs/shell_test.go: `TestShellIsHeard`, `TestShellNamesACommandOnce`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestManyAtOnceAsksThePerson`. *In* urbash/undo_test.go: all. *In* harness_mail_test.go: `TestHarnessMailSaysWhyThereIsNone`. *In* cli/cmd_near_test.go: `TestUrSearchesSayWhatIsNearAtATerminalAlone`.
 
+*In* own_line_name_test.go, ownline/ownline_test.go, urbash/shown_names_test.go: all.
+
 <a id="shl-1"></a>
 
 ##### SHL-1. No program, no disk

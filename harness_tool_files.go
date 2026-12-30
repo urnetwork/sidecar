@@ -230,7 +230,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	defer file.Close()
 	info, err := file.Stat()
 	if err == nil && info.IsDir() {
-		return nil, fmt.Errorf("%s is a directory", held)
+		return nil, fmt.Errorf("%s is a directory", harnessShownName(held))
 	}
 	digest := sha256.New()
 	content, note, err := harnessReadableFile(self.documents, held, io.TeeReader(file, digest))
@@ -457,7 +457,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	} else if lines := change.checked(harnessRunOf(ctx).checkedText).tableLines(settings); 0 < len(lines) {
 		note += "\n" + strings.Join(lines, "\n")
 	}
-	return &HarnessToolResult{Text: "Successfully wrote to " + held + note, Trust: HarnessToolTrusted, writtenPath: held}, nil
+	return &HarnessToolResult{Text: "Successfully wrote to " + harnessShownName(held) + note, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
 
 // One replacement.
@@ -613,7 +613,7 @@ func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte
 			}
 		}
 	}
-	edited, readSo, err := harnessApplyEdits(original, self.Edits, name)
+	edited, readSo, err := harnessApplyEdits(original, self.Edits, harnessShownName(name))
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -658,7 +658,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	err = workspace.withMutation(held, func() error {
 		data, _, err := workspace.ReadFile(held, workspace.CapByteCount())
 		if err != nil {
-			return fmt.Errorf("Could not edit file: %s. %v.", edit.Path, harnessMissingFile(ctx, workspace, held, err))
+			return fmt.Errorf("Could not edit file: %s. %v.", harnessShownName(edit.Path), harnessMissingFile(ctx, workspace, held, err))
 		}
 		content, before, after, err := edit.apply(ctx, held, data)
 		if err != nil {
@@ -680,7 +680,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	return &HarnessToolResult{
 		writtenPath: edit.Path,
 		readSo:      edit.readSo,
-		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.\n%s", len(edit.Edits), edit.Path, changed),
+		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.\n%s", len(edit.Edits), harnessShownName(edit.Path), changed),
 		Details:     details,
 		Trust:       HarnessToolTrusted,
 	}, nil
@@ -744,7 +744,7 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 		return nil, harnessMissingFolder(ctx, workspace, name)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("Not a directory: %s", held)
+		return nil, fmt.Errorf("Not a directory: %s", harnessShownName(held))
 	}
 	entries, _, err := workspace.ReadDir(held)
 	if err != nil {
@@ -780,7 +780,7 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 		if childInfo.IsDir() {
 			suffix = "/"
 		}
-		results = append(results, entry.Name()+suffix)
+		results = append(results, harnessShownName(entry.Name())+suffix)
 	}
 	if len(results) == 0 {
 		return &HarnessToolResult{Text: harnessEmptyFolderText(ctx, held), Trust: HarnessToolTrusted}, nil

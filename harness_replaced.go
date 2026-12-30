@@ -170,7 +170,7 @@ func (self *harnessShellNoter) oddReplacements(ctx context.Context) []string {
 		for _, one := range odd {
 			save := self.savedAs(one.name)
 			after, isKnown := one.after(save)
-			place := "  " + HarnessSanitizeLine(one.name) + ":" + strconv.Itoa(one.number)
+			place := "  " + harnessShownName(one.name) + ":" + strconv.Itoa(one.number)
 			if save != nil {
 				place += (&harnessChange{path: one.name}).columnWords(string(save.content))
 			}
@@ -246,7 +246,7 @@ func (self *harnessShellNoter) wayBack(ctx context.Context, name string) string 
 	for _, pair := range harnessCompare(*before, string(save.content)).pairs {
 		changed[pair.before+1] = true
 	}
-	word := harnessNoteWord(HarnessSanitizeLine(name))
+	word := harnessNoteWord(name)
 	read := fmt.Sprintf("ur evs read %s --version %d", word, save.base)
 	for number := range changed {
 		if !odd[number] {
@@ -427,7 +427,7 @@ func (self *harnessStillLook) file(ctx context.Context, place harnessShellPlace,
 func (self *harnessStillLook) notSearched() string {
 	said := []string{}
 	for _, name := range self.locked {
-		said = append(said, name+" (locked)")
+		said = append(said, harnessShownName(name)+" (locked)")
 	}
 	if 0 < self.unreadCount {
 		said = append(said, harnessCounted(self.unreadCount, "file", "files")+" that can't be shown here")
@@ -468,7 +468,7 @@ func (self *harnessStillLook) said(text string, check func(text string) string, 
 		if check(found.line) == found.line {
 			line = "  " + strconv.Quote(harnessNoteLine(found.line, harnessWholeIndex(found.line, text), settings))
 		}
-		lines = append(lines, fmt.Sprintf("  %s:%d%s", HarnessSanitizeLine(found.name), found.number, line))
+		lines = append(lines, fmt.Sprintf("  %s:%d%s", harnessShownName(found.name), found.number, line))
 	}
 	if rest != "" {
 		lines = append(lines, "  not searched: "+rest)

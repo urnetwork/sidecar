@@ -93,7 +93,7 @@ func (self *gitUnsaid) added(ctx context.Context, repository *GitRepository, pat
 	case 0:
 		self.say(repository, "Nothing was added: no file in "+self.folder+" has changed.")
 	case 1:
-		self.say(repository, "Nothing was added: "+gitNoteName(named[0])+" is as it was.")
+		self.say(repository, "Nothing was added: "+harnessNoteWord(named[0])+" is as it was.")
 	default:
 		self.say(repository, "Nothing was added: "+harnessPlainNames(named)+" are as they were.")
 	}
@@ -174,11 +174,11 @@ func unpushedCopies(ctx context.Context, harness *Harness, workspace *harnessWor
 			// one that can't be read now is kept, and shown with the folders that hold unsaved work
 			continue
 		}
-		missing := "git -C " + gitWord(folder) + " push"
+		missing := "git -C " + harnessNoteWord(folder) + " push"
 		if held.files != 0 {
-			missing = "git -C " + gitWord(folder) + " add -A, then git commit and git push there"
+			missing = "git -C " + harnessNoteWord(folder) + " add -A, then git commit and git push there"
 		}
-		lines = append(lines, fmt.Sprintf("%s holds %s, and nobody else has them: %s", folder, held.words(), missing))
+		lines = append(lines, fmt.Sprintf("%s holds %s, and nobody else has them: %s", harnessShownName(folder), held.words(), missing))
 	}
 	return lines
 }
@@ -207,7 +207,7 @@ func (self *GitTool) besideNote(ctx context.Context, workspace *harnessWorkspace
 		} else if from := HarnessScriptFolder(ctx); from != "" && from != harnessShellFolder && harnessShellHolds(workspace) {
 			other = harnessScriptPath(other)
 		}
-		note += fmt.Sprintf("[sidecar] %s, another copy of the same repository, holds %s\n", gitNoteName(other), held.words())
+		note += fmt.Sprintf("[sidecar] %s, another copy of the same repository, holds %s\n", harnessNoteWord(other), held.words())
 	}
 	return note
 }

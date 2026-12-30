@@ -58,7 +58,8 @@ func (self *repository) boundFiles(t testing.TB) []*sourceFile {
 
 // §4.4: the root imports only protocol, protocol/bridge, protocol/wire and fill of this repository. protocol/wire is what a
 // Go app and its app say to each other (DESIGN-COMPUTE §58.5), fill the rules of filling a login (§15.8), and nativehost the frames and
-// the published extension ids that the Mac app and the browser's program share (mail_browser_app.go; the standard library alone). Internal tests are the package and obey it;
+// the published extension ids that the Mac app and the browser's program share (mail_browser_app.go; the standard library alone), and
+// ownline how a name stands in a line of ours, for the commands of ur bash too. Internal tests are the package and obey it;
 // connect/CODESTYLE.md:30-37.
 func (self *repository) rootImportFindings(t testing.TB) []string {
 	t.Helper()
@@ -77,7 +78,11 @@ func (self *repository) rootImportFindings(t testing.TB) []string {
 	return findings
 }
 
-var rootImportPackages = []string{"protocol", "protocol/bridge", goAppWirePackage, fillPackage, nativeHostPackage}
+var rootImportPackages = []string{"protocol", "protocol/bridge", goAppWirePackage, fillPackage, nativeHostPackage, ownLinePackage}
+
+// How a name is written in a line of ours. ur calc and the shell, which know nothing of the root, use it as the root does, so it
+// imports the standard library alone.
+const ownLinePackage = "ownline"
 
 // The browser's native messaging: the extension's frames and its stores' ids. The browser's program carries it, so it imports the
 // standard library alone.

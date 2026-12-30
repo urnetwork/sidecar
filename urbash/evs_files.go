@@ -199,7 +199,7 @@ func (self *evsState) place(ctx context.Context, name string) (*Place, error) {
 		}
 		if 0 < len(same) {
 			slices.Sort(same)
-			return nil, fmt.Errorf("there are %d of this name: %s", len(same), strings.Join(same, ", "))
+			return nil, fmt.Errorf("there are %d of this name: %s", len(same), shownList(same))
 		}
 		return nil, fs.ErrNotExist
 	}
@@ -351,6 +351,15 @@ func (self *EvsFiles) findNew(ctx context.Context, operation string, name string
 // How many repositories are named where one isn't there.
 const namedRepoCount = 4
 
+// Names in a sentence of ours, each on its line whatever it holds.
+func shownList(names []string) string {
+	shown := []string{}
+	for _, name := range names {
+		shown = append(shown, bash.ShownName(name))
+	}
+	return strings.Join(shown, ", ")
+}
+
 // Why nothing is made in a repository that isn't there: that it isn't, and which are.
 func (self *EvsFiles) noRepository(ctx context.Context, name string) error {
 	first, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
@@ -367,11 +376,11 @@ func (self *EvsFiles) noRepository(ctx context.Context, name string) error {
 	names := slices.Sorted(maps.Keys(shown))
 	switch {
 	case len(names) == 1:
-		text += ". There is one: " + names[0]
+		text += ". There is one: " + shownList(names)
 	case namedRepoCount < len(names):
-		text += fmt.Sprintf(". There are %d: %s and %d more", len(names), strings.Join(names[:namedRepoCount], ", "), len(names)-namedRepoCount)
+		text += fmt.Sprintf(". There are %d: %s and %d more", len(names), shownList(names[:namedRepoCount]), len(names)-namedRepoCount)
 	case 1 < len(names):
-		text += fmt.Sprintf(". There are %d: %s", len(names), strings.Join(names, ", "))
+		text += fmt.Sprintf(". There are %d: %s", len(names), shownList(names))
 	}
 	return &bash.Refusal{Text: text}
 }

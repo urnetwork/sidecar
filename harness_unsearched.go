@@ -193,7 +193,7 @@ func (self *harnessShellNoter) notSearched(ctx context.Context) string {
 	repoIds, locked := self.look.repos(self.places)
 	said, keys, unlooked := []string{}, []string{}, []string{}
 	add := func(name string, more string) {
-		said, keys = append(said, HarnessSanitizeLine(name)+more), append(keys, name)
+		said, keys = append(said, harnessShownName(name)+more), append(keys, name)
 	}
 	for _, repoId := range repoIds {
 		root, count := self.places.Path(repoId, ""), len(said)

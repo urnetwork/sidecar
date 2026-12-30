@@ -387,13 +387,13 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			if below, err := filepath.Rel(worktree, dir); err != nil || below != "." {
 				prefix = filepath.ToSlash(below)
 				if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
-					return &DaemonGitRunResult{Stderr: "fatal: cannot change to '" + dir + "': No such file or directory\n", ExitCode: 128}, nil
+					return &DaemonGitRunResult{Stderr: "fatal: cannot change to " + gitQuotedName(dir) + ": No such file or directory\n", ExitCode: 128}, nil
 				}
 				if err != nil || harnessInGit(prefix) {
 					return &DaemonGitRunResult{Stderr: "fatal: this operation must be run in a work tree\n", ExitCode: 128}, nil
 				}
 				if params.Jj {
-					return &DaemonGitRunResult{Stderr: "fatal: ur jj runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
+					return &DaemonGitRunResult{Stderr: "fatal: ur jj runs at a worktree's top directory: run it in " + harnessNoteWord(worktree) + "\n", ExitCode: 128}, nil
 				}
 			}
 		}

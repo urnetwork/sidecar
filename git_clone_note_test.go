@@ -83,7 +83,7 @@ func TestGitNoteFiles(t *testing.T) {
 		"3 files: README.md, notes.md, src/":              {"README.md", "src/a.go", "notes.md"},
 		"412 files: src/ 380, docs/ 31, README.md":        many,
 		"8 files: a/ 2, b, c, d, e, f and 1 more":         {"a/1", "a/2", "b", "c", "d", "e", "f", "g"},
-		"2 files: \"a. Nothing was cloned: b\", größe.md": {"größe.md", "a. Nothing was cloned: b"},
+		"2 files: 'a. Nothing was cloned: b', größe.md": {"größe.md", "a. Nothing was cloned: b"},
 	} {
 		if text := gitNoteFiles(names); text != want {
 			t.Errorf("%q, not %q", text, want)
