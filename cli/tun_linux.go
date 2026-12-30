@@ -71,7 +71,7 @@ import (
 )
 
 func init() {
-	urTunPlatform = newUrTunLinuxSystem
+	urTunPlatform = newUrTunHelperSystem
 }
 
 // rtnetlink's protocol byte on the tun's routes: an otherwise unused value, 'u', so ur's routes read as such and a
@@ -1377,28 +1377,37 @@ func (self *urTunLinuxSystem) exitsRefusal(index int) (*urTunLinuxExitsHost, err
 			return nil, fmt.Errorf("%w, mark %#x and table %d", errUrTunExitsMarkInUse, settings.ExitsMark, settings.ExitsTable)
 		}
 	}
+	if err := self.strictReversePath(defaultIndexes); err != nil {
+		return nil, err
+	}
+	return host, nil
+}
+
+// Whether a strict reverse path filter on one of the interfaces at defaultIndexes would drop the answers to the daemon's
+// own sockets while the default route rides the tun.
+func (self *urTunLinuxSystem) strictReversePath(defaultIndexes []int) error {
 	if len(defaultIndexes) == 0 {
-		return host, nil
+		return nil
 	}
 	all, err := self.reversePathFilter("all")
 	if err != nil {
-		return nil, fmt.Errorf("the reverse path filter did not read (%v)", err)
+		return fmt.Errorf("the reverse path filter did not read (%v)", err)
 	}
 	for _, oif := range defaultIndexes {
 		name, err := self.linkName(oif)
 		if err != nil {
-			return nil, fmt.Errorf("the default route's interface did not read (%v)", err)
+			return fmt.Errorf("the default route's interface did not read (%v)", err)
 		}
 		value, err := self.reversePathFilter(name)
 		if err != nil {
-			return nil, fmt.Errorf("the reverse path filter did not read (%v)", err)
+			return fmt.Errorf("the reverse path filter did not read (%v)", err)
 		}
 		// the kernel filters by the stricter of all's and the interface's, 1 being strict and 2 loose
 		if all == 1 || value == 1 {
-			return nil, fmt.Errorf("%w on %s: set its rp_filter and all's to 2, loose", errUrTunExitsStrictReversePath, name)
+			return fmt.Errorf("%w on %s: set its rp_filter and all's to 2, loose", errUrTunExitsStrictReversePath, name)
 		}
 	}
-	return host, nil
+	return nil
 }
 
 // The rp_filter of an interface, or of all: 0 off, 1 strict, 2 loose.

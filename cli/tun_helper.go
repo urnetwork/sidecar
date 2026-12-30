@@ -41,10 +41,15 @@ type urTunHelperHost struct {
 	// The system's name, which a refusal of its begins with.
 	name string
 	// The interfaces of the host's own default routes, IPv4's and IPv6's, beside the tunnel's: 0 for none.
-	defaultInterfaces  func(device string) (index4 uint32, index6 uint32, err error)
+	defaultInterfaces func(device string) (index4 uint32, index6 uint32, err error)
+	// Why default traffic has to stay off while the daemon's sockets go by the interface index4, nil where nothing keeps
+	// it off. It may be nil itself.
+	hold func(index4 uint32) error
+	// Who has default traffic already, as this system knows it, errUrTunExitsHalfInUse where nil.
+	inUse              error
 	setEgressInterface func(index4 uint32, index6 uint32)
 	networkChanged     func()
-	// What the tunnel gets of a family in which the network gives it no address (tun_own_address.go).
+	// What the tunnel gets of a family in which the network gives it no address (tun_own_address.go), nil for nothing.
 	ownAddresses func() (ipv4 netip.Addr, ipv6 netip.Addr)
 	// The step a person takes where the system's resolver did not take the zones.
 	resolverStep func(resolver netip.Addr, zones []string) string
@@ -99,16 +104,16 @@ type urTunHelperInterface struct {
 
 // The tunnel name, which the helper at conn just opened.
 func newUrTunHelperInterface(host *urTunHelperHost, conn urTunHelperConn, device urTunHelperDevice, name string) *urTunHelperInterface {
-	ownIpv4, ownIpv6 := host.ownAddresses()
 	self := &urTunHelperInterface{
-		host:    host,
-		conn:    conn,
-		device:  device,
-		name:    name,
-		ownIpv4: ownIpv4,
-		ownIpv6: ownIpv6,
-		dones:   make(chan *tunhelper.Done),
-		lost:    make(chan struct{}),
+		host:   host,
+		conn:   conn,
+		device: device,
+		name:   name,
+		dones:  make(chan *tunhelper.Done),
+		lost:   make(chan struct{}),
+	}
+	if host.ownAddresses != nil {
+		self.ownIpv4, self.ownIpv6 = host.ownAddresses()
 	}
 	go self.listen()
 	return self
@@ -166,13 +171,13 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 	}
 	wanted := self.wanted
 	wanted.Addresses = slices.Clone(wanted.Addresses)
-	if !slices.ContainsFunc(wanted.Addresses, netip.Addr.Is4) && (0 < len(wanted.Routes) || wanted.DefaultTraffic) {
+	if self.ownIpv4.IsValid() && !slices.ContainsFunc(wanted.Addresses, netip.Addr.Is4) && (0 < len(wanted.Routes) || wanted.DefaultTraffic) {
 		wanted.Addresses = append(wanted.Addresses, self.ownIpv4)
 	}
 	if self.translatorAddress.IsValid() {
 		wanted.Addresses = append(wanted.Addresses, self.translatorAddress)
 		wanted.Routes = append(slices.Clone(wanted.Routes), self.translatorInstances)
-	} else if wanted.DefaultTraffic {
+	} else if self.ownIpv6.IsValid() && wanted.DefaultTraffic {
 		wanted.Addresses = append(wanted.Addresses, self.ownIpv6)
 	}
 	// the helper would end the tunnel over it
@@ -187,7 +192,7 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 		for _, refusal := range done.Refused {
 			// another account's tunnel may have taken the tunnel's own address since this one chose it: the next ask, which
 			// the tun's next sync brings, has another
-			if refusal.What == tunhelper.ChangeAddress && syscall.Errno(refusal.Errno) == syscall.EADDRINUSE {
+			if refusal.What == tunhelper.ChangeAddress && syscall.Errno(refusal.Errno) == syscall.EADDRINUSE && self.host.ownAddresses != nil {
 				ownIpv4, ownIpv6 := self.host.ownAddresses()
 				if refusal.Ipv6 {
 					self.ownIpv6 = ownIpv6
@@ -289,6 +294,11 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		if index6 == 0 {
 			index6 = index4
 		}
+		if self.host.hold != nil {
+			if err := self.host.hold(index4); err != nil {
+				return off(err)
+			}
+		}
 		rebound := self.bind(index4, index6)
 		self.wanted.DefaultTraffic = true
 		done, err := self.askWithLock()
@@ -302,6 +312,9 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		case tunhelper.DefaultNoDefaultRoute:
 			return off(errUrTunExitsNoDefault)
 		case tunhelper.DefaultHalfInUse:
+			if self.host.inUse != nil {
+				return off(self.host.inUse)
+			}
 			return off(errUrTunExitsHalfInUse)
 		}
 		why := done.Why()

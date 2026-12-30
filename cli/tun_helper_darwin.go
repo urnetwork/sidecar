@@ -7,13 +7,9 @@
 package cli
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"os"
-	"time"
 
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
@@ -29,9 +25,6 @@ const urTunHelperLabel = "network.ur.tun-helper"
 func urTunHelperSocketPath(uid int) string {
 	return fmt.Sprintf("/var/run/%s.%d.sock", urTunHelperLabel, uid)
 }
-
-// What one's own build of ur hears from a helper that an ur of ours installed.
-var errUrTunHelperNotOurs = errors.New("ur tun's helper answers only an ur signed by URnetwork. For your own build, run its own ur tun helper install")
 
 var _ urTunSystem = (*urTunHelperSystem)(nil)
 var _ urTunPastEndSystem = (*urTunHelperSystem)(nil)
@@ -53,63 +46,6 @@ func newUrTunHelperSystem(settings *urTunSettings, log sidecar.Logger) urTunSyst
 		// with an MTU it would set one, which takes root: the helper has
 		device: func(file *os.File) (tun.Device, error) { return tun.CreateTUNFromFile(file, 0) },
 	}
-}
-
-// Calls the helper, which launchd starts for the call: its welcome, and the tunnel's descriptor where open asks for one.
-func urTunHelperCall(socketPath string, open bool, timeout time.Duration) (*net.UnixConn, *tunhelper.Welcome, *os.File, error) {
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socketPath, Net: "unix"})
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	welcome, device, err := func() (*tunhelper.Welcome, *os.File, error) {
-		conn.SetDeadline(time.Now().Add(timeout))
-		wire, err := tunhelper.Encode(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: open})
-		if err != nil {
-			return nil, nil, err
-		}
-		if _, err := conn.Write(wire); err != nil {
-			return nil, nil, err
-		}
-		// a descriptor comes beside the welcome's first bytes, closed on exec by net
-		start, rights := make([]byte, 1), make([]byte, unix.CmsgSpace(4))
-		count, rightsByteCount, _, _, err := conn.ReadMsgUnix(start, rights)
-		if err == nil && count == 0 {
-			err = io.EOF
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		var device *os.File
-		if messages, err := unix.ParseSocketControlMessage(rights[:rightsByteCount]); err == nil && 0 < len(messages) {
-			if fds, err := unix.ParseUnixRights(&messages[0]); err == nil && 0 < len(fds) {
-				// as wireguard's own utun is, so that a close ends a read
-				unix.SetNonblock(fds[0], true)
-				device = os.NewFile(uintptr(fds[0]), "utun")
-			}
-		}
-		welcome := &tunhelper.Welcome{}
-		err = tunhelper.Read(io.MultiReader(bytes.NewReader(start), conn), welcome)
-		if err == nil && welcome.Refused {
-			return nil, nil, errUrTunHelperNotOurs
-		}
-		if err == nil && open && device == nil {
-			err = errors.New("no descriptor came with it")
-		}
-		if err != nil {
-			device.Close()
-			return nil, nil, err
-		}
-		return welcome, device, nil
-	}()
-	if err != nil {
-		conn.Close()
-		if err == errUrTunHelperNotOurs {
-			return nil, nil, nil, err
-		}
-		return nil, nil, nil, fmt.Errorf("ur's tunnel helper did not answer: %w", err)
-	}
-	conn.SetDeadline(time.Time{})
-	return conn, welcome, device, nil
 }
 
 // Opens the tunnel by the daemon's own right, or by the helper. The system names it either way.
@@ -172,35 +108,6 @@ func (self *urTunHelperSystem) ClearPastEnd(name string) {
 	if conn, _, _, err := urTunHelperCall(self.socketPath, false, self.settings.PlatformTimeout); err == nil {
 		conn.Close()
 	}
-}
-
-// The connection to a helper that opened a utun.
-type urTunHelperSocket struct {
-	conn         *net.UnixConn
-	writeTimeout time.Duration
-}
-
-func (self *urTunHelperSocket) send(wanted any) error {
-	wire, err := tunhelper.Encode(wanted)
-	if err != nil {
-		return err
-	}
-	self.conn.SetWriteDeadline(time.Now().Add(self.writeTimeout))
-	_, err = self.conn.Write(wire)
-	return err
-}
-
-func (self *urTunHelperSocket) next(done any) error {
-	return tunhelper.Read(self.conn, done)
-}
-
-// The helper takes everything off when the connection ends, and then ends it from its side.
-func (self *urTunHelperSocket) finish() error {
-	return self.conn.CloseWrite()
-}
-
-func (self *urTunHelperSocket) Close() error {
-	return self.conn.Close()
 }
 
 // The utun on the descriptor that the helper handed over.
