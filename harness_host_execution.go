@@ -301,7 +301,8 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 				return nil, err
 			}
 			started = true
-			if began := self.agent.harness.callBegan; began != nil {
+			// the job's agent, as its begin reads it: a call can be made with no agent of its own
+			if began := self.job.agent.harness.callBegan; began != nil {
 				began(ctx, self.toolName)
 			}
 		}
