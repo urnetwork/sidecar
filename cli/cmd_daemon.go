@@ -1790,7 +1790,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	})
 	// §16.7's restore points, which ingest and run_restore share, and which each network's executed drops reach
 	// (MCP-M10-01's restore_drop.go)
-	restorePoints := mcp.NewRestorePoints(&mcp.RestorePointsArgs{Clock: settings.Clock, Ingest: settings.Ingest, Log: log, GitLocalOnly: settings.Evs.GitLocalOnly})
+	restorePoints := mcp.NewRestorePoints(&mcp.RestorePointsArgs{Clock: settings.Clock, Ingest: settings.Ingest, Log: log})
 	if urlsErr != nil {
 		network.noSidecar = urlsErr.Error()
 		log.Warningf("[ur]%s", urlsErr)

@@ -183,8 +183,6 @@ type RestorePointsArgs struct {
 	Log    sidecar.Logger
 	// The git program; empty is "git" on PATH.
 	Git string
-	// See sidecar.EvsSettings.GitLocalOnly.
-	GitLocalOnly bool
 	// The OS's clock, which file ctimes are compared against: a fake clock cannot stand in for it, since the
 	// filesystem stamps real time. Nil is sidecar.RealClock's.
 	WallClock func() time.Time
@@ -198,8 +196,6 @@ type RestorePoints struct {
 	log       sidecar.Logger
 	git       string
 	wallClock func() time.Time
-	// see RestorePointsArgs
-	gitLocalOnly bool
 
 	stateLock sync.Mutex
 	points    map[restorePointKey]*RestorePoint
@@ -252,7 +248,6 @@ func NewRestorePoints(args *RestorePointsArgs) *RestorePoints {
 		log:                 log,
 		git:                 git,
 		wallClock:           wallClock,
-		gitLocalOnly:        args.GitLocalOnly,
 		points:              map[restorePointKey]*RestorePoint{},
 		rootActivities:      map[string][]*restoreActivity{},
 		rootApplyLocks:      map[string]*sync.Mutex{},
@@ -342,14 +337,14 @@ func (self *RestorePoints) Remove(networkId sidecar.Id, runId sidecar.Id) error 
 
 // Runs git in dir with args, answering its stdout. The environment is the daemon's own, with no prompt. The repository's
 // config names no program here: a session can write its core.fsmonitor or a hook, which git would run as the daemon,
-// past the person's answers to that session.
+// past the person's answers to that session. For the same reason git fetches nothing: a remote that promises an object
+// this computer lacks is the config's too, with the programs that reach it, and a restore needs no network (D-MCP-15).
+// GIT_NO_LAZY_FETCH says so to a git that knows it, no allowed protocol to an older one. A command that reads the
+// worktree's files takes withoutFilters too.
 func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	fixed := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-C", dir}
 	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, self.git, append(fixed, args...)...))
-	command.Env = append(sidecar.ProgramEnvironment(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
-	if self.gitLocalOnly {
-		command.Env = append(command.Env, sidecar.GitLocalOnlyEnvironment)
-	}
+	command.Env = append(sidecar.ProgramEnvironment(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout
 	command.Stderr = io.Discard
@@ -358,6 +353,41 @@ func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...strin
 		return nil, fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return stdout.Bytes(), nil
+}
+
+// The options that turn every configured filter off for a git command in dir, which would run its program over a file's
+// content: whichever config names it, since a filter of the person's own, git-lfs for one, takes programs from the
+// repository's config. A filter whose name holds a = can't be named in such an option and is refused.
+func (self *RestorePoints) withoutFilters(ctx context.Context, dir string) ([]string, error) {
+	output, err := self.runGit(ctx, dir, "config", "-z", "--name-only", "--get-regexp", `^filter\.`)
+	if gitExited(err, 1) {
+		// none is configured
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	options := []string{}
+	seen := map[string]bool{}
+	for _, key := range strings.Split(string(output), "\x00") {
+		end := strings.LastIndexByte(key, '.')
+		if end <= len("filter.") || seen[key[:end]] {
+			continue
+		}
+		filter := key[:end]
+		seen[filter] = true
+		if strings.Contains(filter, "=") {
+			return nil, errors.New("a git filter's name holds a =")
+		}
+		options = append(options, "-c", filter+".clean=", "-c", filter+".process=", "-c", filter+".required=false")
+	}
+	return options, nil
+}
+
+// Whether err is a git command's that ended with exit code.
+func gitExited(err error, code int) bool {
+	exit := &exec.ExitError{}
+	return errors.As(err, &exit) && exit.ExitCode() == code
 }
 
 // The directories git ignores in the worktree at root, at or under directory, "" for all of it: each relative to root
@@ -566,9 +596,14 @@ func (self *RestorePoint) saveAll() error {
 }
 
 // The paths `git status --porcelain=v2 -z` names, each relative to the root with / between segments, a rename's
-// old name among them: every file that differs from HEAD, .gitignore honored.
+// old name among them: every file that differs from HEAD, .gitignore honored. A submodule is named once it stands at
+// another commit: git reads its files under a config of its own, whose filters withoutFilters doesn't see.
 func (self *RestorePoint) statusPaths(ctx context.Context) ([]string, error) {
-	output, err := self.points.runGit(ctx, self.root, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames")
+	options, err := self.points.withoutFilters(ctx, self.root)
+	if err != nil {
+		return nil, err
+	}
+	output, err := self.points.runGit(ctx, self.root, append(options, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty")...)
 	if err != nil {
 		return nil, err
 	}
@@ -879,6 +914,10 @@ func (self *RestorePoint) headBase(ctx context.Context, path string) (*RestoreBa
 	}
 	blob := fields[2]
 	content, err := self.points.runGit(ctx, self.root, "cat-file", "blob", blob)
+	if gitExited(err, 128) {
+		// a partial clone without the file's bytes: what stood there at the start is unknown
+		return &RestoreBaseFile{State: &RestoreFileState{Kind: RestoreKindOther}, FromHead: true}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -902,8 +941,7 @@ func (self *RestorePoints) gitIgnores(ctx context.Context, root string, path str
 	if err == nil {
 		return true, nil
 	}
-	exit := &exec.ExitError{}
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+	if gitExited(err, 1) {
 		return false, nil
 	}
 	return false, err
