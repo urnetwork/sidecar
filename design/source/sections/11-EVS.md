@@ -1475,7 +1475,8 @@ fence     evacuation's fences raise the head's fence and set fence_ms (GC raises
           so a pending record or an unadopted segment simply stays
 refuse    every refusal rests on a head read from the cluster (a cached step 4 that would refuse reruns with a GET),
           and one on a repo/ that is keying, arriving or deleted on a repo/ read from it, since another process may
-          have opened or restored the repo within the 5 s that this one keeps what it read;
+          have opened or restored the repo within the 5 s that this one keeps what it read, which holds for the
+          segments and the path-map parts that go before a push too;
           one the head or a terminal repo/ state settles for good (5a, 5c's shredding and ref rules, DROP_KIND and
           VERSIONING from a config or mailcfg repo, a git-mode ref or a creates-only ref, 5d's pins and an
           index_epoch below the head's, 5e's epoch and tail, 5f, 5g's path and removal checks, 11.12's rekey rule) is
