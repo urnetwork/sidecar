@@ -873,6 +873,8 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			"go_apps": 14,
 			// whether the network's own devices reach each other directly (owner decision 296)
 			"direct_links": 15,
+			// the zone of the times that a person or a model reads (CO-265)
+			"time_zone": 16,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

@@ -2123,8 +2123,9 @@ type ServiceSettings struct {
 	// to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
 	ImplicitTagInventorySha256 []byte `protobuf:"bytes,12,opt,name=implicit_tag_inventory_sha256,json=implicitTagInventorySha256,proto3" json:"implicit_tag_inventory_sha256,omitempty"`
 	//   policy's `roles` (§8.5) with RoleRights (§7.5)
-	GoApps        GoAppsMode      `protobuf:"varint,14,opt,name=go_apps,json=goApps,proto3,enum=urnetwork.sidecar.GoAppsMode" json:"go_apps,omitempty"`                     // on (CO-201)
-	DirectLinks   DirectLinksMode `protobuf:"varint,15,opt,name=direct_links,json=directLinks,proto3,enum=urnetwork.sidecar.DirectLinksMode" json:"direct_links,omitempty"` // on (D-PROTO-10)
+	GoApps        GoAppsMode       `protobuf:"varint,14,opt,name=go_apps,json=goApps,proto3,enum=urnetwork.sidecar.GoAppsMode" json:"go_apps,omitempty"`                     // on (CO-201)
+	DirectLinks   DirectLinksMode  `protobuf:"varint,15,opt,name=direct_links,json=directLinks,proto3,enum=urnetwork.sidecar.DirectLinksMode" json:"direct_links,omitempty"` // on (D-PROTO-10)
+	TimeZone      *NetworkTimeZone `protobuf:"bytes,16,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`                                                  // none until a device sets it (CO-265); no server ever learns it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2257,6 +2258,67 @@ func (x *ServiceSettings) GetDirectLinks() DirectLinksMode {
 	return DirectLinksMode_DIRECT_LINKS_MODE_UNSPECIFIED
 }
 
+func (x *ServiceSettings) GetTimeZone() *NetworkTimeZone {
+	if x != nil {
+		return x.TimeZone
+	}
+	return nil
+}
+
+// The time zone that a person and a model read and write times in, one for the whole network (CO-265). It rides heads
+// only and compiles into no row, so it stays ciphertext to every server.
+type NetworkTimeZone struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                         // an IANA name, such as America/Chicago
+	SetAtMs       int64                  `protobuf:"varint,2,opt,name=set_at_ms,json=setAtMs,proto3" json:"set_at_ms,omitempty"` // since when, by the clock of the device that set it
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NetworkTimeZone) Reset() {
+	*x = NetworkTimeZone{}
+	mi := &file_protocol_config_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NetworkTimeZone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NetworkTimeZone) ProtoMessage() {}
+
+func (x *NetworkTimeZone) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_config_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NetworkTimeZone.ProtoReflect.Descriptor instead.
+func (*NetworkTimeZone) Descriptor() ([]byte, []int) {
+	return file_protocol_config_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *NetworkTimeZone) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *NetworkTimeZone) GetSetAtMs() int64 {
+	if x != nil {
+		return x.SetAtMs
+	}
+	return 0
+}
+
 // An empty selector matches all.
 type VersioningRule struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -2271,7 +2333,7 @@ type VersioningRule struct {
 
 func (x *VersioningRule) Reset() {
 	*x = VersioningRule{}
-	mi := &file_protocol_config_proto_msgTypes[20]
+	mi := &file_protocol_config_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2283,7 +2345,7 @@ func (x *VersioningRule) String() string {
 func (*VersioningRule) ProtoMessage() {}
 
 func (x *VersioningRule) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[20]
+	mi := &file_protocol_config_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2296,7 +2358,7 @@ func (x *VersioningRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VersioningRule.ProtoReflect.Descriptor instead.
 func (*VersioningRule) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{20}
+	return file_protocol_config_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *VersioningRule) GetKinds() []uint32 {
@@ -2353,7 +2415,7 @@ type SocketKeyFile struct {
 
 func (x *SocketKeyFile) Reset() {
 	*x = SocketKeyFile{}
-	mi := &file_protocol_config_proto_msgTypes[21]
+	mi := &file_protocol_config_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2365,7 +2427,7 @@ func (x *SocketKeyFile) String() string {
 func (*SocketKeyFile) ProtoMessage() {}
 
 func (x *SocketKeyFile) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[21]
+	mi := &file_protocol_config_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2378,7 +2440,7 @@ func (x *SocketKeyFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SocketKeyFile.ProtoReflect.Descriptor instead.
 func (*SocketKeyFile) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{21}
+	return file_protocol_config_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SocketKeyFile) GetCurrentKey() []byte {
@@ -2428,7 +2490,7 @@ type VersioningRules struct {
 
 func (x *VersioningRules) Reset() {
 	*x = VersioningRules{}
-	mi := &file_protocol_config_proto_msgTypes[22]
+	mi := &file_protocol_config_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2440,7 +2502,7 @@ func (x *VersioningRules) String() string {
 func (*VersioningRules) ProtoMessage() {}
 
 func (x *VersioningRules) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[22]
+	mi := &file_protocol_config_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2453,7 +2515,7 @@ func (x *VersioningRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VersioningRules.ProtoReflect.Descriptor instead.
 func (*VersioningRules) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{22}
+	return file_protocol_config_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *VersioningRules) GetRules() []*VersioningRule {
@@ -2475,7 +2537,7 @@ type AuthorityProposal struct {
 
 func (x *AuthorityProposal) Reset() {
 	*x = AuthorityProposal{}
-	mi := &file_protocol_config_proto_msgTypes[23]
+	mi := &file_protocol_config_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2487,7 +2549,7 @@ func (x *AuthorityProposal) String() string {
 func (*AuthorityProposal) ProtoMessage() {}
 
 func (x *AuthorityProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[23]
+	mi := &file_protocol_config_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2500,7 +2562,7 @@ func (x *AuthorityProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorityProposal.ProtoReflect.Descriptor instead.
 func (*AuthorityProposal) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{23}
+	return file_protocol_config_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AuthorityProposal) GetHeader() *bridge.StatementHeader {
@@ -2534,7 +2596,7 @@ type AuthorityCosign struct {
 
 func (x *AuthorityCosign) Reset() {
 	*x = AuthorityCosign{}
-	mi := &file_protocol_config_proto_msgTypes[24]
+	mi := &file_protocol_config_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2546,7 +2608,7 @@ func (x *AuthorityCosign) String() string {
 func (*AuthorityCosign) ProtoMessage() {}
 
 func (x *AuthorityCosign) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[24]
+	mi := &file_protocol_config_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2559,7 +2621,7 @@ func (x *AuthorityCosign) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorityCosign.ProtoReflect.Descriptor instead.
 func (*AuthorityCosign) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{24}
+	return file_protocol_config_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AuthorityCosign) GetHeader() *bridge.StatementHeader {
@@ -2587,7 +2649,7 @@ type RecoveryVeto struct {
 
 func (x *RecoveryVeto) Reset() {
 	*x = RecoveryVeto{}
-	mi := &file_protocol_config_proto_msgTypes[25]
+	mi := &file_protocol_config_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2599,7 +2661,7 @@ func (x *RecoveryVeto) String() string {
 func (*RecoveryVeto) ProtoMessage() {}
 
 func (x *RecoveryVeto) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[25]
+	mi := &file_protocol_config_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2612,7 +2674,7 @@ func (x *RecoveryVeto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoveryVeto.ProtoReflect.Descriptor instead.
 func (*RecoveryVeto) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{25}
+	return file_protocol_config_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RecoveryVeto) GetHeader() *bridge.StatementHeader {
@@ -2649,7 +2711,7 @@ type ConfigRecord struct {
 
 func (x *ConfigRecord) Reset() {
 	*x = ConfigRecord{}
-	mi := &file_protocol_config_proto_msgTypes[26]
+	mi := &file_protocol_config_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2661,7 +2723,7 @@ func (x *ConfigRecord) String() string {
 func (*ConfigRecord) ProtoMessage() {}
 
 func (x *ConfigRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[26]
+	mi := &file_protocol_config_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2674,7 +2736,7 @@ func (x *ConfigRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigRecord.ProtoReflect.Descriptor instead.
 func (*ConfigRecord) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{26}
+	return file_protocol_config_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ConfigRecord) GetId() []byte {
@@ -2725,7 +2787,7 @@ type ConfigFold struct {
 
 func (x *ConfigFold) Reset() {
 	*x = ConfigFold{}
-	mi := &file_protocol_config_proto_msgTypes[27]
+	mi := &file_protocol_config_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2737,7 +2799,7 @@ func (x *ConfigFold) String() string {
 func (*ConfigFold) ProtoMessage() {}
 
 func (x *ConfigFold) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[27]
+	mi := &file_protocol_config_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2750,7 +2812,7 @@ func (x *ConfigFold) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigFold.ProtoReflect.Descriptor instead.
 func (*ConfigFold) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{27}
+	return file_protocol_config_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ConfigFold) GetAfter() uint64 {
@@ -2787,7 +2849,7 @@ type ConfigNameTable struct {
 
 func (x *ConfigNameTable) Reset() {
 	*x = ConfigNameTable{}
-	mi := &file_protocol_config_proto_msgTypes[28]
+	mi := &file_protocol_config_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2799,7 +2861,7 @@ func (x *ConfigNameTable) String() string {
 func (*ConfigNameTable) ProtoMessage() {}
 
 func (x *ConfigNameTable) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[28]
+	mi := &file_protocol_config_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2812,7 +2874,7 @@ func (x *ConfigNameTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigNameTable.ProtoReflect.Descriptor instead.
 func (*ConfigNameTable) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{28}
+	return file_protocol_config_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ConfigNameTable) GetNames() []*ConfigName {
@@ -2846,7 +2908,7 @@ type ConfigName struct {
 
 func (x *ConfigName) Reset() {
 	*x = ConfigName{}
-	mi := &file_protocol_config_proto_msgTypes[29]
+	mi := &file_protocol_config_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2858,7 +2920,7 @@ func (x *ConfigName) String() string {
 func (*ConfigName) ProtoMessage() {}
 
 func (x *ConfigName) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[29]
+	mi := &file_protocol_config_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2871,7 +2933,7 @@ func (x *ConfigName) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigName.ProtoReflect.Descriptor instead.
 func (*ConfigName) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{29}
+	return file_protocol_config_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ConfigName) GetSidecarId() []byte {
@@ -2900,7 +2962,7 @@ type ConfigAuthKeyName struct {
 
 func (x *ConfigAuthKeyName) Reset() {
 	*x = ConfigAuthKeyName{}
-	mi := &file_protocol_config_proto_msgTypes[30]
+	mi := &file_protocol_config_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2912,7 +2974,7 @@ func (x *ConfigAuthKeyName) String() string {
 func (*ConfigAuthKeyName) ProtoMessage() {}
 
 func (x *ConfigAuthKeyName) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[30]
+	mi := &file_protocol_config_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2925,7 +2987,7 @@ func (x *ConfigAuthKeyName) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigAuthKeyName.ProtoReflect.Descriptor instead.
 func (*ConfigAuthKeyName) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{30}
+	return file_protocol_config_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ConfigAuthKeyName) GetAuthKeyId() []byte {
@@ -2960,7 +3022,7 @@ type ConfigRepoName struct {
 
 func (x *ConfigRepoName) Reset() {
 	*x = ConfigRepoName{}
-	mi := &file_protocol_config_proto_msgTypes[31]
+	mi := &file_protocol_config_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2972,7 +3034,7 @@ func (x *ConfigRepoName) String() string {
 func (*ConfigRepoName) ProtoMessage() {}
 
 func (x *ConfigRepoName) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[31]
+	mi := &file_protocol_config_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2985,7 +3047,7 @@ func (x *ConfigRepoName) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigRepoName.ProtoReflect.Descriptor instead.
 func (*ConfigRepoName) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{31}
+	return file_protocol_config_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ConfigRepoName) GetRepoId() []byte {
@@ -3015,7 +3077,7 @@ type ConfigAtomTable struct {
 
 func (x *ConfigAtomTable) Reset() {
 	*x = ConfigAtomTable{}
-	mi := &file_protocol_config_proto_msgTypes[32]
+	mi := &file_protocol_config_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3027,7 +3089,7 @@ func (x *ConfigAtomTable) String() string {
 func (*ConfigAtomTable) ProtoMessage() {}
 
 func (x *ConfigAtomTable) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[32]
+	mi := &file_protocol_config_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3040,7 +3102,7 @@ func (x *ConfigAtomTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigAtomTable.ProtoReflect.Descriptor instead.
 func (*ConfigAtomTable) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{32}
+	return file_protocol_config_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ConfigAtomTable) GetAtoms() []*ConfigAtomName {
@@ -3060,7 +3122,7 @@ type ConfigAtomName struct {
 
 func (x *ConfigAtomName) Reset() {
 	*x = ConfigAtomName{}
-	mi := &file_protocol_config_proto_msgTypes[33]
+	mi := &file_protocol_config_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3072,7 +3134,7 @@ func (x *ConfigAtomName) String() string {
 func (*ConfigAtomName) ProtoMessage() {}
 
 func (x *ConfigAtomName) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[33]
+	mi := &file_protocol_config_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3085,7 +3147,7 @@ func (x *ConfigAtomName) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigAtomName.ProtoReflect.Descriptor instead.
 func (*ConfigAtomName) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{33}
+	return file_protocol_config_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ConfigAtomName) GetName() string {
@@ -3113,7 +3175,7 @@ type ConfigRuleTable struct {
 
 func (x *ConfigRuleTable) Reset() {
 	*x = ConfigRuleTable{}
-	mi := &file_protocol_config_proto_msgTypes[34]
+	mi := &file_protocol_config_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3125,7 +3187,7 @@ func (x *ConfigRuleTable) String() string {
 func (*ConfigRuleTable) ProtoMessage() {}
 
 func (x *ConfigRuleTable) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[34]
+	mi := &file_protocol_config_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3138,7 +3200,7 @@ func (x *ConfigRuleTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigRuleTable.ProtoReflect.Descriptor instead.
 func (*ConfigRuleTable) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{34}
+	return file_protocol_config_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ConfigRuleTable) GetRules() []*ConfigRuleId {
@@ -3158,7 +3220,7 @@ type ConfigRuleId struct {
 
 func (x *ConfigRuleId) Reset() {
 	*x = ConfigRuleId{}
-	mi := &file_protocol_config_proto_msgTypes[35]
+	mi := &file_protocol_config_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3170,7 +3232,7 @@ func (x *ConfigRuleId) String() string {
 func (*ConfigRuleId) ProtoMessage() {}
 
 func (x *ConfigRuleId) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[35]
+	mi := &file_protocol_config_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3183,7 +3245,7 @@ func (x *ConfigRuleId) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigRuleId.ProtoReflect.Descriptor instead.
 func (*ConfigRuleId) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{35}
+	return file_protocol_config_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ConfigRuleId) GetCanonicalSha256() []byte {
@@ -3211,7 +3273,7 @@ type ConfigLabelTable struct {
 
 func (x *ConfigLabelTable) Reset() {
 	*x = ConfigLabelTable{}
-	mi := &file_protocol_config_proto_msgTypes[36]
+	mi := &file_protocol_config_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3223,7 +3285,7 @@ func (x *ConfigLabelTable) String() string {
 func (*ConfigLabelTable) ProtoMessage() {}
 
 func (x *ConfigLabelTable) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[36]
+	mi := &file_protocol_config_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3236,7 +3298,7 @@ func (x *ConfigLabelTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigLabelTable.ProtoReflect.Descriptor instead.
 func (*ConfigLabelTable) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{36}
+	return file_protocol_config_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ConfigLabelTable) GetLabels() []*ConfigRepoLabel {
@@ -3256,7 +3318,7 @@ type ConfigRepoLabel struct {
 
 func (x *ConfigRepoLabel) Reset() {
 	*x = ConfigRepoLabel{}
-	mi := &file_protocol_config_proto_msgTypes[37]
+	mi := &file_protocol_config_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3268,7 +3330,7 @@ func (x *ConfigRepoLabel) String() string {
 func (*ConfigRepoLabel) ProtoMessage() {}
 
 func (x *ConfigRepoLabel) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[37]
+	mi := &file_protocol_config_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3281,7 +3343,7 @@ func (x *ConfigRepoLabel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigRepoLabel.ProtoReflect.Descriptor instead.
 func (*ConfigRepoLabel) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{37}
+	return file_protocol_config_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ConfigRepoLabel) GetLabel() string {
@@ -3312,7 +3374,7 @@ type ConfigResolution struct {
 
 func (x *ConfigResolution) Reset() {
 	*x = ConfigResolution{}
-	mi := &file_protocol_config_proto_msgTypes[38]
+	mi := &file_protocol_config_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3324,7 +3386,7 @@ func (x *ConfigResolution) String() string {
 func (*ConfigResolution) ProtoMessage() {}
 
 func (x *ConfigResolution) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[38]
+	mi := &file_protocol_config_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3337,7 +3399,7 @@ func (x *ConfigResolution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigResolution.ProtoReflect.Descriptor instead.
 func (*ConfigResolution) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{38}
+	return file_protocol_config_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ConfigResolution) GetMembers() []*ConfigMemberResolution {
@@ -3371,7 +3433,7 @@ type ConfigMemberResolution struct {
 
 func (x *ConfigMemberResolution) Reset() {
 	*x = ConfigMemberResolution{}
-	mi := &file_protocol_config_proto_msgTypes[39]
+	mi := &file_protocol_config_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3383,7 +3445,7 @@ func (x *ConfigMemberResolution) String() string {
 func (*ConfigMemberResolution) ProtoMessage() {}
 
 func (x *ConfigMemberResolution) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[39]
+	mi := &file_protocol_config_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3396,7 +3458,7 @@ func (x *ConfigMemberResolution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigMemberResolution.ProtoReflect.Descriptor instead.
 func (*ConfigMemberResolution) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{39}
+	return file_protocol_config_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ConfigMemberResolution) GetEmail() string {
@@ -3423,7 +3485,7 @@ type ConfigNetworkResolution struct {
 
 func (x *ConfigNetworkResolution) Reset() {
 	*x = ConfigNetworkResolution{}
-	mi := &file_protocol_config_proto_msgTypes[40]
+	mi := &file_protocol_config_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3435,7 +3497,7 @@ func (x *ConfigNetworkResolution) String() string {
 func (*ConfigNetworkResolution) ProtoMessage() {}
 
 func (x *ConfigNetworkResolution) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[40]
+	mi := &file_protocol_config_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3448,7 +3510,7 @@ func (x *ConfigNetworkResolution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigNetworkResolution.ProtoReflect.Descriptor instead.
 func (*ConfigNetworkResolution) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{40}
+	return file_protocol_config_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ConfigNetworkResolution) GetText() string {
@@ -3475,7 +3537,7 @@ type ConfigClientResolution struct {
 
 func (x *ConfigClientResolution) Reset() {
 	*x = ConfigClientResolution{}
-	mi := &file_protocol_config_proto_msgTypes[41]
+	mi := &file_protocol_config_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3487,7 +3549,7 @@ func (x *ConfigClientResolution) String() string {
 func (*ConfigClientResolution) ProtoMessage() {}
 
 func (x *ConfigClientResolution) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[41]
+	mi := &file_protocol_config_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3500,7 +3562,7 @@ func (x *ConfigClientResolution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigClientResolution.ProtoReflect.Descriptor instead.
 func (*ConfigClientResolution) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{41}
+	return file_protocol_config_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ConfigClientResolution) GetClientId() []byte {
@@ -3537,7 +3599,7 @@ type BridgeLedgerManifest struct {
 
 func (x *BridgeLedgerManifest) Reset() {
 	*x = BridgeLedgerManifest{}
-	mi := &file_protocol_config_proto_msgTypes[42]
+	mi := &file_protocol_config_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3549,7 +3611,7 @@ func (x *BridgeLedgerManifest) String() string {
 func (*BridgeLedgerManifest) ProtoMessage() {}
 
 func (x *BridgeLedgerManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[42]
+	mi := &file_protocol_config_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3562,7 +3624,7 @@ func (x *BridgeLedgerManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerManifest.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerManifest) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{42}
+	return file_protocol_config_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *BridgeLedgerManifest) GetFormat() uint32 {
@@ -3611,7 +3673,7 @@ type BridgeLedgerFile struct {
 
 func (x *BridgeLedgerFile) Reset() {
 	*x = BridgeLedgerFile{}
-	mi := &file_protocol_config_proto_msgTypes[43]
+	mi := &file_protocol_config_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3623,7 +3685,7 @@ func (x *BridgeLedgerFile) String() string {
 func (*BridgeLedgerFile) ProtoMessage() {}
 
 func (x *BridgeLedgerFile) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[43]
+	mi := &file_protocol_config_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3636,7 +3698,7 @@ func (x *BridgeLedgerFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerFile.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerFile) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{43}
+	return file_protocol_config_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *BridgeLedgerFile) GetPath() string {
@@ -3669,7 +3731,7 @@ type BridgeLedgerAddresses struct {
 
 func (x *BridgeLedgerAddresses) Reset() {
 	*x = BridgeLedgerAddresses{}
-	mi := &file_protocol_config_proto_msgTypes[44]
+	mi := &file_protocol_config_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3681,7 +3743,7 @@ func (x *BridgeLedgerAddresses) String() string {
 func (*BridgeLedgerAddresses) ProtoMessage() {}
 
 func (x *BridgeLedgerAddresses) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[44]
+	mi := &file_protocol_config_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3694,7 +3756,7 @@ func (x *BridgeLedgerAddresses) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerAddresses.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerAddresses) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{44}
+	return file_protocol_config_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *BridgeLedgerAddresses) GetRows() []*BridgeLedgerAddressRow {
@@ -3717,7 +3779,7 @@ type BridgeLedgerAddressRow struct {
 
 func (x *BridgeLedgerAddressRow) Reset() {
 	*x = BridgeLedgerAddressRow{}
-	mi := &file_protocol_config_proto_msgTypes[45]
+	mi := &file_protocol_config_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3729,7 +3791,7 @@ func (x *BridgeLedgerAddressRow) String() string {
 func (*BridgeLedgerAddressRow) ProtoMessage() {}
 
 func (x *BridgeLedgerAddressRow) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[45]
+	mi := &file_protocol_config_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3742,7 +3804,7 @@ func (x *BridgeLedgerAddressRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerAddressRow.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerAddressRow) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{45}
+	return file_protocol_config_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *BridgeLedgerAddressRow) GetHostBits() uint32 {
@@ -3789,7 +3851,7 @@ type BridgeLedgerRules struct {
 
 func (x *BridgeLedgerRules) Reset() {
 	*x = BridgeLedgerRules{}
-	mi := &file_protocol_config_proto_msgTypes[46]
+	mi := &file_protocol_config_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3801,7 +3863,7 @@ func (x *BridgeLedgerRules) String() string {
 func (*BridgeLedgerRules) ProtoMessage() {}
 
 func (x *BridgeLedgerRules) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[46]
+	mi := &file_protocol_config_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3814,7 +3876,7 @@ func (x *BridgeLedgerRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerRules.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerRules) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{46}
+	return file_protocol_config_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *BridgeLedgerRules) GetRows() []*BridgeLedgerRuleRow {
@@ -3854,7 +3916,7 @@ type BridgeLedgerRuleRow struct {
 
 func (x *BridgeLedgerRuleRow) Reset() {
 	*x = BridgeLedgerRuleRow{}
-	mi := &file_protocol_config_proto_msgTypes[47]
+	mi := &file_protocol_config_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3866,7 +3928,7 @@ func (x *BridgeLedgerRuleRow) String() string {
 func (*BridgeLedgerRuleRow) ProtoMessage() {}
 
 func (x *BridgeLedgerRuleRow) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[47]
+	mi := &file_protocol_config_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3879,7 +3941,7 @@ func (x *BridgeLedgerRuleRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerRuleRow.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerRuleRow) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{47}
+	return file_protocol_config_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *BridgeLedgerRuleRow) GetRuleId() []byte {
@@ -4045,7 +4107,7 @@ type BridgeLedgerEgressSpecs struct {
 
 func (x *BridgeLedgerEgressSpecs) Reset() {
 	*x = BridgeLedgerEgressSpecs{}
-	mi := &file_protocol_config_proto_msgTypes[48]
+	mi := &file_protocol_config_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4057,7 +4119,7 @@ func (x *BridgeLedgerEgressSpecs) String() string {
 func (*BridgeLedgerEgressSpecs) ProtoMessage() {}
 
 func (x *BridgeLedgerEgressSpecs) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[48]
+	mi := &file_protocol_config_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4070,7 +4132,7 @@ func (x *BridgeLedgerEgressSpecs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerEgressSpecs.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerEgressSpecs) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{48}
+	return file_protocol_config_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *BridgeLedgerEgressSpecs) GetRows() []*BridgeLedgerEgressRow {
@@ -4094,7 +4156,7 @@ type BridgeLedgerEgressRow struct {
 
 func (x *BridgeLedgerEgressRow) Reset() {
 	*x = BridgeLedgerEgressRow{}
-	mi := &file_protocol_config_proto_msgTypes[49]
+	mi := &file_protocol_config_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4106,7 +4168,7 @@ func (x *BridgeLedgerEgressRow) String() string {
 func (*BridgeLedgerEgressRow) ProtoMessage() {}
 
 func (x *BridgeLedgerEgressRow) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[49]
+	mi := &file_protocol_config_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4119,7 +4181,7 @@ func (x *BridgeLedgerEgressRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerEgressRow.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerEgressRow) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{49}
+	return file_protocol_config_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *BridgeLedgerEgressRow) GetSubject() []byte {
@@ -4173,7 +4235,7 @@ type BridgeLedgerAliases struct {
 
 func (x *BridgeLedgerAliases) Reset() {
 	*x = BridgeLedgerAliases{}
-	mi := &file_protocol_config_proto_msgTypes[50]
+	mi := &file_protocol_config_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4185,7 +4247,7 @@ func (x *BridgeLedgerAliases) String() string {
 func (*BridgeLedgerAliases) ProtoMessage() {}
 
 func (x *BridgeLedgerAliases) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[50]
+	mi := &file_protocol_config_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4198,7 +4260,7 @@ func (x *BridgeLedgerAliases) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerAliases.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerAliases) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{50}
+	return file_protocol_config_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *BridgeLedgerAliases) GetRows() []*BridgeLedgerAliasRow {
@@ -4221,7 +4283,7 @@ type BridgeLedgerAliasRow struct {
 
 func (x *BridgeLedgerAliasRow) Reset() {
 	*x = BridgeLedgerAliasRow{}
-	mi := &file_protocol_config_proto_msgTypes[51]
+	mi := &file_protocol_config_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4233,7 +4295,7 @@ func (x *BridgeLedgerAliasRow) String() string {
 func (*BridgeLedgerAliasRow) ProtoMessage() {}
 
 func (x *BridgeLedgerAliasRow) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[51]
+	mi := &file_protocol_config_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4246,7 +4308,7 @@ func (x *BridgeLedgerAliasRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeLedgerAliasRow.ProtoReflect.Descriptor instead.
 func (*BridgeLedgerAliasRow) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{51}
+	return file_protocol_config_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *BridgeLedgerAliasRow) GetBody() *bridge.BridgeAliasBody {
@@ -4303,7 +4365,7 @@ type MemberAct struct {
 
 func (x *MemberAct) Reset() {
 	*x = MemberAct{}
-	mi := &file_protocol_config_proto_msgTypes[52]
+	mi := &file_protocol_config_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4315,7 +4377,7 @@ func (x *MemberAct) String() string {
 func (*MemberAct) ProtoMessage() {}
 
 func (x *MemberAct) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_config_proto_msgTypes[52]
+	mi := &file_protocol_config_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4328,7 +4390,7 @@ func (x *MemberAct) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemberAct.ProtoReflect.Descriptor instead.
 func (*MemberAct) Descriptor() ([]byte, []int) {
-	return file_protocol_config_proto_rawDescGZIP(), []int{52}
+	return file_protocol_config_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *MemberAct) GetNetworkId() []byte {
@@ -4520,7 +4582,7 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x11holder_sidecar_id\x18\b \x01(\fR\x0fholderSidecarId\"\x97\x01\n" +
 	"\x18ServiceDirectorySettings\x128\n" +
 	"\x04runs\x18\x01 \x01(\x0e2$.urnetwork.sidecar.DirectoryRunsModeR\x04runs\x12A\n" +
-	"\aworkers\x18\x02 \x01(\x0e2'.urnetwork.sidecar.DirectoryWorkersModeR\aworkers\"\x91\x06\n" +
+	"\aworkers\x18\x02 \x01(\x0e2'.urnetwork.sidecar.DirectoryWorkersModeR\aworkers\"\xd2\x06\n" +
 	"\x0fServiceSettings\x12<\n" +
 	"\tteam_mail\x18\x01 \x01(\x0e2\x1f.urnetwork.sidecar.TeamMailModeR\bteamMail\x12&\n" +
 	"\x0fstale_leaf_days\x18\x02 \x01(\rR\rstaleLeafDays\x12?\n" +
@@ -4541,7 +4603,11 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\rauth_features\x18\v \x01(\rR\fauthFeatures\x12A\n" +
 	"\x1dimplicit_tag_inventory_sha256\x18\f \x01(\fR\x1aimplicitTagInventorySha256\x126\n" +
 	"\ago_apps\x18\x0e \x01(\x0e2\x1d.urnetwork.sidecar.GoAppsModeR\x06goApps\x12E\n" +
-	"\fdirect_links\x18\x0f \x01(\x0e2\".urnetwork.sidecar.DirectLinksModeR\vdirectLinksJ\x04\b\r\x10\x0e\"\xcb\x01\n" +
+	"\fdirect_links\x18\x0f \x01(\x0e2\".urnetwork.sidecar.DirectLinksModeR\vdirectLinks\x12?\n" +
+	"\ttime_zone\x18\x10 \x01(\v2\".urnetwork.sidecar.NetworkTimeZoneR\btimeZoneJ\x04\b\r\x10\x0e\"A\n" +
+	"\x0fNetworkTimeZone\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
+	"\tset_at_ms\x18\x02 \x01(\x03R\asetAtMs\"\xcb\x01\n" +
 	"\x0eVersioningRule\x12\x14\n" +
 	"\x05kinds\x18\x01 \x03(\rR\x05kinds\x12\x19\n" +
 	"\brepo_ids\x18\x02 \x03(\fR\arepoIds\x12\x1b\n" +
@@ -4780,7 +4846,7 @@ func file_protocol_config_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_config_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_protocol_config_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_protocol_config_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_protocol_config_proto_goTypes = []any{
 	(IndexerScope)(0),                // 0: urnetwork.sidecar.IndexerScope
 	(IndexerService)(0),              // 1: urnetwork.sidecar.IndexerService
@@ -4814,120 +4880,122 @@ var file_protocol_config_proto_goTypes = []any{
 	(*AuthKeyBundle)(nil),            // 29: urnetwork.sidecar.AuthKeyBundle
 	(*ServiceDirectorySettings)(nil), // 30: urnetwork.sidecar.ServiceDirectorySettings
 	(*ServiceSettings)(nil),          // 31: urnetwork.sidecar.ServiceSettings
-	(*VersioningRule)(nil),           // 32: urnetwork.sidecar.VersioningRule
-	(*SocketKeyFile)(nil),            // 33: urnetwork.sidecar.SocketKeyFile
-	(*VersioningRules)(nil),          // 34: urnetwork.sidecar.VersioningRules
-	(*AuthorityProposal)(nil),        // 35: urnetwork.sidecar.AuthorityProposal
-	(*AuthorityCosign)(nil),          // 36: urnetwork.sidecar.AuthorityCosign
-	(*RecoveryVeto)(nil),             // 37: urnetwork.sidecar.RecoveryVeto
-	(*ConfigRecord)(nil),             // 38: urnetwork.sidecar.ConfigRecord
-	(*ConfigFold)(nil),               // 39: urnetwork.sidecar.ConfigFold
-	(*ConfigNameTable)(nil),          // 40: urnetwork.sidecar.ConfigNameTable
-	(*ConfigName)(nil),               // 41: urnetwork.sidecar.ConfigName
-	(*ConfigAuthKeyName)(nil),        // 42: urnetwork.sidecar.ConfigAuthKeyName
-	(*ConfigRepoName)(nil),           // 43: urnetwork.sidecar.ConfigRepoName
-	(*ConfigAtomTable)(nil),          // 44: urnetwork.sidecar.ConfigAtomTable
-	(*ConfigAtomName)(nil),           // 45: urnetwork.sidecar.ConfigAtomName
-	(*ConfigRuleTable)(nil),          // 46: urnetwork.sidecar.ConfigRuleTable
-	(*ConfigRuleId)(nil),             // 47: urnetwork.sidecar.ConfigRuleId
-	(*ConfigLabelTable)(nil),         // 48: urnetwork.sidecar.ConfigLabelTable
-	(*ConfigRepoLabel)(nil),          // 49: urnetwork.sidecar.ConfigRepoLabel
-	(*ConfigResolution)(nil),         // 50: urnetwork.sidecar.ConfigResolution
-	(*ConfigMemberResolution)(nil),   // 51: urnetwork.sidecar.ConfigMemberResolution
-	(*ConfigNetworkResolution)(nil),  // 52: urnetwork.sidecar.ConfigNetworkResolution
-	(*ConfigClientResolution)(nil),   // 53: urnetwork.sidecar.ConfigClientResolution
-	(*BridgeLedgerManifest)(nil),     // 54: urnetwork.sidecar.BridgeLedgerManifest
-	(*BridgeLedgerFile)(nil),         // 55: urnetwork.sidecar.BridgeLedgerFile
-	(*BridgeLedgerAddresses)(nil),    // 56: urnetwork.sidecar.BridgeLedgerAddresses
-	(*BridgeLedgerAddressRow)(nil),   // 57: urnetwork.sidecar.BridgeLedgerAddressRow
-	(*BridgeLedgerRules)(nil),        // 58: urnetwork.sidecar.BridgeLedgerRules
-	(*BridgeLedgerRuleRow)(nil),      // 59: urnetwork.sidecar.BridgeLedgerRuleRow
-	(*BridgeLedgerEgressSpecs)(nil),  // 60: urnetwork.sidecar.BridgeLedgerEgressSpecs
-	(*BridgeLedgerEgressRow)(nil),    // 61: urnetwork.sidecar.BridgeLedgerEgressRow
-	(*BridgeLedgerAliases)(nil),      // 62: urnetwork.sidecar.BridgeLedgerAliases
-	(*BridgeLedgerAliasRow)(nil),     // 63: urnetwork.sidecar.BridgeLedgerAliasRow
-	(*MemberAct)(nil),                // 64: urnetwork.sidecar.MemberAct
-	(*bridge.StatementHeader)(nil),   // 65: urnetwork.sidecar.StatementHeader
-	(bridge.MemberRole)(0),           // 66: urnetwork.sidecar.MemberRole
-	(bridge.RecoveryRebindReason)(0), // 67: urnetwork.sidecar.RecoveryRebindReason
-	(bridge.KeyAlg)(0),               // 68: urnetwork.sidecar.KeyAlg
-	(bridge.KeyPurpose)(0),           // 69: urnetwork.sidecar.KeyPurpose
-	(*bridge.WebAuthnEvidence)(nil),  // 70: urnetwork.sidecar.WebAuthnEvidence
-	(*bridge.ForwardScope)(nil),      // 71: urnetwork.sidecar.ForwardScope
-	(*bridge.AuthPin)(nil),           // 72: urnetwork.sidecar.AuthPin
-	(*bridge.TeamScopeRow)(nil),      // 73: urnetwork.sidecar.TeamScopeRow
-	(*bridge.BridgeRouteBody)(nil),   // 74: urnetwork.sidecar.BridgeRouteBody
-	(*bridge.BridgeMapBody)(nil),     // 75: urnetwork.sidecar.BridgeMapBody
-	(bridge.BridgeWithdrawMode)(0),   // 76: urnetwork.sidecar.BridgeWithdrawMode
-	(bridge.BridgeEgressMode)(0),     // 77: urnetwork.sidecar.BridgeEgressMode
-	(*bridge.BridgeAliasBody)(nil),   // 78: urnetwork.sidecar.BridgeAliasBody
+	(*NetworkTimeZone)(nil),          // 32: urnetwork.sidecar.NetworkTimeZone
+	(*VersioningRule)(nil),           // 33: urnetwork.sidecar.VersioningRule
+	(*SocketKeyFile)(nil),            // 34: urnetwork.sidecar.SocketKeyFile
+	(*VersioningRules)(nil),          // 35: urnetwork.sidecar.VersioningRules
+	(*AuthorityProposal)(nil),        // 36: urnetwork.sidecar.AuthorityProposal
+	(*AuthorityCosign)(nil),          // 37: urnetwork.sidecar.AuthorityCosign
+	(*RecoveryVeto)(nil),             // 38: urnetwork.sidecar.RecoveryVeto
+	(*ConfigRecord)(nil),             // 39: urnetwork.sidecar.ConfigRecord
+	(*ConfigFold)(nil),               // 40: urnetwork.sidecar.ConfigFold
+	(*ConfigNameTable)(nil),          // 41: urnetwork.sidecar.ConfigNameTable
+	(*ConfigName)(nil),               // 42: urnetwork.sidecar.ConfigName
+	(*ConfigAuthKeyName)(nil),        // 43: urnetwork.sidecar.ConfigAuthKeyName
+	(*ConfigRepoName)(nil),           // 44: urnetwork.sidecar.ConfigRepoName
+	(*ConfigAtomTable)(nil),          // 45: urnetwork.sidecar.ConfigAtomTable
+	(*ConfigAtomName)(nil),           // 46: urnetwork.sidecar.ConfigAtomName
+	(*ConfigRuleTable)(nil),          // 47: urnetwork.sidecar.ConfigRuleTable
+	(*ConfigRuleId)(nil),             // 48: urnetwork.sidecar.ConfigRuleId
+	(*ConfigLabelTable)(nil),         // 49: urnetwork.sidecar.ConfigLabelTable
+	(*ConfigRepoLabel)(nil),          // 50: urnetwork.sidecar.ConfigRepoLabel
+	(*ConfigResolution)(nil),         // 51: urnetwork.sidecar.ConfigResolution
+	(*ConfigMemberResolution)(nil),   // 52: urnetwork.sidecar.ConfigMemberResolution
+	(*ConfigNetworkResolution)(nil),  // 53: urnetwork.sidecar.ConfigNetworkResolution
+	(*ConfigClientResolution)(nil),   // 54: urnetwork.sidecar.ConfigClientResolution
+	(*BridgeLedgerManifest)(nil),     // 55: urnetwork.sidecar.BridgeLedgerManifest
+	(*BridgeLedgerFile)(nil),         // 56: urnetwork.sidecar.BridgeLedgerFile
+	(*BridgeLedgerAddresses)(nil),    // 57: urnetwork.sidecar.BridgeLedgerAddresses
+	(*BridgeLedgerAddressRow)(nil),   // 58: urnetwork.sidecar.BridgeLedgerAddressRow
+	(*BridgeLedgerRules)(nil),        // 59: urnetwork.sidecar.BridgeLedgerRules
+	(*BridgeLedgerRuleRow)(nil),      // 60: urnetwork.sidecar.BridgeLedgerRuleRow
+	(*BridgeLedgerEgressSpecs)(nil),  // 61: urnetwork.sidecar.BridgeLedgerEgressSpecs
+	(*BridgeLedgerEgressRow)(nil),    // 62: urnetwork.sidecar.BridgeLedgerEgressRow
+	(*BridgeLedgerAliases)(nil),      // 63: urnetwork.sidecar.BridgeLedgerAliases
+	(*BridgeLedgerAliasRow)(nil),     // 64: urnetwork.sidecar.BridgeLedgerAliasRow
+	(*MemberAct)(nil),                // 65: urnetwork.sidecar.MemberAct
+	(*bridge.StatementHeader)(nil),   // 66: urnetwork.sidecar.StatementHeader
+	(bridge.MemberRole)(0),           // 67: urnetwork.sidecar.MemberRole
+	(bridge.RecoveryRebindReason)(0), // 68: urnetwork.sidecar.RecoveryRebindReason
+	(bridge.KeyAlg)(0),               // 69: urnetwork.sidecar.KeyAlg
+	(bridge.KeyPurpose)(0),           // 70: urnetwork.sidecar.KeyPurpose
+	(*bridge.WebAuthnEvidence)(nil),  // 71: urnetwork.sidecar.WebAuthnEvidence
+	(*bridge.ForwardScope)(nil),      // 72: urnetwork.sidecar.ForwardScope
+	(*bridge.AuthPin)(nil),           // 73: urnetwork.sidecar.AuthPin
+	(*bridge.TeamScopeRow)(nil),      // 74: urnetwork.sidecar.TeamScopeRow
+	(*bridge.BridgeRouteBody)(nil),   // 75: urnetwork.sidecar.BridgeRouteBody
+	(*bridge.BridgeMapBody)(nil),     // 76: urnetwork.sidecar.BridgeMapBody
+	(bridge.BridgeWithdrawMode)(0),   // 77: urnetwork.sidecar.BridgeWithdrawMode
+	(bridge.BridgeEgressMode)(0),     // 78: urnetwork.sidecar.BridgeEgressMode
+	(*bridge.BridgeAliasBody)(nil),   // 79: urnetwork.sidecar.BridgeAliasBody
 }
 var file_protocol_config_proto_depIdxs = []int32{
-	65, // 0: urnetwork.sidecar.AdminSet.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 1: urnetwork.sidecar.MemberAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
-	66, // 2: urnetwork.sidecar.MemberAdmit.role:type_name -> urnetwork.sidecar.MemberRole
-	65, // 3: urnetwork.sidecar.SidecarAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 4: urnetwork.sidecar.AdmissionConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 5: urnetwork.sidecar.SponsorSet.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 6: urnetwork.sidecar.IndexerSet.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 0: urnetwork.sidecar.AdminSet.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 1: urnetwork.sidecar.MemberAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
+	67, // 2: urnetwork.sidecar.MemberAdmit.role:type_name -> urnetwork.sidecar.MemberRole
+	66, // 3: urnetwork.sidecar.SidecarAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 4: urnetwork.sidecar.AdmissionConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 5: urnetwork.sidecar.SponsorSet.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 6: urnetwork.sidecar.IndexerSet.header:type_name -> urnetwork.sidecar.StatementHeader
 	0,  // 7: urnetwork.sidecar.IndexerSet.scope:type_name -> urnetwork.sidecar.IndexerScope
 	18, // 8: urnetwork.sidecar.IndexerSet.merge:type_name -> urnetwork.sidecar.HostedMerge
 	20, // 9: urnetwork.sidecar.HostedMerge.writers:type_name -> urnetwork.sidecar.HostedMergeWriter
 	19, // 10: urnetwork.sidecar.HostedMerge.repos:type_name -> urnetwork.sidecar.HostedMergeRepo
 	1,  // 11: urnetwork.sidecar.IndexerServices.services:type_name -> urnetwork.sidecar.IndexerService
-	65, // 12: urnetwork.sidecar.RecoveryBind.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 13: urnetwork.sidecar.RecoveryRebind.header:type_name -> urnetwork.sidecar.StatementHeader
-	67, // 14: urnetwork.sidecar.RecoveryRebind.reason:type_name -> urnetwork.sidecar.RecoveryRebindReason
-	65, // 15: urnetwork.sidecar.KeyRegister.header:type_name -> urnetwork.sidecar.StatementHeader
-	68, // 16: urnetwork.sidecar.KeyRegister.alg:type_name -> urnetwork.sidecar.KeyAlg
-	69, // 17: urnetwork.sidecar.KeyRegister.purpose:type_name -> urnetwork.sidecar.KeyPurpose
-	70, // 18: urnetwork.sidecar.KeyRegister.key_webauthn:type_name -> urnetwork.sidecar.WebAuthnEvidence
-	65, // 19: urnetwork.sidecar.KeyRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 20: urnetwork.sidecar.Delegation.header:type_name -> urnetwork.sidecar.StatementHeader
-	71, // 21: urnetwork.sidecar.Delegation.forward:type_name -> urnetwork.sidecar.ForwardScope
-	65, // 22: urnetwork.sidecar.DelegationRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	72, // 23: urnetwork.sidecar.AuthKeyBundle.head:type_name -> urnetwork.sidecar.AuthPin
+	66, // 12: urnetwork.sidecar.RecoveryBind.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 13: urnetwork.sidecar.RecoveryRebind.header:type_name -> urnetwork.sidecar.StatementHeader
+	68, // 14: urnetwork.sidecar.RecoveryRebind.reason:type_name -> urnetwork.sidecar.RecoveryRebindReason
+	66, // 15: urnetwork.sidecar.KeyRegister.header:type_name -> urnetwork.sidecar.StatementHeader
+	69, // 16: urnetwork.sidecar.KeyRegister.alg:type_name -> urnetwork.sidecar.KeyAlg
+	70, // 17: urnetwork.sidecar.KeyRegister.purpose:type_name -> urnetwork.sidecar.KeyPurpose
+	71, // 18: urnetwork.sidecar.KeyRegister.key_webauthn:type_name -> urnetwork.sidecar.WebAuthnEvidence
+	66, // 19: urnetwork.sidecar.KeyRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 20: urnetwork.sidecar.Delegation.header:type_name -> urnetwork.sidecar.StatementHeader
+	72, // 21: urnetwork.sidecar.Delegation.forward:type_name -> urnetwork.sidecar.ForwardScope
+	66, // 22: urnetwork.sidecar.DelegationRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	73, // 23: urnetwork.sidecar.AuthKeyBundle.head:type_name -> urnetwork.sidecar.AuthPin
 	6,  // 24: urnetwork.sidecar.ServiceDirectorySettings.runs:type_name -> urnetwork.sidecar.DirectoryRunsMode
 	7,  // 25: urnetwork.sidecar.ServiceDirectorySettings.workers:type_name -> urnetwork.sidecar.DirectoryWorkersMode
 	2,  // 26: urnetwork.sidecar.ServiceSettings.team_mail:type_name -> urnetwork.sidecar.TeamMailMode
 	3,  // 27: urnetwork.sidecar.ServiceSettings.self_admit:type_name -> urnetwork.sidecar.SelfAdmitMode
 	30, // 28: urnetwork.sidecar.ServiceSettings.directory:type_name -> urnetwork.sidecar.ServiceDirectorySettings
 	8,  // 29: urnetwork.sidecar.ServiceSettings.record_cost:type_name -> urnetwork.sidecar.RecordCostMode
-	73, // 30: urnetwork.sidecar.ServiceSettings.team_scopes:type_name -> urnetwork.sidecar.TeamScopeRow
+	74, // 30: urnetwork.sidecar.ServiceSettings.team_scopes:type_name -> urnetwork.sidecar.TeamScopeRow
 	4,  // 31: urnetwork.sidecar.ServiceSettings.go_apps:type_name -> urnetwork.sidecar.GoAppsMode
 	5,  // 32: urnetwork.sidecar.ServiceSettings.direct_links:type_name -> urnetwork.sidecar.DirectLinksMode
-	9,  // 33: urnetwork.sidecar.VersioningRule.versioning:type_name -> urnetwork.sidecar.VersioningMode
-	32, // 34: urnetwork.sidecar.VersioningRules.rules:type_name -> urnetwork.sidecar.VersioningRule
-	65, // 35: urnetwork.sidecar.AuthorityProposal.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 36: urnetwork.sidecar.AuthorityCosign.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 37: urnetwork.sidecar.RecoveryVeto.header:type_name -> urnetwork.sidecar.StatementHeader
-	38, // 38: urnetwork.sidecar.ConfigFold.records:type_name -> urnetwork.sidecar.ConfigRecord
-	41, // 39: urnetwork.sidecar.ConfigNameTable.names:type_name -> urnetwork.sidecar.ConfigName
-	42, // 40: urnetwork.sidecar.ConfigNameTable.auth_keys:type_name -> urnetwork.sidecar.ConfigAuthKeyName
-	43, // 41: urnetwork.sidecar.ConfigNameTable.repos:type_name -> urnetwork.sidecar.ConfigRepoName
-	45, // 42: urnetwork.sidecar.ConfigAtomTable.atoms:type_name -> urnetwork.sidecar.ConfigAtomName
-	47, // 43: urnetwork.sidecar.ConfigRuleTable.rules:type_name -> urnetwork.sidecar.ConfigRuleId
-	49, // 44: urnetwork.sidecar.ConfigLabelTable.labels:type_name -> urnetwork.sidecar.ConfigRepoLabel
-	51, // 45: urnetwork.sidecar.ConfigResolution.members:type_name -> urnetwork.sidecar.ConfigMemberResolution
-	52, // 46: urnetwork.sidecar.ConfigResolution.networks:type_name -> urnetwork.sidecar.ConfigNetworkResolution
-	53, // 47: urnetwork.sidecar.ConfigResolution.clients:type_name -> urnetwork.sidecar.ConfigClientResolution
-	55, // 48: urnetwork.sidecar.BridgeLedgerManifest.files:type_name -> urnetwork.sidecar.BridgeLedgerFile
-	57, // 49: urnetwork.sidecar.BridgeLedgerAddresses.rows:type_name -> urnetwork.sidecar.BridgeLedgerAddressRow
-	59, // 50: urnetwork.sidecar.BridgeLedgerRules.rows:type_name -> urnetwork.sidecar.BridgeLedgerRuleRow
-	10, // 51: urnetwork.sidecar.BridgeLedgerRuleRow.disposition:type_name -> urnetwork.sidecar.BridgeLedgerDisposition
-	74, // 52: urnetwork.sidecar.BridgeLedgerRuleRow.route:type_name -> urnetwork.sidecar.BridgeRouteBody
-	75, // 53: urnetwork.sidecar.BridgeLedgerRuleRow.map:type_name -> urnetwork.sidecar.BridgeMapBody
-	76, // 54: urnetwork.sidecar.BridgeLedgerRuleRow.withdraw_mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
-	61, // 55: urnetwork.sidecar.BridgeLedgerEgressSpecs.rows:type_name -> urnetwork.sidecar.BridgeLedgerEgressRow
-	77, // 56: urnetwork.sidecar.BridgeLedgerEgressRow.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
-	63, // 57: urnetwork.sidecar.BridgeLedgerAliases.rows:type_name -> urnetwork.sidecar.BridgeLedgerAliasRow
-	78, // 58: urnetwork.sidecar.BridgeLedgerAliasRow.body:type_name -> urnetwork.sidecar.BridgeAliasBody
-	11, // 59: urnetwork.sidecar.MemberAct.kind:type_name -> urnetwork.sidecar.MemberActKind
-	60, // [60:60] is the sub-list for method output_type
-	60, // [60:60] is the sub-list for method input_type
-	60, // [60:60] is the sub-list for extension type_name
-	60, // [60:60] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	32, // 33: urnetwork.sidecar.ServiceSettings.time_zone:type_name -> urnetwork.sidecar.NetworkTimeZone
+	9,  // 34: urnetwork.sidecar.VersioningRule.versioning:type_name -> urnetwork.sidecar.VersioningMode
+	33, // 35: urnetwork.sidecar.VersioningRules.rules:type_name -> urnetwork.sidecar.VersioningRule
+	66, // 36: urnetwork.sidecar.AuthorityProposal.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 37: urnetwork.sidecar.AuthorityCosign.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 38: urnetwork.sidecar.RecoveryVeto.header:type_name -> urnetwork.sidecar.StatementHeader
+	39, // 39: urnetwork.sidecar.ConfigFold.records:type_name -> urnetwork.sidecar.ConfigRecord
+	42, // 40: urnetwork.sidecar.ConfigNameTable.names:type_name -> urnetwork.sidecar.ConfigName
+	43, // 41: urnetwork.sidecar.ConfigNameTable.auth_keys:type_name -> urnetwork.sidecar.ConfigAuthKeyName
+	44, // 42: urnetwork.sidecar.ConfigNameTable.repos:type_name -> urnetwork.sidecar.ConfigRepoName
+	46, // 43: urnetwork.sidecar.ConfigAtomTable.atoms:type_name -> urnetwork.sidecar.ConfigAtomName
+	48, // 44: urnetwork.sidecar.ConfigRuleTable.rules:type_name -> urnetwork.sidecar.ConfigRuleId
+	50, // 45: urnetwork.sidecar.ConfigLabelTable.labels:type_name -> urnetwork.sidecar.ConfigRepoLabel
+	52, // 46: urnetwork.sidecar.ConfigResolution.members:type_name -> urnetwork.sidecar.ConfigMemberResolution
+	53, // 47: urnetwork.sidecar.ConfigResolution.networks:type_name -> urnetwork.sidecar.ConfigNetworkResolution
+	54, // 48: urnetwork.sidecar.ConfigResolution.clients:type_name -> urnetwork.sidecar.ConfigClientResolution
+	56, // 49: urnetwork.sidecar.BridgeLedgerManifest.files:type_name -> urnetwork.sidecar.BridgeLedgerFile
+	58, // 50: urnetwork.sidecar.BridgeLedgerAddresses.rows:type_name -> urnetwork.sidecar.BridgeLedgerAddressRow
+	60, // 51: urnetwork.sidecar.BridgeLedgerRules.rows:type_name -> urnetwork.sidecar.BridgeLedgerRuleRow
+	10, // 52: urnetwork.sidecar.BridgeLedgerRuleRow.disposition:type_name -> urnetwork.sidecar.BridgeLedgerDisposition
+	75, // 53: urnetwork.sidecar.BridgeLedgerRuleRow.route:type_name -> urnetwork.sidecar.BridgeRouteBody
+	76, // 54: urnetwork.sidecar.BridgeLedgerRuleRow.map:type_name -> urnetwork.sidecar.BridgeMapBody
+	77, // 55: urnetwork.sidecar.BridgeLedgerRuleRow.withdraw_mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
+	62, // 56: urnetwork.sidecar.BridgeLedgerEgressSpecs.rows:type_name -> urnetwork.sidecar.BridgeLedgerEgressRow
+	78, // 57: urnetwork.sidecar.BridgeLedgerEgressRow.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
+	64, // 58: urnetwork.sidecar.BridgeLedgerAliases.rows:type_name -> urnetwork.sidecar.BridgeLedgerAliasRow
+	79, // 59: urnetwork.sidecar.BridgeLedgerAliasRow.body:type_name -> urnetwork.sidecar.BridgeAliasBody
+	11, // 60: urnetwork.sidecar.MemberAct.kind:type_name -> urnetwork.sidecar.MemberActKind
+	61, // [61:61] is the sub-list for method output_type
+	61, // [61:61] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_protocol_config_proto_init() }
@@ -4941,7 +5009,7 @@ func file_protocol_config_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_config_proto_rawDesc), len(file_protocol_config_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   53,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

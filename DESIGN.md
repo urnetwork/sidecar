@@ -8376,6 +8376,12 @@ message ServiceSettings {              // a head's record, with no header
                                        //   policy's `roles` (§8.5) with RoleRights (§7.5)
   GoAppsMode go_apps = 14;             // on (DESIGN-COMPUTE.md §58.6; CO-201)
   DirectLinksMode direct_links = 15;   // on: two devices of the network reach each other directly (D-PROTO-10)
+  NetworkTimeZone time_zone = 16;      // the zone of every time that a person or a model reads (CO-265); none until a
+                                       //   device sets it. It compiles into no row, so no server learns it
+}
+message NetworkTimeZone {
+  string name = 1;                     // an IANA name, such as America/Chicago
+  int64 set_at_ms = 2;                 // since when, by the clock of the device that set it
 }
 message ServiceDirectorySettings { DirectoryRunsMode runs = 1; DirectoryWorkersMode workers = 2; }
 enum TeamMailMode {                    // zero reads as indexers (Settings fields; owner decision 304)

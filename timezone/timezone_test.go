@@ -33,7 +33,7 @@ func TestEveryNameHasItsZone(t *testing.T) {
 		t.Fatalf("%d names", len(Names()))
 	}
 	for _, name := range Names() {
-		if resolved, ok := Resolve(strings.ToLower(name)); !IsName(name) || !ok || resolved != name {
+		if resolved, ok := Resolve(strings.ToLower(name)); !isName(name) || !ok || resolved != name {
 			t.Errorf("%s resolves to %q", name, resolved)
 		}
 		if zone := mustLoad(t, name); zone.String() != name {
@@ -83,8 +83,7 @@ func TestANameThatIsNoZoneHasNoLocation(t *testing.T) {
 			t.Errorf("%q: %v, %v", name, zone, err)
 		}
 	}
-	// a name that a later release may know
-	if !IsName("America/Port-au-Prince") || !IsName("Etc/GMT+6") || !IsName("Mars/Olympus") || IsName("America/New York") || IsName("a/../b") {
+	if !isName("America/Port-au-Prince") || !isName("Etc/GMT+6") || !isName("Mars/Olympus") || isName("America/New York") || isName("a/../b") {
 		t.Error("the form of a name")
 	}
 }

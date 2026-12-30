@@ -48,8 +48,8 @@ func fold(name string) string {
 	return strings.ToLower(strings.Join(strings.FieldsFunc(name, func(c rune) bool { return c == ' ' || c == '_' || c == '\t' || c == '\n' }), "_"))
 }
 
-// Whether a text has the form of a zone's name. It says nothing of whether there is one: a later release may know it.
-func IsName(name string) bool {
+// Whether a text has the form of a zone's name.
+func isName(name string) bool {
 	if name == "" || nameMaxByteCount < len(name) || name[0] == '/' || strings.Contains(name, "..") {
 		return false
 	}
@@ -72,7 +72,7 @@ func Load(name string) (*time.Location, error) {
 	if zone, ok := loaded.Load(name); ok {
 		return zone.(*time.Location), nil
 	}
-	if !IsName(name) || strings.EqualFold(name, "local") {
+	if !isName(name) || strings.EqualFold(name, "local") {
 		return nil, ErrUnknown
 	}
 	zone, err := time.LoadLocation(name)
