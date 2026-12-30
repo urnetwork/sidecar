@@ -19,10 +19,14 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A network as mail's tests have it, and whether its plan is paid.
+// A network as mail's tests have it, and whether its plan is paid, as the device heard last.
 type evsEndedRepoTestWorld struct {
 	*mailReposTestWorld
 	paid bool
+	// what api says when it is asked anew, nil for the same
+	answer func() (paid bool, err error)
+	// how often it was
+	asked int
 }
 
 func newEvsEndedRepoTestWorld(t *testing.T) *evsEndedRepoTestWorld {
@@ -42,6 +46,17 @@ func (self *evsEndedRepoTestWorld) take(sidecarId Id, repoId Id) error {
 				return errEvsEndedRepoWaits
 			}
 			return nil
+		},
+		ask: func() error {
+			self.asked += 1
+			if self.answer == nil {
+				return nil
+			}
+			paid, err := self.answer()
+			if err == nil {
+				self.paid = paid
+			}
+			return err
 		},
 	}
 	return taker.take(self.t.Context(), sidecarId, repoId)
@@ -120,6 +135,42 @@ func TestEvsEndedReposAfterPayingAgain(t *testing.T) {
 			t.Fatalf("no new %s repo stands", kind)
 		}
 	}
+}
+
+// A device that heard nothing since the plan ended still has the answer of the time when it was paid. It asks api before it
+// files anything, and files nothing where nobody pays, or where api doesn't answer.
+func TestEvsEndedRepoAsksWhoPaysNow(t *testing.T) {
+	world := newEvsEndedRepoTestWorld(t)
+	_, device := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	world.rebuild()
+	repoId := world.begin(device, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.setEvsState(repoId, protocol.EvsRepoState_EVS_REPO_SHREDDED)
+	filed := len(world.filedTypes())
+
+	unanswered := errors.New("synthetic")
+	world.answer = func() (bool, error) { return false, unanswered }
+	if err := world.take(device, repoId); !errors.Is(err, errEvsEndedRepoWaits) || !errors.Is(err, unanswered) {
+		t.Fatalf("while api doesn't answer: %v", err)
+	}
+	world.answer = func() (bool, error) { return false, nil }
+	if err := world.take(device, repoId); !errors.Is(err, errEvsEndedRepoWaits) {
+		t.Fatalf("by an answer from before the plan's end: %v", err)
+	}
+	world.requireFiled(filed, "while nobody pays")
+
+	// told that nobody pays, it asks no more: the next answer begins the next look
+	asked := world.asked
+	if err := world.take(device, repoId); !errors.Is(err, errEvsEndedRepoWaits) || world.asked != asked {
+		t.Fatalf("while nobody pays, by the newest answer: %v, asked %d times", err, world.asked-asked)
+	}
+	world.paid, world.answer = true, func() (bool, error) { return true, nil }
+	if err := world.take(device, NewEvsRepoId()); err != nil || world.asked != asked {
+		t.Fatalf("a repo that the log doesn't name: %v, asked %d times", err, world.asked-asked)
+	}
+	if err := world.take(device, repoId); err != nil {
+		t.Fatal(err)
+	}
+	world.requireFiled(filed+1, "once somebody pays again")
 }
 
 // Nothing but evs's word that the repo is gone for good takes it out of the log, given again right before the statement.
@@ -210,7 +261,8 @@ func TestEvsEndedRepoTakenByAnotherDeviceMeanwhile(t *testing.T) {
 	world.setEvsState(repoId, protocol.EvsRepoState_EVS_REPO_SHREDDED)
 	refused := errors.New("synthetic")
 	taker := &evsEndedRepoTaker{
-		state: func() (*AclState, error) { return world.state(), nil }, client: func() *EvsClient { return world.handles }, stands: func() error { return nil },
+		state: func() (*AclState, error) { return world.state(), nil }, client: func() *EvsClient { return world.handles },
+		stands: func() error { return nil }, ask: func() error { return nil },
 	}
 	world.handles.args.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error { return refused }
 	if err := taker.take(t.Context(), device, repoId); !errors.Is(err, refused) {
