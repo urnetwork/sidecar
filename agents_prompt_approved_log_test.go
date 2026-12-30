@@ -9,9 +9,12 @@
 package sidecar_test
 
 import (
+	"crypto/sha256"
 	"errors"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -26,10 +29,18 @@ func TestTheVaultProvesThePersonsYesToAPrompt(t *testing.T) {
 	// a prompt that the laptop asked about, and the message that its use sends
 	ask := func(text string) (*sidecar.StoredApprovalRequest, *sidecar.AgentMessageRead) {
 		t.Helper()
+		send := &protocol.SendFields{TargetAgent: "builder", TargetAgentId: agentId.Bytes(), Text: text}
+		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(send)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodySha256 := sha256.Sum256(body)
 		action, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
-			Kind: uint32(sidecar.SidecarActionTaintedSend), BodySha256: make([]byte, 32), Subject: receiver.Bytes(), Tool: sidecar.HarnessToolAgentPrompt,
-			Send:         &protocol.SendFields{TargetAgent: "builder", TargetAgentId: agentId.Bytes(), Text: text},
+			Kind: uint32(sidecar.SidecarActionTaintedSend), BodySha256: bodySha256[:], Subject: receiver.Bytes(), Tool: sidecar.HarnessToolAgentPrompt,
+			Send:         send,
 			TaintReasons: []string{"mail"},
+			// asked only since the run is tainted, by no rule of the action's own (AgentsClient.TaintedSendRequest)
+			Auto: &protocol.AutoFields{Basis: 1},
 		})
 		if err != nil {
 			t.Fatal(err)
