@@ -115,7 +115,7 @@ func harnessNewFolderNote(ctx context.Context, workspace *harnessWorkspace, held
 	if len(paths) == 0 {
 		return ""
 	}
-	return ". " + folder + " is a new folder of your workspace, and not your person's " + strings.Join(paths[:min(len(paths), harnessNetworkNearestCount)], " or ")
+	return folder + " is a new folder of your workspace, and not your person's " + strings.Join(paths[:min(len(paths), harnessNetworkNearestCount)], " or ")
 }
 
 // The paths of the network that the session's tools have shown and that end with name.

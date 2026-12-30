@@ -306,7 +306,7 @@ func TestShellFolderIsTheWorkspaceOfEachTool(t *testing.T) {
 	harnessAwaitIdle(t, agent)
 	made := world.router.made()
 	for id, want := range map[string]string{
-		"write": "Successfully wrote", "edit": "Successfully", "read": "shade\nlamp", "ls": "a.txt", "root": "lamp/", "grep": "shade",
+		"write": "[sidecar] new lamp/", "edit": "[sidecar] changed lamp/", "read": "shade\nlamp", "ls": "a.txt", "root": "lamp/", "grep": "shade",
 		"commit": "(root-commit)", "log": " first", "inner": "fatal: cannot change to 'lamp/src': No such file or directory", "git": "only git writes", "out": "a .. component",
 	} {
 		if text := testHarnessAskToolText(t, made[len(made)-1], id); !strings.Contains(text, want) {

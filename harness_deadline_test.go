@@ -291,7 +291,7 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 	if err != nil || len(calls[4].Tools) != 0 || !strings.Contains(string(check), "Grade the result.") || !strings.Contains(string(check), "report.json") {
 		t.Fatalf("unexpected first-pass check %s, %v", check, err)
 	}
-	if result := testHarnessAskToolText(t, calls[6], "write-index"); !strings.Contains(result, "Successfully wrote") {
+	if result := testHarnessAskToolText(t, calls[6], "write-index"); !strings.Contains(result, "[sidecar] new ") {
 		t.Fatalf("index write failed: %s", result)
 	}
 	green, later := 0, 0
