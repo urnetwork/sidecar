@@ -68,8 +68,8 @@ func (self *helper) clearLeft() {
 			// its run lives
 			continue
 		}
-		// the group daemon may write to /var/run too: a file that isn't this account's own, root's, is no run's
-		if info := (unix.Stat_t{}); unix.Fstat(int(left.Fd()), &info) != nil || info.Uid != uint32(os.Geteuid()) {
+		// the group daemon may write to /var/run too: a file that isn't root's is no run's
+		if info := (unix.Stat_t{}); unix.Fstat(int(left.Fd()), &info) != nil || info.Uid != self.root {
 			left.Close()
 			continue
 		}

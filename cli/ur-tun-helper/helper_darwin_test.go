@@ -110,7 +110,10 @@ func testHeld(to string, gateway string, index int, flags int) heldRoute {
 
 func newTestHelper(t *testing.T, kernel *testKernel) *helper {
 	// the test is no ur that we signed
-	return &helper{uid: uint32(os.Getuid()), ownBuild: true, kernel: kernel, runDirectory: t.TempDir(), namesDirectory: t.TempDir()}
+	return &helper{
+		uid: uint32(os.Getuid()), ownBuild: true, root: uint32(os.Getuid()), kernel: kernel,
+		runDirectory: t.TempDir(), namesDirectory: t.TempDir(),
+	}
 }
 
 // ur's end of a helper's connection, and what serve ended with.
@@ -600,7 +603,9 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	requireNothingLeft(t, helper, before)
 }
 
-// Wi-Fi that goes off and on again takes the routes by it along, those of ours too, and the tunnel's own stay.
+// The root cause of a resolver that nobody reached once an interface had been down: the kernel deletes the routes by its
+// address then (xnu's rip_ctlinput, PRC_IFDOWN), ours among them, and with the same network back the helper compared what
+// is wanted with its own memory alone. What the table no longer has goes on again.
 func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 	kernel := newTestKernel()
 	before := slices.Clone(kernel.held)
@@ -614,6 +619,9 @@ func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 		t.Fatalf("%+v, on: %v", done, kernel.held)
 	}
 	kernel.held = slices.DeleteFunc(kernel.held, way)
+	// a cached route reads the same but for its flags, and is not it
+	kernel.held = append(kernel.held, testHeld("198.51.100.53/32", "192.0.2.1", 4, unix.RTF_WASCLONED))
+	before = append(before, kernel.held[len(kernel.held)-1])
 	kernel.asked = nil
 	if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || done.LeftCount != 0 || done.FailedCount != 0 {
 		t.Fatalf("%+v", done)
@@ -721,6 +729,33 @@ func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal("another person's name went")
+	}
+}
+
+// The root cause of a route that anybody in the group daemon could have had root take off: a file in /var/run named as a
+// run's, that no run wrote. Only one that root owns names anything.
+func TestPlantedFileTakesNoRouteOff(t *testing.T) {
+	kernel := newTestKernel()
+	before := slices.Clone(kernel.held)
+	helper := newTestHelper(t, kernel)
+	planted := helper.leftPath(strconv.Itoa(int(helper.uid)) + ".77")
+	if err := os.WriteFile(planted, []byte(`[{"to":"0.0.0.0/0","gateway":"192.0.2.1","index":4}]`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// the test can't give the file to another account, so it takes itself for one
+	helper.root += 1
+	helper.clearLeft()
+	if !slices.Equal(kernel.held, before) || 0 < len(kernel.asked) {
+		t.Fatalf("asked %q, on: %v", kernel.asked, kernel.held)
+	}
+	if _, err := os.Stat(planted); err != nil {
+		t.Fatal("another account's file went")
+	}
+	// the very same file as root's own is what a dead run left
+	helper.root -= 1
+	helper.clearLeft()
+	if !slices.Equal(kernel.asked, []string{"-0.0.0.0/0"}) {
+		t.Fatalf("asked %q", kernel.asked)
 	}
 }
 

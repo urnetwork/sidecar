@@ -232,7 +232,7 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute) (int, []route) {
 	}
 	for _, route := range wanted {
 		ours := slices.Contains(on, route)
-		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.route == route }) {
+		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.route == route && other.usable() }) {
 			continue
 		}
 		err := self.helper.kernel.route(route, true)

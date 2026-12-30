@@ -87,7 +87,9 @@ func run(args []string) error {
 type helper struct {
 	uid uint32
 	// Whether any program of that account may call.
-	ownBuild       bool
+	ownBuild bool
+	// Whose files this program's are, 0.
+	root           uint32
 	kernel         kernel
 	runDirectory   string
 	namesDirectory string
