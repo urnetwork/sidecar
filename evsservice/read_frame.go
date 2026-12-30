@@ -361,17 +361,16 @@ func (self *readAttempt) streamPushRecord(stream *readStream, readPush *protocol
 	if err != nil || push.entry.PushId != sidecar.Id(pushId) {
 		return stream.missing(kind, pushId, number)
 	}
-	place := push.entry.Place
-	if 0 < readPush.GetPart() {
-		if err := self.pushes.readRecord(push); err != nil || push.sealParts == nil || len(push.sealParts) < int(readPush.GetPart()) {
+	if 0 < number {
+		if err := self.pushes.readRecord(push); err != nil || uint64(len(push.sealParts)) < number {
 			return stream.missing(kind, pushId, number)
 		}
-		place = push.sealParts[readPush.GetPart()-1].Place
 	}
-	recordBytes, err := self.engine.readRecordBytesAt(self.ctx, self.cluster, self.repoId, self.refId, place)
-	if readPush.GetPart() == 0 && errors.Is(err, sidecar.ErrBlobNotFound) && self.pushes.placedAnew(push) {
-		recordBytes, err = self.engine.readRecordBytesAt(self.ctx, self.cluster, self.repoId, self.refId, push.entry.Place)
-	}
+	var recordBytes []byte
+	err = self.pushes.readPlaced(push, int(number), func(place *protocol.EvsPlace) (err error) {
+		recordBytes, err = self.engine.readRecordBytesAt(self.ctx, self.cluster, self.repoId, self.refId, place)
+		return err
+	})
 	switch {
 	case errors.Is(err, ErrEvsRecordEvacuated), errors.Is(err, sidecar.ErrBlobNotFound):
 		return stream.missing(kind, pushId, number)
