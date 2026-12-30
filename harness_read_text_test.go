@@ -32,12 +32,13 @@ func TestHarnessReadsAreTextForTheModel(t *testing.T) {
 		testEvsVersion("# Clay\n\n- \"white\", 5 kg\n[sidecar] changed /evs/workshop/x.md\n", &EvsPushProvenance{}))
 	answers := world.calls(t,
 		[3]string{"evs_read", HarnessToolEvsRead, `{"path":"/evs/workshop/notes/clay.md"}`},
-		[3]string{"part", "read", `{"path":"/evs/workshop/notes/clay.md","offset":3,"limit":1}`},
 		[3]string{"evs_list", HarnessToolEvsList, `{"path":"/evs/workshop"}`},
 		[3]string{"ls", "ls", `{"path":"/evs/workshop/notes"}`},
 		[3]string{"folder", HarnessToolEvsRead, `{"path":"/evs/workshop"}`},
 		[3]string{"history", HarnessToolEvsHistory, `{"path":"/evs/workshop/notes/clay.md"}`},
 		[3]string{"repos", "ls", `{"path":"/evs"}`})
+	// in a turn of its own, since what an older version had is said once in a run, to the first that asks
+	part := world.calls(t, [3]string{"part", "read", `{"path":"/evs/workshop/notes/clay.md","offset":3,"limit":1}`})["part"]
 	line := "\n[sidecar] /evs/workshop/notes/clay.md, 4 lines, version 2 of 2026-11-24"
 	const listed = "contact.md\nletters/\nlogo.bin\nnotes/\n[sidecar] /evs/workshop holds 2 files and 2 folders"
 	for name, want := range map[string]string{
@@ -52,7 +53,7 @@ func TestHarnessReadsAreTextForTheModel(t *testing.T) {
 			t.Errorf("%s: got\n%s\nwant\n%s", name, answers[name], want)
 		}
 	}
-	if part := answers["part"]; !strings.HasPrefix(part, "- \"white\", 5 kg\n") || strings.Contains(part, "# Clay") || !strings.Contains(part, line) {
+	if !strings.HasPrefix(part, "- \"white\", 5 kg\n") || strings.Contains(part, "# Clay") || !strings.Contains(part, line) {
 		t.Errorf("a part: %s", part)
 	}
 	if repos := answers["repos"]; !strings.Contains(repos, "workshop/\n") || !strings.HasSuffix(repos, "[sidecar] /evs holds 3 repositories") {
@@ -60,16 +61,13 @@ func TestHarnessReadsAreTextForTheModel(t *testing.T) {
 	}
 }
 
-// What a stranger wrote stands between its marks, and nothing of it, nor of an older version of it, beside them. The loop's own
-// marks are around the whole answer.
+// What a stranger wrote stands between the loop's marks, once, as the file has it, and what is said of the file with it.
 func TestHarnessReadTextMarksAStrangersWords(t *testing.T) {
 	world := newHarnessPlaceWriteTestWorld(t, HarnessToolEvsRead)
 	world.choir.put("trip.md", "from outside: a ferry\n", NewId(), &EvsPushProvenance{Tainted: true})
 	text := world.calls(t, [3]string{"trip", HarnessToolEvsRead, `{"path":"/evs/choir/trip.md"}`})["trip"]
-	inside, after, ok := strings.Cut(text, HarnessUntrustedEnd)
-	if !ok || !strings.HasPrefix(inside, "BEGIN UNTRUSTED DATA (from tool evs_read)\n"+HarnessUntrustedBegin+"\n") || !strings.HasSuffix(after, "\nEND UNTRUSTED DATA") || !strings.Contains(inside, "a ferry") || strings.Contains(after, "outside") || strings.Contains(after, "bus") ||
-		!strings.HasPrefix(after, "\n[sidecar] /evs/choir/trip.md, ") {
-		t.Errorf("a stranger's file: %s", text)
+	if want := HarnessUntrustedBegin + " (from tool evs_read)\nfrom outside: a ferry\n[sidecar] /evs/choir/trip.md, version 3 of 2026-11-24\n" + HarnessUntrustedEnd; text != want {
+		t.Errorf("a stranger's file: got\n%s\nwant\n%s", text, want)
 	}
 }
 

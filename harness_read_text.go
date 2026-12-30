@@ -71,6 +71,10 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 			return result.Text
 		}
 		text, notes, guidance = out.Content, self.fileNotes(ctx, call, out), out.Guidance
+		if result.Trust == HarnessToolUntrusted {
+			// the loop's own marks are around the whole of it, and leave none standing inside
+			text = harnessWithoutMarks(text)
+		}
 	}
 	parts := []string{}
 	for _, part := range []string{harnessQuoteOwnLines(text), harnessOwnLines(notes)} {

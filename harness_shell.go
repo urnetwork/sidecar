@@ -408,7 +408,7 @@ func harnessScriptFile(result *HarnessToolResult) (content string, guidance stri
 	if json.Unmarshal([]byte(result.Text), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil {
 		return "", "", false
 	}
-	content = strings.TrimSuffix(strings.TrimPrefix(out.Content, HarnessUntrustedBegin+"\n"), "\n"+HarnessUntrustedEnd)
+	content = harnessWithoutMarks(out.Content)
 	if envelope.MarkerBroken || out.Encoding != "utf-8" || out.State != "kept" || uint64(len(content)) != out.Size {
 		return "", "", false
 	}
@@ -416,6 +416,15 @@ func harnessScriptFile(result *HarnessToolResult) (content string, guidance stri
 		guidance += "\n"
 	}
 	return content, guidance, true
+}
+
+// A file's text without the marks that its tool put around a stranger's.
+func harnessWithoutMarks(content string) string {
+	inside, isMarked := strings.CutPrefix(content, HarnessUntrustedBegin+"\n")
+	if inside, isClosed := strings.CutSuffix(inside, "\n"+HarnessUntrustedEnd); isMarked && isClosed {
+		return inside
+	}
+	return content
 }
 
 // What evs_history gave as text, with what each version changed as far as the run may see it as it stands. "" where the answer
