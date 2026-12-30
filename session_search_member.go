@@ -100,10 +100,10 @@ func (self *Sidecar) sessionMemberSearchAdmission(expectedNetworkId Id, expected
 		self.BoundGeneration() != generation.generation {
 		return sessionMemberSearchAdmission{}, false
 	}
-	if !self.memberReplicaLock.TryLock() {
+	if !self.memberReplicaLock.TryRLock() {
 		return sessionMemberSearchAdmission{}, false
 	}
-	defer self.memberReplicaLock.Unlock()
+	defer self.memberReplicaLock.RUnlock()
 	replica, _ := self.memberReplica.(*MemberReplica)
 	if replica == nil || replica.running != self || replica.ctx == nil || replica.activeIdentity() == nil {
 		return sessionMemberSearchAdmission{}, false

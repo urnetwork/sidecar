@@ -202,29 +202,42 @@ func (self *MemberReplica) Done() <-chan struct{} {
 	return self.ctx.Done()
 }
 
-// Returns the current replica and a signal for its next lifecycle or readiness change.
+// Returns the current replica and a signal for its next lifecycle or readiness change. The agents' upkeep looks at each
+// entry of the network's log and the daemon at each call, so a watch shares the replica with the checks beside it, which
+// find no vault client while the lock is held alone (installedDaemonApprovalEvs).
 func (self *Sidecar) WatchMemberReplica() (*MemberReplica, <-chan struct{}) {
-	self.memberReplicaLock.Lock()
-	defer self.memberReplicaLock.Unlock()
-	if self.memberReplicaWake == nil {
-		self.memberReplicaWake = make(chan struct{})
-	}
+	self.memberReplicaLock.RLock()
+	defer self.memberReplicaLock.RUnlock()
+	// the signal first, so a change after the look closes it
+	changed := self.memberReplicaSignal()
 	replica, _ := self.memberReplica.(*MemberReplica)
 	if replica != nil && replica.ctx.Err() != nil {
 		replica = nil
 	}
-	return replica, self.memberReplicaWake
+	return replica, changed
+}
+
+// The channel that the replica's next change closes. The caller holds memberReplicaLock, as a reader or alone.
+func (self *Sidecar) memberReplicaSignal() <-chan struct{} {
+	self.memberReplicaWakeLock.Lock()
+	defer self.memberReplicaWakeLock.Unlock()
+	if self.memberReplicaWake == nil {
+		self.memberReplicaWake = make(chan struct{})
+	}
+	return self.memberReplicaWake
 }
 
 // Wakes observers to check the current replica and its readiness.
 func (self *Sidecar) memberReplicaChanged() {
-	self.memberReplicaLock.Lock()
-	defer self.memberReplicaLock.Unlock()
+	self.memberReplicaLock.RLock()
+	defer self.memberReplicaLock.RUnlock()
 	self.notifyMemberReplicaWithLock()
 }
 
-// Signals the current watchers and clears their channel while holding the replica lock.
+// Signals the current watchers and clears their channel. The caller holds the replica lock, as a reader or alone.
 func (self *Sidecar) notifyMemberReplicaWithLock() {
+	self.memberReplicaWakeLock.Lock()
+	defer self.memberReplicaWakeLock.Unlock()
 	if self.memberReplicaWake != nil {
 		close(self.memberReplicaWake)
 		self.memberReplicaWake = nil

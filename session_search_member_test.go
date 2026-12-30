@@ -26,6 +26,13 @@ func TestSessionSearchForMemberUsesTheSignedVault(t *testing.T) {
 		result.Incomplete != nil || strings.Contains(answer, "held fixture text") {
 		t.Fatalf("the admitted search returned %q, %v", answer, err)
 	}
+	// what only looks at the replica beside it is no reason to refuse it
+	world.core.memberReplicaLock.RLock()
+	beside, err := world.search(world.net.ownerMemberId)
+	world.core.memberReplicaLock.RUnlock()
+	if err != nil || beside != answer {
+		t.Fatalf("a search beside a look at the replica returned %q, %v", beside, err)
+	}
 	if answer, err := world.search(world.otherMemberId); answer != "" || !errors.Is(err, errSessionSearchVault) {
 		t.Fatalf("a different member's search returned %q, %v", answer, err)
 	}
