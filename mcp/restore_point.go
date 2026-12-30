@@ -371,7 +371,8 @@ func (self *RestorePoints) withoutFilters(ctx context.Context, dir string) ([]st
 	seen := map[string]bool{}
 	for _, key := range strings.Split(string(output), "\x00") {
 		end := strings.LastIndexByte(key, '.')
-		if end <= len("filter.") || seen[key[:end]] {
+		if end < len("filter.") || seen[key[:end]] {
+			// a key of no filter, filter.<key>, or a filter named before; one whose name is empty is filter..<key>
 			continue
 		}
 		filter := key[:end]

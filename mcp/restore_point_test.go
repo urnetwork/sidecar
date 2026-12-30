@@ -616,6 +616,10 @@ func TestRestorePointRunsNoFilter(t *testing.T) {
 			env.write(".git/info/attributes", "committed.txt filter=pl.An.ted\n")
 			env.git("config", "filter.pl.An.ted.clean", program)
 		}},
+		{name: "no name", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			env.write(".git/info/attributes", "committed.txt filter=\n")
+			env.git("config", "filter..clean", program)
+		}},
 		{name: "a name that no option holds", path: "committed.txt", refused: true, plant: func(env *restoreTestEnv, program string) {
 			env.write(".git/info/attributes", "committed.txt filter=pl=anted\n")
 			env.git("config", "filter.pl=anted.clean", program)
