@@ -15,8 +15,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
@@ -27,8 +29,10 @@ type testCalendarYes struct {
 	connections *testCalendarOauthConnections
 	links       *testCalendarToolLinks
 	transport   *sidecar.CalendarTransport
-	world       *sidecar.CalendarYesWorldForTest
-	callCount   int
+	// what the device's limit on calls a second counts by, which stands still between calls
+	clock     *sidecartest.FakeClock
+	world     *sidecar.CalendarYesWorldForTest
+	callCount int
 }
 
 // The calendars at a service whose definition says confirm.
@@ -36,7 +40,7 @@ func newTestCalendarYesLinks(t *testing.T, confirm sidecar.ServiceConfirmRule) *
 	t.Helper()
 	fake, _, clock := newTestCalendarGoogle(t)
 	ours, theirs := sidecar.NewId(), sidecar.NewId()
-	stand := &testCalendarYes{t: t, fake: fake, links: &testCalendarToolLinks{secrets: map[sidecar.Id]string{}},
+	stand := &testCalendarYes{t: t, fake: fake, clock: clock, links: &testCalendarToolLinks{secrets: map[sidecar.Id]string{}},
 		connections: &testCalendarOauthConnections{fake: fake, token: testCalendarGoogleToken, confirm: confirm,
 			account: &sidecar.CalendarConnectionAccount{Issuer: "https://accounts.google.example", Subject: "subject-1"},
 			connectionIdAccounts: map[sidecar.Id]*sidecar.CalendarConnectionAccount{
@@ -95,9 +99,15 @@ func (self *testCalendarYes) call(runId sidecar.Id, tool string, args string) *s
 	return &sidecar.CalendarYesCallForTest{RunId: runId, AgentId: sidecar.NewId(), CallId: fmt.Sprintf("call-%d", self.callCount), Tool: tool, Args: []byte(args)}
 }
 
-// Makes the call: what it answers for each event, and the request it waits on, if any.
+// Lets the second pass in which the device's earlier calls count, as it does between an agent's calls.
+func (self *testCalendarYes) nextSecond() {
+	self.clock.Advance(time.Second)
+}
+
+// Makes the call a second after the one before it: what it answers for each event, and the request it waits on, if any.
 func (self *testCalendarYes) write(call *sidecar.CalendarYesCallForTest) ([]string, sidecar.Id) {
 	self.t.Helper()
+	self.nextSecond()
 	result, err := self.world.Write(call)
 	if err != nil {
 		self.t.Fatal(err)
@@ -142,6 +152,7 @@ func (self *testCalendarYes) goes(what string, call *sidecar.CalendarYesCallForT
 func (self *testCalendarYes) refused(what string, call *sidecar.CalendarYesCallForTest) {
 	self.t.Helper()
 	requests, written := len(self.world.Requests()), self.written()
+	self.nextSecond()
 	if _, err := self.world.Write(call); !errors.Is(err, sidecar.ErrApprovalDenied) || len(self.world.Requests()) != requests || self.written() != written {
 		self.t.Fatalf("%s ended with %v, %d new requests and %d written", what, err, len(self.world.Requests())-requests, self.written()-written)
 	}
@@ -188,6 +199,7 @@ func TestCalendarSessionFirstChangeAsksOnce(t *testing.T) {
 	stand.goes("a change on another calendar of the account", stand.add(runId, "home", testCalendarYesEvent("Bath", 20, "")), sidecar.CalendarStateAdded)
 	stand.goes("a subagent's change", stand.add(stand.world.Run(runId), "home", testCalendarYesEvent("Walk", 17, "")), sidecar.CalendarStateAdded)
 
+	stand.nextSecond()
 	result, err := stand.world.Write(stand.add(runId, "work", testCalendarYesEvent("Nap", 14, "")))
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +209,7 @@ func TestCalendarSessionFirstChangeAsksOnce(t *testing.T) {
 	stand.goes("a removal", stand.call(runId, sidecar.CalendarToolDelete, `{"calendar":"work","items":[{"uid":"`+uid+`"}]}`), sidecar.CalendarStateDeleted)
 
 	other := stand.world.Run(sidecar.Id{})
+	stand.nextSecond()
 	listed, err := stand.world.List(other, []byte(`{"calendar":"work","start":"2026-12-15T00:00:00Z","end":"2026-12-16T00:00:00Z"}`))
 	if err != nil || !strings.Contains(listed.Text, "Lunch") {
 		t.Fatalf("the listing: %+v %v", listed, err)
