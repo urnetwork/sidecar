@@ -2203,6 +2203,7 @@ parentheses.
 | [SKL-19](#skl-19) | A tool does what it can | P1 | third pass, on M13a | package tests |
 | [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
 | [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
+| [SKL-22](#skl-22) | The network's time zone | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
 | [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
 | [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
@@ -2609,6 +2610,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
 | CO-267 | A tool shows what it changed, and a search in vain what is near | [SKL-21](#skl-21) |
 | CO-269 | A line of a table has its columns, and files that look alike say what sets them apart | [SKL-21](#skl-21) |
+| CO-265 | Times are in the network's time zone, never in UTC | [SKL-22](#skl-22) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23775,6 +23777,16 @@ model that caches by itself.
 **It holds when** — `edit`, `write`, `evs_write`, `evs_delete` and a script of `ur_bash` say in the same lines what each file held and holds, what a new file was made from, where a file moved, and which version is kept of one that was deleted or written over. A written table whose first row isn't a header, or that holds a header's words in a row, says so. A search that finds nothing names the files, the names or the words that are nearest, how many of the words they hold, and of how many files. Files of one name or the same columns that one script read or listed get a line each with their rows, first and last day and last change, and a line of a table that was printed without its header gets its columns. What the commands of a script print, their errors and exit codes stay the real ones to the byte. None of it names or counts a file that the caller may not read, or taints or marks a run; a stranger's text is left out of a run that isn't tainted, a credential of the daemon's never stands in it, and what the person hid is out of a text before a line of it is cut. Each stays within its lines and characters. A file that a script saves as it was gets no new version and counts towards no limit. An answer is text, what was printed first and as it is, and no line of a program or a file can pass for one of ours. `ur evs read` in a script prints the file's own bytes, so that an older version can be put back. What an earlier call of the run did is said where a later one looks for what was there, and nothing of another run's. Mail that isn't there or isn't ready is never taken for a mailbox without news.
 
 *In* tool_table_test.go, harness_changed_test.go, harness_near_test.go, harness_quiet_look_test.go, harness_shell_notes_test.go, harness_shell_text_test.go, harness_read_text_test.go, harness_versions_test.go, harness_run_memory_test.go, harness_rg_near_test.go, file_find_near_test.go: all. *In* bash/watch_test.go: all. *In* scriptevs/shell_test.go: `TestShellIsHeard`, `TestShellNamesACommandOnce`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestManyAtOnceAsksThePerson`. *In* harness_mail_test.go: `TestHarnessMailSaysWhyThereIsNone`.
+
+<a id="skl-22"></a>
+
+##### SKL-22. The network's time zone
+
+*P1 · third pass, on M13a · package tests · from CO-265; §31.5, §33.8, §61.4*
+
+**It holds when** — The device that makes a network gives it its zone. A network without one gets it from an owner's device alone, and where two give theirs at once both devices, and a third, have the same one. No server's row and no request has it, and a device from before the setting carries it on. A note that opens a prompt, a tool's answer, what a model gives a tool, a script's `date` and `today()` have the network's clocks, and an evening in America is no tomorrow there. An hour that comes twice is asked for, with both times. A network without a zone, one that this release doesn't know and an enclave each say whose zone stands in. `TZ` in a script is stronger, and `date -u` is UTC to the byte. `ur timezone` sets a zone after a person's yes alone, and a name that is none gets the near ones. All of it holds on a system without zone files
+
+*In* timezone: all. *In* config_time_zone_test.go, config_time_zone_follow_test.go, harness_time_zone_test.go: all. *In* tool_forms_test.go: `TestATimeIsWrittenOneWayAndReadInEach`. *In* calendar_tools_test.go: `TestCalendarListDayIsTheCalendars`. *In* mcp/time_zone_test.go: `TestAToolReadsAndWritesTheNetworksTimes`. *In* scriptevs/shell_test.go: `TestShellHasTheNetworksZone`. *In* urbash/zone_test.go: all. *In* cli/cmd_timezone_test.go: all.
 
 <a id="shl-1"></a>
 
