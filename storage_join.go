@@ -326,8 +326,8 @@ type storageJoin struct {
 	// the last wait of the short schedule (storageListenRetry): for a listed store that did not answer, for the admission
 	// of a join that the person confirmed and for a switch that something held up, 0 with none of them; under passLock
 	answerRetry time.Duration
-	// the last wait of the short schedule that a store takes once this device was told of it (toldWait), 0 with none;
-	// under passLock
+	// the last wait of the short schedule that a store takes once this device was told of it (toldWait), or our servers
+	// while the storage has just begun to go there (lookForStoreUpgrade), 0 with none; under passLock
 	toldRetry time.Duration
 	// the last wait before another try to listen, 0 while it listens, and why the last try failed, "" for none
 	listenRetry  time.Duration
@@ -985,7 +985,7 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 			return wait
 		}
 		// A store another device held says where it went only while that device answers, and knows of the move.
-		if wait, looks := self.lookForStoreUpgrade(ctx, settings, interval, forced); looks {
+		if wait, looks := self.lookForStoreUpgrade(ctx, settings, device, forced); looks {
 			return min(wait, hostedWait)
 		}
 		if joinsHosted {
