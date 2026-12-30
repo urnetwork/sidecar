@@ -46,17 +46,19 @@ func testWatched(t *testing.T, script string, watch Watch) (stdout string, stder
 // What a search passes by is heard, whole names and all, until it finds something.
 func TestWatchHearsASearch(t *testing.T) {
 	for script, want := range map[string][]string{
-		"grep -r torch .":              {`search ["torch"] names:false bars:false in ["."]`, "file /shed/a.md", "1 a lamp", "2 a ladder", "file /shed/old/b.md", "1 paint", "found false"},
-		"grep lad a.md":                {`search ["lad"] names:false bars:false in ["a.md"]`, "file /shed/a.md", "1 a lamp", "found true"},
-		`grep 'torch|lad' a.md`:        {`search ["torch|lad"] names:false bars:true in ["a.md"]`, "file /shed/a.md", "1 a lamp", "2 a ladder", "found false"},
-		`grep 'torch\|oak' old/b.md`:   {`search ["torch\\|oak"] names:false bars:false in ["old/b.md"]`, "file /shed/old/b.md", "1 paint", "found false"},
-		"cat a.md | grep torch":        {`search ["torch"] names:false bars:false in ["-"]`, "file -", "1 a lamp", "2 a ladder", "found false"},
-		"rg --sort path torch":         {`search ["torch"] names:false bars:false in []`, "file /shed/a.md", "1 a lamp", "2 a ladder", "file /shed/old/b.md", "1 paint", "found false"},
-		"rg lamp a.md":                 {`search ["lamp"] names:false bars:false in ["a.md"]`, "file /shed/a.md", "found true"},
-		"find . -name '*torch*'":       {`search ["*torch*"] names:true bars:false in ["."]`, "file /shed", "file /shed/a.md", "file /shed/old", "file /shed/old/b.md", "found false"},
-		"find . -name '*.md' -empty":   {`search ["*.md"] names:true bars:false in ["."]`, "file /shed", "file /shed/a.md", "found true"},
-		"find . ! -name '*.md'":        {`search ["*.md"] names:true bars:false in ["."]`, "file /shed", "found true"},
-		"mv a.md old/c.md; mv old new": {"moved /shed/a.md to /shed/old/c.md", "moved /shed/old to /shed/new"},
+		"grep -r torch .":            {`search ["torch"] names:false bars:false in ["/shed"]`, "file /shed/a.md", "1 a lamp", "2 a ladder", "file /shed/old/b.md", "1 paint", "found false"},
+		"grep lad a.md":              {`search ["lad"] names:false bars:false in ["/shed/a.md"]`, "file /shed/a.md", "1 a lamp", "found true"},
+		`grep 'torch|lad' a.md`:      {`search ["torch|lad"] names:false bars:true in ["/shed/a.md"]`, "file /shed/a.md", "1 a lamp", "2 a ladder", "found false"},
+		`grep 'torch\|oak' old/b.md`: {`search ["torch\\|oak"] names:false bars:false in ["/shed/old/b.md"]`, "file /shed/old/b.md", "1 paint", "found false"},
+		"cat a.md | grep torch":      {`search ["torch"] names:false bars:false in ["-"]`, "file -", "1 a lamp", "2 a ladder", "found false"},
+		"rg --sort path torch":       {`search ["torch"] names:false bars:false in []`, "file /shed/a.md", "1 a lamp", "2 a ladder", "file /shed/old/b.md", "1 paint", "found false"},
+		"rg lamp a.md":               {`search ["lamp"] names:false bars:false in ["/shed/a.md"]`, "file /shed/a.md", "found true"},
+		"find . -name '*torch*'":     {`search ["*torch*"] names:true bars:false in ["/shed"]`, "file /shed/", "file /shed/a.md", "file /shed/old/", "file /shed/old/b.md", "found false"},
+		// a folder isn't looked at where only files are asked for
+		"find . -type f -name '*torch*'": {`search ["*torch*"] names:true bars:false in ["/shed"]`, "file /shed/a.md", "file /shed/old/b.md", "found false"},
+		"find . -name '*.md' -empty":     {`search ["*.md"] names:true bars:false in ["/shed"]`, "file /shed/", "file /shed/a.md", "found true"},
+		"find . ! -name '*.md'":          {`search ["*.md"] names:true bars:false in ["/shed"]`, "file /shed/", "found true"},
+		"mv a.md old/c.md; mv old new":   {"moved /shed/a.md to /shed/old/c.md", "moved /shed/old to /shed/new"},
 		// one that only asks, or looks for what isn't there, has nothing near
 		"grep -q torch a.md; grep -v lamp a.md; grep -L torch a.md; rg -q torch; rg -v lamp; find . -empty": {},
 	} {

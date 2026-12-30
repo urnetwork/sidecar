@@ -104,6 +104,9 @@ options:
 		call.Fail("%s", err)
 		return 1
 	}
+	// a folder that no name could have made fit wasn't looked for
+	at := slices.Index(words, "-type")
+	filesOnly := 0 <= at && at+1 < len(words) && words[at+1] == "f" && !slices.ContainsFunc(words, func(word string) bool { return slices.Contains([]string{"-o", "-or", "!", "-not", ","}, word) })
 	var watched *watchedSearch
 	if 0 < len(finder.nameGlobs) {
 		watched = call.watchSearch(&Search{Patterns: finder.nameGlobs, Names: true, Places: starts})
@@ -114,7 +117,9 @@ options:
 			if depth < finder.least || finder.most < depth || finder.quit {
 				return
 			}
-			watched.file(name)
+			if !filesOnly || info == nil || !info.IsDir() {
+				watched.entry(name, info)
+			}
 			file := &found{name: name, info: info, depth: depth, start: start}
 			fits := test(ctx, file)
 			if fits || finder.nameMatched {

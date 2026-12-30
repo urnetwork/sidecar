@@ -1,5 +1,10 @@
 package bash
 
+import (
+	"io/fs"
+	"strings"
+)
+
 // A search that a command of a script begins: grep, rg or find by a name.
 type Search struct {
 	// As they were given: patterns, or the globs of find's -name.
@@ -10,13 +15,13 @@ type Search struct {
 	Names bool
 	// A | in a pattern stands for itself, since grep has no -E.
 	PlainBars bool
-	// What is searched, as the command names it.
+	// What is searched, by whole names, "-" for standard input. None for a search that was given none.
 	Places []string
 }
 
 // Hears what a search reads that doesn't fit, in the order it is read.
 type SearchWatch interface {
-	// A file whose name or lines are looked at next, by its whole name, "-" for standard input.
+	// A file whose name or lines are looked at next, by its whole name, "-" for standard input. A folder's ends with /.
 	File(name string)
 	// A line that doesn't fit, valid until the call returns.
 	Line(number int, line []byte)
@@ -44,6 +49,15 @@ func (self *Call) watchSearch(search *Search) *watchedSearch {
 	if self.shell == nil || self.shell.watch == nil {
 		return nil
 	}
+	// the command keeps its own names for them
+	places := []string{}
+	for _, place := range search.Places {
+		if place != "-" {
+			place = self.Path(place)
+		}
+		places = append(places, place)
+	}
+	search.Places = places
 	watch := self.shell.watch.Search(search)
 	if watch == nil {
 		return nil
@@ -57,6 +71,17 @@ func (self *watchedSearch) file(name string) {
 	}
 	if name != "-" {
 		name = self.call.Path(name)
+	}
+	self.watch.File(name)
+}
+
+// file, for a name of a walk.
+func (self *watchedSearch) entry(name string, info fs.FileInfo) {
+	if self == nil || self.watch == nil {
+		return
+	}
+	if name = self.call.Path(name); info != nil && info.IsDir() {
+		name = strings.TrimSuffix(name, "/") + "/"
 	}
 	self.watch.File(name)
 }
