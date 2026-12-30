@@ -51,6 +51,10 @@ type ServiceSettingsChange struct {
 	SelfAdmit *bool
 	// Whether two devices of the network reach each other directly (config_direct_links.go).
 	DirectLinks *bool
+	// The network's time zone (config_time_zone.go).
+	TimeZone *protocol.NetworkTimeZone
+	// The zone is for a head that has none, and one that has keeps it.
+	givesTimeZone bool
 	// Authorization features to turn on (DESIGN-COMPUTE §16.6): set in the head's auth_features beside those it holds,
 	// never cleared. 0 changes nothing.
 	AuthFeatures AuthFeature
@@ -59,11 +63,15 @@ type ServiceSettingsChange struct {
 // Whether the change sets anything.
 func (self *ServiceSettingsChange) empty() bool {
 	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.GoApps == nil &&
-		self.SelfAdmit == nil && self.DirectLinks == nil && self.AuthFeatures == 0)
+		self.SelfAdmit == nil && self.DirectLinks == nil && self.TimeZone == nil && self.AuthFeatures == 0)
 }
 
 // settings with the change's fields set: record_cost as its explicit value, on or off, and auth_features' bits added.
-func (self *ServiceSettingsChange) apply(settings *protocol.ServiceSettings) {
+// False where the change leaves them as they are.
+func (self *ServiceSettingsChange) apply(settings *protocol.ServiceSettings) bool {
+	if !self.applyTimeZone(settings) {
+		return false
+	}
 	settings.AuthFeatures |= uint32(self.AuthFeatures)
 	if self.MailStrict != nil {
 		settings.MailStrict = *self.MailStrict
@@ -95,6 +103,7 @@ func (self *ServiceSettingsChange) apply(settings *protocol.ServiceSettings) {
 			settings.DirectLinks = protocol.DirectLinksMode_DIRECT_LINKS_MODE_ON
 		}
 	}
+	return true
 }
 
 // Whether sidecarId may sign a ServiceSettings at state, as every reader judges the head's record: an untagged
@@ -126,7 +135,10 @@ func configSaveServiceSettings(ctx context.Context, heads configServiceSettingsH
 		if current != nil {
 			settings = proto.Clone(current).(*protocol.ServiceSettings)
 		}
-		change.apply(settings)
+		if !change.apply(settings) {
+			filed = settings
+			return head, nil
+		}
 		if err := CheckServiceSettings(settings); err != nil {
 			return nil, err
 		}
@@ -150,7 +162,7 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 		return nil, ErrSidecarActMode
 	}
 	if change.empty() {
-		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, go_apps, self_admit, direct_links or an authorization feature")
+		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, go_apps, self_admit, direct_links, time_zone or an authorization feature")
 	}
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {

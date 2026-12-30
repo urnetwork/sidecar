@@ -103,6 +103,9 @@ type ConfigBootstrapArgs struct {
 	// The first head turns on no authorization feature beside those of the ServiceSettings in Files: a retry whose push
 	// is sealed already, perhaps by a build that implemented fewer. False turns on each this build implements.
 	KeepAuthFeatures bool
+	// The time zone that the first head gives the network, this device's own; "" for none (config_time_zone.go). A sealed
+	// push has its own already.
+	TimeZone string
 	// The first bridge block's draw (the file header); nil is crypto/rand's reader.
 	BridgeBlockRandom io.Reader
 	// An island's Genesis on Community: the first head takes the network's derived block, never a draw (§17.4's
@@ -187,8 +190,11 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	genesisChain := bridge.GenesisChain(signedGenesis)
 
 	features := AuthFeaturesImplemented()
+	var zone *protocol.NetworkTimeZone
 	if args.KeepAuthFeatures {
 		features = 0
+	} else if args.TimeZone != "" {
+		zone = &protocol.NetworkTimeZone{Name: args.TimeZone, SetAtMs: genesisTime.UnixMilli()}
 	}
 	files := map[string][]byte{}
 	for path, data := range args.Files {
@@ -223,7 +229,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		// the features first, so the starting policy plans on the head it lands in: Team's starting document holds the
 		// rules of each feature the head turns on, whose forms its compile refuses before (AclTeamStartDocumentFor)
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
+		if head, err = configHeadWithFirstSettings(head, args.Sign, features, zone); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		if initialize := args.First.Initialize; initialize != nil {
@@ -235,7 +241,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 				return nil, errors.New("config bootstrap: the starting policy did not preserve Genesis")
 			}
 		}
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
+		if head, err = configHeadWithFirstSettings(head, args.Sign, features, zone); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		key, err := args.First.Draft(ctx, genesisLog.State())
@@ -246,7 +252,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 			return nil, fmt.Errorf("config bootstrap: the first head: %w", err)
 		}
 	} else {
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
+		if head, err = configHeadWithFirstSettings(head, args.Sign, features, zone); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		if push, err = args.Heads.PrepareConfigHead(ctx, head, 0); err != nil {
@@ -338,6 +344,12 @@ const authFeaturesFirstHead = AuthFeatureAgentRepos | AuthFeatureComputePolicy |
 // Applies the automatic first-head defaults, preserving current settings. An existing record stays byte-identical
 // when it already carries those defaults. Implicit tag ownership must first be confirmed on an existing network.
 func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defaults AuthFeature) (*ConfigHead, error) {
+	return configHeadWithFirstSettings(head, sign, defaults, nil)
+}
+
+// The first head's settings: the automatic features and the network's time zone, where the head has none and zone isn't
+// nil. One record is signed for both.
+func configHeadWithFirstSettings(head *ConfigHead, sign ConfigSignFunction, defaults AuthFeature, zone *protocol.NetworkTimeZone) (*ConfigHead, error) {
 	current, _, err := head.ServiceSettings()
 	if err != nil {
 		return nil, err
@@ -347,7 +359,10 @@ func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defau
 		return nil, fmt.Errorf("%w: implicit tag ownership requires separate confirmation after the first base", ErrConfigRule)
 	}
 	defaults &= authFeaturesFirstHead
-	if currentFeatures&defaults == defaults {
+	if current.GetTimeZone() != nil {
+		zone = nil
+	}
+	if currentFeatures&defaults == defaults && zone == nil {
 		return head, nil
 	}
 	settings := &protocol.ServiceSettings{}
@@ -355,6 +370,9 @@ func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defau
 		settings = proto.Clone(current).(*protocol.ServiceSettings)
 	}
 	settings.AuthFeatures |= uint32(defaults)
+	if zone != nil {
+		settings.TimeZone = zone
+	}
 	if err := CheckServiceSettings(settings); err != nil {
 		return nil, err
 	}
