@@ -90,8 +90,19 @@ function Invoke-AsAdministrator([string]$what) {
       $env:UR_TUN_HELPER_REAL = "1"
       cmd.exe /d /c "`"$here\real.exe`" -test.run TestRealWindows -test.v 2>&1"
     }
-    "network-off" { Get-NetAdapter -Physical | Where-Object Status -eq "Up" | Disable-NetAdapter -Confirm:$false }
-    "network-on" { Get-NetAdapter -Physical | Where-Object Status -eq "Disabled" | Enable-NetAdapter -Confirm:$false }
+    "network-off" {
+      $up = Get-NetAdapter -Physical | Where-Object Status -eq "Up"
+      Set-Content (Join-Path $shared "off") $up.Name
+      $up | Disable-NetAdapter -Confirm:$false
+    }
+    "network-on" {
+      # those alone that this script turned off
+      $off = Join-Path $shared "off"
+      if (Test-Path $off) {
+        Get-Content $off | ForEach-Object { Enable-NetAdapter -Name $_ -Confirm:$false }
+        Remove-Item $off
+      }
+    }
     "other" {
       New-TryAccount | Out-Null
       $output = Start-AsTryAccount "other $personSid"
@@ -100,7 +111,7 @@ function Invoke-AsAdministrator([string]$what) {
       Remove-TryAccount
     }
     "undo" {
-      Get-NetAdapter -Physical | Where-Object Status -eq "Disabled" | Enable-NetAdapter -Confirm:$false
+      Invoke-AsAdministrator "network-on"
       Remove-TryAccount
       Get-Service "ur-tun-helper-*" | ForEach-Object {
         sc.exe delete $_.Name | Out-Null
@@ -189,6 +200,7 @@ function Get-Pid {
   return $running.ProcessId
 }
 
+$shared = Join-Path $env:PUBLIC "ur-tun-try"
 if ($Undo) {
   if (-not (Test-Elevated)) {
     Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Undo"
@@ -205,7 +217,6 @@ if (Get-Service "ur-tun-helper-*" -ErrorAction SilentlyContinue) {
   exit 1
 }
 
-$shared = Join-Path $env:PUBLIC "ur-tun-try"
 Remove-Item -Recurse -Force $shared -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $shared | Out-Null
 Copy-Item (Join-Path $here "try.exe") $shared
@@ -224,6 +235,7 @@ try {
     for ($i = 0; $i -lt 300 -and -not (Test-Path (Join-Path $shared "ready")); $i++) { Start-Sleep -Milliseconds 200 }
   }
 
+  $began = Get-Date
   Write-Host "`n0  The helper's own calls, one by one, on an adapter of its own"
   $said = Ask-Administrator "real"
   Write-Host $said.TrimEnd()
@@ -306,6 +318,10 @@ try {
       }
     }
   }
+
+  $torn = Get-WinEvent -FilterHashtable @{ LogName = "System"; ProviderName = "Microsoft-Windows-DNS-Client"; Id = 1023; StartTime = $began } -ErrorAction SilentlyContinue
+  if ($torn) { No "Windows read the rule for names before it was whole, $(@($torn).Count) times (its event 1023)" }
+  else { Yes "Windows never read a rule for names that wasn't whole" }
 
   Write-Host "`nThe helper's log, which has no address, name or interface in it:"
   Get-ChildItem $folder -Filter "*.log" | ForEach-Object { Get-Content $_.FullName }

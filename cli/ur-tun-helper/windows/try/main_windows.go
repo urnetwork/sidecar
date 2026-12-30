@@ -16,6 +16,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -53,6 +54,7 @@ const (
 	nobody6 = "2001:db8::1"
 	kept    = "1.1.1.1"
 	public  = "8.8.8.8"
+	public6 = "2001:4860:4860::8888"
 
 	timeout = 40 * time.Second
 	// how long the internet traffic is taken at most, whatever happens
@@ -166,7 +168,9 @@ func open() (*tunnel, error) {
 		return nil, fmt.Errorf("the helper ended before it answered, after %v: %w", time.Since(began).Round(time.Millisecond), err)
 	}
 	pipe.SetReadDeadline(time.Time{})
-	self.name = welcome.Device
+	if self.name = welcome.Device; self.name == "" {
+		return nil, fmt.Errorf("the helper opened no tunnel: %w", windows.Errno(welcome.Errno))
+	}
 	go func() {
 		self.ended <- func() error {
 			for {
@@ -332,29 +336,60 @@ func wayTo(host string) string {
 	return link.Name
 }
 
-// Connects to a host of the internet and hangs up, bound to the interface link where it is given, as ur binds its own.
+// Reaches a host of the internet over TCP and then, by a question for a name, over UDP, whose socket looks its way up for
+// each packet. Both sockets are bound to the interface link where it is given, as connect binds ur's own
+// (egress_windows.go).
 func reach(host string, link string) error {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	family, level := "4", windows.IPPROTO_IP
+	index := 0
 	if link != "" {
 		found, err := net.InterfaceByName(link)
 		if err != nil {
 			return err
 		}
-		index := binary.NativeEndian.Uint32(binary.BigEndian.AppendUint32(nil, uint32(found.Index)))
-		dialer.Control = func(_ string, _ string, conn syscall.RawConn) error {
-			const ipUnicastIf = 31
-			var bindErr error
-			err := conn.Control(func(fd uintptr) {
-				bindErr = windows.SetsockoptInt(windows.Handle(fd), windows.IPPROTO_IP, ipUnicastIf, int(int32(index)))
-			})
-			return errors.Join(err, bindErr)
-		}
+		index = found.Index
 	}
-	conn, err := dialer.Dial("tcp4", net.JoinHostPort(host, "443"))
+	// IPv4 takes the number in the network's order of bytes, IPv6 in the computer's
+	option := int(int32(binary.NativeEndian.Uint32(binary.BigEndian.AppendUint32(nil, uint32(index)))))
+	if netip.MustParseAddr(host).Is6() {
+		family, level, option = "6", windows.IPPROTO_IPV6, index
+	}
+	bind := func(_ string, _ string, conn syscall.RawConn) error {
+		// IP_UNICAST_IF and IPV6_UNICAST_IF, which have one number
+		const unicastIf = 31
+		var bindErr error
+		if index != 0 {
+			if err := conn.Control(func(fd uintptr) {
+				bindErr = windows.SetsockoptInt(windows.Handle(fd), level, unicastIf, option)
+			}); err != nil {
+				return err
+			}
+		}
+		return bindErr
+	}
+	conn, err := (&net.Dialer{Timeout: 10 * time.Second, Control: bind}).Dial("tcp"+family, net.JoinHostPort(host, "443"))
 	if err != nil {
 		return err
 	}
-	return conn.Close()
+	conn.Close()
+	socket, err := (&net.ListenConfig{Control: bind}).ListenPacket(context.Background(), "udp"+family, ":0")
+	if err != nil {
+		return err
+	}
+	defer socket.Close()
+	server := net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr(host), 53))
+	for try := 0; ; try += 1 {
+		// one question: which servers has the root of all names
+		if _, err := socket.WriteTo([]byte{7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1}, server); err != nil {
+			return err
+		}
+		socket.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, _, err := socket.ReadFrom(make([]byte, 2048)); err == nil {
+			return nil
+		} else if 3 <= try {
+			return err
+		}
+	}
 }
 
 // Waits for a packet that wanted picks, and answers it.
@@ -601,6 +636,7 @@ func tryInternet(args []string) error {
 	if (0 < len(args) && args[0] == "ipv6") != (before6 != "") && 0 < len(args) {
 		return errors.New("the network isn't the one that this was to be tried on")
 	}
+	reaches6 := before6 != "" && reach(public6, "") == nil
 	opened, err := open()
 	if err != nil {
 		return err
@@ -639,7 +675,15 @@ func tryInternet(args []string) error {
 	if err := reach(public, before); err != nil {
 		return fmt.Errorf("a socket that is bound to %s, as ur's own are: %w", before, err)
 	}
-	say("an address that keeps its own way, and a socket bound as ur's own are, went round the tunnel")
+	say("an address that keeps its own way, and IPv4 sockets bound as ur's own are, went round the tunnel")
+	if reaches6 {
+		if err := reach(public6, before6); err != nil {
+			return fmt.Errorf("an IPv6 socket that is bound to %s, as ur's own are: %w", before6, err)
+		}
+		say("so did IPv6 sockets bound as ur's own are")
+	} else {
+		fmt.Println("       IPv6 sockets bound as ur's own are: left out, since this network reaches no IPv6 host")
+	}
 	if err := opened.lookUp(); err != nil {
 		return err
 	}
@@ -699,7 +743,8 @@ func tryAgain(args []string) error {
 			}
 		}
 		if deadline.Before(time.Now()) {
-			return fmt.Errorf("on the network that is there now: %+v, %v, %s", *done, err, done.Why())
+			return fmt.Errorf("on the network that is there now: %+v, %v, %s. The internet goes by %q and %q, what keeps its own way by %q",
+				*done, err, done.Why(), wayTo(nobody), wayTo(nobody6), wayTo(kept))
 		}
 	}
 	say("the same tunnel carries the internet traffic again, and what keeps its own way has the new one")
