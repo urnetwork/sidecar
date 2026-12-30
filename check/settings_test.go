@@ -371,6 +371,10 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"cli/tun_helper_darwin_test.go time.Sleep": {
+				since: "2026-12-30",
+				why:   "the daemon opens the tunnel again by itself after its helper died, and says so nowhere: the test looks for the new one, bounded",
+			},
 			"urbash/evs_fake_test.go time.Sleep": {
 				since: "2026-12-29",
 				why:   "an EVS that takes a while to answer and to save, beside a script's commands that run at the same time and go on without a clock of a test; the delay proves nothing, what the script reads and leaves does",
@@ -659,14 +663,6 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "the fake socket pipe honors a real deadline the code under test sets, as net.Conn's contract has it; its firing is no proof",
 			},
-			"cli/cmd_harness_compact_test.go time.After": {
-				since: "2026-12-28",
-				why:   "as cmd_harness_test.go: the fake daemon answers that the summary goes on after the WaitMs it was asked for, as the daemon does; its firing proves nothing",
-			},
-			"cli/daemon_search_passive_erase_test.go time.After": {
-				since: "2026-12-29",
-				why:   "moves the fake clock on beside a daemon at work on real sockets, which doesn't say when it next waits on that clock; a pause's end proves nothing, at most five let time pass, and the test's own deadline fails it",
-			},
 			"cli/daemon_search_record_filters_test.go time.After": {
 				since: "2026-12-28",
 				why:   "searches again over a daemon's real socket until the index of a run that it pushes by itself is there, and a spin would take the processor from it; its end only takes the next look, and the test's own deadline fails it",
@@ -681,10 +677,6 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		testDataExceptions: map[string]testRuleException{
-			"calendar_private_name_test.go app": {
-				since: "2026-12-28",
-				why:   "a label under the test's own zone, a constant joined to the literal; no host",
-			},
 			"cli/cmd_compute_person_test.go checkout.stripe.com": {
 				since: "2026-12-28",
 				why:   "ComputeClientSettings.CheckoutHosts, Stripe's own host, which the test holds and nothing dials",
@@ -700,6 +692,86 @@ func defaultCheckSettings() *checkSettings {
 			"cli/enclave_egress_room_linux_test.go 168.63.129.16": {
 				since: "2026-12-28",
 				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
+			},
+			"cli/tun_darwin_test.go 1.0.0.0": {
+				since: "2026-12-30",
+				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
+			},
+			"cli/tun_darwin_test.go 126.255.255.255": {
+				since: "2026-12-30",
+				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
+			},
+			"cli/tun_darwin_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
+			},
+			"cli/tun_darwin_test.go 2000::": {
+				since: "2026-12-30",
+				why:   "another VPN's or our own half of the internet, which the helper must know by its exact prefix; nothing is dialed",
+			},
+			"cli/tun_darwin_test.go 2001:4860:4860::8888": {
+				since: "2026-12-30",
+				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
+			},
+			"cli/tun_darwin_test.go 8.8.8.8": {
+				since: "2026-12-30",
+				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 1.0.0.0": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "another VPN's or our own half of the internet, which the helper must know by its exact prefix; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 16.0.0.0": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 2.0.0.0": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 2000::": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 32.0.0.0": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 4.0.0.0": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 64.0.0.0": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 8.0.0.0": {
+				since: "2026-12-30",
+				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/real_kernel_darwin_test.go 1.1.1.1": {
+				since: "2026-12-30",
+				why:   "the way to a public address over the kernel's real routes, which only a person's run as root on a Mac asks for (§17.11); nothing is sent",
+			},
+			"cli/ur-tun-helper/real_kernel_darwin_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "the way to a public address over the kernel's real routes, which only a person's run as root on a Mac asks for (§17.11); nothing is sent",
+			},
+			"cli/ur-tun-helper/real_kernel_darwin_test.go 2001:4860:4860::8888": {
+				since: "2026-12-30",
+				why:   "the way to a public address over the kernel's real routes, which only a person's run as root on a Mac asks for (§17.11); nothing is sent",
+			},
+			"cli/ur-tun-helper/real_kernel_darwin_test.go 2606:4700:4700::1111": {
+				since: "2026-12-30",
+				why:   "the way to a public address over the kernel's real routes, which only a person's run as root on a Mac asks for (§17.11); nothing is sent",
+			},
+			"cli/ur-tun-helper/real_kernel_darwin_test.go 8.8.8.8": {
+				since: "2026-12-30",
+				why:   "the way to a public address over the kernel's real routes, which only a person's run as root on a Mac asks for (§17.11); nothing is sent",
 			},
 			"cloud_release_values_test.go templates-example.s3.us-east-2.amazonaws.com": {
 				since: "2026-12-28",
@@ -728,6 +800,10 @@ func defaultCheckSettings() *checkSettings {
 			"dnsservice/zone_alias_mail_test.go 11.22.33.44": {
 				since: "2026-12-28",
 				why:   "an address the no-mail view's alias answers with, a routable one as a published web name's is; nothing is dialed",
+			},
+			"evs_repo_named_test.go net": {
+				since: "2026-12-30",
+				why:   "the word that a usage line has in the network's place (ur://<net>/…), typed as it stands; no host",
 			},
 			"fetch_enclave_egress_test.go 168.63.129.16": {
 				since: "2026-12-28",
@@ -836,6 +912,30 @@ func defaultCheckSettings() *checkSettings {
 			"tls_names_own_test.go letsencrypt.org": {
 				since: "2026-12-28",
 				why:   "a CA's CAA issuer domain name as RFC 8659 records carry it; nothing is dialed",
+			},
+			"tunhelper/tunhelper_test.go 100.128.0.0": {
+				since: "2026-12-30",
+				why:   "the first address outside a private range, which the helper must refuse; nothing is dialed",
+			},
+			"tunhelper/tunhelper_test.go 100.63.255.255": {
+				since: "2026-12-30",
+				why:   "the first address outside a private range, which the helper must refuse; nothing is dialed",
+			},
+			"tunhelper/tunhelper_test.go 11.0.0.1": {
+				since: "2026-12-30",
+				why:   "the first address outside a private range, which the helper must refuse; nothing is dialed",
+			},
+			"tunhelper/tunhelper_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "half of the internet as one route, which the helper must refuse; nothing is dialed",
+			},
+			"tunhelper/tunhelper_test.go 172.32.0.1": {
+				since: "2026-12-30",
+				why:   "the first address outside a private range, which the helper must refuse; nothing is dialed",
+			},
+			"tunhelper/tunhelper_test.go 192.169.0.1": {
+				since: "2026-12-30",
+				why:   "the first address outside a private range, which the helper must refuse; nothing is dialed",
 			},
 			"websearch_brave_test.go parallelmpp.dev": {
 				since: "2026-12-28",

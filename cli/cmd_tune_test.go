@@ -331,7 +331,8 @@ func TestUrHarnessTellsThatTunedSettingsEnded(t *testing.T) {
 		{name: "a person's one prompt with JSON", args: []string{"ur", "harness", "--json", "what is due"}, person: true, prompt: true},
 		{name: "no terminal", args: []string{"ur", "harness"}, prompt: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		func() {
 			fake := newTestUrHarnessDaemon()
 			daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
 			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
@@ -366,6 +367,6 @@ func TestUrHarnessTellsThatTunedSettingsEnded(t *testing.T) {
 			if count := strings.Count(stdout.String()+stderr.String(), "Your settings for engy-glm-5.2 no longer fit this version."); count != want {
 				t.Fatalf("said %d times: %q %q", count, stdout, stderr)
 			}
-		})
+		}()
 	}
 }

@@ -332,7 +332,8 @@ func TestAppDaemonStartsAfterACrash(t *testing.T) {
 // that ends in order leaves none.
 func TestDaemonLeavesATraceOfItsCrash(t *testing.T) {
 	for _, args := range [][]string{{"daemon"}, {"daemon", "--ephemeral"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+		t.Log(strings.Join(args, " "))
+		func() {
 			computer := newTestUrComputer(t)
 			path := computer.install(testAppPath)
 			ctx, cancel := context.WithTimeout(t.Context(), 2*urTestTimeout)
@@ -375,7 +376,7 @@ func TestDaemonLeavesATraceOfItsCrash(t *testing.T) {
 			if log, written := logs[urDaemonLogFileName]; written != (len(args) == 1) || (written && !strings.Contains(log, "the daemon before this one crashed")) {
 				t.Fatalf("the log of the next daemon: %q", log)
 			}
-		})
+		}()
 	}
 }
 

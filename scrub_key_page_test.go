@@ -112,7 +112,8 @@ func TestRedactionKeyReachesThePage(t *testing.T) {
 // that stands. The browser makes one on the person's own act alone.
 func TestRedactionKeyFromThePage(t *testing.T) {
 	for name, standing := range map[string]bool{"a record it makes": false, "a standing record": true} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world := newTestDeviceSealWorld(t)
 			member := NewId()
 			laptop := newTestRedactionKeyDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, 1)
@@ -152,7 +153,7 @@ func TestRedactionKeyFromThePage(t *testing.T) {
 					}
 				}
 			}
-		})
+		}()
 	}
 }
 

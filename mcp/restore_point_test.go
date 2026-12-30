@@ -630,7 +630,10 @@ func TestRestorePointRunsNoFilter(t *testing.T) {
 			env.git("-C", "module", "config", "filter.inner.clean", program)
 		}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		func() {
+			// what an earlier case planted in the person's own config ends with it
+			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 			env := newRestoreTestEnv(t)
 			env.write("module/inner.txt", "one\n")
 			env.git("-C", "module", "init", "-q", "-b", "main")
@@ -670,7 +673,7 @@ func TestRestorePointRunsNoFilter(t *testing.T) {
 			if _, err := os.Stat(marker); err != nil {
 				t.Fatalf("the person's own git does not run the filter, so the test shows nothing: %v", err)
 			}
-		})
+		}()
 	}
 }
 

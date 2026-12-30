@@ -101,7 +101,8 @@ func TestRestoreBridgeMakesNoneInLegacyAlone(t *testing.T) {
 		{name: "a store that cannot be read", store: bridgeTestUnreadableStore{PostureStore: device.EmptyPostureStoreForTest()}, state: device.PosturePending},
 		{name: "nothing stored below a floor", store: device.EmptyPostureStoreForTest(), settings: floor, state: device.PosturePending},
 	} {
-		t.Run(check.name, func(t *testing.T) {
+		t.Log(check.name)
+		func() {
 			// what the two make of the same store
 			if state := bridgeTestNew(t, check.store, check.settings).Status().State; state != check.state {
 				t.Fatalf("a new bridge is %v, want %v", state, check.state)
@@ -120,7 +121,7 @@ func TestRestoreBridgeMakesNoneInLegacyAlone(t *testing.T) {
 			if state := restored.Status().State; check.state == device.PostureLegacy || state != check.state {
 				t.Fatalf("a restored bridge is %v, want %v", state, check.state)
 			}
-		})
+		}()
 	}
 	invalid := device.DefaultBridgeSettings()
 	invalid.ClockCheckInterval = -1
