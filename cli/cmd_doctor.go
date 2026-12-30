@@ -60,6 +60,8 @@ type urDoctor struct {
 	executable string
 	state      string
 	env        *unitEnv
+	// how the engine beside ur-engine reads; nil for sidecar.ReadInferEngineInstalled
+	engine func(helperPath string, platform string) (*sidecar.InferEngineInstalled, error)
 }
 
 // Register with the ordinary subcommand parser. Global --instance works on either side.
@@ -321,6 +323,7 @@ func runUrDoctor(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	checks := []urDoctorCheck{
 		{name: "This computer"},
 		{name: "Binary and links", read: doctor.binary},
+		{name: "Local models", read: doctor.localModels},
 		{name: "Updates", read: doctor.updates},
 		{name: "Clock", read: doctor.clock},
 		{name: "Hosts", read: doctor.hosts},
