@@ -85,6 +85,20 @@ func (self *EvsClient) CallWithFirstKey(ctx context.Context, repoId Id, call fun
 	return call()
 }
 
+// Waits for this device's first key of the repo before a person's call that is to be made once, within CallWithFirstKey's
+// bound and with its answers. True where this device held no key as it was asked: seconds may have passed, so what the
+// caller read before is to be read again.
+func (self *EvsRepo) awaitRepoKey(ctx context.Context) (bool, error) {
+	client := self.client
+	if client.firstKeyTaken(self.repoId) == nil {
+		return false, nil
+	}
+	return true, client.CallWithFirstKey(ctx, self.repoId, func() error {
+		_, err := client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
+		return err
+	})
+}
+
 // A channel closed once the key client may hold its first key of the repo, nil where it holds one already or cannot say.
 func (self *EvsClient) firstKeyTaken(repoId Id) <-chan struct{} {
 	keys, ok := self.args.Gkm.(gkmRepoKeyHolder)
