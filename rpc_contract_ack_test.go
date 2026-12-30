@@ -123,7 +123,8 @@ func TestAPairWhoseContractIsForgottenIsReachedAgain(t *testing.T) {
 			},
 		},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			t.Log(test.name)
 			pair, a, b := newTestStreamSides(t, nil)
 			testStreamAccepting(t, b, testStreamTarget)
 			if _, err := b.subprotocol.Handle(testCallType, func(_ context.Context, _ *SubprotocolRequest) ([]byte, error) {
@@ -160,7 +161,7 @@ func TestAPairWhoseContractIsForgottenIsReachedAgain(t *testing.T) {
 			if count := len(asks); count != 0 {
 				t.Errorf("%d more contracts were asked for", count)
 			}
-		})
+		}()
 	}
 }
 

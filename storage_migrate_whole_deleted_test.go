@@ -34,87 +34,86 @@ func testDeleteRepo(net *testConfigNet, repoId Id, label string, now bool) Id {
 // fetched of it, and one that is restored until then moves as any other.
 func TestAWholeMoveLeavesADeletedFolderWhereItIs(t *testing.T) {
 	for name, fromServers := range map[string]bool{"home from our servers": true, "to another device": false} {
-		t.Run(name, func(t *testing.T) {
-			across, stores := newStorageAcrossTestNet(t), newStorageClashTest(t)
-			net := across.net
-			photosId, notesId := net.createGeneralRepo("photos"), net.createGeneralRepo("notes")
-			list := func(ctx context.Context) ([]*SidecarMigrationRepo, error) {
-				repos, err := storageMigrationWholeReposFrom(net.log.State(), net.owner.sidecarId, time.UnixMilli(net.timeMs))
-				for _, repo := range repos {
-					if repo.RepoId != photosId && repo.RepoId != notesId {
-						// the network's own ones aren't what this test is about
-						repo.Admin = true
-					}
-				}
-				return repos, err
-			}
-			destination := across.store(across.next)
-			migration := &SidecarMigration{
-				MigrationId: NewId(), Whole: true, State: SidecarMigrationRunning, Reason: SidecarMigrationStoreMoved,
-				Source: across.store(across.holder), Destination: &destination,
-			}
-			if fromServers {
-				migration.Reason = SidecarMigrationDowngrade
-				migration.Source = StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(net)}
-			}
-			migration.beginHome()
-			run := &storageMigrationRun{
-				engine: stores.engine(), migration: migration, source: stores.sourceClient, whole: &StorageMigrationWholeAccess{Repos: list},
-			}
-			// the next run's listing, and whether the log may stop on it
-			lists := func(when string, wantPhotos bool) {
-				t.Helper()
-				if err := run.takeWholeRepos(t.Context()); err != nil {
-					reasons := []string{}
-					for _, clash := range migration.Clashes {
-						reasons = append(reasons, clash.Reason)
-					}
-					t.Fatalf("%s the move stops: %v, %v", when, err, reasons)
-				}
-				if holdsPhotos, holdsNotes := migration.repo(photosId) != nil, migration.repo(notesId) != nil; holdsPhotos != wantPhotos || holdsNotes {
-					t.Fatalf("%s the move brings the photos: %t, and the deleted notes: %t", when, holdsPhotos, holdsNotes)
-				}
-				if listed, err := list(t.Context()); err != nil || run.checkWholeRepos(listed) != nil {
-					t.Fatalf("%s the log may not stop: %v, %v", when, err, run.checkWholeRepos(listed))
+		t.Log(name)
+		across, stores := newStorageAcrossTestNet(t), newStorageClashTest(t)
+		net := across.net
+		photosId, notesId := net.createGeneralRepo("photos"), net.createGeneralRepo("notes")
+		list := func(ctx context.Context) ([]*SidecarMigrationRepo, error) {
+			repos, err := storageMigrationWholeReposFrom(net.log.State(), net.owner.sidecarId, time.UnixMilli(net.timeMs))
+			for _, repo := range repos {
+				if repo.RepoId != photosId && repo.RepoId != notesId {
+					// the network's own ones aren't what this test is about
+					repo.Admin = true
 				}
 			}
-			changed := func(when string) {
-				t.Helper()
-				if listed, err := list(t.Context()); err != nil || !errors.Is(run.checkWholeRepos(listed), errStorageWholeReposChanged) {
-					t.Fatalf("%s the log stops on the list from before: %v, %v", when, err, run.checkWholeRepos(listed))
+			return repos, err
+		}
+		destination := across.store(across.next)
+		migration := &SidecarMigration{
+			MigrationId: NewId(), Whole: true, State: SidecarMigrationRunning, Reason: SidecarMigrationStoreMoved,
+			Source: across.store(across.holder), Destination: &destination,
+		}
+		if fromServers {
+			migration.Reason = SidecarMigrationDowngrade
+			migration.Source = StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(net)}
+		}
+		migration.beginHome()
+		run := &storageMigrationRun{
+			engine: stores.engine(), migration: migration, source: stores.sourceClient, whole: &StorageMigrationWholeAccess{Repos: list},
+		}
+		// the next run's listing, and whether the log may stop on it
+		lists := func(when string, wantPhotos bool) {
+			t.Helper()
+			if err := run.takeWholeRepos(t.Context()); err != nil {
+				reasons := []string{}
+				for _, clash := range migration.Clashes {
+					reasons = append(reasons, clash.Reason)
 				}
+				t.Fatalf("%s the move stops: %v, %v", when, err, reasons)
 			}
-			testDeleteRepo(net, notesId, "the notes' deletion", false)
-			lists("with a folder that was deleted before,", true)
+			if holdsPhotos, holdsNotes := migration.repo(photosId) != nil, migration.repo(notesId) != nil; holdsPhotos != wantPhotos || holdsNotes {
+				t.Fatalf("%s the move brings the photos: %t, and the deleted notes: %t", when, holdsPhotos, holdsNotes)
+			}
+			if listed, err := list(t.Context()); err != nil || run.checkWholeRepos(listed) != nil {
+				t.Fatalf("%s the log may not stop: %v, %v", when, err, run.checkWholeRepos(listed))
+			}
+		}
+		changed := func(when string) {
+			t.Helper()
+			if listed, err := list(t.Context()); err != nil || !errors.Is(run.checkWholeRepos(listed), errStorageWholeReposChanged) {
+				t.Fatalf("%s the log stops on the list from before: %v, %v", when, err, run.checkWholeRepos(listed))
+			}
+		}
+		testDeleteRepo(net, notesId, "the notes' deletion", false)
+		lists("with a folder that was deleted before,", true)
 
-			migration.Home.repo(photosId).Fetched = true
-			mirror, err := run.mirror(photosId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writer, err := mirror.Store().store.Create("fetched")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := writer.Write([]byte("a part")); err != nil {
-				t.Fatal(err)
-			}
-			if err := errors.Join(writer.Commit(), writer.Close()); err != nil {
-				t.Fatal(err)
-			}
-			deletionId := testDeleteRepo(net, photosId, "the photos' deletion", false)
-			changed("with a folder that was deleted since it was fetched,")
-			lists("once a fetched folder was deleted,", false)
-			if left, err := mirror.Store().store.List(""); err != nil || len(left) != 0 || migration.Home.repo(photosId).Fetched {
-				t.Fatalf("what was fetched of a deleted folder stays: %+v, %v", left, err)
-			}
+		migration.Home.repo(photosId).Fetched = true
+		mirror, err := run.mirror(photosId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer, err := mirror.Store().store.Create("fetched")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte("a part")); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(writer.Commit(), writer.Close()); err != nil {
+			t.Fatal(err)
+		}
+		deletionId := testDeleteRepo(net, photosId, "the photos' deletion", false)
+		changed("with a folder that was deleted since it was fetched,")
+		lists("once a fetched folder was deleted,", false)
+		if left, err := mirror.Store().store.List(""); err != nil || len(left) != 0 || migration.Home.repo(photosId).Fetched {
+			t.Fatalf("what was fetched of a deleted folder stays: %+v, %v", left, err)
+		}
 
-			net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{
-				Header: net.header(), RepoId: photosId.Bytes(), DeletionId: deletionId.Bytes(),
-			})
-			changed("with a folder that was restored in time,")
-			lists("once it was restored,", true)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{
+			Header: net.header(), RepoId: photosId.Bytes(), DeletionId: deletionId.Bytes(),
 		})
+		changed("with a folder that was restored in time,")
+		lists("once it was restored,", true)
 	}
 }
 
