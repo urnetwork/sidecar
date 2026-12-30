@@ -589,6 +589,30 @@ func (self *wholeWorld) placeOf(repoId sidecar.Id) *protocol.EvsRepoObject {
 	return repo
 }
 
+// Has store free all it holds of the repo that left it under migrationId: the first pass, and the one that looks for
+// stragglers after it. The repo may come back only once that one has ended (decideArriveAgain).
+func (self *wholeWorld) freeLeft(store *migrateStore, migrationId sidecar.Id) {
+	t := self.t
+	t.Helper()
+	for _, pass := range []struct {
+		final   bool
+		outcome evsservice.EvsShredOutcome
+	}{{false, evsservice.EvsShredFirstPassDone}, {true, evsservice.EvsShredFreed}} {
+		if pass.final {
+			self.clock.Advance(15 * time.Minute)
+		}
+		outcome, err := evsservice.RunShred(self.ctx, store.host.ServiceHost(), &evsservice.EvsShredDeps{
+			// the world's one gkm keeps its groups on this cluster for both stores
+			ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+				return nil
+			},
+		}, evsservice.EvsShredArgs(self.repoId, migrationId, pass.final))
+		if err != nil || outcome != pass.outcome {
+			t.Fatalf("the frees of what left, final %t: %v, %v", pass.final, outcome, err)
+		}
+	}
+}
+
 // Resumes once the store freed its last copy of the repo. A removal's own request may land some seconds after it was sent,
 // so the store takes nothing until then: the move goes on running, and its next try copies.
 func (self *wholeWorld) resumeFreed(engine *sidecar.StorageMigrationEngine) (*sidecar.SidecarMigration, error) {
@@ -636,15 +660,7 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration != nil && migration.State != sidecar.SidecarMigrationRunning {
 		t.Fatalf("before the store freed its copy the move is %+v: %v", migration, err)
 	}
-	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
-		// the world's one gkm keeps its groups on this cluster for both stores
-		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
-			return nil
-		},
-	}, evsservice.EvsShredArgs(world.repoId, left, false))
-	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
-		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
-	}
+	world.freeLeft(home, left)
 	migration, err = world.resumeFreed(engine)
 	if err != nil {
 		t.Fatal(err)
