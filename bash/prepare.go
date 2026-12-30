@@ -1386,6 +1386,9 @@ func (self *preparer) textParts(text string, line uint) []syntax.WordPart {
 	if word == nil {
 		return nil
 	}
+	if badOperator(text, word) != nil {
+		return []syntax.WordPart{quotedPart(text)}
+	}
 	outerText, outerLine := self.text, self.line
 	self.text, self.line = text, self.line+max(1, line)-1
 	defer func() { self.text, self.line = outerText, outerLine }()
