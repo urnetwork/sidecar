@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -291,8 +292,6 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 	take.designate()
 	refused("a copy that nobody named", asker, take.ask(), errStorageCopyNone)
 	take.designate(take.keeper.sidecarId)
-	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime - time.Minute)
-	refused("a holder silent for less", asker, changed(signedIn), errStorageHolderStands)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
 	take.device.holders.serve(take.world.holder.sidecarId, take.world.store)
 	refused("a holder that is back", asker, changed(signedIn), errStorageHolderStands)
@@ -317,6 +316,62 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 	}
 	if err := sidecar.ActOnStorageCopies(t.Context(), &StorageCopiesAct{Act: StorageCopiesActRemove, SidecarId: &take.keeper.sidecarId}, SidecarActConfirmed, nil); err == nil {
 		t.Error("a copy that takes the storage over was removed")
+	}
+}
+
+// The copy's device gives the holder up by what it knows itself, and can have missed it for a shorter time than the person's device: it
+// was off, or has asked the holder nothing since it went. It refuses then and says how long it still waits. It doesn't say that the holder
+// answers, which nobody would take over from, and the first question is where its wait begins.
+func TestACopyWhoseDeviceMissedTheHolderBrieflySaysHowLongItWaits(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	sidecar, log := take.device.sidecar, take.world.net
+	settings, asker := sidecar.storageCopies().settings, log.owner.sidecarId
+	yes := func() error {
+		ask := take.ask()
+		ask.HolderEnded = false
+		return sidecar.takeStorageOver(t.Context(), asker, ask)
+	}
+	briefly := func(what string) {
+		t.Helper()
+		refusal := (*StorageRefusalError)(nil)
+		if err := yes(); !errors.As(err, &refusal) || refusal.Code != StorageRefusalRefused ||
+			!strings.Contains(refusal.Message, "doesn't answer, but the device with that copy hasn't missed it for long enough yet, so nothing changed: try again in ") {
+			t.Errorf("%s: %v", what, err)
+		}
+		if take.record().Take != nil {
+			t.Fatalf("%s: the copy is taking over", what)
+		}
+	}
+	// the holder went, and this device has its last answer
+	went := func() {
+		take.holderIsSilent(settings.SilentTime)
+		remote := sidecar.storageRemoteInUse()
+		remote.stateLock.Lock()
+		defer remote.stateLock.Unlock()
+		remote.answered, remote.offlineSince = true, time.Time{}
+	}
+	went()
+	briefly("a holder that answered the last time it was asked")
+	if _, silentFor := sidecar.silentNetworkStore(); silentFor == nil {
+		t.Error("the wait doesn't begin with the question")
+	}
+	take.holderIsSilent(settings.SilentTime / 2)
+	briefly("a holder missed for half of the time")
+	take.holderIsSilent(settings.SilentTime)
+	if err := yes(); err != nil {
+		t.Errorf("a holder missed for all of the time: %v", err)
+	}
+	// one that was removed from the network needs no wait
+	went()
+	log.revokeLost(log.owner, take.world.holder.sidecarId)
+	if err := sidecar.checkStorageHolderLost(t.Context(), log.log.State(), take.world.holder.sidecarId, "this device"); err != nil {
+		t.Errorf("a holder that was removed, and answered the last time it was asked: %v", err)
+	}
+
+	for left, words := range map[time.Duration]string{time.Second: "1 minute", time.Minute: "1 minute", time.Minute + time.Second: "2 minutes", 5 * time.Minute: "5 minutes"} {
+		if message := storageHolderMissedBrieflyRefusal("this device", left).Message; !strings.HasSuffix(message, "but this device hasn't missed it for long enough yet, so nothing changed: try again in "+words) {
+			t.Errorf("%s left: %q", left, message)
+		}
 	}
 }
 

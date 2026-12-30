@@ -254,7 +254,7 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 	if !self.storageHolderGivenUp(ctx, record, state, *inUse.HolderId) {
 		return errStorageHolderLocked
 	}
-	if err := self.checkStorageHolderLost(ctx, state, *inUse.HolderId); err != nil {
+	if err := self.checkStorageHolderLost(ctx, state, *inUse.HolderId, "this device"); err != nil {
 		return err
 	}
 	if err := self.checkStorageElsewhere(ctx, state, inUse); err != nil {
@@ -338,18 +338,37 @@ func (self *Sidecar) beginStorageTake(ctx context.Context, state *ConfigState, c
 }
 
 // Refuses while the holder of the store in use answers, or has not been silent long enough to be given up. One that was
-// removed from the network needs no wait, and may not answer either.
-func (self *Sidecar) checkStorageHolderLost(ctx context.Context, state *ConfigState, holderId Id) error {
+// removed from the network needs no wait, and may not answer either. who is this device in the refusal's words.
+//
+// The holder is dialed in each case: this device can have asked it nothing since it went, or been off itself, and would take it for
+// one that answers. The wait counts from the first dial that failed here, whatever the person's device knows, and is said as that.
+func (self *Sidecar) checkStorageHolderLost(ctx context.Context, state *ConfigState, holderId Id, who string) error {
 	settings := self.storageCopies().settings
-	row := state.SidecarRow(holderId)
-	removed := row == nil || row.GetRevokedAt() != 0
-	if _, silentFor := self.silentNetworkStore(); silentFor == nil || !removed && *silentFor < settings.SilentTime {
+	if inUse, _ := self.silentNetworkStore(); inUse.HolderId == nil || self.storageHolderAnswers(ctx, settings.HolderAskTime) {
 		return errStorageHolderStands
 	}
-	if self.storageHolderAnswers(ctx, settings.HolderAskTime) {
-		return errStorageHolderStands
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return ctx.Err()
+	if row := state.SidecarRow(holderId); row == nil || row.GetRevokedAt() != 0 {
+		return nil
+	}
+	missedFor := time.Duration(0)
+	if _, silentFor := self.silentNetworkStore(); silentFor != nil {
+		missedFor = *silentFor
+	}
+	if missedFor < settings.SilentTime {
+		return storageHolderMissedBrieflyRefusal(who, settings.SilentTime-missedFor)
+	}
+	return nil
+}
+
+// The refusal while the holder doesn't answer, and who has missed it for too short a time to give it up: left is the rest of the wait.
+func storageHolderMissedBrieflyRefusal(who string, left time.Duration) *StorageRefusalError {
+	return &StorageRefusalError{Code: StorageRefusalRefused, Message: fmt.Sprintf(
+		"the device that keeps the network's storage doesn't answer, but %s hasn't missed it for long enough yet, so nothing changed: try again in %s",
+		who, DeviceClockDurationWords(((left + time.Minute - 1) / time.Minute * time.Minute).Milliseconds()),
+	)}
 }
 
 // Puts into ask what this device read of the log past what the copy's device says it read, and the config repo's pushes that
