@@ -56,8 +56,12 @@ func newTestCalendarYesLinks(t *testing.T, confirm sidecar.ServiceConfirmRule) *
 			Calendar: &sidecar.CalendarLinkCalendar{Id: id, Name: calendar.label, Account: "ada@calendar.example"},
 			Salt:     make([]byte, 16), Writable: true, TimeZone: "Europe/Berlin", Egress: sidecar.AclComputeEgressAuto}, "")
 	}
+	// the clock here stands still, so a call past the device's rate would wait forever; calendar_http_test.go has the rate
+	settings := sidecar.DefaultCalendarSettings()
+	settings.DeviceCallMaxCount = 1000
 	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
-		Egress: func() (*sidecar.ServiceEgress, error) { return nil, context.Canceled },
+		Settings: settings,
+		Egress:   func() (*sidecar.ServiceEgress, error) { return nil, context.Canceled },
 		Policy: func(context.Context) (*sidecar.ComputeRoutePolicy, error) {
 			return &sidecar.ComputeRoutePolicy{Enabled: true}, nil
 		},

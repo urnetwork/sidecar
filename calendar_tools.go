@@ -379,9 +379,7 @@ func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
 		},
 		Transport: sidecar.CalendarTransport,
 		Policy:    sidecar.settledCalendarRoute,
-		Secrets: func() (SafetySecretMatcher, error) {
-			return sidecar.SecretMatcher()
-		},
+		Secrets:   sidecar.safetySecrets,
 		Safety:    safety,
 		Clock:     sidecar.clock,
 		Component: sidecar.CalendarComponent,
