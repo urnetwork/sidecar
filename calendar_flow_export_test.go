@@ -97,11 +97,10 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	}))
 	t.Cleanup(host.closeComputeComponents)
 	t.Cleanup(host.InstallGate(approval.gate))
-	var settings *HarnessSettings
-	if args.Inline {
-		settings = DefaultHarnessSettings()
-		settings.ParkCalls = false
-	}
+	settings := DefaultHarnessSettings()
+	settings.ParkCalls = !args.Inline
+	// another agent's answer would wake the one that launched it, beside the results these flows script turns for
+	settings.PushChildAnswers = false
 	add := *harnessToolSpecs[CalendarToolAdd]
 	add.New = newAcknowledgedCalendarAddForTest
 	harness, err := NewHarness(&HarnessArgs{
@@ -126,6 +125,8 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 		t.Fatal(err)
 	}
 	t.Cleanup(harness.Close)
+	// the one model has no reviewer beside it, and an agent that another launched starts only where the person chose that
+	harness.reviewSettings = harnessTestSingleWorkerSettings
 	agent, err := harness.NewAgent(context.Background(), &HarnessAgentSpec{Model: model})
 	if err != nil {
 		t.Fatal(err)
