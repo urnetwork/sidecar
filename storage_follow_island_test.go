@@ -77,3 +77,30 @@ func TestStorageFollowSaysThatAnIslandsRepoIsStillToComeBeforeItIsPlaced(t *test
 	world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
 	check("once nothing is left on the island", waitingId, false)
 }
+
+// The island keeps a deleted repo until nobody can restore it any more, and no other device can ask it. A restore that evs is
+// asked for there says that the repo still moves, and not that there is nothing to restore, until the island is empty.
+func TestStorageFollowSaysThatAnIslandsDeletedRepoIsStillToCome(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	network := newTestConfigNet(t)
+	repoId := world.joinsIsland(t, network)
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_INDEXER_SET, network.hostedIndexerSet(network.owner, false))
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: network.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes(),
+	})
+	world.joins(t, network)
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	var offline *EvsHolderOfflineError
+	if status, _, err := world.call(t, http.MethodPost, path+"/restore", ""); !errors.As(err, &offline) || !offline.Moving {
+		t.Errorf("a restore while the island holds the repo: %d, %v", status, err)
+	}
+	if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || status != http.StatusNotFound {
+		t.Errorf("a read of the deleted repo: %d, %v", status, err)
+	}
+
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_INDEXER_SET, network.hostedIndexerSet(network.owner, true))
+	world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	if status, _, err := world.call(t, http.MethodPost, path+"/restore", ""); err != nil || status != http.StatusNotFound {
+		t.Errorf("a restore once nothing is left on the island: %d, %v", status, err)
+	}
+}

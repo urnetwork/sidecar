@@ -4525,7 +4525,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
-          is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
+          is not there. So does the restore of a deleted repo, which the old holder keeps while it can be restored
+          (11.12). The device's subscriptions are leased at the hosted store as it goes over, and those of a
           repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Each ask that
           the hosted store answers so leases the repo at the old holder too, whose hint stream the device keeps open
           until the move is over, so it hears at once what others write there

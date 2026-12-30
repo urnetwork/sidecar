@@ -915,6 +915,62 @@ func TestStorageFollowDeletesARepoWhereItIs(t *testing.T) {
 	}
 }
 
+// A person can restore a deleted repo until its time is over, and the old holder keeps it for that. evs is asked before the
+// log is, so the hosted store's word that it has no such repo would have them told that it can't be restored, while the holder
+// is away or refuses this device. The holder's own word stands, and so does the hosted store's on a repo that was deleted for
+// good.
+func TestStorageFollowRestoresADeletedRepoWhereItIs(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// what the holder does from now on, path being the repo's
+		holder func(world *storageFollowTestWorld, path string)
+		// nobody can restore the repo any more
+		forGood bool
+		// what the restore is answered, 0 where it gets no answer
+		status int
+		// the repo is said to be still moving
+		moving bool
+	}{
+		{name: "away", holder: func(world *storageFollowTestWorld, path string) { world.listen() }},
+		{name: "refusing this device", moving: true, holder: func(world *storageFollowTestWorld, path string) { world.left.refuseAll() }},
+		// the hosted store's word that it is not there is then an earlier one, which a process of that store still keeps
+		{name: "that moved the repo", moving: true, holder: func(world *storageFollowTestWorld, path string) {
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+		}},
+		{name: "that waits for the log's word", status: http.StatusConflict, holder: func(world *storageFollowTestWorld, path string) {
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		}},
+		{name: "without the repo", status: http.StatusNotFound, holder: func(world *storageFollowTestWorld, path string) {}},
+		{name: "of a repo deleted for good", forGood: true, status: http.StatusNotFound,
+			holder: func(world *storageFollowTestWorld, path string) { world.left.refuseAll() }},
+	} {
+		// a device that went over with the holder's store, and one that joined in the middle of the move
+		for _, joined := range []bool{false, true} {
+			world := newStorageFollowTestWorld(t)
+			network := newTestConfigNet(t)
+			repoId := world.named(t, network)
+			network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+				Header: network.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes(), Now: c.forGood,
+			})
+			world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+			if joined {
+				world.record(t, func(record *StorageStateRecord) {
+					record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = nil, 0, nil
+				})
+				world.device.storageFollow().beginAgain()
+			}
+			path := "/evs/v1/repos/" + evsUrlId(repoId)
+			world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+			c.holder(world, path)
+			status, _, err := world.call(t, http.MethodPost, path+"/restore", "")
+			var offline *EvsHolderOfflineError
+			if status != c.status || errors.As(err, &offline) != (c.status == 0) || offline != nil && offline.Moving != c.moving {
+				t.Errorf("a holder %s, joined %t: the restore answered %d, %v", c.name, joined, status, err)
+			}
+		}
+	}
+}
+
 // A device that never used the store that moves up made each of its repos in the hosted one, so the hosted store's word that
 // such a repo is not there ends its deletion too, though the holder could answer: a creation that was cut off is deleted with
 // that holder off for good. A device that used that store may have made the repo there, and the deletion goes to the holder.
