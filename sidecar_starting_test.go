@@ -243,6 +243,39 @@ func TestReadWaitsForAKeyOnItsWay(t *testing.T) {
 	})
 }
 
+// Acknowledgments that do not read while the device starts leave the list without whose they are, and it says where the
+// start is, so a screen reads it again and names nobody as the one to acknowledge.
+func TestDisclosuresSayThatTheDeviceStarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world, disclosures := newStartingTestWorld(t), newTestDisclosureAckWorld(t)
+		synctest.Wait()
+		component := &computeDisclosureComponent{
+			sidecar: world.sidecar, settings: disclosures.registry.Settings(), registry: disclosures.registry,
+			acks: disclosures.acks, marks: disclosures.marks, check: disclosures.check,
+		}
+		require := func(step string, start string, scope ComputeDisclosureScope) {
+			t.Helper()
+			list, err := component.list(t.Context(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := list.Disclosures[0].Scope; list.Start != start || got != scope {
+				t.Errorf("%s: start %q and scope %q, want %q and %q", step, list.Start, got, start, scope)
+			}
+		}
+		world.follow(SidecarConfigFollowerCatchingUp, "")
+		require("the log is read, and the acknowledgments too", "", ComputeDisclosureScopePerson)
+		disclosures.config.vault.historyErr = errors.New("no session yet")
+		require("the log is read", DaemonStartRuns, "")
+		world.clock.Advance(sidecarStartTimeout)
+		require("the start takes too long", DaemonStartWaits, "")
+		world.follow(SidecarConfigFollowerStanding, "")
+		require("the device stands", "", "")
+		disclosures.config.vault.historyErr = nil
+		require("the acknowledgments read", "", ComputeDisclosureScopePerson)
+	})
+}
+
 // Mail binds as soon as the Sidecar tells that its log or its replica stands, with no wait for the next check, and what
 // waits for the mail hears that it is bound.
 func TestMailBindsAsTheSidecarStands(t *testing.T) {

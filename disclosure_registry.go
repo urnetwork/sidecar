@@ -670,6 +670,9 @@ type ComputeDisclosureList struct {
 	Unavailable string `json:"unavailable,omitempty"`
 	// Whether the apps show the staging banner (§5.4): a staging build's device holds a staging policy still in force.
 	Staging bool `json:"staging,omitempty"`
+	// Where this device's start is, for acknowledgments that did not read for it: DaemonStartRuns, so the same list says
+	// in a moment whose acknowledgment counts, or DaemonStartWaits. Each view's scope is empty then.
+	Start string `json:"start,omitempty"`
 }
 
 // The name the registry's component registers under.
