@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"math"
@@ -1007,6 +1009,8 @@ type sedRun struct {
 	separate, inPlace bool
 	suffix            string
 	held              *heldWriter
+	// The sum of what a file held, for a watch that is told of one that stays as it was.
+	given hash.Hash
 
 	inputs []string
 	name   string
@@ -1094,6 +1098,12 @@ func (self *sedRun) read(ctx context.Context) {
 		line, ended, err := self.reader.next()
 		if err == nil {
 			self.ahead = &sedLine{text: line, ended: ended}
+			if self.given != nil {
+				self.given.Write(line)
+				if ended {
+					self.given.Write([]byte{self.end})
+				}
+			}
 			return
 		}
 		switch {
@@ -1118,7 +1128,29 @@ func (self *sedRun) begin() {
 	if self.inPlace {
 		self.held = &heldWriter{left: self.call.Settings.HoldByteCount}
 		self.out = &sedOutput{writer: bufio.NewWriter(self.held), end: self.end}
+		if self.call.shell != nil && self.call.shell.watch != nil {
+			self.given = sha256.New()
+		}
 	}
+}
+
+// The commands as they were given where they only replace, on every line, "" for others.
+func (self *sedRun) replacements() string {
+	given := []string{}
+	for _, command := range self.commands {
+		if command.name != 's' || command.from != nil {
+			return ""
+		}
+		flags := ""
+		if command.folds {
+			flags += "I"
+		}
+		if command.global {
+			flags += "g"
+		}
+		given = append(given, "s/"+command.source+"/"+command.sourceTo+"/"+flags)
+	}
+	return strings.Join(given, "; ")
 }
 
 // Ends a file of its own lines: its result takes its place once the whole of it is there.
@@ -1156,6 +1188,8 @@ func (self *sedRun) finishFile(ctx context.Context) {
 	}
 	if err != nil {
 		self.fail(4, "couldn't write %s: %s", name, errorText(err))
+	} else if sum := sha256.Sum256(held.content); self.given != nil && bytes.Equal(sum[:], self.given.Sum(nil)) {
+		self.call.shell.watch.Unchanged(self.call.Path(name), self.replacements())
 	}
 }
 
@@ -1591,6 +1625,9 @@ func (self *sedRun) substitute(ctx context.Context, command *sedCommand) bool {
 	for i, place := range places {
 		if i+1 < command.occurrence {
 			continue
+		}
+		if self.inPlace && self.call.shell != nil && self.call.shell.watch != nil {
+			self.call.shell.watch.Replaced(self.call.Path(self.name), self.number, self.pattern.text, place[0], place[1])
 		}
 		out = append(out, self.pattern.text[from:place[0]]...)
 		out = command.put(out, self.pattern.text, place, self.call.unicode())

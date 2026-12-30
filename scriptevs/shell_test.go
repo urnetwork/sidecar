@@ -181,6 +181,9 @@ func (self *testWatch) End(found bool) {
 func (self *testWatch) Moved(from string, to string) {
 	self.heard = append(self.heard, from+" to "+to)
 }
+func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
+	self.heard = append(self.heard, fmt.Sprintf("%s:%d %s for %s", name, number, line[start:end], line))
+}
 
 // The Harness hears a script's searches and moves by the names that the network's files have.
 func TestShellIsHeard(t *testing.T) {
@@ -192,5 +195,23 @@ func TestShellIsHeard(t *testing.T) {
 	want := []string{`search ["torch"] in ["/evs/notes"]`, "/evs/notes/a.txt", "1 wick", "2 lamp", "found false", "names aren't heard", "/evs/notes/a.txt to /evs/notes/b.txt"}
 	if len(watch.heard) < len(want) || strings.Join(watch.heard[:len(want)], "\n") != strings.Join(want, "\n") {
 		t.Errorf("heard\n%s", strings.Join(watch.heard, "\n"))
+	}
+}
+
+// A command's error names the command once, whether its own words do or not.
+func TestShellNamesACommandOnce(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	for said, want := range map[string]string{
+		"mail: it isn't ready":    "ur mail: it isn't ready\n",
+		"it isn't ready":          "ur mail: it isn't ready\n",
+		"ur mail: it isn't ready": "ur mail: it isn't ready\n",
+		"ur mail takes a folder":  "ur mail takes a folder\n",
+	} {
+		run.answer = func([]string, *string) (*sidecar.HarnessScriptAnswer, error) {
+			return &sidecar.HarnessScriptAnswer{Stderr: said, Status: 1}, nil
+		}
+		if end, err := run.run("ur mail list"); err != nil || end.Stderr != want || end.Status != 1 {
+			t.Errorf("%q: %+v, %v", said, end, err)
+		}
 	}
 }
