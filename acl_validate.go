@@ -7,7 +7,9 @@
 //	              user whose member the log no longer holds (plan-ACL-selector-resolution), and a group no groups
 //	              entry defines unless SCIM keeps it (group:<name>@<domain>, §7.6)
 //	approvers     autogroup:sponsor or autogroup:dst-owner outside approver, which the parser refuses as well
-//	tags          a tag named anywhere that tagOwners does not list
+//	tags          a tag named anywhere that tagOwners does not list, but an enclave's own, tag:enclave-<id>: its first
+//	              admission claims it, so it needs no row, and a row that names owners for it is refused, since readers
+//	              admit no enclave under a tag with owners (QD-1531; DESIGN-COMPUTE §11.4). An empty row stands
 //	ports         an ip field on a rule with no subject, ip:, listener: or * destination, or allowing neither dial nor
 //	              route, and a via on a rule that does not allow route
 //	overruns      the tier's acl_rules, acl_groups, acl_requests and acl_network_shares (§20.4)
@@ -169,6 +171,10 @@ func (self *aclValidator) validate() {
 		for j, owner := range tagOwner.Owners {
 			self.selector("tagOwners", fmt.Sprintf("[%d].owners[%d]", i, j), owner, aclPositionTagOwner)
 		}
+		if _, enclave := aclImplicitTagEnclaveId(tagOwner.Tag.Name); enclave && 0 < len(tagOwner.Owners) {
+			self.refuse("tagOwners", fmt.Sprintf("[%d].owners", i), "an enclave's own tag takes no owners: its sponsor admits it, by the claim of its "+
+				"first admission (DESIGN-COMPUTE §11.4). Take the row out, or leave its list empty")
+		}
 	}
 	for i := range self.policy.Grants {
 		self.grant(fmt.Sprintf("grants[%d]", i), &self.policy.Grants[i])
@@ -316,7 +322,8 @@ func (self *aclValidator) selector(rule string, field string, selector AclSelect
 		if _, found := tables.tagIds[selector.Name]; !found {
 			self.refuse(rule, field, "a tag the tags file does not hold")
 		}
-		owned := false
+		// an enclave's own tag is its first admission's to claim: see the file header
+		_, owned := aclImplicitTagEnclaveId(selector.Name)
 		for _, tagOwner := range self.policy.TagOwners {
 			owned = owned || tagOwner.Tag == selector
 		}
