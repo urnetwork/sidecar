@@ -1126,6 +1126,7 @@ The build raised its questions in a ledger (`.stack/decisions/LEDGER.json`, outs
     - Question: §17.10 puts `ur tun`'s OS tun on `golang.zx2c4.com/wireguard/tun`, which on Windows loads wintun.dll, whose prebuilt binary carries a custom license that §4.7 refuses, so a release zip that carried it would need an exception.
     - Answer: do not bundle or fetch it. `ur tun` on Windows looks for wintun.dll beside `ur.exe` or at the installed app's path, loads it only after its SHA-256 and Authenticode signer match the pins in windows/app/tools/fetch-deps.ps1 (0.14.1), since `ur tun` runs elevated and an unchecked DLL there is a privilege path, and otherwise prints where to get it. The release zip holds no DLL. Bundling can follow once counsel has read the license.
     - Cost: a worse first run, and CLI-only hosts need a manual step.
+    - Replaced by owner decision 1704 (2026-12-29): the zip brings the pinned file with its license text. That it is held to the pins before it is loaded stays.
     - Not taken: (2) bundling the pinned DLL under an owner-approved exception to §4.7, after counsel reads the license; (3) no OS tun on Windows, dropping §17.18's `ur tun` there, a departure from the phasing.
     - Raised by the build (plan-BRIDGE; the build's ledger, QD-125).
 
@@ -9425,5 +9426,6 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Taken by the lead as recommended, 2026-12-29.
 
 1704. **Does the Windows helper of `ur tun` bring `wintun.dll`?**
-    - Answer: Yes, the pinned one, once counsel has read its license. Until then a person fetches it, as owner decision 222 has it, and no release waits for counsel.
-    - Taken by the lead as recommended, 2026-12-29.
+    - Question: the lead had taken yes, once counsel has read its license, with the person fetching it until then. Our Windows app ships the same file with its license text already, which probably settles it for the helper as well.
+    - Answer: “agreed it's fine”. The zip brings the pinned file, unchanged and signed by its makers, with its license text. Nobody fetches it, and nothing waits for counsel. This replaces owner decision 222.
+    - Statement: the owner's own answer, 2026-12-29.

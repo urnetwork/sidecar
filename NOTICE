@@ -25,6 +25,13 @@ URNETWORK.md says:
 third_party/logger is the silent compatibility shim for github.com/google/logger v1.1.2 (QD-1526),
 under the Apache License, Version 2.0, in third_party/logger/LICENSE. Copyright (c) 2026 BringYour, Inc.
 
+ur for Windows comes with Wintun (wintun.dll 0.14.1, https://www.wintun.net/), the driver through
+which ur tun opens its tunnel. Copyright (C) WireGuard LLC. Wintun(TM) is a trademark of Jason A.
+Donenfeld. URnetwork redistributes the official, unmodified, code-signed binary and uses it solely
+through its public API (wintun.h). WireGuard LLC distributes it under the "Wintun Prebuilt Binaries
+License", which permits this. The full text comes with ur as wintun-license.txt, and is published at
+https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt.
+
 The compute extension (DESIGN-COMPUTE.md, Appendix D's §4.5 and §4.7 row; CARCH-M11-02) adds these
 modules to the root's go.mod, each under the license its own files state, as dependencies.yml lists
 it: github.com/ebitengine/purego v0.11.3 (Apache-2.0, The Ebitengine Authors); github.com/pkg/sftp
