@@ -502,8 +502,9 @@ func (AutoReason) EnumDescriptor() ([]byte, []int) {
 }
 
 // DESIGN-COMPUTE.md §27.7's rules, AutoVerdictBody.rules' and CanonicalAction field 70's, in its table's order, then
-// private_data, attachment, harness_run, floor and untrusted_target after inputs_unknown (QD-2129, QD-2140).
-// Only a verdict may name untrusted_target. Only a kind-24 action may name harness_run.
+// private_data, attachment, harness_run, floor, untrusted_target and first_in_session after inputs_unknown (QD-2129,
+// QD-2140, owner decision 1709). Only a verdict may name untrusted_target. Only a kind-24 action may name harness_run,
+// and only a kind-25 action first_in_session.
 type AutoRule int32
 
 const (
@@ -527,6 +528,7 @@ const (
 	AutoRule_AUTO_RULE_HARNESS_RUN       AutoRule = 17
 	AutoRule_AUTO_RULE_FLOOR             AutoRule = 18
 	AutoRule_AUTO_RULE_UNTRUSTED_TARGET  AutoRule = 19
+	AutoRule_AUTO_RULE_FIRST_IN_SESSION  AutoRule = 20
 )
 
 // Enum value maps for AutoRule.
@@ -552,6 +554,7 @@ var (
 		17: "AUTO_RULE_HARNESS_RUN",
 		18: "AUTO_RULE_FLOOR",
 		19: "AUTO_RULE_UNTRUSTED_TARGET",
+		20: "AUTO_RULE_FIRST_IN_SESSION",
 	}
 	AutoRule_value = map[string]int32{
 		"AUTO_RULE_UNSPECIFIED":       0,
@@ -574,6 +577,7 @@ var (
 		"AUTO_RULE_HARNESS_RUN":       17,
 		"AUTO_RULE_FLOOR":             18,
 		"AUTO_RULE_UNTRUSTED_TARGET":  19,
+		"AUTO_RULE_FIRST_IN_SESSION":  20,
 	}
 )
 
@@ -12061,7 +12065,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x1aAUTO_REASON_INPUTS_UNKNOWN\x10\b\x12 \n" +
 	"\x1cAUTO_REASON_NOT_ACKNOWLEDGED\x10\t\x12\x16\n" +
 	"\x12AUTO_REASON_MARKED\x10\n" +
-	"*\xae\x04\n" +
+	"*\xce\x04\n" +
 	"\bAutoRule\x12\x19\n" +
 	"\x15AUTO_RULE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AUTO_RULE_OTHER_MEMBER\x10\x01\x12\x1c\n" +
@@ -12083,7 +12087,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x14AUTO_RULE_ATTACHMENT\x10\x10\x12\x19\n" +
 	"\x15AUTO_RULE_HARNESS_RUN\x10\x11\x12\x13\n" +
 	"\x0fAUTO_RULE_FLOOR\x10\x12\x12\x1e\n" +
-	"\x1aAUTO_RULE_UNTRUSTED_TARGET\x10\x13*\xe4\x01\n" +
+	"\x1aAUTO_RULE_UNTRUSTED_TARGET\x10\x13\x12\x1e\n" +
+	"\x1aAUTO_RULE_FIRST_IN_SESSION\x10\x14*\xe4\x01\n" +
 	"\x0fApprovalChannel\x12 \n" +
 	"\x1cAPPROVAL_CHANNEL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17APPROVAL_CHANNEL_DEVICE\x10\x01\x12\x1d\n" +

@@ -50,6 +50,8 @@ const (
 	approvalComputeAutoRuleAttachment  uint32 = 16
 	approvalComputeAutoRuleHarnessRun  uint32 = 17
 	approvalComputeAutoRuleFloor       uint32 = 18
+	// kind 25's alone: the session's first change to a calendar account whose service asks for a yes to it (§23.9)
+	approvalComputeAutoRuleFirstInSession uint32 = 20
 )
 
 // The only signed reader sets for a kind 27 floor action (QD-2129).
@@ -190,12 +192,13 @@ var supportSendActionKindRow = &CanonicalActionKindFields{
 }
 
 // Whether field 70 may name rule on kind's action: §27.7's rules that follow from the action alone, 1 to 10, and for
-// kind 27 private_data, attachment and floor, for kind 24 harness_run.
+// kind 27 private_data, attachment and floor, for kind 24 harness_run, for kind 25 first_in_session.
 func approvalComputeAutoRuleAllowed(kind SidecarActionKind, rule uint32) bool {
 	if approvalComputeAutoRuleFirst <= rule && rule <= approvalComputeAutoRuleLast {
 		return true
 	}
-	if kind == SidecarActionTaintedSend && rule == approvalComputeAutoRuleHarnessRun {
+	if kind == SidecarActionTaintedSend && rule == approvalComputeAutoRuleHarnessRun ||
+		kind == SidecarActionCalendarWrite && rule == approvalComputeAutoRuleFirstInSession {
 		return true
 	}
 	return kind == SidecarActionSupportSend && (rule == approvalComputeAutoRulePrivateData ||
