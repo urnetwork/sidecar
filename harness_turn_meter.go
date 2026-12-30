@@ -43,10 +43,19 @@ type HarnessTurnMeter struct {
 	ReviewerChecks  int    `json:"reviewerChecks,omitempty"`
 	ReviewerNanoUsd uint64 `json:"reviewerNanoUsd,omitempty"`
 	// Turn remains cumulative for accounting. PromptTurn is the counter that the cap bounds.
-	PromptTurn       int                 `json:"promptTurn,omitempty"`
-	TurnCap          int                 `json:"turnCap,omitempty"`
-	Stalled          int                 `json:"stalled,omitempty"`
-	StallLimit       int                 `json:"stallLimit,omitempty"`
+	PromptTurn int `json:"promptTurn,omitempty"`
+	TurnCap    int `json:"turnCap,omitempty"`
+	Stalled    int `json:"stalled,omitempty"`
+	StallLimit int `json:"stallLimit,omitempty"`
+	// What most calls of the stalled turns came to, of which tool and how often. A tool that the agent hasn't is left out.
+	StallKind  string `json:"stallKind,omitempty"`
+	StallTool  string `json:"stallTool,omitempty"`
+	StallCount int    `json:"stallCount,omitempty"`
+	// The files that the session changed so far, on the turn that changed one more: the last of them by name, and how many
+	// others. Reopened says that the session goes on from its record, which has none of those before.
+	Changed          []string            `json:"changed,omitempty"`
+	ChangedMore      int                 `json:"changedMore,omitempty"`
+	Reopened         bool                `json:"reopened,omitempty"`
 	CostLimitNanoUsd uint64              `json:"costLimitNanoUsd,omitempty"`
 	Turn             uint64              `json:"turn"`
 	ContextTokens    *uint64             `json:"contextTokens,omitempty"`
@@ -90,7 +99,14 @@ func (self *HarnessPiMessage) TurnMeter() *HarnessTurnMeter {
 func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 	meter := &HarnessTurnMeter{}
 	if json.Unmarshal(raw, meter) != nil || meter.Turn == 0 || meter.ElapsedMs < 0 || meter.Stalled < 0 || meter.StallLimit < 0 ||
-		meter.PromptTurn < 0 || meter.TurnCap < 0 || !meter.Clock.valid() || !meter.Parallel.valid() {
+		meter.PromptTurn < 0 || meter.TurnCap < 0 || !meter.Clock.valid() || !meter.Parallel.valid() ||
+		meter.StallCount < 0 || meter.StallTool != "" && !harnessPlainName(meter.StallTool) ||
+		meter.ChangedMore < 0 || slices.ContainsFunc(meter.Changed, func(name string) bool { return !harnessPlainName(name) }) {
+		return nil
+	}
+	switch meter.StallKind {
+	case "", harnessStallRefused, harnessStallFailed, harnessStallUnanswered, harnessStallSame:
+	default:
 		return nil
 	}
 	switch meter.Billing {
@@ -129,9 +145,109 @@ func harnessToolEventHasAccounting(event *HarnessEvent) bool {
 	return false
 }
 
-// The line read by the model and shown in the terminal. All words come from
-// this formatter. The record supplies only the counters and enum values.
-func (self *HarnessTurnMeter) Text() string {
+// The line that the model reads after a turn's last result: the turn, and each other thing only where it can change what the
+// model does next (§7.4). What a run costs, waits for and reads from the cache is for the person's screen (PersonText). All
+// words come from this formatter. The record supplies only the counters, the enum values and plain names.
+func (self *HarnessTurnMeter) ModelText() string {
+	parts := []string{harnessMeterLinePrefix + self.turnText()}
+	if tokens := self.ContextTokens; tokens != nil && self.ContextWindow/2 < *tokens && 0 < self.ContextWindow {
+		parts = append(parts, fmt.Sprintf("context %s of %s", harnessMeterTokens(*tokens, harnessMeterTokenUnit(self.ContextWindow)), harnessMeterTokens(self.ContextWindow, 0)))
+	}
+	if left := self.BudgetLeft; left != nil && self.Billing != harnessMeterLocal && self.Billing != harnessMeterPlan {
+		parts = append(parts, fmt.Sprintf("budget left %s (%s)", harnessMeterMoney(left.NanoUsd), left.Period))
+	}
+	if self.Clock != nil {
+		parts = append(parts, self.Clock.modelText())
+	} else {
+		parts = append(parts, self.elapsedText())
+	}
+	if self.WorkingShare && self.ContextTokens != nil && self.ContextWindow > 0 {
+		parts = append(parts, fmt.Sprintf("working budget %d%%", InferCacheHitPercent(*self.ContextTokens, self.ContextWindow)))
+	}
+	if self.TimingHint {
+		parts = append(parts, harnessMeterTimingHint)
+	}
+	if changed := self.changedText(); changed != "" {
+		parts = append(parts, changed)
+	}
+	if stall := self.stallText(); stall != "" {
+		parts = append(parts, stall)
+	}
+	return strings.Join(parts, " | ")
+}
+
+const harnessMeterTimingHint = "edit your context near 85% of your working budget"
+
+// The turn, of the cap where one applies.
+func (self *HarnessTurnMeter) turnText() string {
+	turn := strconv.FormatUint(self.Turn, 10)
+	if self.TurnCap <= 0 {
+		return turn
+	}
+	if self.PromptTurn > 0 {
+		turn = strconv.Itoa(self.PromptTurn)
+	}
+	return turn + " of " + harnessMeterCap(self.TurnCap)
+}
+
+// The time since the run began.
+func (self *HarnessTurnMeter) elapsedText() string {
+	seconds := self.ElapsedMs / 1000
+	if seconds >= 60 {
+		return fmt.Sprintf("%d min", seconds/60)
+	}
+	return fmt.Sprintf("%d s", seconds)
+}
+
+// The files changed so far, empty on a turn that changed no other one.
+func (self *HarnessTurnMeter) changedText() string {
+	if len(self.Changed) == 0 && self.ChangedMore == 0 {
+		return ""
+	}
+	since := "changed so far: "
+	if self.Reopened {
+		since = "changed since this session was opened again: "
+	}
+	names := slices.Clone(self.Changed)
+	switch {
+	case self.ChangedMore == 0:
+	case len(names) != 0:
+		names = append(names, fmt.Sprintf("%d more", self.ChangedMore))
+	case self.ChangedMore == 1:
+		names = append(names, "1 file")
+	default:
+		names = append(names, fmt.Sprintf("%d files", self.ChangedMore))
+	}
+	return since + harnessReadbackNames(names)
+}
+
+// Why the run may stop soon, from the second turn in a row that brought nothing, and always on the last before it does.
+func (self *HarnessTurnMeter) stallText() string {
+	if self.Stalled <= 0 || self.StallLimit <= 0 || self.Stalled < 2 && self.Stalled < self.StallLimit-1 {
+		return ""
+	}
+	text := fmt.Sprintf("the last %d turns changed nothing and showed nothing new", self.Stalled)
+	if self.Stalled == 1 {
+		text = "the last turn changed nothing and showed nothing new"
+	}
+	if 1 < self.StallCount {
+		tool := cmp.Or(self.StallTool, "a call")
+		switch self.StallKind {
+		case harnessStallRefused:
+			text += fmt.Sprintf(": %s was refused %d times for the same reason", tool, self.StallCount)
+		case harnessStallFailed:
+			text += fmt.Sprintf(": %s failed %d times for the same reason", tool, self.StallCount)
+		case harnessStallSame:
+			text += fmt.Sprintf(": %s gave the same answer again %d times", tool, self.StallCount)
+		case harnessStallUnanswered:
+			text += fmt.Sprintf(": %d questions had no answer", self.StallCount)
+		}
+	}
+	return text + fmt.Sprintf(". At %s the run stops", harnessMeterCap(self.StallLimit))
+}
+
+// The person's whole meter, as their terminal shows it, with the reviewer's own line under it. A model reads ModelText.
+func (self *HarnessTurnMeter) PersonText() string {
 	contextText := "?"
 	if self.ContextTokens != nil {
 		contextText = harnessMeterTokens(*self.ContextTokens, harnessMeterTokenUnit(self.ContextWindow))
@@ -153,11 +269,7 @@ func (self *HarnessTurnMeter) Text() string {
 	if left := self.BudgetLeft; left != nil && self.Billing != harnessMeterLocal && self.Billing != harnessMeterPlan {
 		budget = fmt.Sprintf(" | budget left %s (%s)", harnessMeterMoney(left.NanoUsd), left.Period)
 	}
-	seconds := self.ElapsedMs / 1000
-	elapsed := fmt.Sprintf("%d s", seconds)
-	if seconds >= 60 {
-		elapsed = fmt.Sprintf("%d min", seconds/60)
-	}
+	elapsed := self.elapsedText()
 	// the run's cached input and its share of all input so far, the run's h rounded down (entry 25 §50.5, Q-CACHE-1)
 	cached := fmt.Sprintf("%s, %d%%", harnessMeterTokens(self.RunCachedTokens, inputUnit),
 		InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
@@ -168,7 +280,7 @@ func (self *HarnessTurnMeter) Text() string {
 		elapsed += fmt.Sprintf(" | working budget %d%%", InferCacheHitPercent(*self.ContextTokens, self.ContextWindow))
 	}
 	if self.TimingHint {
-		elapsed += " | edit your context near 85% of your working budget"
+		elapsed += " | " + harnessMeterTimingHint
 	}
 	if self.CostLimitNanoUsd > 0 {
 		elapsed += " | cost stop " + harnessMeterMoney(self.CostLimitNanoUsd)
@@ -182,13 +294,6 @@ func (self *HarnessTurnMeter) Text() string {
 	if self.MentorConsults > 0 {
 		elapsed += fmt.Sprintf("\nmentor %d consults, %s", self.MentorConsults, harnessMeterMoney(self.MentorNanoUsd))
 	}
-	turn := strconv.FormatUint(self.Turn, 10)
-	if self.TurnCap > 0 {
-		if self.PromptTurn > 0 {
-			turn = strconv.Itoa(self.PromptTurn)
-		}
-		turn += " of " + harnessMeterCap(self.TurnCap)
-	}
 	if self.Stalled > 0 && self.StallLimit > 0 {
 		elapsed += fmt.Sprintf(" | no progress %d of %d", self.Stalled, self.StallLimit)
 	}
@@ -199,15 +304,10 @@ func (self *HarnessTurnMeter) Text() string {
 	if 0 < self.Hedges {
 		elapsed += fmt.Sprintf(" | hedges %d (%s)", self.Hedges, harnessMeterMoney(self.HedgeNanoUsd))
 	}
-	return fmt.Sprintf(harnessMeterLinePrefix+"%s | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
-		turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
+	text := fmt.Sprintf(harnessMeterLinePrefix+"%s | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
+		self.turnText(), contextText, harnessMeterTokens(self.ContextWindow, 0),
 		harnessMeterTokens(self.RunInputTokens, inputUnit), cached,
 		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
-}
-
-// The meter as the person's terminal shows it: the line the model reads, and the reviewer's own line under it.
-func (self *HarnessTurnMeter) PersonText() string {
-	text := self.Text()
 	if 0 < self.ReviewerChecks {
 		text += "\n" + harnessReviewMeterLine(self.ReviewerChecks, self.ReviewerNanoUsd)
 	}
@@ -607,8 +707,22 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	if limit := self.noProgressLimit(); self.progress.stalled > 0 && limit > 0 {
 		settled.Stalled = self.progress.stalled
 		settled.StallLimit = limit
+		if cause := self.progress.stallCause(); cause != nil {
+			settled.StallKind, settled.StallCount = cause.kind, cause.count
+			if _, _, ok := self.toolSet.tool(cause.tool); ok && harnessPlainName(cause.tool) {
+				settled.StallTool = cause.tool
+			}
+		}
 	}
 	return settled
+}
+
+// Has meter name the files that the session changed, where there are more of them than the model was told of. For a meter
+// that the model reads: one made for the count alone would use them up.
+func (self *harnessAgent) tellChanged(ctx context.Context, meter *HarnessTurnMeter) {
+	if meter != nil {
+		meter.Changed, meter.ChangedMore, meter.Reopened = self.changedSoFar(ctx)
+	}
 }
 
 // Publishes available call usage with the settled meter when one exists.

@@ -1128,7 +1128,7 @@ func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
 		message.Field(harnessTurnMeterMember) != nil || message.Details() != nil) {
 		entry = entry.Clone()
 		if meter := message.TurnMeter(); meter != nil {
-			meterBytes = 1 + len(meter.Text())
+			meterBytes = 1 + len(meter.ModelText())
 		}
 		message.object.remove(harnessResponseUsageMember)
 		message.object.remove(harnessTurnMeterMember)

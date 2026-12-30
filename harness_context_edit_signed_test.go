@@ -330,7 +330,7 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*
 		}
 		last, prior := next[len(next)-1], next[len(next)-2]
 		if last.Role != InferRoleTool || last.ToolCallId != ids[i] || len(last.Parts) != 2 ||
-			last.Parts[0].Text != texts[i] || last.Parts[1].Text != "\n"+msg.TurnMeter().Text() ||
+			last.Parts[0].Text != texts[i] || last.Parts[1].Text != "\n"+msg.TurnMeter().ModelText() ||
 			prior.Role != InferRoleAssistant || len(prior.ToolCalls) != 1 || prior.ToolCalls[0].Id != ids[i] || prior.ToolCalls[0].Name != names[i] {
 			t.Fatal("the next admitted request changed the signed tool pair")
 		}

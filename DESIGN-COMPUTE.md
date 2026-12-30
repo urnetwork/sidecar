@@ -3126,9 +3126,9 @@ context are yours to manage. ur runs sidecar's own commands with the CLI's argum
 them. Give a part of the work to a child only when it needs its own context, or when running it beside
 the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
 work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
-the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
-budget left, the time used of the deadline with its phase, and the turns without progress once they
-count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+the Harness adds one line: the turn of the run's cap, the time used of the deadline, the budget left
+where one is known, the context in use once half of it is, the files changed, and turns that brought
+nothing new. The limits there can end the run, and the budget and time shown are the run's to use.
 work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
@@ -3138,18 +3138,36 @@ environment is broken, say so in your last message. File it with report_problem 
 done, reply without calling a tool, and say what you produced and where.
 ```
 
-**The meter** (Q-HARN-28). At both strengths, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
+**The meter** (Q-HARN-28). At both strengths, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request. The person's meter is a line of its own, with everything the run costs and waits for (2026-12-30). A line that the model reads at every turn says what can change its next step, and nothing else: in 17 runs of a small local model the one line for both was 43,136 characters against 20,038 of all the tools' answers.
+
+The model's:
+
+```text
+[sidecar] turn 6 of 30 | 1 of 60 min
+[sidecar] turn 19 of 30 | context 17K of 32.8K | 4 of 60 min | changed so far: /evs/boat/tides.md, /evs/boat/list.csv and 3 more
+[sidecar] turn 23 of 30 | budget left $8.16 (run) | 12 of 60 min · first pass 3 of 5 · about 9 min for it | the last 4 turns changed nothing and showed nothing new: git failed 3 times for the same reason. At 10 the run stops
+```
+
+- `turn 6 of 30` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one.
+- `context` stands there once more than half of the window is used.
+- `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which, where one is known, and where the bench set a cost stop, that one when it is the smallest, `budget left $2.10 (cost stop)`. An agent opened with a budget of its own for a day or a month is held to it as its run is to the run's: the call's worst case is held before the call goes, in the UTC period, the agent's children's calls among it, whatever room the default budget has, and a raise its person approves lifts it until the period ends. A local model has none, nor a plan's (§30).
+- `12 of 60 min · first pass 3 of 5 · about 9 min for it` is the run's clock: the time used of its deadline, counted from the person's request, in place of the time elapsed, and its phase, here the first pass with its items whose checks pass and the corrected estimate for the rest. A first pass with nothing to count yet leaves the time alone. The bench may set a model to see the phase alone.
+- `changed so far` stands there on a turn that changed one more file, from the second file on: the last 3 by name, and how many others. They are the files of the network that the session's calls wrote, moved or removed, and those of the workspace that a file tool wrote. A session that goes on from its record says `changed since this session was opened again`.
+- `the last 4 turns changed nothing and showed nothing new` stands there from the second such turn in a row, with what most of their calls came to, and the number at which the run stops. **Progress** is a change by the session's own record of what it changed, one of a script in silence too, or an answer that the prompt hasn't had. A refusal, a failure, a question that nobody answered, an old answer and the Harness's own notice of repeated calls are none, and none of them sets the count back.
+- So every limit that can end a run is on the line before it binds (§42.11, IC-35).
+- A file's name and a tool's are somebody's text on a line that is sidecar's word. One that isn't plain, with a space or a mark of a sentence in it, and one that holds a value kept from models, is counted and not shown.
+- The line is the Harness's own text, trusted, 10 to 20 tokens on most turns. It never says what to do: the phase names where the run is, and the strong harness's prompt says what each phase asks (§35.8). The record keeps its numbers with the result it ends (§24.4).
+
+The person's, from the same numbers, through §7.6's `usage`:
 
 ```text
 [sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M, 78%) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
 ```
 
-- `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which. An agent opened with a budget of its own for a day or a month is held to it as its run is to the run's: the call's worst case is held before the call goes, in the UTC period, the agent's children's calls among it, whatever room the default budget has, and a raise its person approves lifts it until the period ends. A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30).
-- `turn 12` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one; once a turn has made no progress, the line adds `no progress 4 of 10`, the model's limit, until a turn does; and where the bench set a cost stop, `budget left` names it when it is the smallest, `budget left $2.10 (cost stop)`. So every limit that can end a run is on the line before it binds (§42.11, IC-35).
+- A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30). Once a turn has made no progress, the line adds `no progress 4 of 10`, the model's limit, until a turn does.
 - `cached` is the run's cached input, and its share of all input so far, the run's hit rate (§50.5).
 - `waits`, the run's time waiting so far by cause, `parallel`, its work time over its wall time, and `hedges`, the router's hedged calls and their cost, show once they apply (CO-67, §34.12).
-- `12 of 30 min · first pass 3 of 5 · about 9 min for it` is the run's clock: the time used of its deadline, counted from the person's request, in place of the time elapsed, and its phase, here the first pass with its items whose checks pass and the corrected estimate for the rest; the bench may set a model to see the phase alone. `CPU 96% on 3 hosts` is the CPU in use across the hosts the run has work on, shown while jobs or children run (CO-69, CO-70, §35.8, §35.21).
-- The line is the Harness's own text, trusted, about 30 tokens, about 50 with the clock and the CPU, and about 70 once `waits`, `parallel` and `hedges` show. It never says what to do: the phase names where the run is, and the strong harness's prompt says what each phase asks (§35.8). The record keeps it with the result it ends (§24.4), and the person sees the same numbers through §7.6's `usage`.
+- `CPU 96% on 3 hosts` is the CPU in use across the hosts the run has work on, shown while jobs or children run (CO-69, CO-70, §35.8, §35.21).
 
 **The harness bench** (Q-HARN-27). A fixed set of about 50 tasks of the Harness's own kinds of work, run in an enclave with test accounts and fakes: code changes with their tests, research with `web_search` and `web_fetch`, mail and calendars against fakes, and work split among sub-agents. Each new model runs every task at both strengths, 3 rounds each, at the effort the bench sweeps first (§42.9). It runs in a weak harness when that costs less per solved task and the bench is 90% sure, by a paired test, that it scores at most 3 points lower there, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs in a strong harness, and a model those rounds leave undecided keeps its default. The result is the model's strength in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either strength. Until it has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, as the owner answered (CO-96, item 1; §42.6). Every other setting it makes per model is decided on score and cost together, effort first (§42.9), and before each release the claude-api skill's `harness-audit` and `prompt-audit` read the Harness's code and prompts, each finding tested here before anything changes (§42.19). It also measures time-token goodput, by task type, for single models and the combinations each release lists, on its held-out tag tasks; the picker's tags come from it, projected until it does (§40.5, §40.10). Its results are kept with §18's conformance runs, and its spend is URnetwork's. §18.1 lists its tasks, and how it runs and scores them.
 
@@ -3954,7 +3972,7 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 
 **D-HARN-29 (proposed).** A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until the bench has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). *Why:* Q-HARN-27, as CO-96 (item 1) changed it; where the line falls moves with each model.
 
-**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and, once they count, the turns without progress, in one trusted line that never says what to do (7.4, §42.11). *Why:* Q-HARN-28.
+**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn of its cap, the time of its deadline or since it began, and, once they count, the context in use of its window, the budget left, the files changed and the turns that brought nothing, in one trusted line that never says what to do; the person's own line has the tokens, the cost, the cache and the waits too (7.4, §42.11). *Why:* Q-HARN-28.
 
 **D-HARN-31 (proposed).** `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). *Why:* Q-HARN-29; a fixed limit turns long waits into polling (Freehand p. 12).
 
@@ -12896,7 +12914,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 ### 31.9 Wave 2: retries and stops (M13a)
 
 - **Verify, then retry** (Q-AMP-3). When a run's check fails a second time (31.7), the Harness tries again by the model's setting (§42.9): in a strong harness by default with a fresh attempt, a new branch of the record from the run's start, carrying the task, the failed attempt's evidence, its check's output and the files it touched, and nothing else; in a weak harness by default in the same context, with the evidence, keeping the model's working state and its prompt cache. At most 3 attempts in all, each within the run's budget, the meter naming the attempt. When all have failed, the run stops with `check_failed`, shows the evidence and offers another model (§7.4's offer); an agent or program the person set up with a fallback model moves to it instead, and says so, since the person chose it (R-INFER-3 forbids only a silent move). Only the person sets a fallback, never an agent.
-- **Early stops.** The Harness stops a run that makes no progress, no new file change, result or check, for the model's no-progress limit, 10 turns in a strong harness and in a weak one the 99th percentile of turns without progress in the model's passing bench runs, at least 30, unless the bench sets another from its traces, or, where the bench set a factor, whose cost passes the bench's typical cost for its task size by it; in a weak harness the run's budget is its only cost stop. The meter shows each before it binds (§42.11). The stop offers to continue, another model, or a local one. A run's deadline stops its later work, and an unfinished first pass at the deadline or its grace's end, delivering what works (§35.9).
+- **Early stops.** The Harness stops a run that makes no progress, no change by the session's own record and no answer that it hasn't had (§7.4), for the model's no-progress limit, 10 turns in a strong harness and in a weak one the 99th percentile of turns without progress in the model's passing bench runs, at least 30, unless the bench sets another from its traces, or, where the bench set a factor, whose cost passes the bench's typical cost for its task size by it; in a weak harness the run's budget is its only cost stop. The meter shows each before it binds (§42.11). The stop offers to continue, another model, or a local one. A run's deadline stops its later work, and an unfinished first pass at the deadline or its grace's end, delivering what works (§35.9).
 - **Parse gates.** An `edit` or `write` that leaves a file of a type the Harness parses unparseable is refused with the parser's error, and the file is unchanged. A `bash` command's syntax is checked (`bash -n`) before it runs. Both are on in a strong harness and off in a weak one, where the end check parses every file the run wrote, unless the bench sets them per model (§42.9).
 - **The environment.** An agent's first turn in an enclave carries a trusted note: the OS, the languages with their versions, the tools on the PATH, the repository's layout and its test command.
 - **Tool descriptions** say what a tool returns, in a short shape, before how to call it, and a complex tool's carry one example.
@@ -20254,9 +20272,9 @@ context are yours to manage. ur runs sidecar's own commands with the CLI's argum
 them. Give a part of the work to a child only when it needs its own context, or when running it beside
 the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
 work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
-the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
-budget left, the time used of the deadline with its phase, and the turns without progress once they
-count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+the Harness adds one line: the turn of the run's cap, the time used of the deadline, the budget left
+where one is known, the context in use once half of it is, the files changed, and turns that brought
+nothing new. The limits there can end the run, and the budget and time shown are the run's to use.
 work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
@@ -20349,10 +20367,11 @@ So the weak harness grows toward the strong models, and the strong harness shrin
 Every limit that can end a run is shown before it binds (IC-35):
 
 ```text
-turns       the meter's turn shows its cap: `turn 12 of 100` in a strong harness, `turn 12 of 1,000` in a
+turns       the model's line (§7.4) shows the turn's cap: `turn 12 of 100` in a strong harness, `turn 12 of 1,000` in a
             weak one, an agent's own setting where it has one
-progress    once a turn has made no progress, no new file change, result or check, the meter adds
-            `no progress 4 of 10`, the model's limit, and drops it at the next turn that does
+progress    from the second turn in a row that changed nothing and showed nothing new, the line says so, what
+            most of the calls came to, and at how many the run stops, and drops it at the next turn that
+            brings something
 cost stop   where the bench set a cost stop, the meter's budget names it when it is the smallest of the
             run's limits: `budget left $2.10 (cost stop)`
 budgets     `budget left` names the run's, day's or month's budget, as now (§7.4); a run's budget is the
@@ -20366,9 +20385,9 @@ The strong harness's prompt gains a paragraph, beside §34.12's, §35.8's and §
 
 ```text
 The line after your tool results shows every limit that can end this run: its turns of the cap, its
-budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or environment is broken, say so in your last message. File it with
-report_problem too.
+budget where it has one, its deadline, and turns that changed nothing and showed nothing new. The
+budget and time shown are the run's to use. If the task or environment is broken, say so in your last
+message. File it with report_problem too.
 ```
 
 **Only what the agent has** (2026-12-30). Our own words to a model, this paragraph and its neighbors, the sidecar skill's core and the text on `ur` for a model of this device (§60.7a), are written once, for every set of tools. An agent reads the sentences that are about tools it has: one that names a tool the agent lacks is left out, and a paragraph or a list item that opens with such a tool, and names none that the agent has, is left out whole. The agent's tool list decides that, so a new tool needs no new rule. An agent that can load more tools (`tools_load`) reads all of it, and a tool budget is reckoned with all of it. Before that, the opening of a small local model with seven tools named sixteen, and fifteen of them weren't there.
@@ -23676,7 +23695,7 @@ tail   the newest message, the only part a call adds
 
 **Counted per call.** The router's usage (§6.4) counts, per call, fresh input, cache reads, cache writes by lifetime, output and reasoning, from the provider's own usage.
 
-**Shown** (Q-CACHE-1: "On the meter line (Recommended)"). The meter reads `in 1.21M (cached 0.94M, 78%) out 41K`. §7.6's `usage` events carry the same counts. T7 and `ur compute spend --by model` show each model's cached share over their window, and Settings › Models each model's on this device over 30 days (50.13).
+**Shown** (Q-CACHE-1: "On the meter line (Recommended)"). The person's meter reads `in 1.21M (cached 0.94M, 78%) out 41K`. The model's own line has left it out since 2026-12-30 (§7.4), for the owner to confirm, since the answer had the model read it too. §7.6's `usage` events carry the same counts. T7 and `ur compute spend --by model` show each model's cached share over their window, and Settings › Models each model's on this device over 30 days (50.13).
 
 **Each miss labeled** (D-CACHE-23). For every call the device knows the bytes the request shares with the one before, and the provider says how many tokens it served from cache. Where the second falls short of the first, the device labels the miss, one of three:
 - **a planned break**, named by type: compaction, clearing, tool load, redaction, model change, setting change;
@@ -26896,7 +26915,7 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-HARN-27 | §7 | A run is paid by the harness's plan, with no compute charge, reserve, budget or Gamma, URnetwork charging nothing; a limit that ends a run comes back in its result; every harness ships, its disclosure saying that a run uses the person's own plan, whose terms apply and are the person's to follow. |
 | D-HARN-28 | §7 | Two strengths, a strong harness and a weak harness. A weak harness gives a short prompt that describes the loop, its limits and its one check, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; a strong harness keeps today's rules. Approvals, taint, budgets, profiles and the record are the same in both (7.4). |
 | D-HARN-29 | §7 | A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until it is measured, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). |
-| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and the turns without progress once they count, in one trusted line that never says what to do (7.4). |
+| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn of its cap, the time of its deadline or since it began, and, once they count, the context in use of its window, the budget left, the files changed and the turns that brought nothing, in one trusted line that never says what to do; the person's own line has the tokens, the cost, the cache and the waits too (7.4). |
 | D-HARN-31 | §7 | `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). |
 | D-HARN-32 | §7 | `ur` with no arguments on a terminal, and `ur harness`, open the console, attached to the daemon's Harness; `--plain` keeps the line renderer, and a stdin that isn't a terminal still speaks MCP (7.11). |
 | D-HARN-33 | §7 | The console shows the session's text, the prompt and the pills, top to bottom, and each of its keys does one thing whatever has focus: Escape goes to the prompt, Ctrl-C clears it, Up and Down move along history, the prompt and the pills (7.11). |

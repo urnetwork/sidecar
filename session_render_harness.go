@@ -445,7 +445,7 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + note})
 			}
 			if meter := message.TurnMeter(); meter != nil {
-				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.Text()})
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.ModelText()})
 			}
 		}
 		return &InferMessage{Role: InferRoleTool, ToolCallId: message.ToolCallId(), Parts: parts}, nil

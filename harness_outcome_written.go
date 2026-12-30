@@ -10,6 +10,8 @@
 //	           work back, a tool that isn't sidecar's. No claim is false then for having no record
 //	session    the record stands from one prompt to the next, since a report may tell of earlier work. An agent that goes on
 //	           from its journal has no record of what came before
+//	changes    every change is counted, so that a turn which changed something in silence isn't taken for one that did
+//	           nothing (harness_progress.go), and the status line names the last files of them (harness_turn_meter.go)
 //
 // Safe for concurrent use.
 
@@ -34,6 +36,94 @@ type harnessWritten struct {
 	// The files and folders of the workspace that a script changed.
 	scripted map[string]bool
 	unnamed  bool
+	// The files of the network, and those of the workspace that a file tool wrote, in the order of their first change. What a
+	// script does in the workspace is counted alone: most of it is the script's own.
+	changed   []harnessChange
+	isChanged map[harnessChange]bool
+	// How many changes there were, of one file too.
+	changeCount uint64
+	// How many of changed the model was told of by the status line.
+	toldCount int
+	// The session goes on from its journal, which says nothing of what it changed before.
+	reopened bool
+}
+
+// A file that a call of the session changed: one of the network, or at held in the workspace.
+type harnessChange struct {
+	place EvsPlace
+	held  string
+}
+
+// Counts a change of a file, and keeps the file once.
+func (self *harnessWritten) noteChangeWithLock(change harnessChange) {
+	self.changeCount += 1
+	if self.isChanged[change] {
+		return
+	}
+	if self.isChanged == nil {
+		self.isChanged = map[harnessChange]bool{}
+	}
+	self.isChanged[change] = true
+	self.changed = append(self.changed, change)
+}
+
+// A file of the workspace that write or edit wrote.
+func (self *harnessWritten) wroteHeld(name string) {
+	held, err := harnessWorkspacePath(name)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err != nil {
+		self.changeCount += 1
+		return
+	}
+	self.noteChangeWithLock(harnessChange{held: held})
+}
+
+// How many changes the session's calls made so far.
+func (self *harnessWritten) changes() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.changeCount
+}
+
+// The next status line names the files again, for a context that begins without the results which said so.
+func (self *harnessWritten) tellAgain() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.toldCount = 0
+}
+
+// The files that the session changed so far, for the status line of the turn that changed one more: the last of them by
+// name and how many others there are. Nothing for a turn that changed no other file, and for one file alone, which the
+// turn's own result names. A name that isn't plain is counted.
+func (self *harnessAgent) changedSoFar(ctx context.Context) (names []string, more int, reopened bool) {
+	written := &self.written
+	changed, reopened := func() ([]harnessChange, bool) {
+		written.stateLock.Lock()
+		defer written.stateLock.Unlock()
+		if len(written.changed) < 2 || len(written.changed) <= written.toldCount {
+			return nil, false
+		}
+		written.toldCount = len(written.changed)
+		return written.changed[:len(written.changed):len(written.changed)], written.reopened
+	}()
+	if len(changed) == 0 {
+		return nil, 0, false
+	}
+	var places *EvsPlaces
+	if network := self.harness.network; network != nil {
+		places = harnessPlacesOf(ctx, network, self.harness.clock.Now())
+	}
+	for _, change := range changed[max(0, len(changed)-max(0, self.harness.settings.MeterChangedCount)):] {
+		name := change.held
+		if name == "" && places != nil {
+			name = places.Path(change.place.RepoId, change.place.Path)
+		}
+		if self.run.plainName(name) {
+			names = append(names, name)
+		}
+	}
+	return names, len(changed) - len(names), reopened
 }
 
 // The tools of sidecar's that write no file, or that say here which.
@@ -59,6 +149,7 @@ func (self *HarnessCall) wrotePlace(place EvsPlace, byteCount int64, removed boo
 	written := &self.agent.written
 	written.stateLock.Lock()
 	defer written.stateLock.Unlock()
+	written.noteChangeWithLock(harnessChange{place: place})
 	if removed {
 		delete(written.places, place)
 		return
@@ -150,6 +241,7 @@ func (self *HarnessCall) wroteScripted(held string) {
 		written.scripted = map[string]bool{}
 	}
 	written.scripted[held] = true
+	written.changeCount += 1
 }
 
 // Something ran that may have written files, and nothing says which.
@@ -157,6 +249,17 @@ func (self *HarnessCall) wroteUnnamed() {
 	if self != nil && self.agent != nil {
 		self.agent.written.hide()
 	}
+}
+
+// Something that no record names was changed by a command which passed, such as a repository's own files.
+func (self *HarnessCall) changedUnnamed() {
+	if self == nil || self.agent == nil {
+		return
+	}
+	written := &self.agent.written
+	written.stateLock.Lock()
+	defer written.stateLock.Unlock()
+	written.changeCount += 1
 }
 
 func (self *harnessWritten) hide() {

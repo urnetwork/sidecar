@@ -465,6 +465,9 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 				answer.Stdout, answer.Stderr = "", text
 			}
 		}
+		if call.tier != HarnessToolTierRead && answer.Status == 0 {
+			outer.changedUnnamed()
+		}
 		return answer, ran.result.Trust != HarnessToolTrusted, nil
 	}
 	return refuse(harnessUrUnknown(words, self.harness.settings.ToolRefusalByteCount, func(command harnessUrCommand) bool {

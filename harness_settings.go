@@ -181,6 +181,8 @@ type HarnessSettings struct {
 	NoProgressTurnCount     int
 	WeakNoProgressTurnCount int
 	ProgressHistoryCount    int
+	// The most files that the status line names of those that the session changed. The others are counted.
+	MeterChangedCount int
 	// Maximum file cards an agent can request through ur open, which only lists matches.
 	OpenCardCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
@@ -592,6 +594,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ClearingErrorByteCount:       1024,
 		ClearingMinimumFraction:      0.25,
 		ProgressHistoryCount:         1024,
+		MeterChangedCount:            3,
 		LoopRepeatCount:              3,
 		WeakLoopRepeatCount:          5,
 		NoProgressTurnCount:          10,

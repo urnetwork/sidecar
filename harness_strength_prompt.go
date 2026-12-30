@@ -35,9 +35,9 @@ const harnessParallelGuidance = "Give the child what it needs. While something w
 // The strong prompt's limits paragraph (§42.11), then what it teaches of delegation, intent and the deadline. Each
 // paragraph that is about a tool opens with its name, so that an agent without it isn't told (harness_own_text.go).
 const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
-budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or environment is broken, say so in your last message. File it with
-report_problem too.` + "\n\n" + harnessBatchReminder + "\n\nA child starts with agent_launch. " + harnessDelegation + " " + harnessParallelGuidance + "\n\n" + harnessIntentGuidance + "\n\n" + harnessDeadlineGuidance
+budget where it has one, its deadline, and turns that changed nothing and showed nothing new. The
+budget and time shown are the run's to use. If the task or environment is broken, say so in your last
+message. File it with report_problem too.` + "\n\n" + harnessBatchReminder + "\n\nA child starts with agent_launch. " + harnessDelegation + " " + harnessParallelGuidance + "\n\n" + harnessIntentGuidance + "\n\n" + harnessDeadlineGuidance
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
@@ -46,9 +46,9 @@ context are yours to manage. ur runs sidecar's own commands with the CLI's argum
 them. Give a part of the work to a child only when it needs its own context, or when running it beside
 the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
 work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
-the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
-budget left, the time used of the deadline with its phase, and the turns without progress once they
-count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+the Harness adds one line: the turn of the run's cap, the time used of the deadline, the budget left
+where one is known, the context in use once half of it is, the files changed, and turns that brought
+nothing new. The limits there can end the run, and the budget and time shown are the run's to use.
 work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.

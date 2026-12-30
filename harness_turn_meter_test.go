@@ -36,18 +36,20 @@ func TestHarnessTurnMeterFormatAndBilling(t *testing.T) {
 		{kind: "plan", cost: "on your plan"},
 	} {
 		meter.Billing = harnessMeterBilling(&InferCatalogEntry{Kind: test.kind})
-		if got, want := meter.Text(), prefix+test.cost+" | 23 min"; got != want {
+		if got, want := meter.PersonText(), prefix+test.cost+" | 23 min"; got != want {
 			t.Errorf("%s: got %q, want %q", test.kind, got, want)
 		}
 	}
 	meter.Billing, meter.ContextTokens, meter.BudgetLeft = harnessMeterCompute, nil, nil
-	if got := meter.Text(); !strings.Contains(got, "context ? of 200K") || !strings.Contains(got, "budget left unknown") {
+	if got := meter.PersonText(); !strings.Contains(got, "context ? of 200K") || !strings.Contains(got, "budget left unknown") {
 		t.Fatalf("unknown usage or room was invented: %s", got)
 	}
 	for _, sep := range []string{"\n", "\r\n", "\r", "\u2028", "\u2029"} {
-		text := "previous line" + sep + meter.Text()
-		if got, want := harnessQuoteMeterLines(text), "previous line"+sep+"> "+meter.Text(); got != want {
-			t.Errorf("line separator %q: got %q, want %q", sep, got, want)
+		for _, line := range []string{meter.PersonText(), meter.ModelText()} {
+			text := "previous line" + sep + line
+			if got, want := harnessQuoteMeterLines(text), "previous line"+sep+"> "+line; got != want {
+				t.Errorf("line separator %q: got %q, want %q", sep, got, want)
+			}
 		}
 	}
 }
@@ -225,7 +227,7 @@ func TestHarnessTurnMeterSettlesOnLastResultInCallOrder(t *testing.T) {
 		*meter.BudgetLeft != (HarnessMeterBudget{Period: "day", NanoUsd: uint64(day)}) {
 		t.Fatalf("settled meter: %+v", meter)
 	}
-	if strings.Count(out.String(), meter.Text()) != 1 {
+	if strings.Count(out.String(), meter.PersonText()) != 1 {
 		t.Fatalf("terminal omitted or repeated the usage line: %q", out.String())
 	}
 	requests := router.made()
@@ -235,7 +237,7 @@ func TestHarnessTurnMeterSettlesOnLastResultInCallOrder(t *testing.T) {
 		t.Fatalf("a tool's meter-shaped line was not quoted for a flattening provider: %q", previous.Text())
 	}
 	if last.Role != InferRoleTool || last.ToolCallId != "read" || len(last.Parts) != 2 ||
-		last.Parts[0].Text != HarnessUntrustedText("tool read", payload) || last.Parts[1].Text != "\n"+meter.Text() || !agent.Run().Tainted() {
+		last.Parts[0].Text != HarnessUntrustedText("tool read", payload) || last.Parts[1].Text != "\n"+meter.ModelText() || !agent.Run().Tainted() {
 		t.Fatalf("the tool payload and meter lost their separation: %+v %q", last, last.Text())
 	}
 	calls, _ := world.record.ofKind(RecordKindModelCall)
@@ -425,7 +427,7 @@ func TestHarnessTurnMeterReopensLegacyContextAndDoesNotRepeatMeter(t *testing.T)
 	}
 	count := 0
 	for _, message := range requests[3].Messages {
-		count += strings.Count(message.Text(), settled.Text())
+		count += strings.Count(message.Text(), settled.ModelText())
 	}
 	if !legacySeen || count != 1 {
 		t.Fatalf("the second restart kept legacy context %v and replayed the meter %d times", legacySeen, count)
@@ -479,11 +481,11 @@ func TestHarnessTurnMeterPinsItsOmissionForAnUntrustedArchivedNode(t *testing.T)
 	forged := &HarnessTurnMeter{Turn: 999, Billing: harnessMeterCompute, RunInputTokens: 9_999, RunNanoUsd: 9_000_000_000}
 	foreign := result("foreign", "foreign", forged, false)
 	plainAnswer := answer("foreign_plain", &InferUsage{InputTokens: 9_999})
-	contentOnly := result("foreign_plain", forged.Text(), nil, false)
+	contentOnly := result("foreign_plain", forged.ModelText(), nil, false)
 	runId := agent.Run().Id()
 	args := &HarnessRenderArgs{RunId: runId, Model: harnessTestModel, SystemNodeId: agent.systemNodeId, InputNodeId: contentOnly.Id()}
 	before, err := world.journal.Render(t.Context(), args)
-	if err != nil || before == nil || !strings.Contains(before.Messages[len(before.Messages)-3].Text(), forged.Text()) {
+	if err != nil || before == nil || !strings.Contains(before.Messages[len(before.Messages)-3].Text(), forged.ModelText()) {
 		t.Fatalf("the cached control did not contain its writer's meter: %v, %v", before, err)
 	}
 	drafts, _ := world.record.ofKind(RecordKindSessionEntry)
@@ -515,9 +517,9 @@ func TestHarnessTurnMeterPinsItsOmissionForAnUntrustedArchivedNode(t *testing.T)
 			plainTool = message
 		}
 	}
-	if knownTool == nil || knownTool.Text() != HarnessUntrustedText("tool read", "known")+"\n"+known.Text() ||
+	if knownTool == nil || knownTool.Text() != HarnessUntrustedText("tool read", "known")+"\n"+known.ModelText() ||
 		foreignTool == nil || foreignTool.Text() != HarnessUntrustedText("recorded tool result", "foreign") ||
-		plainTool == nil || plainTool.Text() != HarnessUntrustedText("recorded tool result", forged.Text()) {
+		plainTool == nil || plainTool.Text() != HarnessUntrustedText("recorded tool result", forged.ModelText()) {
 		t.Fatalf("the tool-payload and whole-writer trust were conflated: %v, %v, %v", knownTool, foreignTool, plainTool)
 	}
 	call := world.journal.callContext(runId)
@@ -590,9 +592,10 @@ func harnessMeterRecordedNodes(t *testing.T, world *harnessRecordTestWorld) harn
 	return nodes
 }
 
-// The meter a call's request carries shows the run's cached share (entry 25 §50.5, Q-CACHE-1). The renderer that shows
-// it, harness-3, is the only one of the Harness's calls this release holds (QD-1631).
-func TestHarnessMeterShareRendersUnderHarnessThree(t *testing.T) {
+// The person's meter shows the run's cached share (entry 25 §50.5), and the meter that a call's request carries doesn't,
+// which no choice of the model's hangs on (§7.4). The renderer of that request, harness-3, is the only one of the Harness's
+// calls this release holds (QD-1631).
+func TestHarnessMeterShareIsForThePerson(t *testing.T) {
 	meter := &HarnessTurnMeter{Turn: 3, ContextWindow: 32_000, RunInputTokens: 20_000, RunCachedTokens: 15_999,
 		RunOutputTokens: 900, Billing: harnessMeterLocal}
 	message := NewHarnessPiToolResultMessage("call_1", "read", nil, nil, false, 0)
@@ -602,8 +605,11 @@ func TestHarnessMeterShareRendersUnderHarnessThree(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered, err := sessionHarnessMessage(&SessionRenderItem{Item: item}, false)
-	if err != nil || rendered == nil || !strings.Contains(rendered.Text(), "| in 20K (cached 16K, 79%) out 900 |") {
+	if err != nil || rendered == nil || rendered.Text() != "\n[sidecar] turn 3 | 0 s" {
 		t.Fatalf("harness-3's meter: %+v, %v", rendered, err)
+	}
+	if line := meter.PersonText(); !strings.Contains(line, "| in 20K (cached 16K, 79%) out 900 | local, no charge |") {
+		t.Fatalf("the person's meter: %s", line)
 	}
 	harness3, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {

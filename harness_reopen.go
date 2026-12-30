@@ -828,6 +828,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		systemNodeId:  systemKey,
 		leafNodeId:    leafKey,
 		meter:         harnessRestoreMeter(originals),
+		written:       harnessWritten{reopened: true},
 		filedProgram:  open.FiledProgram || open.PromptProgram,
 
 		strengthPatchSections: strengthSections,

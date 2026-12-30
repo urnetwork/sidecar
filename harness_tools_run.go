@@ -691,10 +691,14 @@ func (self *harnessAgent) persistActs(ctx context.Context, results []*harnessCal
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
-	self.progress.observe(result, self.harness.settings.ProgressHistoryCount)
+	if !result.isError && result.writtenPath != "" {
+		self.written.wroteHeld(result.writtenPath)
+	}
+	self.progress.observe(result, self.written.changes(), self.harness.settings.ProgressHistoryCount)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {
 		meter = settleMeter()
+		self.tellChanged(ctx, meter)
 	}
 	timestampMs := self.harness.clock.Now().UnixMilli()
 	// a result past the model's cap keeps its whole text, and the member names the view the turn sends

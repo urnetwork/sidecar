@@ -6990,7 +6990,7 @@ the release's manifest.
 frontier-class.
 
 1. Sam asks the phone's local model to sort a folder of notes. It runs in a strong harness, with Pi's prompt and the
-   profile's tools, and the meter reads `turn 1 of 100` and `local, no charge`.
+   profile's tools, and Sam's meter reads `turn 1 of 100` and `local, no charge`.
 2. The task runs long. Five turns without a plan bring a reminder, at most two. A summary falls due, and after two
    reminders the Harness writes a mechanical one. The context passes the threshold and compaction runs. At 100 turns
    the run stops with `max_turns`.
@@ -16220,18 +16220,23 @@ DESIGN-UI.md T8, T48, T1.
 
 *P0 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, CO-69*
 
-The meter shows the turn cap, the turns without progress once they count, and a cost stop as the budget it is; each
-strength's prompt names them; a weak harness's early stops are backstops set from the bench's traces.
+The line that the model reads shows the turn cap, the turns that brought nothing once they count, and a cost stop as the
+budget it is; each strength's prompt names them; a weak harness's early stops are backstops set from the bench's traces.
 
 **Who:** sam (laptop), two agents on scripted models, one in a strong harness and one in a weak harness, a test policy
 that sets the weak model's no-progress limit to 34 and a cost stop of 3 times the typical cost for the strong one.
 
 1. The strong-harness run's first meter line reads `turn 1 of 100`; the weak one's `turn 1 of 1,000`.
-2. The strong run makes four turns with no new file change, result or check: its meter adds `no progress 4 of 10`, and
-   drops it at the next turn that writes a file.
+2. The strong run makes four turns that change nothing and show nothing new, `git` refused in three of them for one
+   reason: the model's line ends `the last 4 turns changed nothing and showed nothing new: git failed 3 times for the same
+   reason. At 10 the run stops`, and the person's meter reads `no progress 4 of 10`. The next turn is a script that changes a
+   file and prints nothing: both lines drop it. Twelve such scripts in a row, each with another change, never stop the run.
 3. Its spend nears the cost stop: once that is the smallest of its limits, the meter reads
    `budget left $2.10 (cost stop)`; at it the run stops and offers to continue, another model or a local one.
-4. The weak run idles for 12 turns: its meter reads `no progress 12 of 34`, and it isn't stopped.
+4. The weak run idles for 12 turns: its line says so and `At 34 the run stops`, and it isn't stopped.
+5. The strong run changes a second file, and a third whose name is a sentence: the line of each such turn reads `changed so
+   far:` with the first two files and `1 more`, and the lines between have none of it. No line of the model's has tokens,
+   the cache, a charge or the waits, which the person's meter all shows.
 
 **Holds**
 
@@ -16244,7 +16249,9 @@ that sets the weak model's no-progress limit to 34 and a cost stop of 3 times th
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi); CLI: `ur harness`; bot tools: `ur`, `read`,
 `write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr3`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
+*In* `user_hstr_test.go`, `TestE2eUserHstr3`; harness_progress_test.go, `TestHarnessProgressMeterStopsOnlyAtTheShownLimit`,
+`TestHarnessProgressIsAChangeOrANewAnswer`, `TestHarnessStallNamesItsCause`, `TestHarnessMeterForTheModelIsShort`,
+`TestHarnessMeterNamesWhatTheRunChanged`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
 IC-35.
 
 <a id="hstr-4"></a>

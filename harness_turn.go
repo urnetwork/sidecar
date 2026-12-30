@@ -622,7 +622,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	defer self.endIdleHelp(ctx)
 	first := paused == nil
 	if first {
-		self.progress = harnessProgress{}
+		self.progress = newHarnessProgress(self.written.changes())
 	}
 	pending := []*harnessQueued{}
 	// a run can end with these undelivered
@@ -908,7 +908,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		} else {
 			self.followDelivery()
 		}
-		self.progress = harnessProgress{}
+		self.progress = newHarnessProgress(self.written.changes())
 		self.startThreadCheck()
 		followUp = true
 		turnCount = 0

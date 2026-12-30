@@ -217,7 +217,7 @@ func TestProgramTemplateAgentRun(t *testing.T) {
 			}
 		}
 	}()
-	if len(meters) != 2 || meters[0].TurnCap != 4 || meters[0].BudgetLeft == nil || meters[0].BudgetLeft.Period != "run" || !strings.Contains(meters[0].Text(), "[sidecar] turn 1 of 4 | ") {
+	if len(meters) != 2 || meters[0].TurnCap != 4 || meters[0].BudgetLeft == nil || meters[0].BudgetLeft.Period != "run" || !strings.Contains(meters[0].ModelText(), "[sidecar] turn 1 of 4 | ") {
 		t.Errorf("the meters after each turn are %+v", meters)
 	}
 	if room, turns, ok := work.agent.spent(); !ok || turns != 4 || room == 0 || room >= run.approval.RunBudget.Amount {
