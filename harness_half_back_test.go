@@ -38,7 +38,8 @@ func TestAChangeThatBringsBackHalfOfAPartSaysSo(t *testing.T) {
 			versions = append(versions, testEvsVersion(text, &EvsPushProvenance{}))
 		}
 		world.repo.putVersions("list.md", world.network.identity.SidecarId, versions...)
-		_, result := world.answer(t, "a script", func(script *testNoteScript) {
+		// the line beside it in the script says that the lamp's is meant to go
+		_, result := world.answer(t, "a script with - rope, new", func(script *testNoteScript) {
 			script.save(world.repoId, &ScriptChange{Path: "list.md", Content: []byte(one.now), BaseVersion: uint64(len(versions))})
 		})
 		_, got, isTold := strings.Cut(result.Changed, "\nline ")
