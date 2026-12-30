@@ -23871,7 +23871,7 @@ model that caches by itself.
 
 **It holds when** — The corpus prints the same here and under GNU bash. Each command and each part of the language has normal, empty, error and corner cases, or says why not, and each case has the output, the words of failure, the exit status and the changed files of the real command. One that has to be different says why
 
-*In* bash/compat/compat_test.go: `TestCommandsDoAsTheRealOnes`, `TestEveryCommandHasCasesOfEachClass`. The cases are in bash/testdata/compat, and tools/bashcompat records the real answers in a Debian container without a network. *In* bash/corpus_test.go: `TestCorpusAnswersAsBashDoes`, `TestRefusesWhatItCannotRunBeforeItBegins`. *In* cli/cmd_rg_test.go: `TestUrGrepReadsGnuWords`. The corpus' answers are recorded from bash and the GNU tools by tools/bashcorpus.
+*In* bash/compat/compat_test.go: `TestCommandsDoAsTheRealOnes`, `TestEveryCommandHasCasesOfEachClass`. The cases are in bash/testdata/compat, and tools/bashcompat records the real answers in a Debian container without a network. *In* bash/sed_suffix_test.go: `TestSedTakesTheSuffixOfAMac`. *In* bash/corpus_test.go: `TestCorpusAnswersAsBashDoes`, `TestRefusesWhatItCannotRunBeforeItBegins`. *In* cli/cmd_rg_test.go: `TestUrGrepReadsGnuWords`. The corpus' answers are recorded from bash and the GNU tools by tools/bashcorpus.
 
 <a id="shl-10"></a>
 

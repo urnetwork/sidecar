@@ -6404,6 +6404,135 @@
   }
  },
  {
+  "script": "sed -i '' 's/one/ONE/' b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "2\none\ntwo\n",
+   "stderr": "sed: can't read s/one/ONE/: No such file or directory\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "0\nONE\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file c78a5ec2c28be893 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "sed -n -i '' -e 's/one/ONE/p' b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "2\nONE\n",
+   "stderr": "sed: can't read : No such file or directory\n",
+   "status": 0,
+   "changes": [
+    "file bd52020371c038c4 /evs/plum/b.txt"
+   ]
+  },
+  "ours": {
+   "stdout": "0\nONE\n",
+   "status": 0,
+   "changes": [
+    "file bd52020371c038c4 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "sed 's/one/ONE/' -i '' b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "2\nONE\ntwo\n",
+   "stderr": "sed: can't read : No such file or directory\n",
+   "status": 0,
+   "changes": [
+    "file c78a5ec2c28be893 /evs/plum/b.txt"
+   ]
+  },
+  "ours": {
+   "stdout": "0\nONE\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file c78a5ec2c28be893 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "sed -i .bak 's/one/ONE/' b.txt; echo $?; cat b.txt b.txt.bak",
+  "real": {
+   "stdout": "1\none\ntwo\n",
+   "stderr": "sed: -e expression #1, char 1: unknown command: `.'\ncat: b.txt.bak: No such file or directory\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "0\nONE\ntwo\none\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file c78a5ec2c28be893 /evs/plum/b.txt",
+    "file c3f9c8c283a2b1f2 /evs/plum/b.txt.bak"
+   ]
+  }
+ },
+ {
+  "script": "sed -i '' a.txt b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "0\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cp b.txt 1d; sed -i '' 1d b.txt; echo $?; cat b.txt 1d",
+  "real": {
+   "stdout": "0\none\ntwo\none\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file c3f9c8c283a2b1f2 /evs/plum/1d"
+   ]
+  }
+ },
+ {
+  "script": "sed -i '' 's/one/ONE/'; echo $?",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "sed: can't read s/one/ONE/: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sed -i '' 's/one/ONE' b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "2\none\ntwo\n",
+   "stderr": "sed: can't read s/one/ONE: No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sed -i p 1d b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "2\none\none\ntwo\ntwo\n",
+   "stderr": "sed: can't read 1d: No such file or directory\n",
+   "status": 0,
+   "changes": [
+    "file 718aa9c3c806c0dd /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "sed -i '' -e 1d; echo $?",
+  "real": {
+   "stdout": "2\n",
+   "stderr": "sed: can't read : No such file or directory\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sed --in-place= 1d b.txt; echo $?; cat b.txt",
+  "real": {
+   "stdout": "0\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 27dd8ed44a83ff94 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
   "script": "sed s/one/1/ b.txt > b.txt; cat b.txt",
   "real": {
    "stdout": "",

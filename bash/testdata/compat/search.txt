@@ -884,6 +884,21 @@ corner: sed -i 's/.*/&/w /dev/stdout' b.txt
 corner: sed -i 1d b.txt b.txt; cat b.txt
 corner: sed -i'bak/*' p b.txt; echo $?
 corner: mkdir /tmp/bak; sed -i'/tmp/bak/*.old' 1d b.txt; ls /tmp/bak
+corner: sed -i '' 's/one/ONE/' b.txt; echo $?; cat b.txt
+differs: a word after -i that GNU's sed can only fail on is the suffix, as a Mac's sed takes it
+corner: sed -n -i '' -e 's/one/ONE/p' b.txt; echo $?; cat b.txt
+differs: a word after -i that GNU's sed can only fail on is the suffix, as a Mac's sed takes it
+corner: sed 's/one/ONE/' -i '' b.txt; echo $?; cat b.txt
+differs: a word after -i that GNU's sed can only fail on is the suffix, as a Mac's sed takes it
+corner: sed -i .bak 's/one/ONE/' b.txt; echo $?; cat b.txt b.txt.bak
+differs: a word after -i that GNU's sed can only fail on is the suffix, as a Mac's sed takes it
+corner: sed -i '' a.txt b.txt; echo $?; cat b.txt
+corner: cp b.txt 1d; sed -i '' 1d b.txt; echo $?; cat b.txt 1d
+corner: sed -i '' 's/one/ONE/'; echo $?
+corner: sed -i '' 's/one/ONE' b.txt; echo $?; cat b.txt
+corner: sed -i p 1d b.txt; echo $?; cat b.txt
+corner: sed -i '' -e 1d; echo $?
+corner: sed --in-place= 1d b.txt; echo $?; cat b.txt
 corner: sed s/one/1/ b.txt > b.txt; cat b.txt
 corner: echo abxc | sed 's/x*/-/g'
 corner: echo baaac | sed 's/a*/x/g'
