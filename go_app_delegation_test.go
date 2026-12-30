@@ -282,7 +282,10 @@ func TestGoAppRunWaitsForTheGateThatDoesNotKnowItYet(t *testing.T) {
 		if token, err := member.token(t.Context(), "https://gkm.example", nil); err != nil || token != "synthetic-service-token" || member.lapsed.Load() {
 			t.Fatalf("right after it joined: %q %v, lapsed %t", token, err, member.lapsed.Load())
 		}
-		time.Sleep(goAppGateLag)
+		// the bubble's time, which goes on by itself
+		lag, cancel := context.WithTimeout(t.Context(), goAppGateLag)
+		defer cancel()
+		<-lag.Done()
 		refusalCount = 1
 		if token, err := member.token(t.Context(), "https://evs.example", nil); err == nil || !member.lapsed.Load() {
 			t.Errorf("long after it joined: %q %v, lapsed %t", token, err, member.lapsed.Load())
