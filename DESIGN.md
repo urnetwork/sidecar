@@ -9947,10 +9947,13 @@ let-in   where the log is at home (owner decision 1610). POST /sidecar/let-in, f
          caller's own KeyRegister or KeyRevoke of a
          presence key, whose public half api keeps
          stands: the caller stands in the log, with began where the Genesis is its admission. The first Owner's device
-         to say began counts at once, and nobody after it. Any other counts once it signed up 7 days ago and its
+         to say began counts at once, and nobody after it. For one that came by an auth key api's own rows have to show
+         that it began the network: no other device signed up before it, one that is gone included, and its key was for
+         one use within 5 minutes, as ur login makes it. The key's row goes within the hour after its end, and without
+         it the device isn't taken. Any other counts once it signed up 7 days ago and its
          person has had no other counting device, standing or ended, for 7 days, a device that came by an auth key not
          counted (owner decision 1634): the way back for a person who lost
-         all of theirs or came back by recovery words
+         all of theirs or came back by recovery words. One that came by an auth key never counts by waiting
          Statements of a device with a live presence key, and all of a browser's, need its countersignature, as in
          the log. When a log that api held moves home, its standing devices and their live keys are taken over in the
          transaction that stops it. Refusals: 400 let_in_invalid; 403 caller_refused, not_let_in, presence,
