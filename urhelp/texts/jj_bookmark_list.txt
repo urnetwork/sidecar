@@ -1,0 +1,19 @@
+ur jj bookmark list: the bookmarks, and the change that each names
+
+Where origin has a followed one at another commit, it says so below it.
+
+Options:
+  -a  also those that only origin has
+  -t  only those that follow origin's
+  -r <revset>  only those of these changes
+  <name>  only these
+
+Examples:
+  ur jj bookmark list
+      those here
+  ur jj bookmark list -a
+      also origin's
+
+See also:
+  ur jj bookmark track
+  ur jj log

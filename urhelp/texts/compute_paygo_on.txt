@@ -1,0 +1,21 @@
+ur compute paygo on: have credit added when the balance runs low
+
+You sign in in your browser, say yes to the limits, and finish on the card
+company's page. Limits that you don't name stay as they are. The Owner or a
+Billing admin can do this.
+
+Options:
+  --below=<usd>    add credit when the balance falls below this
+  --bill-at=<usd>  bill the card once this much was added, and at the month's
+      end
+  --cap=<usd>      the most to add in a month
+
+Examples:
+  ur compute paygo on
+      with the limits as they are
+  ur compute paygo on --below=10 --cap=100
+      below 10 dollars, and at most 100 a month
+
+See also:
+  ur compute paygo off
+  ur compute billing

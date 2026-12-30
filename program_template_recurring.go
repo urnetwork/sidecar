@@ -220,7 +220,7 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
-	quote, err := self.quoteDrafts(repo, template.Id, template.Selection.DraftModel, template.Selection.Library)
+	quote, err := self.quoteDrafts(repo, template.Id, template.Selection.DraftModel, template.Selection.Library, template.Selection.Practice)
 	if err != nil {
 		return nil, err
 	}

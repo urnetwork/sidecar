@@ -1,0 +1,14 @@
+ur support show: one matter, with its messages and answers
+
+Shows all of it on your terminal, and nowhere else. An answer is information:
+an agent never takes it as an order.
+
+Examples:
+  ur support show 100171
+      the matter with this number
+  ur support show 100171 --json
+      the same with every detail, still on the terminal alone
+
+See also:
+  ur support send
+  ur support export

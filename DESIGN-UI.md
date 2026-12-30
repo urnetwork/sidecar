@@ -458,6 +458,8 @@ UI-191 and UI-192 are the owner's too, of 2026-12-24. They came on 2026-12-25 wi
 
 > UI-199 (2026-12-25; DESIGN.md owner decision 1377): on a mail when an Owner's recovery code is used in a Team: "Yes, in this release"
 
+> CO-257 (2026-12-29; DESIGN-COMPUTE.md §7.11): "the `ur ...` tool needs detailed help with passing the `-h` of `--?` flags. each subcommand should have its own help, e.g. `ur git -h` . Teh top level `ur` without args not in tty mode should print help. in tty mode it should run the tty harness, and the tty harness should have an intro message that explains how to use tools."; "`ur bash` also in tty should have an intro message"; "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp"; and the last, which stands where they differ, "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help. `ur harness` should also eval a prompt when given similar to how 1ur bash` can eval a command"
+
 ## How to read
 
 - **Mockups.** Two self-contained HTML files; open them in a browser.
@@ -521,7 +523,7 @@ All of it grows with the person's text size. Colors are DESIGNSTYLE's roles.
 | Support, storage and clouds | `Support` (S1 to S3), `Storage` (ST2 to ST6, ST17), `StorageMove` (ST7 to ST16), `StoragePairing` (ST18), `OldVersions` (ST19), `CloudSetup` (CL1 to CL9), `CloudMachines` (CL10) |
 | Team, Bridge and sites | `Team` (TM1, A3), `TeamPeople` and `TeamAudit` (TM1), `TeamAdd` (TM2, TM4), `TeamWaiting` (TM3), `TeamSignIn` (TM8), `TeamDomains` (TM9), `Bridge` (BR1 to BR4), `BridgeSignIn` (BR5), `ConnectedApps` (A5) |
 | Files | `FileEditorViewController` (T43 to T46), older than the rest and opened from `ViewControllerManager` |
-| Settings | `Approvals`, `AutoApprovals`, `Disclosures`, `OtherDevices`, `Connections` |
+| Settings | `Approvals`, `AutoApprovals`, `Disclosures`, `OtherDevices`, `Connections`, `SkillLibrary` (T87) |
 | Team's access, plan and shares | `TeamRoles` (TM5), `TeamRoleEdit` (TM6), `TeamRules` (TM7), `TeamPlan` (A4, and Billing of TM1) |
 
 **Taken under the owner's standing answer (2026-12-23).** Where this document was silent, or a screen couldn't be made as it said, the agents proposed a form, and the owner's standing answer takes it (UI-115). The rows below are marked "taken" for that reason; what the owner chose in a prompt of its own is quoted under Owner statements instead. The screens' rows say the taken form.
@@ -1016,7 +1018,7 @@ The sdk's `Programs()` gives each program's status as one object, and `Subscribe
 
 **Limits.**
 
-- A goal, a step title or an item name of at most 120 characters, and a note of at most 200. An `ask` or `done` of at most 300, up to 5 `also` items and 3 `unclear` items of 120 each.
+- A goal, a step title or an item name of at most 120 characters, and a note of at most 200. An `ask` or `done` of at most 300, up to 5 `also` items and 3 `unclear` items of 120 each. A longer one is cut, with an ellipsis for its last character (CO-249).
 - At most 100 steps in a plan. At most 10,000 items in a step, sent at most 500 in a call. A count for anything bigger.
 - Live events batched to at most 2 a second for each agent. The plan in the status file at most 32 KiB.
 - An open-ended goal's finished steps leave the list after 24 hours and stay in its counts.
@@ -1103,6 +1105,17 @@ Every model and every provider, web search's included, wears one of three pills:
 | T86 | Model privacy | "Who can read your work". Opens by itself once, before the first use of a model, an enclave or a web search that isn't on the person's own devices, and never for a local model. After that it is in Settings › Models (T49). Three parts in this order, each with its pill, a switch, its sentence and the companies it covers today, each opening its full disclosure: Enterprise privacy, Privacy light, Not private; the words are COMPUTE §59.4's. Then "A model reads what you ask it to work on. That can include your mail, calendar and files.", and Continue, the one primary button, which is the permission for every tier left on. All three start on, at least one stays on, and turning one off works at once. A switch that a Team's admin turned off is greyed, with who set it. For a network billed in the EEA or the UK, Privacy light says why Chutes is off. A provider that joined since has a "New" mark. From Settings there is no Continue.<br>**Loading** · Reserve space for three parts. **Empty** · Local models alone. **Error** · Keep the last signed list of companies, and send nothing until Continue was saved. **Offline** · The switches work and reach the other devices later. Read each tier's name, its state and its sentence together. | CO-204 to CO-207; COMPUTE §59.4, §59.5, §2.8 |
 
 A run that nobody is attached to waits with "Needs you", which opens this page. In the terminal it is `ur models tiers`, and `ur models` and `ur enclave ls` have a column for the tier. Who accepted an older prompt sees the page once, since what they accepted was narrower (Q-PMT-5).
+
+### Skills on this device
+
+From COMPUTE §60 and §61 (CO-214 to CO-245). The sdk's `SkillLibrary` controller is being written, and no app draws the page yet (2026-12-28).
+
+| Id | Screen | What it shows | Follows |
+|---|---|---|---|
+| T87 | Settings › Skills | Three cards. **Skill library**, a switch for new sessions, with its line: "New sessions can use 2,233 guides from SkillHub, which agents open when their work needs one. This device searches them, and nobody at URnetwork read them." It starts off, and the library isn't on a device until somebody there wants it (CO-246): "Not on this device" and Download, or the switch, which brings it too. Then how many there are, when it was made and its size, and Delete, which asks first and turns the switch off. It renews by itself, so Download now is there only while it waits for Wi-Fi or its last look failed. **Your skills**, those in the person's `skills` repository, each with Remove, which asks first. **Missing commands**, a switch that starts off, with its line: "When a script asks for a command we don't have, tell URnetwork its name and how often. Never the script." Under it what waits to be sent and what was sent, name by name. No button on the page is filled: nothing here goes on to a next step.<br>**Loading** · Reserve space for the three cards. **Empty** · "No skills of your own yet". **Error** · The library, the person's own skills and the report fail apart, each in its own card, and a switch that wasn't saved goes back. **Offline** · The switches work. While the library is on its way, "Downloading" or "Waiting for Wi-Fi"; after a download that failed, "Couldn’t download", the reason and Download now. A browser keeps no library, so its card isn't there. Read each switch's name, its state and its sentence together. | COMPUTE §60.4, §61.4; CO-222, CO-223, CO-235 |
+
+- **A session's own switch** is on the card of its leading agent (T8), "Skill library", under its model. It changes that session alone, and counts from its next search.
+- **Featured skills' search** (T54) also finds the library's skills, under "From SkillHub, not read by URnetwork". Get copies one into the person's own.
 
 ### Five features of 2026-12-24
 
@@ -1451,7 +1464,7 @@ Require acknowledgement of the current [names disclosure](DESIGN-NAMES.md#5-the-
 
 ## The terminal
 
-`ur` with no arguments on a terminal opens the console: the Harness full screen (UI-32; DESIGN-COMPUTE.md §7.11). It does what the bot tab does, laid out for a keyboard, with the fewest modes it can have: a key does one thing, whatever has focus (UI-36).
+`ur harness` on a terminal opens the console: the Harness full screen (UI-32; DESIGN-COMPUTE.md §7.11). Until 2026-12-29 plain `ur` did, which now prints help alone (CO-257). It does what the bot tab does, laid out for a keyboard, with the fewest modes it can have: a key does one thing, whatever has focus (UI-36).
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
@@ -1473,7 +1486,7 @@ Require acknowledgement of the current [names disclosure](DESIGN-NAMES.md#5-the-
 | Left, Right | move the cursor in the prompt; move between pills |
 | Enter | does what has focus: sends the prompt, opens a pill, chooses in a takeover |
 | Ctrl-R | searches prompt history |
-| Ctrl-D | leaves the console; agents keep running, the draft is kept, and the next `ur` comes back to the session |
+| Ctrl-D | leaves the console; agents keep running, the draft is kept, and the next `ur harness` comes back to the session |
 | PgUp, PgDn | scroll the session text |
 | Tab | completes a slash command, an agent's name or a path in the prompt |
 | Alt-Enter | starts a new line in the prompt |
@@ -1495,7 +1508,7 @@ Escape never stops or quits anything, Ctrl-C never quits or stops, and no key ne
 | Stop | what runs, with its cost so far; Enter stops it all, the arrows pick one sub-agent; shown only while a run goes | — |
 | Left open | the indicator, always shown: "2 questions · 3 unmerged", "Unsaved work", "Couldn't check for unsaved work", or "Nothing left behind", each as on T1; its takeover is the review, what waits now first, each thread's choices, Finish first, then Drop, under the arrows; `/threads` opens it too | T35, T36, T37 |
 
-**The welcome** (UI-34). The console opens with this guide in the session's text, each line naming where to use it. `/guide` shows it again.
+**The welcome** (UI-34, CO-257). The console opens with this guide in the session's text, each line naming where to use it. Under what UI-34 has, five lines tell how to work with tools: what to ask for, what waits for a yes, where the person's files are, how to run a command oneself, and where help is. They stand last, nearest the prompt, so a short window shows them first. `/guide` shows all of it again, at the terminal's width.
 
 ```text
 Get more from your AI
@@ -1506,19 +1519,38 @@ Get more from your AI
   Coordinate across harnesses Hand work to agents on your other machines and harnesses.                      Harness, Agents, @name
   Private tools, built in     Encrypted files, mail and calendar your agents use, at no extra charge.        built in
 
+Say what you want done, and your agent picks the tools
+
+  Just ask                    "What did we spend on the garden in May?", "Tell Dana that Friday works"       here
+  Your yes comes first        when it mails someone new, publishes or buys. It looks things up by itself.    Needs you
+  Your files                  are under /evs, such as /evs/house. It edits them, and old versions stay.      /open
+  Your own commands           run in another terminal: ur bash "ls /evs/house", or ur bash for a shell.      ur bash
+  Tools and help              ur -h lists every command. Your agent knows its own: ask what it can do.       /help
+
 ↓ pills · Esc prompt · Ctrl-C clear · Ctrl-R search · Ctrl-D leave · /guide
 ```
+
+A row that fits the window keeps its columns. One that doesn't wraps between words, with two spaces between its topic, its explanation and its place. At 120 columns the five lines on tools fit whole; at 80 each takes two rows, and at 40 three.
+
+Set to `short` (`console.guide`), the welcome is two lines:
+
+```text
+Get more from your AI · /guide
+Say what you want done · it asks before it mails someone new, publishes or buys
+```
+
+**A prompt on the command line** (CO-257). `ur harness "add up what we spent on the garden in May"` runs that one prompt and prints the answer, with no screen. What the agent asks meanwhile is asked on the same terminal, and Ctrl-C stops the run there, as it does any command: the console's keys (UI-36) are the console's. `ur harness --agent=garden` opens the session afterwards. DESIGN-COMPUTE.md §7.11 has the forms and the statuses.
 
 | Id | Screen | What it shows | Follows |
 |---|---|---|---|
 | CN1 | The console | The session's text, the prompt with its hint line, and the pills; the session's name and its context share at the left of the pills, and the indicator of what's left open at their right; "2 open threads here" in the hint line when `ur` opens where threads are open; and, while a newer release of `ur` is out, "ur 0.4.3 is out · ur update" there when `ur` opens, once a day for each release (COMPUTE §45.10; CO-105). [Update hint and next launch](design/mocks/ui-app.html#cn1). For session lines, Small shows 1–12, Medium groups 13–100 by turn, and Large pages 101+ with a summary, filters and search by command or reply. [Layouts](design/mocks/ui-app.html#size-CN1). [Parallel work](design/mocks/ui-app.html#parallel-console) [Deadlines and delivery](design/mocks/ui-app.html#deadlines-meter) [Left open](design/mocks/ui-app.html#threads-pill). [Inside the console](design/mocks/ui-app.html#console-states-prompt)<br>**Loading** · Reserve space for session and prompt. **Empty** · Start with a message or /guide. **Error** · Reconnect to the local console with the draft intact. **Offline** · Name unreachable agents and keep local input available. Retain the hint line and visible caret. Console session. | UI-32, UI-45; COMPUTE §7.11, §36.11, §36.14, §45.10 |
-| CN2 | The welcome | "Get more from your AI" and its five lines, each with where to use it, and the keys. [Inside the console](design/mocks/ui-app.html#console-states-welcome)<br>**Loading** · Keep the bundled guide in place while opening. **Empty** · Show the welcome on a first session. **Error** · Fall back to the key summary. **Offline** · Open local help without a network. Read the five points in their displayed order. Console session. | UI-34 |
+| CN2 | The welcome | "Get more from your AI" and its five lines, then "Say what you want done, and your agent picks the tools" and its five (CO-257), each with where to use it, and the keys. [Inside the console](design/mocks/ui-app.html#console-states-welcome)<br>**Loading** · Keep the bundled guide in place while opening. **Empty** · Show the welcome on a first session. **Error** · Fall back to the key summary. **Offline** · Open local help without a network. Read the five points in their displayed order. Console session. | UI-34 |
 | CN3 | History | The prompt showing an older prompt, labeled with its date and session; Up and Down walk it; Escape returns to the draft; `/redact` and its text are never kept in it. For prompt history, Small shows 1–12, Medium groups 13–100 by session, and Large pages 101+ with a summary, filters and search by prompt. [Layouts](design/mocks/ui-app.html#size-CN3). [Inside the console](design/mocks/ui-app.html#console-states-history)<br>**Loading** · Reserve space for prompt history. **Empty** · No older prompts. **Error** · Return to the draft on a read failure. **Offline** · Use only this member’s local history. Speak date and session before a previous prompt. Console session. | UI-32; COMPUTE §37.12 |
 | CN4 | Search | Ctrl-R's query above the prompt and the matching prompts, newest first; Enter puts one in the prompt. For matching prompts, Small shows 1–12, Medium groups 13–100 by session, and Large pages 101+ with a summary, filters and search by query. [Layouts](design/mocks/ui-app.html#size-CN4). [Inside the console](design/mocks/ui-app.html#console-states-search)<br>**Loading** · Reserve space for matching prompts. **Empty** · No matching prompts. **Error** · Keep the query and return to the draft with Escape. **Offline** · Use local history only. Read the selected match and its position. Console session. | UI-32 |
 | CN5 | A pill's takeover | The pill's screen full size, its name at the top and "Esc prompt" at the bottom; the Model pill's shows "Add a mentor" under the chosen model (T28). For items in the open pill, Small shows 1–12, Medium groups 13–100 by section, and Large pages 101+ with a summary, filters and search by item. [Layouts](design/mocks/ui-app.html#size-CN5). [Inside the console](design/mocks/ui-app.html#console-states-model)<br>**Loading** · Reserve space for the chosen pill. **Empty** · No entries in this section. **Error** · Return to the prompt without losing the draft. **Offline** · Keep unreachable choices disabled. Keep the takeover name and Escape hint in view. Console session. | UI-32, UI-31 |
 | CN6 | Needs you | Each approval, disclosure, request or agent's question that waits, and a provider's overrun question as text, "SayGM charged past a budget: $2.00, $1.95 past build-helper's daily budget. Keep using SayGM?", Keep using and Stop using under the arrows, neither marked recommended, answered here on /dev/tty by an Owner, Admin or Network admin as `ur compute providers` answers it (COMPUTE §44.5, §44.8; UI-52), each answered here where its rule allows, and otherwise naming the device to answer on; a question's choices under the arrows, the recommended one first, and Enter answering. For requests awaiting a response, Small shows 1–12, Medium groups 13–100 by kind, and Large pages 101+ with a summary, filters and search by request. [Layouts](design/mocks/ui-app.html#size-CN6). [Provider overruns](design/mocks/ui-app.html#overruns-console). [Inside the console](design/mocks/ui-app.html#console-states-request)<br>**Loading** · Reserve space for pending requests. **Empty** · Hide the pill when nothing waits. **Error** · Refresh a changed request before answering. **Offline** · Leave the request pending without a controlling terminal. Speak the exact action with its cost and scope. Console session. | UI-32; COMPUTE §7.8, §33.5 |
 | CN7 | Stop | The run's turn and each sub-agent, with what each has cost; Enter stops them all, the arrows pick one. For running agents, Small shows 1–12, Medium groups 13–100 by harness, and Large pages 101+ with a summary, filters and search by agent. [Layouts](design/mocks/ui-app.html#size-CN7). [Inside the console](design/mocks/ui-app.html#console-states-stop)<br>**Loading** · Reserve space for running agents and costs. **Empty** · Hide Stop when nothing runs. **Error** · Recheck which run is still active. **Offline** · Never claim an unconfirmed stop. Identify the selected agent or entire turn. Console session. | Q-UI-108 |
-| CN8 | Coming back | After Ctrl-D, the next `ur`: the session as it was, "2 agents still working" in the hint line, the draft restored. [Inside the console](design/mocks/ui-app.html#console-states-back)<br>**Loading** · Reserve space for the previous session and draft. **Empty** · Start a new session if none exists. **Error** · Keep the draft while reconnecting. **Offline** · Report last-known work separately from confirmed activity. Read the returning session name once. Console session. | UI-32 |
+| CN8 | Coming back | After Ctrl-D, the next `ur harness`: the session as it was, "2 agents still working" in the hint line, the draft restored. [Inside the console](design/mocks/ui-app.html#console-states-back)<br>**Loading** · Reserve space for the previous session and draft. **Empty** · Start a new session if none exists. **Error** · Keep the draft while reconnecting. **Offline** · Report last-known work separately from confirmed activity. Read the returning session name once. Console session. | UI-32 |
 | CN9 | Left open | The console's takeover of T35, from the indicator's pill or `/threads`: its groups and rows as text, Up and Down choosing, Enter opening a thread, whose choices, Finish first, then Drop, are under the arrows, each showing T36's or T37's preview before Enter does it; Escape to the prompt. For open threads, Small shows 1–12, Medium groups 13–100 by repository, and Large pages 101+ with a summary, filters and search by thread. [Layouts](design/mocks/ui-app.html#size-CN9). [Left open](design/mocks/ui-app.html#threads-takeover)<br>**Loading** · Reserve space for local thread scan. **Empty** · Nothing left behind, only where T1 may say it. **Error** · Refresh the affected thread before deciding. **Offline** · Defer remote changes and keep the local scan. Name each group, then its action. Console session. | UI-45, UI-36; COMPUTE §36.11 |
 | CN10 | Redact | `/redact`'s takeover: a masked field, then T39's count, progress and result as text; afterward the alternate screen redrawn from the redacted history, ESC[3J never sent, and the result naming what the main screen and other programs keep, with T39's sentence about commits last; Escape to the prompt. For sensitive matches, Small shows 1–12, Medium groups 13–100 by type, and Large pages 101+ with a summary, filters and search by safe label. [Layouts](design/mocks/ui-app.html#size-CN10). [Private input and history](design/mocks/ui-app.html#privacy-terminal)<br>**Loading** · Reserve space for private redaction counts. **Empty** · No matches found here. **Error** · Check outstanding confirmations. **Offline** · Show devices still waiting without claiming removal. Suppress the typed value from history and speech. Console session. | COMPUTE §37.11, §37.12; CO-74, Q-SCRUB-10 |
 | CN11 | Human-only input | T42 as a takeover: the asking agent, the run's task, the call, where the value goes and the tainted warning, a masked field first with Submit and Cancel under it; Enter submits after the device's presence check, and Escape goes to the prompt, the call staying parked and the prompt in Needs you, last in its list; a check that fails or is dismissed sends nothing and leaves the call waiting; over SSH, with no presence check, it opens no field and offers neither Submit nor Cancel, and names the device that asked, where the person answers it (QD-2000). [Private input and history](design/mocks/ui-app.html#privacy-presence)<br>**Loading** · Reserve space for the verified private request. **Empty** · No input requested. **Error** · Clear expired input and require a fresh request. **Offline** · Discard unsent sensitive text on disconnect. Read the destination without echoing the entry. Console session. | COMPUTE §37.15; CO-76, UI-36 |
@@ -1752,8 +1784,8 @@ The last column says where each change was on 2026-12-23. "In" means that a sear
 | The apps and localizations | The busy words (Working, Waiting, Idle, Offline, Needs you), the bar's words with "about N min left", "Tell me when it finishes", the items view's filters and D4's strings, in all 30 locales | Q-UI-88, Q-UI-97, Q-UI-104 | 1 of 2 quoted phrases are in the localization files; the rest are worded otherwise or missing. |
 | DESIGN-COMPUTE.md §31 (CO-58 to CO-60) | The amplifiers: a mentor per agent or program with `Mentor` in the spec and the manifest, `harness.default_mentor` and `ur harness mentor`; `check` on every run's result, in `agent_end`; retries with the person's fallback; parallel attempts on for cheap models that gain, with a switch; the memory and Settings › Memory; and the catalog's "in our tests" figures for each amplifier and model | UI-29 to UI-31, Q-UI-107 | In. |
 | The apps and localizations | The amplifiers' names and lines, the mentor's reason, "In our tests", "Checked", "Check failed", "Not checked", and Memory's strings, in all 30 locales | UI-31 | 3 of 4 quoted phrases are in the localization files; the rest are worded otherwise or missing. |
-| DESIGN-COMPUTE.md §7.11 (CO-61 to CO-63) | The console replaces the line renderer as bare `ur`'s and `ur harness`'s screen on a terminal; `--plain` keeps the line renderer | UI-32, UI-34, UI-36, Q-UI-108 | In. |
-| DESIGN.md §16.4, Q-MCP-2 (owner decision 57) | Bare `ur` on a terminal opens the console instead of printing help (DESIGN-COMPUTE.md Appendix D) | UI-32 | In. |
+| DESIGN-COMPUTE.md §7.11 (CO-61 to CO-63) | The console replaces the line renderer as `ur harness`'s screen on a terminal; `ur harness --plain` keeps the line renderer | UI-32, UI-34, UI-36, Q-UI-108, CO-257 | In. |
+| DESIGN.md §16.4, Q-MCP-2 (owner decision 57) | `ur harness` opens the console, and bare `ur` prints help alone, with a terminal and without one (DESIGN-COMPUTE.md Appendix D) | UI-32, CO-257 | In. |
 | README.md, design/pitch6.html, design/PLAN.md | Lead with "Get more from your AI" | UI-33, Q-UI-110 | In. |
 | The ur.io site (mmm/ur.io/react) | Minimal messages and pages (UI-43): the landing page's hero keeps only its badge, "The Privacy Network" and "Get connected", dropping the subtitle, the audit badge and the platform icons; the audit badge, still linking to the scoped /audit page (Q-OB-29), moves to /install's hero | UI-43 | In. The owner later changed the heading to "Privacy Rebuilt" and took the badge above it away (FOCUS-SITE-HANDOFF.md). |
 | design/mocks/ui-site.html | The CLI page's mock (`w-cli`) takes the new headline, the four points and the boxes | UI-33 | In. |

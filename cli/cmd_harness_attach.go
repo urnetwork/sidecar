@@ -37,6 +37,11 @@ type urHarnessAttach struct {
 	}
 	last         uint64
 	reconnecting bool
+	// A prompt given on the command line: what a new agent is started with, whether it was, and the run that takes the
+	// events then (cmd_harness_prompt_remote.go).
+	instructions string
+	isStarted    bool
+	prompted     *urHarnessPromptRun
 }
 
 // One bounded request on the original connection. A failed mutation
@@ -109,6 +114,14 @@ func urHarnessChooseRemote(tty urTty, agents []sidecar.HarnessManageAgent) (side
 // Verify the person's terminal before asking the daemon for any data.
 // A detached terminal leaves the remote run open.
 func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	return attachUrHarness(ctx, cli, options, nil)
+}
+
+// The same, or with a prompt that one alone, run and answered.
+func attachUrHarness(ctx context.Context, cli *urCli, options docopt.Opts, asked *urHarnessAsked) error {
+	if err := urHarnessRemoteAsks(cli, asked); err != nil {
+		return err
+	}
 	device, err := urHarnessDeviceSelector(options)
 	if err != nil {
 		return err
@@ -169,6 +182,9 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return sidecar.ErrHarnessRpcRefused
 	}
 	remote.handle = result.View
+	if asked != nil {
+		remote.instructions = asked.prompt
+	}
 	defer remote.request(ctx, "unmanage", nil)
 	agent, err := remote.choose(ctx, tty, result.Agents, wanted, model)
 	if err != nil {
@@ -180,6 +196,9 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return err
 	}
 	defer remote.leaveFiles(ctx)
+	if asked != nil {
+		return remote.askOnce(ctx, tty, asked, raw)
+	}
 	view.notice("Attached to remote agent " + view.agent.Agent + ". Its output is untrusted. Type /help for commands.")
 	err = remote.run(ctx, tty)
 	if errors.Is(err, errUrHarnessRunClosed) {
@@ -361,7 +380,11 @@ func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRem
 			// not reach
 			self.last = event.Seq
 		}
-		if self.view.json {
+		if self.prompted != nil {
+			if self.prompted.after < event.Seq {
+				self.prompted.event(ctx, raw, &event)
+			}
+		} else if self.view.json {
 			if _, err := self.view.cli.stdout.Write(append(sidecar.HarnessJsonTerminalSafe(raw), '\n')); err != nil {
 				return err
 			}

@@ -1,0 +1,14 @@
+ur provider-key models: the models that a key can use
+
+Asks the provider and lists its models with their size and price. A star marks
+those you gave your agents, which ur provider-key choose changes.
+
+Examples:
+  ur provider-key models anthropickey
+      its models, the chosen ones marked
+  ur provider-key models openrouterkey --json
+      the same for a program
+
+See also:
+  ur provider-key choose
+  ur models

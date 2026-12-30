@@ -1,0 +1,20 @@
+ur socket dial: reach a name of your network from this computer
+
+With --listen the name answers on a port here, for every program, until ur
+socket drain. Without it, one connection runs between the command's input and
+output, which is what ssh wants of a ProxyCommand: ssh -o "ProxyCommand=ur
+socket dial shell/lantern".
+
+Options:
+  --listen=<local>  the port to answer on. A port alone is open to every computer
+      that reaches this one: 127.0.0.1:<port> keeps it to this one
+
+Examples:
+  ur socket dial build/cache --listen=127.0.0.1:6379
+      port 6379 here leads to build/cache
+  ur socket dial build/cache < commands.txt
+      sends the file there, and prints the answer
+
+See also:
+  ur socket listen
+  ur socket drain

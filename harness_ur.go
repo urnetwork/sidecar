@@ -79,7 +79,16 @@ func (self *harnessUrTool) Execute(ctx context.Context, callId string, args []by
 // The built-in the active agent can reach at this instant. A named replacement cannot inherit the authority
 // of the built-in, and the ceiling must admit both ur and the individual target.
 func (self *harnessAgent) urTool(ctx context.Context, command harnessUrCommand) (HarnessTool, *HarnessToolSpec, bool) {
-	if len(self.spec.Tools) > 0 && (!slices.Contains(self.spec.Tools, harnessToolUr) || !slices.Contains(self.spec.Tools, command.tool)) {
+	if len(self.spec.Tools) > 0 && !slices.Contains(self.spec.Tools, harnessToolUr) {
+		return nil, nil, false
+	}
+	return self.commandTool(ctx, command)
+}
+
+// The built-in that a command is, for the ur tool and for a script (harness_shell.go): one that the agent's own ceiling
+// holds.
+func (self *harnessAgent) commandTool(ctx context.Context, command harnessUrCommand) (HarnessTool, *HarnessToolSpec, bool) {
+	if len(self.spec.Tools) > 0 && !slices.Contains(self.spec.Tools, command.tool) {
 		return nil, nil, false
 	}
 	if self.harness.tools.frontEnd(command.tool, self.profile, self.spec.Tools) != command.tool {
@@ -148,6 +157,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	if err != nil {
 		return nil, err
 	}
+	words = harnessHelpWords(words)
 	help := words[0] == "help"
 	if help {
 		if input.Stdin != nil {
@@ -170,6 +180,10 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 		}
 		tool, target, available := self.urTool(ctx, command)
 		if !available {
+			continue
+		}
+		if help && 0 < len(words) {
+			lines = append(lines, self.harness.commandText(command))
 			continue
 		}
 		if help {

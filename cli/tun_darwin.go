@@ -699,11 +699,11 @@ func (self *urTunDarwinInterface) SetAddresses(addresses []netip.Addr) error {
 
 // Adds each IPv4 route not through the device yet and removes each it added that routes no longer holds. A route
 // another holds at the same prefix is counted and left to it, and tried again at the next set.
-func (self *urTunDarwinInterface) SetRoutes(routes []netip.Prefix) (int, error) {
+func (self *urTunDarwinInterface) SetRoutes(routes []netip.Prefix) ([]netip.Prefix, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed {
-		return 0, errUrTunClosed
+		return nil, errUrTunClosed
 	}
 	kernel := self.system.kernel
 	var setErr error
@@ -718,7 +718,7 @@ func (self *urTunDarwinInterface) SetRoutes(routes []netip.Prefix) (int, error) 
 			kept = append(kept, held)
 		}
 	}
-	conflictCount := 0
+	conflicts := []netip.Prefix{}
 	for _, wanted := range routes {
 		if !wanted.Addr().Is4() || slices.Contains(kept, wanted.Masked()) {
 			continue
@@ -727,7 +727,7 @@ func (self *urTunDarwinInterface) SetRoutes(routes []netip.Prefix) (int, error) 
 		err := kernel.AddRoute(self.index, wanted)
 		switch {
 		case errors.Is(err, unix.EEXIST):
-			conflictCount += 1
+			conflicts = append(conflicts, wanted)
 		case err != nil:
 			setErr = errors.Join(setErr, urTunDarwinError(err))
 		default:
@@ -735,7 +735,7 @@ func (self *urTunDarwinInterface) SetRoutes(routes []netip.Prefix) (int, error) 
 		}
 	}
 	self.routes = kept
-	return conflictCount, setErr
+	return conflicts, setErr
 }
 
 // bridge_dns_darwin.go's resolver files for the zones.

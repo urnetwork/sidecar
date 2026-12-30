@@ -248,7 +248,7 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 func urAdminSettingsFeatureOf(name string) (sidecar.AuthFeature, error) {
 	feature, err := sidecar.ParseAuthFeature(name)
 	if err != nil {
-		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, implicit_tag_owners, address_moves, mail_rules, team_roles, enclave_mail or publish_until_ended, not %q", name)
+		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, implicit_tag_owners, address_moves, mail_rules, team_roles, agent_requests, enclave_mail or publish_until_ended, not %q", name)
 	}
 	return feature, nil
 }

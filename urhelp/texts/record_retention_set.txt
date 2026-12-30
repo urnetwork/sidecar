@@ -1,0 +1,27 @@
+ur record retention set: change how long one kind of entry is kept
+
+Shows the time that holds now and the new one, and asks for your yes. With a
+shorter time, older entries are erased at the next daily round, with no further
+question. An agent can't do this.
+
+Options:
+  --log=<log>          vault, your own; team, the Team's; or a log's id
+  --class=<class>
+      which entries: capture, what agents said and saw; action, what they did and
+      you approved; coordination, notes between agents; announce and request, the
+      Team's directory; accounting, who read and exported; bulk, large pieces
+  --keep=<days>        days to keep them; 0 is for ever. In a Team's record at
+      least 365, or 0
+  --searchable=<days>  days that search finds them; 0, or left out, is as long as
+      they are kept. In a Team's record at least 90, or 0
+  --archive            archive them after that and don't erase them
+
+Examples:
+  ur record retention set --log=vault --class=capture --keep=90
+      what agents said and saw goes after 90 days
+  ur record retention set --log=team --class=action --keep=730 --searchable=365
+      two years, and found by search for one
+
+See also:
+  ur record retention show
+  ur record erase

@@ -1,0 +1,23 @@
+ur git switch: go to another branch, or make one and go to it
+
+Changes that aren't committed come along where they can; where they would be
+overwritten, nothing happens and the files are named. A branch that only origin
+has is made here first, and follows it.
+
+Options:
+  <branch>  the branch
+  -c  make it first
+  <start>  with -c, the commit or branch that it starts at; where you are if left
+      out
+
+Examples:
+  ur git switch main
+      goes to main
+  ur git switch -c porch-lights
+      a new branch
+  ur git switch -c fix origin/draft
+      a new branch that starts where draft is
+
+See also:
+  ur git branch
+  ur git stash

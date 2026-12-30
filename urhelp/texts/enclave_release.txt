@@ -1,0 +1,17 @@
+ur enclave release: let an enclave read files that wait
+
+Without a version it lists them, as ur enclave held does. With one it asks you
+and shows the text on a device of yours, where you approve it.
+
+Options:
+  <ref>  the version's id, which ur enclave held shows first; more than one is
+      fine
+
+Examples:
+  ur enclave release build
+      what waits
+  ur enclave release build 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      lets that version through, once you approve it
+
+See also:
+  ur enclave held

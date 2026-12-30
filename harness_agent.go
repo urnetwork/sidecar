@@ -190,6 +190,8 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	// /tmp of its scripts, as its shell keeps it (harness_shell.go), nil before the first.
+	shellFiles any
 	cacheBurst *harnessCacheBurst
 	lease      *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
@@ -1332,6 +1334,8 @@ type harnessQueued struct {
 	late bool
 	// a prompt's own, kept while a run settles
 	images [][]byte
+	// a prompt's own too (harnessInput.material)
+	material string
 	// When a steer or follow-up came for a running agent, or a kept prompt was asked for, zero for any other item. The
 	// run may have read its queues for the last time by then, and nobody else would start a turn for it
 	// (claimRunMessageWithLock).
@@ -1440,14 +1444,14 @@ func (self *harnessAgent) Prompt(ctx context.Context, text string, images [][]by
 // taken at once and starts the next one (endRun). Text from an origin that is not trusted taints the run before the run
 // starts, so a failed taint refuses the prompt.
 func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
-	_, err := self.takePrompt(ctx, origin, text, images)
+	_, err := self.takePrompt(ctx, origin, text, images, "")
 	return err
 }
 
 // Bind a caller waiting for this particular prompt to its completion,
 // even if another prompt is admitted before the caller resumes.
 func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
-	start, err := self.takePrompt(ctx, origin, text, images)
+	start, err := self.takePrompt(ctx, origin, text, images, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1464,9 +1468,10 @@ type harnessPromptStart struct {
 	settledSaid <-chan struct{}
 }
 
-// Starts a run of turns on text and images from origin, for who follows the agent's events past its after.
-func (self *harnessAgent) startPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (*harnessPromptStart, error) {
-	start, err := self.takePrompt(ctx, origin, text, images)
+// Starts a run of turns on text from origin and the material it is about, for who follows the agent's events past its
+// after. material is an unknown run's, "" for none.
+func (self *harnessAgent) startPromptOn(ctx context.Context, origin *HarnessOrigin, text string, material string) (*harnessPromptStart, error) {
+	start, err := self.takePrompt(ctx, origin, text, nil, material)
 	if err != nil || start.settledSaid == nil {
 		return start, err
 	}
@@ -1484,10 +1489,10 @@ func (self *harnessAgent) startPrompt(ctx context.Context, origin *HarnessOrigin
 
 // Takes a prompt: an idle agent runs it, a person's is kept for the next run while one settles (keepPrompt), and any
 // other waits until a settled run is gone, or for ctx. Refused while a run still works.
-func (self *harnessAgent) takePrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (*harnessPromptStart, error) {
+func (self *harnessAgent) takePrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte, material string) (*harnessPromptStart, error) {
 	runCtx, err := self.startRun()
 	for errors.Is(err, ErrHarnessAgentRunning) {
-		kept, keepErr := self.keepPrompt(ctx, origin, text, images)
+		kept, keepErr := self.keepPrompt(ctx, origin, text, images, material)
 		if keepErr != nil || kept != nil {
 			return kept, keepErr
 		}
@@ -1499,7 +1504,7 @@ func (self *harnessAgent) takePrompt(ctx context.Context, origin *HarnessOrigin,
 	if err != nil {
 		return nil, err
 	}
-	if err := self.admit(ctx, origin, text, images); err != nil {
+	if err := self.admitPrompt(ctx, origin, text, images, material); err != nil {
 		self.endRun()
 		return nil, err
 	}
@@ -1511,14 +1516,14 @@ func (self *harnessAgent) takePrompt(ctx context.Context, origin *HarnessOrigin,
 	start.after = self.harness.stamper.seqOf(self.id)
 	self.heardPerson(origin)
 	program := self.promptProgramStart(origin, text)
-	go self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin, program: program})
+	go self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, material: material, origin: origin, program: program})
 	return start, nil
 }
 
 // Keeps a person's prompt that comes while a settled run still ends, answering the idle of the run that takes it.
 // Never waits for that run: a hook of the settled run may prompt, and the run's end can take as long as its review.
 // Answers neither where the settled run has ended by now, or where the prompt waits until it is gone (awaitLeft).
-func (self *harnessAgent) keepPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (*harnessPromptStart, error) {
+func (self *harnessAgent) keepPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte, material string) (*harnessPromptStart, error) {
 	isPerson := origin != nil && origin.Kind == HarnessOriginPerson
 	keeps, refused := func() (bool, error) {
 		self.stateLock.Lock()
@@ -1539,7 +1544,7 @@ func (self *harnessAgent) keepPrompt(ctx context.Context, origin *HarnessOrigin,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := self.admit(ctx, origin, text, images); err != nil {
+	if err := self.admitPrompt(ctx, origin, text, images, material); err != nil {
 		return nil, err
 	}
 	start := func() *harnessPromptStart {
@@ -1552,7 +1557,7 @@ func (self *harnessAgent) keepPrompt(ctx context.Context, origin *HarnessOrigin,
 			self.nextIdle = make(chan struct{})
 		}
 		item := self.queuedTextWithLock(origin, text)
-		item.typed, item.late, item.images = true, true, images
+		item.typed, item.late, item.images, item.material = true, true, images, material
 		self.followUps = append(self.followUps, item)
 		return &harnessPromptStart{idle: self.nextIdle, after: self.settledSeq, settledSaid: self.settledSaid}
 	}()
@@ -1631,6 +1636,21 @@ func (self *harnessAgent) saidSettled() {
 		close(self.settledSaid)
 		self.settledSaid = nil
 	}
+}
+
+// admit for a prompt and the material it is about, which no origin vouches for.
+func (self *harnessAgent) admitPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte, material string) error {
+	if material != "" {
+		if err := self.admit(ctx, harnessMaterialOrigin(), material, nil); err != nil {
+			return err
+		}
+	}
+	return self.admit(ctx, origin, text, images)
+}
+
+// Whose the material of a prompt is: whatever program wrote to the pipe.
+func harnessMaterialOrigin() *HarnessOrigin {
+	return HarnessUnknownOrigin("what was piped in")
 }
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model. Images
@@ -2558,7 +2578,9 @@ type harnessInput struct {
 	decided   *harnessCallResult
 	text      string
 	images    [][]byte
-	origin    *HarnessOrigin
+	// what the prompt is about, from a pipe: an unknown run's text whatever origin is, "" for none
+	material string
+	origin   *HarnessOrigin
 	// the program that this prompt is of, nil for none that isn't recorded yet
 	program *ProgramPromptStart
 	// The message of its person's to the agent's inbox that the text is of, told once it is taken (harness_inbox.go). Nil

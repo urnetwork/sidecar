@@ -1,0 +1,14 @@
+ur import list: the skill packs that run for you
+
+One line each: its name, how it stands, its harness and model, the commit it is
+from, and what it cost this month. A warning about one comes first.
+
+Examples:
+  ur import list
+      all of them
+  ur import list --json
+      the same for a program
+
+See also:
+  ur import show
+  ur import featured

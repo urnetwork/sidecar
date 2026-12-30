@@ -562,7 +562,14 @@ func harnessExecuteToolCall(ctx context.Context, call *HarnessCall, spec *Harnes
 	}
 	call.tier = tier
 	if call.agent != nil && call.resumingTier == "" {
-		if err := call.agent.deadlineTool(tier, spec, tool); err != nil {
+		err := call.agent.deadlineTool(tier, spec, tool)
+		if errors.Is(err, errHarnessFirstPass) {
+			// what the agent has to read before it can say what it understood (CO-249)
+			if fetching, ok := tool.(harnessFetchingTool); ok && fetching.fetches(args) {
+				err = nil
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}

@@ -1328,6 +1328,17 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	return info, nil
 }
 
+// A file past what a read takes, with what was learned of it before any of its content was read: its version and its
+// size. It is ErrEvsReadTooLarge.
+type EvsReadTooLargeError struct {
+	Info *EvsFileInfo
+	text string
+}
+
+func (self *EvsReadTooLargeError) Error() string { return self.text }
+
+func (self *EvsReadTooLargeError) Unwrap() error { return ErrEvsReadTooLarge }
+
 // The file info a verified version gives, before its sealed fields are opened.
 func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *EvsFileInfo {
 	push := verified.Statement.Push

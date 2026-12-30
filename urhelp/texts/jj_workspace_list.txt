@@ -1,0 +1,10 @@
+ur jj workspace list: the folders of this repository
+
+Each with its name and its current change. The first folder is default.
+
+Examples:
+  ur jj workspace list
+      one line each
+
+See also:
+  ur jj workspace add

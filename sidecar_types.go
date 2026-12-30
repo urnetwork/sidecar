@@ -147,6 +147,8 @@ type Sidecar struct {
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
 	headCheckStatuses sidecarHeadCheckStatuses
+	// What a host that has ur's tunnel shows of it, nothing on a device whose app has it (SetTunnelView in tunnel_view.go).
+	tunnelView atomic.Value
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
 	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an

@@ -172,8 +172,9 @@ type ProgramTemplateUpdate struct {
 	Version          string `json:"version"`
 	Repository       string `json:"repository"`
 	Proposal         bool   `json:"proposal"`
-	// What the eval suite teaches and the model that writes it, which an update keeps. "" for none.
+	// What the eval suite teaches or practices and the model that writes it, which an update keeps. "" for none.
 	Library    string `json:"library,omitempty"`
+	Practice   string `json:"practice,omitempty"`
 	DraftModel string `json:"draft_model,omitempty"`
 }
 
@@ -218,8 +219,8 @@ func (self *Program) templateUpdate(entryId Id) *ProgramTemplateUpdate {
 	}
 	update := &ProgramTemplateUpdate{EntryId: entryId, InstalledVersion: selected.Version, Template: selected.Id, Version: latest.Template.Version, Repository: selected.Selection.Repository,
 		Proposal: !self.Trusted || self.Source != "" || !self.matchesTemplateOrigin()}
-	if selected.Selection.Library != "" {
-		update.Library, update.DraftModel = selected.Selection.Library, selected.Selection.DraftModel
+	if selected.Selection.Library != "" || selected.Selection.Practice != "" {
+		update.Library, update.Practice, update.DraftModel = selected.Selection.Library, selected.Selection.Practice, selected.Selection.DraftModel
 	}
 	return update
 }

@@ -826,7 +826,8 @@ func TestHarnessEvsWriteSaysTheListCannotBeRead(t *testing.T) {
 	}
 }
 
-// §8's allow: a repo the sidecar may not read is refused, and evs_repos names only readable repos, never a secret one.
+// §8's allow: a repo the sidecar may not read is refused, and evs_repos names only readable repos, and a secret one as
+// locked.
 func TestHarnessEvsReposNamesReadableReposOnly(t *testing.T) {
 	network := newHarnessTestNetwork()
 	world := newHarnessDesignTestWorld(t, network, nil, nil)
@@ -841,8 +842,8 @@ func TestHarnessEvsReposNamesReadableReposOnly(t *testing.T) {
 	}
 	out := &harnessEvsReposOut{}
 	harnessDesignTestEnvelope(t, result, out)
-	if len(out.Repos) != 1 || out.Repos[0].RepoId != readableId.String() || out.Repos[0].Write || out.Repos[0].Kind != "general" ||
-		strings.Contains(result.Text, secretId.String()) {
+	if len(out.Repos) != 2 || *out.Repos[0] != (harnessEvsRepoOut{RepoId: readableId.String(), Kind: "general", Url: out.Repos[0].Url, RefMode: out.Repos[0].RefMode}) ||
+		*out.Repos[1] != (harnessEvsRepoOut{RepoId: secretId.String(), Kind: "secret", Locked: true}) {
 		t.Fatalf("evs_repos: %s", result.Text)
 	}
 	unreadable.put("a.txt", "x", NewId(), &EvsPushProvenance{})

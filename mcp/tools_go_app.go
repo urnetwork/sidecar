@@ -70,13 +70,13 @@ func (self *mcpSidecarNetwork) mcpGoApps() (mcpGoApps, error) {
 
 // go_build's arguments.
 type mcpGoBuildIn struct {
-	Repo string `json:"repo" jsonschema:"the repo's id"`
+	Repo string `json:"repo" jsonschema:"the repo's name or id"`
 	Path string `json:"path,omitempty" jsonschema:"the folder in it, left out for its root"`
 }
 
 // go_run's arguments.
 type mcpGoRunIn struct {
-	Repo     string `json:"repo" jsonschema:"the repo's id"`
+	Repo     string `json:"repo" jsonschema:"the repo's name or id"`
 	Path     string `json:"path,omitempty" jsonschema:"the folder in it, left out for its root"`
 	Sha256   string `json:"sha256" jsonschema:"the file's, from go_build"`
 	TimeoutS int    `json:"timeout_s,omitempty" jsonschema:"how many seconds it may run, at most what one call here has"`
@@ -97,8 +97,8 @@ func init() {
 }
 
 func addGoAppTools(catalog *McpCatalog) {
-	access := func(repo string, actions ...protocol.AclAction) ([]McpAccess, error) {
-		repoId, err := mcpEvsRepoId(repo)
+	access := func(call *McpCall, repo string, actions ...protocol.AclAction) ([]McpAccess, error) {
+		repoId, err := mcpEvsRepoId(call, repo)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +109,7 @@ func addGoAppTools(catalog *McpCatalog) {
 		return needs, nil
 	}
 	targets := func(call *McpCall, repo string, path string, operations ...McpRepoOperation) ([]McpTarget, error) {
-		repoId, err := mcpEvsRepoId(repo)
+		repoId, err := mcpEvsRepoId(call, repo)
 		if err != nil {
 			return nil, err
 		}
@@ -125,10 +125,10 @@ func addGoAppTools(catalog *McpCatalog) {
 			return targets(call, in.Repo, in.Path, McpRepoList, McpRepoRead, McpRepoWrite)
 		},
 		Access: func(call *McpCall, in *mcpGoBuildIn) ([]McpAccess, error) {
-			return access(in.Repo, protocol.AclAction_ACL_ACTION_READ, protocol.AclAction_ACL_ACTION_WRITE)
+			return access(call, in.Repo, protocol.AclAction_ACL_ACTION_READ, protocol.AclAction_ACL_ACTION_WRITE)
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpGoBuildIn, result *McpResult) (*mcpGoAppOut, error) {
-		key, err := (&sidecar.GoAppFolderArgs{Repo: in.Repo, Path: in.Path}).Key()
+		key, err := (&sidecar.GoAppFolderArgs{Repo: in.Repo, Path: in.Path}).Key(mcpGoAppRepo(call))
 		if err != nil {
 			return nil, errMcpInvalidArguments
 		}
@@ -152,10 +152,10 @@ func addGoAppTools(catalog *McpCatalog) {
 			return targets(call, in.Repo, in.Path, McpRepoList, McpRepoRead)
 		},
 		Access: func(call *McpCall, in *mcpGoRunIn) ([]McpAccess, error) {
-			return access(in.Repo, protocol.AclAction_ACL_ACTION_READ)
+			return access(call, in.Repo, protocol.AclAction_ACL_ACTION_READ)
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpGoRunIn, result *McpResult) (*mcpGoAppOut, error) {
-		key, timeout, err := (&sidecar.GoAppRunArgs{Repo: in.Repo, Path: in.Path, Sha256: in.Sha256, TimeoutS: in.TimeoutS}).Read()
+		key, timeout, err := (&sidecar.GoAppRunArgs{Repo: in.Repo, Path: in.Path, Sha256: in.Sha256, TimeoutS: in.TimeoutS}).Read(mcpGoAppRepo(call))
 		if err != nil {
 			return nil, errMcpInvalidArguments
 		}
@@ -177,6 +177,11 @@ func addGoAppTools(catalog *McpCatalog) {
 		}
 		return mcpGoAppAnswer(ctx, call, agent, result, end.AgentText(int(catalog.settings.ResultByteCount/2)), "")
 	})
+}
+
+// Finds a repo by its name or id, as the evs tools do.
+func mcpGoAppRepo(call *McpCall) func(text string) (sidecar.Id, error) {
+	return func(text string) (sidecar.Id, error) { return mcpEvsRepoId(call, text) }
 }
 
 // How long a call may wait: what its own timeout leaves it, as harness_run_wait.

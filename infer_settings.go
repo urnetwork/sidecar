@@ -115,6 +115,19 @@ type InferSettings struct {
 	// How long a loaded model stays with no call on it: 5 minutes. It holds gigabytes, and the next call loads it again
 	// in under a minute. Non-positive keeps it loaded.
 	EngineIdleTimeout time.Duration
+	// The openings an engine keeps, each a system text with its tools that it has read once (infer_engine_opening.go): 2, a
+	// person's agents and the children that have fewer tools. Each takes the memory of one more conversation. Past it the
+	// one used longest ago goes. Non-positive keeps none, and every conversation reads its whole text.
+	EngineOpeningMaxCount int
+	// The same on a phone, which has the memory for fewer: 1.
+	EngineOpeningPhoneMaxCount int
+	// The least bytes of an opening that is kept: 4 KiB, some 1,000 tokens. A shorter one is soon read again, and would take
+	// a long one's place. Non-positive keeps every opening.
+	EngineOpeningMinByteCount int
+	// The part of the device's memory that must be free for openings to be kept: a twentieth, since one takes far less than
+	// its model and minutes to read again. With less, an engine drops the ones it has once its call ends. A Mac says itself
+	// when it is short, and only then are they dropped there. Non-positive keeps them whatever is free.
+	EngineOpeningMinFreeMemoryFraction float64
 	// The least tokens a second that a device's memory must allow a model (infer_engine_speed.go): 4, about 3 words. The
 	// engine writes fewer, since it also computes. Below it the model is not offered. Non-positive finds no device too slow.
 	EngineMinDecodeTokensPerSecond float64
@@ -411,6 +424,11 @@ func DefaultInferSettings() *InferSettings {
 		EngineCheckWaitTimeout:      2 * time.Second,
 		EngineIdleTimeout:           5 * time.Minute,
 		EngineAppMemoryFraction:     1,
+
+		EngineOpeningMaxCount:              2,
+		EngineOpeningPhoneMaxCount:         1,
+		EngineOpeningMinByteCount:          4 * 1024,
+		EngineOpeningMinFreeMemoryFraction: 0.05,
 
 		EngineMinDecodeTokensPerSecond: 4,
 		EngineSpeedThreadCount:         4,

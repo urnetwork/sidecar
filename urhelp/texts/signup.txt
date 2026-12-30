@@ -1,0 +1,41 @@
+ur signup: make an account, for you or for an agent alone
+
+Without --agent it opens ur.io, where you make the account in the way you like,
+and then brings this computer into its network as ur login does. With --agent it
+makes a network that needs no person: ur makes a wallet, keeps its key in this
+computer's key store, signs up with it and writes the agent's own key to a file
+that it names. One ur instance holds one agent. If it stops on the way, run the
+same command again, and it goes on with the same wallet.
+
+Options:
+  --device                show an address and a code to use on any device with a
+      browser. ur does so by itself over SSH and where there is no screen
+  --agent                 sign up an agent, and no person
+  --network=<name>        the name of the agent's network; ur makes one up if
+      left out
+  --key-name=<name>       what to call the agent's key, up to 128 characters;
+      agent if left out
+  --payment-cap=<usd>     the most dollars the key may spend in one payment, more
+      than 0 and up to 100
+  --spend-cap-day=<usd>   the most dollars it may spend in a day, from 0 to
+      1000000
+  --expires-days=<days>   how many days the key works, up to 36500
+  --locations=<codes>     where the agent may appear from: country codes or
+      location ids with commas between them, such as de,us, up to 64
+  --buy=<sku>             buy this with the sign-up, such as team_1month. Without
+      --payment-file it prints what to pay as x402 terms, and makes no account
+  --payment-file=<path>   the x402 payment for --buy, as an x402 client signed it
+
+Examples:
+  ur signup
+      makes your account, and brings this computer into it
+  ur signup --device
+      the same on a server, with the browser of your phone
+  ur signup --agent --payment-cap=2 --spend-cap-day=10 --expires-days=30
+      an agent's account, whose key spends at most 10 dollars a day
+  ur signup --agent --buy=team_1month --payment-file=payment.txt
+      an agent's account with a month of Team, paid by x402
+
+See also:
+  ur login
+  ur setup

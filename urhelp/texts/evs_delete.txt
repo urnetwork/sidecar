@@ -1,0 +1,20 @@
+ur evs delete: delete a repository, or one file of it
+
+With an id it deletes the whole repository for everyone in it, and ur asks you
+first. ur evs restore brings it back for 7 days. With an address and
+--base-version it removes that one file as a new version, without asking, if
+nobody changed it since that version.
+
+Options:
+  <path>  the file's address, such as ur://plum-home/lantern/docs/old.md
+  --base-version=<n>  the version you read, as ur evs history shows it
+
+Examples:
+  ur evs delete 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the whole repository, after your yes
+  ur evs delete ur://plum-home/lantern/docs/old.md --base-version=4
+      one file, if version 4 is still its newest
+
+See also:
+  ur evs restore
+  ur evs erase

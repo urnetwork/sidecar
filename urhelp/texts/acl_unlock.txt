@@ -1,0 +1,20 @@
+ur acl unlock: whether a request is approved on the computer it comes from
+
+When an agent asks for something, its person can approve it by unlocking the
+same computer. Turn that off, and they have to approve on another device of
+theirs. With no word it says how it stands: it is on unless the rules say
+otherwise. A change asks for your yes and holds at once, for open requests too.
+
+Options:
+  on   a computer's unlock approves one request at a time
+  off  it approves nothing
+
+Examples:
+  ur acl unlock
+      how it stands
+  ur acl unlock off
+      approvals take another device from now on
+
+See also:
+  ur approve
+  ur acl show

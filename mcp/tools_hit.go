@@ -118,7 +118,7 @@ func mcpHitOfKind(call *McpCall, hitId string, kinds ...sidecar.IndexDocKind) (*
 // evs_read's file: its repo, path and version as named, or as its hit names them, a file's hit standing alone.
 func mcpEvsReadOf(call *McpCall, in *mcpEvsReadIn) (*sidecar.SearchHitRef, error) {
 	if in.Hit == "" {
-		repoId, err := mcpEvsRepoId(in.Repo)
+		repoId, err := mcpEvsRepoId(call, in.Repo)
 		if err != nil {
 			return nil, err
 		}

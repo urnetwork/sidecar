@@ -1,0 +1,16 @@
+ur mail blocked: the senders you decided on, and what became of it
+
+One line for each sender: when, their name, their key in brackets, and whether
+they are blocked, kept, unblocked or unsubscribed. The lists that your rule
+left are here too.
+
+Examples:
+  ur mail blocked
+      every decision, one line each
+  ur mail blocked --json
+      the same, for a program
+
+See also:
+  ur mail unblock
+  ur mail keep
+  ur mail rule

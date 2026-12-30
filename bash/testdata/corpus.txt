@@ -1,0 +1,197 @@
+### cat
+cat a.txt
+cat -n a.txt b.txt
+cat -A tabs.txt
+cat -b blank.txt; cat -s blank.txt; cat -E noend.txt b.txt
+cat missing.txt a.txt; echo $?
+cat dir; echo $?
+printf 'x\ny' | cat - a.txt
+cat < a.txt > copy.txt; cat copy.txt
+### head and tail
+head -n 2 nums.txt; head -3 nums.txt; head -c 5 nums.txt
+tail -n 2 nums.txt; tail -3 nums.txt; tail -c 5 nums.txt; tail -n +8 nums.txt; tail +9 nums.txt
+head -n -7 nums.txt; tail -c +15 nums.txt
+head -n 1 a.txt b.txt; tail -qn 1 a.txt b.txt; head -v -n1 a.txt
+head -n x a.txt; echo $?
+head -c 1K nums.txt | wc -c
+seq 100000 | head -n 1
+tail -n 1 noend.txt; echo; tail -n 0 a.txt
+### wc
+wc a.txt; wc -l a.txt; wc -w < a.txt; wc -c a.txt b.txt; wc -lw a.txt nums.txt
+wc missing.txt a.txt; echo $?
+printf 'one two\nthree' | wc; printf '' | wc -l; wc -L a.txt nums.txt
+### tac rev nl
+tac nums.txt; tac noend.txt; echo; rev a.txt
+nl a.txt; nl -ba blank.txt; nl -w3 -s': ' a.txt; nl -v10 -i5 -nrz a.txt; nl -nln a.txt
+### tee
+echo hi | tee x.txt y.txt; cat x.txt y.txt; echo more | tee -a x.txt >/dev/null; cat x.txt
+echo hi | tee dir; echo $?
+### sort
+sort words.txt; sort -r words.txt; sort -u words.txt; sort -f words.txt
+sort -n mixed.txt; sort -rn mixed.txt; sort -g mixed.txt
+sort -k2 table.txt; sort -k2,2n -k1,1r table.txt; sort -t: -k3n colon.txt; sort -t: -k2,2 -s colon.txt
+sort -h sizes.txt; sort -V versions.txt; sort -M months.txt
+sort -c nums.txt; echo $?; sort -c words.txt; echo $?
+sort -o words.txt words.txt; cat words.txt
+sort -t: -k1.2,1.3 colon.txt; sort -b -k2 table.txt; sort -d words.txt
+sort missing.txt; echo $?
+sort -nu mixed.txt; sort -k1,1 -u table.txt
+printf 'b\0a\0' | sort -z | tr '\0' '\n'
+### uniq
+sort words.txt | uniq; sort words.txt | uniq -c; sort words.txt | uniq -d; sort words.txt | uniq -u
+sort -f words.txt | uniq -ic; uniq -f1 table.txt; uniq -w2 words.txt; uniq -s1 words.txt; sort words.txt | uniq -D
+uniq words.txt out.txt; cat out.txt
+### cut
+cut -d: -f1 colon.txt; cut -d: -f2- colon.txt; cut -d: -f1,3 --output-delimiter=' ' colon.txt; cut -c1-3 a.txt; cut -c-2,4 a.txt
+cut -f2 tabs.txt; cut -s -d: -f1 a.txt; cut -d: -f2 a.txt; cut --complement -d: -f2 colon.txt; cut -b2 a.txt
+cut a.txt; echo $?; cut -f0 a.txt; echo $?
+### paste
+paste a.txt b.txt; paste -d, a.txt b.txt nums.txt; paste -s a.txt; paste -sd+ nums.txt; seq 6 | paste - - -
+paste -d'\n' a.txt b.txt; paste -sd'\0' a.txt
+### tr
+tr a-z A-Z < a.txt; tr -d aeiou < a.txt; tr -s ' ' < spaces.txt; tr -cd '[:digit:]' < mixed.txt; echo
+tr '[:lower:]' '[:upper:]' < a.txt; tr ' ' '\n' < spaces.txt; echo hello | tr -s l; echo aabbcc | tr -s a-b x
+echo abc | tr abc 'x[y*]'; echo 'a-b' | tr -- -b _c; echo abc | tr -c b .; echo; echo hello | tr -t helo ab
+echo a | tr; echo $?; echo 'x' | tr 'z-a' b; echo $?
+### comm join
+sort words.txt > s1; sort -u words.txt > s2; comm s1 s2; comm -12 s1 s2; comm -23 s1 s2; comm -3 s1 s2
+join -t: colon.txt colon2.txt; join -t: -a1 colon.txt colon2.txt; join -t: -v2 colon.txt colon2.txt; join -t: -o 1.1,2.2 colon.txt colon2.txt
+join -t: -a1 -e NONE -o 0,2.2 colon.txt colon2.txt
+### fold expand
+fold -w 10 long.txt; fold -s -w 12 long.txt; expand tabs.txt; expand -t4 tabs.txt; expand tabs.txt | unexpand -a; unexpand spaces.txt
+### cp mv rm
+cp a.txt c.txt; cat c.txt; cp a.txt b.txt dir; ls dir; cp -r dir dir2; ls -R dir2; cp dir dir3; echo $?
+cp a.txt missing/x; echo $?; cp missing.txt x; echo $?; cp a.txt b.txt c.txt; echo $?; cp a.txt a.txt; echo $?
+cp -v a.txt c.txt; cp -rv dir dir4 | sort; cp -n b.txt a.txt; cat a.txt
+mv a.txt z.txt; ls; mv z.txt dir; ls dir; mv dir dir9; ls; mv missing.txt x; echo $?; mv dir9 dir9/sub; echo $?
+mv -v b.txt q.txt; mv -n q.txt nums.txt; ls
+rm a.txt; ls; rm a.txt; echo $?; rm -f a.txt; echo $?; rm dir; echo $?; rm -r dir; ls; rm -rv link 2>&1; rm; echo $?
+rm -d dir; echo $?; mkdir e; rm -d e; ls -d e; echo $?
+### mkdir rmdir touch
+mkdir n; mkdir n; echo $?; mkdir -p n/a/b; ls -R n; mkdir x/y; echo $?; mkdir -pv p/q; rmdir n; echo $?; rmdir n/a/b; rmdir -p n/a; ls
+touch new; ls new; wc -c new; touch -c absent; ls absent; echo $?; touch -d '2024-05-06 07:08:09' new; date -r new '+%F %T'; touch missing/x; echo $?
+touch -t 202401020304.05 new; stat -c '%Y %s %F' new; touch -r new other; stat -c %Y other
+### ln readlink realpath
+ln -s a.txt l; cat l; readlink l; readlink a.txt; echo $?; realpath l; readlink -f l; ln -s nowhere broken; cat broken; echo $?; realpath broken; realpath -e broken; echo $?
+ln -s a.txt l; ln -s b.txt l; echo $?; ln -sf b.txt l; cat l; mkdir k; ln -s ../a.txt k; cat k/a.txt; ln -sr a.txt k/r; readlink k/r
+ln -s loop2 loop1; ln -s loop1 loop2; cat loop1; echo $?; realpath --relative-to=dir a.txt; realpath -m no/such/../thing; realpath -s l
+### ls
+ls; ls -1; ls -a dir; ls -A dir; ls -r; ls -d dir; ls -F; ls -p; ls a.txt dir; ls missing.txt; echo $?; ls -m
+ls -R; ls -S; ls -d */; ls *.txt | head -3; ls -X; ls --group-directories-first
+### stat
+stat -c '%n %s %F' a.txt dir link; stat -L -c %F link; stat --printf='%s\n' a.txt; stat missing.txt; echo $?
+### names
+basename /a/b/c.txt; basename /a/b/c.txt .txt; basename -s .txt a.txt b.txt; basename -a x/y z/; basename /; dirname /a/b/c; dirname a; dirname a/b/; dirname /; dirname /a a/b
+basename; echo $?; dirname; echo $?
+### seq
+seq 3; seq 2 5; seq 1 2 7; seq 5 -2 1; seq -s, 5; seq -w 8 11; seq 0.5 0.5 2; seq -f 'n%03g' 3; seq 3 1; seq -5 -3; seq 1 0 5; echo $?; seq x; echo $?; seq -w -5 5 5
+### factor yes true
+factor 12 97 1 0 4294967297; factor x; echo $?; yes | head -n 2; yes a b | head -n 1; true; echo $?; false; echo $?
+### date
+date -u -d @0; date -d '2024-02-29 13:05:09' '+%Y-%m-%d %H:%M:%S %j %a %A %b %B %y %e %I %p %u %w %U %V %W %s'; date -d 2024-01-31 +%x; date -Id -d 2024-03-01; date -Is -d '2024-03-01 10:00'; date -R -d '2024-03-01 10:00'
+date -d '2024-01-31 +1 day' +%F; date -d '2024-03-10 2 weeks ago' +%F; date -d '2024-01-15 +2 months' +%F; date -d 'nonsense words'; echo $?; date -d '2024-05-01 yesterday' +%F; date -d '1 May 2024' +%F; date -d '2024-05-06T07:08:09Z' +%s; date +%-d -d 2024-05-06; date -d '2024-05-06' '+%-m/%-d/%y %k|%l'
+### env
+env -i A=1 B=2; env -i A=1 printenv A; A=5 printenv A; printenv NOPE; echo $?; env nosuch; echo $?; X=1; export X; printenv X
+### timeout
+timeout 5 echo ok; timeout 0.1 sleep 5; echo $?; timeout 5 false; echo $?; timeout x echo; echo $?
+### the shell itself
+for i in 1 2 3; do echo $i; done | paste -sd,; x=$(cat a.txt | wc -l); echo $((x + 1)); [ -f a.txt ] && echo file; [ -d dir ] && echo folder; [ -L link ] && echo link; [ -e none ] || echo none; [ -s a.txt ] && echo filled
+while read -r a b; do echo "$b $a"; done < table.txt; cat <<X | sort -r
+b
+a
+X
+diff_like() { [ "$1" = "$2" ]; }; diff_like a a && echo same; set -- p q r; echo $# $2; shift; echo $1; echo "${1:-none} ${9:-none}"; s=hello.txt; echo ${s%.txt} ${s#he} ${s/l/L} ${s//l/L} ${s^^} ${#s} ${s:1:3}
+cd dir; pwd; ls; cd ..; pwd; cd missing; echo $?; cd -; echo *.txt; echo d*; shopt -s nullglob; echo zz*; mapfile -t rows < table.txt; echo ${#rows[@]} "${rows[1]}"
+nosuch; echo $?; ./a.txt; echo $?; echo a > /dev/null; echo b >&2; cat /dev/null | wc -c; head -c 3 /dev/zero | wc -c; cat <(echo in) <(echo two); exit 7
+set -e; echo one; false; echo two
+set -o pipefail; false | true; echo $?; trap 'echo bye' EXIT; echo x | while read -r v; do echo "got $v"; done; case abc in a*) echo starts;; esac; printf '%05d|%-5s|%x\n' 42 ab 255; echo -e 'a\tb'; echo $'q\x41'; echo {1..5} {a..c}{1,2}
+echo old > f; echo new >> f; cat f; echo x > dir; echo $?; cat < missing.txt; echo $?; { echo out; echo err >&2; } > both.txt 2>&1; cat both.txt; echo $(( 7 / 2 )) $(( 7 % 3 )) $(( 1 << 4 ))
+### scripts inside scripts
+printf '#!/bin/bash\necho "$0 $# $2"\nnosuch\nexit 3\n' > s.sh; bash s.sh a 'b c'; echo $?; chmod +x s.sh; ./s.sh x y z; echo $?; bash -c 'echo $0 $1; exit 4' name one; echo $?; bash missing.sh; echo $?; echo 'echo from $1' | bash -s stdin
+printf '#!/bin/sh\necho $V; V=2; cd dir\n' > v.sh; chmod 755 v.sh; V=1; ./v.sh; export V; ./v.sh; echo $V; . ./v.sh; pwd; bash -e -c 'false; echo no'; echo $?; bash -c 'if' 2>/dev/null; echo $?
+env printf '%s\n' x; env pwd; env test -d dir; echo $?; env [ a = b ]; echo $?; timeout 2 bash -c 'echo in; exit 5'; echo $?; printf '#!/usr/bin/env nosuch\n' > n.sh; chmod +x n.sh; ./n.sh 2>/dev/null; echo $?
+cd missing 2>/dev/null; echo $?; cd a.txt; echo $?; f() { cd dir && pwd; }; f; (cd ..; pwd); pwd; echo x 2>/dev/null > missing/x; echo $?
+### printf
+printf '=%.0s' {1..5}; echo; printf '%0.s-' {1..5}; echo; printf '%s\n' a b c; printf '%d %i %o %X %#x %+d % d\n' 10 011 8 255 255 5 5; printf '%5.2f|%-8s|%08.3f|%e|%g\n' 3.14159 ab 2.5 12345.678 0.0001
+printf '%c%c\n' hello x; printf '%%|%5d|%-5d|%05d\n' 42 42 42; printf '%b' 'a\tb\n'; printf '%q %q\n' 'a b' "it's"; printf 'no newline'; echo; printf '%s %s\n' one; printf '%*d|%-*d|\n' 5 42 5 42; printf '\x41\101\n'
+printf '%d\n' abc; echo $?; printf '%d\n' "'A"; printf -v v '%03d' 7; echo $v; printf '%s' ''; printf '%.3s|\n' abcdef; printf '%x\n' -1; printf '%(%Y)T\n' 0; printf '%u\n' 5
+### finding a command
+command -v cat; command -v nosuch; echo $?; command -v cd; type -t cat; type -t cd; f() { :; }; type -t f; type nosuch 2>/dev/null; echo $?; command cat b.txt; which cat; hash cat; echo $?; if ! command -v jqq >/dev/null 2>&1; then echo absent; fi; builtin echo b
+### arrays
+a=(x 'y z' w); echo ${#a[@]} "${a[1]}" "${a[@]}" "${!a[@]}" "${a[-1]}" "${a[@]:1:2}"; a+=(new); a[7]=far; echo "${!a[@]}"; unset 'a[0]'; echo "${a[*]}"; for i in "${a[@]}"; do echo "<$i>"; done; IFS=,; echo "${a[*]}"
+declare -A m=([one]=1 [two]=2); m[three]=3; echo ${#m[@]} ${m[two]}; for k in $(echo "${!m[@]}" | tr ' ' '\n' | sort); do echo $k=${m[$k]}; done; unset 'm[one]'; echo ${#m[@]}; read -ra parts <<< 'p q r'; echo ${parts[2]} ${#parts[@]}; IFS=: read -r x y <<< 'k:v:w'; echo $x $y
+### expansions
+s=path/to/file.tar.gz; echo ${s##*/} ${s%%.*} ${s%.*} ${s#*/} ${s/to/TO} ${s//\//_} ${s:0:4} ${s: -2} ${#s}; u=; echo ${u:-d} ${u-e} ${nope-f} ${s:+set}; : ${def:=val}; echo $def; v=s; echo ${!v}; x=abc; echo ${x^} ${x^^} ${x,,} ${x/#a/A} ${x/%c/C}; (echo ${bad?gone}) 2>/dev/null; echo no
+echo $((1+2*3)) $((2**10)) $((10/3)) $((-7%3)) $((0x1f)) $((010)) $((2#101)) $((5>3?1:0)) $((1<<3|1)); i=5; ((i++)); echo $i; ((i+=10)); echo $i; let i=i-1; echo $i; ((0)); echo $?; ((3)); echo $?; echo $((i>3 && i<100)); for ((n=0;n<3;n++)); do echo -n "$n "; done; echo
+### tests
+[[ abc == a* ]] && echo glob; [[ abc =~ ^a(b)(c)$ ]] && echo ${BASH_REMATCH[1]}${BASH_REMATCH[2]}; [[ a < b && ! -e nope ]] && echo and; [ 3 -lt 10 ] && echo lt; [ -z "" -a -n x ] && echo za; [[ -n $HOME || -f x ]] && echo or; [ a = b ] || echo ne; test 5 -eq 05 && echo eq; [[ a.txt -nt none ]] && echo nt; [ -r a.txt ] && echo r; [ -d a.txt ]; echo $?
+### control
+case hello in h*o|x) echo m;; *) echo d;; esac; case x in y) ;; esac; i=0; while true; do ((i++)); [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done; until [ $i = 0 ]; do i=$((i-1)); done; echo $i; for f in *.txt; do [ $f = b.txt ] && echo found; done; if false; then :; elif true; then echo elif; fi; for x; do echo never; done; true && false || echo chain; ! true; echo $?
+f() { local x=in; g; echo $x $1 $#; return 3; }; g() { x=changed; }; x=out; f a b; echo $? $x; h() { echo "$@"; }; h "a b" c; r() { [ $1 -le 1 ] && echo 1 && return; echo $(( $1 * $(r $(($1-1))) )); }; r 6; (x=sub; exit 4); echo $? $x; { x=grp; }; echo $x; k() ( y=1; echo s ); k; echo "${FUNCNAME[0]}"
+### redirections
+cat <<< "here $((1+1))"; cat <<'X'
+	raw $HOME
+X
+cat <<-Y
+	tab $((2+2))
+	Y
+{ echo o; echo e >&2; } 2>&1 | sort; ls nope 2>/dev/null; echo $?; echo z &> all; cat all; echo q >| all; cat all; : > empty; wc -c < empty; while read -r l; do echo "[$l]"; done < b.txt; cat b.txt - <<< in; read -r one < b.txt; echo $one; exec < b.txt; read -r a; read -r b; echo $a$b; echo x | { read -r v; echo "v=$v"; }; paste <(echo 1) <(echo 2)
+### quoting
+echo "a  b"   c 'd "e"' "f'g" \$x "\$x" "`echo tick`" "$(echo "in ner")" a\ b; echo -n x; echo -e 'n\nm'; echo -E 'n\nm'; x='a  b'; echo $x "$x"; echo "*"; echo '*' \*; echo {a,b}{1,2} {01..03} {a..e..2} x{,y}; echo ~ ~/x ~nosuch; e=''; echo "" "$e" x | wc -c; echo a#b # c
+### options
+set -u; echo ${undefined-ok}; (echo $undefined) 2>/dev/null; echo reached
+set -f; echo *; set +f; set -- 1 2 3; echo $*; shift 2; echo $@ $#; set -e; f() { false; echo in; }; f || echo caught; if f; then echo t; fi; false; echo unreached
+set -euo pipefail; x=$(false) || echo c; y=$(echo ok); echo $y; false | true; echo unreached
+echo $LINENO $0 $$x | cut -c1-6; [ $RANDOM -ge 0 ] && echo rnd; sleep 0.01 & wait; echo $?; (sleep 0; echo bg) & wait $!; trap 'echo exit $?' EXIT; exit 5
+### globs
+touch a1 a2 b1 .h; echo a?; echo [ab]1; echo [!a]1; echo a[1-9]; echo nomatch*; shopt -s dotglob; echo .h* | wc -w; mkdir -p d1/d2; touch d1/d2/f.go d1/g.go; shopt -s globstar; echo d1/**/*.go; echo d*/; echo "a"*1
+### getopts and loops over output
+f() { local OPTIND; while getopts 'ab:c' o; do case $o in a) echo A;; b) echo B=$OPTARG;; *) echo bad;; esac; done; shift $((OPTIND-1)); echo rest $@; }; f -a -b val x y; f -bjoined; f -z 2>/dev/null; n=0; while read -r w; do n=$((n+1)); done < <(cat a.txt b.txt); echo $n; n=0; cat a.txt | while read -r w; do n=$((n+1)); done; echo $n; for l in $(cat b.txt); do echo "-$l"; done; echo a,b,c | tr , '\n' | while IFS= read -r x; do printf '%s;' "$x"; done; echo; seq 3 | xargs; mapfile -t q < <(seq 3); echo ${#q[@]}
+readonly R=1; echo $R; export E=x; bash -c 'echo $E'; declare -p E | tr -d '"'; local z 2>/dev/null; echo $?; unset E; echo ${E-unset}; eval 'echo ev$((1+1))'; x=y; declare $x=1; echo $y; source nope.sh 2>/dev/null; echo $?; echo 'echo src $1' > src.sh; source src.sh arg; . ./src.sh b; exit 300
+### grep
+grep a a.txt; grep -n a a.txt; grep -c a a.txt; grep -v a a.txt; echo $?; grep zzz a.txt; echo $?; grep -i APPLE words.txt; grep -w pea words.txt; echo $?; grep -x fig words.txt; grep -o 'e[a-z]' a.txt; cat a.txt | grep beta; grep -l a a.txt b.txt; grep -L a a.txt b.txt
+grep a a.txt b.txt words.txt; grep -h a a.txt words.txt; grep -H a a.txt; grep -c a a.txt b.txt; grep -q a a.txt; echo $?; grep a nope.txt a.txt; echo $?; grep -s a nope.txt; echo $?; grep a dir; echo $?; grep -m1 a words.txt; grep -b g a.txt; grep -e fig -e pear words.txt
+grep -r hello tree | sort; grep -rn TODO tree | sort; grep -rl hello tree | sort; grep -rin todo tree --include='*.md'; grep -r TODO --exclude-dir=docs tree; cd tree; grep -r hello | sort; grep -r hello . | sort; grep -rc hello src | sort; grep -rL hello . | sort
+grep -E 'a+|z' a.txt; grep 'a\+' a.txt; grep -E '^(al|de)' a.txt; grep '^\(al\|de\)' a.txt; grep -E 'l{1}p' a.txt; grep -F '(a, b' tree/src/pkg/add.go; grep '[[:digit:]]' tree/conf.ini; grep -P '\d' tree/conf.ini; grep '\bmain\b' tree/src/main.go; grep '\<func' tree/src/main.go; egrep 'x|y' colon.txt; fgrep . tree/docs/readme.md; grep -E 'a{' a.txt; echo $?; grep '*' tree/docs/readme.md; echo $?; grep '\(' a.txt; echo $?; grep -E '(' a.txt; echo $?
+grep -A1 -n 4 nums.txt; grep -B2 5 nums.txt; grep -C1 -e 3 -e 8 nums.txt; grep -A1 1 nums.txt; grep -n --color=never fig words.txt; printf 'a\0b\n' | grep a; printf 'x\0y\0' | grep -z y | tr '\0' '\n'; grep '' b.txt; grep -v '' b.txt; echo $?; grep -no fig words.txt; grep -5 5 nums.txt | wc -l; printf 'fig\npear\n' > pats; grep -f pats words.txt; grep -Z -l a a.txt | tr '\0' '\n'; echo abc | grep -o .
+### sed
+sed 's/a/A/' a.txt; sed 's/a/A/g' a.txt; sed -n 2p a.txt; sed 1d a.txt; sed '$d' a.txt; sed -n '2,3p' a.txt; sed '/gamma/d' a.txt; sed -n '/beta/,/gamma/p' a.txt; sed 's/\(a[a-z]*\) \(b.*\)/\2 \1/' a.txt; sed -E 's/(a[a-z]*) (b.*)/\2 \1/' a.txt; sed 's/a/[&]/2' a.txt; sed 's/a/x/2g' a.txt
+sed -i 's/one/ONE/' b.txt; cat b.txt; sed -i.bak 's/two/TWO/' b.txt; cat b.txt b.txt.bak; sed -e 's/a/1/' -e 's/b/2/' a.txt; sed 's|/|-|g' <<< /a/b/c; sed 's/.*/\U&/' a.txt; sed 's/\w*/\u&/' a.txt; sed 's/\b\(.\)/\u\1/g' a.txt; sed 's/ .*//' a.txt; sed = b.txt; sed -n '$=' a.txt; sed 5q nums.txt; sed '2q3' b.txt; echo $?
+sed '1i\top' b.txt; sed '1i top' b.txt; sed '$a end' b.txt; sed '2c changed' a.txt; sed '1,2c changed' a.txt; sed 'a\  spaced' b.txt; sed '/two/a after\nmore' b.txt; sed '1!G;h;$!d' nums.txt; sed ':a;N;$!ba;s/\n/,/g' nums.txt; sed 'N;P;D' b.txt; sed '$!N;s/\n/ /' nums.txt; sed -n 'h;n;G;p' nums.txt; sed 'n;d' nums.txt; sed '1~3d' nums.txt; sed '2,+1d' nums.txt; sed '0~4p' -n nums.txt
+sed 'y/abc/xyz/' a.txt; sed '/^$/d' blank.txt; sed 's/^/> /' a.txt; sed 's/$/;/' a.txt; sed -n 'l' tabs.txt; sed '/alpha/{s/a/1/;s/b/2/}' a.txt; sed '/x/!s/a/Q/' a.txt; sed 's/a/\n/' a.txt; sed 's/a\|e/_/g' a.txt; sed 's/x*/-/g' <<< abc; sed -n '/a/=' a.txt; sed '2r b.txt' a.txt; sed -n 's/a/A/pw out' a.txt; cat out; sed '0,/a/s//Z/' a.txt; sed -s -n '$p' a.txt b.txt; sed '/one/,/two/{/two/!d}' b.txt
+sed 's/a' a.txt; echo $?; sed 'k' a.txt; echo $?; sed p missing.txt; echo $?; sed -n '/[0-9]\{2\}/p' nums.txt; sed 's/[^,]*,//' <<< 'a,b,c'; sed 's/[/]/x/' <<< a/b; sed -E 's/([0-9]+)-([0-9]+)/\2-\1/' <<< 10-20; sed 's/\t/TAB/g' tabs.txt; printf 'a\nb' | sed 's/b/c/'; echo; sed '/a/s/a/&&/;t;s/$/!/' b.txt; sed 's/.\{2\}$//' a.txt; sed 's#a#b#;s,l,L,' a.txt; sed -e 1b -e d nums.txt; sed '/start/,$d' a.txt; sed '3,1p' -n nums.txt
+### find
+find tree | sort; find tree -name '*.go' | sort; find tree -type f | sort; find tree -type d | sort; find tree -maxdepth 1 | sort; find tree -mindepth 2 -name '*.md'; find tree -empty; find . -name dir; find tree -not -name '*.go' -type f | sort; find tree \( -name '*.md' -o -name '*.ini' \) | sort; find tree -path '*pkg*' | sort; find tree -iname 'README*'; cd tree; find . -name '*.go' | sort; find -name '*.go' | sort
+find tree -name '*.go' -exec wc -l {} \; | sort; find tree -name '*.go' -exec echo {} + | tr ' ' '\n' | sort; find tree -name pkg -prune -o -type f -print | sort; find tree -type f -printf '%f %s %d %P\n' | sort; find tree -size +50c -type f | sort; find tree -name empty -delete; find tree -name empty; find missing; echo $?; find tree -bogus; echo $?; find tree -regex '.*/[a-m]*\.go' | sort; find tree -name '*.go' -print0 | sort -z | xargs -0 -n1 basename; find . -type l; find tree -name '*.md' -o -name '*.go' -type d; find tree -newer missing; echo $?
+### xargs
+echo a b c | xargs; echo a b c | xargs -n1 echo x; seq 5 | xargs -n2; printf 'a b\nc\n' | xargs -I{} echo '<{}>'; echo | xargs echo none; echo | xargs -r echo none; echo "'q r' s" | xargs -n1; ls *.txt | xargs -n3; echo a | xargs false; echo $?; echo a | xargs nosuch; echo $?; printf 'x\0y z\0' | xargs -0 -n1; seq 3 | xargs -L1 echo l; seq 3 | xargs -t echo; printf '3\n1\n' | xargs -I% sh -c 'echo $((% * 2))'; echo a:b | xargs -d: echo; find tree -name '*.go' | sort | xargs grep -l hello
+### awk
+awk '{print $1}' table.txt; awk '{s+=$2} END {print s}' table.txt; awk -F: '{print $3, $1}' colon.txt; awk 'NR==2' a.txt; awk '/beta/ {print NR": "$0}' a.txt; awk 'END {print NR}' a.txt b.txt; awk '{print FILENAME, FNR, NF}' a.txt b.txt; awk -v x=5 'BEGIN {print x*2}'; awk '{c[$1]++} END {for (k in c) print k, c[k]}' table.txt | sort; awk 'BEGIN {printf "%5.2f|%-5s|%03d\n", 3.14159, "ab", 7}'
+awk '{print > ($1 ".out")}' table.txt; cat ann.out; echo x | awk '{ "echo cmd" | getline y; print y, $0; system("echo sys") }'; awk '{print length($0), toupper($1), substr($0, 2, 3)}' a.txt; awk 'BEGIN {n=split("a,b,c", p, ","); print n, p[2]; gsub(/a/, "b", p[1]); print p[1]; print index("hello", "l"), match("foobar", /o+/), RSTART, RLENGTH}'; awk '!seen[$0]++' words.txt; awk '{$2="X"; print}' OFS=- a.txt; awk 'BEGIN{exit 3}'; echo $?; awk 'BEGIN{print gensub(/(a)(b)/, "\\2\\1", "g", "abab")}'; awk 'BEGIN{print strftime("%Y", 0)}'; awk '{print' a.txt 2>/dev/null; echo $?; awk 1 nope.txt; echo $?; awk 'BEGIN { while ((getline line < "b.txt") > 0) print "got " line }'; awk 'BEGIN {print ENVIRON["TZ"]}'; seq 5 | awk 'ORS=NR%2?",":"\n"'; echo
+### jq
+echo '{"b":1,"a":[1,2,{"c":null}],"s":"x\u00e9"}' > j.json; jq . j.json; jq -c . j.json; jq .b j.json; jq -r .s j.json; jq '.a[2].c' j.json; jq '.a | length' j.json; jq -c '.a[]' j.json; jq 'keys' -c j.json; jq -S -c . j.json; jq -c '.b = 2 | .z = 3' j.json; jq -n '{x:1,a:2}' -c; jq --arg v hi -n '$v'; jq --argjson v '{"q":1}' -nc '$v'; jq -e .nope j.json; echo $?; echo '[3,1,2]' | jq -c 'sort, map(.+1), add'; echo '1 2 3' | jq -s -c .; jq -r '.a[0:2] | @csv' j.json; jq -r '"\(.b) and \(.s)"' j.json
+echo '{"b":{"y":1,"x":2},"a":3}' | jq --tab .; echo '{"b":{"y":1,"x":2},"a":3}' | jq --indent 4 'del(.a)'; jq '.' missing.json; echo $?; echo '{bad' | jq . 2>/dev/null; echo $?; jq '.a |' j.json 2>/dev/null; echo $?; printf 'l1\nl2\n' | jq -R .; printf 'l1\nl2\n' | jq -Rs .; echo '{"a":1}' | jq '.a.b' 2>/dev/null; echo $?; echo '[{"n":"a","v":1},{"n":"b","v":2}]' | jq -r '.[] | select(.v>1) | .n'; echo '[{"n":"a","v":1},{"n":"b","v":2}]' | jq -c 'map({(.n): .v}) | add'; echo '{}' | jq -r '.x // "none"'; echo '"a"' | jq -j .; echo; jq -nr '[1,2]|@json,@base64,@sh' 2>/dev/null; echo '{"a":[]}' | jq .; echo 1.0 100000000000000000001 | jq -c .
+### diff
+printf 'a\nb\nc\nd\ne\n' > x; printf 'a\nB\nc\ne\nf\n' > y; diff x y; echo $?; diff x x; echo $?; diff -u x y | tail -n +3; diff -q x y; diff -s x x; diff x nope; echo $?; diff -U1 x y | tail -n +3; diff -U0 x y | tail -n +3; diff -c x y | tail -n +3; printf 'a\nb' > n1; printf 'a\nb\n' > n2; diff n1 n2; diff -u n1 n2 | tail -n +3; diff -i <(echo A) <(echo a); echo $?; diff -w <(echo 'a  b') <(echo 'a b'); echo $?; diff -B <(printf 'a\n\nb\n') <(printf 'a\nb\n'); echo $?
+mkdir d1 d2; echo 1 > d1/a; echo 2 > d2/a; echo o > d1/only; echo s > d1/s; echo s > d2/s; diff d1 d2; echo $?; diff -rq d1 d2; diff -r d1 d2; diff -ruN d1 d2 | grep -v '^[-+][-+][-+]'; diff nums.txt <(sed 's/5/five/;/8/d' nums.txt); diff -u nums.txt <(sed '2d;9s/$/x/' nums.txt) | tail -n +3; diff <(seq 1 20) <(seq 3 22); diff --label L1 --label L2 -u x y | head -2; printf 'a\0b' > b1; printf 'a\0c' > b2; diff b1 b2; cmp x y; echo $?; cmp x x; echo $?; cmp -l x y; cmp -s x y; echo $?; cmp n1 n2; echo $?
+### patch
+printf 'a\nb\nc\nd\ne\n' > x; cp x orig; printf 'a\nB\nc\ne\nf\n' > y; diff -u x y > p; patch x < p; cat x; patch -R x < p; cmp x orig && echo back; patch -p0 < p; cat x; cp orig x; sed -i '1i new top' x; patch x p; cat x; patch --dry-run x < p; echo $?; mkdir t; printf -- '--- /dev/null\n+++ b/t/new.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n' | patch -p1; cat t/new.txt; echo garbage | patch x; echo $?
+### sums
+md5sum a.txt; sha1sum a.txt b.txt; sha256sum < a.txt; sha224sum a.txt; sha384sum a.txt; sha512sum a.txt; b2sum a.txt; sha256sum a.txt b.txt > sums; sha256sum -c sums; echo x >> b.txt; sha256sum -c sums; echo $?; sha256sum --tag a.txt; cksum a.txt; cksum < a.txt; sum a.txt; sum -s a.txt; md5sum nope; echo $?; cksum -a sha256 a.txt; md5sum dir; echo $?
+### encodings
+base64 a.txt; base64 -w0 long.txt; echo; base64 long.txt | base64 -d; echo aGk= | base64 -d; echo; base32 b.txt; base32 b.txt | base32 -d; basenc --base16 b.txt; basenc --base64url b.txt; echo '!!' | base64 -d; echo $?; echo -n hello | base64
+### dumps
+od a.txt; od -c b.txt; od -An -tx1 b.txt; od -t x1z b.txt | cut -c1-20; od -A d -t u1 b.txt; od -x b.txt; od -b b.txt; od -N4 -c a.txt; od -j3 -c b.txt; head -c 64 /dev/zero | od; xxd b.txt; xxd -p a.txt; xxd -p a.txt | xxd -r -p; xxd a.txt | xxd -r; xxd -l 5 a.txt; xxd -c 8 b.txt; xxd -b -l 3 b.txt; xxd -i b.txt; hexdump b.txt; hexdump -C a.txt; hexdump -c b.txt; echo -n abc | hexdump -C; od -An -td4 -N8 a.txt; od -a b.txt
+### packed
+gzip -k a.txt; ls a.txt*; zcat a.txt.gz; gunzip -c a.txt.gz | cmp - a.txt; rm a.txt; gunzip a.txt.gz; ls a.txt*; gzip < b.txt | gzip -d; gzip nope; echo $?; echo x | gunzip; echo $?; gzip a.txt; gzip a.txt.gz; echo $?; gunzip a.txt; gzip dir; echo $?
+tar cf t.tar tree dir; tar tf t.tar | sort; mkdir out; tar xf t.tar -C out; diff -r tree out/tree && echo same; tar czf t.tgz -C tree src; tar tzf t.tgz | sort; tar -xzvf t.tgz -C out | sort; tar cf - b.txt | tar xOf - b.txt; tar xf t.tar -C out --strip-components=1; ls out; tar cvf v.tar b.txt a.txt; tar tf t.tar tree/conf.ini; tar xf t.tar nope; echo $?; tar xf missing.tar; echo $?; tar cf e.tar --exclude='*.go' tree; tar tf e.tar | sort; tar c; echo $?; tar tf b.txt; echo $?
+zip -q z.zip a.txt b.txt; unzip -Z1 z.zip; unzip -p z.zip b.txt; mkdir u; unzip -q z.zip -d u; ls u; zip -qr r.zip tree; unzip -Z1 r.zip | sort; unzip -qo r.zip -d u; diff -r tree u/tree && echo same; unzip nope.zip >/dev/null 2>&1; echo $?; unzip -q z.zip nothere; echo $?
+### layout
+column -t table.txt; column -t -s: colon.txt; column -t -s: -o' | ' colon.txt; fmt -w 20 long.txt; fmt long.txt; printf 'a b\nc d\n\n  in dent\n' | fmt; shuf -e a b c | sort; shuf -n1 -e z; shuf -i 1-5 | sort -n | tr '\n' ' '; echo; printf 'a b\nb c\na c\n' | tsort; printf 'a b\nb a\n' | tsort; echo $?; pr -t nums.txt; pr -2 -t nums.txt; pr -m -t a.txt b.txt; seq 9 | pr -2 -t; seq 10 | pr -3 -t; seq 30 | column -c 40
+split -l 4 nums.txt; ls x??; cat xaa; split -b 5 -d nums.txt part; ls part*; cat part01; split -n 3 nums.txt n; wc -c n??; csplit -s nums.txt 4 7; cat xx01; csplit nums.txt /3/ '{0}' /7/; cat xx01; split -l 5 --additional-suffix=.txt nums.txt k; ls k*; split -n l/3 nums.txt g; wc -l g??
+dd if=a.txt bs=4 count=2 2>/dev/null; echo; dd if=a.txt of=d.out bs=1 skip=6 count=4 status=none; cat d.out; echo; echo abc | dd conv=ucase status=none; printf 'XX' | dd of=a.txt bs=1 seek=2 conv=notrunc status=none; cat a.txt; dd if=nope status=none; echo $?; install -d in/st/all; install -D a.txt in/deep/f; cat in/deep/f; install a.txt in; ls in
+### numbers
+expr 1 + 2 \* 3; expr 7 / 2; expr 7 % 3; expr a = a; expr a = b; echo $?; expr length hello; expr substr hello 2 3; expr index hello l; expr hello : 'h\(.*\)'; expr hello : 'he'; expr 0; echo $?; expr 1 / 0; echo $?; expr 5 '>' 3 '&' 2 '<' 1; expr abc '|' x; expr '(' 1 + 2 ')' \* 3; expr 1 +; echo $?; expr match abc 'a'; expr -- -3 + 1; expr x + 1; echo $?
+echo '1+2*3' | bc; echo 'scale=3; 10/3' | bc; echo '10/3' | bc; echo '2^10' | bc; echo '1.5*2.25' | bc; echo 'scale=2; 1/3 + 1/3' | bc; echo '5>3' | bc; echo 'sqrt(2)' | bc; echo 'scale=5; sqrt(2)' | bc; echo '-7%3' | bc; echo 'x=5; x*2' | bc; echo '1/0' | bc; echo '(1+2)*3; 4' | bc; echo '.5+.25' | bc; echo '0.1' | bc; echo '10.0/2' | bc; echo '1+' | bc; echo 'e(0)' | bc -l; echo 'scale=1; 7/2' | bc; echo '3-5.5' | bc
+numfmt --to=iec 1024 1536 1048576 999; numfmt --to=si 1500 1000000; numfmt --from=iec 1K 2M; numfmt --from=si 1K; numfmt --to=iec-i 4096; echo 'x 2048 y' | numfmt --field=2 --to=iec; numfmt --to=iec --suffix=B 2048; numfmt abc; echo $?; numfmt --from=iec --to-unit=1024 1M; numfmt --padding=8 --to=iec 2048; numfmt --to=si 999999 12345
+cal 2 2024; cal 12 2026; cal -3 1 2025

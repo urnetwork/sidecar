@@ -1,0 +1,20 @@
+ur search status: how far the search index of each repository is
+
+For each: whether its index is on, how much of the older part is on this device,
+and how many changes can't be searched yet. A repository that is left out is
+named with the reason.
+
+Options:
+  --scope=<scope>  network for this network, repo for the --repo named, or all
+      for every network of this device; network if left out
+  --repo=<repo>  only this repository, by its id; can be given more than once
+
+Examples:
+  ur search status
+      every repository of this network
+  ur search status --scope=all
+      those of every network here
+
+See also:
+  ur search sync
+  ur evs index

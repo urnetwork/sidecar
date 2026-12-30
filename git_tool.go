@@ -195,6 +195,16 @@ func (self *GitTool) RunTier(call *HarnessCall, args []byte) string {
 	return HarnessToolTierRead
 }
 
+// See harnessFetchingTool: a clone or a fetch only brings the agent a project to read.
+func (self *GitTool) fetches(args []byte) bool {
+	argv, err := gitToolArgv(args)
+	if err != nil {
+		return false
+	}
+	parsed, err := gitParseFront(self.jj, argv)
+	return err == nil && (parsed.Command == "clone" || parsed.Command == "fetch")
+}
+
 // The details GitResult carries for the UI, as the tool and git.run give them (DESIGN-COMPUTE §13.6).
 type GitToolDetails struct {
 	Command  string `json:"command,omitempty"`

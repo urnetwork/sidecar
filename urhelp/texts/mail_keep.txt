@@ -1,0 +1,19 @@
+ur mail keep: stay on a list that your rule left
+
+For a list that ur mail rule decided on: the rule leaves it alone from now on.
+If it has unsubscribed you already, subscribe again at the sender.
+
+Options:
+  <sender>  the list, by the name, the address or the key that ur mail blocked
+      shows
+  --undo  let the rule decide on it again
+
+Examples:
+  ur mail keep news@seeds.example
+      the rule leaves it alone
+  ur mail keep news@seeds.example --undo
+      the rule may leave it again
+
+See also:
+  ur mail rule
+  ur mail blocked

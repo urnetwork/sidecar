@@ -1,0 +1,16 @@
+ur agents close: close a thread whose work is done
+
+An agent runs this for a thread that it is part of. The thread stays readable,
+and nobody's messages go out from it any more.
+
+Options:
+  <thread>  the id that ur agents inbox shows
+
+Examples:
+  ur agents close 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      closes that thread
+  ur agents close 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      the same, with what was written as JSON
+
+See also:
+  ur agents inbox

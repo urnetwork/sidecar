@@ -1,0 +1,19 @@
+ur jj git fetch: get what others pushed
+
+Bookmarks that follow origin's move with them. Where both sides have new
+commits, it says so and names the ur jj rebase that joins them. Your files stay
+as they are.
+
+Options:
+  -b <bookmark>  only this bookmark; can be given more than once; every one that
+      origin has if left out
+
+Examples:
+  ur jj git fetch
+      everything
+  ur jj git fetch -b main
+      only main
+
+See also:
+  ur jj rebase
+  ur jj git push

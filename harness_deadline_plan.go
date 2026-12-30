@@ -347,6 +347,12 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	}
 }
 
+// A tool that writes, with calls that only bring something into the agent's own workspace. Those come before the first
+// plan, as a read does.
+type harnessFetchingTool interface {
+	fetches(args []byte) bool
+}
+
 // Resolve capability from the original authenticated profile (QD-2024).
 // A smaller tool set selected by an agent cannot turn the gate off.
 func (self *harnessAgent) needsFirstPlan() bool {

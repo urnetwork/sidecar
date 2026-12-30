@@ -7921,7 +7921,7 @@
       "milestone": "M3",
       "local": "served",
       "hosted": "needs_enclave",
-      "description": "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now. store says where the network's store lives, read-only: its mode, its holder and whether it is reachable, the changes waiting for it, and whether it is full.",
+      "description": "Lists the repos this sidecar may read in the network, by name, id and kind, and whether it may write each. A repo that holds a password or a key is listed as locked, and no tool opens it. Each other repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now. store says where the network's store lives, read-only: its mode, its holder and whether it is reachable, the changes waiting for it, and whether it is full.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -7952,10 +7952,16 @@
                     "repo_id": {
                       "type": "string"
                     },
+                    "name": {
+                      "type": "string"
+                    },
                     "kind": {
                       "type": "string"
                     },
                     "write": {
+                      "type": "boolean"
+                    },
+                    "locked": {
                       "type": "boolean"
                     },
                     "url": {
@@ -8118,6 +8124,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "grep": {
+            "type": "boolean"
           },
           "network": {
             "type": "string",
@@ -8368,7 +8377,7 @@
         "properties": {
           "repo": {
             "type": "string",
-            "description": "the repo's id"
+            "description": "the repo's name or id"
           },
           "path": {
             "type": "string",
@@ -8472,7 +8481,7 @@
         "properties": {
           "repo": {
             "type": "string",
-            "description": "the repo's id"
+            "description": "the repo's name or id"
           },
           "path": {
             "type": "string",
@@ -13006,6 +13015,106 @@
       }
     },
     {
+      "name": "skill_find",
+      "title": "Skill find",
+      "tier": "R",
+      "group": "other",
+      "local": "served",
+      "hosted": "needs_enclave",
+      "description": "Find a skill: a short guide by people who have done such work before. Give needed to get the three that fit best, then name to read one. Worth a look before work with a tool, format or service you don't know well.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "needed": {
+            "type": "string",
+            "description": "what the work needs, in a few words, to find skills for it"
+          },
+          "name": {
+            "type": "string",
+            "description": "a skill's name, to open it"
+          },
+          "file": {
+            "type": "string",
+            "description": "one of the skill's other files, to open that instead"
+          },
+          "network": {
+            "type": "string",
+            "description": "the network to act on, by id or name; omitted, the project's or the only one"
+          }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "marker_broken": {
+            "type": "boolean"
+          },
+          "metered_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offline": {
+            "type": "object",
+            "properties": {
+              "holder": {
+                "type": "string"
+              },
+              "holder_id": {
+                "type": "string"
+              },
+              "since_millis": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "holder",
+              "holder_id"
+            ]
+          },
+          "resource": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "trust": {
+            "type": "string",
+            "enum": [
+              "own",
+              "member",
+              "untrusted"
+            ]
+          }
+        },
+        "required": [
+          "trust",
+          "source",
+          "metered_bytes"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "skill_read",
       "title": "Skill read",
       "tier": "R",
@@ -14746,7 +14855,8 @@
             "type": "integer"
           },
           "audience": {
-            "type": "string"
+            "type": "string",
+            "description": "who may open it: members (when absent), members-device, link, public, accounts or invited"
           },
           "expires": {
             "type": "string"

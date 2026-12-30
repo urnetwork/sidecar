@@ -63,6 +63,7 @@ const inferHostActivationsFp32 = "fp32"
 // What a host's Generate takes: the desktop helper's generate params without the handle.
 type inferHostRequest struct {
 	Conversation string          `json:"conversation"`
+	RunMark      string          `json:"run_mark,omitempty"`
 	Messages     []*InferMessage `json:"messages"`
 	Tools        []*InferTool    `json:"tools,omitempty"`
 	ToolChoice   string          `json:"tool_choice,omitempty"`
@@ -516,9 +517,10 @@ func (self *inferHostEngine) Generate(ctx context.Context, call *InferCall, emit
 		model.share.release()
 		done()
 	}
-	request := call.Request
+	request, runMark := inferEngineRequestOf(call.Request)
 	encoded, err := json.Marshal(&inferHostRequest{
 		Conversation: inferEngineConversationKey(request),
+		RunMark:      runMark,
 		Messages:     request.Messages,
 		Tools:        request.Tools,
 		ToolChoice:   request.ToolChoice,

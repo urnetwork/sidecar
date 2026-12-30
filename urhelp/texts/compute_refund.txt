@@ -1,0 +1,16 @@
+ur compute refund: get back what is unspent of a purchase
+
+Returns the unspent part to the card it was paid with, after your yes. The Owner
+or a Billing admin of the network can do this.
+
+Options:
+  <lot>  the purchase's id, as ur compute statement lists it
+
+Examples:
+  ur compute refund 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      what is left of that purchase
+  ur compute refund 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device
+      the same, where you sign in on another device
+
+See also:
+  ur compute statement

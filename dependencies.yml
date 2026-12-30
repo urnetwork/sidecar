@@ -437,3 +437,19 @@ modules:
     spdx: X11
     reason: connect's ClientHello parser; MIT's text plus X11's no-advertising clause
     leg: [client, engine, cli, test]
+  - module: github.com/benhoyt/goawk
+    spdx: MIT
+    reason: ur bash's awk (DESIGN-COMPUTE §61.4), at v1.34.0, whose file system and command runner are the caller's, so that a program reaches a script's files and commands alone; read from its LICENSE.txt
+    leg: [client, engine, cli, test]
+  - module: github.com/itchyny/gojq
+    spdx: MIT
+    reason: ur bash's jq (DESIGN-COMPUTE §61.4), at v0.12.21, its library without its command; read from its LICENSE
+    leg: [client, engine, cli, test]
+  - module: github.com/itchyny/timefmt-go
+    spdx: MIT
+    reason: through gojq, the layouts of its strftime and strptime (DESIGN-COMPUTE §61.4); read from its LICENSE
+    leg: [client, engine, cli, test]
+  - module: mvdan.cc/sh/v3
+    spdx: BSD-3-Clause
+    reason: ur bash's language (DESIGN-COMPUTE §61), at v3.15.0, its parser and interpreter with every way to the system taken by a hook of bash/run.go; read from its LICENSE
+    leg: [client, engine, cli, test]

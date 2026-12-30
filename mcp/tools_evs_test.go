@@ -626,18 +626,18 @@ func TestMcpEvsWriteSaysTheListCannotBeRead(t *testing.T) {
 	}
 }
 
-// evs_repos names readable repos, never a secret one; evs_list leaves out the index's files unless asked.
+// evs_repos names readable repos, and a secret one as locked; evs_list leaves out the index's files unless asked.
 func TestEvsListingsOmitWhatTheGuardRefuses(t *testing.T) {
 	env := newTestEvsToolEnv(t)
 	conn := env.conn("2025-11-25")
 	repos := &mcpEvsReposOut{}
 	testViewData(t, env.callTool(conn, "2025-11-25", "evs_repos", map[string]any{}), repos)
 	for _, repo := range repos.Repos {
-		if repo.RepoId == env.secret.String() || repo.Kind == "secret" {
-			t.Errorf("evs_repos names a secret repo: %+v", repo)
+		if secret := repo.RepoId == env.secret.String(); secret != repo.Locked || secret && (repo.Url != "" || repo.Write) {
+			t.Errorf("a repo's lock: %+v", repo)
 		}
 	}
-	if len(repos.Repos) != 3 {
+	if len(repos.Repos) != 4 {
 		t.Errorf("repos %+v", repos.Repos)
 	}
 	env.put(env.general, "notes.md", "n", env.tools.identity.SidecarId)
@@ -1739,6 +1739,7 @@ func TestEvsReposUrlAndMode(t *testing.T) {
 			row(fileId, "general", false, url(fileId), mode(fileId)),
 			row(env.vault, "vault", true, url(env.vault), ""),
 			row(env.config, "config", true, "", ""),
+			`{"repo_id":"` + env.secret.String() + `","kind":"secret","write":false,"locked":true}`,
 		}
 		if len(out.Repos) != len(want) {
 			t.Fatalf("evs_repos: %s", out.Repos)

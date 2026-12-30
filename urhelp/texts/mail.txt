@@ -1,0 +1,26 @@
+ur mail: make addresses, and read, search, write and sort mail
+
+Your network has mail of its own, at addresses that you make, and keeps it
+encrypted for your devices. ls and search show each message with its id, which
+read, reply, delete and the others take. ur asks you in the terminal before it
+sends anything.
+
+Options:
+  <message>  the id that ur mail ls shows first on each line
+  --network=<net>  one of your networks, by its name or id. Needed only where this
+      computer is in more than one
+
+Examples:
+  ur mail address add dana
+      makes the address dana, and turns mail on if it is off
+  ur mail ls
+      the newest messages, each with its id
+  ur mail search "invoice march"
+      the recent messages with these words
+  ur mail status
+      whether mail comes in and goes out, and if not, why
+
+See also:
+  ur id
+  ur burner
+  ur calendar

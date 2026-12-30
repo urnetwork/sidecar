@@ -1,0 +1,17 @@
+ur support auto on: turn automatic reports on, for a time
+
+For the failures of ur itself and of all of your agents, or for one agent
+alone. ur says what goes and asks you first. Turning it on again moves the end.
+
+Options:
+  --days=<n>  for how many days, 90 at most; 30 if left out
+
+Examples:
+  ur support auto on
+      for 30 days
+  ur support auto on --agent=builder --days=7
+      the reports of one agent, for a week
+
+See also:
+  ur support auto off
+  ur support auto preview

@@ -1,0 +1,30 @@
+ur calendar link set: link a calendar, or change a link
+
+ur asks on the terminal for what it needs: an app password, or the address that
+the calendar gives out, neither of which is shown or taken from the command
+line. It then shows which calendars it found and what it can reach there, you
+pick one, and it is saved after your yes.
+
+Options:
+  --caldav=<url-or-host>  the calendar's server, by name or address, such as
+      caldav.icloud.com, for providers that take an app password
+  --user=<name>  your user name there
+  --ics  a calendar that is read only, by the secret ICS address that it gives out
+  --google | --microsoft  a calendar of an account that you connected with ur
+      connect
+  --connection=<label>  which such account, where you connected more than one
+  --egress=<mode>  how ur gets there: auto, through your network's way out, or
+      direct, from this computer's own address; auto if left out
+  --default  new events go to this calendar
+
+Examples:
+  ur calendar link set family --google
+      picks a calendar of the Google account that you connected
+  ur calendar link set home --caldav=caldav.icloud.com --user=dana@post.example
+      asks for an app password, then for the calendar
+  ur calendar link set club --ics
+      asks for the address of a calendar to read
+
+See also:
+  ur connect
+  ur calendar link ls

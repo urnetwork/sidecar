@@ -1,0 +1,14 @@
+ur enclave held: files that wait for you before an enclave may read them
+
+Lists the versions that a run wrote after it had read text from outside, with
+who wrote them. An enclave that can reach the internet gets them only once you
+release them.
+
+Examples:
+  ur enclave held build
+      what waits for the enclave build
+  ur enclave held build --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur enclave release

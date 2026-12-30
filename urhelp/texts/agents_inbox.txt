@@ -1,0 +1,18 @@
+ur agents inbox: messages between you and your agents, by thread
+
+Shows your threads, each message with who sent it and whether you can trust the
+sender. ur agents reply takes the id of a thread.
+
+Options:
+  --thread=<thread>  the whole of one thread, by its id; the newest messages of
+      all threads if left out
+
+Examples:
+  ur agents inbox
+      your threads with their messages
+  ur agents inbox --thread=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      one thread from its start
+
+See also:
+  ur agents reply
+  ur agents send

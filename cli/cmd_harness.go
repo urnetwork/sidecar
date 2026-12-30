@@ -10,6 +10,8 @@
 //	ur harness (--enclave=<name> | --device=<device>) [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]
 //	    an attached remote session, which runUrHarnessAttach runs (HARN-M14-03): an open agent there, or a new one
 //	    where the host has none, or none of that name
+//	ur harness [-c] <prompt>, and ur harness < <file>
+//	    one prompt, run and answered (cmd_harness_prompt.go)
 //	ur harness <subcommand> ...
 //	    each subcommand (rpc, ls, serve, show, runs, continue, export) from its own cmd_harness_<name>.go, which
 //	    registers it with registerUrHarnessSubcommand at init, as registerUrCommand does for commands
@@ -91,7 +93,7 @@ func registerUrHarnessSubcommand(subcommand *urHarnessSubcommand) {
 
 // ur harness's usage: its own forms, then each subcommand's, by name.
 func urHarnessUsageLines() string {
-	lines := []string{urHarnessUsage}
+	lines := []string{urHarnessUsage, urHarnessPromptUsage}
 	names := []string{}
 	for name := range urHarnessSubcommands {
 		names = append(names, name)
@@ -113,8 +115,10 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "harness",
 		usage:   urHarnessUsageLines(),
-		summary: "the Harness in the terminal: start or open a session and watch it work",
+		summary: "talk to an agent and watch it work, or give it one prompt and get the answer",
 		run:     runUrHarness,
+		refuses: refuseUrHarnessWords,
+		arrange: arrangeUrHarnessWords,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urHarnessMethods)
 }
@@ -143,8 +147,12 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return err
 	}
+	asked, err := cli.harnessAsked(ctx, options)
+	if err != nil {
+		return err
+	}
 	if enclave, _ := options.String("--enclave"); enclave != "" || device != "" {
-		return runUrHarnessAttach(ctx, cli, options)
+		return attachUrHarness(ctx, cli, options, asked)
 	}
 	network, _ := options.String("--network")
 	name, _ := options.String("--agent")
@@ -160,6 +168,11 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	jsonOut, _ := options.Bool("--json")
+	if asked != nil {
+		params := &sidecar.HarnessAgentParams{Network: network, Name: name, Task: task, Model: model, RunBudgetUsd: runBudget, Folder: urHarnessFolder()}
+		combination.apply(params)
+		return cli.runHarnessPrompt(ctx, params, asked, planFirst, jsonOut)
+	}
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view
 	if !plain && !jsonOut && runBudget == "" {

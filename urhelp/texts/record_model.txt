@@ -1,0 +1,17 @@
+ur record model: say which model a server on this computer runs
+
+If you serve a model yourself, the record can only name the port that agents
+called. State here what runs there, and the record names that too.
+
+Options:
+  --port=<port>  the port on this computer where the model answers, such as 11434
+
+Examples:
+  ur record model show
+      what you stated so far
+  ur record model set --port=11434 --engine=ollama
+      states what runs on that port
+
+See also:
+  ur models
+  ur record cost

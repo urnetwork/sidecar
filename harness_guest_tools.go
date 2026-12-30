@@ -71,7 +71,10 @@ var harnessGuestTools = map[string]bool{
 	harnessToolUr: true,
 
 	WebFetchToolName: false, harnessToolBash: false, "ssh_exec": false,
-	"enclave_create": false, "enclave_start": false, "enclave_stop": false, "enclave_delete": false,
+	// the person's own skills are theirs
+	HarnessToolSkillFind: false,
+	HarnessToolUrBash:    false,
+	"enclave_create":     false, "enclave_start": false, "enclave_stop": false, "enclave_delete": false,
 	HarnessToolAgentLaunch: false, HarnessToolAgentPrompt: false, HarnessToolAgentWait: false, HarnessToolAgentStop: false,
 	"harness_continue": false, AgentToolSend: false, AgentToolBroadcast: false,
 	// the person's own connected harnesses: another maker's agent does the work there, on a plan that serves its person alone,

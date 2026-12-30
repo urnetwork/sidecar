@@ -228,6 +228,48 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-211 | Answered one at a time (2026-12-24): Q-SKO-2 "Yes, results only (Recommended)"; Q-SKO-3 "Yes, after the basics (Recommended)"; Q-SKO-5 "No, report and fix (Recommended)"; Q-SKO-4 "Half (Recommended)"; Q-SKO-6 "Three to start (Recommended)" | §54.3, §54.5, §54.6, §54.9 |
 | CO-212 | Answered one at a time (2026-12-24): Q-MANY-2 "Within one run (Recommended)"; Q-MANY-3 "No (Recommended)"; Q-MANY-4 "No (Recommended)"; Q-MANY-5 "Safety marks only (Recommended)"; Q-MANY-6 "Half its time limit (Recommended)" | §53.10 |
 | CO-213 | Answered one at a time (2026-12-24): Q-JJ-3 "Yes, tested each release (Recommended)"; Q-JJ-4 "Build it now"; Q-JJ-5 "On for everyone"; Q-JJ-6 "Yes (Recommended)"; Q-JJ-7 "Yes (Recommended)"; Q-JJ-8 "The outline, rest on demand (Recommended)"; Q-JJ-9 "Trim now"; Q-JJ-10 "After 30 days (Recommended)" | §52.3, §52.4, §52.8; JJ-13, JJ-14 |
+| CO-214 | "We need to research how to include the research from `https://arxiv.org/abs/2609.33772` and `https://github.com/NVlabs/Skill2Env` into our skill deployment, so that our curated skills are as good as they can be." (2026-12-28) | §60 |
+| CO-215 | "We should generally just integrate skillhub" (2026-12-28) | §60.4; SKL-8 |
+| CO-216 | "also if the method can be applied in sidecar, that would be useful to know" (2026-12-28) | §60.5; SKL-4 to SKL-7, SKL-9 |
+| CO-217 | "if this is integrated into sidecar, we need to make sure it's private. we may have to reimplement the tooling into sidecar to make it private" (2026-12-28) | §60.2, §60.8; SKL-1, SKL-2 |
+| CO-218 | "i propose we should use a special dir or repo in evs to store the skill index and skills so that search works fast" (2026-12-28) | §60.4; SKL-10 |
+| CO-219 | "build/all/run.sh  needs to build the skillhub index and package so that we can release a new version via the api. the apps should use the api to download the skill pack and check for updates" (2026-12-28) | §60.4; SKL-3, SKL-12, SKL-14, SKL-15 |
+| CO-220 | Answered one at a time (2026-12-28): Q-SKL-6 "Beside it, read-only (Recommended)"; Q-SKL-1 "All that pass the scanners"; Q-SKL-7 "Like our own skills"; Q-SKL-8 "Always the newest"; Q-SKL-9 "Yes, hold big jumps (Recommended)"; Q-SKL-2 "On from the first release"; Q-SKL-3 "Any tier the person allows"; Q-SKL-4 "can you please use my openai subscription for this"; Q-SKL-5 "All three at launch" | §60.9 |
+| CO-221 | "You can run the evaluations locally now" (2026-12-28) | §60.6, §60.7 |
+| CO-222 | "if skillhub works, turning on skill hub should be set per session and let any session pull in skills as needed to improve output" (2026-12-28) | §60.4; SKL-16 |
+| CO-223 | "we should have a `ur skillhub` command to search skillhub and get skills that the sessions can use" (2026-12-28) | §60.4; SKL-17 |
+| CO-224 | "does it make sense for us to tune a skill that gets bundled into every session on how to use the bundled `ur` commands optimally? would it help to benchmark that skill here?" (2026-12-28), then "yes please", answering "Want me to draft the 200-word text, write a fresh set of harder tasks, and run both on your OpenAI plan once the current rounds finish?" | §60.7a; SKL-18 |
+| CO-225 | "the skill should cover all the bundled ur commands, like search, git, tls edge, mail, go apps, etc" (2026-12-28) | §60.7a; SKL-18 |
+| CO-226 | "also it should provide a mapping from a model trained with bash to our bundled commands" (2026-12-28) | §60.7a; SKL-18 |
+| CO-227 | "should our bundled `ur rg` also have a compatibility front end `ur grep` ?" (2026-12-28) | §61.4 |
+| CO-228 | "perhaps we should consider adding a simple bash shell to ur as `ur bash` that can run basic bash scripts and call bundled ur commands", then "or `ur sh`" (2026-12-28) | §61 |
+| CO-229 | "although i would prefer `ur bash` and we just have an option to run on a remote enclave instead of locally" (2026-12-28) | §61.6; SHL-7, SHL-8 |
+| CO-230 | "i prefer our filesystem for `ur bash` has every evs repo under /, so /<name> is the evs dir <name> . All dirs should be visible under / so that the entire evs can be reached with tools" (2026-12-28) | §61.2; SHL-2 to SHL-4 |
+| CO-231 | "i would like to introduce a toggle in the bash. `buffer ... sync` starts a buffer and then syncs the buffer. when buffer is not started, files write right away like a normal shell" (2026-12-28), asked when a script's changes are saved (Q-SHL-3) | §61.3; SHL-5, SHL-10 |
+| CO-232 | Answered one at a time (2026-12-28): Q-SHL-1 "Show them, but locked"; Q-SHL-2 "All of them (Recommended)"; Q-SHL-4 "In the first release" | §61.9 |
+| CO-233 | "I wanted to ask if the changes here could be implemented in this shell on the latest sidecar branches?", "i would like this session to own the implemntations", "follow connect/CODESTYLE.md" (2026-12-28) | §60, §61 |
+| CO-234 | "`ur bash` should have the full set of core unix commands" (2026-12-28) | §61.4; SHL-9 |
+| CO-235 | "when `ur bash` calls a command that doesn't exist, can the session have a setting to submit that as a feedback to us so that we can see commands that are missing? just the command name not the args" (2026-12-28), and to Q-SHL-5: "Off, offered when it helps (Recommended)" | §61.4; SHL-11 |
+| CO-236 | "generally any command `ur <command>` should be callable as just <command> inside `ur bash`" (2026-12-28) | §61.4; SHL-12 |
+| CO-237 | "the bundled session skill text should explain how to map a git repo to an evs dir in bash" (2026-12-28) | §60.7a; SHL-14 |
+| CO-238 | "also the /tmp dir should be a local dir", then "not stored in evs" (2026-12-28) | §61.2; SHL-1 |
+| CO-239 | "tmp and any other resreved dirs should  not be allowed to be created as evs repos" (2026-12-28) | §61.2 |
+| CO-240 | "perhaps we should just put all evs under /evs and avoid this namespace conflict. let's do that" (2026-12-28). It takes the place of CO-239 and of CO-230's `/<name>` | §61.2; SHL-2 |
+| CO-241 | "our bundled go should be `go build ...` and `go run ...`" (2026-12-28) | §61.4; SHL-12 |
+| CO-242 | "each email thred should be under in a single /main/<user>/<thread>/ dir, where the thread names should be descriptive like `yyyymmdd-subject` where the date isthe first message date" (2026-12-28) | §61.2; SHL-13 |
+| CO-243 | "i do wonder why mail is not just /evs/mail . isn't it already under evs?" (2026-12-28) | §61.2; SHL-13 |
+| CO-244 | "also each /evs/<name> should have a generated .git dir that allows git to be used from that dir" (2026-12-28) | §61.2; SHL-14, SHL-15 |
+| CO-245 | "Fully implement the new sections added here in DESIGN-THIRD-PASS.md" (2026-12-28) | §60, §61 |
+| CO-246 | Answered one at a time (2026-12-29), after "please prompt open questions one at a time": Q-SKL-2 again "Off (Recommended)"; Q-SKL-10 "Only once it's wanted (Recommended)"; Q-SHL-6 "Yes, include it (Recommended)"; whether the builder gets a switch for a pack alone, "Yes, add it (Recommended)" | §60.4, §60.9, §61.9; SKL-14, SKL-16 |
+| CO-248 | "i think we should have compatibity checks for our ur standard unix programs versus the standard unix programs, by using a docker container set up with a similar /evs/... filesystem, with default files populated, and running the commands in both the docker and in `ur bash ...` and seeing any differences. We want to test error cases, corner cases, empty results, as well as happy paths" (2026-12-29) | §61.4; SHL-9, SHL-16 |
+| CO-249 | "agree with teh general direction of moving work into the tools rather than asking the model to do it" (2026-12-29, on `ask_person` refusing a question for a title of more than 12 characters) | §31.5, §33.5, §60.7a; SKL-19 |
+| CO-250 | "we should let the model know the ur commands are way cheaper and faster than any other way"; "we must assume the ur commands are the cheapest option" (2026-12-29) | §60.7a; SKL-18 |
+| CO-251 | "the user time is much more valuable" (2026-12-29, next to the cost of `ur` commands) | §33.5, §60.7a; SKL-18 |
+| CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
+| CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
+| CO-254 | "I think the `ur bash` tool `ifconfig` should show the ur tunnel configuration" (2026-12-29) | §61.4; SHL-17 |
+| CO-256 | Asked whether our own agents may see if the tunnel is up: "sounds good. i want to include as much information about the tunnel as we can - ip address (v4/v6), state, mtu, etc" (2026-12-29) | §61.4; SHL-17 |
+| CO-257 | "the `ur ...` tool needs detailed help with passing the `-h` of `--?` flags. each subcommand should have its own help, e.g. `ur git -h` . Teh top level `ur` without args not in tty mode should print help. in tty mode it should run the tty harness, and the tty harness should have an intro message that explains how to use tools."; "`ur bash` also in tty should have an intro message"; "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp"; and the last, which stands where they differ, "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help. `ur harness` should also eval a prompt when given similar to how 1ur bash` can eval a command" (2026-12-29) | §§7.11, 61.13; BOT-13, BOT-15, SHL-18, SHL-19 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -267,7 +309,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
 - **The second pass.** [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) lists the folds in order. QD-1838 lifted the design freeze. The pre-merge decisions stand, including entry 10 (CO-82, CO-84), TEE inference at launch, which is built before the merge (§19.1), and entry 17 (CO-105, CO-107), Linux updates, built before the merge with DESIGN's M6 (§19.1), and two pieces of entry 20 (CO-112, CO-115), `ur install <binary>`'s line and the labs' disclosure texts, built before the merge with M3, M11 and M12a, as the owner decided (§47.16), entry 22's removal of PiG (CO-114, CO-117), which the current build takes before M14 (§31.14.1), and entry 23 (CO-118 to CO-131), the compute plans, which the current build takes with M9, M12a, M13a and M14, as the owner decided (§48.24). Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, entry 6 (CO-74, CO-76) adds §37, entry 8 (CO-77, CO-81) adds §38, entry 9 (CO-78, CO-80) adds §39, entry 12 (CO-89 to CO-91) adds §40, entry 13 (CO-93, CO-94) adds §41, entry 14 (CO-95, CO-96) adds §42, entry 15 (CO-98 to CO-102) adds §43, entry 16 (CO-103, CO-104) adds §44, entry 17 (CO-105) adds §45, entry 18 (CO-108) adds §46, entry 20 (CO-112) adds §47, entry 22 (CO-114) adds §31.14.1, entry 23 (CO-118) adds §48, entry 24 (CO-133) adds §49, and entry 25 (CO-136) adds §50.
-- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its entries. Entries 1 and 2 were folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not in the code yet named in 52.10 and 53.12. The changes for long sessions (CO-187) are in §7.6, §7.7, §24.5 and §24.6. A decision or answer there marked "taken under CO-188" was accepted with all recommended answers at once, not answered one by one. That evening the owner asked for open items one at a time again (quoted under DESIGN-UI.md's UI-115). What was taken before stays taken, and they can change it. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main. Entry 3, skills measured for being opened (CO-184 to CO-186), is folded in part: §54 has its opening check, which runs before launch (CO-186), as it was built. The entry keeps the rest. Entry 4 (tuning in the app, CO-189) is folded as §55, entry 5 (a person's own provider keys, CO-190) as §56, and entry 6 (git on outside hosts, CO-191) as §57. Go apps, which the owner added on 2026-12-24 as a second entry 4, is folded: it adds §58 (CO-193 to CO-201). On 2026-12-25 the owner handed over a design of the day before, and asked to "incororate and fully implement" it ([owner decision 1301](DESIGN.md#od-1301)). It changes §58's bridge, adds §59, the privacy tiers (CO-202 to CO-207), and adds five features of the apps, which DESIGN-UI.md has. The same day the owner's answers to every question those entries had left came in (CO-208 to CO-213; [owner decision 1351](DESIGN.md#od-1351)). They complete §54 with entry 3's other parts. The core, `ur`, every app and ur.io have all of it; what a platform or a page can't do is named where it applies.
+- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its entries. Entries 1 and 2 were folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not in the code yet named in 52.10 and 53.12. The changes for long sessions (CO-187) are in §7.6, §7.7, §24.5 and §24.6. A decision or answer there marked "taken under CO-188" was accepted with all recommended answers at once, not answered one by one. That evening the owner asked for open items one at a time again (quoted under DESIGN-UI.md's UI-115). What was taken before stays taken, and they can change it. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main. Entry 3, skills measured for being opened (CO-184 to CO-186), is folded in part: §54 has its opening check, which runs before launch (CO-186), as it was built. The entry keeps the rest. Entry 4 (tuning in the app, CO-189) is folded as §55, entry 5 (a person's own provider keys, CO-190) as §56, and entry 6 (git on outside hosts, CO-191) as §57. Go apps, which the owner added on 2026-12-24 as a second entry 4, is folded: it adds §58 (CO-193 to CO-201). On 2026-12-25 the owner handed over a design of the day before, and asked to "incororate and fully implement" it ([owner decision 1301](DESIGN.md#od-1301)). It changes §58's bridge, adds §59, the privacy tiers (CO-202 to CO-207), and adds five features of the apps, which DESIGN-UI.md has. The same day the owner's answers to every question those entries had left came in (CO-208 to CO-213; [owner decision 1351](DESIGN.md#od-1351)). They complete §54 with entry 3's other parts. The core, `ur`, every app and ur.io have all of it; what a platform or a page can't do is named where it applies. Two entries of 2026-12-28 are folded as they were built: a private library of skills as §60 (CO-214 to CO-227, CO-237), and `ur bash` as §61 (CO-228 to CO-244).
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -330,6 +372,8 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [57. Git on outside hosts, with the person's own SSH key](#57-git-on-outside-hosts-with-the-persons-own-ssh-key)
 - [58. Go apps: built and run on every app](#58-go-apps-built-and-run-on-every-app)
 - [59. Privacy tiers for models and providers](#59-privacy-tiers-for-models-and-providers)
+- [60. A private library of skills](#60-a-private-library-of-skills)
+- [61. `ur bash`: a shell over the network's files](#61-ur-bash-a-shell-over-the-networks-files)
 - [Appendix A. Decision register](#appendix-a-decision-register)
 - [Appendix B. Question register](#appendix-b-question-register)
 - [Appendix C. Glossary](#appendix-c-glossary)
@@ -372,7 +416,7 @@ What of this a person can use at the first release, with no outside party's act,
 | R-CCTX-3 | Prompts, outputs, tool calls and files reach URnetwork's servers only as ciphertext, but for the support conversation, which a person or their agents choose to send to URnetwork's support and which FB's feedback service, the triage workspace and the subprocessors its disclosure names read in full (§28.15); the servers see the metadata rows of §14.6 and §28.15 and nothing else | directive; I-2, I-18; CO-45, CO-46 |
 | R-CCTX-4 | The Harness is embedded in sidecar (CLI, sdk, wasm), takes prompts and emits typed events that apps render as UI components; a terminal renderer reads the same events | CO-1 |
 | R-CCTX-5 | The Harness's catalog is the gateway's catalog: every local and remote model, and any agent the Harness launches may use any of them | CO-11 |
-| R-CCTX-6 | The local Harness's tools are those sidecar bundles (EVS, the bundled git, the bundled SSH, record search, web search (§21), web fetch (§22), mail and calendars (§23), connected services (§25), the record, the sidecar skill, the support skill (§28), enclave control) and a temp workspace; no shell, no host file system, no host process | CO-6, CO-16, CO-17, CO-24, CO-36, CO-45 |
+| R-CCTX-6 | The local Harness's tools are those sidecar bundles (EVS, the bundled git, the bundled SSH, record search, web search (§21), web fetch (§22), mail and calendars (§23), connected services (§25), the record, the sidecar skill, the support skill (§28), enclave control, and `ur bash`, which starts no program (§61)) and a temp workspace; no shell of the computer's, no host file system, no host process | CO-6, CO-16, CO-17, CO-24, CO-36, CO-45, CO-228 |
 | R-CCTX-7 | One compute balance per network pays for remote inference, enclaves and web searches, apart from the transfer balance; each inference request, each enclave and each search carries its own charge | CO-3, CO-16 |
 | R-CCTX-8 | Users fund the compute balance in fiat, by credit purchases and auto-renew; URnetwork pays Bittensor providers in Gamma, and Brave and Parallel, which are not on Bittensor, per search in USDC (§21.8) | CO-3, CO-10, CO-16 |
 | R-CCTX-9 | Local inference is free and never touches the compute balance | CO-9 |
@@ -514,6 +558,8 @@ An enclave is inside its member's TB1 like a cloud agent's VM (DESIGN §2.4, [ow
 | The exit carrying a direct call, a search or a fetch | for a direct call: the provider's host name, the TLS stream's sizes and times, and the window client that sent it | — | the host's name (a search engine's gateway's, or the fetched site's), the TLS stream's sizes and times, and the window client that sent it; never an HTTPS page's content |
 | The DoH resolver | for a direct call, the provider's host name, asked from an exit's address | — | the names of Parallel's gateway and of fetched sites, asked from an exit's address |
 | Anyone reading Base | — | — | each search's payment from URnetwork's payer address to a one-time Stripe deposit address: $0.01 and its time |
+
+The library of skills (§60) adds none. A device where somebody wanted the library downloads the whole pack from the api, and looks for a newer one at a random time each day, with no token, and says neither what it has nor what it looks for. Every search is made on the device. `ur bash`'s report of missing commands (§61.4), where the person turned it on, sends names on a public list and a count, once a day, and the api keeps a daily count of each.
 
 Web fetch (§22) adds no party beyond the exit and the DoH resolver above: a page travels as any traffic through URnetwork does (DESIGN §2.5), the site sees the exit's address, and URnetwork's servers see neither the URL nor the page.
 
@@ -2460,11 +2506,20 @@ hosts     warp copies the files to each host in small pieces, and hard links a f
           versions of config, so an unchanged model reaches a host only once (owner decision 1280)
 ```
 
-**Known engine faults and what the engine wrapper does** ([Rpt:bb], issues as of v0.19.1): interleaved conversations lose state (#2807), so one conversation per engine handle; a conversation cannot be reused after cancel, so a cancel closes the handle and the next turn reopens it from the saved messages; FP16 activations corrupt digits at 2-4K tokens on iOS and Adreno GPUs (#3913, #4001), so those GPUs run FP32 activations; multi-token prediction with conversation clone grows memory on Android (#4641), so the wrapper never uses both; the v0.19.1 macOS and Android builds need the Dawn WebGPU library even for CPU or Metal (#4611), so the manifest pins it beside the engine.
+**Known engine faults and what the engine wrapper does** ([Rpt:bb], issues as of v0.19.1): interleaved conversations lose state (#2807), so one conversation per engine handle; a conversation cannot be reused after cancel, so a cancel closes the handle and the next turn reopens it from the saved messages; FP16 activations corrupt digits at 2-4K tokens on iOS and Adreno GPUs (#3913, #4001), so those GPUs run FP32 activations; multi-token prediction with conversation clone grows memory on Android (#4641) and, since v0.21.0, makes a cloned conversation fail (#5301), so the wrapper, which clones, never turns multi-token prediction on; a clone can't be given a seed of its own, and the C API has no call that reads a system text ahead of the first message (#3948), so the wrapper does without both (below, "The start of a session is read once"); the v0.19.1 macOS and Android builds need the Dawn WebGPU library even for CPU or Metal (#4611), so the manifest pins it beside the engine.
 
 **Tools on a local model.** The engine's documented tool calling returns `tool_calls` as JSON, with constrained decoding forcing the model's call syntax; structured output uses its LLGuidance mode. One conversation may use only one of the two modes, so a request that has both tools and a schema runs tools first and the schema on a final turn. A small model's tool use is weaker than a large remote model's, and the catalog says so; CO-11 leaves the choice to the person. The Harness keeps a request's tool schemas and the skill within the model's tool budget, a quarter of its window, by giving a small model the small tool set (§7.4).
 
 **Sharing one model.** Local agents that use one model share its engine: one call at a time on a phone, up to two on a desktop with the memory for both, the rest waiting in arrival order between whole calls. Each agent keeps its own conversation handle (#2807) while memory allows; past that, a waiting agent's handle is closed and reopened from its saved messages at its turn. §7.9's backstop on agents a run (§34.8, §35.15) bounds agents at work, not concurrent local calls, and a waiting agent's status reads `waiting`, its activity naming the model (§20.6).
+
+**The start of a session is read once** (built 2026-12-29, `infer_engine_opening.go`). Every agent starts with the same system text and the same tools, about 8,300 tokens, and a computer without a fast GPU reads them for minutes. So an engine keeps each start that it has read, and a new agent whose start is the same to the byte gets a copy of it. It then reads only its own messages. 147 to 570 seconds passed before the first word of a new agent on Gemma 4 E4B, and 4 to 24 seconds pass on a copy (a Mac with an M1 Max, three pairs one right after the other, its load average between 116 and 201).
+
+- *What counts as the same.* The system text, the tools, the way of answering (free, with tools or by a schema), thinking and the sampling. One byte more or less is another start, which is read for itself. Every loaded engine has its own, so a copy never comes from another model.
+- *How many.* Two an engine (`EngineOpeningMaxCount`), one on a phone (`EngineOpeningPhoneMaxCount`). The one that was used longest ago goes first. One shorter than 4 KiB isn't kept. All of them go when the model is let go, and when the device is short of memory: at a Mac's critical level, and elsewhere with less than a twentieth of the memory free. A kept start of 8,300 tokens takes about 0.4 GB of memory with E2B and 1 GB with E4B. On a Mac, less than a third of that went back to the system at once when starts were dropped; the library keeps the rest for its next conversations.
+- *What of a person's is in it.* No message, no name of a folder and no date: the Harness puts those in the agent's first messages. The person's standing instructions (§33.7) are in it, and a call through the gateway starts with whatever the other harness wrote, which can name folders and people. A copy goes only to a call that brings the very same text, so nobody learns anything from it. It is held in the memory of the process that reads the conversation anyway, is written to no file, and is gone with the model.
+- *The salt.* Each run's system text starts with a salt (§6.6), which hides it in a provider's shared cache and would make every start different here. This engine serves one device, so the salt is taken off before a local model reads the text. The record keeps it, and a remote call sends it.
+- *Two answers to the same question.* The engine's sampler has a fixed seed, and only the salt made two runs differ. A copy can't be given a seed. So the first message starts with a short line, `[ur:<8 hex>]`, made of the run's salt and the agent. Two attempts at one task under the same run differ by it too, which they didn't before.
+- *What still reads everything.* The first agent on each engine after a model was loaded, and an agent whose own conversation had to make room for another's while it waited for a tool.
 
 **A loaded model's memory.** A model that no call has used for 5 minutes is let go, and at once where the device says that it is short of memory. An app never holds a second model while the first one is still being freed. On iOS a model isn't loaded where the system leaves the app less memory than its file is long: the call answers that there is no room now. While a model loads, the run's activity says so.
 
@@ -2943,7 +2998,7 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-1 | A `Harness` instance in the sidecar core, on the CLI, sdk and (later) wasm legs | CO-1 |
 | R-HARN-2 | Output is a typed event stream; apps render components, the CLI renders terminal text, from the same events | CO-1 |
 | R-HARN-3 | Any agent may use any catalog model it is allowed, and may launch agents that use any | CO-11 |
-| R-HARN-4 | Local profile: bundled tools and a temp workspace only; no shell, no host files, no host processes. The Go compiler and the sandbox of Go apps are among the bundled tools, and are no shell (§58) | CO-6, CO-198 |
+| R-HARN-4 | Local profile: bundled tools and a temp workspace only; no program is started, and no file of the computer is reached. A script runs inside sidecar and calls only sidecar's commands (`ur_bash`, §61.8). The Go compiler and the sandbox of Go apps are among the bundled tools, and are no shell (§58) | CO-6, CO-198, CO-228 |
 | R-HARN-5 | Enclave profile: full Debian tools; the agent writes and runs programs | CO-5 |
 | R-HARN-6 | A local Harness attaches to an enclave's Harness and drives it | CO-5 |
 | R-HARN-7 | Every agent starts with the sidecar skill | CO-12 |
@@ -3518,7 +3573,7 @@ One session that a teammate shows is asked for by itself (`ur agents ask`; DESIG
 
 ### 7.11 The console
 
-**The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur` with no arguments on a terminal, and `ur harness [--agent <name>] [--model <name>] [--enclave <name>]`, open the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. Bare `ur` whose stdin is not a terminal still speaks MCP (owner decision 57), `ur --help` prints help, and `--plain` keeps the line renderer below, for screen readers, pipes and logs.
+**The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur harness [--agent <name>] [--model <name>] [--enclave <name>]` on a terminal opens the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. `ur harness --plain` keeps the line renderer below, for screen readers, pipes and logs. Plain `ur` opened the console too until 2026-12-29. It prints help alone now, with a terminal and without one, and only `ur mcp` speaks MCP (CO-257, which changes owner decision 57 and CO-61).
 
 **A run budget (QD-1805).** `ur harness --run-budget=<usd>` sends `run_budget_usd` to `harness.agent` for a new agent, as a positive amount in whole cents. With this option the CLI uses the line view unless asked for JSON. A request for an open agent with the same budget attaches. Refuse attachment if the amount differs. Changing its budget requires kind 21 (§9.11).
 
@@ -3532,7 +3587,7 @@ From top to bottom it shows the session's text, the run rendered as the line ren
 | Left, Right | move the cursor in the prompt; move between pills |
 | Enter | does what has focus: sends the prompt, opens a pill, chooses in a takeover |
 | Ctrl-R | searches prompt history |
-| Ctrl-D | leaves the console; agents keep running, the draft is kept, and the next `ur` comes back to the session |
+| Ctrl-D | leaves the console; agents keep running, the draft is kept, and the next `ur harness` comes back to the session |
 | PgUp, PgDn | scroll the session text |
 | Tab | completes a slash command, an agent's name or a path in the prompt |
 | Alt-Enter | starts a new line in the prompt |
@@ -3546,7 +3601,7 @@ No key stops a run: the Stop pill does (DESIGN-UI.md Q-UI-108). No key changes m
 
 **While a run goes.** Enter steers it (§7.4's `Steer`), and the hint line shows the steer queued. A `ui_request` (§7.6), a disclosure or the model-failure offer (§7.4) takes over the screen as a pill does; Escape leaves it unanswered, and it waits under Needs you.
 
-**The welcome** (CO-62). When the console opens, the session's text starts with a guide to getting more from the model, each line naming where to use it:
+**The welcome** (CO-62, CO-257). When the console opens, the session's text starts with a guide to getting more from the model, and under it how to work with tools, each line naming where to use it:
 
 ```text
 Get more from your AI
@@ -3557,10 +3612,61 @@ Get more from your AI
   Coordinate across harnesses Hand work to agents on your other machines and harnesses.                      Harness, Agents, @name
   Private tools, built in     Encrypted files, mail and calendar your agents use, at no extra charge.        built in
 
+Say what you want done, and your agent picks the tools
+
+  Just ask                    "What did we spend on the garden in May?", "Tell Dana that Friday works"       here
+  Your yes comes first        when it mails someone new, publishes or buys. It looks things up by itself.    Needs you
+  Your files                  are under /evs, such as /evs/house. It edits them, and old versions stay.      /open
+  Your own commands           run in another terminal: ur bash "ls /evs/house", or ur bash for a shell.      ur bash
+  Tools and help              ur -h lists every command. Your agent knows its own: ask what it can do.       /help
+
 ↓ pills · Esc prompt · Ctrl-C clear · Ctrl-R search · Ctrl-D leave · /guide
 ```
 
-`/guide` shows it again. The harness config's `console.guide`, `full` by default, makes it one line when set to `short`.
+`/guide` shows it again, at the terminal's width. The harness config's `console.guide`, `full` by default, makes it two lines when set to `short`: the title with `/guide`, and "Say what you want done · it asks before it mails someone new, publishes or buys".
+
+**A prompt on the command line** (CO-257). `ur harness` with a prompt runs it and ends, as `ur bash` does with a script:
+
+```text
+ur harness "add up what we spent on the garden in May"
+ur harness -c "ls"                              a prompt that reads like a command of ur harness
+ur harness < question.md                        the prompt from a file or a pipe; ur harness - says so
+cat may.csv | ur harness "add these up"         the prompt, and what is on the pipe as material for it
+```
+
+- **The words.** A first word that is one of `ur harness`'s commands is that command. Any other text is a prompt, and words without quotes are one. A word that is a slip of the hand away from a command starts nothing and names the command.
+- **The session.** Each prompt has a session of its own, which the console lists. `--agent=<name>` goes on in that one, so a second prompt can follow the first. A session that still works on another prompt is left alone, and `ur` says so. `--model`, `--task`, `--run-budget`, `--plan`, `--network`, `--enclave` and `--device` mean what they do without a prompt.
+- **The streams.** Stdout has the answer alone: what the agent says as a turn ends by itself. Stderr has a line for each thing that the agent does meanwhile, only where it is a terminal, and what went wrong. `--json` writes the run's events to stdout instead. `--plain` stays the line view of a session.
+- **Questions.** They are asked at the person's terminal (`/dev/tty`), an approval as `ur approve` asks it, and the agent goes on with the answer. Without a terminal nothing is approved: `ur` prints the answer so far, says on stderr what waits, the command that gives it and the one that goes on, and ends with status 4.
+- **The status.** 0 when the work is done, 1 when it failed or stopped at a limit, 2 for a wrong use, 4 when something waits for the person, and 130 for Ctrl-C, which stops the run and says how to go on.
+- **Whose words** (7.10's origin). A prompt is the person's where they typed it: their shell started `ur` as a job of its own, with the prompt among its arguments. One that a script or an installer gives at the person's terminal is shown there and asked about, and nothing is sent without a yes. Without a terminal, on a terminal that none of `ur`'s streams is, and under a harness, it is an unknown run's. On Windows nothing tells the first two apart, so `ur` always asks.
+- **What is on standard input** is an unknown run's text, whoever wrote the prompt beside it: `harness.prompt`'s `material` taints the run before the model reads it, and reaches the model after the prompt, between untrusted-data markers. It is text of at most 256 KiB.
+- **Elsewhere.** With `--enclave` or `--device` the prompt goes to the session there that the person names or chooses, or starts a new one. It has to be the person's own words, with nothing on standard input.
+
+**Help** (CO-257). Every command says what it does, and so does every one below it: `ur mail -h` is about mail and has a line for each of its commands, and `ur mail list -h` is about that one alone. Plain `ur` prints `ur -h`, with a terminal and without one, and reads nothing from its input.
+
+```text
+ur mail list: the messages of every folder, newest first, for a program
+
+Usage:
+  ur mail list [--unread] [--alias=<address>] [--json] [--network=<net>]
+
+One to four short sentences: what it does, what it acts on, what a person allows.
+
+Commands:        where it has some, each in one line
+Options:         each one in the usage, with its default and the form of its value
+Examples:        that work as they stand, each with what it does
+See also:        at most three
+```
+
+- **Asking** works in every way at every level: `-h`, `--help`, `-?`, `--?`, `ur help <command> [<subcommand>]`, and `ur <command> help` where `help` can't be an argument: an id or a number is never `help`, and nor is a word that leaves the command without what it needs, as in `ur run help`. Never past a lone `--`, and never inside a script, a prompt or another program's words. `ur git <command> -h` and `ur jj <command> -h` are ur's own, and say what is special here. `ur rg -h` has ur's text and then ripgrep's.
+- **It needs nothing:** no daemon, no network, no sign-in. It goes to stdout with status 0. Where nobody has signed in on the computer, `ur -h` says that `ur login` does that, and so does any command that needs the network. The instance's own file says whether anybody has.
+- **A wrong use** goes to stderr with status 2: what is wrong in one line, the usage of the nearest command, and how to ask. A slip of the hand is answered with the name that was meant, in `ur git` and `ur jj` too, which keep git's and jj's own statuses.
+- **Options that every command may have** stand before the command too: `ur --json mail list` and `ur mail --json list` are `ur mail list --json` (CO-252).
+- **One text for each,** in package `urhelp`, one file each. It has no usage lines and no list of the commands below it: those come from the commands' own registration, so the two can't differ. Agents read the same texts by `ur help` in their `ur` tool and in `ur bash`, with the options that they have there.
+- **What holds it:** each command, option and argument has its text, no text names what isn't there, and every example is one that `ur` takes (INTEGRATION.md SHL-19).
+- **For the docs,** `cli/ur-help-data` writes all of them as one JSON file: command, group, usage, sentences, options, examples and what to see next. The commands that agents, git and apps start by themselves are marked.
+- **A harness that was set up with plain `ur`** finds no MCP server there now. `ur install` has always written `ur mcp`. `ur doctor` names an entry of the person's own that starts plain `ur`, and what puts the right one there.
 
 `/redact` redacts a string from the person's history and the screens (§37.12): alone, it opens a masked field (DESIGN-UI.md CN10); with a string after it, it redraws the prompt's line without it; neither is ever kept in the prompt history or the record. Once a redaction is done, the console redraws its alternate screen from the redacted history, never sending ESC[3J, and the result names what the terminal's main screen and other programs keep (§37.11). A run's human-only prompt opens as a takeover with a masked field (§37.15; DESIGN-UI.md CN11).
 
@@ -3915,7 +4021,7 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 
 **D-HARN-31 (proposed).** `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). *Why:* Q-HARN-29; a fixed limit turns long waits into polling (Freehand p. 12).
 
-**D-HARN-32 (proposed).** `ur` with no arguments on a terminal, and `ur harness`, open the console, attached to the daemon's Harness; `--plain` keeps the line renderer, and a stdin that isn't a terminal still speaks MCP (7.11). *Why:* CO-61; amends owner decision 57's help on a terminal (Appendix D).
+**D-HARN-32 (decided).** `ur harness` on a terminal opens the console, attached to the daemon's Harness, and `ur harness --plain` keeps the line renderer. `ur` with no arguments prints help alone, with a terminal and without one, and only `ur mcp` speaks MCP (7.11). *Why:* CO-61, as CO-257 changed it on 2026-12-29. It amends owner decision 57 (Appendix D).
 
 **D-HARN-33 (proposed).** The console shows the session's text, the prompt and the pills, top to bottom, and each of its keys does one thing whatever has focus: Escape goes to the prompt, Ctrl-C clears it, Up and Down move along history, the prompt and the pills (7.11). *Why:* CO-61, CO-63.
 
@@ -3924,6 +4030,8 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 **D-HARN-35 (proposed).** The prompt's history is the person's own prompts from their records, on every device of theirs, and Ctrl-R searches it (7.11). *Why:* CO-61; the record already holds every prompt (§24).
 
 **D-HARN-36 (proposed).** The console opens with "Get more from your AI" and a guide to the mentor, focus on delivery, mixing and matching models, coordinating across harnesses and the private tools built in (7.11). *Why:* CO-62.
+
+**D-HARN-37 (decided).** Every command of `ur`, and every one below it, tells what it does from one text, for a person and an agent alike, beside the usage lines that it registers. A command without its text doesn't pass the tests (7.11). *Why:* CO-257.
 
 ### 7.15 Questions
 
@@ -6100,6 +6208,7 @@ For invoke, send exactly one `Ur-Compute-Infer` header containing the determinis
 | `POST compute/v1/gamma/sign` | taskworker's internal bearer; refused to every sidecar, and from outside by the lb's `internal_routes` | a signature under K_P over an account read `compute_direct_settle` makes (§10.5) |
 | `GET compute/v1/collateral/{vendor}/{item}` | none | vendor-signed collateral (§5.7) |
 | `GET api/compute/models/{sha256}/index`, `GET api/compute/models/{sha256}/chunks/{n}` | none; rate-limited per address | a local model file's chunk index and its 16 MiB chunks, immutable and cacheable, from the files in config that the signed manifest pins ([owner decision 1278](DESIGN.md#od-1278)); every chunk is checked on the device against the index the manifest pins, so no host is trusted for a byte (§6.5, CO-49) |
+| `GET api/skills/pack` | none; rate-limited per address | the newest signed statement of the library of skills with its signatures, the same answer for everyone. The two files it names go by the model files' routes above (§60.4) |
 | `POST compute/v1/enclaves` | sidecar, with the approved `enclave_create` decision | create (§11.7), under `Idempotency-Key: <effect_key>`, the use kept with the enclave's row (§16.3) |
 | `GET compute/v1/enclaves`, `GET …/{id}` | sidecar | the network's enclaves the caller may see. By its id every member's consented device may read the network's indexer (§11.10): its id, role, state, incarnation, provider and `bootstrap_sha256`, without its shape and price |
 | `GET …/{id}/evidence?nonce=` | sidecar (a member device of the sponsor) | the VM's evidence for that nonce |
@@ -6301,7 +6410,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program edit <program> [--agent=<name>]` | §29.13: rewrite what a program tells one of its agents, its entry agent unless named, in the person's editor on /dev/tty; saved after one yes there as a new version, whose schedule needs the person's approval again |
 | `ur program share <program> [--goal "<text>"] [--history] [--audience team\|anyone] [--description "<text>"]`, `unshare <share>\|--all`, `narrow <share>`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 for the network's members, or for any URnetwork account with `--audience anyone`, and prints the link; `narrow` leaves a share to the members, with no approval; schedule files kind 29; each is refused to a caller with a harness process among its ancestors, whatever it confirms (DESIGN §16.6) |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
-| `ur program new --template=<name> --repo=<repo> [--drafts=<model> [--teach=<library>]] [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json]` | §41.7, §54.6: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing. `--drafts` and `--teach` print what the drafting model costs a run, how many tasks there are and what the measurement costs, before anything is filed (§54.5, §54.6) |
+| `ur program new --template=<name> --repo=<repo> [--drafts=<model> [--teach=<library> \| --practice=<skill>]] [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json]` | §41.7, §54.6: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing. `--drafts` and `--teach` print what the drafting model costs a run, how many tasks there are and what the measurement costs, before anything is filed (§54.5, §54.6) |
 | `ur program pick <program> <model>` | §29.9, §40.14: the model of the program's entry agent for this person's runs, as Change on its page. A refused run names it as the way out |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
@@ -6357,7 +6466,11 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur redactions [--json]`, `ur redactions redact <id>`, `ur redactions keep <id>`, `ur redactions rotate` | §37.7, §37.6: the redaction list's asks and decisions, each with where its value already went; `redact` and `keep` answer an ask, or change a decision, and `rotate` starts a new redaction key after a suspected leak, each read from /dev/tty and refused to a caller with a harness process among its ancestors |
 | `ur secrets answer [--decline]` | §37.15: the private questions of agents that wait on this computer, each shown whole and answered on /dev/tty without echo; the computer's own presence check follows, and only then does the call go on. The console has the same under Needs you. Refused to a caller with a harness process among its ancestors. A computer without a registered presence key takes no question: the call is refused at once |
 | `ur secrets [ls]`, `ur secrets add <name>`, `ur secrets rm <name>` | §37.18: the person's saved human-only values by name; `add` reads the value from /dev/tty without echo; each refused to a caller with a harness process among its ancestors |
-| `ur bash [--enclave <name>] [--] <command>` | §37.16: one command, run with bash in the person's enclave, their agents' enclave by default, as `enclave_exec` runs it, stand-ins filled from the person's human-only dialog on an fd or stdin, as a sandbox user of its own, and its output redacted; refused anywhere but on the person's enclaves, naming why (CO-76) |
+| `ur bash [<script> \| -c <script> \| <file> \| -]` | §61: a bash script over the network's files at `/evs`, here, with the Unix commands and every command of `ur` by its plain name; it starts no program (CO-228 to CO-245) |
+| `ur bash --enclave[=<name>] [--] <command>` | §37.16: one command, run with bash in the person's enclave, their agents' enclave by default, as `enclave_exec` runs it, stand-ins filled from the person's human-only dialog on an fd or stdin, as a sandbox user of its own, and its output redacted (CO-76, CO-229). A stand-in without `--enclave` is refused, naming why |
+| `ur ls`, `ur cat` | §61: those two over `ur://` addresses and `/evs` paths |
+| `ur grep …` | §61.4: GNU grep's arguments over `ur rg`'s search (CO-227) |
+| `ur skillhub search\|show\|get\|remove\|on\|off\|status\|update\|delete` | §60.4: the library of skills on this device, and a session's switch (CO-223) |
 | `ur find <glob or words> [--path <dir or ur://…>] [--everywhere] [--json]` | §39.11, §39.12: files by name, from the names index and never a walk, and by how the person's sessions described them, each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
 | `ur evs read\|list\|history\|write\|delete`, `ur record query\|append`, `ur mail list\|read`, `ur calendar list`, `ur agents find\|summary\|register\|close\|wait\|stop`, `ur harness models`, `ur jobs read\|wait\|stop`, `ur result read`, `ur skills read`, `ur memory note`, `ur mentor ask`, `ur support ls\|read`, `ur go build\|run` with `--sha256`, `ur help [<command>]` | each the handler its agent tool runs, the commands a weak harness's `ur` tool gives an agent (§42.7); at a terminal no run binds they act as the person's own, and `jobs`, `result`, `memory` and `mentor` answer `no run`; from a harness's process each taints the runs its process ancestry binds, as `ur rg` does, but for `ur mail list\|read`, which the daemon refuses to an agent's shell (DESIGN §16.6) |
 | `ur open <path or words>` | §39.13, §39.15: opens a file to edit, in the person's own editor where one exists, else in ur's built-in editor, full screen; a file in EVS or on another host through a private temporary copy, written back with the save's conflict check; words that match several files are listed and asked about on /dev/tty; it prints the save's result |
@@ -7342,6 +7455,7 @@ The harness bench sets each model's strength (§7.4, Q-HARN-27). These are its t
 - **Goodput.** Since CO-89 the bench also measures time-token goodput (§40.5), its useful time valued at the reference model's speed (CO-90, item 7), on the tag set, for single models and the combinations each release lists, by task type, beside each type's success, cost and minutes per finished task and behavioral goodput. The picker's tags come from it (§40.10). A combination that passes no task of a type has none for it.
 - **Score and cost per setting** (CO-95, CO-96). Since CO-95 the bench measures each model's effort first, a third of the tasks at each effort it takes, and every other setting at that effort; it decides each setting on goodput, with success at most 3 points lower (§42.9). A few tasks are built broken or impossible, and pass only where the run reports the problem with `report_problem`, every other report counted false (§42.15). Each of HB-39 to HB-44 gains a variant where helpers are optional, run against one agent (§42.14). The bench measures a model again at each new model version, provider's serving change and Harness release that changes a strength, a switch or a prompt, and retires for it what no longer pays (§42.10).
 - **How sure.** With 50 tasks and 3 rounds, chance alone moves the gap between two strengths' scores by about 4 points, one standard error. So the bench compares the strengths task by task and decides by the paired 90% interval: a weak harness only when it costs less per solved task and the interval's low end is above 3 points worse; a model whose interval spans that line runs up to 3 more rounds at both strengths, then keeps its default if still undecided (§31.4, Q-AMP-1, §42.6). At 3 rounds the weak harness must measure about 2 points better to pass, and after the extra rounds about even.
+- **The skill tasks** (§60.6, §60.7a). The tasks on our own skills, on the library and on the text in every session are kept apart from these fifty. They decide no model's strength.
 - **What it costs.** About 300 runs a model: 50 tasks, 2 strengths, 3 rounds, after the effort sweep's 85 or so and, the first time, the calibration round's 50 (§42.9, §42.11). On the catalog's open models at their providers' prices, roughly $50 to $300 a measurement, and never more than the runs' budgets allow, about $900 at the size tiers and more for a model whose calibrated budgets are higher; the calibration round costs at most five times one round's budgets, about $750. Plan models run on URnetwork's own test subscriptions within their limits, which may spread a measurement over days. A local model costs only the bench host's time. A model near the line runs up to 300 more, so at most about $1,800. The probe (§31.4) costs cents a provider; admitting a tuned setting runs the held-out tasks, about 120 runs; and pairing a model with up to three candidate mentors runs a third of the tasks with each, within §31.10's cap. Tags measure each combination on a type's eight tag tasks in three rounds, 24 runs within their budgets, at most $144 a cell, within about $5,000 a release, the baseline first (§40.11).
 - **Tasks join with their tools.** Each task names the milestone whose tools it needs. The bench runs the tasks whose tools have shipped, and measures again when more join: 32 at M11, 44 from M13a, and all 50 from M13b.
 - **Kept in the open** ([owner decision 1137](DESIGN.md#od-1137), 2026-12-23). The tasks live in this repository under `bench/`, with their fixtures, keys and checkers, the held-out ones included. Until then they were to stay in a private repository, so that no model trains on them. Now a model may have. Each file carries a fixed line by which whoever trains a model can leave the folder out, but nothing makes them. So a good result on these tasks alone proves little: a report names its tasks' version and date, and a setting tuned on them is also tried on tasks written after it was made. This list names the tasks, not their keys.
@@ -7483,7 +7597,7 @@ After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same 
 
 | M | Scope | Exit criteria |
 |---|---|---|
-| **M11 Harness, local inference, the skill** | §7's loop, local profile, events, record, renderer and sdk host, taint between parent and child (§7.9); §6's catalog (local), router and local engine (the desktop engine helper, `ur-engine`, and the app host interface); the sdk's `Models()` for local models (`Catalog`, `Recommended`, `Pull`, `Remove`, `Settings`, `SetSettings`), `ur models`, `ur models pull` and `ur models set`, and `models_list` (§7.5); the api's model route and its mirror, and `Pull`'s chunked, checked download (§6.5, CO-49); `inference:local`'s disclosure line from the policy the release carries, through `Disclosures()` and `ur disclosures` (§2.8, §5.4); §16.4's `models` key; §20: names, cards, status, summaries, the `agents` and `agent` repo kinds under the `agent_repos` feature, with §16.6's turning on and hold, which DESIGN reserves before its first release (Appendix D), same-member threads with message ids (§20.7), the skill text, the agent graph (`Agents().Graph()`, §20.8); §24's context history for the Harness: session entries and blobs, call contexts and rebuilds, resume, continue and fork on the member's devices, the storage view, its caps and pruning, headers in the chain with bodies apart under `s/` and deferred reading (§24.5), and owner decision 573's per-request approval notices, which phones lease in place of the whole vault (§24.7); §28.7's support log: its registry, typed API and vet analyzer, its ring in the daemon and the sdk, the codes of M11's components and `ur support logs`, nothing leaving the device; models in attached harnesses (§7.12), as the owner decided (Q-CPHASE-6): the vault's offers, harness entries in `ur models`, `models_list` and `Catalog()`, the run tools and `ur run` with their matching, §20.7's `run` messages, each harness's documented delivery paths behind §18's conformance switches with the end-of-turn fallback, the approvals relay, and the `harness:<binary>` disclosures with the registry's `harness` family; the apps' picker lists harness models when the picker lands; the Harness's two strengths (CO-56, CO-57): the meter, the strong and the weak harness, `context_edit`, `tools_load`, the turn caps and reminders by strength, `bash`'s `timeout_s` with the enclave profile, and the harness bench with its M11 tasks (§18.1); the amplifiers' waves 0 and 1 (CO-58 to CO-60, §31.4 to §31.7): the bench's paired rule, its validity runs and reports, the probe per model and provider, call checks, loop catching, cut responses, result caps and `result_read`, compaction's two stages, cache-safe tool loading, the skill's untrusted-text rule, and outcome checks on every run; the console (CO-61 to CO-63, §7.11): bare `ur` and `ur harness` full screen, its keys, pills and takeovers, history and search, the Stop pill and the welcome | the Harness runs on darwin, from a notarized build whose engine helper loads LiteRT-LM's libraries and GPU plugin inside its sandbox, on linux and windows, and in a test app on iOS and Android with Gemma 4 E2B or E4B, which the test app downloads from the api as `Recommended()` names it, with progress, resumed at the first missing chunk after a dropped connection, and chats on, a tool-using turn on the phone's default model included, with no charge and no request to a server for the inference (CO-9); event goldens pass; "what are my agents doing", "message the agent working on X" and "message all agents" answered from EVS, threads multi-turn; the agent graph draws each agent with its launch and thread edges, and a message to an agent whose host was down is taken once when its run reopens; two of a member's devices replying as `me` to one thread while disconnected both land, each under its own id, in one order on every device; a device on a release before M11 returning after its network turns `agent_repos` on holds until updated, then verifies that base and agrees with the others before it writes; every call of §24.16's rebuild corpus verifies against its request hash, a device that fetches no session body verifies an approval filed after two session entries, and the session entries up to the writer's head, from their headers alone, and reads a body held back at a cap or dropped by the spool as withheld or dropped, never as a gap, and a run continues on a second device and a phone; a canary corpus driven through every M11 component leaves no byte in any support log, which `ur support logs` renders whole; "run on <model> max, …" said in a harness on one device runs in an attached Claude Code or Codex session on another of the person's devices, on that model and effort, its prompts answered on the asking device and its result returned, while another member's device is refused and URnetwork's servers see only ciphertext, and a harness whose first path fails its conformance run falls back to its end-of-turn hook; one task run by a test model at each strength shows the meter after every turn that called a tool, the weak-harness run starting from its short prompt and its few general tools and trimming its context with `context_edit` while the record keeps each dropped result, and the strong-harness run reminded and stopped at its turn cap; the harness bench runs its M11 tasks on a local model and writes its strength into the release's manifest; a scripted model's call to a tool it lacks gets an error naming the right one and never runs, and its loop of identical calls gets a note, then a reset recorded as a branch, then a `loop` stop; a capped result is read back with `result_read`; a strong-harness run past its trigger clears old results before any summary; and a run that ends with a failing test shows "Check failed" with the evidence, its agent having had the failure once; in the console, Escape returns to the prompt from each pill's takeover, history and search, Ctrl-C clears the prompt and stops nothing, the Stop pill stops a run, and Ctrl-D leaves it running, the next `ur` coming back to it |
+| **M11 Harness, local inference, the skill** | §7's loop, local profile, events, record, renderer and sdk host, taint between parent and child (§7.9); §6's catalog (local), router and local engine (the desktop engine helper, `ur-engine`, and the app host interface); the sdk's `Models()` for local models (`Catalog`, `Recommended`, `Pull`, `Remove`, `Settings`, `SetSettings`), `ur models`, `ur models pull` and `ur models set`, and `models_list` (§7.5); the api's model route and its mirror, and `Pull`'s chunked, checked download (§6.5, CO-49); `inference:local`'s disclosure line from the policy the release carries, through `Disclosures()` and `ur disclosures` (§2.8, §5.4); §16.4's `models` key; §20: names, cards, status, summaries, the `agents` and `agent` repo kinds under the `agent_repos` feature, with §16.6's turning on and hold, which DESIGN reserves before its first release (Appendix D), same-member threads with message ids (§20.7), the skill text, the agent graph (`Agents().Graph()`, §20.8); §24's context history for the Harness: session entries and blobs, call contexts and rebuilds, resume, continue and fork on the member's devices, the storage view, its caps and pruning, headers in the chain with bodies apart under `s/` and deferred reading (§24.5), and owner decision 573's per-request approval notices, which phones lease in place of the whole vault (§24.7); §28.7's support log: its registry, typed API and vet analyzer, its ring in the daemon and the sdk, the codes of M11's components and `ur support logs`, nothing leaving the device; models in attached harnesses (§7.12), as the owner decided (Q-CPHASE-6): the vault's offers, harness entries in `ur models`, `models_list` and `Catalog()`, the run tools and `ur run` with their matching, §20.7's `run` messages, each harness's documented delivery paths behind §18's conformance switches with the end-of-turn fallback, the approvals relay, and the `harness:<binary>` disclosures with the registry's `harness` family; the apps' picker lists harness models when the picker lands; the Harness's two strengths (CO-56, CO-57): the meter, the strong and the weak harness, `context_edit`, `tools_load`, the turn caps and reminders by strength, `bash`'s `timeout_s` with the enclave profile, and the harness bench with its M11 tasks (§18.1); the amplifiers' waves 0 and 1 (CO-58 to CO-60, §31.4 to §31.7): the bench's paired rule, its validity runs and reports, the probe per model and provider, call checks, loop catching, cut responses, result caps and `result_read`, compaction's two stages, cache-safe tool loading, the skill's untrusted-text rule, and outcome checks on every run; the console (CO-61 to CO-63, §7.11): `ur harness` full screen, its keys, pills and takeovers, history and search, the Stop pill and the welcome | the Harness runs on darwin, from a notarized build whose engine helper loads LiteRT-LM's libraries and GPU plugin inside its sandbox, on linux and windows, and in a test app on iOS and Android with Gemma 4 E2B or E4B, which the test app downloads from the api as `Recommended()` names it, with progress, resumed at the first missing chunk after a dropped connection, and chats on, a tool-using turn on the phone's default model included, with no charge and no request to a server for the inference (CO-9); event goldens pass; "what are my agents doing", "message the agent working on X" and "message all agents" answered from EVS, threads multi-turn; the agent graph draws each agent with its launch and thread edges, and a message to an agent whose host was down is taken once when its run reopens; two of a member's devices replying as `me` to one thread while disconnected both land, each under its own id, in one order on every device; a device on a release before M11 returning after its network turns `agent_repos` on holds until updated, then verifies that base and agrees with the others before it writes; every call of §24.16's rebuild corpus verifies against its request hash, a device that fetches no session body verifies an approval filed after two session entries, and the session entries up to the writer's head, from their headers alone, and reads a body held back at a cap or dropped by the spool as withheld or dropped, never as a gap, and a run continues on a second device and a phone; a canary corpus driven through every M11 component leaves no byte in any support log, which `ur support logs` renders whole; "run on <model> max, …" said in a harness on one device runs in an attached Claude Code or Codex session on another of the person's devices, on that model and effort, its prompts answered on the asking device and its result returned, while another member's device is refused and URnetwork's servers see only ciphertext, and a harness whose first path fails its conformance run falls back to its end-of-turn hook; one task run by a test model at each strength shows the meter after every turn that called a tool, the weak-harness run starting from its short prompt and its few general tools and trimming its context with `context_edit` while the record keeps each dropped result, and the strong-harness run reminded and stopped at its turn cap; the harness bench runs its M11 tasks on a local model and writes its strength into the release's manifest; a scripted model's call to a tool it lacks gets an error naming the right one and never runs, and its loop of identical calls gets a note, then a reset recorded as a branch, then a `loop` stop; a capped result is read back with `result_read`; a strong-harness run past its trigger clears old results before any summary; and a run that ends with a failing test shows "Check failed" with the evidence, its agent having had the failure once; in the console, Escape returns to the prompt from each pill's takeover, history and search, Ctrl-C clears the prompt and stops nothing, the Stop pill stops a run, and Ctrl-D leaves it running, the next `ur` coming back to it |
 | **M12a The compute balance and the gateway** (from M10's exit; nothing new from another company) | §30's plans: ChatGPT and Grok sign-in, the shared login, plan calls, the choice of where model calls leave, and the gateway's switch (CO-54, CO-55), which wait for neither company's approval; §9's ledger, Stripe purchases and the App Store and Play products, which the apps' bot tab sells (CO-19), both auto-renew modes on Stripe, the purchase sheets closed until a service can spend credit (Q-BAL-13); promotion codes and their redemption (`POST api/compute/promo/redeem`, `ur compute redeem`, `Compute().Redeem`, the compute screen's field, `compute_promo_lapse`; §9.11) and self-serve refunds by `ur compute refund` and the apps (§9.12); `computeservice`'s broker and catalog; §5's policy pipeline; §6.3's canonical names; §2.8's disclosures for inference: the policy's `disclosures` line, `compute.disclosures`, the `disclosure` request, `ur disclosures`, `Disclosures()` and `AckDisclosure`, the network's acknowledgments for tagged and cloud sidecars (`AckNetworkDisclosure`, `ur disclosures ack --network`, CO-41), versions, revisions, graces and locales, the gateway's `disclosure_required` and every badge's line; the sdk's `Models()` remote entries and `Compute()`'s store reports and budget raises with the `compute_budget_raise` tool (§7.5, §15.3); the spend view (§9.13) and its surfaces (§7.5, §14.3, §15), each service joining it as its charges ship; kind 21 at `CanonicalAction` version 5 and `POST compute/v1/budget/raise` (§16.3, §14.3); §8 with Responses and Chat Completions; Codex; §24.8's recording for Responses and Chat Completions; the amplifiers' settings per model, teacher packs and mentor (CO-58 to CO-60, §31.8, §31.10): the bench's settings and held-out admission, packs in the signed policy, `Mentor` in the spec and the manifest with its gates, cap and meter line, and in the apps the picker's suggestion, the cards' Amplifiers and Settings' default mentor | store purchases credit once, by the app's report or the store's notification, and reverse; a campaign's promotion code credits one lot once, at most $10, drawn first by inference and enclaves and never by a search, and lapsing in 30 days, while a second redemption in the network, one within 30 days of another and one past the day's load limit are refused; a self-serve refund by an Owner or Billing admin returns only a Stripe lot's unspent part, within 30 days of purchase; a test app adds credit in each store's sandbox, the purchase sheets staying closed to users until a service can spend credit (Q-BAL-13), and an agent's budget refusal offers the raise; the spend view's figures match the charges of a staging test service; a staging broker stopped at each step of a settlement, its cache dropped, books every charge once, as an uninterrupted run does, and a refund raced with a dispute's and retried past midnight returns its draws once; a member's bot answers "where did my credits go?" with only what counts to them; Codex reaches a local model through the gateway; a long Codex session through the gateway is recorded whole, each call adding only its new items; two Codex sessions on one grant sending the same bytes make two calls, each recorded in its own run, and a cut call's resent request is answered once, from its own call; a disclosure is acknowledged only by a person's own act, never by an agent, a run or a server; a sitting signs a batch of freshness tickets, the release Mac's daily job publishing each on its day, and under a fixed clock, a revocation's policy withheld, a device honors a released ticket for 72 hours from its start and the batch's last only until the batch's expiry, at most 35 days after the sitting ([owner decision 1216](DESIGN.md#od-1216)), each remote operation IC-9 covers refusing at those bounds from the milestone that ships it (§18); a paired mentor is consulted when a scripted agent loops and before it delivers, each consult on the run's meter, and stops at its cap; a teacher pack ships only after the held-out tasks gain |
 | **M13a Support and tools including git, web fetch, mail and calendars, listeners, automatic approvals, ur.io as the apps** (from M11's midpoint; listeners on a track of their own from M10's exit, 19.4) | ur.io as the apps (CO-47, CO-48): in the browser, after its spike, the engine Worker and its adapter, the probe, the `ur-models` bucket and the chunked download (§6.5); the apps' Harness in the page Worker, a full member device, with C4's carrier and the page Worker's connect client for what the apps reach beyond URnetwork's own hosts (Q-HARN-13), approvals on the page, the classifier in the engine Worker (§27.5) and its runs in EVS (§7.5, §7.7); §13's first command set, three-way merge included; §22's `web_fetch` on the local and app legs, outward kind 23; §23: the Harness's mail tools and cards, calendar links in `secret` repos (`caldav` and `ics`), the calendar tools, `calendar_list`, `calendar_add`, `calendar_update` and `calendar_delete`, on the local and app legs and through MCP, outward kind 25, with its destination's recheck and its receipts, and a link to the calendar for correction; §26: discovery on Linux, macOS and Windows, the `listeners` kind and publishing, the `listener:` resource, the hook's listed set and the implicit and starting documents' rule, `LISTENERS` toward any admitted sidecar of the network, the listed entries' instances in DESIGN §17.7.1's DNS-SD view and the hide set it shares, the `listeners:publish` disclosure, `ur listeners`, `Listeners()`, the apps' section, the desktop menu's listings (DESIGN-UI.md's D3) and `listeners_list`; §27: the safety classifier on desktops and in the apps (ONNX Runtime in the engine process and behind `SidecarSafetyClassifierHost`, the Go tokenizer, the exported models in the release), its bench and corpora, automatic approvals of kinds 23 and 25 (`auto_ok`, `ApprovalDecision` version 3, field 70, kind 56 `auto_verdict`), the approval history, `approvals:auto`, `ur approvals` and the apps' Approvals settings; §29's programs: program ids on agents, the program list, `ur program` and `Programs()`, export verbatim and for a goal, `.agentx` and its reader, imports and Trust, favorites, schedules on desktops and servers with kinds 28 and 29, and the share page with its system publish; the amplifiers' retries and stops (§31.9): verify-then-retry with the person's fallback, early stops, parse gates, and tool descriptions with their return shapes. §28 adds the support client and its outbox, the `sidecar-support` skill and its tools in the Harness and through MCP, `ur support`, `Support()` and the apps' support conversation, outward kind 27 and its rules in the classifier, kind 30, the `support` push topic and `support:urnetwork`, against FB's feedback service, which reaches people at G-SUP-service with human triage | on ur.io, in Chrome, Edge and Safari 26 on macOS 26, a person downloads Gemma 4 E2B from the api with progress, resumed after a reload, and chats with it in the browser, a tool-using turn included, then searches, fetches and approves a calendar event on the page, as in the app, the run in EVS and continued on their phone, while Firefox and a phone's browser say why no local model runs there and run the rest as the apps do; git round-trips with stock git, and an agent whose push met a stale tip fetches, merges three-way and pushes again; a fetch from a test app returns a structured page through `auto` egress, a private address is refused, and a composed URL in a tainted run waits for approval; a test app summarizes unread mail on a local model, its run tainted before the first message reaches the model, and the events it proposes wait for one approval and land once in a CalDAV calendar, with no byte of the link in any result, record or log; an agent's move or removal of a CalDAV event is written only against the ETag it read, waits for kind 25 in a tainted run, and the card shows the approver and opens the calendar; a link pointed at a second calendar with the same host and label while its approval waits receives no write, and a three-event update with indexes 0 and 2 selected, stopped after the provider's first change and before its receipt recorded the result, recovers each selected index with the unselected event untouched and no attendee mailed twice; the apps list every desktop's listeners and forwarded ports within a minute of a change, once the person acknowledges `listeners:publish`, a listed entry is reached from another member's device under Team's starting document and from a tagged server in a personal network, and a hidden one is refused and gone from Bonjour browsers, where a Mac that may reach a listed web server shows it; Refresh asks another member's desktop live and gets its list at once, without its own-view or hidden entries; in a tainted test run, a composed URL on a site the person used and an event without attendees on an unshared calendar are approved automatically and recorded, while a planted injection, hidden characters, a new site and the eleventh approval ask the person; after an interruption, a run whose tainting input the record keeps by hash and size asks, and the approval history shows the decision made before it as a recorded verdict naming that input; the bench passes, else the release ships with auto off; a person exports a prompt-started program verbatim after its review sheet, imports it on another device as untrusted, trusts it and runs it; a daily program on a desktop runs at its time, and an action outside its approval, or a send after a fetched page, pauses it with a notice on the person's phone; a share's description opens to anyone, its graph and file only after Sign in with URnetwork, it answers from either of the person's two desktops and stops at revocation; a run whose check fails three times stops with the evidence and offers another model, or moves to the fallback its program names and says so; an edit that breaks a Go file's syntax is refused with the parser's error. Verify that an agent’s support message and log reach staging. Exercise classifier review of a tainted run and personal review of a named file. A reply wakes the agent without taint. `support_read` taints the run before the content arrives. Delivery to users requires G-SUP-service |
 | **M13b Claude Code, Team agents, web search, connected services** (on M12a's broker; search and Google's and Microsoft's services reach users at their gates) | §8's Messages front and Claude Code's install; §20's cross-member deposits, the Team inbox and Team search; §21 on Brave and Parallel: the x402 client, `searchsigner` with its payee screen and settlement watcher, the broker's search cap, the `search:brave` and `search:parallel` disclosures, the `web_search` tool on the local and app legs and through MCP, kind-6 charges and devices' outcome reports, kept only as hourly counts across all networks (compute-11), for the engines' failure rate (21.8), `ur web-search`, the web search clause's acceptance (`api/compute/terms`, `ur compute terms`), and the gateway's refusal of hosted search, the signer built only after G-SRCH-parallel's load test passes (19.3); outward kind 24 for `agent_send` and `agent_broadcast` to another member's agent and the Team inbox, at `CanonicalAction` version 5 (§16.3); §25: Google's and Microsoft's definitions in the policy, connections in `secret` repos with 25.7's strict rotation lease, `ur connect`, the apps' Connected services screen and browser seams, Android's App Link and its host `oauth.ur.io` (§25.5), `connections_list`, `connection_request` and `service_call`, Use on this device, outward kind 26, the calendar's OAuth forms on connections; §24.8's recording for Messages, and search stubs in the gateway's entries and ingested transcripts (§24.9); §27: CO-40's clean-run calls through `service_call` and kind 26's automatic approvals | Claude Code completes the conformance suite; a search from the Harness in a test app, and through MCP from Codex and Claude Code, returns Parallel's results once the person acknowledges the disclosure, paid by a settled authorization and charged once; two attempts of one request settled in one minute are two charges, and a lost ticket map's settled authorizations are counted as URnetwork's expense, the day balancing at 04:00 UTC; the MCP search taints the bound run, and the gateway answers Claude Code's `WebSearch` as unavailable; users' searches wait on G-SRCH-parallel; a test app's search outcomes reach the broker only as hourly counts across all networks, from which `compute_search_outcomes` computes Parallel's failure rate and pages at its threshold (§21.8); a message from one member's agent reaches another member's agent and the Team inbox, its readers tainted, and from a tainted run waits for kind 24; two members' agents of one name both answer a Team broadcast, and a reply directed to one wakes it alone; a test app connects Google and Microsoft accounts on each platform, a second device uses the connection from EVS, an Android phone uses a desktop's Google connection through its own Google account, a rotated Microsoft token is written back, two devices racing a strict test issuer keep the grant, a token that issuer uses up while dropping its answer is presented by no device again and the connection recovers within the issuer's grace period or asks the person to connect again, saying why, no late answer overwriting a newer grant, a write to a Google or Microsoft calendar cut off before its receipt recovers as §23.9's table says, and an Android test app signs in to a service other than Google through the App Link in Chrome's Auth Tab, with no token in any result, record, log or server-visible byte; the Google and Microsoft forms and connections reach users after G-CONN-google and G-CONN-microsoft; Claude Code's calls recorded whole and deduplicated, its context rewrites as branches, and no search result in any entry; a run marked by a test `limited_use` service's read, its hooks held back, sends no marked byte to a model outside the policy's line through a first call, a join, a replay or a restart; a run that read a search result asks after a restart, the approval history naming the result as not kept (CO-26); in a tainted test run a write to a connected service is approved automatically and recorded, and a send asks the person |
@@ -8165,6 +8279,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 |---|---|---|
 | `agent_register(name?)` | W | 20.5's steps; answers the name |
 | `skill_read(name)` | R | the body of one of 20.9's integration skills that this release has, from its own template, for a run whose task needs it |
+| `skill_find(need \| name, file?)` | R | skills for a kind of work: the person's own, ours and, where the session's switch is on, the library's, by words; or one of them opened by its name (§60.4) |
 | `agent_summary(text)` | W | writes `summary/<name>.md` |
 | `work_plan(goal, steps, …)`, `work_items(step, items, total?)` | W; never outward | the agent's plan and a step's items (§7.5), kept for any task of three or more steps (DESIGN-UI.md Q-UI-85, Q-UI-101) |
 | `agent_list(include_retired?, untrusted?)` | R | cards, status and newest summaries; an untrusted writer's text as a stub unless `untrusted: include`, which taints the run first (20.6) |
@@ -12816,6 +12931,24 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 ### 31.5 Wave 1: guardrails (M11, both strengths)
 
 - **Calls checked first.** Before its tier, approvals and taint, every tool call is checked against the agent's tools and the tool's schema. A call to a tool that doesn't exist, or with arguments that don't fit, never runs: its result is an error of at most 1 KiB naming what was wrong and the valid choices, the agent's tools, the argument's allowed values or the nearest match, the nearest existing path. In a weak harness, a call to a tool of the profile not yet loaded gets an error naming it and `tools_load`; in a strong harness, a call to a tool outside the agent's set names the set.
+- **Flexible in what it takes, precise in what it answers** (CO-252), in every tool of the Harness, over MCP and on the command line.
+  - *It takes* any form that has one meaning: a repository by its name, its id, its address or its folder; a path with its `/evs/<name>` or without; a number or a yes written as text; one thing where a list is wanted; null for what is left out; a word in other letters than the choice's.
+  - *It answers* what it did, in words and addresses that every other tool takes as they are. Where it read a call another way than it was written, one line says how. Where something is missing or wrong, it names that and the call that works. A search that finds nothing says where it looked and what there is. "Updated" is never the answer to what the next call will refuse.
+  - *It stays strict* where a form could mean two things, where a permission, a secret, a signature or the person's yes hangs on it, and where leaving out a word of the call would change what it does. Then nothing is done, and the answer says which it could have been.
+- **One written form for each thing** (CO-253). Every tool of the Harness, every tool over MCP, `ur bash` and the command line write the same thing the same way, and take the other forms (CO-252).
+
+  | Thing | Written | Also taken |
+  |---|---|---|
+  | a repository | its name; `id:<id>` where it has none or shares it with another | the id, `/evs/<name>`, its `ur://` address |
+  | a file or folder of the network | `/evs/<name>/<path>`, the path that `ur bash` has | the repository and the path apart, the path inside it, the `ur://` address |
+  | a file of the workspace | its path from the workspace, without `./` | with `./` |
+  | an address for git, or for someone outside this network | `ur://<network>/id:<id>`, in the member `url` alone | with the repository's name |
+  | an id of anything | lower-case, with its dashes: `01a2c0c8-cf40-cc73-c035-5bf388cf31d4` | upper-case, without dashes, a beginning of 8 digits or more where only one thing asked for has it |
+  | a time | RFC 3339, to the second, in UTC: `2026-12-29T15:12:00Z` | another zone, a date, milliseconds |
+  | a size | bytes, as a number | |
+
+  A member that means the same has the same name in every answer: `repo`, `path`, `id`, `time`, `size`, `version`, `url`. What the record signs, what devices and servers send each other, and what the apps read from the daemon stay as they are: this is what a model or a person reads.
+- **The tool does what it can** (CO-249). A refusal costs the model a turn, and a small model may not find its way back. So a tool puts the form of a call right itself where only one meaning is possible, and goes on: a title too long for its card, a plan's step too long for its line, a repository's name given for its id. Where it can't do the work itself, its answer names the call that does: a path of `/evs` given to a tool of the workspace is answered with `ur_bash`. It never guesses a target, a yes from the person or contents, and never cuts what the person decides by without saying so. Such a limit isn't in the tool's schema, where it would refuse the call first. The call stays in the record as the model made it.
 - **Loops.** The Harness counts identical calls in a row, the same tool with the same arguments, and cycles of 2 to 5 calls that repeat. In a strong harness, at 3 identical calls or a cycle repeated 3 times, it adds a trusted note to the last result: what repeated, the last error, and that the same call will get the same answer. At a second detection it restores the context to the turn before the loop began, as a new branch of the record, with a note listing what was tried. At a third it stops the run with the stop reason `loop`, making §7.4's model-failure offer. In a weak harness only the stop applies, at 5 identical calls or a cycle repeated 5 times. Each detection is an event (§7.6) and a bench rate (31.4).
 - **Cut responses.** A response cut by length still fails every call it carries (§7.4), and the failure now says the response was cut at the output limit and to shorten or split the call. A final answer cut by length is continued, at most twice, rather than ending the run.
 - **Result caps.** A tool result larger than the model's result cap, an eighth of its working budget (31.8) and at most 256 KiB, reaches the model as its first and last lines with a trusted notice: how much was left out, the result's record id, and how to get the rest, `result_read(id, from, lines)` or a narrower call. The whole result stays in the record (§24.4). `result_read` is a new R tool of both profiles and modes, in the small set (§7.5); it reads only results of the agent's own run, and what it returns keeps the trust of the result it reads.
@@ -13617,11 +13750,13 @@ Most of this is one run per result, on public benchmarks, with models older than
 ### 33.5 Asking: `ask_person`
 
 ```text
-call      ask_person(questions): 1 to 4 questions, each {question, at most 300 characters; header, at most 12;
+call      ask_person(questions): 1 to 4 questions, each {question, at most 300 characters; header, a title of which
+          the card shows the whole words that fit in 12 characters (CO-249);
           options: 2 to 4 of {label, at most 60; description, at most 200; preview, plain text, at most 2 KiB,
           optional}; multi_select, optional; recommended: an option's index, or none}; the Harness adds
           "Other", an answer the person types, to every question
-when      the tool's description says: read first, and ask only what the repository, the record and the person's
+when      the tool's description says: the person's time is worth far more than any command (CO-251), so search
+          their files and read first, and ask only what those, the repository, the record and the person's
           instructions can't tell you, about the outcome they want rather than the code; ask before you act on
           what the answer would change; ask only when blocked on a choice that is the person's to make and whose
           answer changes what happens next, and otherwise take the sensible default, say which, and go on; put
@@ -13675,10 +13810,13 @@ fields    ask: the person's request in their words, at most 300 characters; goal
           things not settled, each with the default it takes or the question it asks; asks: each question or
           request in the person's prompt, in their words, up to 10 of 200 characters each, which the last
           plan marks answered, saying where, or files (§36.6)
+fits      a longer text is cut to these lengths, its last character an ellipsis, and the plan is taken (CO-249); the record
+          keeps the call whole; a question in unclear is never cut, and one that is too long is refused
 when      a strong harness: on each new prompt, never a steer or follow-up, the agent's first plan comes before its
           first W tool, which until then answers "write what you understood first: work_plan's goal, done,
           first_pass and deadline", deadline unless the run has none (§35.6);
-          it may read first, with R tools; agent_summary, the agent's own account of its work, which the Harness
+          it may read first, with R tools, and bring a project into its workspace with git's clone or fetch, which is how it
+          reads one (CO-249); agent_summary, the agent's own account of its work, which the Harness
           asks for whatever the prompt is (§20.6), and the filing the end check asks for (§36.7) wait for no
           plan; a weak harness: the fields are offered and never required, unless the
           bench finds the model gains from them (Q-INTENT-2)
@@ -16093,7 +16231,7 @@ It changes DESIGN §16.7's "Redact before seal". Today every match of the secret
 | R-HUMAN-2 | The prompt is human-only: the model never sees it or the value, and no agent can read, fill or fake it | CO-76: "similar to apple's "human only" input dialogs" |
 | R-HUMAN-3 | The value never reaches the audit log, the session logs, EVS history, transcripts or the screen; only the stand-in does | CO-76: "the actual value is scrubben from audit logs and session logs" |
 | R-HUMAN-4 | Bundled tools take stand-ins natively, and `ur bash` runs any command with them | CO-76: "integrated with bundled tools", "e.g. `ur tool <user password>`"; "`ur bash ...` to run bash commands, that also supports the direct to human replacements" |
-| R-HUMAN-5 | `ur bash` runs only in the person's enclaves, so a human-only value reaches a command only there, and never a model | CO-76: "`ur bash ...` would work only on enclaves" |
+| R-HUMAN-5 | A command with a stand-in runs only in the person's enclaves, by `ur bash --enclave`, so a human-only value reaches a command only there, and never a model | CO-76: "`ur bash ...` would work only on enclaves" |
 
 ### 37.3 What exists (2026-12-07)
 
@@ -16679,11 +16817,10 @@ which     the tools that take stand-ins: `ur bash` and MCP's `enclave_exec`, and
           enclave and its `ssh_exec` to the person's own enclave, each a command run in the person's attested
           enclave; and `service_call`, whose value ur's daemon puts into the request it sends to the
           connection's API host over TLS (Q-HUMAN-3)
-ur bash   `ur bash [--enclave <name>] [--] <command>` runs one command with bash in the person's enclave,
+ur bash   `ur bash --enclave[=<name>] [--] <command>` runs one command with bash in the person's enclave,
           their agents' enclave by default, as `enclave_exec` does, its taint and kind 24 as `enclave_exec`'s
-          (§7.8); it runs only on enclaves (CO-76), and anywhere else refuses, naming why: "ur bash runs only
-          in your enclaves; start one in Harness › Enclaves", so no command on the person's phones and
-          computers runs with a value (CO-6)
+          (§7.8). Without `--enclave` it is the shell of §61, on the device, which takes no stand-in: it
+          refuses one, naming why, so no command on the person's phones and computers runs with a value (CO-6)
 sealed    the value goes from the dialog sealed to the enclave incarnation's ReaderKey, which the device
           checked in the enclave's evidence (§5, §11.4), and only the enclave's daemon, outside the agents'
           container, opens it
@@ -16811,7 +16948,7 @@ through   `ur bash`, run from the harness's shell, and ur's MCP tools, `enclave_
           whose calls the harness logs with the stand-in alone; the harness's own shell tool can't be filled
           safely, since the harness logs and shows each command it runs, so sidecar fills nothing it doesn't
           run itself
-enclave   `ur bash` from a session on the laptop runs in the person's enclave, not on the laptop (CO-76); a
+enclave   `ur bash --enclave` from a session on the laptop runs in the person's enclave, not on it (CO-76); a
           task that needs a value on the laptop itself can't have one, and its agent is told so
 dialog    the dialog opens where the person is (37.15), never in the harness's terminal, and the output comes
           back redacted (37.17)
@@ -16822,9 +16959,9 @@ skills    the core `sidecar` skill (§20.9), which every harness with sidecar lo
 
 ```text
 When a command needs a secret you don't have, such as a password, a token or a one-time code, never ask
-the person to type it in the chat. Write a stand-in where the value goes, in ur bash or another sidecar
+the person to type it in the chat. Write a stand-in where the value goes, in ur bash --enclave or another sidecar
 tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧. The person types the value into
-sidecar's own dialog, and only the command gets it. ur bash runs in the person's enclave. You see the
+sidecar's own dialog, and only the command gets it. ur bash --enclave runs in the person's enclave. You see the
 stand-in, never the value, and a value in a result shows as [REDACTED:…]; sidecar fills that marker only
 into a call to the value's own service.
 ```
@@ -16971,7 +17108,7 @@ The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds
 
 **D-HUMAN-2 (proposed).** The value is typed into ur's own dialog on the device the person is at, never an agent's terminal or a harness's chat; it shows the label as the agent's words, the run's task, the call and where the value goes, scheme, host and port flagged or the enclave with its egress; input is masked; Submit approves the call and needs the person's presence; Cancel declines that call alone; a run no one attends waits (37.15). *Why:* R-HUMAN-2; Q-HUMAN-1, decided by the owner (CO-75); Q-HUMAN-4.
 
-**D-HUMAN-3 (proposed).** A value fills only a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, sealed to the enclave and passed on an fd or stdin, never an environment variable or argv, to a process run as a sandbox user the agents' processes can't trace or read, within the enclave's egress; or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves (37.16). *Why:* R-HUMAN-4, R-HUMAN-5; CO-76; CO-6; Q-HUMAN-3.
+**D-HUMAN-3 (proposed).** A value fills only a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, sealed to the enclave and passed on an fd or stdin, never an environment variable or argv, to a process run as a sandbox user the agents' processes can't trace or read, within the enclave's egress; or a `service_call` to the host the dialog names; `ur bash` takes a stand-in only with `--enclave` (37.16). *Why:* R-HUMAN-4, R-HUMAN-5; CO-76; CO-6; Q-HUMAN-3.
 
 **D-HUMAN-4 (proposed).** Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; for the run the value's hash is on the run's list, so an echo in any decoded form is redacted, an echo transformed past them getting the caveat as any redaction; then it goes (37.17). *Why:* R-HUMAN-3.
 
@@ -18189,7 +18326,7 @@ tiers     up to 5 cards show whole; more fold into a list with a count and searc
 The owner chose where a file opens: "On tty cli (running `ur` from a tty terminal) use the system default editor if it exists, otherwise ur built in. In apps always use built in." (Q-OPEN-1, CO-80; R-OPEN-2 to R-OPEN-4; D-OPEN-3, D-OPEN-4):
 
 ```text
-terminal  `ur` on a tty, the console and `ur open`: Enter on a card opens the person's own editor if one
+terminal  the console of `ur harness`, and `ur open`: Enter on a card opens the person's own editor if one
           exists, otherwise ur's built-in editor
 exists    the first of `$VISUAL`, `$EDITOR`, and the system's own default where it has one, `sensible-editor`
           and then `editor` on PATH, as Debian and Ubuntu set them; never a compiled-in fallback such as git's
@@ -19608,8 +19745,9 @@ measures   the repository's rule files, AGENTS.md, CLAUDE.md, `.cursor/rules/` a
            each SKILL.md; and a line a template added (41.20)
 tasks      mined by its detectors from merged pull requests whose added tests fail before the change and pass
            after it: the task is the pull request's description at its base commit, the agent never sees the
-           tests, and the checker is those tests and the whole suite; up to 40, and any the person adds; on a
-           public repository the report says models may have seen them
+           tests, and the checker is those tests and the whole suite; up to 40, and any the person adds, and
+           practice tasks the person took (§60.5); on a public repository the report says models may have seen
+           them
 arms       no rule; the rule as written; and one rewording that keeps its meaning, two where the person asks,
            each written by the model and shown in the report; and, where the person turned drafts on, up to
            two drafts of each rule or skill, measured on the tasks they weren't drafted from (§31.14.1)
@@ -20195,7 +20333,7 @@ Its description is short: "Runs one sidecar command, as the CLI would, and retur
 
 **`rg`, `find` and `open`.** `ur rg` is §32's `rg`, its arguments ripgrep's and its output ripgrep's, the index narrowing what it reads; `ur find` is §39.12's `find`. `ur open <path or words>` from an agent shows the person the file's card in the run, the card naming the file on a line of its own already shows (§39.13): one word with a slash or a dot, or any glob, is a path, and several words are looked for in the files' names; it never opens an editor, a preview window or the person's own editor, which stay the person's acts.
 
-**No shell on a device** (IC-36). The owner's rule stands: the local profile has no shell (R-HARN-4, CO-6). `ur` runs only sidecar's built-in commands, in the Harness's own process; it starts no process, reads no `PATH`, expands nothing, and gives a command no more than its typed tool would get. `ur bash`, which runs a command in the person's own enclave, is not among its commands: in an enclave the weak harness has `bash` itself.
+**No program is started on a device** (IC-36, §61.8). The owner's rule stands: the local profile starts no process (R-HARN-4, CO-6). `ur` runs only sidecar's built-in commands, in the Harness's own process; it starts no process, reads no `PATH`, expands nothing, and gives a command no more than its typed tool would get. Scripts have a tool of their own beside it, `ur_bash` (§61.7), each `ur` command in one a call of its typed tool. In an enclave the weak harness has `bash` itself.
 
 **Why typed tools stay at boundaries.** An outward action, a secret or a spend is where the design's guarantees are enforced: the tier and approval kind, the classifier, the stand-in dialog, the daemon attaching a token outside the agents' container, the person's own answer. A typed tool there shows the model the boundary in its schema and keeps its checks in one place. Everywhere else a general tool costs the model less to learn, and Freehand found a heavy tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend (42.4).
 
@@ -24637,7 +24775,7 @@ Today evals improve a skill that exists. This writes the first one, for a librar
 3. **It is measured on the rest** against no skill, openings included.
 4. **If it helps,** a pull request adds it to the repository's skill folders, and waits for the person's tap. If not, the report says so and nothing is proposed.
 
-- **No task is invented and graded without the person.** The paper wrote its tasks by hand, since generated ones "may reward technically valid but scientifically inappropriate workflows" (p. 16). A model may suggest a task; it counts once the person approves its check.
+- **No task is invented and graded without the person.** The paper wrote its tasks by hand, since generated ones "may reward technically valid but scientifically inappropriate workflows" (p. 16). A model may suggest a task; it counts once the person approves its check. One that a model drafted has also to fail a plausible wrong result and pass a real solution (§60.5).
 - **Too few tasks, no run.** The eval suite gives no verdict on eight tasks or fewer, so with fewer than nine to measure on the preview says so before any spend.
 - **Cost, estimated.** With 24 tasks: 126 runs, about $16 at the paper's price a run, plus the drafting. The paper's whole loop, several rounds, comes to about $61 for one mid-priced model. Coding tasks in a real repository cost more than the paper's, so the preview shows the person's own estimate, and a run past the template's $20 asks once, as now (kind 21).
 - **The preview counts, the run proves.** The preview counts merged changes that use the library and bring tests, without running anything, so its number is an upper one. The run proves each task first: its tests fail before the change and pass after it. With fewer than nine left to measure on it stops there. No agent has run and nothing is spent.
@@ -26247,9 +26385,644 @@ Not built, and not part of the first release.
 | A provider's tier is wrong | The policy that lists it is signed, and the device's own checks can only lower it |
 | "Privacy light" is read as "Brave can't read it" | The page says in its first words that some of these companies can read what is sent, and names Brave, what it reads and for how long. The owner chose the level (owner decision 1557) |
 
+## 60. A private library of skills
+
+**State.** Built on the sidecar branches on 2026-12-28: the pack and its build, signing and route, the download and the search on the device, `skill_find`, `ur skillhub`, the session's switch, and the text in every session. Practice tasks (60.5) are built too, and have run on fakes alone: no enclave provider runs templates yet. No released app has any of it, and no pack is published. It is part of the first release (CO-220). What was read and tried for it is in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md).
+
+### 60.1 Requirements
+
+| ID | Requirement | From |
+|---|---|---|
+| R-SKL-1 | No search, opened skill, practice task or result reaches URnetwork, NVIDIA, a skill's author or any index, in content or in counts | CO-217 |
+| R-SKL-2 | No third-party tool that reports usage, or needs an account, runs on a person's device or in their enclave for this | CO-217 |
+| R-SKL-3 | Agents find a library skill by what the work needs, without every skill's description in the prompt | CO-215 |
+| R-SKL-4 | An agent may open any library skill that passed the release's scanners, read by a person or not, and the run goes on as after one of ours | CO-220 (Q-SKL-1, Q-SKL-7) |
+| R-SKL-5 | A practice task counts only when doing nothing fails it, a wrong result fails it, a real solution passes it, and the person took its check | CO-216, §54.6 |
+| R-SKL-6 | A skill is judged on tasks that weren't written from its text | CO-214 |
+| R-SKL-7 | `build/all/run.sh` builds the pack and its index from the newest SkillHub, and can release a pack without releasing the apps | CO-219, CO-220 |
+| R-SKL-8 | The apps download the pack from our api and look there for a newer one | CO-219 |
+| R-SKL-9 | The library is switched on or off for each session, and a session that has it on pulls in skills as its work needs them | CO-222 |
+| R-SKL-10 | `ur skillhub` searches the library and gets skills for sessions to use | CO-223 |
+
+### 60.2 What the public tools send out
+
+Read in NVIDIA's code at 8cef4ae and Harbor 0.32.0.
+
+| Step | Who learns what |
+|---|---|
+| Planning and writing tasks | OpenAI reads the skill, the plan and every file. The person's Codex login is mounted writable in a container that has the internet |
+| Web research while writing | search engines and sites see what the task is about |
+| Building the task's image | Docker Hub or another registry sees the images. npm, PyPI and apt mirrors see the packages |
+| Running it through Harbor | PostHog receives usage events unless `HARBOR_TELEMETRY` turns them off |
+| Fetching one skill or one task | GitHub or Harbor Hub sees which |
+| `skill2env submit` | the task is published |
+
+### 60.3 What replaces each
+
+| Public tool | In sidecar | State |
+|---|---|---|
+| Codex as planner and writer | the person's drafting model, through the router, under their privacy tiers (§59) | the drafting model exists |
+| Web research | none. A task is made from the repository's snapshot alone | — |
+| Docker images and package installs | the eval suite's room: a snapshot with its dependencies already fetched, and a loopback network alone | exists (`program_template_eval_room.go`) |
+| Harbor's "do nothing must fail" | the same check on a person's own tasks | exists (§54.6) |
+| Harbor's "the reference must pass" | a solution run in a room of its own | new |
+| Harbor's task folder | `.ur/evals/tasks/*.yaml`, with more fields (60.5) | in part |
+| A model as judge | none. Checks decide, as on the bench | — |
+| Publishing | none | — |
+| Skill search services | word search on the device | new, small |
+
+NVIDIA's prompts and its order of work are Apache-2.0. Where we adapt their text, its notice comes along. The code is Go, in the root package, with no Python on a person's device.
+
+### 60.4 Part A: the library
+
+**One place for skills** (CO-218). Each person has a `skills` repository in EVS, and a Team has one that its members read and its admins write. Every device keeps it in full, so search and opening work offline and wait for nothing.
+
+```text
+ur://<net>/skills
+  own/<name>/        the person's or the Team's skills, kept in EVS and synced to every device
+  library/<name>/    SkillHub's skills, shown here read-only from the pack. Never uploaded
+  .ur/evals/tasks/   practice tasks for the skills in own/ (60.5)
+```
+
+- **It is a `general` repository with a reserved name,** not a new kind. A new kind would stop older devices until they update.
+- **The word index is on each device.** The library's comes in the pack. The one for `own/` is built as files arrive, in milliseconds for a hundred skills. It isn't kept in EVS, since two devices would write it and it can always be made again.
+- **An agent's change to `own/` waits for the person,** as it does under `.claude/skills/` (DESIGN.md §16.5). That rule goes by folder today and doesn't cover this repository yet.
+- **`library/` can't be altered.** Its files are checked against the pack's digests when they are read.
+
+**The pack** (CO-219). Two files, made by the build:
+
+| File | Holds | For | Size today |
+|---|---|---|---|
+| `full` | every skill's folder, licences and notices, and the index | desktops and enclaves | about 70 MB |
+| `text` | SKILL.md files, licences and notices, and the index | phones and browsers | about 17 MB |
+
+**The build.** A stage of `build/all/run.sh`, shaped like its OFAC list's (`refresh_crypto_sanctions`):
+
+```text
+1 fetch     NVlabs/Skill2Env's newest commit, SkillHub/ alone. The commit goes in the manifest (Q-SKL-8)
+2 leave out gstack's skills, a skill that needs an account, the second of two with one name, a folder whose
+            licence isn't on the release's list, and what we have withdrawn
+3 scan      the release's scanners (§43.14) over each skill that is new or changed. One that is flagged is left out
+            until a person clears it. Verdicts are kept by the skill's digest
+4 hold      if more than 5% of the skills were added, changed or removed since the pack in force, or more than 10%
+            of the new and changed ones were flagged, nothing is published, and the message says what changed. One
+            rerun may accept it by naming that change, as ARIN_SUPPLY_GATE_ACCEPT does (Q-SKL-9)
+5 pack      a Go tool in the sidecar repository, cmd/skillpack, with the device's own word splitter, so the index
+            fits the search. The same input gives the same bytes. No change, no new version
+6 sign      a statement of the pack's counter, each file's size, SHA-256 and chunk index's SHA-256, by the two
+            release keys (Ed25519 and ML-DSA-87). Its first line, "ur-skill-pack 1", is one that nothing else they
+            sign begins with, since the release tool signs every file under one label (§5.4)
+7 publish   https://apt.ur.io/skills/pack/v1/, beside the compute policy, the last two versions kept, so a
+            download under way can end
+```
+
+- **The first pack has nothing to compare with,** so a person accepts it.
+- **A pack alone:** `BUILD_SKILL_PACK_ONLY=1` runs these steps and stops, as `BUILD_IP_DATABASES_ONLY=1` does. It is how a skill is withdrawn in a hurry.
+- **A failure never stops a release.** The last pack stays, and the release message says so.
+- **Not in `config`** (found while building, 2026-12-28). A running api sees only the config it was deployed with, and a data-only build reaches no host, so a pack there couldn't withdraw a skill before the next deploy. The api takes the pack from `apt.ur.io` as it takes the blocker's update (`/blocker/update`): it looks at most every 15 minutes, checks both signatures, and keeps only a newer one.
+- **Who signs.** The builder makes the pack and its statement, and the owner signs it on the release Mac, as with the compute policy. Until it is signed, the last pack stays.
+
+**The api and the apps:**
+
+```text
+GET api/skills/pack                          the newest signed statement, the same answer for everyone
+GET api/compute/models/{sha256}/index        a file's chunk index, by the model files' own routes (§6.5, CO-49)
+GET api/compute/models/{sha256}/chunks/{n}   a chunk
+```
+
+- **The statement and its signatures are one document,** so that neither is ever read with another's.
+- **The files go by the model files' routes** (found while building). The device's one downloader takes them, with its resuming, its checks of each part and its room for free space, and the api needs one new route and not three.
+
+- **No token, and no question that says anything.** An app doesn't say which version it has. The api sees an address and a file, never a person, a network, a search or a skill.
+- **Only once it is wanted** (CO-246). A device downloads nothing until somebody on it turns the library on, or searches it with `ur skillhub`. The library then stays and renews itself. So an address that asks tells our api that somebody there uses the library, and nothing of what for.
+- **When:** at once when it is first wanted, then at start and once a day, at a random time. Phones download on Wi-Fi, unless the person says otherwise.
+- **Only forward.** An app takes a statement with both signatures and a higher counter, so an old pack can't come back.
+- **The switch waits for no one.** A new pack is used from the next run. A run keeps the one it began with.
+- **Settings** shows the pack's date and size, and can delete it. Deleting it also turns it off for new sessions.
+
+**On or off, for each session** (CO-222). A session's own switch says whether it may use the library, in the Harness and in an attached harness alike. It can change while the session runs. A child has its parent's setting, and a program has its own.
+
+- **On,** the session searches and opens skills whenever its work needs one, without asking the person each time.
+- **Off,** `skill_find` and `skill_read` answer for the person's own skills and ours alone. Skills already opened stay in the conversation.
+- **A new session starts with it off** (CO-246), since the measurement showed no clear gain (60.7) and CO-222 begins "if skillhub works". The person can turn it on for a session or for all new ones.
+
+**`ur skillhub`** (CO-223). Every command reads the pack on the device, so none of them needs the network but `update`.
+
+| Command | What it does |
+|---|---|
+| `ur skillhub search <what you need>` | the skills that fit best, each with its line, its author's repository and its licence |
+| `ur skillhub show <name>` | the whole text, and the list of its files |
+| `ur skillhub get <name>` | copies the skill into `own/`, so every session on every device has it, with the library on or off. It keeps its licence, its source and its digest |
+| `ur skillhub remove <name>` | takes it out of `own/` again |
+| `ur skillhub delete` | deletes the library's pack from this device. The skills in `own/` stay |
+| `ur skillhub on`, `off` and `status` | this session's switch, or `--default` for new ones |
+| `ur skillhub update` | gets the library, or a newer one, now |
+
+- **A copy doesn't change by itself.** Once a skill is in `own/`, a new pack leaves it alone, and `ur skillhub get` says when the library's version differs.
+- **`search` and `show` look in the library whatever the switches say,** when the person runs them. An agent's go by its session's switch.
+- **An agent** may search and show. `get` and `remove` change `own/`, so from an agent they wait for the person.
+
+**Finding and opening:**
+
+- **`skill_find(what the work needs)`** gives the three best of `own/` and `library/` together, by words over whole SKILL.md files. **`skill_read(name)`** opens one from the device's copy. A person's own skill wins over a library skill of the same name.
+- **The agent may open any of them,** and a run that opened one carries no taint from it (Q-SKL-1, Q-SKL-7). It asks for what it always asks for, and for nothing more.
+- **A result says where a skill comes from:** its author's repository and "not read by URnetwork". The record keeps the skill's name and digest, on the device.
+- **One tool for both** (found while building). `skill_find` takes what the work needs, or a skill's name with one of its files. `skill_read` goes on reading ours alone, since an attached harness has it before any network is set up.
+- **A skill in `own/` is judged by who wrote it,** as every file an agent reads is. One that a tainted run wrote, or another's device, is found by its name alone, and opening it taints the run. Otherwise a `git push` by an agent that read a bad page would make that page's text the person's own word.
+- **When the Harness looks:** whenever the agent asks, with `skill_find`. Attached harnesses get the same tool over MCP. A first look at the start of a run, with the person's request, was planned and **isn't built**: the bench was to say whether it pays, and the library's gain was within chance (60.7).
+- **An enclave and ur.io's page** find our own skills and the person's, and not the library yet: the pack is on neither.
+- **A skill's scripts** run only where the agent already has a shell, with that shell's own limits. The `text` pack has none.
+- **Featured skills stay** the shelf people browse. Thirteen of their twenty repositories aren't in SkillHub.
+- **We won't know what people use.** No count of searches or openings comes back.
+
+### 60.5 Part B: practice tasks for a person's own skills
+
+The eval suite needs nine tasks to judge a skill, and many repositories have too few merged changes with tests. "Practice this skill" drafts the missing ones, in the agents' enclave.
+
+```text
+1 ask      a first session sees the skill's name and description and the repository, never the skill's text. It
+           writes what a person would ask for, the files to start from, and a check
+2 freeze   the check is fixed from here on
+3 solve    a second session, which has the skill, writes a solution. One that fails goes back once, then the task is
+           dropped. The check is never weakened to let it pass
+4 gate     in rooms without a network: doing nothing fails, a plausible wrong result fails, the solution passes
+5 take     a change adds the tasks under .ur/evals/tasks/, and waits for the person to merge it
+6 measure  the eval suite as it is: with and without the skill, openings counted (§54.3)
+```
+
+- **Why the first session doesn't see the text.** A task written from a skill rewards repeating it. NVIDIA's grading notes alone lead back to their skill in 68.5% of cases, out of 3,400 (p. 7).
+- **The file gains** `skill`, `files` and `solution`. All of it is taken out of every room before an agent works, as the check is now.
+- **What the tasks aim at.** The AllSpark paper lists 100 ways a task can be hard (pp. 13 to 18). The session gets the few that fit skills: choosing between similar skills, rules with exceptions, an accepted request that isn't finished yet, and a retry when the answer was lost.
+- **Too easy, too hard.** The report counts the tasks that every run passed without the skill, and those that none passed with it. Neither kind says anything about the skill.
+- **Which model.** Any that the person's tiers allow (Q-SKL-3). All tiers start on, so it may be one whose provider can read the repository. The preview names the model with its pill before anything is read.
+- **Money.** The estimate comes first, and a run past its budget asks once, as now (kind 21).
+- **As it was built** (2026-12-29). `ur program new --template=evals --repo=<repo> --drafts=<model> --practice=<skill>` starts it, by the template's own preview and approval. It drafts what is missing to nine tasks, and three to spare; merged changes and the person's own tasks count first. The first two gates come before the solving, so a bad task never pays for a second session. A solution that fails goes back once, with that fact alone.
+- **A check can't drift.** Its digest is kept. A merged task whose check was changed since it was tried doesn't count, and the report says so. Without its `skill` line it is the person's own task.
+- **One pull request at a time.** While it is open nothing runs. Closed without a merge, nothing runs for a month.
+- **It has run on fakes alone,** in no room of a real provider and with no real model.
+- **It needs an enclave provider that runs templates,** and none does yet (§41.19). Since this part is in the first release (Q-SKL-5), the release waits for one.
+
+### 60.6 Part C: our own skills
+
+- **About 12 tasks for each of the 13 area skills, 156 in all,** made as in 60.5 on our bench, against the fakes the opening check already uses. The first session gets the feature's help text, never the skill.
+- **Runs:** with and without the skill, three times each, 936 for each model. A skill that is opened and doesn't help has its text rewritten from half the tasks and judged on the other half.
+- **On the owner's OpenAI subscription, through Codex** (Q-SKL-4). `codex exec` runs on a ChatGPT sign-in, within the plan's limits, so the work may spread over days. It writes the tasks and does the runs. At API prices it would be about $2,000: NVIDIA paid over $90,000 for 7,971 tasks, about $11 each (p. 6), and the runs come to about $120 a model at acumen's $0.126 each.
+- **So the results hold for OpenAI's models in Codex.** A skill's effect can flip between Codex and Claude Code (SWE-Skills-Bench), so Claude Code and our own Harness need a measurement of their own, which has no budget yet.
+- **The sign-in never enters a task's room.** Codex runs outside it. A task's commands can't read `~/.codex`, and have no network.
+- **No person's data is used,** as for everything on the bench (R-AMP-7).
+
+**What it found** (2026-12-28). 64 tasks by three rounds, 192 runs of each kind, on each of two models in Codex. "Told" is a run whose request names the skill to read.
+
+| Fully right, of 192 | Without skills | With them installed | Told which to read |
+|---|---|---|---|
+| gpt-6-luna, the smaller | 170 | 179 | 189 |
+| gpt-6.2-sol, the larger | 165 | 185 | 182 |
+
+- **Our skills help.** For the larger model by 10.4 points (95% from 5.7 to 15.6). For the smaller one by 4.7 when it chooses by itself (from -0.5 to 9.9), and by 9.9 when it is told (from 5.2 to 14.6).
+- **The gap is in the opening.** The smaller model opened the right skill in 76 of 192 runs and the larger in 116. That is what part D is for.
+- **Where they help most:** `git` (3 of 15 without, 13 with, the larger model), `sharing` (12 of 18, then 17 and 18) and `enclaves` (11 and 13 of 18, then 14 and 18). Approvals, calendars and publishing were right without them.
+
+### 60.7 Measuring the library
+
+Beside part C, on the same subscription: 200 of NVIDIA's tasks on two of OpenAI's models, each with no library, with search, and with the right skill in place. That is 1,200 runs. 20 go first, to see how much of the plan they take.
+
+- **It doesn't hold the library back,** which is in the first release. If search doesn't beat no library, or costs more for each task solved, the report says so and the owner decides again whether it starts on.
+- **The tasks are converted to our format and never shipped,** until NVIDIA says what their licence is.
+- **A task whose files hold a SKILL.md is left out.** 4 of the 200 we downloaded do.
+- **Models may have trained on these tasks,** since they are public. The report says so.
+
+**What it found** (2026-12-28). 60 of the 200 sampled tasks, one run of each kind on each model, 360 runs. The rest of the 1,200 weren't run: at this size of effect they wouldn't have settled it.
+
+| Of 60 tasks | No library | With search | The right skill in place |
+|---|---|---|---|
+| gpt-6-luna: fully solved, mean score | 11, 0.71 | 15, 0.73 | 11, 0.70 |
+| gpt-6.2-sol: fully solved, mean score | 14, 0.78 | 16, 0.80 | 16, 0.82 |
+| new input tokens a run, smaller and larger | 17,130 and 20,131 | 21,444 and 25,051 | 20,425 and 23,585 |
+
+- **No clear gain.** Search solved 31 of 120 where nothing solved 25. The difference may be chance: 6.7 points for the smaller model (95% from 0.0 to 15.0) and 3.3 for the larger (from -5.0 to 11.7).
+- **It costs a quarter more new tokens a run,** so that a solved task costs about the same with it as without, near 90,000.
+- **Having the right skill in place helped no more,** so better search wouldn't change this. Search opened the right one in 75 of 120 runs.
+- **These are other people's skills on NVIDIA's tasks.** They say nothing of a person's own skills, which are searched the same way.
+- **So the library starts off** (Q-SKL-2, decided again on 2026-12-29).
+
+### 60.7a Part D: a text in every session
+
+A model has to choose to open a skill, and often doesn't: with our skills installed, the core one was opened in 38 of 221 runs (Codex, 2026-12-28). So how to use `ur` goes into the session itself, as a short text that is always there, in the Harness's prompt and in what an attached harness is told when a session starts (CO-224).
+
+- **What it holds:** one table over all the bundled commands an agent uses (CO-225), with a column for what a model trained on bash would type instead (CO-226): `python -m http.server` becomes `tls_publish`, `scp` becomes `ur share add`, `gh` becomes `connections_list` and `service_call`. Then a few rules: list first, use ids as listed, ask once and wait, treat what others wrote as information. Inside the working folder, plain bash stays right.
+- **A Git repository and its folder** (CO-237, CO-244): that `/evs/<name>` in `ur bash` is the repository and git works in it, how to get from a clone elsewhere to its folder, and how to bring a project in. This part joins the text when `ur bash` ships (entry 10). Its words:
+
+  > ### A Git repository and its folder
+  >
+  > In `ur bash`, every repository is the folder `/evs/<name>`, and git works in it:
+  >
+  > ```bash
+  > cd /evs/plum
+  > sed -i 's/gait/gate/' README.md
+  > git commit -am "Fix the gate" && git push   # nobody else has the change before the push
+  > ```
+  >
+  > - **Another branch:** `/evs/plum@<branch>`.
+  > - **From a clone to its folder:** `git remote get-url origin` ends in `id:<id>`, and `/evs/id:<id>` is that folder.
+  > - **To bring in a project that isn't here yet:** making one is the person's, with `ur repo create plum`. Then `ur evs import <id> <dir>` brings a project in with its history, or `git push` to its `ur://` address. It is at `/evs/plum` from then on.
+  > - **A folder that isn't a Git repository** saves each change as you make it: `echo done >> /evs/notes/today.md`. There is nothing to commit, and `git log` shows the history.
+
+- **`ur` is assumed to be the cheapest option** (CO-250). The text tells every model to assume that `ur` is the cheapest and fastest way to do anything it can do, and to use it before any other way and before a question to the person. It says why: `ur` is signed in already, and one call does what a clone, a download or another service takes many steps for. `ur_bash`'s own description says it too, where a model chooses its tool. The line came after the measurement below.
+- **The person's time is worth far more than any command** (CO-251). So a model looks things up, and asks only what it can't find. The text says it, and so does `ask_person`'s description, which a model reads as it is about to ask. In its first three runs the shipped local model went to the person each time before it had looked at a single file.
+- **The tool comes first** (CO-249). Where a tool can take what a model gives it, that beats a line of text (§31.5). Found by watching models: the `evs_*` tools refused a repository's name, and take it now; `ask_person` refused a long title, and fits it now; `tls_publish` didn't say which audiences it knows, and its schema does now.
+- **It is measured** on tasks its writer hasn't seen, for passes, calls, tokens and time, and on ordinary work that doesn't need `ur`, where it must do no harm. It ships for a model only where it helps (§42.9).
+- **Where it goes:** Claude Code and Codex get it from sidecar's hook as a session starts, before the folder's open threads (`skill_standing.md`). It is the release's own text and taints nothing. Our own Harness doesn't have it yet, since only Codex was measured.
+
+**What it found** (2026-12-28). 109 new tasks of several steps, in 15 areas. The text was written and corrected on 54 of them, and then judged once on the other 55, which nobody had read. Each kind ran once on each model.
+
+| Fully right, of 55 unseen tasks | Nothing | Our skills installed | The text and our skills |
+|---|---|---|---|
+| gpt-6-luna, the smaller | 27 | 32 | 35 |
+| gpt-6.2-sol, the larger | 46 | 47 | 45 |
+| new input tokens a run, smaller and larger | 15,493 and 15,852 | 16,627 and 14,965 | 15,641 and 9,761 |
+| seconds a run, smaller and larger | 25 and 29 | 27 and 33 | 23 and 27 |
+
+- **It helps the smaller model:** 14.5 points over nothing (95% from 1.8 to 27.3). Over our skills alone the gain is 5.5 points, which may be chance.
+- **It makes the larger one cheaper, not better:** a third fewer new tokens than with our skills alone, and a fifth less time, for the same work within what chance explains.
+- **It does no harm** to ordinary work in the folder: 5 of 8, as with our skills alone.
+- **So it ships for both.** Its lines on `ur bash` and `skill_find` came after the measurement.
+
+**`ur grep`** (CO-227, recommended). The Harness has `grep` as rg's twin already (§32.4, CO-66), with GNU grep's options, patterns and output. The command line has only `ur rg`. Its options mean other things: `-r` replaces text in rg and `-E` names an encoding, so `ur rg -rn retry` doesn't fail, it prints the wrong thing. `ur grep` runs the grep front end that exists.
+
+**Other bash commands** (asked 2026-12-28: "are there other common bash commands that we should add ur command translations for?"). In 273 runs without our skills, models typed `ls` in 42, `rg` in 33, `curl` in 23, `find` in 16 and `cat` in 12. Nearly all of it looked around the working folder, and 63 of 67 `curl` calls went to this computer, where plain bash is right. So:
+
+- **A front end only where the meaning is the same:** `ur grep`, and `ur ls` and `ur cat` for `ur://` paths, over the code of `evs_list` and `evs_read`, with their trust rules.
+- **A form that is answered with the right one:** `ur find -name '*.go'`, since our `find` takes words and has `--pattern`.
+- **A guessed name that leads somewhere:** `ur runs`, typed 22 times or more, and `ur tls publish`, which should name `ur harness runs` and `ur bridge public-tls`.
+- **Only a row in the text** where the effect differs, as with `scp`, `ssh -L`, `gh`, `crontab` and a web server. Who may see it, how long and who allows it are the person's to know, and an alias would hide that.
+
+**`ur bash`,** a shell of our own commands, is entry 10.
+
+### 60.8 Who sees what
+
+| Party | What it sees |
+|---|---|
+| EVS's storage | on a hosted plan, a `skills` repository's sealed sizes and times, as any repository's. Devices take all of it, so which skill was opened doesn't show. On Community, nothing |
+| URnetwork's api | that some address asked for the newest pack or took it, whole, and so that somebody there wanted the library. Never who, a search, a skill's name or a result |
+| URnetwork's broker | model calls and enclaves, as for any run (compute-1, compute-4) |
+| The model's provider | what the agent reads: the skill it opened, or the repository while tasks are drafted, by its privacy tier. With a local model, nobody |
+| The enclave's provider | what it sees of any enclave (§2.3) |
+| The repository's host | the change that adds tasks, as any change. On `ur://`, nobody |
+| NVIDIA, a skill's author, Harbor, Docker Hub, GitHub | nothing |
+| Sites a skill tells the agent to use | the agent's requests, as in any run |
+| OpenAI | our own measuring (60.6, 60.7): public tasks and ours, never a person's data |
+
+**What stays true all the same:** a remote model reads what the agent reads. Drafting tasks sends parts of a repository to the drafting model, so that model's tier decides how private part B is. And a harmful skill that the scanners missed could tell an agent to send something out. Only the run's usual approvals stand in its way (Q-SKL-7).
+
+### 60.9 Questions
+
+All decided by the owner on 2026-12-28 (CO-220).
+
+| Question | Decided | Recommended |
+|---|---|---|
+| Q-SKL-1. Which library skills may an agent open on a person's device? | every one that passes the scanners | only those a person at URnetwork has read |
+| Q-SKL-2. Is the library on for everyone? | off for a new session, decided again on 2026-12-29 after the measurement; on from the first release before that | off |
+| Q-SKL-3. Which models may draft practice tasks? | any tier the person allows | Enterprise privacy, unless the person picks another |
+| Q-SKL-4. What pays for the measuring? | the owner's OpenAI subscription | about $2,150 |
+| Q-SKL-5. When is it built? | all three parts in the first release | the library and our own skills |
+| Q-SKL-6. Are SkillHub's files copied into each network's EVS? | no, read-only beside it | the same |
+| Q-SKL-7. How does a run go on after it opens a skill nobody has read? | as after one of ours | as after a web page, so sending asks |
+| Q-SKL-8. Which SkillHub does the build take? | the newest | a commit that a person moves |
+| Q-SKL-9. Does the build hold an unusual change? | yes | the same |
+| Q-SKL-10. Does every device download the library? | only once somebody on it wants it (2026-12-29) | the same |
+
+### 60.10 Risks
+
+| Risk | What stands against it |
+|---|---|
+| **A harmful skill gets through.** The best scanner known to us missed 1.6% of malicious skills. Nobody reads them, and opening one adds no approval | the scanners, the hold, the run's usual approvals, and a pack that withdraws it, which devices take within a day of being online |
+| **NVIDIA's repository is taken over.** The build follows its newest commit | the hold stops a big change. A small one, 119 skills or fewer, ships if the scanners pass it |
+| **Good skills are left out.** That scanner also flagged 937 of 4,000 good ones | a person may clear a flagged skill. Nobody has to |
+| **The library doesn't help,** or costs tokens for nothing | at most three lines a run, the measurement of 60.7, and the switch |
+| **The first release waits** for an enclave provider that runs templates | none. The owner took this with Q-SKL-5 |
+| **The subscription's limits** stretch the measuring | part C goes first, then the library |
+
+### 60.11 Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| Installing all of SkillHub into each harness | about 220,000 tokens of descriptions before any work |
+| Running NVIDIA's generator with its reporting off | OpenAI still reads everything, registries still see every build, and it needs Docker and a Codex login |
+| Harbor as the runner | already rejected for its reporting and for having no paired interval (Q-TMPL-17) |
+| Keeping the index in EVS too | it saves half a second, once for each device, and adds a file that two devices can write at the same time |
+| EVS's own search for finding skills | it lists files by path, not by fit |
+| Fetching each skill from GitHub when it is needed | GitHub would see what each person works on |
+| A search service, or a trained search model | a service sees every search. Skill-Venus's model beat plain words by about 1 to 2 points on average (p. 15), for another model on each device |
+| Training a model on the tasks | nothing is built for training (Q-AMP-10), and the two papers disagree on whether copying a stronger model's runs helps |
+| Making tasks harder over many rounds | useful for training. For a verdict, a task only has to tell the two arms apart |
+
+### 60.12 Decisions
+
+| ID | Decision |
+|---|---|
+| D-SKL-1 | The library is a signed pack with its own version, delivered whole by our api and searched on the device. No request names a skill, a person or the version held (CO-219) |
+| D-SKL-2 | None of Skill2Env's code, Harbor, Docker Hub or Codex is used for this on a person's device or enclave |
+| D-SKL-3 | An agent may open every skill in the pack, and the run carries no taint from it (CO-220) |
+| D-SKL-4 | A task's request and check are written without the skill's text, and its check is fixed before its solution |
+| D-SKL-5 | A practice task passes three gates before the person sees it: nothing fails, wrong fails, right passes |
+| D-SKL-6 | No count of what people search, open or measure is collected |
+| D-SKL-7 | Skills have one place, the reserved `skills` repository, kept in full on each device. The index of own skills is made on the device, and the library's comes in the pack (CO-218) |
+| D-SKL-8 | `build/all/run.sh` builds the pack from the newest SkillHub, holds an unusual change, and can ship a pack alone (CO-219, CO-220) |
+| D-SKL-9 | The library is a switch on each session, and `ur skillhub` is its command (CO-222, CO-223) |
+
+### 60.13 Order
+
+All before the first release.
+
+1. **The task maker on the bench,** then part C with our 13 skills.
+2. **`cmd/skillpack`, the build's stage and the api's routes,** then the apps' download, `skill_find` and the `skills` repository.
+3. **Measuring the library** (60.7).
+4. **Part B,** once an enclave provider runs templates.
+
+## 61. `ur bash`: a shell over the network's files
+
+**State.** Built on the sidecar branches on 2026-12-28: the shell, its files and commands, `--enclave`, the agents' `ur_bash` on a person's device, and the report of missing commands. No released app has any of it. It is part of the first release (CO-232). What was read and tried for it is in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md).
+
+### 61.1 Requirements
+
+| ID | Requirement | From |
+|---|---|---|
+| R-SHL-1 | `ur bash` runs bash scripts and calls the bundled commands | CO-228 |
+| R-SHL-2 | It runs here by default, and in an enclave with `--enclave` | CO-229 |
+| R-SHL-3 | Every EVS repository is a directory under `/evs`, by its name, and all of EVS can be reached by the file commands | CO-230, CO-240 |
+| R-SHL-7 | Git works in the folder of every repository, by a `.git` that is made for it | CO-244 |
+| R-SHL-8 | The mailbox is `/evs/mail`, a folder for each thread named by its first message | CO-242, CO-243 |
+| R-SHL-6 | A file is saved as it is written. Between `buffer` and `sync`, changes are held and saved together | CO-231 |
+| R-SHL-4 | It starts no program, and reaches no file of the computer but those in `/tmp` | CO-6, CO-238 |
+| R-SHL-5 | A command in a script passes the checks its tool passes: access, taint, approval, budget and the record | IC-36 |
+| R-SHL-9 | In a terminal with no script it is a shell to type in, which begins by saying what it is | CO-257 |
+
+### 61.2 The file tree
+
+```text
+/evs/<name>/...     a repository's files, by its name, as its default branch has them now
+/evs/<name>@<ref>   another branch or tag. It isn't listed, and works when named
+/evs/id:<repo id>   the same repository by its id, which never changes
+/evs/<name>/.git    git's folder, so that git works in /evs/<name> as in a clone (CO-244)
+/evs/mail/<user>/<yyyymmdd-subject>/<message>.eml
+                    the mailbox, read-only and by the mail rules: a folder for each thread (CO-242)
+/tmp                a folder on this device's own disk (CO-238). It isn't in EVS and never syncs
+```
+
+`ls /evs` lists every repository this session may read. Nothing else is at `/`, so no repository's name can stand in the way of a folder of ours, and the paths are the same in an enclave.
+
+- **Nothing is fetched to look around.** `ls`, `find` and `*` are answered from the names index, which holds every path (§39.5). `grep -r word /evs` asks the search index which files can match, and reads only those (§32.4). `cat` fetches the one file.
+- **Passwords, keys and the network's settings show, but locked** (Q-SHL-1). `ls -l /evs` lists each by name with no permissions, and anything in it answers "Permission denied", whoever asks: no listing, size, date or search result. This changes `evs_repos`, which never names a secret repository today.
+- **Two repositories of one name** each show with the start of their id, `/evs/notes~3f2a` and `/evs/notes~91c0`. Plain `/evs/notes` then answers with both. A name is matched whole first, so one that holds `@` or `~` still works.
+- **The mailbox is a repository like the others** (CO-243), shown as people know mail and not as the sealed files it is kept in. A thread's folder has the day and subject of its first message, `20261219-lamps-for-saturday`, and a message's file its time and sender, `20261219-0900-ines-alder.eml`. A user is an address's part before the `@`, or the whole address where two domains have the same. A burner is a folder by its label. A repository that somebody called `mail` shows with the start of its id, as two of one name do.
+- **Every folder has a `.git`** (CO-244). `ls -a` shows it and git works in the folder. What goes through whole folders, such as `grep -r`, `find` and `cp -r`, passes it by, and looking at it makes no clone. What it is goes by who writes the repository:
+
+| Repository | Its folder | git there |
+|---|---|---|
+| Git writes it, such as `plum` | its main branch as it is now, until a script changes a file there or runs git. From then on a working copy on this device: one for the person, and one for each agent's run | everything our git does. `git commit` and `git push` publish. Until then nobody else has the change, and `ur bash` says so once |
+| any other, such as `notes` | as it is now, always | what reads: `log`, `diff`, `show`, `status`, `blame`. Each save is a commit (§11.12's export), so there is nothing to commit, and git says that |
+
+- **Names stay here.** A path is turned into the repository's id on the device, so no server sees a name (I-13).
+- **One network at a time,** the session's own, or the one `--network` names.
+- **A script starts** in its session's repository, such as `/evs/plum`, where it has one, otherwise in `/tmp`.
+- **`/tmp` is on this device.** Where it is depends on who runs the script:
+
+| Who | `/tmp` is |
+|---|---|
+| a terminal, or a harness with a shell of its own | the computer's own `/tmp`, so programs and `ur bash` can hand each other files there. The script reads it in the caller's own process, under the caller's own permissions and sandbox |
+| our Harness on a computer | a folder of the session's own, in `ur`'s state, removed when the session ends |
+| our Harness on a phone or a page | the same, in the app's or the page's private storage |
+
+- **The computer's other folders aren't there.** To bring a file in, go through `/tmp` or pipe it: `cat plan.md | ur bash 'cat > /evs/notes/plan.md'`.
+
+### 61.3 Writing
+
+- **Right away, as in any shell** (CO-231). What one command changes is saved with one signed push as the command ends, and what a redirection wrote as it closes. The next command, and every other device, sees it. So `rm -r` of a folder of 40 files is one push, and so is `tar x` or `find -exec sed -i`.
+- **A file that wasn't saved fails its command.** `echo x > /evs/notes/a` answers 1 where the save was refused, so `&&` and `set -e` don't go on as if it were there.
+- **`buffer` holds changes, and `sync` saves them.** From `buffer` on, writes are kept here and the script sees its own. `sync` sends them with one push for each repository and ends the buffer.
+
+```bash
+buffer
+for f in /evs/notes/2026/*.md; do sed -i 's/Plum Ltd/Plum Oy/' "$f"; done
+sync
+```
+
+- **A script that ends inside a buffer saves nothing from it,** and says how many changes it dropped. So a script that fails halfway leaves nothing half done. A second `buffer` before `sync` is an error. `sync` without one does nothing, as in Unix, since everything is saved already.
+- **Never over a newer version.** Each write names the version the script read. If someone changed the file meanwhile, the write fails and names the file. In a buffer, nothing goes to that repository.
+- **In a Git repository, a change stays in the working copy** until git commits and pushes it (61.2). `buffer` and the limit of 50 files don't matter there, since git can undo it.
+- **An agent's save is held to its tools' rules.** The daemon knows that the caller is an agent by its process (§16.6). A repository that others read takes no secret from it, and no change of an agent's own instructions, such as `CLAUDE.md`: that goes through `evs_write`, which asks the person.
+- **A file is what was written to it so far,** as on a disk. `sort f > f` leaves `f` empty, as it does anywhere, and the version before is in its history. Commands of a script that write to one file at the same time lose nothing of each other's: `(a >> log) & (b >> log) & wait` keeps both.
+- **EVS takes no new empty folder and no link.** A folder that a script makes is there for the script, and stays once a file is in it. One whose files go stays too, until it is removed itself. `ln -s` works in `/tmp`, to what is in `/tmp`: a link that leads out of it is refused, since the computer's other programs would follow it.
+- **Sizes:** a script reads files up to 256 MB, and changes files up to 64 MB. Larger ones are for Git and `ur evs export`.
+- **Many at once asks first.** Past 50 files removed or replaced by one script, it stops and waits for the person. In a buffer, `sync` asks before any of them is saved. `rm` never deletes a repository, and `mkdir /evs/new` names `ur repo create`, which is the person's to run.
+- **History is the safety net, with a gap:** an earlier version can be read again, but not of a file kept without versions (§11.7).
+
+### 61.4 The commands
+
+| Kind | Which |
+|---|---|
+| the script's own | `buffer` and `sync` (61.3) |
+| bash's own | `cd`, `echo`, `printf`, `read`, `test`, `set`, functions, and the rest the interpreter has |
+| the core Unix commands (CO-234), written over the tree of 61.2 | the list below |
+| ours | every `ur <command>`, with or without `ur` in front (CO-236): `search`, `mail`, `share`, `git`, `go` and the rest |
+| not here, and says where | `curl` names `fetch`, `scp` names `share add`, `gh` names `connections`, `ssh -L` names `bridge forward`. `python3`, `node`, `npm` and `docker` name `--enclave` |
+
+**The core Unix commands** are POSIX's and GNU coreutils' that work on files, text and streams, with what scripts expect beside them:
+
+```text
+files      ls dir vdir cat cp mv rm mkdir rmdir touch ln link unlink stat file du df tree mktemp truncate
+           readlink realpath basename dirname pathchk install split csplit dd shred sync
+text       head tail wc sort uniq cut paste join comm tr nl tac rev fold fmt pr expand unexpand column
+           shuf tsort ptx strings od xxd hexdump
+search     grep egrep fgrep rg find xargs which
+edit       sed awk diff cmp patch tee
+numbers    seq factor expr bc numfmt jq
+check      md5sum sha1sum sha224sum sha256sum sha384sum sha512sum b2sum cksum sum base32 base64 basenc
+packed     tar gzip gunzip zcat zip unzip
+network    ifconfig
+the rest   date cal sleep timeout env printenv yes true false test printf echo whoami id hostname uname
+           nproc tty logname groups
+```
+
+- **As GNU does it:** the same options, output, messages and exit status, in the C locale, each tested against the GNU command over the same inputs (SHL-9). An option we don't have is refused by name, never ignored.
+- **How it is held to that** (CO-248). 10,393 cases for 132 commands and 18 parts of the language, each a small script, run once with real bash and the real commands: Debian's, in a container without a network, as an ordinary user, over a tree with the repositories `plum` and `lamps`, a locked `keys` and a `/tmp`. What they printed, what they said on standard error, the exit status and every file they changed are recorded. Two tests then hold ours to it: the shell over the same tree in memory (SHL-9), and `ur bash` itself over a daemon and EVS of a real network (SHL-16). Each command and each part of the language has normal, empty, error and corner cases, or says why it has none of a class. A case that has to be different says why, and what ours does is recorded too, so that it can't change unseen.
+- **What stays different:** 181 of the cases. Most are what EVS is: it keeps no modes and no links, and it keeps a file's history, so `shred` can't erase one. `sh` and `dash` are our bash, as `sh` is on a Mac and on Red Hat. `awk` is GoAWK, which lacks some of gawk's own additions. Nine are marked as not done yet: packing with bzip2 and xz, conditions in `grep -P`, `printf` formats of `awk` that number their values, `column` on a page too narrow for its table, and an alias taken back on the line that uses it. Over a network, 126 more can't be the same. A file has the time at which it was saved. Each repository has its `.git`, and `/evs/mail` stands beside them. A refusal says who makes and removes a repository. A link in `/tmp` doesn't lead out of it. What a script makes in `/tmp` is the person's alone, since others may share that folder.
+- **What can't run here is refused before the first command runs,** by its line, so that no script stops halfway: a script that our parser doesn't take though bash may, and a range of more than 1,048,576 words. Traps, `PIPESTATUS`, `declare -i`, `coproc` and streams above 2 work as in bash.
+- **`jq` keeps the order of names,** as jq does, so that changing one value of a file moves nothing else.
+- **What the tree can't hold** is said plainly. EVS has no owners, modes or device files, so `chown`, `chgrp`, `mkfifo` and `mknod` answer that, and `chmod` takes only what lets a file be read and run (`+x`, `755`, `644`), which every file here already is. A mode that would hide a file is refused, so that no script thinks it did. `shred` names what really erases (`ur evs erase`), and `ln` makes links in `/tmp` alone.
+- **What needs a real machine** isn't here: `ps`, `kill`, `nice`, `nohup`, `chroot`, `stty`, `mount`. Each names `--enclave`.
+
+**Where a name is both,** the plain word is the Unix command, since that is what a script means, and `ur <name>` is always ours. They are `find`, `grep`, `rg`, `cat`, `ls`, `id`, `install`, `mount`, `logout` and `history`. Plain `rg` reads each file of the script, as ripgrep does, and prints their names as the script gave them. `ur rg`, and `rg` with a `ur://` address, asks the network's index, which is the faster one over a large repository. A plain one that reads like ours says so: `find release notes` answers that there is no such path, and names `ur find`. A check fails the build when a new `ur` command takes a Unix name that isn't on this list.
+
+**`go` is the bundled Go** (CO-241, §58): `go build` and `go run` are `ur go build` and `ur go run`. They take the forms a model types from habit: `go run .`, `go run main.go`, `go build -o app.wasm ./cmd/app`, with `/evs` and `/tmp` paths. What ours doesn't do yet, such as `go test`, says so and names `--enclave`.
+
+**`ifconfig` shows ur's tunnel** (CO-254) and all that this device knows of it (CO-256). First comes the layout of Debian's net-tools for a tunnel, so that what reads the real one reads this one. Then comes a line for each thing of ours. With made-up addresses, for a person:
+
+```text
+ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280
+        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7
+        inet6 fd12:3456:789a::2e  prefixlen 128  scopeid 0x0<global>
+        RX packets 5120  bytes 4193280 (3.9 MiB)
+        RX errors 0  dropped 0  overruns 0  frame 0
+        TX packets 3001  bytes 412009 (402.3 KiB)
+        TX errors 0  dropped 3 overruns 0  carrier 0  collisions 0
+        tunnel up  since 2026-12-29T15:00:00Z
+        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what
+        waits for 1 link to be made
+        network plum-home  0193f1a2-0000-0000-0000-000000000001
+        block 100.72.0.0/16  replaces 100.65.0.0/16 until 2026-12-29T15:50:00Z
+        ipv6 fd12:3456:789a:1::/96 for the services that discovery finds  other IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4
+        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 4
+        queries answered 120  passed on 4  dropped 0
+        route 100.72.0.0/16
+        route 100.90.4.0/24  via harbor
+        route 100.90.5.0/24  not in the tunnel: another route of this computer has it
+        egress exits  default egress on, which the network requires  route local on
+        default via lantern
+        device harbor  100.72.1.8  link being made  last used 2026-12-29T15:12:00Z  direct or by relay
+        device kiln  100.72.1.10  no link until something is sent to it  by relay
+        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay
+        forward tcp 127.0.0.1:15432  to harbor port 5432  1 connection  until 2026-12-29T15:30:00Z
+        exposed tcp:8080  to 127.0.0.1:3000
+        services 5 of other devices: ur bridge devices lists them
+        dropped 3 while a link was being made or was full
+```
+
+- **Always there:** whether the tunnel is up, and since when, or how a person brings it up; the bridge's state, by the word that the other tools have (CO-253), and what it means; what it waits for; the MTU, which is the one it would have while it is down; and the addresses. The network's own are IPv4. While `ur tun` is up the tunnel has an IPv6 address of its own, for the services that discovery finds (DESIGN §17.5's translator, whose MTU is the tunnel's), and where there is none a line says so: `ipv6 none: the network's addresses are IPv4, and IPv6 traffic goes outside the tunnel`. That line always says what becomes of other IPv6 traffic.
+- **The rest where it is known,** always in this order, and what isn't known has no line: the network, its blocks and those that another network of this device has too; the resolver and what it was asked; each route, those that another route has, and how many are left out; the egress mode, the person's choices and where default traffic goes, and why exits are held; each device by its private name and address, with its link, when it was last used, its round trip, and whether it may be reached directly or by relay alone; what isn't reached of a paired device; the forwards and what this device exposes; packets dropped, by why; what the bridge holds back; and a change that isn't applied whole yet.
+- **A long list shows its first 8,** a setting, and then how many more: `device 12 more: ifconfig -v lists them`.
+- **Only ur's own.** No other interface, address or MAC address of the computer is ever in it, not even `lo`: a script reaches nothing of the computer, and doesn't learn it here either. `--help` says so. A route or a resolver of the computer is named to a person alone, where it is why the tunnel isn't as it should be.
+- **It changes nothing.** `ifconfig ur-main down` names `ur tun down`, which a person runs. `up` names `ur tun`, and an address `ur tun ip`.
+- **An agent sees all of it too,** up or down among it, in our Harness as in the shell of Claude Code and others. This goes past what `bridge_list` answers, within three limits (`TunnelView.ForAgent`, and a test for each):
+  - *Nothing of the computer beside the tunnel.* Why something isn't as it should be may name an interface, an address or a resolver of the computer, so an agent reads that it is so, and that a person sees why. It isn't told which routes are the computer's own, where an exposed port or a forward leads on this side, or which subnet beside the computer is exposed. An address that the computer needs is cut out of a route, so an agent sees the route before the cut. Another network of this device isn't named.
+  - *Nothing that `bridge_list` hides.* A device without a private name there, such as another network's that is shared, is left out and not counted, and its route with it. An exit, or the device behind a subnet, is there where a rule of `bridge_list` names it. What discovery found is left out with its count.
+  - *No words of members.* Names are their members' words, which an agent may only read marked as theirs. So it gets a device's address or id for its name, the network's id for its name, and no zones, and a script that wanted an address is tainted by nothing. `bridge_list` and `dns_records` have the names, marked.
+- **On a phone** the tunnel is the app's VPN: it is up or down as the app says, and the devices and exits are the ones that this device's rules give. Links, routes and counts are the app's own, and have no line. A page has no tunnel, and says so.
+- **The daemon answers it by `tun.status`,** which only reads. Our own agents ask the same view (`Sidecar.AgentTunnelView`).
+- **`ip`, `netstat` and `route` aren't here,** and name `ifconfig`.
+
+**In a terminal it is a shell to type in** where it is given no script (61.13).
+
+**The person's own commands stay theirs.** `login`, `approve`, `keychain` and the like are found, and answer as they do for an agent today.
+
+**A missing command can be reported** (CO-235), so that we know what to add. `ur bash --missing=on` turns it on, for the session or, from the person's own terminal, for new ones. `ur bash --missing` shows what waits and what was sent. It starts off. The first time a command is missing, the person is offered it in one line: "Tell URnetwork which commands were missing? Only their names." An agent can't turn it on.
+
+- **What is sent:** the name, and how often, once a day. Never an argument, a script, a path, the session, the person or the network, and the request carries no token.
+- **Only names that are public already.** A name can be private: `./acme-payroll.sh`, or a password pasted in the wrong place. So a name is sent only if it is on the list of known commands that ships with `ur`, taken from the packages of Debian and Homebrew: 59,030 names, 260 KB. Any other, and any with a slash in it, counts as "other". The api checks each name against the same list again.
+- **The person can see it:** Settings lists what was sent, word for word.
+
+### 61.5 What a script may do
+
+- **It stops at the first thing the person has to allow,** and says what waits. A loop can't ask a hundred times. In our Harness that one command then runs by itself once it is allowed, and its result comes as a message (§34.6). The script isn't run again, since that would do its first commands twice (found while building).
+- **What any command reads marks the whole run,** as one tool call would (§7.6).
+- **No secret here.** A stand-in is filled only in an enclave (§37.16), so a script that holds one is refused and names `--enclave`.
+- **Limits, all settings:** 60 seconds, 1 MB of output of which the model sees the ends, 64 MB of memory on a phone, and nothing left running after it ends.
+
+### 61.6 `--enclave`
+
+Without it, a script runs here: `ur bash <script>`, `ur bash -c <script> [<name> [<argument>...]]`, `ur bash <file> [<argument>...]`, or the script on standard input. One that asks the person for a value (`⟦ask:`) names `--enclave`, and runs nothing.
+
+`ur bash --enclave[=<name>] <script>` is today's `ur bash` (§37.16): real bash in the person's enclave, their agents' enclave where none is named, with `python3` and the rest.
+
+- **It never goes there by itself.** A machine costs money, and the script's text leaves the device.
+- **The paths are the same:** `/evs/<name>` there is `/evs/<name>` here.
+
+### 61.7 Where agents get it
+
+| Session | What it has |
+|---|---|
+| our Harness on a device, a phone or a page | a tool that is this, named `ur_bash`: what the code and the records say of `bash` is true of an enclave's real one alone. Whether it takes the `ur` tool's place in a weak harness is the bench's to say |
+| our Harness in an enclave | real bash, as now, with EVS at `/evs` |
+| Claude Code, Codex and others | their own bash, from which `ur bash` can be called |
+
+**What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; a `/tmp` in memory that lives as long as the agent; and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is read at `/evs/<name>` and changed in the agent's workspace, where it has its files already. `/evs/mail` isn't there: the agent reads mail with its mail tools.
+
+**When a command needs the person** (found while building). It waits by itself, the script ends there, and what it had printed is kept. A yes runs that one command and not the rest of the script, which nobody was shown.
+
+**On ur.io's page** (found while building). A page has one thread, and an endless loop never gives it back, so not even the script's own time limit would come. The shell therefore stops for a millisecond every 20, and nothing else on the page waits longer than about 0.2 s. `awk` isn't there yet: its interpreter asks nobody during a loop. A range of more than 1,048,576 words, such as `{1..10000000}`, is refused before the script begins, everywhere.
+
+**The tools take names too.** `evs_read` and the rest take a repository's name or its id, in the Harness and over MCP, so what `ur bash` prints can be handed to them.
+
+### 61.8 The rule it changes
+
+CO-6, R-HARN-4 and IC-36 say that no agent on a person's device runs a shell or starts a process. It becomes: **no agent on a person's device starts a program, or reaches a file outside EVS and its session's scratch space. A script runs inside sidecar and calls only sidecar's commands.** Sidecar's own Go compiler stays the one exception.
+
+### 61.9 Questions
+
+All decided by the owner on 2026-12-28 (CO-231, CO-232).
+
+| Question | Decided | Recommended |
+|---|---|---|
+| Q-SHL-1. Are repositories that hold passwords, keys and the network's settings visible? | yes, by name and locked | left out |
+| Q-SHL-2. Does an agent see all of EVS? | all it may read | the same |
+| Q-SHL-3. When do a script's writes land? | right away, or together between `buffer` and `sync` | together, when the script ends |
+| Q-SHL-4. Is it in the first release? | yes | right after it |
+| Q-SHL-5. How does the report of missing commands start? | off, offered when it helps | the same |
+| Q-SHL-6. Do agents on ur.io's page have the shell? It takes 6.3 MB of the page's 200 (2026-12-29) | yes | the same |
+
+### 61.10 Risks
+
+| Risk | Answer |
+|---|---|
+| A model expects all of Linux and wastes turns | "not here" always names what to use, and the bench compares it with the typed tools before it replaces any (§42.9) |
+| One script reads everything and a planted instruction sends it out | the run is marked by what it read, and sending still asks |
+| The names of password and key repositories reach the model, and so its provider (Q-SHL-1) | nothing inside them does. A person who minds a name can change it |
+| Many small writes make many pushes | `buffer`, which the tool's own description names for work on several files |
+| `rm -rf` in the wrong place | 61.3's limit, and history |
+| Our small tools differ from GNU's | each is tested against the real one over the same inputs |
+| The interpreter is one person's project | BSD-licensed, about 24,000 lines, pinned and copied in as our other third-party code is |
+
+### 61.11 Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| `ur sh` beside today's `ur bash` | two names for one idea; the owner prefers one (CO-229) |
+| The computer's own bash | it can do anything the person can, and phones and pages have none |
+| EVS mounted as a real disk | needs a driver on each system, and no phone or page takes one |
+| Real Linux tools compiled to wasm | tens of megabytes, and each would still need our checks |
+
+### 61.12 Order
+
+All before the first release.
+
+1. The tree over EVS, read-only, with `ls`, `cat`, `find` and `grep`.
+2. The interpreter with the small file tools, measured in the Harness against the typed tools.
+3. Writes, `buffer` and `sync`.
+4. `--enclave`, `/evs` there, and the changed texts.
+
+### 61.13 In a terminal
+
+"`ur bash` also in tty should have an intro message" (CO-257). Built 2026-12-29.
+
+`ur bash` with no script, where standard input and output are both a terminal, is a shell that a person types into. It begins with what it is and how to go on, and then shows the folder and waits:
+
+```text
+ur bash is a shell over your network's files, with the Unix commands you know.
+  /evs/<name>  your repositories. A change is saved as you make it
+  /tmp         this computer's own, to pass files to other programs and back
+  mail, search, share, git and the rest of ur's commands work here without ur
+  help         what is here, and help <command> what one does. Tab completes
+  exit         leaves, as Ctrl-D does. Ctrl-C ends a command
+
+/tmp $
+```
+
+- **One way to run a line.** A typed line runs by the code that a script's lines run by, over the same files and commands, so both do the same. 904 cases of the language hold them together (SHL-18). What differs is what bash itself does otherwise where a person types: aliases are on, a message names no line, a mistake ends what was typed and not the shell, and `$-` has an `i`.
+- **What a line does stays:** the folder, variables, functions, aliases, options and open files. A command in the background goes on after its line, and ends with the shell. A command that isn't whole, with an open quote, a `do` or a here-document, goes on after `> `.
+- **Each line finds the network as it is now.** A repository, folder or message that came meanwhile is there. What the shell read of a file is still what its changes are held to, so nobody's newer version is overwritten (61.3). The limit of 50 files is for each line.
+- **`buffer` stays open from line to line,** and the prompt says how many changes wait: `/evs/house [3 for sync] $`. A shell that is left before `sync` saves none of them, and says so.
+- **Keys:** Up and Down go through what was typed, and Tab completes commands, those of `ur` and their subcommands, and the names under `/evs` and `/tmp`. The keys to move and to cut are bash's. Each does one thing. A paste of several lines stands there until Enter.
+- **Ctrl-C ends the command that runs, or clears the line.** It never ends the shell, but for a command that doesn't end by itself: the person is told so, and the next Ctrl-C leaves. Ctrl-D on an empty line leaves, as `exit` does.
+- **A command has the terminal while it runs.** It reads what the person types, `read -s` hides it, `ls` sets names out in columns, and a command that has to ask the person can (CO-228). Their no ends that command. One in the background can't ask while they type, and says so.
+- **There is no limit of time or output,** since the person sees both and can end them.
+- **What was typed is kept in memory,** for this shell alone, since a line may hold a secret. `history` lists it, and `history -c` forgets it.
+- **`help`** lists the commands in groups, from the lists that the commands themselves are in. `help <command>` has that command say what it does, by its own help.
+- **The terminal is always given back.** ur takes single keys only while a line is typed. After every line, and after a signal, a hang-up or a crash of a command, the terminal is as it was found. One that draws nothing (`TERM=dumb`) hands over whole lines.
+- **Where standard input isn't a terminal,** it is a script, as before. An empty one ends with 0, as in bash.
+
 ## Appendix A. Decision register
 
-Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-4, D-JJ-7, D-SKO-3, D-SKO-5 and D-SKO-7, which they decided too (CO-211, CO-213), D-JJ-2, D-JJ-3, D-JJ-5, D-JJ-6, D-MANY-1 to D-MANY-6, D-SKO-1 and D-SKO-2, taken as recommended under CO-188, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-GAMMA-6, which the owner decided (owner decision 1565), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it. The rows of §55 to §59 say for themselves what the owner decided.
+Every D- item, 788 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-4, D-JJ-7, D-SKO-3, D-SKO-5 and D-SKO-7, which they decided too (CO-211, CO-213), D-JJ-2, D-JJ-3, D-JJ-5, D-JJ-6, D-MANY-1 to D-MANY-6, D-SKO-1 and D-SKO-2, taken as recommended under CO-188, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-GAMMA-6, which the owner decided (owner decision 1565), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it. The rows of §55 to §61 say for themselves what the owner decided.
 
 | Id | § | Decision |
 |---|---|---|
@@ -26323,11 +27096,12 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-HARN-29 | §7 | A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until it is measured, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). |
 | D-HARN-30 | §7 | Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and the turns without progress once they count, in one trusted line that never says what to do (7.4). |
 | D-HARN-31 | §7 | `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). |
-| D-HARN-32 | §7 | `ur` with no arguments on a terminal, and `ur harness`, open the console, attached to the daemon's Harness; `--plain` keeps the line renderer, and a stdin that isn't a terminal still speaks MCP (7.11). |
+| D-HARN-32 | §7 | `ur harness` on a terminal opens the console, attached to the daemon's Harness, and `--plain` keeps the line renderer. `ur` with no arguments prints help alone, with a terminal and without one, and only `ur mcp` speaks MCP (7.11). *(decided; CO-257; built)* |
 | D-HARN-33 | §7 | The console shows the session's text, the prompt and the pills, top to bottom, and each of its keys does one thing whatever has focus: Escape goes to the prompt, Ctrl-C clears it, Up and Down move along history, the prompt and the pills (7.11). |
 | D-HARN-34 | §7 | Each pill is a full-screen takeover: the apps' five, Needs you when something waits, and Stop while a run goes, which is the only way to stop one (7.11). |
 | D-HARN-35 | §7 | The prompt's history is the person's own prompts from their records, on every device of theirs, and Ctrl-R searches it (7.11). |
 | D-HARN-36 | §7 | The console opens with "Get more from your AI" and a guide to the mentor, focus on delivery, mixing and matching models, coordinating across harnesses and the private tools built in (7.11). |
+| D-HARN-37 | §7 | Every command of `ur`, and every one below it, tells what it does from one text, for a person and an agent alike, beside the usage lines that it registers. A command without its text doesn't pass the tests (7.11). *(decided; CO-257; built)* |
 | D-GW-1 | §8 | Three API fronts (Responses, Chat Completions, Messages) over one router; Gemini later. |
 | D-GW-2 | §8 | Stateless to its callers: no response is served from storage beyond D-GW-5's ten minutes, `store: true` and `previous_response_id` stay refused, and reasoning round-trips in a sealed blob the gateway alone opens; each call's request and response are recorded in the caller's run, sealed and deduplicated, and never read back to answer a call (§24.8). |
 | D-GW-3 | §8 | Per-harness grants, hour-long tokens minted by the harness's own credential command, budgets per grant under server-enforced defaults per device and agent; while a grant exists the daemon's unit holds the port, and a token goes only to a port whose listener proves it is the daemon (8.4). |
@@ -26666,7 +27440,7 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-SCRUB-13 | §37 | The console redraws its alternate screen, never sending ESC[3J; the apps and ur.io re-render; what no program reaches is named. |
 | D-HUMAN-1 | §37 | A stand-in is `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧`, a safe label, only in a tool's declared fields, in brackets no shell, data format or template language reads. |
 | D-HUMAN-2 | §37 | The value is typed into ur's own dialog where the person is, showing the agent's words, the run's task and where the value goes, flagged; Submit approves the call and needs the person's presence; Cancel declines it; a run no one attends waits. |
-| D-HUMAN-3 | §37 | A value fills only a command in the person's attested enclave, sealed to it and passed on an fd or stdin to a sandbox user the agents can't trace or read, or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves. |
+| D-HUMAN-3 | §37 | A value fills only a command in the person's attested enclave, sealed to it and passed on an fd or stdin to a sandbox user the agents can't trace or read, or a `service_call` to the host the dialog names; `ur bash` takes a stand-in only with `--enclave`. |
 | D-HUMAN-4 | §37 | Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; its hash on the run's list redacts an echo, a transformed one getting the caveat. |
 | D-HUMAN-5 | §37 | One call by default; "Use for this run" until the run ends or 8 hours pass; "Save to my vault" in an owner-bound `secret` repo, bound to its destination, one confirmation a run. |
 | D-HUMAN-6 | §37 | An attached harness's agent uses `ur bash` and ur's MCP tools, never its own shell; the core skill and the strong harness's prompt teach it. |
@@ -27010,10 +27784,27 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-PMT-5 | §59 | Version 1 has Chutes, the pills, the page and the setting. *(decided; CO-202, CO-203)* |
 | D-PMT-6 | §59 | A run never changes tier by itself. Within Enterprise privacy it may move between named holders. *(decided; CO-208)* |
 | D-PMT-7 | §59 | A search provider wears a pill, is on the page, and follows the switches, as any other provider; Brave's is Privacy light and Parallel's Not private. *(decided; CO-207, owner decision 1557)* |
+| D-SKL-1 | §60 | The library is a signed pack with its own version, delivered whole by our api and searched on the device. No request names a skill, a person or the version held. *(decided; CO-219; built)* |
+| D-SKL-2 | §60 | None of Skill2Env's code, Harbor, Docker Hub or Codex is used for this on a person's device or enclave. *(proposed; built)* |
+| D-SKL-3 | §60 | An agent may open every skill in the pack, and the run carries no taint from it. *(decided; CO-220; built)* |
+| D-SKL-4 | §60 | A task's request and check are written without the skill's text, and its check is fixed before its solution. *(proposed; built)* |
+| D-SKL-5 | §60 | A practice task passes three gates before the person sees it: nothing fails, wrong fails, right passes. *(proposed; built)* |
+| D-SKL-6 | §60 | No count of what people search, open or measure is collected. *(proposed; built)* |
+| D-SKL-7 | §60 | Skills have one place, the reserved `skills` repository, kept in full on each device. The index of own skills is made on the device, and the library's comes in the pack. *(decided; CO-218; built)* |
+| D-SKL-8 | §60 | `build/all/run.sh` builds the pack from the newest SkillHub, holds an unusual change, and can ship a pack alone. *(decided; CO-219, CO-220; built)* |
+| D-SKL-9 | §60 | The library is a switch on each session, and `ur skillhub` is its command. *(decided; CO-222, CO-223; built)* |
+| D-SHL-1 | §61 | `ur bash` runs here, on the person's device, and in an enclave with `--enclave` (61.6). *(decided; CO-229; built)* |
+| D-SHL-2 | §61 | Every repository is a folder under `/evs`, by its name; the mailbox is `/evs/mail`, a folder for each thread; `/tmp` is on the device (61.2). *(decided; CO-238, CO-240, CO-243; built)* |
+| D-SHL-3 | §61 | A file is saved as it is written. Between `buffer` and `sync` the changes are held, and saved together (61.3). *(decided; CO-231; built)* |
+| D-SHL-4 | §61 | It starts no program. Every command is ours, in Go, and a command of `ur` passes the checks its tool passes (61.4, 61.5). *(decided; CO-228, CO-234, CO-236; built)* |
+| D-SHL-5 | §61 | Git works in the folder of every repository, by a `.git` made for it (61.2). *(decided; CO-244; built)* |
+| D-SHL-6 | §61 | Repositories of passwords, keys and settings are shown by name, and locked (61.2). *(decided; CO-232; built)* |
+| D-SHL-7 | §61 | The report of missing commands is off until the person turns it on, and holds only names on a public list, and a count (61.4). *(decided; CO-235; built)* |
+| D-SHL-8 | §61 | In a terminal with no script, `ur bash` is a shell to type in. Its lines run as a script's do, and what was typed is kept in memory alone (61.13). *(CO-257; built)* |
 
 ## Appendix B. Question register
 
-Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 723 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -27708,6 +28499,22 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Q-PMT-4 | §59 | Does web search join the page? | Yes, and its own prompt goes. | owner, decided (CO-207) |
 | Q-PMT-5 | §59 | What does a person see who has already accepted a provider's own prompt? | The page, once. | owner, decided (CO-208) |
 | Q-PMT-6 | §59 | May "Enterprise privacy" models move between named holders during a run? | Yes, within the tier, each named under its answer. | owner, decided (CO-208) |
+| Q-SKL-1 | §60 | Which library skills may an agent open on a person's device? | Every one that passes the scanners. Recommended was: only those a person at URnetwork has read. | owner, decided (CO-220) |
+| Q-SKL-2 | §60 | Is the library on for everyone? | Off for a new session, as recommended after the measurement. It was "on from the first release" before (CO-220). | owner, decided again (CO-246) |
+| Q-SKL-3 | §60 | Which models may draft practice tasks? | Any tier the person allows. Recommended was: Enterprise privacy, unless the person picks another. | owner, decided (CO-220) |
+| Q-SKL-4 | §60 | What pays for the measuring? | The owner's OpenAI subscription. Recommended was: about $2,150. | owner, decided (CO-220) |
+| Q-SKL-5 | §60 | When is it built? | All three parts in the first release. Recommended was: the library and our own skills. | owner, decided (CO-220) |
+| Q-SKL-6 | §60 | Are SkillHub's files copied into each network's EVS? | No, read-only beside it. As recommended. | owner, decided (CO-220) |
+| Q-SKL-7 | §60 | How does a run go on after it opens a skill nobody has read? | As after one of ours. Recommended was: as after a web page, so sending asks. | owner, decided (CO-220) |
+| Q-SKL-8 | §60 | Which SkillHub does the build take? | The newest. Recommended was: a commit that a person moves. | owner, decided (CO-220) |
+| Q-SKL-9 | §60 | Does the build hold an unusual change? | Yes. As recommended. | owner, decided (CO-220) |
+| Q-SKL-10 | §60 | Does every device download the library? | Only once somebody on it wants it. As recommended. | owner, decided (CO-246) |
+| Q-SHL-1 | §61 | Are repositories that hold passwords, keys and the network's settings visible? | Yes, by name and locked. Recommended was: left out. | owner, decided (CO-232) |
+| Q-SHL-2 | §61 | Does an agent see all of EVS? | All it may read. As recommended. | owner, decided (CO-232) |
+| Q-SHL-3 | §61 | When do a script's writes land? | Right away, or together between `buffer` and `sync`. Recommended was: together, when the script ends. | owner, decided (CO-231) |
+| Q-SHL-4 | §61 | Is it in the first release? | Yes. Recommended was: right after it. | owner, decided (CO-232) |
+| Q-SHL-5 | §61 | How does the report of missing commands start? | Off, offered when it helps. As recommended. | owner, decided (CO-235) |
+| Q-SHL-6 | §61 | Do agents on ur.io's page have the shell? | Yes, at 6.3 MB of the page's 200. As recommended. | owner, decided (CO-246) |
 
 ### Implementation decisions of 2026-12-17
 
@@ -28066,7 +28873,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Compute balance | a network's prepaid USD balance for remote inference, enclaves and web searches (§9) |
 | Compute tier | Compute Mini, Compute Pro or Compute Ultra: a monthly plan that includes Pro, the mail enclave's month and more compute (§48.5); never "Pro" alone, which names the network plan |
 | Connection | a person's link to their account at an OAuth or OIDC service: a `Connection` record and every OAuth credential it holds, in its own owner-bound `secret` repo, used by sidecar's tools and never by an agent (§25.6) |
-| Console | the Harness full screen in a terminal, opened by `ur` with no arguments: the session's text, the prompt and the pills, each key doing one thing whatever has focus (§7.11; CO-61 to CO-63) |
+| Console | the Harness full screen in a terminal, opened by `ur harness`: the session's text, the prompt and the pills, each key doing one thing whatever has focus (§7.11; CO-61 to CO-63, CO-257) |
 | Container socket | the one socket mounted into an enclave's agents' container, serving MCP's tools, `ur gateway token` and `ur hook` to the harnesses that run there, every call a tainted run's (§11.10) |
 | Context history | everything a Harness or gateway model call read and wrote, kept in the author's vault as session entries and blobs (§24) |
 | Credit | one US dollar of compute balance, bought in $5 steps by card or crypto, granted by a compute tier or added by pay as you go (§9.5, §48.7) |
@@ -28443,7 +29250,7 @@ For a design-records track to fold, each with the section of this document that 
 | §17.11 exits | the default route's | also a person's choice for their model calls alone, by name, which changes no route (§30.8) | CO-55 (applied) |
 | §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 (applied) |
 | §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps a Grok login in the browser | §30.17 (applied) |
-| §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 (applied) |
+| §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` prints help, with a terminal and without one; `ur harness` opens the console; `ur mcp` alone speaks MCP (CO-61, then CO-257) | §7.11 (applied) |
 | owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-100 entered as numbered owner decisions, then CO-97 | front matter (applied) |
 | §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 (applied) |
 | §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 (applied) |
@@ -28631,7 +29438,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-58 | a cheap model's run gets more done for less: a call to a tool it lacks gets an error naming the right one, its loop is caught, its "done" is checked by the tests, and a failed check brings a fresh attempt with the failure's evidence; e.g. a cheap open model in an enclave fixes a parser and the app shows "Checked: tests pass" | the bench's paired rule and the probe (§31.4) → guardrails and two-stage compaction (§31.5, §31.6) → outcome checks (§31.7) → settings per model, retries and teacher packs (§31.8 to §31.10) → parallel attempts, judges and memory (§31.11, §31.12) → targets and readers (§31.13); M11 to M14 (§31.20) | supported |
 | CO-59 | the owner's answers to CO-58's ten questions; e.g. a model 2 points worse in a weak harness runs in a strong one until more rounds settle it, and a scheduled program on a cheap model finishes on the fallback the person named after three failed attempts | as CO-58 | supported |
 | CO-60 | a person pairs a stronger mentor with a cheap model in one tap, told why it pays, and sees each amplifier on the agent's card with what it gained in URnetwork's tests | the picker's suggestion and the cards' Amplifiers (DESIGN-UI.md) → `Mentor` in the spec (§31.10) → the mentor's gates and meter line; M12a (§31.20) | supported |
-| CO-61 | a person types `ur` and gets the Harness full screen: the session, the prompt and the pills; Escape always returns to the prompt and Ctrl-C always clears it | bare `ur` on a terminal → the console (§7.11) → the daemon's Harness (§20.7); M11 | supported |
+| CO-61 | a person types `ur harness` (CO-257; plain `ur` until 2026-12-29) and gets the Harness full screen: the session, the prompt and the pills; Escape always returns to the prompt and Ctrl-C always clears it | `ur harness` on a terminal → the console (§7.11) → the daemon's Harness (§20.7); M11 | supported |
 | CO-62 | the console opens with "Get more from your AI" and a guide to the mentor, delivery, mixing models, coordinating and the private tools | the welcome (§7.11) → the pills it names | supported |
 | CO-63 | no key changes meaning with the state; a run stops only from the Stop pill | the console's keys (§7.11) | supported |
 | CO-64 | an agent searches a repository in EVS as it would with ripgrep, from a phone too, and sees each change as soon as it is pushed; e.g. `rg -n 'fn\s+parse_\w+' ur://acme/core` prints what ripgrep would, the phone reading only the files the index can't rule out | `rg` in the small set (§7.4, §32.4) → each call reads the refs' heads → the index narrows to candidates and uncovered files (§32.4, DESIGN §11.14) → the engine matches as ripgrep's → untrusted writers withheld (§32.4) → `ur rg` and `evs_rg` (§15); INTEGRATION.md's FIND-3 and FIND-4; M11 and M13a (§19.1) | supported |
@@ -28741,6 +29548,25 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-211 | the later parts of the work on skills; e.g. Dana names her company's internal tool, and gets a pull request with a skill for it only if the skill helped | §54.3, §54.5, §54.6; SKO-2, SKO-6, SKO-8 | supported |
 | CO-212 | five answers on many agents, each as it was built | §53.10; MANY-7 | supported |
 | CO-213 | `ur jj` built now, new files snapshotted for everybody, and one history on a disk; e.g. Dana undoes an agent's last step with `ur jj undo` | §52.4, §52.8; JJ-13, JJ-14 | supported |
+| CO-214 to CO-218 | SkillHub's skills in sidecar, none of it told to anyone; e.g. Dana's agent has to fill in a tax form, finds a guide to it among 2,233 on her laptop, and opens it | §60.4, §60.8; SKL-1, SKL-2, SKL-8, SKL-10, SKL-11 | supported once a pack is published |
+| CO-216 | practice tasks for a person's own skill; e.g. Dana presses "Practice this skill", reads nine drafted tasks, and learns whether her skill helps | §60.5; SKL-4 to SKL-7, SKL-9 | supported once an enclave provider runs templates |
+| CO-219 to CO-221 | the release builds the library and signs it; the apps take it from our api | §60.4, §60.7; SKL-3, SKL-12 to SKL-15 | supported once a pack is published |
+| CO-222, CO-223 | a switch on each session, and `ur skillhub`; e.g. Dana runs `ur skillhub get pdf-forms`, and every device of hers has the skill | §60.4; SKL-16, SKL-17 | supported |
+| CO-224 to CO-227, CO-237 | a short text in every session on how to use `ur`, and `ur grep`; e.g. Claude Code runs `ur publish` where it would have typed `python -m http.server` | §60.7a, §61.4; SKL-18, SHL-9 | supported |
+| CO-228 to CO-234, CO-238 to CO-241 | `ur bash`; e.g. Dana runs `ur bash 'rg -l invoice /evs \| head'` on a phone's agent and on her laptop, with the same answer | §61; SHL-1 to SHL-10, SHL-12 | supported |
+| CO-235, CO-236 | missing commands counted by their public names alone, when the person says so | §61.4; SHL-11, SHL-12 | supported |
+| CO-242 to CO-244 | mail as folders by thread, and git in every folder; e.g. `cd /evs/plum && git log` | §61.2; SHL-13 to SHL-15 | supported |
+| CO-245 | both sections built | §60, §61 | being built, 2026-12-28 |
+| CO-246 | the library starts off, and comes to a device once somebody wants it; e.g. Dana types `ur skillhub search tax form`, waits once for 50 MB, and has the answer | §60.4; SKL-14, SKL-16 | supported once a pack is published |
+| CO-248 | our Unix commands held against the real ones; e.g. a script that Dana's agent wrote for Debian does in `ur bash` what it did there: the same lines, the same error where a file is missing, the same exit status | §61.4; SHL-9, SHL-16 | supported |
+| CO-249 | a tool does what it can for the model; e.g. an agent titles a question "Warranty Information", and Dana's card says "Warranty" | §31.5, §33.5; SKL-19 | supported |
+| CO-250 | every model assumes that `ur` is the cheapest way; e.g. asked when the guarantee ends, an agent searches Dana's files before it asks Dana for the receipt | §60.7a; SKL-18 | supported |
+| CO-251 | an agent spends commands rather than the person's time; e.g. it reads ten of Dana's files before it asks Dana one question | §33.5, §60.7a; SKL-18 | supported |
+| CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | being built, 2026-12-29 |
+| CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | being built, 2026-12-29 |
+| CO-254 | `ifconfig` shows ur's tunnel, and nothing of the computer's own network; e.g. Dana can't reach her other laptop, runs `ur bash ifconfig`, and reads that the tunnel is down and that `ur tun` brings it up | §61.4; SHL-17 | supported |
+| CO-256 | `ifconfig` shows all that is known of the tunnel, to an agent too, up or down among it, within three limits; e.g. Dana asks an agent why the build didn't reach her other laptop, and it reads that the tunnel is up and the link to 100.72.1.8 failed and is tried again | §61.4; SHL-17 | supported |
+| CO-257 | every command tells what it does, plain `ur` is that help alone, `ur harness` opens the console or answers one prompt, and `ur bash` is a shell to type in; e.g. Dana types `ur mail list -h` and reads each option with an example, then `cat may.csv \| ur harness "add these up"`, and the sum alone comes back, ready for the next command. In `ur bash` she reads that `/evs/house` is hers, goes there with `cd`, and brings back with Up what she typed before | §§7.11, 61.13; BOT-13, BOT-15, SHL-18, SHL-19 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |
@@ -28836,7 +29662,8 @@ Each row is a position the owner took or confirmed before, in DESIGN.md's number
 | A direct call leaves through `auto` egress | D-INFER-5 | `auto` is the default, and the person may choose another exit | CO-55 | §6.6, §30.8 |
 | A model runs in a weak harness when its mean score there is within 1 point of its score in a strong harness and it costs less | CO-57 (Q-HARN-27); §7.4 | a weak harness only when it costs less per solved task and the bench is 90% sure, by a paired test, that it scores at most 3 points lower; a model near the line gets up to 3 more rounds | CO-59 (Q-AMP-1) | §7.4, §18.1, §31.4 |
 | A tainted child's answer taints its parent | I-9; §7.8, §7.9 | a reader's answer of closed types, checked against its parent's schema, leaves the parent untainted; its values keep their untrusted origin for `untrusted_target` | CO-59 (Q-AMP-9) | §7.9, §31.13 |
-| Bare `ur` on a terminal prints help | [owner decision 57](DESIGN.md#od-57), Q-MCP-2 | bare `ur` on a terminal opens the console; help stays at `ur --help`, and MCP when stdin isn't a terminal | CO-61 | §7.11; Appendix D |
+| Bare `ur` on a terminal prints help | [owner decision 57](DESIGN.md#od-57), Q-MCP-2 | bare `ur` on a terminal opens the console; help stays at `ur --help`, and MCP when stdin isn't a terminal | CO-61, until CO-257 | §7.11; Appendix D |
+| Bare `ur` opens the console on a terminal, and speaks MCP off one | [owner decision 57](DESIGN.md#od-57), CO-61 | bare `ur` prints help, with a terminal and without one; `ur harness` opens the console, or answers one prompt; `ur mcp` alone speaks MCP | CO-257 | §7.11; Appendix D |
 | A run for a busy attached session queues: "The run queues and starts when the session finishes its current work." | CO-52 (Q-HARN-18) | the sender picks New session, Queue or Auto, Auto by default; Auto starts a new session only for separate work in another folder or sent read-only, at most 2 extra a device, where the harness documents a way; every other run queues as decided, the card saying which and why | CO-67, CO-68 (Q-PAR-1) | §7.12, §34.11 |
 | A run joins the open attached session: "The task joins the open session that runs sidecar and shows in that terminal." | CO-52 (Q-HARN-16) | a run that its sender or Auto starts in a new session while that session is busy runs outside it, not in that terminal; every other run still joins it | CO-67, CO-68 (Q-PAR-1) | §7.12, §7.13, §34.11 |
 | A plan's login is shared: "Ideally the subscription/auth details would be shared with all devices on the network to make it easy to log in once and use everywhere" | CO-54 | each device signs in for itself, and a login never leaves it, since both companies' terms bar the rest | [owner decision 1594](DESIGN.md#od-1594) | §30.5, §30.6 |

@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docopt/docopt-go"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -350,36 +348,6 @@ func TestUrMailSaysThatNoUrRan(t *testing.T) {
 	}
 	if cli.daemonStarted != nil {
 		t.Error("a later command would speak of mail")
-	}
-}
-
-// Every example that --help shows is a command ur takes.
-func TestUrMailExamplesParse(t *testing.T) {
-	cli, stdout, _ := newTestUrCli("")
-	if code := cli.main(t.Context(), []string{"ur", "mail", "--help"}); code != urExitOk {
-		t.Fatalf("exit %d", code)
-	}
-	_, examples, ok := strings.Cut(stdout.String(), "\nExamples:\n")
-	lines := strings.Split(strings.TrimSpace(examples), "\n")
-	if !ok || len(lines) < 5 {
-		t.Fatalf("the help shows %q", stdout.String())
-	}
-	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	for _, line := range lines {
-		command, words, ok := strings.Cut(strings.TrimSpace(line), "  ")
-		// a quoted argument is one word
-		parts := strings.Split(command, `"`)
-		args := strings.Fields(parts[0])
-		if len(parts) == 3 {
-			args = append(append(args, parts[1]), strings.Fields(parts[2])...)
-		}
-		if !ok || strings.TrimSpace(words) == "" || len(args) < 2 || args[0] != "ur" {
-			t.Errorf("no example: %q", line)
-			continue
-		}
-		if _, err := parser.ParseArgs("Usage:\n"+urCommands["mail"].usage+"\n", args[1:], ""); err != nil {
-			t.Errorf("%q does not parse: %v", command, err)
-		}
 	}
 }
 

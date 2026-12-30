@@ -24,6 +24,8 @@ var (
 	_ templateEvalAgents           = (*programTemplateEvalAgents)(nil)
 	_ programTemplateDraftProvider = (*programTemplateNative)(nil)
 	_ programTemplateTeachProvider = (*programTemplateNative)(nil)
+
+	_ programTemplatePracticeProvider = (*programTemplateNative)(nil)
 )
 
 // One commit of the repository's history as an evaluation read it. Nothing changes it.
@@ -416,7 +418,7 @@ func (self *ProgramSettings) templateEvaluation(ctx context.Context, start *Prog
 	}
 	limits := self.templateEval()
 	price, rates, perRun := limits.price(agents.entry)
-	if call, priced := agents.worst(); priced && harnessRunBudgetBinds(agents.entry) {
+	if call, priced := agents.worst(agents.entry); priced && harnessRunBudgetBinds(agents.entry) {
 		agents.runNanoUsd = perRun + call
 	}
 	settings, err := programCanonicalJson(limits)
@@ -429,6 +431,7 @@ func (self *ProgramSettings) templateEvaluation(ctx context.Context, start *Prog
 		cell: templateEvalCell{Family: cmp.Or(agents.entry.Family, agents.entry.Provider), Model: start.Version.Program.Template.Selection.Model, CliVersion: version,
 			Settings: templateEvalSettingsSha256(settings), Runs: self.EvalRunCount},
 		rates: rates, price: price, perRun: perRun, drafts: start.Approval.Template.Drafts, library: start.Version.Program.Template.Selection.Library, reports: slices.Clone(start.reports),
+		skill: start.Version.Program.Template.Selection.Practice, practiced: start.practice.clone(), waiting: start.changes.practiceTasks(), secrets: start.changes.holds(),
 		tasks: map[string]*templateEvalTask{}, env: templateCheckEnvironment()}, nil
 }
 
@@ -439,17 +442,20 @@ func (self *ProgramSettings) runTemplateEvaluation(ctx context.Context, start *P
 		return err
 	}
 	defer evaluation.agents.Close()
+	if evaluation.skill != "" {
+		start.changes.forPractice(self.templateEval())
+	}
 	if start.keeps != nil {
 		evaluation.keeps = func(result *ProgramTemplateRunResult) error { return start.keeps(ProgramScheduleStopped, result) }
 	}
 	outcome, proposals, err := evaluation.evaluate(ctx)
 	if err != nil && outcome.Words == "" {
-		reports, spent := outcome.Reports, evaluation.agents.Spent()
+		reports, practice, spent := outcome.Reports, outcome.Practice, evaluation.agents.Spent()
 		outcome = templateRunOutcome(evaluation.name, nil, err)
 		if words := templateEvalProblem(err); words != "" {
 			outcome.Words = evaluation.name + ": " + words
 		}
-		outcome.Reports, outcome.NanoUsd = reports, spent
+		outcome.Reports, outcome.Practice, outcome.NanoUsd = reports, practice, spent
 	}
 	start.result = outcome
 	if err != nil && ctx.Err() != nil {

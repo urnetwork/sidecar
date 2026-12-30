@@ -1,0 +1,21 @@
+ur jobs wait: wait for one or all of some jobs to end
+
+An agent waits for its own jobs with it. The answer is JSON: settled has the
+jobs that ended with their results, and working the ids of the others. When the
+time is up it answers with what there is.
+
+Options:
+  --mode=<any_or_all>  any answers when the first has ended, all when every one
+      has
+  --timeout-ms=<n>     how long to wait, in thousandths of a second, at most
+      1800000, which is half an hour
+
+Examples:
+  ur jobs wait 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --mode=all --timeout-ms=9000
+      its result, or after nine seconds that it still runs
+  ur jobs wait 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --mode=any --timeout-ms=0
+      whether it has ended, at once
+
+See also:
+  ur jobs read
+  ur jobs stop

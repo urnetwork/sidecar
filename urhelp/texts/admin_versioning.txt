@@ -1,0 +1,22 @@
+ur admin versioning: which files of the network keep their old versions
+
+By itself it shows the rules. Without any, files over 64 MiB keep no old
+versions and all others do. New rules hold for files that are made from then on.
+ur asks for your yes. For an Owner, Admin or Network admin.
+
+Options:
+  --rules=<rules_json>
+      the new rules, which take the place of all that are there, as JSON: a list
+      "rules", of which the first that fits a file counts. Each says "versioning"
+      on or off, and may say for which "kinds" of repository, "repo_ids",
+      "path_glob" and "size_above_bytes"
+
+Examples:
+  ur admin versioning
+      the rules, in the form that --rules takes
+  ur admin versioning --rules="$(cat rules.json)"
+      the rules of a file
+
+See also:
+  ur evs
+  ur admin settings

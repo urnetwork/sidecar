@@ -1,0 +1,25 @@
+ur git clone: copy a repository into a new folder
+
+Gets a branch with its whole history, checks its files out, and makes the
+repository's address the remote origin. ur repo ls shows the address of each of
+yours. Your agents can also clone from a git host that you added with ur
+git-host.
+
+Options:
+  ur://<net>/id:<repo>  the repository's address
+  <dir>  the folder to make, which has to be empty where it is there; the
+      repository's id if left out
+  --branch <branch>  the branch to get; main if left out
+  --sparse <prefix>  check out only the files below this folder of the
+      repository, such as docs/guide; all of them if left out
+
+Examples:
+  ur git clone ur://plum-home/id:01a2c0c8-cf40-cc73-c035-5bf388cf31d4 lantern
+      its main branch, in the new folder lantern
+  ur git clone ur://plum/id:01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --sparse docs
+      only what is in docs, in a folder named by the id
+
+See also:
+  ur repo ls
+  ur git pull
+  ur git-host

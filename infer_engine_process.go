@@ -494,10 +494,7 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 		}
 		return &inferEngineFile{Path: path, Sha256: file.Sha256}, nil
 	}
-	params := &inferEngineLoadParams{Settings: &inferEngineLoadSettings{
-		Backend:       backend,
-		MaxTokenCount: call.Entry.ContextWindow,
-	}}
+	params := &inferEngineLoadParams{}
 	for _, library := range engine.Libraries {
 		file, err := pinned(self.engineDirectory, library)
 		if err != nil {
@@ -539,7 +536,7 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 			instances = count
 		}
 	}
-	params.Settings.InstanceCount = instances
+	params.Settings = newInferEngineLoadSettings(self.settings, backend, call.Entry.ContextWindow, instances)
 	return &inferEnginePlan{
 		backend: backend, instances: instances, params: params,
 		memoryByteCount: int64(instances) * local.MinMemoryByteCount, deviceMemoryByteCount: device.MemoryByteCount,
@@ -770,10 +767,11 @@ func (self *InferEngineProcess) Generate(ctx context.Context, call *InferCall, e
 		done()
 		model.share.release()
 	}
-	request := call.Request
+	request, runMark := inferEngineRequestOf(call.Request)
 	params := &inferEngineGenerateParams{
 		Handle:       model.handle,
 		Conversation: inferEngineConversationKey(request),
+		RunMark:      runMark,
 		Messages:     request.Messages,
 		Tools:        request.Tools,
 		ToolChoice:   request.ToolChoice,

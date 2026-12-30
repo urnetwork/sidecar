@@ -1,0 +1,19 @@
+ur mail save: put the files of a message into a folder
+
+Writes them with the names they have and prints where each went. A file that is
+there already is never written over: the new one gets a number. Nothing is
+opened, and ur says where a file can run code or isn't what its name says.
+
+Options:
+  <file>  a file of the message, by its name or by its number in it; every file if
+      left out
+  --into=<folder>  a folder that is there; the one you are in if left out
+
+Examples:
+  ur mail save 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --into=Downloads
+      every file of that message, into Downloads
+  ur mail save 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 invoice.pdf
+      that one alone, into this folder
+
+See also:
+  ur mail read

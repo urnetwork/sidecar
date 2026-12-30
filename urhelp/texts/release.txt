@@ -1,0 +1,19 @@
+ur release: check a download of ur, or fetch the newest one checked
+
+Every release of ur is signed with two keys of URnetwork, of two kinds. verify
+checks files that you downloaded, and fetch downloads the newest release and
+checks it. Neither installs anything: ur update does that. Neither needs a
+sign-in.
+
+Options:
+  <dir>  the folder of the release's files
+
+Examples:
+  ur release verify ~/Downloads/ur
+      checks the files in that folder
+  ur release fetch ./ur-release
+      the newest release's signed statement and sums, in a new folder
+
+See also:
+  ur update
+  ur doctor

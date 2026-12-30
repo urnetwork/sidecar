@@ -19,6 +19,8 @@ import (
 // Arguments are argv, including -- and repeated flags, never shell code.
 type RgArgs struct {
 	Args []string `json:"args"`
+	// The words are GNU grep's: its options, its patterns and its output (DESIGN-COMPUTE §32.4).
+	Grep bool `json:"grep,omitempty"`
 }
 
 // The output includes any omission notices and the command's trusted status.
@@ -48,12 +50,21 @@ func (self *RgAccess) Search(ctx context.Context, in *RgArgs) (*RgResult, error)
 
 // Preserve the engine's exit status, trust and output for every caller.
 func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResult, error) {
-	input, err := json.Marshal(in)
+	input, err := json.Marshal(&RgArgs{Args: in.Args})
 	if err != nil {
 		return nil, err
 	}
-	result, err := self.Execute(ctx, "", input, nil)
+	search := self.searchInput
+	if in.Grep {
+		search = func(ctx context.Context, input []byte) (*HarnessToolResult, error) {
+			return self.grep(ctx, input, defaultRgGnuSettings())
+		}
+	}
+	result, err := self.settled(ctx, func() (*HarnessToolResult, error) { return search(ctx, input) })
 	if err != nil {
+		return nil, err
+	}
+	if result, err = self.projectResult(ctx, result); err != nil {
 		return nil, err
 	}
 	out := &RgResult{}

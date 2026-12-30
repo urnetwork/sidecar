@@ -14,7 +14,8 @@
 //	                    never the caller: the person's where the caller confirmed the call, ur having read the text from
 //	                    /dev/tty, and no harness process is among its ancestors (Sidecar.HarnessAncestor, the closed
 //	                    reading where they cannot be read), else an unknown run's, whose text taints the run before it
-//	                    enters it (§7.10's origin). mode abort ends the turn, the person's alone
+//	                    enters it (§7.10's origin). material, what the caller read from a pipe for the prompt, is an
+//	                    unknown run's whoever wrote the prompt. mode abort ends the turn, the person's alone
 //	harness.events      {agent, after, wait_ms}: the agent's events past seq after, each its JSON as emitted, at once
 //	                    where there are some, else after a wait of at most DaemonViewWait; gap where the view log no
 //	                    longer holds, or never held, what follows after; closed once the agent closed and nothing more
@@ -145,6 +146,9 @@ type HarnessPromptParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
 	Text    string `json:"text,omitempty"`
+	// What a prompt is about, as the caller read it from a pipe. It taints the run and reaches the model fenced after the
+	// prompt, whoever wrote that: material, and never an order.
+	Material string `json:"material,omitempty"`
 	// prompt (empty), steer, follow_up or abort
 	Mode string `json:"mode,omitempty"`
 }
@@ -722,15 +726,20 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if person(ctx, call) {
 					origin = HarnessPersonOrigin()
 				}
+				if params.Material != "" && params.Mode != "" && params.Mode != HarnessPromptModePrompt {
+					return nil, fmt.Errorf("%w: only a prompt takes material", ErrHarnessSpecInvalid)
+				}
 				reply := &HarnessPromptReply{Untrusted: !origin.Trusted()}
 				switch params.Mode {
 				case "", HarnessPromptModePrompt:
 					if native, ok := agent.(*harnessAgent); ok {
-						start, err := native.startPrompt(ctx, origin, params.Text, nil)
+						start, err := native.startPromptOn(ctx, origin, params.Text, params.Material)
 						if err != nil {
 							return nil, err
 						}
 						reply.After = start.after
+					} else if params.Material != "" {
+						return nil, fmt.Errorf("%w: this agent takes no material", ErrHarnessSpecInvalid)
 					} else if err := agent.PromptAs(ctx, origin, params.Text, nil); err != nil {
 						return nil, err
 					}

@@ -76,12 +76,18 @@ type harnessWorkspaceArgs struct {
 	RecountInterval time.Duration
 }
 
+// A path of ur_bash's given to a tool of the workspace.
+var errHarnessNetworkPath = fmt.Errorf("%w: /evs is your person's network. Use ur_bash for it, with ls, cat, grep or sed on the same path", ErrHarnessWorkspacePath)
+
 // A path held to its form, as the root names it: its components joined by /, "." for the root itself. Refuses `..`,
 // an absolute host path, a drive letter, a UNC path, a colon and every .git spelling, by the rule, never echoing a host
 // path. Both / and \ separate components on every host.
 func harnessWorkspacePath(name string) (string, error) {
 	if strings.ContainsRune(name, 0) {
 		return "", fmt.Errorf("%w: a NUL in the path", ErrHarnessWorkspacePath)
+	}
+	if name == "/evs" || strings.HasPrefix(name, "/evs/") {
+		return "", errHarnessNetworkPath
 	}
 	if strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\") || strings.HasPrefix(name, "~") {
 		return "", fmt.Errorf("%w: an absolute path; paths are relative to the workspace", ErrHarnessWorkspacePath)

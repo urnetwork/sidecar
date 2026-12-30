@@ -33,9 +33,9 @@ type GoAppFolderArgs struct {
 	Path string `json:"path,omitempty"`
 }
 
-// The Go app's key.
-func (self *GoAppFolderArgs) Key() (string, error) {
-	repoId, err := harnessEvsRepoId(self.Repo)
+// The Go app's key. named finds the repo by its name or id, as the caller's evs tools do.
+func (self *GoAppFolderArgs) Key(named func(text string) (Id, error)) (string, error) {
+	repoId, err := named(self.Repo)
 	if err != nil {
 		return "", err
 	}
@@ -54,9 +54,9 @@ type GoAppRunArgs struct {
 	TimeoutS int    `json:"timeout_s,omitempty"`
 }
 
-// The Go app's key, and how long it may run.
-func (self *GoAppRunArgs) Read() (string, time.Duration, error) {
-	key, err := (&GoAppFolderArgs{Repo: self.Repo, Path: self.Path}).Key()
+// The Go app's key, and how long it may run. named is as for GoAppFolderArgs.Key.
+func (self *GoAppRunArgs) Read(named func(text string) (Id, error)) (string, time.Duration, error) {
+	key, err := (&GoAppFolderArgs{Repo: self.Repo, Path: self.Path}).Key(named)
 	if err != nil {
 		return "", 0, err
 	}

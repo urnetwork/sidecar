@@ -1,0 +1,19 @@
+ur agents register: give an agent the name that others know it by
+
+An agent runs this about itself, so that you see it in ur agents ls and others
+can write to it. An agent that has a name gets the one it has. One in ur's own
+Harness has a name from its start.
+
+Options:
+  <name>  the agent's name, of a-z, 0-9 and -, at most 48 characters; ur makes one
+      if left out, and adds an ending where another agent has it
+
+Examples:
+  ur agents register
+      shows the agent's name, or gives it one
+  ur agents register lantern-fix
+      gives it this name
+
+See also:
+  ur agents ls
+  ur agents summary

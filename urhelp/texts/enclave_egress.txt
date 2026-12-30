@@ -1,0 +1,23 @@
+ur enclave egress: how an enclave reaches the internet
+
+Without a mode it shows how the enclave reaches it now and what you can change
+it to. A change asks you, and then a device of yours approves it. With only one
+enclave you can leave out its name.
+
+Options:
+  <mode>
+      auto through URnetwork, exits through your network's exits, direct from
+      the machine itself, none not at all; or one exit by its device's name, or
+      tag:<tag> for the exits with that tag
+
+Examples:
+  ur enclave egress build
+      how the enclave build reaches the internet
+  ur enclave egress build none
+      no internet for it, after your yes
+  ur enclave egress auto
+      your only enclave, through URnetwork
+
+See also:
+  ur enclave show
+  ur devices

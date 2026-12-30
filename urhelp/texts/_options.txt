@@ -1,0 +1,5 @@
+Options:
+  --network=<net>
+      one of your networks, by its name; without it the one that this folder's
+      .ur file names, or else the only one this computer is in
+  --json  JSON, for a program to read

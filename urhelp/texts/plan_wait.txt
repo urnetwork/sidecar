@@ -1,0 +1,18 @@
+ur plan wait: what happens when a plan reaches its limit
+
+Whether a run waits by itself until the plan's limit ends, or asks you each
+time. ur asks for your yes to a change.
+
+Options:
+  on   always wait
+  off  ask each time
+
+Examples:
+  ur plan wait chatgpt on
+      runs wait by themselves
+  ur plan wait chatgpt off
+      runs ask you
+
+See also:
+  ur plan retry
+  ur plan ls

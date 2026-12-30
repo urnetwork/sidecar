@@ -9,6 +9,8 @@
 //	shared    a child starts with its parent's and a continued run with the one before it. What a child opens is noted
 //	          in every run above it too, since what the child read comes back to them: a push names all that its
 //	          session has read
+//	skills    a run that goes on with an earlier one goes by its choice of the skill library and of
+//	          the report of missing commands too (skill_library.go, missing_commands.go)
 //	unread    a file that doesn't read holds no repository, and the caller refuses
 
 package sidecar
@@ -54,6 +56,7 @@ func runGitHostAdd(repositories []RunGitHostRepository, name string, opened bool
 func (self *RunStore) StartGitHosts(ctx context.Context, runId Id, start *RunGitHostStart) error {
 	held := []RunGitHostRepository{}
 	above := []Id{}
+	var library, report *bool
 	for _, name := range start.Chosen {
 		held = runGitHostAdd(held, name, false)
 	}
@@ -71,11 +74,14 @@ func (self *RunStore) StartGitHosts(ctx context.Context, runId Id, start *RunGit
 		for _, repository := range run.GitHostRepositories {
 			held = runGitHostAdd(held, repository.Name, repository.Opened)
 		}
+		if id == start.FromRunId {
+			library, report = run.SkillLibrary, run.ReportMissingCommands
+		}
 		if id == start.ParentRunId {
 			above = append(append(above, id), run.GitHostRunIds...)
 		}
 	}
-	if len(held) == 0 && len(above) == 0 {
+	if len(held) == 0 && len(above) == 0 && library == nil && report == nil {
 		return nil
 	}
 	return self.update(ctx, runId, func(run *RunFile) {
@@ -85,7 +91,27 @@ func (self *RunStore) StartGitHosts(ctx context.Context, runId Id, start *RunGit
 		if 0 < len(above) {
 			run.GitHostRunIds = above
 		}
+		if library != nil && run.SkillLibrary == nil {
+			run.SkillLibrary = library
+		}
+		if report != nil && run.ReportMissingCommands == nil {
+			run.ReportMissingCommands = report
+		}
 	})
+}
+
+// The run at the top of those that launched one, itself for one that the person started: whose choices a session goes by.
+func (self *RunStore) TopRun(runId Id) (*RunFile, error) {
+	run, err := self.Get(runId)
+	if err != nil || len(run.GitHostRunIds) == 0 {
+		return run, err
+	}
+	top, err := self.Get(run.GitHostRunIds[len(run.GitHostRunIds)-1])
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		// long over
+		return run, nil
+	}
+	return top, err
 }
 
 // How many runs above one another a session is followed through, far more than agents nest.

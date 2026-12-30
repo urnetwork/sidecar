@@ -11,7 +11,7 @@ import (
 
 // Resolve the exact per-run amount from the selected repository's private
 // plan. The quote includes every extra arm, even if no draft later helps.
-func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, template, model, library string) (*ProgramTemplateDraftQuote, error) {
+func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, template, model, library, skill string) (*ProgramTemplateDraftQuote, error) {
 	if model == "" {
 		return nil, nil
 	}
@@ -39,6 +39,21 @@ func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, te
 			return nil, ErrProgramTemplateUnavailable
 		}
 		quote.ExtraNanoUsd = offer.DraftNanoUsd
+	}
+	if skill != "" {
+		// what one task's sessions cost. How many are drafted is the run's to count and its budget's to hold, so that a
+		// merged task changes nothing the person signed
+		if snapshot.PracticeOffer == nil {
+			return nil, ErrProgramTemplateUnavailable
+		}
+		offer, err := snapshot.PracticeOffer(skill, model)
+		if err != nil {
+			return nil, err
+		}
+		if offer.Skill != skill {
+			return nil, ErrProgramTemplateUnavailable
+		}
+		quote.ExtraNanoUsd = offer.TaskNanoUsd
 	}
 	if quote.check(template, model, &self.actions) != nil {
 		return nil, ErrProgramStandingNotCovered
@@ -99,7 +114,7 @@ func (self *ProgramStanding) currentDrafts(ctx context.Context, program *Program
 	if err != nil {
 		return nil, err
 	}
-	return self.quoteDrafts(snapshot, template.Id, selected.DraftModel, selected.Library)
+	return self.quoteDrafts(snapshot, template.Id, selected.DraftModel, selected.Library, selected.Practice)
 }
 
 // A changed selection or bill changes the preview and the whole signed

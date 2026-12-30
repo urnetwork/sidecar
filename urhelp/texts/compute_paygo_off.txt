@@ -1,0 +1,13 @@
+ur compute paygo off: stop adding credit by itself
+
+You sign in in your browser, and it stops at once, after your yes. What was
+added already is still billed. The Owner or a Billing admin can do this.
+
+Examples:
+  ur compute paygo off
+      adds nothing more
+  ur compute paygo off --network=plum-home
+      the same for one of your networks
+
+See also:
+  ur compute paygo on

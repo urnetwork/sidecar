@@ -688,7 +688,10 @@ func TestUrModelsAttachedFlagAndTier(t *testing.T) {
 		}
 	}
 	cli, out, _ := testUrModelsCli(t, &testUrModelsStand{})
-	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") || !strings.Contains(out.stdout.String(), "--harness=<h>") {
+	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") {
+		t.Fatalf("missing public form %s", out.stdout)
+	}
+	if code := cli.main(t.Context(), []string{"ur", "models", "set", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), "--harness=<h>") {
 		t.Fatalf("missing public form %s", out.stdout)
 	}
 }

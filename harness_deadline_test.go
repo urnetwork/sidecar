@@ -87,6 +87,46 @@ func TestHarnessDeadlineSummaryNeedsNoPlan(t *testing.T) {
 	}
 }
 
+// A tool that only fetches in one of its calls.
+type testHarnessFetchingTool struct {
+	HarnessTool
+}
+
+func (*testHarnessFetchingTool) fetches(args []byte) bool {
+	return strings.Contains(string(args), "clone")
+}
+
+// Bringing a project into the workspace is how an agent reads it, so it comes before the plan of what it understood.
+// A commit still waits for that (CO-249).
+func TestHarnessFetchingComesBeforeThePlan(t *testing.T) {
+	ran := []string{}
+	fetching := harnessLoopTool(HarnessToolGit, "", HarnessToolTierWrite, func(_ context.Context, args []byte) (*HarnessToolResult, error) {
+		ran = append(ran, string(args))
+		return &HarnessToolResult{Text: "done", Trust: HarnessToolTrusted}, nil
+	})
+	made := fetching.New
+	fetching.New = func(harness *Harness) (HarnessTool, error) {
+		tool, err := made(harness)
+		return &testHarnessFetchingTool{HarnessTool: tool}, err
+	}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], HarnessToolGit: fetching}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	const clone = `{"args":["clone","ur://orchard/lantern"]}`
+	world.router.script(harnessToolsCall([3]string{"clone", HarnessToolGit, clone}),
+		harnessToolsCall([3]string{"commit", HarnessToolGit, `{"args":["commit","-am","Later"]}`}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "Turn the light off later.")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.router.made()
+	if len(calls) != 3 || len(ran) != 1 || ran[0] != clone || !strings.Contains(testHarnessAskToolText(t, calls[2], "commit"), errHarnessFirstPass.Error()) {
+		t.Fatalf("%d model calls, and git ran %v", len(calls), ran)
+	}
+}
+
 // DUE-2. A proposal has exactly one correction, a cap and explicit removal.
 func TestHarnessDeadlineCorrectedProposal(t *testing.T) {
 	world, value := newHarnessWorkEventWorld(t, nil)

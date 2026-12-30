@@ -1,0 +1,14 @@
+ur record retention show: the times that hold now
+
+For each class: how many days its entries are kept, what happens then, how long
+they can be found by search, and whether somebody set that or it is the
+standard.
+
+Examples:
+  ur record retention show
+      your own record
+  ur record retention show --log=team
+      the Team's
+
+See also:
+  ur record retention set

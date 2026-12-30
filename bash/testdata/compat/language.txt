@@ -1,0 +1,1137 @@
+# What bash itself does, beside the commands. A line of a script that goes on begins with a tab.
+
+## arithmetic
+normal: echo $((1 + 2 * 3)) $(((1 + 2) * 3)) $((7 / 2)) $((7 % 3)) $((2 ** 10)) $((-7 / 2)) $((-7 % 3))
+normal: i=5; echo $((i++)) $i $((++i)) $((i--)) $((--i)) $i
+normal: echo $((5 > 3)) $((5 <= 3)) $((5 == 5)) $((5 != 5)) $((1 && 0)) $((1 || 0)) $((!3)) $((!0))
+normal: echo $((6 & 3)) $((6 | 3)) $((6 ^ 3)) $((~6)) $((1 << 4)) $((256 >> 2))
+normal: x=7; echo $((x > 5 ? x * 2 : 0)) $((a = 3, b = a + 1, a * b)) $a $b
+normal: x=10; ((x += 5)); echo $x; ((x -= 3)); echo $x; ((x *= 2)); echo $x; ((x /= 5)); echo $x; ((x %= 3)); echo $x; ((x <<= 3)); echo $x; ((x |= 1)); echo $x; ((x ^= 3)); echo $x
+normal: echo $((0x1F)) $((0Xff)) $((010)) $((2#1011)) $((16#ff)) $((36#zz)) $((64#_))
+normal: let a=2+3 b=a*2; echo $a $b; let 'c = a > 3 ? 1 : 0'; echo $c; let c++; echo $c
+normal: ((x = 5)); echo $x $?; ((x > 3)) && echo big; ((x == 0)); echo $?
+normal: total=0; for n in $(cat nums.txt); do total=$((total + n)); done; echo $total
+normal: declare -i n=5; n=n+2; echo $n; n+=3; echo $n
+empty: echo $(( )) "$((  ))"
+empty: x=; echo $((x + 1)) $((nothing)) $((nothing + 2))
+empty: ((0)); echo $?; ((1)); echo $?; (( )); echo $?
+error: echo $((1 / 0)); echo after $?
+error: echo $((5 % 0)); echo after
+error: ((1 / 0)); echo $?
+error: echo $((1 +)); echo after
+error: echo $((08)); echo after
+error: echo $((1.5)); echo after
+error: echo $((2#3)); echo after
+error: echo $((2 ** -1)); echo after
+error: echo $((5 = 3)); echo after
+error: x='a b'; echo $((x)); echo after
+error: x='1 +'; echo $((x)); echo after
+error: x=3apples; echo $((x + 1)); echo after
+error: echo $((1 2)); echo after
+error: echo $(((1 + 2)); echo after
+error: a=a; echo $((a)); echo after
+error: let; echo $?
+error: let 0; echo $?; let 1; echo $?; let 'x ='; echo $?
+error: let 1/0; echo $?
+error: x=5; echo $((x++ ++)); echo after
+corner: echo $((9223372036854775807 + 1)) $((-9223372036854775807 - 2)) $((9223372036854775807 * 2))
+corner: echo $((9223372036854775808)) $((99999999999999999999))
+corner: a=b; b=3; echo $((a)) $((a + 1)); b=c+2; c=5; echo $((a * 2))
+corner: x=010; echo $((x)) $((10#$x)) $((10#08 + 1)) $((x + 0))
+corner: a=(4 5 6); i=1; echo $((a[i] + a[2])) $((a[0]++)) ${a[0]} $((a[i + 1]))
+corner: echo $((0 && (x = 5))) "[$x]"; echo $((1 || (x = 6))) "[$x]"; echo $((1 ? 2 : 1 / 0))
+corner: echo $[1 + 2] $[3 * 4]
+corner: x=5; echo $((x+=2)) $x $((x)) $(($x)) $((${x} * 2))
+corner: echo $((1 << 63)) $((1 << 64)) $((1 << 65)) $((-1 >> 1)) $((-16 >> 2))
+corner: echo $((
+	  1 +
+	  2
+	))
+corner: echo $(( - 5 )) $((- -5)) $((+5)) $((!!7)) $((~~7)) $((-(3)))
+corner: echo $((2 ** 3 ** 2)) $((-2 ** 2)) $((10 - 3 - 2)) $((100 / 10 / 5)) $((1 < 2 < 3))
+corner: echo $((2 ** 62)) $((2 ** 63)) $((2 ** 64)) $((0 ** 0))
+corner: x=5; echo "$((x))$((x))" a$((x + 1))b $((x))%
+corner: x=3; ((x--)) && echo yes $x; ((x -= 2)) || echo zero $x
+corner: x='2 + 3'; echo $((x * 2)) $(($x * 2))
+corner: x=0x10; echo $((x + 1)); x=2#101; echo $((x + 1))
+corner: echo $((~0)) $((~0 & 0xff)) $((5 & ~1)) $((3 | 4 ^ 1 & 7))
+corner: echo $(("5" + 3)); x=" 7 "; echo $((x + 1))
+corner: i=0; while ((i < 3)); do ((i++)); done; echo $i; for ((i = 10; i > 0; i -= 4)); do echo $i; done
+
+## arrays
+normal: a=(one two three); echo ${a[0]} ${a[2]} ${#a[@]} "${a[@]}"
+normal: a=(1 2); a+=(3 4); a[6]=7; echo "${a[@]}" "${!a[@]}" ${#a[@]}
+normal: declare -A m=([x]=1 [y]=2); m[z]=3; echo ${m[x]} ${#m[@]}; for k in "${!m[@]}"; do echo "$k=${m[$k]}"; done | sort
+normal: a=(one two three four); echo "${a[@]:1:2}" "${a[@]:2}" "${a[@]: -1}" "${a[@]:0:1}"
+normal: a=(one two three); echo "${a[@]/o/0}" "${a[@]^^}" "${a[@]#t}" "${a[@]%e}" "${a[@]//e/E}"
+normal: mapfile -t lines < b.txt; echo ${#lines[@]} "${lines[1]}"; readarray -t more < a.txt; printf '<%s>\n' "${more[@]}"
+normal: a=(x y z); IFS=,; echo "${a[*]}"; IFS=; echo "${a[*]}"; unset IFS; echo "${a[*]}"
+normal: IFS=, read -ra parts <<< 'a,b c,d'; echo ${#parts[@]}; printf '<%s>' "${parts[@]}"
+normal: a=(a b c d); unset 'a[1]'; echo "${!a[@]}" "${a[@]}" ${#a[@]}
+normal: a=(a b c); echo ${a[-1]} ${a[-2]} ${a[${#a[@]} - 1]}; i=1; echo ${a[i]} ${a[$i]} ${a[i + 1]}
+normal: a=(one 'two three'); declare -p a; declare -A m=([k]='v w'); declare -p m
+normal: a=(one 'two three' ''); for x in "${a[@]}"; do echo "<$x>"; done; echo -; for x in ${a[@]}; do echo "<$x>"; done; echo -; for x in "${a[*]}"; do echo "<$x>"; done
+normal: files=(logs/*.log); echo ${#files[@]} "${files[@]}" "${files[0]##*/}"
+normal: words=($(cat b.txt)); echo ${#words[@]} ${words[1]}
+normal: a=(pear apple fig); mapfile -t s < <(printf '%s\n' "${a[@]}" | sort); echo "${s[@]}"
+normal: declare -A seen; while read -r w; do ((seen[$w]++)); done < words.txt; for w in "${!seen[@]}"; do echo "$w ${seen[$w]}"; done | sort
+normal: declare -a a; a[2]=x; a[0]=y; echo "${a[@]}" "${!a[@]}" ${#a[@]}
+normal: f() { local -a l=("$@"); l+=(end); echo ${#l[@]} "${l[@]}"; }; f 1 2; echo "[${l[*]}]"
+empty: a=(); echo ${#a[@]} "[${a[*]}]" "[${a[0]}]"; for x in "${a[@]}"; do echo never; done; set -- "${a[@]}"; echo $#
+empty: set -u; a=(); echo "${a[@]}" ${#a[@]}; echo "[${a[@]:-none}]"
+empty: mapfile -t l < empty.txt; echo ${#l[@]}; mapfile -t l < newline.txt; echo ${#l[@]} "[${l[0]}]"
+empty: declare -A m; echo ${#m[@]} "[${m[x]}]" "[${!m[@]}]"; a=(''); echo ${#a[@]}
+empty: a=(1 2 3); a=(); echo "${#a[@]}"; unset a; echo "${#a[@]}"
+error: a=(1 2); echo ${a[-5]}; echo after $?
+error: a=(1 2); a[-5]=x; echo after $?
+error: a=(1 2; echo x
+error: declare -A m; m[]=1; echo after $?
+error: a=(1 2); readonly a; a[0]=5; echo after
+error: a=(1 2); a[x y]=3; echo after $?
+error: declare -a a=(1); declare -A a; echo $?
+error: declare -A m=([a]=1); declare -a m; echo $?
+error: mapfile -t l < missing.txt; echo $? ${#l[@]}
+error: mapfile -n x l < b.txt; echo $?
+error: mapfile 1x < b.txt; echo $?
+error: set -u; a=(1 2); echo ${a[5]}; echo after
+error: unset 'a[0]'; echo $?; a=(1 2); unset 'a[9]'; echo $?; unset 'a[-9]'; echo $?
+corner: a=(x y); echo $a ${a} ${#a} "$a" "${#a[1]}"
+corner: s=hey; echo ${s[0]} "[${s[1]}]" ${#s[@]}; s[1]=you; echo "${s[@]}"
+corner: a=([3]=x y [1]=z); echo "${!a[@]}" "${a[@]}"
+corner: a=('a b' 'c*' '' "d'e"); b=("${a[@]}"); echo ${#b[@]}; printf '<%s>\n' "${b[@]}"
+corner: a=(1 2 3); echo "x${a[@]}y"; printf '<%s>' "x${a[@]}y"; echo; printf '<%s>' "x${a[*]}y"
+corner: a=(b a c); IFS=$'\n' s=($(sort <<< "${a[*]}")); unset IFS; echo "${s[@]}"
+corner: mapfile -n 2 -s 1 -t l < nums.txt; echo "${l[@]}"; mapfile l < b.txt; printf '<%s>' "${l[@]}"; mapfile -t < b.txt; echo ${MAPFILE[1]}
+corner: printf 'a\0b c\0' > /tmp/z; mapfile -d '' -t l < /tmp/z; echo ${#l[@]} "${l[1]}"; mapfile -t -O 2 l < b.txt; echo "${l[@]}"; rm /tmp/z
+corner: mapfile -t l < noend.txt; echo ${#l[@]} "${l[1]}"; mapfile -t l < blank.txt; echo ${#l[@]}
+corner: a=(a b c); [[ " ${a[*]} " == *" b "* ]] && echo has; [[ ${a[1]} == b ]] && echo is; [[ -v a[1] ]] && echo set; [[ -v a[7] ]] || echo unset
+corner: f() { local -n ref=$1; ref+=(new); echo ${#ref[@]}; }; a=(old); f a; echo "${a[@]}"
+corner: a=(one 'two three'); echo "${a[@]@Q}"; echo "${a[*]@Q}"; echo "${a[@]@A}"
+corner: declare -A m; m['a b']=1; m[a.b]=2; m["c]"]=3; k='a b'; echo ${m[$k]} ${m['a b']} ${m[a.b]} ${m["c]"]}; unset 'm[a b]'; echo ${#m[@]}
+corner: m[x]=1; m[y]=2; echo ${m[x]} ${m[0]} ${#m[@]}
+corner: a=(1 2 3); a=("${a[@]:0:1}" "${a[@]:2}"); echo "${a[@]}"; a=("${a[@]}" 9); echo "${a[@]}"; a=(0 "${a[@]}"); echo "${a[@]}"
+corner: a=({1..3} {x,y}); echo ${#a[@]} "${a[@]}"; a=(*.zip); echo ${#a[@]} "${a[0]}"
+corner: a=(1 2 3 4 5); echo "${a[@]:1:1}" "${a[@]:9}" "${a[@]:3:9}" "${a[@]: -2:1}"; set -- a b c d; echo "${@:2:2}" "${@: -1}" "${@:1}"
+corner: a=(z); a[1000]=far; echo ${#a[@]} "${!a[@]}"; a[5]+=x; a[0]+=y; echo "${a[@]}"
+corner: a=(1 2 3); a=x; echo "${a[@]}"; readonly -a r=(1 2); echo "${r[@]}"
+corner: export a=(1 2); bash -c 'echo "[$a]"'; declare -A m=([a]=1 [b]=2) n; n[a]=${m[a]}; echo ${n[a]} $((m[a] + m[b]))
+corner: a=(3 1 2)
+	for ((i = 0; i < ${#a[@]}; i++)); do for ((j = 0; j < ${#a[@]} - i - 1; j++)); do if ((a[j] > a[j + 1])); then t=${a[j]}; a[j]=${a[j + 1]}; a[j + 1]=$t; fi; done; done
+	echo "${a[@]}"
+corner: declare -A m=([one]=1); [[ -v m[one] ]] && echo there; [[ -n ${m[two]+x} ]] || echo not
+
+## case
+normal: for x in apple fig 7 none; do case $x in a*) echo a-word;; f?g) echo three;; [0-9]) echo digit;; *) echo other;; esac; done
+normal: x=stop; case "$x" in start|run) echo go;; stop|halt) echo end;; esac
+normal: case a in a) echo one;& b) echo two;; c) echo three;; esac
+normal: case ab in a*) echo starts;;& *b) echo ends;;& *c) echo no;; *) echo any;; esac
+normal: case "a.txt" in
+	  *.md) echo doc ;;
+	  *.txt)
+	    echo text
+	    echo file
+	    ;;
+	  *) echo what ;;
+	esac
+normal: shopt -s nocasematch; case ABC in abc) echo same;; *) echo not;; esac
+normal: case $(wc -l < b.txt) in 2) echo two;; *) echo other;; esac
+normal: case x in (x) echo paren;; (y) echo no;; esac
+normal: shopt -s extglob
+	case aaa in +(a)) echo as;; esac; case foo.jpg in *.@(jpg|png)) echo image;; esac; case abc in !(abd)) echo not-abd;; esac
+empty: case '' in '') echo empty;; *) echo full;; esac; case $unset in '') echo empty;; esac
+empty: case x in esac; echo $?
+empty: false; case x in y) echo y;; esac; echo $?
+empty: case x in x) ;; *) echo other;; esac; echo $?
+error: case x in x) echo x
+error: case x in x) echo x;; esac esac
+error: case x x) echo x;; esac
+error: shopt -s extglob; case aaa in +(a)) echo on the same line;; esac
+error: case x in x) false;; esac; echo $?; case x in x) (exit 7);; esac; echo $?
+error: case x in x) missing-command;; esac; echo $?
+error: case $((1 / 0)) in 0) echo zero;; esac; echo after
+corner: x='*'; case abc in "$x") echo literal;; $x) echo pattern;; esac; case '*' in '*') echo star;; esac
+corner: case 'a b' in a\ b) echo escaped;; esac; case 'a b' in 'a b') echo quoted;; esac; case 'a b' in a*b) echo wild;; esac
+corner: for c in a Z 5 _ ' '; do case $c in [[:lower:]]) echo lower;; [[:upper:]]) echo upper;; [[:digit:]]) echo digit;; [!a-z]) echo no-letter;; esac; done
+corner: case a/b/c in a*c) echo crosses;; esac; case .hid in *) echo dots;; esac
+corner: case -n in -*) echo option;; esac; case ']' in []]) echo bracket;; esac; case - in [a-]) echo dash;; esac
+corner: case "$(printf 'a\nb')" in *$'\n'*) echo two lines;; esac; case $'a\nb' in a?b) echo any;; esac
+corner: case b in a|b|c) echo one of; esac; case x in "x") echo last-without-end
+	esac
+corner: set -- -v file; case $1 in -v|--verbose) verbose=1; shift;; esac; echo $verbose $1
+corner: case [a] in [a]) echo set;; \[a\]) echo itself;; esac; case a in [a) echo open;; *) echo none;; esac
+corner: case x in x) case y in y) echo inner;; esac;; esac; case x in *) break 2>/dev/null; echo here;; esac
+corner: p='a|b'; case a in $p) echo split;; *) echo whole;; esac; case 'a|b' in $p) echo whole;; esac
+corner: case é in ?) echo one;; ??) echo two;; esac
+
+## cd
+normal: cd dir && pwd; cd deep; pwd; cd ..; pwd; cd ../..; pwd
+normal: cd dir; cd - ; pwd; echo $OLDPWD $PWD
+normal: cd; pwd; cd ~; pwd; cd ~/work; pwd; cd /; pwd
+normal: (cd dir; pwd); pwd; cd dir && cat in.txt; ls
+normal: pushd dir; pushd deep; dirs; popd; popd; pwd
+normal: cd /evs/lamps; cat parts/list.txt; cd ../plum; cat b.txt
+normal: CDPATH=/evs; cd lamps; pwd
+normal: cd /tmp/work/tree; pwd; pwd -P; cd ..; pwd; cd tree/deep; pwd
+normal: cd -P /tmp/work/tree; pwd; cd -L /tmp/work/tree; pwd
+normal: cd dir/deep; echo x > new.txt; cd /; cat /evs/plum/dir/deep/new.txt
+empty: cd ''; echo $?; pwd; cd "$nothing"; echo $?; pwd
+empty: cd .; echo $?; pwd; cd ./; pwd
+error: cd missing; echo $?; pwd
+error: cd a.txt; echo $?; cd a.txt/x; echo $?
+error: cd /evs/keys; echo $?; pwd; cd /evs/none; echo $?
+error: cd dir deep; echo $?; pwd
+error: cd -; echo $?
+error: unset HOME; cd; echo $?; pwd
+error: cd -z; echo $?
+error: cd /tmp/work/broken; echo $?
+error: popd; echo $?; pushd; echo $?; pushd missing; echo $?
+error: cd missing && echo there; cd missing || echo not; set -e; cd missing; echo never
+error: cd 'no such place'; echo $?; cd ./-none; echo $?
+corner: mkdir -p '/tmp/a b' /tmp/-d; cd '/tmp/a b'; pwd; cd /tmp; cd -- -d; pwd; cd ./-d; echo $?
+corner: cd dir//deep/../deep/; pwd; cd /evs/plum/; pwd; cd //evs; pwd; cd /..; pwd
+differs: a name that begins with two slashes is the same here as with one, as Linux has it, and bash keeps both to look at
+corner: cd dir | true; pwd; cd dir > /dev/null; pwd
+corner: mkdir /tmp/gone; cd /tmp/gone; rmdir /tmp/gone; echo $?; echo x > y; echo $?; cd ..; pwd
+corner: x=$(cd dir; pwd); echo $x; pwd; bash -c 'cd dir; pwd'; pwd
+corner: PWD=/nowhere; pwd; cd dir; pwd; echo $PWD
+corner: cd dir; ls ../b.txt; cat ../a.txt | head -n 1; echo ../*.csv; cd deep; echo $(basename $PWD)
+corner: HOME=/evs/lamps; cd; pwd; echo ~; cd ~/parts; pwd; cd "$HOME"; pwd; cd '~'; echo $?
+corner: cd dir; OLDPWD=/tmp; cd -; pwd; dirs; cd ~+; pwd; echo ~-
+corner: pushd dir > /dev/null; echo ~1 ~0; dirs -v; dirs -p; dirs -c; dirs; pushd /tmp; pushd +1; pwd
+corner: f() { cd dir; }; f; pwd; pwd extra; echo $?; pwd -z; echo $?
+
+## expansion
+normal: x=set; echo ${x:-d} ${nothing:-d} ${x-d} ${nothing-d} ${x:+a} "[${nothing:+a}]" ${x+a} "[${nothing+a}]"
+normal: echo ${n:=5} $n; n=; echo "[${n=6}]" ${n:=7} $n
+normal: x=path/to/file.tar.gz; echo ${x#*/} ${x##*/} ${x%.*} ${x%%.*} ${#x}
+normal: x='one two one'; echo "${x/one/1}" "${x//one/1}" "${x/#one/1}" "${x/%one/1}" "${x// /_}" "${x/two}"
+normal: x=abcdef; echo ${x:2} ${x:1:3} ${x: -2} ${x:0:-2} ${x:(-3):2} "[${x:6}]" "[${x:9}]"
+normal: x=hello; y=WORLD; echo ${x^} ${x^^} ${y,} ${y,,} ${x^^[el]} ${x~~}
+normal: name=x; x=5; echo ${!name}; abc1=a abc2=b; echo ${!abc*} "${!abc@}"
+normal: echo {a,b}{1,2} {1..5} {1..10..3} {a..e} {5..1} {05..10} {a,b,c}.txt x{,.bak}
+normal: echo $(echo inner $(echo deeper)) `echo old \`echo older\`` "$(cat b.txt)"
+normal: echo *.log logs/*.log dir/* */*.go [ab].txt ?.txt
+normal: set -- a 'b c' d; echo $# $1 "$2" $3; printf '<%s>' "$@"; echo; printf '<%s>' "$*"; echo; printf '<%s>' $*; echo; shift; echo $1 $#
+normal: x='a b  c'; printf '<%s>' $x; echo; printf '<%s>' "$x"; echo; IFS=:; y=a:b::c; printf '<%s>' $y; echo
+normal: echo "$(< b.txt)" $(wc -l < nums.txt); x=$(printf 'a\n\n\n'); echo "[$x]"
+normal: diff <(sort words.txt | uniq) <(sort -u words.txt) && echo same; cat <(echo one) <(echo two)
+normal: x="it's"; echo ${x@Q} ${x@U} ${x@u}; y=ABC; echo ${y@L}; z='a\tb'; echo "${z@E}"; declare -r r=1; echo ${r@a}; echo ${x@A}
+normal: set -- a b c d e f g h i j k l; echo $10 ${10} ${11} ${#} $#; echo ${@: -2} ${*:2:3}
+normal: echo $UID $EUID $HOSTNAME $OSTYPE $BASH ${#BASH_VERSINFO[@]} ${BASH_VERSINFO[0]}
+normal: echo $LINENO
+	echo $LINENO
+	f() { echo $LINENO; }
+	f
+empty: echo $nothing "$nothing" [$nothing] ; echo ${nothing} ''; printf '<%s>' $nothing "$nothing" ''; echo
+empty: echo "[$(true)]" "[$(< empty.txt)]" "[$(cat empty.txt)]" "[$(printf '\n\n')]"
+empty: shopt -s nullglob; echo *.zip; echo x *.zip y; set -- *.zip; echo $#
+empty: set --; echo "$@" $#; printf '<%s>' "$@"; echo; printf '<%s>' "$*"; echo
+empty: x=; echo "${#x}" "[${x#a}]" "[${x/a/b}]" "[${x:0:3}]" "[${x^^}]" "[${x:-}]"
+error: echo ${x:?}; echo after
+error: echo ${x:?no value given}; echo after
+error: x=; echo ${x?fine}; echo ${x:?is empty}; echo after
+error: echo ${x!}; echo after
+error: echo ${}; echo after
+error: echo ${x:1:-5}; x=abc; echo ${x:1:-5}; echo after
+error: shopt -s failglob; echo *.zip; echo after $?
+error: set -u; echo $nothing; echo after
+error: set -u; echo ${nothing:-fine} ${nothing+x}; echo $1; echo after
+error: echo $(missing-command) $?; x=$(exit 3); echo $?; echo $(exit 4); echo $?
+error: echo $(echo unclosed
+error: echo ${unclosed
+error: x=abc; echo ${x@Z}; echo after
+error: name='a b'; echo ${!name}; echo after; echo ${!nothing}; echo after
+error: echo $(cat missing.txt) end; echo $?
+error: (echo ${x:?in a subshell}; echo never); echo after $?
+corner: echo *.zip '*.txt' "*.txt" \*.txt [z].txt; x='*.zip'; echo $x "$x"
+corner: echo a\*b.txt a*b.txt "a*b.txt" *space* 'with space.txt'; ls -- -dash.txt; echo -d*; echo .h*; echo .[!.]*
+corner: shopt -s dotglob; echo dir/*; shopt -u dotglob; echo dir/*; echo dir/.*
+corner: shopt -s globstar; echo **/*.go; echo dir/**; shopt -u globstar; echo **/*.go
+corner: shopt -s nocaseglob; echo A.TXT; echo [AB].TXT; echo WORD*
+corner: shopt -s extglob
+	echo @(a|b).txt; echo !(*.txt|*.json|*.csv); echo ?(x)b.txt; x=aaab; echo ${x##+(a)} ${x/+(a)/-}; echo *(z)a.txt +(1|2).txt
+error: echo @(a|b).txt
+corner: x=$(< missing.txt); echo $? "[$x]"; x=$(< b.txt); echo $? $x; echo $(< dir); echo $?
+corner: echo */ dir/*/ /evs/* /evs/p*/b.txt /tmp/work/* /evs/keys/*; echo /*/plum
+corner: set -f; echo *.txt; set +f; echo ?.txt; GLOBIGNORE='a.*'; echo ?.txt
+corner: echo {a} {a,} {,} {} {a,b {1..a} {1,2}{ a{b}c "{a,b}" {a,b\,c} {1..3}{x,y}
+corner: echo {3..1..1} {1..5..2} {10..1..-4} {-2..2} {z..w} {A..C} {001..3} {1..1} {a,{b,c}}d ${x}{1,2}
+corner: x=5; echo {1..$x}; eval "echo {1..$x}"; a=b; echo ${a}{1,2} "$a"{1,2}
+corner: x='a  b'; echo $x "$x"; y=$x; echo "$y"; z="$x"c; echo "$z"; echo x$x; echo "pre $x post"
+corner: IFS=' :'; x='a : b::c '; printf '<%s>' $x; echo; IFS=; x='a b'; printf '<%s>' $x; echo; IFS=$'\n'; printf '<%s>' $(cat a.txt); echo
+corner: IFS=,; set -- a b c; echo "$*" $* "$@"; x="$*"; echo "$x"; IFS=; echo "$*"
+corner: x=$(printf 'a\0b'); echo "$x" ${#x}
+corner: x=café; echo ${#x} ${x:3} ${x^^}
+corner: x='a/b/c'; echo ${x//\//-} ${x/\/*/} "${x//[ab]/&}" ${x//b/} "${x/b/"$x"}"; y='*'; echo "${x/"$y"/z}" "${x/$y/z}"
+corner: x=abcabc; echo ${x#*b} ${x##*b} ${x%b*} ${x%%b*} ${x#x} ${x%?} ${x#??} ${x#"a"} ${x%[a-c]}
+corner: p='*.txt'; f=a.txt; echo ${f%$p} "${f%"$p"}" ${f%.txt} "${f/%txt/md}"
+corner: echo ~ "~" ~/x x~ a=~ ~nosuchuser; x=~; echo $x; y=~/a:~/b; echo $y; echo '~'/x
+corner: echo $$x | tr -d 0-9; [ $$ -gt 0 ] && echo number; [ $RANDOM -ge 0 ] && echo random; [ $PPID -ge 0 ] && echo parent
+corner: true; echo "$?$?" $? "${?}"; set -- x; echo "$1a" "${1}a" $1a "$#" ${#1} ${1:-d}
+corner: echo "${x:-"a b"}" ${x:-a b} "${x:-'a b'}" ${x:-'a b'} "${x:-$(echo sub)}" "${x:-a}b" ${x:-*.log} "${x:-\"}"
+corner: x=1; echo ${x:+"$x and"} more ${y:+"$y and"} end; unset x; echo "${x-unset}" "${x:-}" "${x+set}"
+corner: BASH_SUBSHELL_BEFORE=$BASH_SUBSHELL; (echo $BASH_SUBSHELL); echo $BASH_SUBSHELL $SHLVL; bash -c 'echo $SHLVL'
+corner: SECONDS=0; [ $SECONDS -lt 5 ] && echo early; [ $EPOCHSECONDS -gt 1700000000 ] && echo late; [ ${#SRANDOM} -gt 0 ] && echo s; echo ${IFS@Q}
+corner: echo $'a\tb' $'\x41\101\u0042' $'it\'s' "$'x'" $'\e[0m' | od -c | head -n 3
+corner: a=1 b=$a c=$((b + 1)); echo $a $b $c; a=2 env | grep '^a='; a=3 eval 'echo $a'; echo $a
+corner: x=y; x=$x$x; x+=z; echo $x; x=1; x+=1; echo $x; unset x; x+=q; echo $x
+corner: export V=1; bash -c 'echo $V'; W=2; bash -c 'echo "[$W]"'; W=3 bash -c 'echo $W'; echo $W; export -n V; bash -c 'echo "[$V]"'
+corner: echo "a" > '/tmp/x y'; for f in /tmp/x*; do echo "$f"; done; cat /tmp/x* ; rm /tmp/x*
+corner: echo $(echo 'a   b') "$(echo 'a   b')"; echo "$(echo "nested \"quotes\"")" "$(echo 'single')"; echo "$(printf '%s' "a b" | tr ' ' '-')"
+corner: echo ${#nothing} ${#@} ${#*} "${#}"; x=$'l1\nl2'; echo $x; echo "$x"; echo ${#x}
+corner: cat $(ls [ab].txt) | wc -l; echo $(ls | grep json); ls $(echo missing.txt) 2>&1
+corner: echo "$(for i in 1 2; do echo $i; done)" $(case x in x) echo in;; esac) "$( (echo sub) )" $( ((1)) && echo yes)
+corner: x=$(printf 'a\n\n'; echo x); x=${x%x}; printf '%s|' "$x" "${x%$'\n'}" "${x#a}" "${x/a/b}" "${x//a/&&}" "${x^^}" "${x:0}" "${x: -2}"
+corner: x=$'a\nb.c\nd.e'; echo "${x%.*}"; echo "${x%%.*}"; echo "${x#*.}"; echo "${x##*.}"; y=.; echo "${x%$y*}"; a=("$x"); echo "${a[@]%.e}"
+corner: shopt -s extglob
+	x=aabbaabb; for p in '+(a)' '@(aa|a)' '*(a|b)' '!(a)' '@(b|abb|bb)' '+(a|b)a'; do echo "$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-}"; done
+corner: x=aabb; p='+(a)'; echo ${x#+(a)} ${x#$p}
+corner: x=aabbaabb; for p in 'a*b' 'a*a' '??b' '[ab]*' '*b*' '[!b]*' ''; do echo "$p: ${x#$p} ${x##$p} ${x%$p} ${x%%$p} ${x/$p/-} ${x//$p/-} ${x/#$p/-} ${x/%$p/-}"; done
+corner: shopt -s nocasematch; x=aBab; echo ${x/b/-} ${x//B/-} ${x%b} ${x#A}
+normal: str="  trim me  "; str="${str#"${str%%[![:space:]]*}"}"; str="${str%"${str##*[![:space:]]}"}"; echo "[$str]"
+corner: export LC_ALL=C.UTF-8; x='héllo'; echo ${#x} ${x:1:1} ${x^^} ${x%lo}; [[ é == ? ]] && echo one; case é in ?) echo c;; esac; LC_ALL=C; echo ${#x}; [[ é == ? ]] || echo two
+
+## for
+normal: for x in a b 'c d'; do echo "<$x>"; done
+normal: for ((i = 0; i < 3; i++)); do echo $i; done; echo end $i
+normal: for f in logs/*.log; do echo "$f: $(wc -l < "$f")"; done
+normal: for i in {1..5}; do [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done
+normal: for i in $(seq 3); do for j in x y; do echo $i$j; done; done
+normal: for i in 1 2 3; do for j in 1 2 3; do [ $j = 2 ] && continue 2; [ $i = 3 ] && break 2; echo $i$j; done; done
+normal: f() { for a; do echo "<$a>"; done; }; f one 'two three'; set -- p q; for a in "$@"; do echo $a; done
+normal: for word in $(cat a.txt); do echo ${#word}; done
+normal: for f in *.log *.csv; do echo $f; done; for d in */; do echo ${d%/}; done
+normal: for ((i = 0, j = 10; i < j; i += 3, j -= 2)); do echo $i $j; done
+normal: for f in a b; do cp $f.txt /tmp/$f.bak; done; ls /tmp/*.bak; for f in a b; do mv /tmp/$f.bak /tmp/new-$f; done
+empty: for x in; do echo never; done; echo $?; for x in $nothing; do echo never; done; echo $?
+empty: false; for x in; do :; done; echo $?; for ((i = 0; i < 0; i++)); do echo never; done; echo $? $i
+empty: for x in "$nothing"; do echo "[$x]"; done; for x in ''; do echo "<$x>"; done; set --; for x; do echo never; done
+empty: shopt -s nullglob; for f in *.zip; do echo $f; done; echo done
+error: for x in a b; echo $x; done
+error: for x in a b; do echo $x
+error: for 1x in a b; do echo $x; done; echo after
+error: for x in a b; do; echo $x; done
+error: for x in a b; do missing-command $x; done; echo $?; for x in 1 2; do false; done; echo $?
+error: break; echo $?; continue; echo $?
+error: for i in 1 2; do break 0; echo here; done; echo $?
+error: for i in 1 2; do echo $i; break x; done; echo after
+error: for i in 1 2; do echo $i; continue 1 2; done; echo after $?
+error: for ((i = 0; i < 3); do echo $i; done
+error: for ((i = 0; i < 1 / 0; i++)); do echo $i; done; echo after $?
+error: for f in missing.txt b.txt; do cat $f; done; echo $?
+corner: for f in *.zip; do echo "$f"; [ -e "$f" ] || echo none; done
+corner: for f in *s*.txt; do echo "$f"; done; for f in $(ls *s*.txt); do echo "$f"; done
+corner: x=before; for x in a b; do :; done; echo $x; for x in 1 2; do x=z; echo $x; done
+corner: set -- a b c; for x in "$@"; do shift; echo $x $#; done; a=(1 2); for x in "${a[@]}"; do a+=($x); done; echo ${#a[@]}
+corner: for i in 1 2 3; do echo $i; done > /tmp/out; cat /tmp/out; for i in 1 2; do echo $i; done | sort -r; for i in 1; do cat; done < b.txt
+corner: for ((;;)); do echo once; break; done; for ((i = 3; i--; )); do echo $i; done; for ((i = 0; i < 2; )) { echo $((i++)); }
+corner: for i in 1 2; do for j in 1 2; do break 5; done; done; echo $? $i $j
+corner: for x in a b; do { echo $x; exit 3; } | cat; done; echo $?; for x in a b; do (exit 4); done; echo $?
+corner: IFS=:; for p in $(echo a:b:c); do echo $p; done; unset IFS; for x in 'a b' "c  d" e\ f; do echo $x; done
+corner: for x in a
+	do
+	  echo $x
+	done
+	for x in b; do
+	  echo $x; done; for x in c d ;do echo $x ;done
+corner: select x in red green; do echo "$x $REPLY"; break; done <<< 2
+corner: for i in {1..3}; do echo $i > /tmp/n$i; done; cat /tmp/n*; for i in 1 2; do sleep 0 & done; wait; echo $?
+corner: for in in in; do echo $in; done; for do in do done; do echo $do; done
+corner: false; for x in 1; do echo $?; done; for x in a b; do case $x in a) continue;; esac; echo $x; done; for x in a b; do if [ $x = b ]; then break; fi; echo $x; done; echo $x
+
+## functions
+normal: f() { echo "hi $1 of $#"; }; f a b; function g { echo g; }; g; function h() { echo h; }; h
+normal: f() { return 3; }; f; echo $?; g() { false; }; g; echo $?; h() { echo x; return; }; h; echo $?
+normal: f() { local x=in; y=out; echo $x $y; }; x=was; f; echo $x $y
+normal: fact() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fact $(($1 - 1))))); fi; }; fact 5
+normal: f() { echo "${1:-none}" "${2:-none}"; shift; echo $1 $#; }; f a b; f x
+normal: f() { cat; echo end; }; echo in | f; f < b.txt; x=$(f < noend.txt); echo "$x"
+normal: add() { echo $(($1 + $2)); }; s=$(add 2 3); echo $s; if add 1 1 > /dev/null; then echo ok; fi
+normal: f() { echo out; echo err >&2; }; f 2>/dev/null; f > /dev/null; f > /tmp/o 2>&1; cat /tmp/o
+normal: f() { echo $FUNCNAME ${FUNCNAME[1]}; g; }; g() { echo ${FUNCNAME[0]} ${FUNCNAME[1]}; }; f
+normal: f() { echo one; }; type -t f; type f; declare -F f; declare -f f; unset -f f; type -t f; echo $?
+normal: printf 'V=5\ng() { echo "g $V"; }\n' > /tmp/lib.sh; . /tmp/lib.sh; g; source /tmp/lib.sh; echo $V
+normal: usage() { echo "use: $0 file" >&2; exit 2; }; [ $# -eq 1 ] || usage; echo never
+normal: while getopts "ab:c" opt a.txt; do echo x; done; f() { local OPTIND opt; while getopts ab:c opt; do echo "$opt ${OPTARG}"; done; shift $((OPTIND - 1)); echo "$@"; }; f -a -b val -c rest more; f -ab2 x
+normal: f() { echo "$@"; }; export -f f; bash -c 'f from a child'
+empty: f() { :; }; f; echo $?; f ''; echo $#
+empty: f() { echo "$# [$1]"; }; f; f ''; f "$nothing"; f $nothing; f "$@"
+empty: f() { true; }; x=$(f); echo "[$x]"; f | wc -c
+error: f() { }; f
+error: f() { echo a
+error: (f() { return x; echo here; }; f; echo $?) 2>&1 | sed 's/^environment:/bash:/'
+error: return; echo $?; return 3; echo $?
+error: local x=1; echo $?
+error: f; f() { echo late; }; f; unset -f f; f; echo $?
+error: (f() { shift 5; echo $? $1; shift -1; echo $?; shift x; echo $?; }; f a b) 2>&1 | sed 's/^environment:/bash:/'
+error: f() { return 300; }; f; echo $?; f() { return -1; }; f; echo $?
+error: f() { return 1 2; }; f; echo never $?
+error: (f() { local 1x; echo $?; local -z y; echo $?; }; f) 2>&1 | sed 's/^environment:/bash:/'
+error: . missing.sh; echo $?; source; echo $?; . ./dir; echo $?; . /evs/keys/x; echo $?; . ./empty.txt; echo $?
+error: f() { while getopts ab: o; do echo "$o [$OPTARG]"; done; }; f -z; OPTIND=1; f -b; OPTIND=1; g() { while getopts :ab: o; do echo "$o [$OPTARG]"; done; }; g -z -b
+error: f() { cat missing.txt; }; f; echo $?; f || echo failed; if ! f 2>/dev/null; then echo no; fi
+corner: ls() { echo mine "$@"; }; ls b.txt; command ls b.txt; \ls b.txt; unset -f ls; ls b.txt
+corner: f() { x=changed; }; x=1; f; echo $x; (f; x=sub); echo $x; x=1; x=$(f; echo $x); echo $x
+corner: f() { local x=$(false); echo $?; local y; y=$(false); echo $?; }; f
+corner: outer() { local v=outer; inner; echo $v; }; inner() { echo "sees $v"; v=changed; }; v=global; outer; echo $v
+corner: f() ( x=sub; echo $x; exit 4 ); x=main; f; echo $? $x; f() { echo a; } > /tmp/fo; f; cat /tmp/fo
+corner: my-fn() { echo dashed; }; my-fn; a.b() { echo dotted; }; a.b; _x1() { echo under; }; _x1
+corner: f() { g() { echo made; }; }; f; g; f() { echo first; f() { echo second; }; }; f; f
+corner: set -- a b; f() { echo "$@" $#; set -- x; echo "$@"; }; f 1 2 3; echo "$@" $#
+corner: f() { for i in 1 2 3; do [ $i = 2 ] && return 9; echo $i; done; }; f; echo $?; g() { while read -r l; do echo $l; return 5; done < a.txt; }; g; echo $?
+corner: f() { printf 'a\nb\n' | while read l; do echo $l; return 6; done; echo "after $?"; }; f; echo $?
+corner: f() { local x; echo "[${x-unset}]"; local z=; echo "[${z-unset}]"; }; x=1 z=1; f; f() { unset x; echo "[${x-gone}]"; }; f; echo "[${x-gone}]"
+corner: f() { trap 'echo leaving' RETURN; echo in; }; f; trap - RETURN; f() { echo $BASH_LINENO; caller; caller 0; }; f
+corner: f() { echo $1; [ $1 -gt 0 ] && f $(($1 - 1)); echo back $1; }; f 2
+corner: (f() { local -r c=1; c=2; echo $c; }; f; echo after) 2>&1 | sed 's/^environment:/bash:/'; readonly k=1; k=2; echo after
+corner: f () { echo spaced; }; f; f()
+	{
+	  echo own line
+	}
+	f; f() if true; then echo no braces; fi; f
+corner: f() { eval "$1=val"; }; f name; echo $name; f() { printf -v "$1" '%03d' 7; }; f n; echo $n; f() { declare d=1; declare -g e=2; }; f; echo "[$d]" $e
+corner: declare -f nothing; echo $?; f() { if [ a ]; then for x in 1; do echo $x | cat; done; fi && echo 'q' > /dev/null; }; declare -f
+corner: printf 'echo "$0 $1 $#"; return 4; echo never\n' > /tmp/s.sh; . /tmp/s.sh arg; echo $? $#; printf 'exit 5\n' > /tmp/e.sh; . /tmp/e.sh; echo never
+corner: alias hi='echo aliased'; hi 2>/dev/null; echo $?; shopt -s expand_aliases; alias ll='ls -1'
+	ll b.txt; alias ll; unalias ll; ll 2>/dev/null; echo $?
+differs: not yet: the interpreter looks an alias up as a command runs, and bash as it reads the line, so that one line with unalias in it still has the alias
+normal: log() { printf '[%s] %s\n' "${FUNCNAME[1]}" "$*"; }; main() { log one; log two; }; main
+corner: f() { echo "$# $1"; shift; [ $# -gt 0 ] && f "$@"; }; f a b c; echo $?
+corner: printf 'V=3\ngreet() { echo "hello $1 from ${BASH_SOURCE[0]##*/}"; }\nreturn 0\necho never\n' > /tmp/lib.sh; . /tmp/lib.sh; greet bob; echo $V $?
+
+## here-documents
+normal: x=5; cat <<EOF
+	one $x $((x + 1)) $(echo sub) `echo old`
+	two
+	EOF
+normal: x=5; cat <<'EOF'
+	one $x $((x + 1)) $(echo sub)
+	EOF
+normal: cat <<-EOF
+		tabbed
+			twice
+		EOF
+	echo after
+normal: cat <<EOF > /tmp/made.txt
+	line 1
+	line 2
+	EOF
+	cat /tmp/made.txt
+normal: cat <<EOF | tr a-z A-Z | sort -r
+	b
+	a
+	EOF
+normal: tr a-z A-Z <<< 'here string'; x='a  b'; cat <<< $x; cat <<< "$x and more"; wc -c <<< ''
+normal: while read -r a b; do echo "$b $a"; done <<EOF
+	one two
+	three four five
+	EOF
+normal: f() { cat <<EOF
+	in $1
+	EOF
+	}
+	f a; f b
+normal: cat > script.sh <<'EOF'
+	#!/bin/bash
+	echo "run with $1"
+	EOF
+	bash script.sh now
+normal: x=$(cat <<EOF
+	held
+	twice
+	EOF
+	); echo "$x"
+empty: cat <<EOF
+	EOF
+	echo $?
+empty: cat <<EOF
+	
+	EOF
+empty: cat <<< "" | od -c; cat <<< $nothing | wc -l; read x <<< ''; echo "$? [$x]"
+error: cat <<EOF
+	never ended
+error: cat <<EOF
+	text
+	EOF 
+	still text
+error: cat << 
+error: missing-command <<EOF
+	text
+	EOF
+	echo $?
+error: cat <<EOF > dir
+	text
+	EOF
+	echo $?
+error: set -u; cat <<EOF
+	x $nothing y
+	EOF
+	echo after
+error: cat <<EOF
+	${x:?not given}
+	EOF
+	echo after $?
+error: cat <<EOF /evs/none/x
+	unread
+	EOF
+	echo $?
+corner: cat <<EOF
+	\$x \\ \` \a \" "quoted" 'single' \$(no)
+	joined \
+	line
+	EOF
+corner: cat <<"E O F"
+	spaced delimiter $x
+	E O F
+	cat <<\EOF
+	escaped $x
+	EOF
+	cat <<E'O'F
+	part $x
+	EOF
+corner: cat <<A; cat <<B
+	first
+	A
+	second
+	B
+corner: cat - b.txt <<EOF
+	from here
+	EOF
+	cat <<A <<B
+	lost
+	A
+	kept
+	B
+corner: cat <<EOF
+	  spaces stay
+	 EOF
+	EOFX
+	EOF
+corner: set -- 'a  b' c; cat <<EOF
+	$@ | $* | $# | ${1/a/z} | "$1" | *.txt | ~ | {a,b}
+	EOF
+corner: if true; then
+	  cat <<EOF
+	inside if
+	EOF
+	fi
+	for i in 1 2; do cat <<EOF; done
+	turn $i
+	EOF
+corner: bash <<'EOF'
+	x=1
+	cat <<IN
+	inner $x
+	IN
+	EOF
+corner: cat <<EOF && echo joined || echo not
+	text
+	EOF
+	cat <<EOF; echo ended
+	$(cat b.txt)
+	EOF
+corner: cat <<'EOF' > /tmp/a; cat <<EOF >> /tmp/a
+	$one
+	EOF
+	two
+	EOF
+	cat /tmp/a
+corner: cat <<< *.log; cat <<< "a
+	b"; cat <<< 'x' b.txt; grep -c . <<< $'1\n2\n\n3'
+corner: read -r a b <<< "$(echo 1 2 3)"; echo "$a,$b"; IFS=, read x y <<< 'p,q'; echo $y$x; sort <<< "$(printf 'b\na')"
+corner: cat <<-EOF
+		x
+	  	mixed
+	    spaces
+		EOF
+corner: cat 0<<EOF
+	numbered
+	EOF
+	{ read a; cat; } <<EOF
+	first
+	rest 1
+	rest 2
+	EOF
+	echo $a
+
+## if
+normal: if true; then echo yes; fi; if false; then echo no; else echo else; fi
+normal: x=5; if [ $x -gt 10 ]; then echo big; elif [ $x -gt 3 ]; then echo middle; else echo small; fi
+normal: if grep -q gamma a.txt; then echo found; fi; if ! grep -q nothing a.txt; then echo absent; fi
+normal: if [ -f a.txt ] && [ -d dir ]; then echo both; fi; if [[ -f missing || -d dir ]]; then echo one; fi; if ((3 > 2)); then echo more; fi
+normal: if cat b.txt | grep -q two; then echo piped; fi; if x=$(cat b.txt); then echo ${#x}; fi
+normal: if [ -e a.txt ]
+	then
+	  if [ -s empty.txt ]
+	  then echo full
+	  else echo nothing in it
+	  fi
+	fi
+normal: if test -d dir; then echo folder; fi; if cd dir; then pwd; fi; if (exit 0); then echo sub; fi; if { false; true; }; then echo last; fi
+empty: if false; then echo never; fi; echo $?; if false; then :; elif false; then :; fi; echo $?
+empty: if [ "" ]; then echo yes; else echo no; fi; if [ $nothing ]; then echo yes; else echo no; fi; if [ -n "$nothing" ]; then echo yes; else echo no; fi
+empty: if :; then :; fi; echo $?
+error: if true; echo x; fi
+error: if true; then echo x
+error: if true; then; fi
+error: if missing-command; then echo yes; else echo no $?; fi
+error: if [ 1 -eq x ]; then echo yes; else echo no $?; fi
+error: if [ a b ]; then echo yes; else echo no $?; fi; if [ ; then echo yes; else echo no $?; fi
+error: if cat missing.txt; then echo yes; else echo no $?; fi
+error: else echo x; fi
+error: if true; then echo a; else echo b; else echo c; fi
+error: if true then echo x; fi
+error: echo first; if
+corner: if false; then :; else echo $?; fi; if (exit 7); then :; else echo $?; fi; if ! (exit 7); then echo $?; fi
+corner: if true; then false; fi; echo $?; if true; then (exit 5); fi && echo ok || echo bad $?
+corner: if [ x ]; then echo word; fi; if [ 0 ]; then echo zero; fi; if [ false ]; then echo text; fi; if ((0)); then echo no; else echo nought; fi
+corner: if true; then echo to-file; fi > /tmp/i; cat /tmp/i; if read x; then echo $x; fi < b.txt; echo x | if grep -q x; then echo in-pipe; fi
+corner: if=5; echo $if if then fi; echo if; then=1; echo $then
+corner: if true; then echo a; fi; if true; then echo b; fi & wait; if true; then if false; then echo c; else echo d; fi; fi
+corner: [ -f a.txt ] && echo yes || echo no; [ -f none ] && echo yes || echo no; [ -f none ] && echo yes; echo $?
+corner: x=; if [ -z $x ]; then echo empty; fi; if [ $x = a ]; then echo a; else echo $?; fi; if [ "$x" = a ]; then echo a; else echo $?; fi
+corner: if [ -f a.txt -a -d dir ]; then echo and; fi; if [ -f none -o -d dir ]; then echo or; fi; if [ ! -f none ]; then echo not; fi; if [ ! -f a.txt -o ! -d dir ]; then echo x; else echo neither; fi
+
+## pipes
+normal: cat words.txt | sort | uniq -c | sort -rn | head -n 2
+normal: { echo b; echo a; } | sort; (echo 2; echo 1) | sort | cat -n
+normal: set -o pipefail; false | true; echo $?; true | true; echo $?; false | (exit 3) | true; echo $?
+normal: cat missing.txt |& wc -l; { echo out; echo err >&2; } 2>&1 | sort
+normal: echo one | tee /tmp/t1 /tmp/t2 | wc -c; cat /tmp/t1 /tmp/t2
+normal: cat a.txt | while read -r first rest; do echo "$first"; done | paste -sd, -
+normal: ls *.log logs | grep one; cat table.txt | awk '{ s += $2 } END { print s }'; seq 5 | xargs echo
+normal: wc -l < <(seq 7); paste <(seq 2) <(seq 3 4); echo x | tee >(cat > /tmp/ps) > /dev/null; sleep 0.2; cat /tmp/ps
+normal: ! false | true; echo $?; ! true; echo $?; ! grep -q zzz a.txt | cat; echo $?
+normal: sleep 0 & wait; echo $?; (exit 3) & wait $!; echo $?; { echo bg; } & wait; echo done
+normal: false | true | false; echo ${PIPESTATUS[0]} ${PIPESTATUS[1]} ${PIPESTATUS[2]}; true | (exit 3); echo "${PIPESTATUS[@]}"
+empty: true | cat; echo $?; : | wc -c; cat empty.txt | sort | uniq -c; echo -n | od -c
+empty: grep nothing a.txt | wc -l; grep nothing a.txt | head -n 1; echo $?; printf '' | while read x; do echo never; done; echo $?
+error: cat missing.txt | wc -l; echo $?; true | cat missing.txt; echo $?
+error: missing-command | cat; echo $?; echo x | missing-command; echo $?
+error: set -o pipefail; cat missing.txt | sort; echo $?; missing-command | cat; echo $?; set -e; false | true; echo never
+error: | cat
+error: echo x |
+error: echo x | | cat
+error: echo x || || echo y
+error: echo x |; echo y
+error: sort words.txt | head -n x; echo $?; cat a.txt | grep; echo $?
+error: wait 99999; echo $?; wait x; echo $?; wait -z; echo $?
+corner: x=1; echo 2 | read x; echo $x; echo 3 | { read x; echo $x; }; echo $x; shopt -s lastpipe; echo 4 | read x; echo $x
+corner: yes | head -n 2; seq 100000 | head -n 1; cat rows.txt | head -c 5; echo; yes | sed 2q | wc -l
+corner: set -o pipefail; yes | head -n 1; echo $?; seq 100000 | head -n 1; echo $?; cat rows.txt | head -n 1; echo $?
+corner: echo a | exit 3; echo $?; exit 4 | true; echo $?; (exit 5) | cat; echo $?
+corner: echo x | cat - b.txt | tac; echo x | cat b.txt; cat < b.txt | cat < a.txt | head -n 1
+corner: echo a |
+	  tr a b |
+	  cat
+corner: echo a | tr a b &&
+	  echo next || echo never
+corner: cd dir | cd /; pwd; x=5 | x=6; echo "[$x]"; { x=7; } | cat; echo "[$x]"
+corner: sort words.txt > words.txt; echo $?; wc -c words.txt
+corner: cat b.txt >> b.txt; echo $?; cat b.txt; cat b.txt > b.txt; echo $?; cat b.txt
+corner: head -n 1 a.txt > a.txt; cat a.txt; sed s/one/1/ b.txt > b.txt; wc -c b.txt; grep a words.txt > words.txt; echo $?; wc -c words.txt
+corner: tr a-z A-Z < b.txt > b.txt; wc -c < b.txt; sort -r a.txt -o a.txt; cat a.txt; tac nums.txt > nums.txt; echo $?; wc -l nums.txt
+corner: x=$(sort words.txt); echo "$x" > words.txt; head -n 3 words.txt; sort nums.txt | cat > /tmp/n && mv /tmp/n nums.txt; head -n 2 nums.txt
+corner: tac b.txt | (read x; echo "got $x"; cat); echo 'a b c' | (read a b; echo "$b"); seq 4 | { head -n 1; cat > /dev/null; }
+corner: true && true | false; echo $?; false || echo x | cat; true; echo a | cat && echo b | cat; echo $?
+corner: printf 'a\nb\n' | cat -n | cat -A; echo | cat | cat | cat | wc -l; echo hi | (cat; echo; cat)
+corner: exec 3< b.txt; read a <&3; exec 3<&-; echo $a; { ls missing.txt b.txt 3>&1 1>&2 2>&3 3>&-; } 2> /dev/null | wc -l; { echo to-3 >&3; } 3>&1
+corner: coproc cat; echo hi >&"${COPROC[1]}"; read -r x <&"${COPROC[0]}"; echo $x
+corner: sleep 0.1 & echo first; wait; jobs; echo $?; (sleep 0; echo sub) & wait $!; echo $?; [ -n "$!" ] && echo has a number
+corner: yes | tail -n +5 | head -n 1; yes | cat -n | tail -n +5 | head -n 1; yes | tr y n | head -n 1
+corner: false | true | (exit 5); r=("${PIPESTATUS[@]}"); echo ${#r[@]} ${r[*]}
+normal: exec 3>&1; out=$( { echo out; echo err >&2; } 2>&1 1>&3 ); exec 3>&-; echo "[$out]"
+corner: { time true; } 2> /dev/null; echo x; x=$( { time true; } 2>&1 ); echo "$x" | grep -c real; TIMEFORMAT=%0R; { time true; time -p true; } 2>&1 | tr 0-9 N
+corner: exec 3>&2 2> /tmp/e; time false; echo $?; time -- echo c > /tmp/o; cat /tmp/o; exec 2>&3; tr 0-9 N < /tmp/e; rm /tmp/e
+corner: seq 50000 | { sh -c true; wc -l; }; seq 50000 > n; { sh -c true; bash -c "head -n 1"; wc -l; } < n; rm n
+corner: seq 4 | { read a; bash -c 'read b; echo $b'; cat; }
+
+## quoting
+normal: x=5; echo '$x' "$x" \$x "\$x" '"' "'" \' \"
+normal: echo 'it'\''s' "it's" "say \"hi\"" 'a\nb' "a\nb" a\nb
+normal: echo $'a\tb\nc' $'\x41\102\u0043' $'it\'s' $'\\' $'\e[1m' | od -c
+normal: x='a  b'; echo $x "$x" '$x'"$x"'$x' a"$x"b
+normal: echo "$(echo "in $(echo "deeper")")" "`echo "back"`"
+normal: cmd='echo a b'; $cmd; eval "$cmd; echo c"; eval 'x=9'; echo $x; eval echo '$x'
+normal: printf '%q\n' 'a b' "it's" '' a '*' $'a\nb' 'a$b' é '~' '#x' 'a#' '{a}' 'a,b' '!'
+normal: echo "line one
+	line two" 'three
+	four'
+normal: echo a\
+	b "c\
+	d" 'e\
+	f'
+empty: echo '' "" ''""; printf '<%s>' '' "" x''y; echo; echo; echo ""
+empty: eval; echo $?; eval ''; echo $?; eval ' '; echo $?; '' 2>/dev/null; echo $?
+empty: x=''; [ "$x" = '' ] && echo same; set -- '' ''; echo $#; "$nothing"; echo $?; $nothing; echo $?
+error: echo 'unclosed
+error: echo "unclosed
+error: echo `unclosed
+error: echo $'unclosed
+error: echo "$(echo 'a)"
+error: eval 'echo "'; echo $?; eval 'if'; echo $?; eval '(exit 3)'; echo $?; eval 'missing-command'; echo $?
+error: ''; echo $?; ' '; echo $?; 'a b'; echo $?; "echo hi"; echo $?
+error: echo )
+error: echo (a)
+error: }; echo x
+corner: echo "a\tb" "\a" "\\" "\\n" "\`" "\!" '\\' \\ \a \	x
+corner: x='"a b"'; echo $x; printf '<%s>' $x; echo; x="'a b'"; printf '<%s>' $x; echo; eval "printf '<%s>' $x"; echo
+corner: echo "!" '!' "a!b" !a "hi!"
+	echo done!
+corner: echo a#b '#c' # a comment
+	echo #nothing
+	# a comment alone
+	echo \# end; echo $#
+corner: echo "${x:-"a b"}" "${x:-$(echo "a  b")}" "$(echo "a  b")" "$((1 + 1))" "${x:-a "b" c}"
+corner: echo a;echo b;echo 'c;d';echo e\;f;echo g&&echo h
+corner: echo "a" "b"'c'd "e"$'f'"g" $"h" "*" '*.txt' "?" \*.txt [a]"."txt
+	echo "tab	here" 'tab	there'	tab	apart
+corner: echo -e 'a\\b' "a\\\\b" 'a\\\\b'; echo -E 'a\tb'; echo "a\\tb"; echo $'a\\tb'; echo -e "a\\tb"
+corner: echo $'\q' $'\x' $'\xZ' $'\0' $'\1777' | od -c; echo $'a\0b'; echo $'\cA' | od -c; echo $'\u20ac' $'\U1F600' | od -An -tx1
+corner: a='x y'; b="$a"; c=$a; echo "$b" "$c"; d=$(echo $a z); echo "$d"; e="a"b'c'; echo $e; f=a\ b; echo "$f"
+corner: echo {,\ }x "{a,b}" '{a,b}' {a","b} {"a b",c}; echo "~" ~ \~ '~'; echo "a"*".txt" 'a'*
+corner: for a in "x y" 'z'\ w; do echo "$a"; done; x="a b"; [ "$x" = "a b" ] && echo equal; [ $x = b ]; echo $?
+corner: x=$'l1\nl2'; echo $x; echo "$x"; eval "y='$x'"; echo "$y"; z=${x@Q}; echo "$z"; eval "w=$z"; [ "$w" = "$x" ] && echo back
+corner: echo "$" $ "a$" a$ '$' "$ x" $% "100%" $/ "$'a'"; echo "\$(date)" '$(date)' \`x\`
+corner: echo "'$x'" '"$x"' "\"$x\"" "a'b"'c"d'; echo \
+	  joined \
+	  words
+
+## read
+normal: read a b <<< 'one two three'; echo "$a|$b"; read x < a.txt; echo $x
+normal: read -r x <<< 'a\tb'; echo "$x"; read x <<< 'a\tb'; echo "$x"
+normal: IFS=: read name mode qty < colon.txt; echo $name-$mode-$qty; while IFS=: read -r a b c; do echo "$c $a"; done < colon.txt
+normal: while read -r line; do echo "[$line]"; done < spaces.txt; while IFS= read -r line; do echo "[$line]"; done < spaces.txt
+normal: read -a w <<< 'x y z'; echo ${#w[@]} ${w[1]}; read <<< ' kept  '; echo "[$REPLY]"
+normal: read -n 3 x <<< abcdef; echo $x; read -N 4 x <<< $'a\nbcd'; echo "$x"; read -d , x <<< 'a,b'; echo $x
+normal: read -p 'name: ' x <<< bob; echo $x; read -s x <<< hid; echo $x; read -t 1 x <<< fast; echo $x $?
+normal: { read a; read b; cat; } < nums.txt | tail -n 1; { read a; echo $a; read b; echo $b; } < b.txt
+normal: exec < b.txt; read x; echo $x; read y; echo $y; read z; echo $? "[$z]"
+normal: cat table.txt | while read who n; do [ $n -gt 25 ] && echo $who; done
+empty: read x < empty.txt; echo $? "[$x]"; read x < /dev/null; echo $?; read x <<< ''; echo $? "[$x]"; read x < newline.txt; echo $? "[$x]"
+empty: x=was; read x < empty.txt; echo "[$x]"; read a b c <<< 'only'; echo "[$a][$b][$c]"; read -a w < empty.txt; echo ${#w[@]}
+empty: while read x; do echo "<$x>"; done < empty.txt; echo $?; while read -r x; do echo "<$x>"; done < blank.txt
+error: read 1x <<< a; echo $?; read 'a b' <<< a; echo $?
+error: read -z x <<< a; echo $?
+error: read -n x y <<< a; echo $?; read -n -1 y <<< a; echo $?; read -n; echo $?
+error: read x < missing.txt; echo $? "[$x]"
+error: read x < dir; echo $? "[$x]"
+error: readonly r=1; read r <<< 2; echo $? $r
+error: read -t x y <<< a; echo $?; read -t -1 y <<< a; echo $?; read -u 9 x; echo $?; read -u x y; echo $?
+corner: read x < noend.txt; echo $? $x; { read x; read x; echo $? $x; } < noend.txt; while read -r l || [ -n "$l" ]; do echo "[$l]"; done < noend.txt
+corner: while read -r l; do echo "[$l]"; done < noend.txt; printf 'only' | while read l; do echo never; done; printf 'only' | { read l; echo "$? $l"; }
+corner: read a b <<< '  lead  and  trail  '; echo "[$a][$b]"; IFS= read a <<< '  lead  '; echo "[$a]"; read a <<< $'\ttab\t'; echo "[$a]"
+corner: IFS=: read a b c <<< 'x::y:z'; echo "[$a][$b][$c]"; IFS=: read a b <<< 'x:y:'; echo "[$a][$b]"; IFS=: read a <<< 'x:'; echo "[$a]"; IFS=: read a b <<< ':x'; echo "[$a][$b]"
+corner: IFS=' :' read a b c <<< 'x : y  z'; echo "[$a][$b][$c]"; IFS=, read -a f <<< 'a,,b,'; echo ${#f[@]} "[${f[1]}]"; IFS=$'\t' read a b <<< $'p\t\tq r'; echo "[$a][$b]"
+corner: printf 'a\\\nb\n' | { read x; echo "[$x]"; }; printf 'a\\\nb\n' | { read -r x; echo "[$x]"; read -r y; echo "[$y]"; }; read a b <<< 'x\ y z'; echo "[$a][$b]"
+corner: echo a b | read x y; echo "[$x]"; x=$(echo v | { read q; echo "$q!"; }); echo $x; read x y < <(echo 1 2); echo $y$x
+corner: while read -r l; do echo "$l"; cat > /dev/null; done < nums.txt; while read a; do read b; echo "$a+$b"; done < nums.txt
+corner: read x < crlf.txt; echo "$x" | od -c; printf 'a\0b\n' | { read x; echo "$x" | od -c; }; printf 'a\0b\0' | while read -d '' x; do echo $x; done
+corner: read -r _ second _ < a.txt; echo "$second"; read -r x x <<< '1 2'; echo $x; read a[1] <<< in; echo ${a[1]}; declare -A m; read m[k] <<< v; echo ${m[k]}
+corner: read -n 0 x <<< abc; echo "$? [$x]"; read -n 9 x <<< ab; echo "$? [$x]"; read -N 9 x <<< ab; echo "$? [$x]"; read -d '' x <<< $'a\nb'; echo "$? [$x]"; read -t 0 < b.txt; echo $?
+corner: f() { local x; read x; echo "in $x"; }; echo given | f; echo "[$x]"; read x; echo "$? [$x]"; read -ra a -d ';' <<< 'x y;z'; echo ${#a[@]}
+corner: printf 'caf\303\251 b\n' | { read a b; echo "$b $a"; }; printf '\377\n' | { read x; printf %s "$x" | od -An -tx1; }; read x <<< "$(printf '%05000d' 7)"; echo ${#x}
+corner: read -n 2 z <<< hello; echo $z; read -d : w <<< "k:v"; echo $w; read -r a b c <<< "one two three four"; echo "$c|$b|$a"; read -t 1 u < /dev/null; echo $?
+corner: export LC_ALL=C.UTF-8; read -n 1 a <<< éab; echo $a; read -n 2 a <<< éab; echo $a; read -N 3 a <<< éabc; echo $a
+
+## redirections
+normal: echo one > /tmp/r; echo two >> /tmp/r; cat < /tmp/r; wc -l < /tmp/r
+normal: ls missing.txt 2> /tmp/e; cat /tmp/e; ls missing.txt b.txt > /tmp/all 2>&1; cat /tmp/all; ls missing.txt b.txt &> /tmp/both; cat /tmp/both; echo more &>> /tmp/both; tail -n 1 /tmp/both
+normal: echo to-err >&2; echo err 1>&2 2> /dev/null; { echo out; echo err >&2; } > /tmp/o 2> /tmp/e; cat /tmp/e /tmp/o
+normal: echo new > a.txt; cat a.txt; echo x > dir/new.txt; echo y > '/tmp/a b'; cat dir/new.txt '/tmp/a b'
+normal: > /tmp/l; for i in 1 2 3; do echo $i >> /tmp/l; done; cat /tmp/l; while read x; do echo $x; done < /tmp/l > /tmp/m; cat /tmp/m
+normal: cat < a.txt > /tmp/copy; cmp a.txt /tmp/copy && echo same; < b.txt cat; > /tmp/f echo before; cat /tmp/f
+normal: exec > /tmp/log; echo hid; exec 2>&1; ls missing.txt; echo end
+normal: cat /dev/stdin < b.txt; echo x | cat /dev/stdin; { echo y > /dev/stdout; echo z > /dev/stderr; } 2>&1 | cat; echo n > /dev/null; cat < /dev/null
+normal: exec 3> /tmp/three; echo x >&3; exec 3>&-; cat /tmp/three; exec 4< b.txt; read x <&4; echo $x
+normal: (echo a; echo b) > /tmp/g; cat /tmp/g; if true; then echo c; fi >> /tmp/g; tail -n 1 /tmp/g; f() { echo f; }; f > /tmp/g; cat /tmp/g
+empty: > new.txt; : > a.txt; wc -c new.txt a.txt; true > dir/made.txt; cat < empty.txt > /tmp/none; wc -c < /tmp/none
+empty: cat missing.txt 2> /dev/null > /tmp/x; echo $?; wc -c < /tmp/x; ls > /dev/null 2> err.txt; wc -c < err.txt
+error: cat < missing.txt; echo $?; echo x < missing.txt; echo $?
+error: echo x > dir; echo $?; echo x > missing/x; echo $?; echo x > a.txt/x; echo $?
+error: echo x > /evs/new.txt; echo $?; echo x > /evs/new/x; echo $?; echo x > /evs/keys/x; echo $?; cat < /evs/keys/x; echo $?; echo x > /evs; echo $?
+error: echo x > ''; echo $?; echo x > $nothing; echo $?; echo x > "$nothing"; echo $?
+error: f='a b'; echo x > $f; echo $?; echo x > *.txt; echo $?
+error: set -C; echo x > a.txt; echo $?; cat a.txt | head -n 1; echo x >| a.txt; cat a.txt; echo x > new.txt; echo x > new.txt; echo $?
+error: cat < dir; echo $?; while read x; do echo $x; done < dir; echo $?
+error: echo x >&9; echo $?; cat <&9; echo $?
+error: echo x >
+error: cat < b.txt < missing.txt; echo $?; > /tmp/one > missing/two echo x; echo $?; ls /tmp
+error: for x in 1 2; do echo $x; done > missing/x; echo $?; if true; then echo in; fi < missing.txt; echo $?; { echo in; } > dir; echo $?; f() { echo in; }; f < missing.txt; echo $?
+error: exec < missing.txt; echo after $?
+error: set -e; echo x > missing/x; echo never
+error: x=1 > missing/y; echo "$? [$x]"; : > missing/z || echo failed; ! : < missing.txt; echo $?
+error: echo x >&-; echo $?; cat >&- < b.txt; echo $?; cat <&-; echo $?
+corner: ls missing.txt b.txt 2>&1 > /tmp/o; echo -; cat /tmp/o; ls missing.txt 2>&1 | wc -l; ls missing.txt > /dev/null 2>&1; echo $?; ls missing.txt 2>&1 > /dev/null | wc -l
+corner: echo x > /tmp/one > /tmp/two; wc -c /tmp/one /tmp/two; cat < b.txt < a.txt | head -n 1
+corner: echo x>/tmp/t;cat</tmp/t;echo 2>/tmp/t;cat /tmp/t;echo 2 >/tmp/t;cat /tmp/t;echo a2>/tmp/t;cat /tmp/t
+corner: echo s > 'with space.txt'; cat with\ space.txt; echo d > -new; cat ./-new; echo st > 'q*'; ls q*; x='c d'; echo v > "/tmp/$x"; ls /tmp
+corner: echo through > /tmp/work/link; cat /tmp/work/t.txt; echo made > /tmp/work/broken; cat /tmp/work/nowhere; echo in > /tmp/work/tree/l.txt; cat dir/l.txt
+corner: cat <> b.txt; echo n <> /tmp/rw; ls /tmp/rw; echo ONE 1<> b.txt; cat b.txt
+corner: exec {fd}> /tmp/x; echo hi >&$fd; exec {fd}>&-; cat /tmp/x
+corner: missing-command 2> /dev/null; echo $?; missing-command > /tmp/o 2>&1; cat /tmp/o; ./a.txt 2> /dev/null; echo $?
+corner: echo a >&2 2> /dev/null; { echo b >&2; } 2> /dev/null; (echo c; ls missing.txt) 2> /dev/null; echo d 2>&1 >&2 | wc -c
+corner: cat < $(echo b.txt); echo x > "$(echo /tmp/sub)"; cat /tmp/sub; cat < ?.md; echo x > ~/home; cat /tmp/home; i=1; echo n > /tmp/f$((i + 1)); ls /tmp/f2
+corner: exec 2> /tmp/err; ls missing.txt; echo x >&2; missing-command; exec 2>&1; cat /tmp/err
+corner: sort > /tmp/s < words.txt; head -n 1 /tmp/s; sort < words.txt | head -n 1 > /tmp/s; cat /tmp/s; cat a.txt - < b.txt | tail -n 2; cat - - < b.txt
+corner: echo x | cat > /tmp/p && cat /tmp/p; { cat; } < b.txt; { echo 1; { echo 2; echo 3 >&2; } 2> /tmp/in; } | wc -l; cat /tmp/in
+corner: echo x > b.txt | cat b.txt > /dev/null; cat b.txt; cat b.txt b.txt > /tmp/twice; wc -l < /tmp/twice; cat < b.txt >> /tmp/twice; wc -l < /tmp/twice
+corner: echo out > /tmp/a 2>&1; cat /tmp/a; ls missing.txt >> /tmp/a 2>> /tmp/a; cat /tmp/a; command echo q > /tmp/q; cat /tmp/q; { time true; } 2>&1 | grep -c real
+corner: set -C; echo x > /dev/null; echo $?; set +C; echo x > a.txt; cat a.txt; set -o noclobber; { echo y > a.txt; } 2> /dev/null; echo $?; echo y >> a.txt; cat a.txt
+corner: cat > /tmp/a < /dev/null; cat >> /tmp/a <<< x; cat /tmp/a; tee < b.txt /tmp/a > /dev/null; cat /tmp/a; echo >/tmp/a; od -c /tmp/a
+normal: exec > /tmp/log 2>&1; echo a; echo b >&2; exec > /dev/null; echo c; cat /tmp/log >&2
+corner: { read -r a; read -r b; cat; } < rows.txt | head -n 1; { head -n 1; cat; } < b.txt
+corner: { head -n 1 <&0; cat; } < b.txt
+corner: exec 3< nums.txt; head -n 2 <&3; read x <&3; echo $x; exec 4<&3; read -u 4 y; echo $y
+corner: for i in 1 2 3 4 5 6; do (echo $i >> log) & done; wait; sort log; rm log
+corner: for i in 1 2 3 4; do (echo $i > n; echo $i$i > n) & done; wait; wc -l < n; echo last > n
+corner: echo one > r; rm r; echo two > r; cat r; rm r; ls r
+corner: { echo first; cat r; echo second; } > r; cat r; wc -l < r
+
+## set
+normal: set -e; echo one; false; echo never
+normal: set -u; x=1; echo $x; echo $nothing; echo never
+normal: set -x; x=5; echo hi $x 'a b'; set +x; echo quiet
+normal: set -o pipefail; false | true; echo $?; set +o pipefail; false | true; echo $?
+normal: set -- a b c; echo $# $2; set -- "$@" d; echo $# "$4"; set x y; echo $1 $#
+normal: set -euo pipefail; cat a.txt | head -n 1; grep nothing a.txt | wc -l; echo never
+normal: set -f; echo *.txt; set +f; echo [ab].txt; set -a; V=x; bash -c 'echo $V'; set +a; W=y; bash -c 'echo "[$W]"'
+normal: shopt -s nullglob dotglob; shopt nullglob; shopt -u nullglob; shopt nullglob; shopt -q nullglob; echo $?
+normal: x=5; set | grep '^x='; set -o | grep -E 'errexit|pipefail|nounset'; set -e; set +o | grep errexit
+normal: set -v; echo shown
+	echo again; set +v
+	echo not
+normal: set -e; f() { false; echo in; }; f; echo never
+normal: set -e; x=$(false); echo never
+empty: set --; echo $#; set -- ''; echo $#; set -- $nothing "$nothing"; echo $#
+empty: set -e; true; :; echo fine; set +e; false; echo $?
+empty: set -u; echo "$@" $# "$*"; echo "[${nothing:-}]" "[${nothing-}]" "[${nothing:+x}]"
+error: set -k -q; echo $?; echo after
+error: set -o nosuch; echo $?; set +o nosuch; echo $?
+error: shopt -s nosuch; echo $?; shopt -z; echo $?; shopt nosuch; echo $?
+error: set -e; missing-command; echo never
+error: set -e; cat missing.txt; echo never
+error: set -e; (exit 5); echo never
+error: set -u; echo "${nothing}"; echo never
+error: set -u; set --; echo "$1"; echo never
+error: set -u; echo $((nothing + 1)); echo never
+error: set -u; (echo $nothing; echo never); echo after $?
+error: set -eu; f() { echo "$1"; }; f; echo never
+error: set -n; echo never
+corner: set -e; false || echo or; false && echo and; if false; then :; fi; ! true; while false; do :; done; echo reached
+corner: set -e; f() { false; echo ran on; }; if f; then echo ok; fi; f || echo not; f && echo ok
+corner: set -e; false | true; echo pipe; true | false; echo never
+corner: set -e; i=0; ((i++)); echo never
+corner: set -e; i=0; ((++i)); echo $i; i=$((i - 1)); echo $i; let i=0 || true; echo $i; let i=0; echo never
+corner: set -e; local_test() { local x=$(false); echo still; }; local_test; export y=$(false); echo still; echo $(false) still; y=$(false); echo never
+corner: set -e; (false; echo never); echo never
+corner: set -e; x=$(false; echo in); echo "[$x]"; true && false; echo never
+corner: set -e; { false; } && echo a; echo b; { false; }; echo never
+corner: set -e; cat missing.txt || true; diff a.txt b.txt > /dev/null || echo differ $?; [ -f none ] && echo x; echo end; [ -f none ]; echo never
+corner: set -e; for i in 1 2; do echo $i; [ $i = 2 ] && false; done; echo after; for i in 1 2; do echo $i; false; done; echo never
+corner: set -x; a=(1 2); for x in "${a[@]}"; do [ "$x" = 2 ] && echo $x; done; y=$(echo sub); cat < b.txt > /tmp/y; [[ $y == s* ]]; ((1 + 1)); case $y in s*) :;; esac
+corner: PS4='> '; set -x; echo "it's" '' $'a\tb' '$x' "*" > /dev/null; x='a b' y=; f() { :; }; f "$x"
+corner: echo $-; set -eu; echo $-; set -f +e; echo $-; bash -c 'echo $-'; set - x y; echo $1 $#; set -- -a; echo $1
+corner: set -u; a=(); echo ${#a[@]} "${a[@]}"; echo $#; x=; echo "[$x]"; echo ${#nothing}; echo never
+corner: set -ex; echo a; false; echo never
+corner: set -e; trap 'echo at the end $?' EXIT; false; echo never
+corner: set -o errexit; set -o | head -n 3; shopt -o errexit; false; echo never
+corner: set -e; echo "$(false)"; eval false; echo never
+corner: set -e; eval 'true; false' || echo or; bash -c 'false; echo child goes on'; bash -ec 'false; echo never'; echo never
+corner: set -e; f() { false; echo in f; }; f || echo caught; if f; then echo yes; fi; f; echo never
+corner: set -e; local_test() { local v=$(false); echo "local hides it"; }; local_test; ! true; echo neg; ((0)) || echo zero; ((0)); echo never
+corner: ( set -e; false; echo no ); echo $?; set -e; ( false ) || echo caught; x=$(false) || echo caught2; false; echo never
+
+## status
+normal: true; echo $?; false; echo $?; (exit 4); echo $?; [ a = b ]; echo $?; echo $?
+normal: echo one; exit 3; echo never
+normal: true && echo and; false || echo or; true && false || echo both; false && echo x || echo y; ! true; echo $?; ! false; echo $?
+normal: f() { exit 6; }; f; echo never
+normal: x=$(echo a; exit 3); echo $? $x; x=1; echo $?; x=$(true)$(false); echo $?
+normal: type cd ls if; type -t cd ls if nosuch; command -v ls cd if; echo $?
+normal: { echo a; exit 2; } | cat; echo $?; { true; false; }; echo $?; (true; false; true); echo $?
+normal: printf 'echo in $1; exit 5\n' > /tmp/s.sh; bash /tmp/s.sh x; echo $?; . /tmp/s.sh y; echo never
+normal: exec echo replaced; echo never
+normal: grep -q zzz a.txt; echo $?; diff a.txt b.txt > /dev/null; echo $?; cmp -s a.txt a.txt; echo $?; ls missing.txt 2> /dev/null; echo $?
+empty: :; echo $?; $(true); echo $?; $(false); echo $?; x=; echo $?
+empty: exit
+empty: false; exit
+empty: true
+	
+	# nothing else
+error: missing-command; echo $?; missing-command arg 2> /dev/null || echo not there
+error: ./a.txt; echo $?; ./dir; echo $?; ./missing; echo $?; dir/; echo $?; /evs/plum/none/x; echo $?
+error: exit abc; echo never
+error: exit 1 2; echo after $?
+error: false; (exit); echo $?; exit 300
+error: echo first
+	echo second
+	if
+error: echo first; done
+error: echo first
+	)
+	echo third
+error: command missing-command; echo $?; command -v missing-command; echo $?; type missing-command; echo $?; builtin ls; echo $?; command; echo $?
+error: exec missing-command; echo never
+error: unset -z; echo $?; readonly r=1; unset r; echo $?; export 1x=2; echo $?; readonly 1y=2; echo $?; unset 1z; echo $?
+error: r=1; readonly r; r=2; echo never
+error: 5x=1; echo $?; x =1; echo $?; x= 1; echo $?
+error: echo ok; kill; echo $?; kill -0 abc; echo $?; kill -NOSUCH 1; echo $?
+corner: exit 256
+corner: exit -1
+corner: (exit 255); echo $?; (exit 256); echo $?; (exit 257); echo $?; (exit -2); echo $?; (exit 1000); echo $?
+corner: false; echo $? $?; false; x=5; echo $?; false; x=$?; echo $x; false; true; echo $?
+corner: if false; then :; fi; echo $?; while false; do :; done; echo $?; for x in; do :; done; echo $?; case x in y) ;; esac; echo $?; [[ a == b ]]; echo $?; ((0)); echo $?
+corner: false & wait $!; echo $?; (exit 9) & (exit 8) & wait; echo $?; sleep 0 & sleep 0 & wait $! $!; echo $?
+corner: (exit 3) & wait -n; echo $?; wait -n; echo $?
+corner: ls() { return 7; }; ls; echo $?; command ls b.txt; echo $?; unset -f ls; type -a echo; type -p ls; type -P ls; command -V cd
+corner: echo a; echo b & wait; echo c; (echo d; exit 1) || echo e; { echo f; } ; ( echo g ); (echo h); echo $?
+corner: a.txt; echo $?; PATH=; ls; echo $?; PATH=/usr/bin; ls b.txt; ./bin.dat; echo $?
+corner: printf '#!/bin/sh\necho script $1\n' > run.sh; bash run.sh a; bash ./run.sh b; ./run.sh; echo $?
+differs: EVS keeps no modes, so that a file which begins with #! can run without chmod
+corner: x=5 true; echo "[$x]"; x=6 :; echo "[$x]"; x=7 echo "[$x]"; x=8 eval 'echo $x'; echo "[$x]"; y=1 z=$y; echo "[$z]"
+corner: echo a;; echo b
+corner: true; { exit; }; echo never
+corner: false; { exit; }; echo never
+corner: umask; umask 077; umask; umask -S; umask 8; echo $?; ulimit -n > /dev/null; echo $?; times > /dev/null; echo $?; enable -n echo; echo builtin off; enable echo
+corner: help true > /dev/null; echo $?; history > /dev/null; echo $?; hash -r; echo $?; hash ls; echo $?; hash nosuch; echo $?; bind 2> /dev/null; suspend 2> /dev/null; echo $?
+corner: export -p | grep HOME; declare -x Q=1; export -p | grep Q=; declare -p Q HOME; declare -p nosuch; echo $?; readonly R=2; readonly -p | grep R=; declare -r | grep R=; declare -u up=abc; echo $up; declare -l low=ABC; echo $low
+corner: exec 2>&1; missing-command; exit 7
+corner: cmd() { echo out; echo err >&2; return 7; }; o=$(cmd 2>/dev/null); echo "$o $?"; e=$(cmd 2>&1 >/dev/null); echo "$e $?"; cmd >/dev/null 2>&1 || echo "st $?"
+error: printf '#!/no/such\n' > v; chmod +x v; ./v; echo $?
+
+## test
+normal: [ a = a ]
+normal: [ a = b ]
+normal: [ a != b ]
+normal: test a == a
+normal: [[ a == a ]]
+normal: [ a \< b ]
+normal: [[ b > a ]]
+normal: [ 1 -eq 1 ]
+normal: [ 1 -ne 1 ]
+normal: [ 2 -gt 1 ]
+normal: [ 2 -ge 3 ]
+normal: [ 1 -lt 2 ]
+normal: [ 2 -le 1 ]
+normal: [ -5 -lt 3 ]
+normal: for t in e f d s r w L h p S b c; do [ -$t a.txt ] && echo "$t file"; [ -$t dir ] && echo "$t dir"; [ -$t /tmp/work/link ] && echo "$t link"; [ -$t none ] && echo "$t none"; done; echo end
+normal: [ -z '' ]
+normal: [ -n '' ]
+normal: [ -z a ]
+normal: [ -n a ]
+normal: [ a ]
+normal: [ ! a ]
+normal: [ ! '' ]
+normal: [ a.txt -nt b.txt ]
+normal: [ a.txt -ot b.txt ]
+normal: [ a.txt -ef ./a.txt ]
+normal: [ a.txt -ef b.txt ]
+normal: [ /tmp/work/link -ef /tmp/work/t.txt ]
+normal: [[ abc == a* ]]
+normal: [[ abc == "a*" ]]
+normal: [[ abc != *c ]]
+normal: [[ a.txt == *.@(txt|md) ]]
+normal: [[ x == [a-z] ]]
+normal: [[ 2026-12-01 =~ ^([0-9]+)-([0-9]+) ]]; echo $? ${BASH_REMATCH[0]} ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}; [[ abc =~ b ]]; echo $? ${BASH_REMATCH[0]}; [[ abc =~ ^b ]]; echo $? ${#BASH_REMATCH[@]}
+normal: [[ -f a.txt && -d dir ]]
+normal: [[ -f none || -d dir ]]
+normal: [[ ! -f none ]]
+normal: [[ ( -f a.txt || -f none ) && ! -d a.txt ]]
+normal: x=5; [[ $x -gt 3 ]]; echo $?; [[ x -eq 5 ]]; echo $?; [[ -v x ]]; echo $?; [[ -v nothing ]]; echo $?; [ -v x ]; echo $?; [[ -o errexit ]]; echo $?; [[ 2+3 -eq 5 ]]; echo $?
+normal: [ -f a.txt -a -d dir ]
+normal: [ -f none -o -d dir ]
+normal: [ \( a = a \) -a b = b ]
+normal: [ ! -f a.txt ]
+normal: test -f a.txt
+empty: [ ]
+empty: [ '' ]
+empty: test
+empty: [ -n ]
+empty: [ -z ]
+empty: [ $nothing ]
+empty: [ -n $nothing ]
+empty: [ -f $nothing ]
+empty: [[ '' ]]
+empty: [[ -z '' ]]
+empty: [[ $nothing == '' ]]
+empty: [[ $nothing ]]
+empty: [ '' = '' ]
+empty: [[ '' =~ ^$ ]]
+empty: [[ -f '' ]]
+empty: [ -s empty.txt ]
+error: [ 1 -eq x ]
+error: [ 1 -gt '' ]
+error: [ 1.5 -gt 1 ]
+error: [ ' 5' -eq 5 ]
+error: [ 5a -eq 5 ]
+error: [ a b ]
+error: [ a b c ]
+error: [ a = b c ]
+error: [ a b c d e ]
+error: [ -q a ]
+error: test a b
+error: [ a = a
+error: [
+error: [ a = a]
+error: [a = a ]
+error: [[ a == a; echo x
+error: [[ a b ]]; echo x
+error: [[ ]]; echo x
+error: [[ 1 -eq x+ ]]
+error: [[ a =~ [ ]]
+error: [[ a =~ ( ]]; echo x
+error: x=; [ $x = a ]; echo $?; x='a b'; [ $x = a ]; echo $?; [ $x ]; echo $?; [ -f a.txt b.txt ]; echo $?; [ -f *.txt ]; echo $?
+error: [[ 1 -eq '1 2' ]]
+error: [[ 08 -eq 8 ]]
+error: [ 08 -eq 8 ]
+error: [[ a -eq 0 ]]
+error: re='['; [[ a =~ $re ]]; echo $?; re='a{2'; [[ aa =~ $re ]]; echo $?; re='*'; [[ a =~ $re ]]; echo $?
+corner: [ -f = -f ]
+corner: [ ! = ! ]
+corner: [ ! ]
+corner: [ ! ! ]
+corner: [ = ]
+corner: [ '(' ]
+corner: [ -a a.txt ]
+corner: [ ! a = b ]
+corner: [ '(' a ')' ]
+corner: [ -e ]
+corner: x='a b'; [[ $x == 'a b' ]]; echo $?; [[ $x == a\ b ]]; echo $?; y='a*'; [[ abc == $y ]]; echo $?; [[ abc == "$y" ]]; echo $?; [[ $x = *' '* ]]; echo $?
+corner: re='^([a-z]+) ([a-z]+)$'; [[ 'foo bar' =~ $re ]] && echo "${BASH_REMATCH[2]} ${BASH_REMATCH[1]}"; [[ 'foo bar' =~ "$re" ]]; echo $?; [[ a.c =~ a\.c ]]; echo $?; [[ abc =~ a"."c ]]; echo $?; [[ 'a b' =~ a\ b ]]; echo $?
+corner: [[ ab12 =~ [[:alpha:]]+([[:digit:]]+)(x)? ]]; echo $? "${#BASH_REMATCH[@]}" "${BASH_REMATCH[1]}" "[${BASH_REMATCH[2]}]"; [[ aXb =~ (X|Y) ]] && echo ${BASH_REMATCH[1]}; shopt -s nocasematch; [[ ABC =~ b ]]; echo $?; [[ ABC == abc ]]; echo $?
+corner: [ -d /tmp/work/tree ]
+corner: [ -L /tmp/work/broken ]
+corner: [ -e /tmp/work/broken ]
+corner: [ -d /evs/keys ]
+corner: [ -e /evs/keys/x ]
+corner: [ -r /evs/keys ]
+corner: [ -w /evs ]
+corner: [ -w /evs/plum ]
+corner: [ -e /dev/null ]
+corner: [ -c /dev/null ]
+corner: printf '#!/bin/sh\n' > s.sh; [ -x s.sh ]; echo $?
+corner: [ -x a.txt ]
+corner: [ -x dir ]
+corner: [ -O a.txt ]
+corner: [ -G a.txt ]
+corner: [ -k a.txt ]
+corner: [ -u a.txt ]
+corner: [ -t 0 ]
+corner: [ -t 1 ]
+corner: [ a.txt -nt none ]
+corner: [ none -nt a.txt ]
+corner: [ none -ot a.txt ]
+corner: [ none -ef none ]
+corner: [ 'with space.txt' -nt b.txt ]
+corner: [ -f with space.txt ]
+corner: [ -f 'with space.txt' ]
+corner: [ -e -dash.txt ]
+corner: [[ 10 < 9 ]]
+corner: [[ 10 -lt 9 ]]
+corner: [ 10 \< 9 ]
+corner: [[ a < B ]]
+corner: [ 007 -eq 7 ]
+corner: [[ 010 -eq 8 ]]
+corner: [ +5 -eq 5 ]
+corner: [ 9223372036854775808 -gt 1 ]
+corner: [[ -n a && ( 1 -eq 2 || b == b ) ]] && echo yes; [[ a == b || a == a && b == a ]]; echo $?; [[ ! a == b ]]; echo $?; [[ ! ( a == a ) ]]; echo $?; [[ -f a.txt &&
+	  -d dir ]] && echo lines
+corner: [ > b ]
+corner: [ a > made ]; echo $?; ls made
+corner: [ 1 -eq 1 ] && [ 2 -eq 2 ] && echo both
+corner: [ a.txt/ -ef a.txt ]
+corner: [ -f a.txt/ ]
+corner: [ -d dir/ ]
+corner: [ -e '' ]
+
+## trap
+normal: trap 'echo bye' EXIT; echo hi
+normal: trap 'echo bye $?' EXIT; exit 3
+normal: t=/tmp/scratch; echo x > $t; trap 'rm -f "$t"; echo cleaned' EXIT; cat $t
+normal: trap 'echo failed $?' ERR; false; echo on; (exit 4); true
+normal: trap 'echo one' EXIT; trap 'echo two' EXIT; trap - EXIT; echo none; trap 'echo three' EXIT
+normal: trap 'echo bye' EXIT; trap 'echo x' INT TERM; trap -p; trap -p EXIT; trap
+normal: set -e; trap 'echo "line $LINENO"' ERR; echo a
+	false
+	echo never
+normal: trap 'echo got it' USR1; kill -USR1 $$; echo after; trap 'echo term; exit 5' TERM; kill $$; echo never
+normal: f() { trap 'echo from f' EXIT; echo in; }; f; echo out
+empty: trap; echo $?; trap '' EXIT; echo x; trap - EXIT; echo $?; trap -p; echo $?
+empty: trap '' INT; trap -p INT; trap '' ERR; false; echo $?; trap -- '' TERM; kill -TERM $$; echo ignored
+error: trap 'echo x' NOSUCH; echo $?; trap 'echo x' 999; echo $?; trap - NOSUCH; echo $?
+error: trap 'echo x'; echo $?; trap EXIT; echo $?; trap -z; echo $?
+error: trap 'missing-command' EXIT; echo x
+error: trap 'cat missing.txt; echo $?' EXIT; exit 0
+error: trap 'if' EXIT; echo x
+error: trap 'echo bye $?' EXIT; echo ${x:?gone}; echo never
+error: trap 'echo bye $?' EXIT; set -u; echo $nothing; echo never
+error: trap 'echo bye $?' EXIT; missing-command
+corner: trap 'exit 9' EXIT; exit 3
+corner: trap 'echo a; exit 0' EXIT; false
+corner: x=1; trap "echo $x" EXIT; x=2; trap 'echo err $x' ERR; false; x=3; false
+corner: (trap 'echo sub' EXIT; echo in); echo out; trap 'echo main' EXIT; (echo child); $(true); x=$(trap 'echo captured' EXIT); echo "[$x]"
+corner: trap 'echo err' ERR; false || true; if false; then :; fi; ! true; false && true; f() { false; }; f; echo f; f || echo or; false | true; true | false; echo end
+corner: trap 'echo debug' DEBUG; x=1; echo $x; trap - DEBUG; echo quiet
+corner: trap 'echo "0 works"' 0; trap 'echo hup' SIGHUP hup 1; trap -p; trap 'echo x' int; trap -p SIGINT; trap - 0 1 2; trap -p
+corner: trap 'echo out' EXIT; bash -c 'echo child'; exec echo replaced
+corner: trap 'echo "$0 $# $1"' EXIT; set -- a b; echo end; cd dir
+corner: trap 'echo "it'\''s $PWD"' EXIT; cd dir; trap -p EXIT
+error: trap 'echo it'\''s' EXIT; echo x
+corner: set -E; trap 'echo err in $FUNCNAME' ERR; f() { false; echo on; }; f; g() { trap 'echo ret' RETURN; true; }; g; echo end
+corner: trap 'echo one
+	echo two' EXIT; false
+corner: trap 'echo bye' EXIT; echo x | { trap 'echo pipe' EXIT; cat; }; { exit 4; } | cat; echo $?; exit 2 & wait $!; echo $?
+corner: trap 'echo err; exit 3' ERR; false; echo no
+corner: ( trap 'echo sub $?' EXIT; exit 4 ); echo $?; x=$(trap 'echo s' EXIT; echo y); echo $x
+corner: trap 'echo "line $LINENO: $BASH_COMMAND"; exit 1' ERR
+	set -E
+	work() {
+	  false
+	}
+	work
+	echo never
+
+## while
+normal: i=0; while [ $i -lt 3 ]; do echo $i; i=$((i + 1)); done; echo end $i
+normal: i=3; until [ $i -eq 0 ]; do echo $i; ((i--)); done; until true; do echo never; done; echo $?
+normal: while true; do n=$((n + 1)); [ $n -eq 2 ] && continue; [ $n -gt 3 ] && break; echo $n; done; echo $n
+normal: while read -r line; do echo "> $line"; done < b.txt; cat b.txt | while read -r line; do echo "< $line"; done
+normal: while IFS=, read -r id name rest; do [ "$id" = id ] && continue; echo "$id: $name"; done < stock.csv
+normal: set -- -a -b val file; while [ $# -gt 0 ]; do case $1 in -a) a=1; shift;; -b) b=$2; shift 2;; *) echo rest "$1"; shift;; esac; done; echo $a $b
+normal: i=0; while ((i < 10)); do ((i += 4)); echo $i; done; while [[ $i -gt 4 ]]; do i=$((i / 2)); echo $i; done
+normal: while read -r f; do wc -l < "$f"; done < <(ls *.log 2> /dev/null; ls logs/*.log); i=0; while :; do i=$((i + 1)); if [ $i = 5 ]; then break; fi; done; echo $i
+normal: i=0; while [ $i -lt 2 ]; do j=0; while [ $j -lt 3 ]; do j=$((j + 1)); [ $j -eq 2 ] && continue 2; echo $i$j; i=$((i + 1)); done; done | head -n 4
+empty: while false; do echo never; done; echo $?; until :; do echo never; done; echo $?; while read x; do echo never; done < empty.txt; echo $?
+empty: while read -r x; do echo "[$x]"; done < newline.txt; while read -r x; do echo "[$x]"; done <<< ''
+error: while true; echo x; done
+error: while true; do echo x
+error: while; do echo x; done
+error: while missing-command; do echo never; done; echo $?; while [ 1 -lt x ]; do echo never; done; echo $?
+error: while read x; do echo $x; done < missing.txt; echo $?
+error: i=0; while [ $i -lt 2 ]; do i=$((i + 1)); cat missing$i.txt; done; echo $?
+error: i=0; until [ $i -ge 2 ] || missing-command; do i=$((i + 1)); done; echo $? $i
+corner: n=0; cat b.txt | while read x; do n=$((n + 1)); done; echo $n; while read x; do n=$((n + 1)); done < b.txt; echo $n
+corner: while read -r x; do echo "$x"; done < noend.txt; while read -r x || [[ $x ]]; do echo "$x"; done < noend.txt
+corner: i=5; while ((i--)); do ((i == 2)) && break; done; echo $i; while [ $((i++)) -lt 5 ]; do :; done; echo $i
+corner: while read -r a; do while read -r b; do echo "$a-$b"; done < b.txt; done < b.txt; while read x && [ $x != 3 ]; do echo $x; done < nums.txt
+corner: while read -r x; do head -n 1; done < nums.txt; while read -r x; do echo $x; done < b.txt > /tmp/w; cat /tmp/w
+corner: while read -r -u 3 x; do echo $x; done 3< b.txt; while read -r a <&3 && read -r b <&4; do echo $a$b; done 3< b.txt 4< nums.txt
+corner: i=0; while [ $i -lt 1000 ]; do i=$((i + 1)); done; echo $i; s=; while [ ${#s} -lt 8 ]; do s=$s.; done; echo $s
+corner: while true; do break; done; echo $?; while true; do false; break; done; echo $?; while [ $((n++)) -lt 2 ]; do false; done; echo $?; while true; do (exit 3); break; done || echo no
+corner: while cat b.txt | grep -q one && ((k++ < 2)); do echo $k; done; while { read x; [ "$x" ]; }; do echo $x; done < blank.txt
+corner: while read x
+	do
+	  echo $x
+	done <<EOF
+	in 1
+	in 2
+	EOF
+	while ! [ -e /tmp/flag ]; do touch /tmp/flag; echo once; done
+corner: i=0; while [ $i -lt 3 ]; do i=$((i + 1)); echo $i >> grown.txt; done; while read x; do [ $x -lt 6 ] && echo $((x + 3)) >> grown.txt; done < grown.txt; cat grown.txt
+corner: while read -r x; do echo "$x" | tr a-z A-Z; done < a.txt | sort | head -n 1; ls *.log | while read f; do echo "$f"; done; echo $?
+normal: retry() { local n=0; until "$@"; do n=$((n+1)); [ $n -ge 3 ] && return 1; echo "try $n"; done; }; retry false; echo $?; retry true; echo $?
+corner: exec 5< nums.txt; while read -r -u 5 x; do [ $x = 3 ] && break; done; read -u 5 y; echo $y; exec 5<&-
+corner: while IFS= read -r line || [ -n "$line" ]; do echo "[$line]"; done < noend.txt
+corner: while read x; do echo "got $x"; sh -c "echo in"; done < nums.txt
+corner: while read x; do echo "got $x"; sh -c 'read y; echo "in $y"'; done < nums.txt

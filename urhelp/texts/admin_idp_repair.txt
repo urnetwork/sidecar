@@ -1,0 +1,23 @@
+ur admin idp repair: get in again when the Team's provider keeps you out
+
+For an Owner, when the provider's sign-in fails and the Team takes no other. You
+sign in your own way on the terminal, which opens nothing but this: ur shows
+what can be repaired. Then sign in again as usual.
+
+Options:
+  secret    give the Team a new client secret, typed hidden
+  remove    disconnect the provider, after your yes
+  <idp_id>  which provider, where there are several
+  --network=<name>  the Team, where you are in more than one
+
+Examples:
+  ur admin idp repair
+      what is wrong, and what you can do
+  ur admin idp repair secret
+      a new secret for the provider
+  ur admin idp repair require off
+      lets everybody sign in their own way
+
+See also:
+  ur admin idp
+  ur admin idp repair require off

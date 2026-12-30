@@ -2093,29 +2093,28 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 			"A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
 			"Describe ask, done, first_pass, deadline and estimate before writing. Rank later items by value per minute and say why each is a do or offer. "+
-			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
+			"Keep the goal and each entry within %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
 		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
-			`"goal":{"type":["string","null"],"maxLength":%d},"open_ended":{"type":"boolean"},%s,`+
+			`"goal":{"type":["string","null"]},"open_ended":{"type":"boolean"},%s,`+
 			`"steps":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
-			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string","maxLength":%d},`+
-			`"state":%s,"note":{"type":"string","maxLength":%d},`+
+			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string"},`+
+			`"state":%s,"note":{"type":"string"},`+
 			agentWorkGraphSchema+
 			`"count":{"type":"object","properties":{"done":{"type":"integer","minimum":0},"total":{"type":"integer","minimum":1},`+
 			`"unit":{"type":"string","maxLength":%d}},"required":["done","total"],"additionalProperties":false}},`+
 			`"required":["id","title","state"],"additionalProperties":false}}},"required":["goal"],"additionalProperties":false}`,
-			settings.TitleCharCount, agentWorkIntentSchema(settings), settings.StepCount, agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states,
-			settings.NoteCharCount, settings.TitleCharCount)
+			agentWorkIntentSchema(settings), settings.StepCount, agentWorkIdPattern, settings.IdCharCount, states, settings.TitleCharCount)
 	case AgentToolWorkItems:
 		tool.description = "Add or update named items by id in one existing work plan step. Give a total if you know it. " +
 			"Add a note if it explains the item's state. For a larger batch, report a count in work_plan."
 		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
 			`"step":{"type":"string","pattern":%q,"maxLength":%d},"total":{"type":"integer","minimum":1,"maximum":%d},`+
 			`"items":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
-			`"id":{"type":"string","pattern":%q,"maxLength":%d},"name":{"type":"string","maxLength":%d},`+
-			`"state":%s,"note":{"type":"string","maxLength":%d}},`+
+			`"id":{"type":"string","pattern":%q,"maxLength":%d},"name":{"type":"string"},`+
+			`"state":%s,"note":{"type":"string"}},`+
 			`"required":["id","name","state"],"additionalProperties":false}}},"required":["step"],"additionalProperties":false}`,
 			agentWorkIdPattern, settings.IdCharCount, settings.StepItemCount, settings.ItemUpdateCount,
-			agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states, settings.NoteCharCount)
+			agentWorkIdPattern, settings.IdCharCount, states)
 	}
 	return tool, nil
 }

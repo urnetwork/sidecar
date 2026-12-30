@@ -1,0 +1,20 @@
+ur calendar link: link the calendars that ur may read and write
+
+A link reaches one calendar of yours at its provider. You can link several,
+each with a label. New events go to the default one where nobody names another.
+Only you can add or remove a link, never an agent.
+
+Options:
+  <label>  the link's name, such as family
+
+Examples:
+  ur calendar link set family --google
+      a calendar of your Google account
+  ur calendar link ls
+      the links, and which one is the default
+  ur calendar link default family
+      new events go there
+
+See also:
+  ur calendar
+  ur connect

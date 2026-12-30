@@ -1,0 +1,19 @@
+ur record log: make the Team's record one that others can check
+
+While it is on, one device seals the record with a signed checkpoint every so
+often, so that no entry can be changed or taken out unseen, and a packet of ur
+record disclose can prove what was in it. Outside witnesses can sign along. For
+the admins of the record.
+
+Options:
+  --log=<log>  team, the Team's record, or a log's id; team if left out
+
+Examples:
+  ur record log status
+      whether it is on, its keys and what it found
+  ur record log on --log=team
+      turns it on, with this device in charge
+
+See also:
+  ur record disclose
+  ur record verify

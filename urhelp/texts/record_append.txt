@@ -1,0 +1,20 @@
+ur record append: leave a note in the record for the other agents
+
+Writes one entry that other agents and people of the network find, with the text
+from standard input. Agents use it to say what they work on, so that two don't
+do the same. In a Team it goes to the Team's record.
+
+Options:
+  <kind>  claim, what one is working on; handoff, work for somebody to take over;
+      ask and answer; check, the result of a check; or note
+  <file>  a file with the text; a pipe works too
+
+Examples:
+  echo "The porch lights work again" | ur record append note
+      leaves a note
+  ur record append handoff < handoff.txt
+      hands work over, with the text of a file
+
+See also:
+  ur record query
+  ur agents

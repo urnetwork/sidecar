@@ -3757,7 +3757,7 @@ _NUMBERS = runpy.run_path(str(pathlib.Path(__file__).parent / 'numbers10.py'))
 INDEX_INTRO += f' Decisions 935 to {_NUMBERS["MAXD"]} record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
-        INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
+        INDEX[_i] = (_n, _question, "Bare `ur` prints help, with a terminal and without one, and `ur mcp` alone speaks MCP (CO-257, 2026-12-29). Before that, bare `ur` spoke MCP when stdin was not a terminal, and opened the console on one (CO-61 to CO-63).")
     elif _n == 281:
         INDEX[_i] = (_n, _question, "60 decimal digits of SHA-256 over the genesis's hash and the device's 32-byte identity key hash (§6.9, QD-1731), shown as 12 groups of 5.")
     elif _n == 519:
@@ -3772,7 +3772,7 @@ INDEX += [
     (940, 'CO-58 · How can small models get more done?', "Use the Harness's tools and amplifiers to improve work per call."),
     (941, 'CO-59 · Which amplifiers ship together?', 'Use the amplifier settings and controls in the recorded answers.'),
     (942, 'CO-60 · How does the picker explain a mentor?', 'Show the value and incremental cost of pairing a stronger mentor with a less expensive model.'),
-    (943, 'CO-61 · What does bare ur do on a terminal?', 'Open the console. Keep explicit help and nonterminal MCP. This changes decision 57.'),
+    (943, 'CO-61 · What does bare ur do on a terminal?', 'Open the console. Keep explicit help and nonterminal MCP. This changes decision 57. Since CO-257 `ur harness` opens the console, and bare `ur` prints help alone.'),
     (944, 'CO-62 · How does the console introduce its features?', "Open with a short guide to making better use of the person's AI."),
     (945, 'CO-63 · How do console keys work?', 'Keep key meanings stable as focus moves between prompt, history and controls.'),
     (946, 'CO-64 · How does rg search EVS?', 'Search authorized EVS refs and workspace files using ripgrep arguments and index narrowing.'),

@@ -58,6 +58,9 @@ var (
 // Keeps a listing a List verified: the read's result, the directory's verified path and evs's folded rows.
 type evsListCacheFunction func(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, rows []*evsCachedListRow)
 
+// A listing of a path where a file stands.
+var errEvsListFile = fmt.Errorf("%w: a file, which ReadHead reads", ErrEvsTokenInvalid)
+
 // A directory's children, verified.
 func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if args != nil {
@@ -186,7 +189,7 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 		}
 		return nil, ErrEvsPathAbsent
 	case verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY):
-		return nil, fmt.Errorf("%w: a file, which ReadHead reads", ErrEvsTokenInvalid)
+		return nil, errEvsListFile
 	}
 	if err := self.client.preDecrypt(ctx, self.repoId, refId, nil); err != nil {
 		return nil, err

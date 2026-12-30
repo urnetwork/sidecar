@@ -1,0 +1,19 @@
+ur record log refused: entries that this device didn't take into the record
+
+An entry that fails a check, such as one from a device that was removed, isn't
+in the record. This device keeps it for 30 days, so that you can look. Without
+an id it lists them: when, from which device and why. With one it shows what the
+entry says, which nobody has checked. An agent can't read these.
+
+Options:
+  <entry>  the entry's id, from the list
+
+Examples:
+  ur record log refused
+      the list
+  ur record log refused 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      what one of them says
+
+See also:
+  ur record log forget
+  ur record log status

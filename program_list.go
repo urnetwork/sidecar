@@ -1036,7 +1036,7 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 	} else if !self.tagged() {
 		page.TemplateUpdate = program.templateUpdate(version.EntryId)
 		if schedule := page.Schedule; schedule != nil && schedule.ProgramId == program.Id && !schedule.Paused && schedule.WaitsOn == "" && templateDraftIdle(schedule.LastOutcome) && program.canChangeTemplateDrafts() {
-			page.TemplateDrafts = &ProgramTemplateDraftSettings{ProgramId: program.Id, EntryId: version.EntryId, Repository: program.Template.Selection.Repository, Version: program.Template.Version, DraftModel: program.Template.Selection.DraftModel, Library: program.Template.Selection.Library}
+			page.TemplateDrafts = &ProgramTemplateDraftSettings{ProgramId: program.Id, EntryId: version.EntryId, Repository: program.Template.Selection.Repository, Version: program.Template.Version, DraftModel: program.Template.Selection.DraftModel, Library: program.Template.Selection.Library, Practice: program.Template.Selection.Practice}
 		}
 	}
 	if unchecked == nil && self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {

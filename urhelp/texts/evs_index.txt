@@ -1,0 +1,29 @@
+ur evs index: a repository's search index, on or off, its size and its age
+
+The index makes ur search and ur rg quick, and is encrypted like the files. Only
+an admin of the repository changes it, and ur asks first. status only reads.
+
+Commands:
+  on  build and keep the index
+  off  remove the index; ur search then goes by names, or reads the files
+  window <days>  how many days of changes one part of the index holds
+  status  whether it is on, how big it is, and what isn't searchable yet
+  rebuild  build it anew from the text
+
+Options:
+  <days>  7 to 365, or 0 for the usual 30
+  --ref=<ref>  a branch, by its name, and with all but rebuild more than one, each
+      with a --ref of its own; main if left out
+  --companion  with rebuild, the index that the git branches share
+
+Examples:
+  ur evs index 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 status
+      whether it is on, and how far it is
+  ur evs index 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 off
+      removes it, after your yes
+  ur evs index 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 rebuild
+      builds it again, after your yes
+
+See also:
+  ur search
+  ur rg

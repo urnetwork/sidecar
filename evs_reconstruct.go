@@ -589,7 +589,9 @@ func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResu
 	}
 	if 0 < result.maxByteCount && uint64(result.maxByteCount) < fields.GetSize() {
 		// past the read's bound by its sealed size: no record of its chain fetched or read (EvsReadArgs.MaxByteCount)
-		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: %d bytes, past %d", ErrEvsReadTooLarge, fields.GetSize(), result.maxByteCount)
+		info := evsFileInfoOf(result.refId, result.head, verified)
+		info.Mode, info.Size = fields.GetMode(), fields.GetSize()
+		return nil, nil, EvsGitOid{}, &EvsReadTooLargeError{Info: info, text: fmt.Sprintf("%v: %d bytes, past %d", ErrEvsReadTooLarge, fields.GetSize(), result.maxByteCount)}
 	}
 	if sharing := self.client.sharing; sharing != nil && result.shares && onRecord == nil {
 		content, oid, shared, err := sharing.content(ctx, self, result, verified, fields, fileId)

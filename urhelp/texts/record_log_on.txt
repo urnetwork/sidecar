@@ -1,0 +1,23 @@
+ur record log on: seal the record with signed checkpoints from now on
+
+Makes this device the one that writes the checkpoints, with a key of its own, so
+do this on a computer that is always on. ur record log status shows the key, for
+those who check packets. ur asks for your yes. For an admin of the record.
+
+Options:
+  --log=<log>  team, the Team's record, or a log's id
+  --interval=<duration>
+      how often, from 5m to 24h, such as 1h or 30m; 1h if left out
+  --witness=<witness>
+      a witness that signs along, as name,url,key from whoever runs it; may be
+      given more than once
+
+Examples:
+  ur record log on --log=team
+      a checkpoint each hour
+  ur record log on --log=team --interval=15m
+      one every 15 minutes
+
+See also:
+  ur record log status
+  ur record log off

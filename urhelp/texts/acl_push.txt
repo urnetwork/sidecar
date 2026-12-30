@@ -1,0 +1,18 @@
+ur acl push: save a policy file as the network's access rules
+
+Runs the file's own tests, shows whom it lets in, whom it shuts out and what
+else changes, and asks for your yes. What is saved is exactly what was shown. If
+a test fails, nothing is saved. To go back to earlier rules, push the earlier
+file. When the file names somebody new, ur looks them up among the members, for
+which you sign in in the browser.
+
+Examples:
+  ur acl push policy.hujson
+      shows the change, and saves it after your yes
+  ur acl push policy.hujson --network=plum-home
+      the same, for one of several networks
+
+See also:
+  ur acl show
+  ur acl test
+  ur acl log

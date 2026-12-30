@@ -1,0 +1,22 @@
+ur program checks: what a template's checks found, fixed and left
+
+Lists each check of a program that was made from a template: whether it runs,
+what it fixed, and what it found, each finding with its id. A check whose
+findings were mostly not useful stops by itself. ur asks you before it changes
+anything.
+
+Options:
+  <program>  the program's id, or its template's name where you made only one
+      from it, such as ci-gate
+  --not-useful=<finding>  say that this finding is no help, by its id
+  --resume=<check>  let a check that stopped run again, by its name
+
+Examples:
+  ur program checks ci-gate
+      the checks of your CI gate
+  ur program checks ci-gate --resume=dead-code
+      that check runs again, after your yes
+
+See also:
+  ur program templates
+  ur program show

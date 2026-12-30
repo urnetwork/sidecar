@@ -1,0 +1,14 @@
+ur jj workspace: more than one folder for one repository
+
+Each folder has a current change of its own, and all share one history. They are
+git's worktrees too.
+
+Examples:
+  ur jj workspace add ../porch
+      a new folder beside this one
+  ur jj workspace list
+      the folders, each with its current change
+
+See also:
+  ur jj new
+  ur git worktree

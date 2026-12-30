@@ -1,0 +1,18 @@
+ur admin idp key use: have sign-ins use the new key
+
+Your provider must have the new key first, or nobody can sign in through it. A
+provider that reads your key address may take a day for that. The old key can
+still be read there for a day. ur asks for your yes, and you agree in your
+browser.
+
+Options:
+  <key_id>  the new key's id, as ur admin idp key shows it
+
+Examples:
+  ur admin idp key use 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the new key takes over
+  ur admin idp key use 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device
+      the same, from a server
+
+See also:
+  ur admin idp key

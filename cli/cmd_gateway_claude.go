@@ -53,7 +53,7 @@ const urClaudeExecutable = "claude"
 var urClaudeStart = func(cli *urCli, path string, args []string, environment []string) (*exec.Cmd, error) {
 	child := exec.Command(path, args...)
 	child.Env = environment
-	child.Stdin, child.Stdout, child.Stderr = cli.stdin, cli.stdout, cli.stderr
+	child.Stdin, child.Stdout, child.Stderr = urOwnInput(cli.stdin), urOwnOutput(cli.stdout), urOwnOutput(cli.stderr)
 	if err := child.Start(); err != nil {
 		return nil, err
 	}

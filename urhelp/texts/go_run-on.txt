@@ -1,0 +1,18 @@
+ur go run-on: run a Go app on another of your devices
+
+Without a device it lists those that can run one, and whether each is on. With
+one it runs the app's last file there, after your yes in the terminal.
+
+Options:
+  <device>  the device's name or id
+
+Examples:
+  ur go run-on lights
+      where it can run
+  ur go run-on lights attic-pi
+      runs it on attic-pi, after your yes
+
+See also:
+  ur go log
+  ur go stop
+  ur devices

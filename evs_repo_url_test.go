@@ -221,8 +221,9 @@ func TestHarnessEvsReposUrlAndMode(t *testing.T) {
 			row(fileId, "general", false, url(fileId), mode(fileId)),
 			row(noMainId, "general", true, url(noMainId), ""),
 			row(configId, "config", true, "", ""),
+			`{"repo_id":"` + secretId.String() + `","kind":"secret","write":false,"locked":true}`,
 		}
-		if len(out.Repos) != len(want) || strings.Contains(result.Text, secretId.String()) || strings.Contains(result.Text, unreadableId.String()) {
+		if len(out.Repos) != len(want) || strings.Contains(result.Text, unreadableId.String()) {
 			t.Fatalf("evs_repos for %q: %s", name, result.Text)
 		}
 		for _, text := range want {

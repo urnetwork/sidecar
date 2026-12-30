@@ -1,0 +1,15 @@
+ur burner browsers remove: stop a browser from asking for your logins
+
+It can ask no more from then on. To let it ask again, connect it anew.
+
+Options:
+  <browser>  the browser, by its name or by the id that ur burner browsers shows
+
+Examples:
+  ur burner browsers remove Firefox
+      the browser of that name
+  ur burner browsers remove 01a2c0c8
+      the same, by its id
+
+See also:
+  ur burner browsers

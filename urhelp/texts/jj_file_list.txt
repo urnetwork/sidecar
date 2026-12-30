@@ -1,0 +1,17 @@
+ur jj file list: the files of a change, by name
+
+Every file it holds, not only those it changed.
+
+Options:
+  -r <rev>  the change; the current one if left out
+  <path>  only this file or folder
+
+Examples:
+  ur jj file list
+      every file
+  ur jj file list -r main docs
+      those in docs, in main
+
+See also:
+  ur jj file show
+  ur jj diff

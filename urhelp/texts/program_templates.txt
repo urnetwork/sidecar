@@ -1,0 +1,14 @@
+ur program templates: ready-made programs that look after a repository
+
+Lists them with what each does, when it runs, the languages it knows and the
+tools it brings: guardrails, ci-gate, mutation, properties, dead-code and evals.
+
+Examples:
+  ur program templates
+      what there is
+  ur program templates --json
+      the same, for a program
+
+See also:
+  ur program new
+  ur program update

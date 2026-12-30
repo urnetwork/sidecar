@@ -1,0 +1,22 @@
+ur support auto: have failures reported to support by themselves
+
+Off until you turn it on, and always with an end. A report holds a failure's
+code, how often it came, ur's version and your system: no text, name or
+address. This shows whether it is on, for whom and until when.
+
+Options:
+  --agent=<name>  one agent alone
+  --indexer  the network's indexer in the cloud alone, which an Owner or Admin
+      decides
+
+Examples:
+  ur support auto
+      whether it is on
+  ur support auto preview
+      what would go now, without sending it
+  ur support auto on --days=14
+      turns it on for two weeks, after your yes
+
+See also:
+  ur support report
+  ur support settings
