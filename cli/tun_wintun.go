@@ -1,4 +1,4 @@
-// wintun.dll's pins (owner decision 222; QD-823), which ur tun on Windows holds a DLL to before it loads one
+// wintun.dll's pins (owner decisions 481 and 1704; QD-823), which ur tun on Windows holds a DLL to before it loads one
 // (tun_windows.go's urWintunLoad), and the half of that check that is a hash alone. Both are kept off tun_windows.go's
 // build constraint so the pins and each architecture's lookup are tested on every GOOS a CI leg runs, none of which is
 // Windows; the signature, the file held against writers and the load itself stay in tun_windows.go.

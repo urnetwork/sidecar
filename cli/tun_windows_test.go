@@ -451,15 +451,15 @@ func TestTunWindowsExitsHoldWhatTheHostRefuses(t *testing.T) {
 	iface := world.open(t)
 	table := world.ipHelper.table
 	world.ipHelper.table = nil
-	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunWindowsExitsNoDefault) {
+	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsNoDefault) {
 		t.Fatalf("no default: %v %v", defaultRoute, err)
 	}
 	world.ipHelper.table = append(table, urTunWindowsRoute{dst: urTunExitsHalves()[1], luid: 0x20, index: 20})
-	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunWindowsExitsHalfInUse) {
+	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
 		t.Fatalf("a held half: %v %v", defaultRoute, err)
 	}
 	world.ipHelper.table = append(table, urTunWindowsRoute{dst: urTunExitsIpv6Halves()[0], luid: 0x20, index: 21})
-	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunWindowsExitsHalfInUse) {
+	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
 		t.Fatalf("a held IPv6 half: %v %v", defaultRoute, err)
 	}
 	if 0 < len(world.bindings) || 0 < len(world.ipHelper.take()) {
@@ -831,7 +831,7 @@ func TestTunWindowsCarvedHostRoutesHoldWhatTheHostRefuses(t *testing.T) {
 	world.ipHelper.addErr = nil
 	world.ipHelper.replaceRoutes(func(held urTunWindowsRoute) bool { return false },
 		urTunWindowsRoute{dst: urTunExitsHalves()[1], luid: 0x20, index: 20})
-	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunWindowsExitsHalfInUse) {
+	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
 		t.Fatalf("a held half: %v %v", defaultRoute, err)
 	}
 	if calls := world.ipHelper.take(); 0 < len(calls) {

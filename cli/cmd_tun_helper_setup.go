@@ -4,7 +4,7 @@
 //
 //	row    for a person at a terminal, where this system takes the helper and has none. Checked, but not where the
 //	       URnetwork app is, which carries the network itself, nor for one who can't administer the computer
-//	last   everything else is written first, then sudo asks. Without the password the rest stands, and nothing failed
+//	last   everything else is written first, then the system asks. Without its yes the rest stands, and nothing failed
 //	never  by --all, --yes, --dry-run or --project, nor for an agent
 
 package cli
@@ -23,7 +23,15 @@ import (
 const urInstallTunHelperRow = "ur-tun-helper"
 
 const urInstallTunHelperLabel = "ur tun's helper · lets this computer join the network's private addresses, and carry its " +
-	"traffic where that is turned on · asks for your password"
+	"traffic where that is turned on · "
+
+// Whether the URnetwork app is on this computer, for a person whose home is home.
+var urInstallTunHelperApp = func(cli *urCli, home string) bool {
+	return slices.ContainsFunc(append(slices.Clone(cli.installSettings.appDirs), filepath.Join(home, "Applications")), func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, "URnetwork.app"))
+		return err == nil
+	})
+}
 
 // The helper as ur install offers it.
 type urInstallTunHelper struct {
@@ -55,13 +63,9 @@ func (self *urInstallTunHelper) addRow(cli *urCli, home string, list *urInstallC
 	if self.place == nil {
 		return
 	}
-	hasApp := slices.ContainsFunc(append(slices.Clone(cli.installSettings.appDirs), filepath.Join(home, "Applications")), func(dir string) bool {
-		_, err := os.Stat(filepath.Join(dir, "URnetwork.app"))
-		return err == nil
-	})
 	list.rows = append(list.rows, urHarnessChoice{
-		binary: urInstallTunHelperRow, label: urInstallTunHelperLabel, section: "This computer",
-		checked: !hasApp && self.place.Administers(),
+		binary: urInstallTunHelperRow, label: urInstallTunHelperLabel + urTunHelperSays.rowAsks, section: "This computer",
+		checked: !urInstallTunHelperApp(cli, home) && self.place.Administers(),
 	})
 }
 
@@ -75,11 +79,11 @@ func (self *urInstallTunHelper) preview(ctx context.Context, cli *urCli) {
 	if !self.picked {
 		return
 	}
-	cli.printf("\n%s", urTunHelperAsk)
+	cli.printf("\n%s", urTunHelperSays.ask)
 	if self.place.OwnBuild(ctx) {
 		cli.printf("%s", urTunHelperAskOwnBuild)
 	}
-	cli.printf("It is installed last. sudo asks for your password then, and runs:\n")
+	cli.printf("It is installed last. %s then, and runs:\n", urTunHelperSays.asks)
 	printUrTunHelperSteps(cli, self.steps)
 }
 
@@ -112,8 +116,7 @@ func (self *urInstallTunHelper) install(ctx context.Context, cli *urCli) {
 		cli.printf("ur tun's helper: in place, and it doesn't answer. %s\n", self.place.Silent(err))
 		return
 	}
-	cli.printf("ur tun's helper: installed. ur tun helper remove takes it away. The system may say that a background item " +
-		"was added: that is this helper\n")
+	cli.printf("ur tun's helper: installed. ur tun helper remove takes it away.%s\n", strings.TrimSuffix(urTunHelperSays.installed, "."))
 }
 
 // What ur uninstall says of a helper that stays, "" where there is none.

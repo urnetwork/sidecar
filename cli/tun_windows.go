@@ -4,11 +4,11 @@
 // over Wintun, whose driver comes in wintun.dll, and everything set on it goes through IP Helper from the daemon
 // itself, never a spawned netsh or route:
 //
-//	driver     neither bundled nor fetched (owner decision 222): ur tun looks for wintun.dll beside ur.exe, then in
+//	driver     ur's zip brings wintun.dll (owner decision 1704): ur tun looks for it beside ur.exe, then in
 //	           the installed app's folder, and loads one only once its SHA-256 and its Authenticode signer match the
 //	           pins of windows/app/tools/fetch-deps.ps1's Wintun 0.14.1 (urWintunPins, tun_wintun.go), holding the
 //	           file against writes from the check through the load, since ur tun runs elevated and an unchecked DLL
-//	           there is a way into the system; else it says where to get one. fetch-deps.ps1 pins the release zip's
+//	           there is a way into the system. fetch-deps.ps1 pins the release zip's
 //	           hash, which a host cannot check, so each architecture's pin is the hash of its DLL in that zip, amd64's
 //	           and arm64's (QD-823); an architecture with none loads no DLL, the closed direction
 //	device     the adapter ur-<instance>, its MTU the settings'; creating one takes an elevated daemon, refused clearly
@@ -69,13 +69,12 @@ import (
 )
 
 func init() {
-	urTunPlatform = newUrTunWindowsSystem
+	urTunPlatform = newUrTunHelperSystem
 }
 
-// What a daemon that is not elevated reads: the right it lacks and the way to it.
-const urTunWindowsPrivilegeText = "ur tun on Windows needs an elevated daemon, since only an administrator may create " +
-	"its adapter: stop this daemon and run ur daemon from a terminal opened as administrator. ur bridge works " +
-	"without a tun over the userspace stack"
+// What a daemon that is not elevated reads where there is no helper either.
+const urTunWindowsPrivilegeText = "ur tun on Windows needs a small helper, since only an administrator may open a tunnel " +
+	"and ur runs as you: at a terminal, " + urTunHelperRefusal + ". ur bridge works without a tunnel"
 
 // The installed app's folder under Program Files, which carries wintun.dll beside its service.
 const urWintunAppFolderName = "URnetwork"
@@ -86,15 +85,8 @@ const urWintunDllName = "wintun.dll"
 // Why ur tun on Windows refuses or holds.
 var (
 	// No wintun.dll is where ur tun looks.
-	errUrWintunMissing = errors.New("ur tun on Windows needs Wintun 0.14.1's wintun.dll, signed by WireGuard LLC, " +
-		"which ur neither bundles nor fetches: install the URnetwork app, which carries it, or put the one from " +
-		"https://www.wintun.net/builds/wintun-0.14.1.zip for this machine's architecture beside ur.exe")
-	// No default route leaves by another interface, so the daemon's own transport would have no way out.
-	errUrTunWindowsExitsNoDefault = errors.New("no default route leaves this host by another interface for the " +
-		"daemon's own transport to keep")
-	// Another program's route holds one of IPv4's or IPv6's halves, as another VPN's does.
-	errUrTunWindowsExitsHalfInUse = errors.New("another program's route holds half of IPv4's or IPv6's space, as " +
-		"another VPN's does")
+	errUrWintunMissing = errors.New("wintun.dll isn't beside ur.exe: put the one of ur's zip there, whose driver ur tun " +
+		"opens its adapter with")
 	// A call of IP Helper's that this Windows does not have.
 	errUrTunWindowsCallMissing = errors.New("an IP Helper call is missing from this Windows")
 )
@@ -979,11 +971,11 @@ func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
 		_, index4 := urTunWindowsDefaultRoute(table, adapters, self.luid, true)
 		_, index6 := urTunWindowsDefaultRoute(table, adapters, self.luid, false)
 		if index4 == 0 {
-			return false, false, errors.Join(errUrTunWindowsExitsNoDefault, self.clearExitsWithLock())
+			return false, false, errors.Join(errUrTunExitsNoDefault, self.clearExitsWithLock())
 		}
 		for _, half := range append(urTunExitsHalves(), urTunExitsIpv6Halves()...) {
 			if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool { return held.dst == half && held.luid != self.luid }) {
-				return false, false, errors.Join(errUrTunWindowsExitsHalfInUse, self.clearExitsWithLock())
+				return false, false, errors.Join(errUrTunExitsHalfInUse, self.clearExitsWithLock())
 			}
 		}
 		rebound := !self.exitsBound || self.boundIndex4 != index4 || self.boundIndex6 != index6

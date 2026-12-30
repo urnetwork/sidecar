@@ -206,6 +206,12 @@ type urTunSettings struct {
 	RouteMetric uint32
 	// How long one platform call, a netlink request or a resolver's bus call, may take: 5 s.
 	PlatformTimeout time.Duration
+	// How long the helper on Windows has to open a tunnel: 30 s, since the first of a computer installs Wintun's driver.
+	// How often its pipe is tried again until its service listens: 50 ms. How many frames of its packets, 128 KiB each,
+	// wait for the tun's reader before more are dropped: 16.
+	HelperOpenTimeout  time.Duration
+	HelperDialInterval time.Duration
+	HelperFrameCount   int
 	// How long close waits for the loops to stop: 10 s, past a send's SendTimeout.
 	CloseTimeout time.Duration
 	// The longest device name the platform takes: 15, Linux's IFNAMSIZ less its NUL. A longer ur-<instance> is hashed
@@ -262,6 +268,9 @@ func defaultUrTunSettings() *urTunSettings {
 		LocalDelay:              250 * time.Millisecond,
 		RouteMetric:             0,
 		PlatformTimeout:         5 * time.Second,
+		HelperOpenTimeout:       30 * time.Second,
+		HelperDialInterval:      50 * time.Millisecond,
+		HelperFrameCount:        16,
 		CloseTimeout:            10 * time.Second,
 		DeviceNameByteCount:     15,
 		ExitsTable:              0x7572,

@@ -47,6 +47,8 @@ type urTunHelperPlace interface {
 type urTunHelperStep struct {
 	argv  []string
 	input []byte
+	// what a command of ours does, where its name doesn't say it
+	does  []string
 	own   string
 	check func(ctx context.Context) error
 }
@@ -57,10 +59,29 @@ var urTunHelperPlatform func(account string) (urTunHelperPlace, error)
 // What a daemon with no right and no helper says, wherever a platform has one, so that ur tun knows when to offer it.
 const urTunHelperRefusal = "ur tun helper install puts it in place"
 
-// What the person reads before the one question.
-const urTunHelperAsk = "ur tun needs a small helper that runs as root, since only root may open a tunnel on this system. " +
-	"It opens ur's tunnel and sets its addresses, routes and names, nothing else. Where your network or you turn that on, " +
-	"the tunnel carries all internet traffic of this computer, other accounts' too.\n"
+// What the person reads of the helper, where the systems differ. macOS' and Linux' here; Windows has its own
+// (tun_helper_install_windows.go).
+type urTunHelperWords struct {
+	// Before the one question.
+	ask string
+	// How the system asks for the right, "sudo asks for your password", and the row of ur install's checklist has it.
+	asks    string
+	rowAsks string
+	// What a command shown by --dry-run begins with.
+	runs string
+	// Behind the news that it is installed.
+	installed string
+}
+
+var urTunHelperSays = urTunHelperWords{
+	ask: "ur tun needs a small helper that runs as root, since only root may open a tunnel on this system. " +
+		"It opens ur's tunnel and sets its addresses, routes and names, nothing else. Where your network or you turn that on, " +
+		"the tunnel carries all internet traffic of this computer, other accounts' too.\n",
+	asks:      "sudo asks for your password",
+	rowAsks:   "asks for your password",
+	runs:      "sudo",
+	installed: " The system may say that a background item was added: that is this helper.",
+}
 
 // What one who built ur reads after it.
 const urTunHelperAskOwnBuild = "URnetwork didn't sign this ur, so the helper will answer any program of your account, not ur alone.\n"
@@ -128,11 +149,11 @@ func installUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace,
 		return false, fmt.Errorf("this account can't administer this computer. Somebody who can may run, in their own account: "+
 			"ur tun helper install --for=%s", name)
 	}
-	question := urTunHelperAsk
+	question := urTunHelperSays.ask
 	if place.OwnBuild(ctx) {
 		question += urTunHelperAskOwnBuild
 	}
-	asked, err := runUrTunHelperSteps(ctx, cli, place, steps, question+"Install it? sudo asks for your password next.", yes)
+	asked, err := runUrTunHelperSteps(ctx, cli, place, steps, question+"Install it? "+urTunHelperSays.asks+" next.", yes)
 	if err != nil {
 		return false, fmt.Errorf("the helper wasn't installed: %w", err)
 	}
@@ -145,8 +166,7 @@ func installUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace,
 			return false, fmt.Errorf("the helper is in place and doesn't answer. %s", place.Silent(err))
 		}
 	}
-	cli.printf("The helper is installed. ur tun helper remove takes it away. The system may say that a background item " +
-		"was added: that is this helper.\n")
+	cli.printf("The helper is installed. ur tun helper remove takes it away.%s\n", urTunHelperSays.installed)
 	return true, nil
 }
 
@@ -163,7 +183,7 @@ func removeUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace, 
 		printUrTunHelperSteps(cli, steps)
 		return nil
 	}
-	asked, err := runUrTunHelperSteps(ctx, cli, place, steps, "Remove ur tun's helper? A tunnel that is up ends. sudo asks for your password next.", yes)
+	asked, err := runUrTunHelperSteps(ctx, cli, place, steps, "Remove ur tun's helper? A tunnel that is up ends. "+urTunHelperSays.asks+" next.", yes)
 	if err != nil {
 		return fmt.Errorf("the helper wasn't removed: %w", err)
 	}
@@ -216,9 +236,12 @@ func printUrTunHelperSteps(cli *urCli, steps []*urTunHelperStep) {
 		case step.check != nil:
 			cli.printf("ur %s\n", step.own)
 		case 0 < len(step.input):
-			cli.printf("sudo %s   (%d bytes from ur)\n", urUpdateQuote(step.argv), len(step.input))
+			cli.printf("%s %s   (%d bytes from ur)\n", urTunHelperSays.runs, urUpdateQuote(step.argv), len(step.input))
 		default:
-			cli.printf("sudo %s\n", urUpdateQuote(step.argv))
+			cli.printf("%s %s\n", urTunHelperSays.runs, urUpdateQuote(step.argv))
+		}
+		for _, does := range step.does {
+			cli.printf("  it %s\n", does)
 		}
 	}
 }
