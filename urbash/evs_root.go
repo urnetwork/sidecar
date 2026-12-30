@@ -113,6 +113,14 @@ func (self *EvsRoot) Readlink(ctx context.Context, name string) (target string, 
 	return target, err
 }
 
+func (self *EvsRoot) Reason(ctx context.Context, name string) error {
+	files, inner := self.part(name)
+	if part, ok := files.(bash.ReasonFiles); ok {
+		return part.Reason(ctx, inner)
+	}
+	return nil
+}
+
 func (self *EvsRoot) SetTime(ctx context.Context, name string, changed time.Time) error {
 	return self.on(name, func(files bash.Files, inner string) error { return files.SetTime(ctx, inner, changed) })
 }

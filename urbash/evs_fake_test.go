@@ -300,14 +300,21 @@ func TestScriptsOverEvs(t *testing.T) {
 			stderr: "ls: cannot open directory '/evs/passwords': Permission denied\ncat: /evs/passwords: Permission denied\ncat: /evs/passwords/secret: Permission denied\ngrep: /evs/passwords: Permission denied\n"},
 		{script: "ls /evs/twin", status: 2, stderr: "ls: cannot access '/evs/twin': there are 2 of this name: twin~91c0, twin~91c1\n"},
 		{script: "mv todo.md /evs/new/a; cp todo.md /evs/new/b; echo x > /evs/new/c; mkdir /evs/new/d; mkdir -p /evs/new/d/e; ls", stdout: "2026\ntodo.md\n",
-			stderr: "mv: cannot move 'todo.md' to '/evs/new/a': a repository is made by the person, with ur repo create\n" +
-				"cp: cannot create regular file '/evs/new/b': a repository is made by the person, with ur repo create\n" +
-				"bash: line 1: /evs/new/c: a repository is made by the person, with ur repo create\n" +
-				"mkdir: cannot create directory '/evs/new/d': a repository is made by the person, with ur repo create\n" +
-				"mkdir: cannot create directory '/evs/new': a repository is made by the person, with ur repo create\n"},
+			stderr: "mv: cannot move 'todo.md' to '/evs/new/a': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"cp: cannot create regular file '/evs/new/b': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"bash: line 1: /evs/new/c: there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"mkdir: cannot create directory '/evs/new/d': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"mkdir: cannot create directory '/evs/new': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n"},
+		// with a / at its end too, where a disk says of a folder that isn't there that it is none
+		{script: "mv todo.md /evs/new/; cp todo.md /evs/new/; mv todo.md 2026 /evs/new/; cp -t /evs/new todo.md; mv todo.md none/; mv todo.md 2026 none/; ls", stdout: "2026\ntodo.md\n",
+			stderr: "mv: cannot move 'todo.md' to '/evs/new/': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"cp: cannot create regular file '/evs/new/': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"mv: target '/evs/new/': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"cp: target directory '/evs/new': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+				"mv: cannot move 'todo.md' to 'none/': Not a directory\nmv: target 'none/': No such file or directory\n"},
 		{script: "mkdir /evs/new; echo $?; rm -rf /evs/notes; echo $?; ls; touch /evs/x; mv todo.md /evs/y; ls", stdout: "1\n1\n2026\ntodo.md\n2026\ntodo.md\n",
-			stderr: "mkdir: cannot create directory '/evs/new': a repository is made by the person, with ur repo create\nrm: cannot remove '/evs/notes': a repository is removed by the person, with ur evs delete\n" +
-				"touch: cannot touch '/evs/x': Permission denied\nmv: cannot move 'todo.md' to '/evs/y': Permission denied\n"},
+			stderr: "mkdir: cannot create directory '/evs/new': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\nrm: cannot remove '/evs/notes': a repository is removed by the person, with ur evs delete\n" +
+				"touch: cannot touch '/evs/x': there is no repository \"x\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\nmv: cannot move 'todo.md' to '/evs/y': there is no repository \"y\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n"},
 		{script: "echo x > none/a; echo x > todo.md/a; cat todo.md/a; ln -s todo.md l; echo $?", stdout: "1\n",
 			stderr: "bash: line 1: none/a: No such file or directory\nbash: line 1: todo.md/a: Not a directory\ncat: todo.md/a: Not a directory\nln: failed to create symbolic link 'l': Operation not supported\n"},
 	} {

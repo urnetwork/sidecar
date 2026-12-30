@@ -10,7 +10,7 @@ import (
 
 // A run remembers of each file how it found it, whatever it did to it since, and tells of one that is gone where it is.
 func TestRunMemoryKeepsWhatTheRunFound(t *testing.T) {
-	memory, text := &harnessRunMemory{said: map[string]bool{}}, func(text string) *string { return &text }
+	memory, text := &harnessRunMemory{said: map[string]int{}}, func(text string) *string { return &text }
 	memory.read(&harnessRememberedTable{name: "/evs/shed/a.csv"})
 	memory.read(&harnessRememberedTable{name: "/evs/shed/b.csv"})
 	memory.changed([]*harnessChange{

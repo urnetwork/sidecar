@@ -462,10 +462,11 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	notes := &harnessShellNotes{near: self.near(ctx)}
 	// what isn't there is told by what the run did before
 	files := append(self.gone(), self.holds(ctx)...)
+	files = append(files, self.absentNames(ctx)...)
 	// before what the script changed, which closes what it did after all
 	self.failed()
 	changed, own := self.changed(ctx), self.changedInWorkspace()
-	lines := self.seen.undoneWithLock(self.status, self.stderr, own != "")
+	lines := self.withAbsent(self.seen.undoneWithLock(self.status, self.stderr, own != ""))
 	for _, text := range []string{changed, own} {
 		if text != "" {
 			lines = append(lines, text)

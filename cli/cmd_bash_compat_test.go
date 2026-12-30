@@ -555,7 +555,7 @@ var (
 	testCompatMail       = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:^|[\s/])mail/?$`) })
 	testCompatNumber     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d+`) })
 	testCompatRepository = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`a repository is (?:made by the person, with ur repo create|removed by the person, with ur evs delete)`)
+		return regexp.MustCompile(`there is no repository "[^"]*"\. There (?:is one|are \d+): .*|a repository is removed by the person, with ur evs delete`)
 	})
 )
 

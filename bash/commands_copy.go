@@ -530,7 +530,7 @@ func (self *copier) copyContent(ctx context.Context, from string, to string, inf
 	}
 	if !there {
 		if strings.HasSuffix(to, "/") {
-			err = ErrNotDirectory
+			err = call.reasonOf(ctx, to, ErrNotDirectory)
 		} else if to == "" {
 			err = fs.ErrNotExist
 		} else {
@@ -594,7 +594,7 @@ func (self *copier) move(ctx context.Context, from string, to string, info fs.Fi
 		}
 	}
 	if strings.HasSuffix(to, "/") && !info.IsDir() && old == nil {
-		return failMove(ErrNotDirectory)
+		return failMove(call.reasonOf(ctx, to, ErrNotDirectory))
 	}
 	if info.IsDir() && strings.HasPrefix(target, strings.TrimSuffix(source, "/")+"/") {
 		self.fail("cannot move %s to a subdirectory of itself, %s", call.quoteFile(self.source), call.quoteFile(self.target))
@@ -712,6 +712,8 @@ func (self *Call) copyWords(ctx context.Context, parsed *options) *copyWords {
 	info, err := self.look(ctx, target, true)
 	if err == nil && !info.IsDir() {
 		err = ErrNotDirectory
+	} else if err != nil && (parsed.has("t") || 1 < len(sources)) {
+		err = self.reasonOf(ctx, target, err)
 	}
 	switch {
 	case err == nil:
