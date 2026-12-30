@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -319,6 +320,34 @@ func TestParallelTransfersHaveALimit(t *testing.T) {
 }
 
 // A form's parts are held apart by a line that is another one each time, so that no content can hold it.
+// A site may answer while a request still waits for its standard input. The answer is what the call was for.
+func TestAnAnswerDoesNotWaitForTheInput(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, err := conn.Read(make([]byte, 1)); err == nil {
+			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nearly")
+			_, _ = io.Copy(io.Discard, conn)
+		}
+	}()
+	quiet, input := io.Pipe()
+	defer input.Close()
+	out, said := &bytes.Buffer{}, &bytes.Buffer{}
+	status := Run(t.Context(), &Args{Words: []string{"-sST", "-", "http://" + listener.Addr().String() + "/"}, Files: &testFiles{dir: t.TempDir()},
+		Stdin: quiet, Stdout: out, Stderr: said, Sender: &DialSender{}})
+	if status != 0 || out.String() != "early" {
+		t.Errorf("status %d, %q, %q", status, out, said)
+	}
+}
+
 func TestAFormIsPartedAnotherWayEachTime(t *testing.T) {
 	sender := answerWith(helloText)
 	run := newTestRun(t, sender)
@@ -376,5 +405,20 @@ func TestAFileThatIsNotKeptFails(t *testing.T) {
 	status := Run(t.Context(), &Args{Words: []string{"-sS", "-o", "got", "http://site.example/"}, Files: &lossyFiles{testFiles: run.files}, Stdout: io.Discard, Stderr: said, Sender: run.sender, Clock: run.clock})
 	if status != int(StatusWrite) || !strings.Contains(said.String(), "the network has no room") {
 		t.Errorf("ended with %d and said %q", status, said)
+	}
+}
+
+type countedWrites []string
+
+func (self *countedWrites) Write(content []byte) (int, error) {
+	*self = append(*self, string(content))
+	return len(content), nil
+}
+
+// A small body goes in one write with its head, so that a site which answers and closes early has all of it.
+func TestRequestGoesInOneWrite(t *testing.T) {
+	request, writes := &Request{Method: "POST", Target: "/", Version: "1.1", Headers: []string{"Host: a.example"}, Body: strings.NewReader("a=1"), BodyByteCount: 3}, countedWrites{}
+	if err := request.Write(&writes); err != nil || len(writes) != 1 || writes[0] != "POST / HTTP/1.1\r\nHost: a.example\r\n\r\na=1" {
+		t.Errorf("%q, %v", writes, err)
 	}
 }

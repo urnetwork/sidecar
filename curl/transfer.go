@@ -324,11 +324,12 @@ type hop struct {
 	first *address
 	to    *address
 	kind  requestKind
-	// The address was a site's to name.
-	isRedirect bool
-	count      int
-	referer    string
-	sent       *body
+	// The address was a site's to name, and which one's.
+	isRedirect   bool
+	redirectHost string
+	count        int
+	referer      string
+	sent         *body
 }
 
 // Sends the request and those that its redirects ask for, and writes the answer.
@@ -425,14 +426,14 @@ func (self *transfer) openSent(ctx context.Context, kind requestKind) (*body, er
 // Turns to where an answer sent the call.
 func (self *transfer) follow(next *hop, location *address) *Failure {
 	operation := self.operation
-	if next.count == operation.redirectCount || operation.redirectCount < 0 && next.count == self.run.args.Settings.RedirectMostCount {
+	if next.count == operation.redirectCount || next.count == self.run.args.Settings.RedirectMostCount {
 		return failed(StatusRedirects, "Maximum (%d) redirects followed", next.count)
 	}
 	if operation.refersSelf {
 		next.referer = next.to.plain()
 	}
 	next.count++
-	next.isRedirect = true
+	next.isRedirect, next.redirectHost = true, strings.ToLower(next.to.host)
 	next.to = location
 	self.report.redirects = next.count
 	isPost := next.kind == requestPost || next.kind == requestForm
@@ -568,7 +569,7 @@ func (self *transfer) request(next *hop) (*Request, error) {
 	names := map[requestKind]string{requestGet: "GET", requestHead: "HEAD", requestPost: "POST", requestForm: "POST", requestPut: "PUT"}
 	request := &Request{
 		Method: cmp.Or(operation.method, names[next.kind]), Url: next.to.plain(), IsSecure: next.to.isSecure(), Host: strings.ToLower(next.to.host), Port: next.to.portNumber(),
-		Target: cmp.Or(operation.requestTarget, next.to.target()), Version: "1.1", IsRedirect: next.isRedirect,
+		Target: cmp.Or(operation.requestTarget, next.to.target()), Version: "1.1", IsRedirect: next.isRedirect, RedirectHost: next.redirectHost,
 		TlsVersion: operation.tlsVersion, TlsMostVersion: operation.tlsMostVersion,
 	}
 	if operation.isHead && operation.method == "" {

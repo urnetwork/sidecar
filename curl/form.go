@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -503,17 +504,22 @@ func (self *run) openBody(ctx context.Context, sent *body) *bodyReader {
 	return &bodyReader{run: self, ctx: ctx, pieces: sent.pieces, isInput: sent.isInput}
 }
 
+// What a request brings, read piece by piece. A site may answer before it has all of it, so Close ends a reading that is
+// under way elsewhere, but for one of the standard input, which nobody waits for.
 type bodyReader struct {
 	run     *run
 	ctx     context.Context
-	pieces  []bodyPiece
 	isInput bool
-	// Where in the first piece's text it is.
-	at   int
-	file File
-	left int64
 	// How much was read, which -w's size_upload has.
 	byteCount atomic.Int64
+
+	stateLock sync.Mutex
+	pieces    []bodyPiece
+	// Where in the first piece's text it is.
+	at       int
+	file     File
+	left     int64
+	isClosed bool
 }
 
 func (self *bodyReader) Read(buffer []byte) (int, error) {
@@ -522,10 +528,15 @@ func (self *bodyReader) Read(buffer []byte) (int, error) {
 		self.byteCount.Add(int64(count))
 		return count, err
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	for {
+		if self.isClosed {
+			return 0, os.ErrClosed
+		}
 		if self.file != nil {
 			if self.left == 0 {
-				self.Close()
+				self.closeFileWithLock()
 				continue
 			}
 			count, err := self.file.Read(buffer[:min(int64(len(buffer)), self.left)])
@@ -561,11 +572,16 @@ func (self *bodyReader) Read(buffer []byte) (int, error) {
 	}
 }
 
-func (self *bodyReader) Close() error {
-	if self.file == nil {
-		return nil
+func (self *bodyReader) closeFileWithLock() {
+	if self.file != nil {
+		self.file.Close()
+		self.file = nil
 	}
-	err := self.file.Close()
-	self.file = nil
-	return err
+}
+
+func (self *bodyReader) Close() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.isClosed = true
+	self.closeFileWithLock()
 }

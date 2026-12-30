@@ -17,7 +17,7 @@ type Settings struct {
 	AddressCount int
 	// How many transfers -Z runs at once, where --parallel-max says nothing or more.
 	ParallelCount int
-	// How many redirects are followed where --max-redirs says nothing, and with -1.
+	// How many redirects are followed where --max-redirs says nothing, and at most, whatever it says.
 	RedirectCount     int
 	RedirectMostCount int
 	// How long the first wait of --retry is, which doubles up to the longest.

@@ -39,8 +39,9 @@ type Request struct {
 	// Nil for none. How many bytes it has, -1 where only its end tells, which goes in chunks.
 	Body          io.Reader
 	BodyByteCount int64
-	// The site that was asked before sent the call here.
-	IsRedirect bool
+	// The site that was asked before sent the call here, and its host.
+	IsRedirect   bool
+	RedirectHost string
 	// The oldest and newest TLS that the call takes, 0 for any.
 	TlsVersion     uint16
 	TlsMostVersion uint16
@@ -55,10 +56,30 @@ func (self *Request) Head() []byte {
 	return append(head, "\r\n"...)
 }
 
+// The most bytes of a body that go in one write with the head, as in curl. A site that answers before it has read a body
+// that comes later, and closes, resets the connection.
+const togetherByteCount = 64 * 1024
+
 // Writes the head and the body.
 func (self *Request) Write(writer io.Writer) error {
-	if _, err := writer.Write(self.Head()); err != nil || self.Body == nil {
+	if self.Body != nil && 0 <= self.BodyByteCount && self.BodyByteCount <= togetherByteCount {
+		body, err := io.ReadAll(self.Body)
+		if err != nil {
+			return err
+		}
+		_, err = writer.Write(append(self.Head(), body...))
 		return err
+	}
+	if _, err := writer.Write(self.Head()); err != nil {
+		return err
+	}
+	return self.WriteBody(writer)
+}
+
+// Writes the body as it goes on the wire, in chunks where only its end tells its size.
+func (self *Request) WriteBody(writer io.Writer) error {
+	if self.Body == nil {
+		return nil
 	}
 	if 0 <= self.BodyByteCount {
 		_, err := io.Copy(writer, self.Body)
@@ -148,11 +169,11 @@ func (self *DialSender) Send(ctx context.Context, request *Request) (*Reply, err
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	stream := &sentStream{conn: conn, stop: stop}
-	stream.sending.Go(func() {
+	go func() {
 		if err := request.Write(conn); err != nil {
 			stream.fail(err)
 		}
-	})
+	}()
 	reply.Stream = stream
 	return reply, nil
 }
@@ -237,9 +258,8 @@ func TlsFailure(host string, err error) *Failure {
 
 // A connection as its answers are read, while the request may still be written.
 type sentStream struct {
-	conn    net.Conn
-	stop    func() bool
-	sending sync.WaitGroup
+	conn net.Conn
+	stop func() bool
 
 	stateLock sync.Mutex
 	err       error
@@ -270,7 +290,5 @@ func (self *sentStream) Read(buffer []byte) (int, error) {
 
 func (self *sentStream) Close() error {
 	self.stop()
-	err := self.conn.Close()
-	self.sending.Wait()
-	return err
+	return self.conn.Close()
 }
