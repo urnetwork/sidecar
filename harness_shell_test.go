@@ -201,7 +201,7 @@ func TestShellAnswersWithWhatWasPrinted(t *testing.T) {
 	world.router.script(harnessToolsCall(shellCall("s", "cat sign.html")), harnessTextCall("Done."))
 	harnessPromptIdle(t, agent, "read the sign")
 	harnessAwaitIdle(t, agent)
-	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); !strings.HasPrefix(answer, "<b>Potter & Daughter</b>\n") {
+	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); answer != "<b>Potter & Daughter</b>" {
 		t.Errorf("the script's answer is %s", answer)
 	}
 }
@@ -268,7 +268,7 @@ func TestShellNotesOfCommandsAreBounded(t *testing.T) {
 	for _, text := range []string{"", "[sidecar] a hidden one\n", "[sidecar] a hidden one\n", "one\n[sidecar] two\n", "three\n", "four\n"} {
 		seen.noteSaid(text)
 	}
-	if text := (&harnessShellResult{Said: seen.saidText()}).text(); text != "[sidecar] exit 0, nothing was printed\n[sidecar] a *** one\n[sidecar] one\n[sidecar] two\n[sidecar] 2 more notes on the script's commands were left out" {
+	if text := (&harnessShellResult{Said: seen.saidText()}).text(); text != "[sidecar] a *** one\n[sidecar] one\n[sidecar] two\n[sidecar] 2 more notes on the script's commands were left out" {
 		t.Errorf("%s", text)
 	}
 }

@@ -110,6 +110,12 @@ type harnessShellSave struct {
 	readCount int
 }
 
+// A file that sed -i left as it was, with its commands as the script has them and the patterns that they looked for.
+type harnessShellUnchanged struct {
+	name, commands string
+	patterns       []string
+}
+
 // The version that the network keeps of what stood there, 0 for none.
 func (self *harnessShellSave) keptVersion() uint64 {
 	if self.isCopied {
@@ -134,8 +140,8 @@ type harnessShellSeen struct {
 	empty   []harnessShellPlace
 	// Those that it removed.
 	goneFolders map[harnessShellPlace]bool
-	// The files that sed -i left as they were, each with its replacements.
-	unchanged [][2]string
+	// The files that sed -i left as they were, each with its replacements, and what it looked for in the first of them.
+	unchanged []*harnessShellUnchanged
 	// How many commands ran and how many the script lists, where some didn't run.
 	ranCount, listCount int
 	unclosed            string
@@ -340,11 +346,11 @@ func (self *harnessShellSeen) Moved(from string, to string) {
 	self.moves = append(self.moves, [2]string{from, to})
 }
 
-func (self *harnessShellSeen) Unchanged(name string, commands string) {
+func (self *harnessShellSeen) Unchanged(name string, commands string, patterns []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if (isEvsPlaceText(name) || harnessInShellFolder(name)) && len(self.unchanged) < self.settings.SearchCount {
-		self.unchanged = append(self.unchanged, [2]string{name, commands})
+		self.unchanged = append(self.unchanged, &harnessShellUnchanged{name: name, commands: commands, patterns: patterns})
 	}
 }
 
@@ -394,11 +400,11 @@ func (self *harnessShellSeen) undoneWithLock(status int, stderr string, hasOwnCh
 	names, commands := []string{}, ""
 	for i, one := range self.unchanged {
 		if i == 0 {
-			commands = one[1]
-		} else if commands != one[1] {
+			commands = one.commands
+		} else if commands != one.commands {
 			commands = ""
 		}
-		names = append(names, one[0])
+		names = append(names, one.name)
 	}
 	if len(names) == 0 {
 		return lines
@@ -466,9 +472,9 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	files := append(self.gone(), self.holds(ctx)...)
 	files = append(files, self.absentNames(ctx)...)
 	// before what the script changed, which closes what it did after all
-	self.failed()
+	self.failed(ctx)
 	changed, own := self.changed(ctx), self.changedInWorkspace()
-	lines := self.withAbsent(self.seen.undoneWithLock(self.status, self.stderr, own != ""))
+	lines := self.withAbsent(self.withMissed(ctx, self.seen.undoneWithLock(self.status, self.stderr, own != "")))
 	for _, text := range []string{changed, own} {
 		if text != "" {
 			lines = append(lines, text)
@@ -701,6 +707,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 			continue
 		}
 		change.movedTo, change.beside = self.shown(*place), self.beside(ctx, *place)
+		change.dayNews = harnessNewNameDay(change.path, change.movedTo, self.text(self.read(ctx, save.place, save.base)))
 		if target.base != 0 {
 			continue
 		}
@@ -745,6 +752,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 		}
 		shown = append(shown, &one)
 	}
+	self.withNameForms(shown)
 	self.memory.changed(changes)
 	lines := append(self.oddReplacements(ctx), self.stillStands(ctx)...)
 	if text := harnessChangedText(shown, self.stayedCount(), settings.HarnessNoteSettings, self.seen.check); text != "" {
@@ -886,7 +894,7 @@ func harnessFileFacts(read *harnessShellRead, table *ToolTable) [3]string {
 
 // Reads the files whose names a search in vain went through, within bounds, for what stands in them.
 func (self *harnessShellNoter) lookInside(ctx context.Context, search *harnessNearSearch) {
-	if !search.search.Names || search.isEnding || len(search.words) == 0 {
+	if !search.search.Names || search.isEnding || len(search.words) == 0 && !search.isDayForm {
 		return
 	}
 	settings := self.seen.settings

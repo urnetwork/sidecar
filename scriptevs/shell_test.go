@@ -223,7 +223,7 @@ func (self *testWatch) Moved(from string, to string) {
 func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
 	self.heard = append(self.heard, fmt.Sprintf("%s:%d %s for %s", name, number, line[start:end], line))
 }
-func (self *testWatch) Unchanged(name string, commands string) {
+func (self *testWatch) Unchanged(name string, commands string, _ []string) {
 	self.heard = append(self.heard, fmt.Sprintf("%s unchanged by %q", name, commands))
 }
 func (self *testWatch) Skipped(ranCount int, count int) {

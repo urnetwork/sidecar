@@ -61,8 +61,11 @@ func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 
 // An agent that can ask its person for a repository is told to, with the command, and in no other words beside those.
 func TestAMissingRepositoryCanBeAskedFor(t *testing.T) {
+	_, _, _, phone, _ := newTestGitRepositories(t)
 	spec := *harnessToolSpecs[HarnessToolRepoCreate]
-	spec.New = func(harness *Harness) (HarnessTool, error) { return &harnessRepoCreateTool{harness: harness}, nil }
+	spec.New = func(harness *Harness) (HarnessTool, error) {
+		return &harnessRepoCreateTool{harness: harness, setup: func() (*GitHostSetup, error) { return phone.setup, nil }}, nil
+	}
 	world := newTestNoteWorldWith(t, &spec)
 	answer, result := world.answer(t, "mkdir", func(script *testNoteScript) {
 		script.end.Status, script.end.Stderr = 1, "mkdir: no\n"

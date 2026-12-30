@@ -46,7 +46,7 @@ func TestHarnessQuestionThatNobodyAnswersDecidesNothing(t *testing.T) {
 		}
 		events := log.until(t, HarnessEventAgentSettled)
 		text := testHarnessAskToolText(t, world.router.made()[1], "ask")
-		if strings.Contains(text, `"choices"`) || !strings.Contains(text, "Nobody is there to answer") || !strings.Contains(text, `"source":"`+string(trial.source)+`"`) {
+		if strings.Contains(text, `"choices"`) || !strings.Contains(text, "Nobody is there to answer") || !strings.Contains(text, "Do all the rest that your person asked now.") || !strings.Contains(text, "stays undone: name the open question") || !strings.Contains(text, `"source":"`+string(trial.source)+`"`) {
 			t.Errorf("%s: the model reads %s", trial.source, text)
 		}
 		texts[strings.Replace(text, string(trial.source), "", 1)] = true

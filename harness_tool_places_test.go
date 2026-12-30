@@ -82,6 +82,8 @@ func TestWhatOneHarnessToolAnswersTheOthersTake(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	// each of them declared from the start, in the one message that the world's journal gives back
 	settings.SmallToolNames, settings.SystemToolByteCount = slices.Sorted(maps.Keys(specs)), 0
+	// what is open at a run's end would ask for one more message
+	settings.EndFactsCount = 0
 	world := newHarnessTestWorld(t, nil, specs, &HarnessArgs{Network: network, Settings: settings})
 	for name, repo := range map[string]*harnessTestEvsRepo{"workshop": network.repos[network.repoNamed(t, "workshop")], "choir": network.repos[network.repoNamed(t, "choir")]} {
 		repo.put("letters/"+name+".md", "one\n", network.identity.SidecarId, &EvsPushProvenance{})

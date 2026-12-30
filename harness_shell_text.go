@@ -19,6 +19,7 @@
 package sidecar
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -39,6 +40,8 @@ func (self *harnessPrintedText) text() string {
 		parts = append(parts, harnessQuoteOwnLines(self.Stdout))
 	}
 	switch {
+	case self.Stdout == "" && self.Stderr == "" && !self.IsEndTold && slices.ContainsFunc(self.Notes, func(note string) bool { return note != "" }):
+		// what it did, or that it did nothing, stands below
 	case self.Stdout == "" && self.Stderr == "":
 		parts = append(parts, harnessOwnLines(self.End+", nothing was printed"))
 	case self.IsEndTold || self.Stderr != "":

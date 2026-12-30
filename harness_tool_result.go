@@ -69,6 +69,8 @@ var (
 	errHarnessResultReadArgs = errors.New("result_read takes id, then from and lines as positive whole numbers")
 	// An id that names no tool result of the agent's run.
 	errHarnessResultReadUnknown = errors.New("no tool result of this run has that id")
+	// A text or a command where the id belongs.
+	errHarnessResultReadText = errors.New("that is a text and not an id, which stands in the notice of a result that was cut. A command runs in " + HarnessToolUrBash)
 )
 
 // Where the turn's view cuts a result's text, in bytes of the whole: its head ends at HeadByteCount, its tail starts
@@ -321,6 +323,9 @@ func (self *harnessResultReadTool) Execute(ctx context.Context, callId string, a
 		return nil, errHarnessResultReadArgs
 	}
 	text, untrusted, err := agent.recordedResult(ctx, parsed.Id)
+	if errors.Is(err, errHarnessResultReadUnknown) && strings.ContainsAny(strings.TrimSpace(parsed.Id), " /\n") {
+		return nil, errHarnessResultReadText
+	}
 	if err != nil {
 		return nil, err
 	}

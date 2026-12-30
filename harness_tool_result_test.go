@@ -193,7 +193,7 @@ func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	}
 
 	script.push([][3]string{{"c2", HarnessToolResultRead, fmt.Sprintf(`{"id":%q,"from":%d,"lines":3}`, recorded.Id(), failure)},
-		{"c3", HarnessToolResultRead, `{"id":"00000000"}`}}, "The failure is in the middle.")
+		{"c3", HarnessToolResultRead, `{"id":"00000000"}`}, {"c4", HarnessToolResultRead, `{"id":"ur evs read /evs/shed/a.md --version 2"}`}}, "The failure is in the middle.")
 	world.prompt(t, agent, "Find the failure.")
 	calls = world.check.tee.called()
 	last := calls[len(calls)-1].Request
@@ -204,6 +204,9 @@ func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	}
 	if refused == nil || !strings.Contains(refused.Text(), errHarnessResultReadUnknown.Error()) {
 		t.Fatalf("an unknown id answered %+v", refused)
+	}
+	if text := harnessContextEditAnswer(last, "c4"); text == nil || !strings.Contains(text.Text(), errHarnessResultReadText.Error()) {
+		t.Errorf("a command in the place of an id answered %+v", text)
 	}
 }
 

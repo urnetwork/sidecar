@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -75,8 +74,8 @@ func TestHarnessWriteAndEditTakeAPathOfTheNetwork(t *testing.T) {
 		[3]string{"over", "write", `{"path":"/evs/choir/trip.md","content":"The bus leaves at ten.\n"}`})
 	for id, path := range map[string]string{"contact": "/evs/workshop/contact.md", "head": "/evs/workshop/letters/head.txt", "again": "/evs/workshop/contact.md",
 		"new": "/evs/workshop/letters/move.txt", "over": "/evs/choir/trip.md"} {
-		envelope, out := &harnessDesignEnvelope{}, &harnessEvsWriteOut{}
-		if json.Unmarshal([]byte(answers[id]), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil || out.Status != "written" || out.Path != path || out.Version == 0 {
+		first, _, _ := strings.Cut(answers[id], "\n")
+		if !strings.HasPrefix(first, "[sidecar] changed "+path) && !strings.HasPrefix(first, "[sidecar] new "+path) || !strings.HasSuffix(answers[id], " now") || strings.Contains(answers[id], `\n`) {
 			t.Errorf("%s answered %s", id, answers[id])
 		}
 	}
@@ -215,8 +214,8 @@ func TestHarnessPathOfTheNetworkWithoutItsFirstSlash(t *testing.T) {
 		[3]string{"mail", "write", `{"path":"evs/mail/a.eml","content":"b"}`},
 		[3]string{"none", "write", `{"path":"evs/zebra/a.md","content":"b"}`},
 		[3]string{"unread", "read", `{"path":"evs/zebra/a.md"}`})
-	for id, want := range map[string]string{"mail": "/evs/mail is your person's mail", "new": `"path":"/evs/workshop/totals.csv"`, "dotted": `"path":"/evs/workshop/contact.md"`, "read": "Kiln Street 4",
-		"space": `"path":"/evs/workshop/lead.md"`, "back": `"path":"/evs/workshop/back.md"`, "none": "no repository has this name or id", "unread": "no repository has this name or id"} {
+	for id, want := range map[string]string{"mail": "/evs/mail is your person's mail", "new": "[sidecar] new /evs/workshop/totals.csv", "dotted": "[sidecar] changed /evs/workshop/contact.md", "read": "Kiln Street 4",
+		"space": "[sidecar] new /evs/workshop/lead.md", "back": "[sidecar] new /evs/workshop/back.md", "none": "no repository has this name or id", "unread": "no repository has this name or id"} {
 		if !strings.Contains(answers[id], want) {
 			t.Errorf("%s answered %q, not %q", id, answers[id], want)
 		}

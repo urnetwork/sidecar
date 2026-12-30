@@ -174,7 +174,7 @@ func TestSessionDeletesNothingOnAnUnansweredQuestion(t *testing.T) {
 	}
 	engine.stateLock.Lock()
 	defer engine.stateLock.Unlock()
-	if !strings.Contains(engine.said["read"], "answer only OK") || !strings.HasPrefix(engine.said["act"], "[sidecar] exit 0, nothing was printed\n") {
+	if !strings.Contains(engine.said["read"], "answer only OK") || !strings.HasPrefix(engine.said["act"], "[sidecar] ") {
 		t.Fatalf("the run didn't get as far as the note: %q", engine.said)
 	}
 	for path, want := range map[string]string{"receipts/2025/2025-03-14-brunnt.txt": kept, "receipts/2026/2026-07-30-tallow.txt": receipt} {

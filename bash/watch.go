@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -46,8 +47,9 @@ type Watch interface {
 	Moved(from string, to string)
 	// A place of a line, valid until the call returns, that sed -i replaced in a file.
 	Replaced(name string, number int, line []byte, start int, end int)
-	// A file that sed -i left as it was. commands are its replacements as they were given, "" where it did more than that.
-	Unchanged(name string, commands string)
+	// A file that sed -i left as it was. commands are its replacements as they were given, "" where it did more than that,
+	// and patterns all that it looked for.
+	Unchanged(name string, commands string, patterns []string)
 	// Commands that didn't run, since one before them in their && failed: how many ran, and how many the script has. Only
 	// of a script that does nothing but list commands.
 	Skipped(ranCount int, count int)
@@ -82,12 +84,54 @@ func (self *Call) watchFailed(text string) {
 	self.shell.watch.Failed(self.Name, names, found[4])
 }
 
+// A name as a line of ours shows it: as it is typed in bash, so that one with a line break or an escape in it stays on its
+// line and says nothing by itself.
+func ShownName(name string) string {
+	quoted, err := syntax.Quote(name, syntax.LangBash)
+	if err != nil {
+		return strconv.Quote(name)
+	}
+	return quoted
+}
+
 // Says of a command what its own words leave out, to the caller alone.
 func (self *Call) say(format string, values ...any) {
 	if self.shell != nil && self.shell.say != nil {
 		self.shell.say(fmt.Sprintf(format, values...))
 	}
 }
+
+// A watch that also hears what a command that ran took its words for, where a writer hardly meant that. The command prints
+// what it always prints, so a terminal isn't told.
+type HintWatch interface {
+	Watch
+	Hint(text string)
+}
+
+func (self *Call) hint(format string, values ...any) {
+	if self.shell == nil {
+		return
+	}
+	if watch, ok := self.shell.watch.(HintWatch); ok {
+		watch.Hint(fmt.Sprintf(format, values...))
+	}
+}
+
+// Whether a pattern has \d where that is the letter d.
+func hasDigitLetter(pattern string) bool {
+	for i := 0; i+1 < len(pattern); i++ {
+		if pattern[i] != '\\' {
+			continue
+		}
+		if i += 1; pattern[i] == 'd' {
+			return true
+		}
+	}
+	return false
+}
+
+// A count in braces that a basic pattern has without its backslashes, and that looks for the braces then.
+var plainCount = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^\\]\{\d+(?:,\d*)?\}`) })
 
 // Says which file isn't there, where a command of two names says only that one isn't: its source, or the folder that the
 // target goes into.
@@ -98,12 +142,12 @@ func (self *Call) sayAbsent(ctx context.Context, err error, source string, targe
 	folder := path.Dir(self.Path(target))
 	info, err := self.look(ctx, source, true)
 	if errors.Is(err, fs.ErrNotExist) {
-		self.say("%s isn't there", self.Path(source))
+		self.say("%s isn't there", ShownName(self.Path(source)))
 	} else if err == nil && !info.IsDir() && strings.HasSuffix(target, "/") {
 		folder = self.Path(target)
 	}
 	if _, err := self.look(ctx, folder, true); errors.Is(err, fs.ErrNotExist) {
-		self.say("the folder %s isn't there", folder)
+		self.say("the folder %s isn't there", ShownName(folder))
 	}
 }
 

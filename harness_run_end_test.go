@@ -27,7 +27,7 @@ func TestHarnessTellsOnceWhatIsOpenAtTheEnd(t *testing.T) {
 	const (
 		first = "[sidecar] Before you end. Your person asked: \"Correct the tides.\""
 		empty = "\n- your last message is empty, and it is all that your person gets"
-		last  = "\nDo now what is still to be done of it. Don't work round a refusal. What can't be done goes in your last message, with the reason."
+		last  = "\nDo now what is still to be done of it, and put right what went wrong. Don't work round a refusal. What can't be done goes in your last message, with the reason."
 	)
 	for _, test := range []struct {
 		name  string
@@ -98,7 +98,7 @@ func TestHarnessEndTellsWhatAScriptCouldNotDo(t *testing.T) {
 		watch.Failed("mv", []string{"/evs/shed/a.md", "/evs/attic"}, missing)
 		watch.Failed("mv", []string{"/evs/shed/b.md", "/evs/attic"}, missing)
 	})
-	missed := hear(func(watch HarnessScriptWatch) { watch.Unchanged("/evs/shed/b.md", "s/oar/rope/") })
+	missed := hear(func(watch HarnessScriptWatch) { watch.Unchanged("/evs/shed/b.md", "s/oar/rope/", nil) })
 	const both = "\n- turn 1: mv of /evs/shed/a.md, /evs/shed/b.md failed: " + missing + ". The files are where they were\n"
 	for name, trial := range map[string]struct {
 		runs []func(world *testNoteWorld, script *testNoteScript)
@@ -229,8 +229,12 @@ func TestHarnessEndTellsMovedFromDeleted(t *testing.T) {
 	log := harnessCollect(t, world.agent)
 	world.router.script(harnessToolsCall(shellCall("m1", "mv")), harnessToolsCall(shellCall("m2", "rm")), harnessTextCall("Done."))
 	harnessPromptIdle(t, world.agent, "Tidy the shed.")
-	changed := &HarnessChangedFiles{}
+	changed, status := &HarnessChangedFiles{}, ""
 	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		// the tests' own journal shows a request without the status line
+		if meter := event.TurnMeter(); meter != nil {
+			status += meter.ModelText() + "\n"
+		}
 		if event.Type == HarnessEventAgentEnd {
 			event.Decode(harnessChangedFilesMember, changed)
 		}
@@ -241,8 +245,11 @@ func TestHarnessEndTellsMovedFromDeleted(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	made := world.router.made()
-	if line := testHarnessAskToolText(t, made[len(made)-1], "m2"); !strings.Contains(line, "changed so far: /evs/shed/d.md, 2 files moved, 2 deleted") || !strings.Contains(line, "which was /evs/shed/b.md before this run") {
-		t.Errorf("the model reads %s", line)
+	if text := testHarnessAskToolText(t, made[len(made)-1], "m2"); !strings.Contains(text, "which was /evs/shed/b.md before this run") {
+		t.Errorf("the model reads %s", text)
+	}
+	if !strings.Contains(status, "changed so far: /evs/shed/d.md, 2 files moved, 2 deleted\n") {
+		t.Errorf("the status lines say %s", status)
 	}
 }
 

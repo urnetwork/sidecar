@@ -86,21 +86,57 @@ func (self *harnessShellNoter) sharedBefore(save *harnessShellSave) string {
 // What a table that was written has that a table seldom means to have: no names over its columns, or a row of names among
 // the others, its own or those of a table that it was made from.
 func (self *harnessChange) tableLines(settings *HarnessNoteSettings) []string {
-	if self.after == nil {
-		return []string{}
-	}
-	table := ToolTableOf(self.path, []byte(*self.after))
-	if table == nil || len(table.Rows) == 0 {
+	flaw := self.tableFlaw()
+	if flaw == nil {
 		return []string{}
 	}
 	row := func(at int) string {
-		return strconv.Quote(harnessNoteLine(strings.Join(table.Rows[at], ","), 0, settings))
+		return strconv.Quote(harnessNoteLine(strings.Join(flaw.table.Rows[at], ","), 0, settings))
 	}
-	header := func(source *harnessRememberedTable) bool { return source.header != "" }
+	if flaw.isOwn {
+		return []string{fmt.Sprintf("  line %d is the header once more, counted as a row: %s", flaw.table.Lines[flaw.named], row(flaw.named))}
+	}
+	lines := []string{}
+	switch {
+	case !flaw.isHeadless:
+	case flaw.named == 0:
+		lines = append(lines, "  it has no header of its own")
+	case flaw.source == nil:
+		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0))
+	default:
+		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0)+". "+HarnessSanitizeLine(flaw.source.name)+" has one: "+harnessNoteLine(flaw.source.header, 0, settings))
+	}
+	if 0 <= flaw.named {
+		lines = append(lines, fmt.Sprintf("  line %d is the header of a file that was read, counted as a row: %s", flaw.table.Lines[flaw.named], row(flaw.named)))
+	}
+	return lines
+}
+
+// What is wrong with the names of a table's columns.
+type harnessTableFlaw struct {
+	table *ToolTable
+	// The row that is names and no values, -1 for none, and whether they are the table's own names once more and not those of
+	// a table that was read.
+	named int
+	isOwn bool
+	// Its first line is a row. source is a table that was read and has a header, nil for none.
+	isHeadless bool
+	source     *harnessRememberedTable
+}
+
+// The flaw of a table that was written, nil for none.
+func (self *harnessChange) tableFlaw() *harnessTableFlaw {
+	if self.after == nil {
+		return nil
+	}
+	table := ToolTableOf(self.path, []byte(*self.after))
+	if table == nil || len(table.Rows) == 0 {
+		return nil
+	}
 	counted, isSummary := -1, false
 	for i := range table.Rows {
 		if slices.Contains(table.Repeated, i) {
-			return []string{fmt.Sprintf("  line %d is the header once more, counted as a row: %s", table.Lines[i], row(i))}
+			return &harnessTableFlaw{table: table, named: i, isOwn: true}
 		}
 		if isNamed, isFrom := harnessIsNamedRow(table.Rows, i, self.sources); isFrom {
 			counted = i
@@ -109,20 +145,16 @@ func (self *harnessChange) tableLines(settings *HarnessNoteSettings) []string {
 			isSummary = true
 		}
 	}
-	lines := []string{}
-	switch at := slices.IndexFunc(self.sources, header); {
-	case !table.Headless || isSummary && counted < 0 || at < 0 && len(self.sources) != 0:
-	case counted == 0:
-		lines = append(lines, "  it has no header of its own")
-	case at < 0:
-		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0))
-	default:
-		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0)+". "+HarnessSanitizeLine(self.sources[at].name)+" has one: "+harnessNoteLine(self.sources[at].header, 0, settings))
+	flaw := &harnessTableFlaw{table: table, named: counted}
+	at := slices.IndexFunc(self.sources, func(source *harnessRememberedTable) bool { return source.header != "" })
+	if 0 <= at {
+		flaw.source = self.sources[at]
 	}
-	if 0 <= counted {
-		lines = append(lines, fmt.Sprintf("  line %d is the header of a file that was read, counted as a row: %s", table.Lines[counted], row(counted)))
+	flaw.isHeadless = table.Headless && !(isSummary && counted < 0) && (0 <= at || len(self.sources) == 0)
+	if !flaw.isHeadless && counted < 0 {
+		return nil
 	}
-	return lines
+	return flaw
 }
 
 // Whether a row has the name of a column of a table that was read, and whether what stands in its place in the other rows is
