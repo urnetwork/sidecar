@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -232,6 +234,64 @@ func TestStorageUpgradeWaitsForADeletionThatOnlyTheLogHas(t *testing.T) {
 		}
 		if empty, err := run.homeEmpty(ctx); empty || err != nil {
 			t.Errorf("%s here: the store is empty: %t, and the move ends with: %v", state, empty, err)
+		}
+	}
+}
+
+// Another member deletes a folder that their own device was to bring. This device has no right to it with our servers, and
+// nothing of it there to take back, so the move goes on. The folder leaves the move's record once the store here has the
+// deletion too, and one that is restored is again its member's to bring.
+func TestStorageUpgradeGoesOnPastAMembersDeletedFolder(t *testing.T) {
+	ctx := t.Context()
+	world := newStorageMergeHomeWorld(t)
+	net := world.home
+	_, theirs := net.consentedMember("another member")
+	repoId, deletionId := testConfigId("a vault of theirs"), NewId().Bytes()
+	net.mustPost(theirs, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	home := world.atHome()
+	run := newTestStorageUpgradeLook(t, home, http.HandlerFunc(refuseTestScope))
+	authority := &storageJoinTestAuthority{testActAuthority: &testActAuthority{}}
+	home.sidecar.setAuthority(authority)
+	for _, look := range []struct {
+		when string
+		// what the log takes first, nil for nothing
+		entry      proto.Message
+		signedType bridge.SignedType
+		// the folder as the store here has it
+		object *protocol.EvsRepoObject
+		stays  bool
+	}{
+		{when: "before", object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, ""), stays: true},
+		{when: "with the deletion in the log alone", signedType: bridge.SignedType_SIGNED_REPO_DELETE,
+			entry:  &protocol.RepoDelete{RepoId: repoId.Bytes(), DeletionId: deletionId},
+			object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, ""), stays: true},
+		{when: "once the store here has it", object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion")},
+		{when: "once the folder is restored", signedType: bridge.SignedType_SIGNED_REPO_RESTORE,
+			entry:  &protocol.RepoRestore{RepoId: repoId.Bytes(), DeletionId: deletionId},
+			object: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, ""), stays: true},
+	} {
+		switch entry := look.entry.(type) {
+		case *protocol.RepoDelete:
+			entry.Header = net.header()
+		case *protocol.RepoRestore:
+			entry.Header = net.header()
+		}
+		if look.entry != nil {
+			net.mustPost(theirs, look.signedType, look.entry)
+		}
+		authority.setState(net.log.State())
+		putTestStorageRepo(t, home, repoId, look.object)
+		if err := run.takeRepos(ctx); err != nil {
+			t.Errorf("%s: the look at the log ended the move: %v", look.when, err)
+		}
+		repo := run.migration.repo(repoId)
+		if stays := repo != nil && repo.Stays != nil && !repo.Admin; stays != look.stays || !stays && repo != nil {
+			t.Errorf("%s: the move has the folder as %+v, left to its member: %t, want %t", look.when, repo, stays, look.stays)
+		}
+		if empty, err := run.homeEmpty(ctx); empty || err != nil {
+			t.Errorf("%s: the store here is empty: %t, %v", look.when, empty, err)
 		}
 	}
 }
