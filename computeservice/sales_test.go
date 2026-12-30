@@ -103,12 +103,24 @@ func (self *testSales) answeredSince(networkId sidecar.Id, asked time.Time) bool
 // services that say yes, in name order. What it says of the plans, no service, is left out (TestComputeSalesEnclaves).
 func (self *testSales) ask(networkId sidecar.Id) []string {
 	self.t.Helper()
-	self.clock.Advance(computeSalesAnswers.settings.RefreshAge + time.Second)
-	asked := self.clock.Now()
-	if err := computeSalesAnswers.ask(self.t.Context(), self.redis, networkId); err != nil {
-		self.t.Fatal(err)
+	for answered := false; !answered; {
+		last := int64(0)
+		if answer := self.stored(networkId); answer != nil {
+			last = answer.AtMs
+		}
+		self.clock.Advance(computeSalesAnswers.settings.RefreshAge + time.Second)
+		asked := self.clock.Now()
+		if err := computeSalesAnswers.ask(self.t.Context(), self.redis, networkId); err != nil {
+			self.t.Fatal(err)
+		}
+		// the end of the last question's key is an event too: a broker that it woke while the clock moved answers from
+		// before this question, and then not again within RefreshAge, so ask again as a seller does
+		self.await("the broker's answer", func() bool {
+			answer := self.stored(networkId)
+			return answer != nil && last < answer.AtMs
+		})
+		answered = self.answeredSince(networkId, asked)
 	}
-	self.await("the broker's answer", func() bool { return self.answeredSince(networkId, asked) })
 	services := maps.Clone(self.stored(networkId).UntilMs)
 	delete(services, ComputeSalesPlans)
 	return slices.Sorted(maps.Keys(services))
