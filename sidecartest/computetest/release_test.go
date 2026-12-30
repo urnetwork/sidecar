@@ -302,6 +302,46 @@ func TestFakeReleaseSiteFindsWhatNamesSomeone(t *testing.T) {
 	}
 }
 
+// A person's curl may say its own name and version, one curl alone, and nothing more than ur may.
+func TestFakeReleaseSiteTakesACurlsOwnName(t *testing.T) {
+	site := newReleaseSite(t)
+	for name, test := range map[string]struct {
+		agents []string
+		query  string
+		refuse bool
+	}{
+		"one curl":          {agents: []string{"curl/8.14.1", "curl/8.14.1"}},
+		"two curls":         {agents: []string{"curl/8.14.1", "curl/8.5.0"}, refuse: true},
+		"ur among them":     {agents: []string{"curl/8.14.1", "ur"}, refuse: true},
+		"ur alone":          {agents: []string{"ur"}, refuse: true},
+		"a system beside":   {agents: []string{"curl/8.14.1 (dana's laptop)"}, refuse: true},
+		"a query of curl's": {agents: []string{"curl/8.14.1"}, query: "from=2026.4.2-1", refuse: true},
+		"the person's name": {agents: []string{"curl/8.14.1", "dana"}, refuse: true},
+	} {
+		index := len(site.Requests())
+		for _, agent := range test.agents {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, computetest.FakeReleaseLatestUrl, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("User-Agent", agent)
+			request.URL.RawQuery = test.query
+			response, err := site.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+		}
+		err := computetest.CheckFakeReleaseCurl(site.RequestsSince(index), "dana")
+		if refused := errors.Is(err, computetest.ErrFakeReleaseNamesSomeone); refused != test.refuse {
+			t.Errorf("%s: %v, want a refusal %t", name, err, test.refuse)
+		}
+		if err := site.CheckAnonymous(index, "dana"); name != "ur alone" && !errors.Is(err, computetest.ErrFakeReleaseNamesSomeone) {
+			t.Errorf("%s passes as ur's: %v", name, err)
+		}
+	}
+}
+
 func TestFakeInstallScriptPinsTheTestKey(t *testing.T) {
 	pair := releasePair(t, 1)
 	const other = "main() {\n    release_signer='ur-install namespaces=\"ur-install\" ssh-ed25519 AAAA'\n    signer_prefix='ur-install'\n}\n"

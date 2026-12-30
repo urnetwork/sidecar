@@ -2234,6 +2234,11 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	case InferErrorModelRefused, InferErrorHarnessModel, InferErrorServiceModel, InferErrorTeeUnverified:
 		return checkErr
 	}
+	if required := (&InferError{}); errors.As(checkErr, &required) &&
+		(changedBy == HarnessModelChangedByPerson || changedBy == HarnessModelChangedByFailureChoice) {
+		// the person picked it after a no, so its next call asks them again
+		self.harness.askLimitedUseAgain(required.DisclosureId)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.pendingModel = resolution.Name

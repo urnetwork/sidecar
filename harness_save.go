@@ -138,6 +138,9 @@ func harnessSaveProvider(id string) string {
 	case ComputeDisclosureFamilySearch, ComputeDisclosureFamilyInference, ComputeDisclosureFamilyEnclave, ComputeDisclosureFamilyConnect,
 		ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan:
 		return slug
+	case ComputeDisclosureFamilyLimitedUse:
+		provider, _, _ := limitedUseYesOf(slug)
+		return provider
 	}
 	return ""
 }

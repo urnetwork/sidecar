@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -226,9 +227,15 @@ type testRpcSide struct {
 	// set by a test: hears each ask for a new contract with a silent peer (stream_keepalive.go), where connect would
 	// ask the platform for one
 	onRenewContract func(peerId connect.Id)
-	// what the dispatcher subscribed to connect's word that a session may have moved to a new epoch, which a test
-	// calls as connect would (stream_session.go)
-	sessionsMoved func()
+	// what the dispatcher subscribed to connect's word that a session may have moved to a new epoch, by subscription,
+	// which a test calls as connect would (stream_session.go; a failed Hello's wait, rpc_hello.go)
+	sessionsMoved map[int]func()
+	movedCount    int
+	// set by a test: this side's word on its session with peerId at epoch, or on the one its own sends ride for a zero
+	// one, in place of the pair's: the epoch it holds, or connect's error
+	onSessionEpoch func(peerId connect.Id, epoch connect.Id) (connect.Id, error)
+	// set by a test: whether connect is renewing this side's session with peerId; nil for never
+	onSessionRenewing func(peerId connect.Id) bool
 	// sessions to peers that connect has not established for sending, each holding this side's sends to its peer as
 	// connect's Required gate would (testRpcPendingSession)
 	pendingSessions map[connect.Id]*testRpcPendingSession
@@ -437,6 +444,7 @@ func (self *testRpcPair) addClient(clientId connect.Id, identity *testRpcIdentit
 		clientId:          clientId,
 		peerSessionLost:   side.subscribePeerSessionLost,
 		sessionsMoved:     side.subscribeSessionsMoved,
+		sessionRenewing:   side.sessionRenewing,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -462,12 +470,30 @@ func testRpcSigningKey(t testing.TB, identitySeed []byte) *bridge.SigningKey {
 }
 
 // The side's session exporters (subprotocolSessionExporterFunction): the pair's session with peerId at epoch, or at
-// its current epoch for a zero one.
+// its current epoch for a zero one, unless a test has another word on it.
 func (self *testRpcSide) sessionExporter(peerId connect.Id, epoch connect.Id) ([]byte, connect.Id, error) {
+	self.stateLock.Lock()
+	onSessionEpoch := self.onSessionEpoch
+	self.stateLock.Unlock()
+	if onSessionEpoch != nil {
+		epoch, err := onSessionEpoch(peerId, epoch)
+		if err != nil {
+			return nil, connect.Id{}, err
+		}
+		return testRpcExporter(self.clientId, peerId, epoch), epoch, nil
+	}
 	if epoch == (connect.Id{}) {
 		epoch = self.pair.viewEpochOf(self.clientId, peerId)
 	}
 	return testRpcExporter(self.clientId, peerId, epoch), epoch, nil
+}
+
+// Whether connect is renewing this side's session with peerId, as a test has it.
+func (self *testRpcSide) sessionRenewing(peerId connect.Id) bool {
+	self.stateLock.Lock()
+	onSessionRenewing := self.onSessionRenewing
+	self.stateLock.Unlock()
+	return onSessionRenewing != nil && onSessionRenewing(peerId)
 }
 
 // A pair's sessions are established from the start, but for one a test holds (holdSession), whose sends wait.
@@ -505,11 +531,16 @@ func (self *testRpcSide) renewContract(peerId connect.Id) bool {
 func (self *testRpcSide) subscribeSessionsMoved(moved func()) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.sessionsMoved = moved
+	if self.sessionsMoved == nil {
+		self.sessionsMoved = map[int]func(){}
+	}
+	self.movedCount += 1
+	key := self.movedCount
+	self.sessionsMoved[key] = moved
 	return func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.sessionsMoved = nil
+		delete(self.sessionsMoved, key)
 	}
 }
 
@@ -517,9 +548,9 @@ func (self *testRpcSide) subscribeSessionsMoved(moved func()) func() {
 // moved.
 func (self *testRpcSide) moveSessions() {
 	self.stateLock.Lock()
-	moved := self.sessionsMoved
+	subscribed := slices.Collect(maps.Values(self.sessionsMoved))
 	self.stateLock.Unlock()
-	if moved != nil {
+	for _, moved := range subscribed {
 		moved()
 	}
 }

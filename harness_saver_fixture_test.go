@@ -5,6 +5,8 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -76,4 +78,28 @@ func (self *testMemberConfigCore) saverWith(t *testing.T, alg bridge.KeyAlg) *te
 	saver := &testHarnessSaver{t: t, key: key}
 	saver.on(self.core)
 	return saver
+}
+
+// The lines as text, each value on its own: "2 role: role_admin" of the second thing.
+func testFactTexts(facts []*ApprovalLine) []string {
+	texts := []string{}
+	for _, line := range facts {
+		values := []string{}
+		for _, value := range line.Values {
+			switch value.Kind {
+			case ApprovalValueWord:
+				values = append(values, value.Id)
+			case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount:
+				values = append(values, fmt.Sprint(value.Number))
+			default:
+				values = append(values, value.Text)
+			}
+		}
+		text := line.Id + ": " + strings.Join(values, " | ")
+		if line.Entry != 0 {
+			text = fmt.Sprintf("%d %s", line.Entry, text)
+		}
+		texts = append(texts, text)
+	}
+	return texts
 }

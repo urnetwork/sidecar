@@ -94,7 +94,7 @@ M3's exit adds FL-7 passing. M11's exit adds FL-9, whose plans' legs join at M12
   - §30.13's two training sentences.
 - Everything else follows the current documents. TEE only doesn't yet keep runs from a person's harness sessions. So no text built now says anything about TEE only and the harnesses.
 - The code still has `ur install-harness <claude-code|codex|cursor>`. The line follows the adapters through the rename to `ur install <binary>` ([HARNESS-HANDOFF-RENAME.md](HARNESS-HANDOFF-RENAME.md)). FL-7 uses the new names, as the version-0 tests already do.
-- `plan:google` (§46.14) names its setting already, and comes with entry 18 in the second pass. `support:urnetwork` and `inference:saygm` take no training line (§47.8).
+- `plan:google` has no text: no Google AI plan is offered ([owner decision 1599](DESIGN.md#od-1599)). `support:urnetwork` and `inference:saygm` take no training line (§47.8).
 
 ## What waits, and on whom
 

@@ -215,6 +215,53 @@ func TestHarnessLaunchNoneModelAsksAttachedRun(t *testing.T) {
 	}
 }
 
+// A launch on the person's own key from a run that read their Google calendar asks for their yes in that run. Their no
+// refuses it as service_model does, and the agent's next try asks nothing. The person picking the model anew lifts it.
+func TestHarnessLaunchLimitedUseTakesTheNo(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Acks: newHarnessTestAcks()})
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	id := limitedUseYesId(ProviderKeyAnthropic, parent.Run().Id())
+	router.check = func(request *InferRequest) error {
+		if request.RunId != nil && request.Model == harnessTestModel {
+			return testHarnessLimitedUseCall(id).refuse
+		}
+		return nil
+	}
+	broker := world.harness.UiBroker()
+	defer broker.AttachPerson(parent.Run().Id())()
+	log := harnessCollect(t, parent)
+	launch := func() <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel})
+			done <- err
+		}()
+		return done
+	}
+	first := launch()
+	events := log.until(t, HarnessEventUiRequest)
+	request := events[len(events)-1].UiRequest()
+	if request.Method != HarnessUiDisclosure || request.DisclosureId != id {
+		t.Fatalf("the request: %+v", request)
+	}
+	notNow := HarnessUiDisclosureDecline
+	if err := broker.Respond(&HarnessUiResponse{Id: request.Id, Value: &notNow}); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{<-first, <-launch()} {
+		if refused := harnessLaunchRefusal(t, err); refused.Code != HarnessLaunchModelRefused || refused.Message != limitedUseRefusedText {
+			t.Fatalf("after the no: %+v", refused)
+		}
+	}
+	if events := log.drain(); slices.ContainsFunc(events, func(event *HarnessEvent) bool { return event.Type == HarnessEventUiRequest }) {
+		t.Fatalf("the second launch asked again: %v", harnessEventTypesOf(events))
+	}
+	if err := parent.SetModel(harnessTestModel); err != nil || world.harness.limitedUseDeclined(id) {
+		t.Fatalf("the person picked the model again: %v", err)
+	}
+}
+
 // Unattached, the same launch fails with disclosure_required, naming the disclosure, and asks nothing.
 func TestHarnessLaunchNoneModelUnattachedDisclosureRequired(t *testing.T) {
 	router := newHarnessScriptedRouter(t)

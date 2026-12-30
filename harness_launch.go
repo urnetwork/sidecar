@@ -394,7 +394,11 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		refused := &HarnessLaunchError{Code: HarnessLaunchDisclosureRequired, Model: model, DisclosureId: inferError.DisclosureId,
 			DisclosureVersion: inferError.DisclosureVersion, Err: err,
 			Message: "the model's disclosure is not acknowledged: pick another model, or ask the person to acknowledge it"}
-		if parent.run.schedule != nil || !self.ui.Attached(runId) && inferError.DisclosureId != ComputeDisclosureIdModelTiers {
+		declined := &HarnessLaunchError{Code: HarnessLaunchModelRefused, Message: limitedUseRefusedText, Model: model, Err: err}
+		if self.limitedUseDeclined(inferError.DisclosureId) {
+			return declined
+		}
+		if parent.run.schedule != nil || !self.ui.Attached(runId) && !harnessDisclosureWaits(inferError.DisclosureId) {
 			return refused
 		}
 		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,
@@ -404,6 +408,11 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 			_, askErr = call.Ask(ctx, disclosure)
 		} else {
 			_, askErr = self.ui.Ask(ctx, runId, agentId, disclosure)
+		}
+		if answered := (&InferError{}); limitedUseYes(inferError.DisclosureId) && errors.As(askErr, &answered) &&
+			answered.Reason == InferDisclosureReasonDeclined {
+			self.declineLimitedUse(inferError.DisclosureId)
+			return declined
 		}
 		if askErr != nil {
 			refused.Err = askErr

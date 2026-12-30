@@ -390,7 +390,9 @@ type ComputePolicyReplayed struct {
 type ComputePolicyDirectLine struct {
 	Providers []*ComputePolicyDirect `json:"providers"`
 	// Canonical model names without their effort, <provider>-<model>, a TEE provider's or a direct one's, whose
-	// provider's written terms bar training, keeping and reading (§5.4, §25.10).
+	// provider's written terms bar training, keeping and reading (§5.4, §25.10); and key:<provider>, a company that says it
+	// doesn't train its models on what its API gets unless the customer allows it, for any of its models on a person's own
+	// key there, once that person said yes (limited_use_yes.go).
 	LimitedUse []string `json:"limited_use"`
 }
 
@@ -580,6 +582,12 @@ func (self *ComputePolicy) Disclosure(id string) *ComputePolicyDisclosure {
 // Whether the model provider-model is on the limited_use list.
 func (self *ComputePolicy) LimitedUse(provider string, model string) bool {
 	return slices.Contains(self.Direct.LimitedUse, provider+"-"+model)
+}
+
+// Whether the limited_use line names the company of a person's own key, by its provider id. An address of the person's
+// own never is: nobody can say whose terms hold there.
+func (self *ComputePolicy) LimitedUseKey(provider string) bool {
+	return self != nil && provider != ProviderKeyCustom && slices.Contains(self.Direct.LimitedUse, providerKeyDisclosurePrefix+provider)
 }
 
 // Whether a revocation names the profile.
@@ -1331,7 +1339,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 	for i, name := range self.Direct.LimitedUse {
 		provider, model, ok := strings.Cut(name, "-")
 		listed := false
-		if ok {
+		if keyProvider, isKey := strings.CutPrefix(name, providerKeyDisclosurePrefix); isKey {
+			listed = keyProvider != ProviderKeyCustom && ProviderKeyDefinitionOf(keyProvider) != nil
+		} else if ok {
 			if teeProvider := self.Provider(provider); teeProvider != nil {
 				listed = teeProvider.ProviderModelId(model) != ""
 			} else if directProvider := self.DirectProvider(provider); directProvider != nil {
@@ -1339,7 +1349,7 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 			}
 		}
 		if !listed || slices.Contains(self.Direct.LimitedUse[:i], name) {
-			return computePolicyFormatError("direct.limited_use names a model no provider line lists, or one twice")
+			return computePolicyFormatError("direct.limited_use names a model no provider line lists, a key of no listed company, or one twice")
 		}
 	}
 	return nil

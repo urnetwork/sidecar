@@ -83,6 +83,9 @@ type GatewayRunUnion struct {
 	Tainted bool
 	// Each mark once.
 	Marks []string
+	// The sessions of the runs that carry limited_use or a mark this build doesn't know (RunStore.Session), each once,
+	// the zero Id for a run of another network, which no yes given here covers.
+	LimitedSessions []Id
 }
 
 // mcp's run index as the gateway binds through it (mcp/hook_bind_gateway.go). Safe for concurrent use.
@@ -283,6 +286,24 @@ func (self *GatewayServer) unboundRun(ctx context.Context, caller *GatewayCaller
 // router reads as every mark, where the grant or the handle is not this gateway's, no binder is set, or a run's marks do
 // not read.
 func (self *GatewayServer) BindingMarks(ctx context.Context, binding *InferBinding) ([]string, error) {
+	union, err := self.bindingUnion(ctx, binding)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(union.Marks), nil
+}
+
+// The router's binding sessions (InferMarkSource.BindingLimitedSessions), over the same runs as BindingMarks.
+func (self *GatewayServer) BindingLimitedSessions(ctx context.Context, binding *InferBinding) ([]Id, error) {
+	union, err := self.bindingUnion(ctx, binding)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(union.LimitedSessions), nil
+}
+
+// The union over the runs binding may name, as they stand now.
+func (self *GatewayServer) bindingUnion(ctx context.Context, binding *InferBinding) (*GatewayRunUnion, error) {
 	binder := self.runBinder()
 	if binder == nil {
 		return nil, ErrGatewayNoBinder
@@ -307,11 +328,7 @@ func (self *GatewayServer) BindingMarks(ctx context.Context, binding *InferBindi
 			return nil, err
 		}
 	}
-	union, err := binder.Union(ctx, network, handles)
-	if err != nil {
-		return nil, err
-	}
-	return slices.Clone(union.Marks), nil
+	return binder.Union(ctx, network, handles)
 }
 
 // The network and store holding grantId among the hosted networks'. An error where none does, or where a store that

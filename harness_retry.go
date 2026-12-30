@@ -14,7 +14,9 @@
 //     paid, so it calls again at each such time until one of them has ended, HeldCallsWait in all.
 //   - disclosure_required: an attached run raises the disclosure request (§6.4's "the run the person is attached to
 //     raises the request"), waits for the person's acknowledgment and calls again, a "Not now" taking it to the failure
-//     choice; an unattached run stops, its stop reason naming the disclosure (§2.8).
+//     choice; an unattached run stops, its stop reason naming the disclosure (§2.8). The yes to an own key's use on what
+//     a Google calendar gave (limited_use_yes.go) is waited for without anyone attached, and a no to it takes
+//     service_model to the failure choice, asking no more in the session until the person chooses the model again.
 //   - a call that may have been paid (InferError.MaybeCharged) is never made again by itself, whatever its code: it goes
 //     straight to the failure choice, where Retry is the person's yes. A lost summary counts as such a call. An answer
 //     that the context is too long says that nothing ran, and what follows it is another, shorter call.
@@ -96,6 +98,8 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 	// when the network's own calls first held this one; zero while they don't
 	var heldCallsSince time.Time
 	compacted := false
+	// the yes for this session that the person declined, empty for none
+	declinedYesId := ""
 	// one rebuild where the selection changed before admission, on the same model (harness_strength_dispatch.go)
 	reselected := false
 	keepModel := false
@@ -203,6 +207,9 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			}
 			// held past its retries, or for longer than a run waits: reported, nothing offered
 			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
+		case failure.Code == InferErrorDisclosureRequired && self.harness.limitedUseDeclined(failure.DisclosureId):
+			declinedYesId = failure.DisclosureId
+			failure = inferLimitedUseRefused(failure.Model)
 		case failure.Code == InferErrorDisclosureRequired && failure.Reason != InferDisclosureReasonDeclined:
 			acknowledged, end := self.askDisclosure(ctx, failure)
 			if end != nil {
@@ -210,6 +217,12 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			}
 			if acknowledged {
 				continue
+			}
+			if limitedUseYes(failure.DisclosureId) {
+				declinedYesId = failure.DisclosureId
+				self.harness.declineLimitedUse(declinedYesId)
+				failure = inferLimitedUseRefused(failure.Model)
+				break
 			}
 			failure = &InferError{Code: InferErrorDisclosureRequired, Reason: InferDisclosureReasonDeclined, Model: failure.Model,
 				Message: "the person declined the disclosure for now", DisclosureId: failure.DisclosureId,
@@ -220,6 +233,9 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			return nil, end
 		}
 		if again {
+			// the person's own choice, which may be the same model: it is asked for anew
+			self.harness.askLimitedUseAgain(declinedYesId)
+			declinedYesId = ""
 			self.lostSummary = nil
 			retries = 0
 			heldRetries = 0
@@ -232,10 +248,10 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 }
 
 // Raises the disclosure the router named in an attached run and waits for the person's acknowledgment: true once it
-// landed, false at "Not now"; the run's end where no person is attached, naming the disclosure (§2.8). The tiers' page is
-// waited for without one, but in a scheduled run (§59.4).
+// landed, false at "Not now"; the run's end where no person is attached, naming the disclosure (§2.8). The tiers' page and
+// a yes for the session are waited for without one, but in a scheduled run (§59.4).
 func (self *harnessAgent) askDisclosure(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
-	waits := failure.DisclosureId == ComputeDisclosureIdModelTiers && self.run.schedule == nil
+	waits := harnessDisclosureWaits(failure.DisclosureId) && self.run.schedule == nil
 	if !waits && !self.harness.ui.Attached(self.run.Id()) {
 		return false, &harnessRunEnd{stopReason: HarnessStopDisclosureRequired,
 			errorMessage: fmt.Sprintf("disclosure %s version %d is not acknowledged", failure.DisclosureId, failure.DisclosureVersion)}

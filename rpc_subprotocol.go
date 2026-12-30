@@ -145,11 +145,14 @@ type Subprotocol struct {
 	// connect's outside internal tests (rpc_session_proof.go)
 	sessionExporter subprotocolSessionExporterFunction
 	sessionReady    subprotocolSessionReadyFunction
+	// whether connect is renewing a session with a peer: connect's outside internal tests (rpc_session_proof.go)
+	sessionRenewing subprotocolSessionRenewingFunction
 	send            subprotocolSendFunction
 	// asks for a new contract with a silent peer (stream_keepalive.go): the client's RenewContract outside internal tests
 	renewContract func(peerId connect.Id) bool
-	// ends the subscription to connect's word that an established session may have moved to a new epoch
-	// (stream_session.go)
+	// subscribes to connect's word that an established session may have moved to a new epoch, and ends this dispatcher's
+	// own subscription (stream_session.go)
+	subscribeMoved      func(moved func()) (remove func())
 	removeSessionsMoved func()
 
 	// the reply queue, which runSender drains
@@ -412,6 +415,7 @@ type subprotocolSeams struct {
 	sessionOf         func(peer connect.Peer) subprotocolSession
 	sessionExporter   subprotocolSessionExporterFunction
 	sessionReady      subprotocolSessionReadyFunction
+	sessionRenewing   subprotocolSessionRenewingFunction
 	send              subprotocolSendFunction
 	renewContract     func(peerId connect.Id) bool
 	pins              identityPinSource
@@ -478,6 +482,8 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		sessionOf:             seams.sessionOf,
 		sessionExporter:       seams.sessionExporter,
 		sessionReady:          seams.sessionReady,
+		sessionRenewing:       seams.sessionRenewing,
+		subscribeMoved:        seams.sessionsMoved,
 		send:                  seams.send,
 		renewContract:         seams.renewContract,
 		replies:               make(chan subprotocolReply, env.Settings.PeerQueueMessageCount),
@@ -529,6 +535,12 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 	}
 	if self.sessionReady == nil {
 		self.sessionReady = self.connectSessionReady
+	}
+	if self.sessionRenewing == nil {
+		self.sessionRenewing = self.connectSessionRenewing
+	}
+	if self.subscribeMoved == nil {
+		self.subscribeMoved = connectSessionsMoved(env.Client)
 	}
 	if 0 < len(env.Binding) {
 		// a binding that does not verify leaves no proof to show, and every peer refuses it anyway
@@ -583,11 +595,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 			subscribe = connectPeerSessionLost(env.Client)
 		}
 		self.removePeerSessionLost = subscribe(self.peerSessionLost)
-		subscribeMoved := seams.sessionsMoved
-		if subscribeMoved == nil {
-			subscribeMoved = connectSessionsMoved(env.Client)
-		}
-		self.removeSessionsMoved = subscribeMoved(self.sessionsMoved)
+		self.removeSessionsMoved = self.subscribeMoved(self.sessionsMoved)
 	}
 
 	// last, so connect calls the handler only on a dispatcher that is whole
