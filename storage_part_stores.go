@@ -4,10 +4,14 @@
 //
 //	given up  first the other store gives up the copy that is hidden there, under the id that it arrived by. That store
 //	          refuses it where no such copy is hidden, and says then where the repo stands
-//	opened    a repo that is open there went over: only the answer of that was lost, or another device of the person's
-//	          opened it under the same id, of which this one's record says nothing. It is freed at its source. One whose
-//	          copy was proven and that has gone on from there is asked for in the store that is in use now, and is freed
-//	          once it is open there. As long as nobody says that, it stays closed at its source, which has it whole
+//	opened    a repo that is open there and whose copy was proven to its source went over: only the answer of that was lost,
+//	          or another device of the person's opened it under the same id, of which this one's record says nothing. It is
+//	          freed at its source. One whose copy was proven and that has gone on from there is asked for in the store that
+//	          is in use now, and is freed once it is open there. As long as nobody says that, it stays closed at its
+//	          source, which has it whole
+//	unproven  a repo that is open there without a proof didn't get there by this move, as one that was sent back from a
+//	          device's mirror after a loss. It may lack versions, so its source keeps them and opens again. A device's own
+//	          store asks for no proof before it frees what goes to our servers, so this is judged here
 //	by        where another device opened it, the store that closed the repo has every row of the copy as proven. A run
 //	          that finds the repo open compares it to the end itself, and frees it at its source
 //	back      every other repo opens at its source again. "Moved" at the other store alone frees nothing: it may be from an
@@ -190,14 +194,21 @@ func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMi
 			return errors.Join(givenUp, err)
 		}
 		verified = verified || storagePartProven(object, part.MigrationId)
+		if !verified && there == storagePartOpen {
+			// who opens it in this move proves it to the source before that, maybe since the source was read above
+			if _, object, err = storagePartStandingAt(ctx, stores.From, repo.RepoId); err != nil {
+				return errors.Join(givenUp, err)
+			}
+			verified = storagePartProven(object, part.MigrationId)
+		}
 		switch {
-		case there == storagePartOpen:
-			// before what the record says, since a repo never opens at its source beside that
-			return free()
 		case busy && there == storagePartArriving:
 			// as after a silence: that copy may be this part's own
 		case !verified:
+			// also beside one that is open there, which may lack what the source has
 			return open()
+		case there == storagePartOpen:
+			return free()
 		case there != storagePartClosed && there != storagePartGone:
 			return open()
 		}
