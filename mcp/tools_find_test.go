@@ -59,6 +59,13 @@ func TestEvsFindCatalogTrust(t *testing.T) {
 	if first.Trust != McpTrustMember || len(trusted.Files) != 1 || trusted.Files[0].Path != "/evs/id:"+env.general.String()+"/notes.md" || trusted.Withheld != 1 || len(trusted.Coverage) != 1 || env.taintedOnDisk(env.runId) {
 		t.Fatalf("trusted listing %s", first.Data)
 	}
+	// a model names the repository apart, which the schema doesn't say (CO-252)
+	for _, repo := range []string{"id:" + env.general.String(), "/evs/id:" + env.general.String()} {
+		apart := &mcpFindOut{}
+		if testViewData(t, env.callTool(conn, version, "evs_find", map[string]any{"pattern": "*.md", "repo": repo}), apart); len(apart.Files) != 1 || apart.Files[0].Path != trusted.Files[0].Path {
+			t.Errorf("a find in the repository %s: %+v", repo, apart)
+		}
+	}
 	args["untrusted"] = "include"
 	included := &mcpFindOut{}
 	second := testViewData(t, call(), included)
@@ -73,7 +80,7 @@ func TestEvsFindCatalogTrust(t *testing.T) {
 	env.tools.stateLock.Lock()
 	env.tools.allowed = nil
 	env.tools.stateLock.Unlock()
-	if response := call(); response.Error == nil {
-		t.Fatalf("revoked read returned %s", response.Result)
+	if response := call(); response.Error == nil || response.Error.Message != errMcpNotAllowed.Message {
+		t.Fatalf("a revoked read answers %+v, %s", response.Error, response.Result)
 	}
 }
