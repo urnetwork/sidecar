@@ -1007,6 +1007,9 @@ func (self *urTunLinuxInterface) SetExits(exits bool) (bool, error) {
 			err := self.clearExitsWithLock()
 			return false, (self.exitsMarkRule && self.exitsRoute) || (self.exitsIpv6MarkRule && self.exitsIpv6Route), err
 		}
+		// the mark has stood since the first rule went on, so a rule that joins it later, or goes on again, needs no new dial
+		marked := self.exitsMarkRule || self.exitsIpv6MarkRule
+		self.forgetLostExitsWithLock()
 		if self.exitsMark && self.exitsRoute && self.exitsSuppressRule && self.exitsMarkRule && self.exitsIpv6Route &&
 			self.exitsIpv6SuppressRule && self.exitsIpv6MarkRule {
 			return false, true, nil
@@ -1021,8 +1024,6 @@ func (self *urTunLinuxInterface) SetExits(exits bool) (bool, error) {
 				self.throwAddrs = append(self.throwAddrs, address)
 			}
 		}
-		// the mark has stood since the first rule went on, so a rule that joins it later needs no new dial
-		marked := self.exitsMarkRule || self.exitsIpv6MarkRule
 		if err := self.setExitsWithLock(host); err != nil {
 			// nothing of a partial set stays on behind a refusal
 			return false, false, errors.Join(err, self.clearExitsWithLock())
@@ -1034,6 +1035,54 @@ func (self *urTunLinuxInterface) SetExits(exits bool) (bool, error) {
 		self.system.networkChanged()
 	}
 	return defaultRoute, err
+}
+
+// Takes what the exits put on for off where the host no longer has it, so that this sync puts it on again. When it starts,
+// systemd-networkd removes every policy rule that isn't its own, and the host's traffic then leaves beside the tun while
+// ur tun says that it rides it. Rules or routes that do not read leave everything as it is, for the next sync.
+func (self *urTunLinuxInterface) forgetLostExitsWithLock() {
+	if !self.exitsMark {
+		// nothing went on
+		return
+	}
+	settings := self.system.settings
+	rules, err := self.system.rules(unix.AF_UNSPEC)
+	if err != nil {
+		return
+	}
+	routes, err := self.system.routes(unix.AF_UNSPEC)
+	if err != nil {
+		return
+	}
+	hasRule := func(family uint8, suppress bool) bool {
+		return slices.ContainsFunc(rules, func(rule urTunLinuxRule) bool {
+			if rule.family != family || rule.protocol != urTunRouteProtocol {
+				return false
+			}
+			if suppress {
+				return rule.priority == settings.ExitsRulePriority && rule.table == unix.RT_TABLE_MAIN && rule.suppressPrefixLength == 0
+			}
+			return rule.priority == settings.ExitsRulePriority+1 && rule.table == settings.ExitsTable && rule.markSet &&
+				rule.mark == settings.ExitsMark
+		})
+	}
+	hasRoute := func(family uint8) bool {
+		return slices.ContainsFunc(routes, func(route urTunLinuxRoute) bool {
+			return route.family == family && route.table == settings.ExitsTable && route.routeType == unix.RTN_UNICAST &&
+				route.dst.Bits() == 0 && slices.Contains(route.oifs, self.index)
+		})
+	}
+	self.exitsRoute = self.exitsRoute && hasRoute(unix.AF_INET)
+	self.exitsSuppressRule = self.exitsSuppressRule && hasRule(unix.AF_INET, true)
+	self.exitsMarkRule = self.exitsMarkRule && hasRule(unix.AF_INET, false)
+	self.exitsIpv6Route = self.exitsIpv6Route && hasRoute(unix.AF_INET6)
+	self.exitsIpv6SuppressRule = self.exitsIpv6SuppressRule && hasRule(unix.AF_INET6, true)
+	self.exitsIpv6MarkRule = self.exitsIpv6MarkRule && hasRule(unix.AF_INET6, false)
+	self.throwAddrs = slices.DeleteFunc(self.throwAddrs, func(address netip.Addr) bool {
+		return !slices.ContainsFunc(routes, func(route urTunLinuxRoute) bool {
+			return urTunLinuxOwnThrow(route, settings.ExitsTable) && route.dst.Addr() == address
+		})
+	})
 }
 
 // Puts on what the exits need that is not on yet: the mark first, so every socket connect makes from here keeps

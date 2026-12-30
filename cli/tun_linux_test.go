@@ -457,7 +457,8 @@ type testTunNetlinkEvent struct {
 }
 
 // rtnetlink and connect's mark and kick as a test's recorder, changing nothing on the host: each request and mark in
-// order, each answered by fail, and the routes and rules a dump lists.
+// order, each answered by fail, and the routes and rules a dump lists. As in the kernel, a rule that went on is among
+// them until it comes off, and so is a route of any table but the main one.
 type testTunNetlink struct {
 	stateLock sync.Mutex
 	events    []testTunNetlinkEvent
@@ -485,6 +486,50 @@ func (self *testTunNetlink) Request(messageType uint16, flags uint16, body []byt
 	self.events = append(self.events, testTunNetlinkEvent{messageType: messageType, flags: flags, body: slices.Clone(body)})
 	n := self.sent
 	self.sent += 1
+	err := self.answerWithLock(n, messageType, body)
+	if err == nil {
+		self.keepWithLock(messageType, body)
+	}
+	return err
+}
+
+// Has the dumps list what a request that was taken put on, and no longer what it took off.
+func (self *testTunNetlink) keepWithLock(messageType uint16, body []byte) {
+	switch messageType {
+	case unix.RTM_NEWRULE, unix.RTM_DELRULE:
+		rule := urTunLinuxParseRule(body)
+		self.rules = slices.DeleteFunc(self.rules, func(held urTunLinuxRule) bool { return held == rule })
+		if messageType == unix.RTM_NEWRULE {
+			self.rules = append(self.rules, rule)
+		}
+	case unix.RTM_NEWROUTE, unix.RTM_DELROUTE:
+		message := testTunParseRouteBody(body)
+		if message.table == unix.RT_TABLE_MAIN {
+			return
+		}
+		dst := message.dst
+		if !message.hasDst {
+			dst = netip.IPv4Unspecified()
+			if message.family == unix.AF_INET6 {
+				dst = netip.IPv6Unspecified()
+			}
+		}
+		route := urTunLinuxRoute{family: message.family, table: message.table, protocol: message.protocol, routeType: message.routeType,
+			dst: netip.PrefixFrom(dst, int(message.dstBits))}
+		if message.hasOif {
+			route.oifs = []int{int(message.oif)}
+		}
+		self.routes = slices.DeleteFunc(self.routes, func(held urTunLinuxRoute) bool {
+			return held.family == route.family && held.table == route.table && held.protocol == route.protocol && held.dst == route.dst &&
+				(route.routeType == unix.RTN_UNSPEC || held.routeType == route.routeType)
+		})
+		if messageType == unix.RTM_NEWROUTE {
+			self.routes = append(self.routes, route)
+		}
+	}
+}
+
+func (self *testTunNetlink) answerWithLock(n int, messageType uint16, body []byte) error {
 	if messageType == unix.RTM_NEWROUTE && unix.SizeofRtMsg <= len(body) && body[7] == unix.RTN_THROW {
 		if err := self.familyThrowErrs[body[0]]; err != nil {
 			return err
@@ -656,7 +701,7 @@ func (self *testTunNetlink) dropIpv6DefaultRoute() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.routes = slices.DeleteFunc(self.routes, func(route urTunLinuxRoute) bool {
-		return route.family == unix.AF_INET6 && route.dst.Bits() == 0
+		return route.family == unix.AF_INET6 && route.table == unix.RT_TABLE_MAIN && route.dst.Bits() == 0
 	})
 }
 
@@ -823,6 +868,46 @@ func TestTunLinuxExitsInstallWgQuicksRules(t *testing.T) {
 	defaultRoute, err = iface.SetExits(true)
 	if events, kickCount := netlink.take(); err != nil || !defaultRoute || len(events) != 0 || kickCount != 1 {
 		t.Fatalf("again: %t %v, %d events, %d kicks", defaultRoute, err, len(events), kickCount)
+	}
+}
+
+// The root cause of traffic beside the tun once systemd-networkd has started anew: it removes every policy rule that isn't
+// its own, and the sync after it compared what is wanted with what this interface remembered alone. What the host no longer
+// has goes on again, the carved address's throw too, and connect dials nothing anew, since its mark has stood all along.
+func TestTunLinuxExitsPutBackWhatTheHostLost(t *testing.T) {
+	iface, netlink := newTestTunLinuxExits(t)
+	if err := iface.SetCarved([]netip.Addr{netip.MustParseAddr("198.51.100.53")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iface.SetExits(true); err != nil {
+		t.Fatal(err)
+	}
+	installed, _ := netlink.take()
+	func() {
+		netlink.stateLock.Lock()
+		defer netlink.stateLock.Unlock()
+		netlink.rules = slices.DeleteFunc(netlink.rules, func(rule urTunLinuxRule) bool { return rule.protocol == urTunRouteProtocol })
+		netlink.routes = slices.DeleteFunc(netlink.routes, func(route urTunLinuxRoute) bool { return route.routeType == unix.RTN_THROW })
+	}()
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("after the loss: %t %v", defaultRoute, err)
+	}
+	events, kickCount := netlink.take()
+	// the four rules and the throw, as they went on the first time
+	want := slices.DeleteFunc(slices.Clone(installed), func(event testTunNetlinkEvent) bool {
+		return event.messageType != unix.RTM_NEWRULE &&
+			(event.messageType != unix.RTM_NEWROUTE || testTunParseRouteBody(event.body).routeType != unix.RTN_THROW)
+	})
+	if len(want) != 5 || !slices.EqualFunc(events, want, func(event testTunNetlinkEvent, wanted testTunNetlinkEvent) bool {
+		return event.messageType == wanted.messageType && slices.Equal(event.body, wanted.body)
+	}) || kickCount != 1 {
+		t.Fatalf("put back %v, want %v, %d kicks", testTunEventTypes(events), testTunEventTypes(want), kickCount)
+	}
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("again: %t %v", defaultRoute, err)
+	}
+	if events, _ := netlink.take(); 0 < len(events) {
+		t.Fatalf("again sent %v", testTunEventTypes(events))
 	}
 }
 
