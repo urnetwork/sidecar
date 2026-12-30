@@ -7,9 +7,9 @@
 //
 //	run beside a change  the change stands after what the runner wrote, over that run too, and the last run is the runner's.
 //	                     Where the change names another runner, the first one's runs that it hadn't read are left out
-//	two changes          the one that turns the schedule off stands, then one that pauses it, then one that only narrows it,
-//	                     then the one that reached the log first. One that gives more and that its person didn't approve
-//	                     stands before none
+//	two changes          the one that turns the schedule off stands, then one that pauses it, then one that only narrows it
+//	                     and leaves no more than any approval beside it does, then the one that reached the log first. One
+//	                     that gives more and that its person didn't approve stands before none
 //	overtaken            the other change and all that was written after it: kept in the log, and in no line. Its runs still
 //	                     count, and their times are used up. Where it ends turned off, and nothing was approved later, the
 //	                     schedule is off
@@ -87,12 +87,24 @@ func (self *programScheduleVersion) rank(was *protocol.ProgramScheduleBody) (int
 	return 3, under || self.approved
 }
 
+// Whether this change, which only narrows, lets a run do no more than each change beside it that its person approved anew.
+// Terms that can't be read could be wider.
+func (self *programScheduleVersion) within(changes []*programScheduleVersion) bool {
+	return !slices.ContainsFunc(changes, func(other *programScheduleVersion) bool {
+		return other.approved && (self.terms == nil || other.terms == nil || len(ProgramStandingWidens(other.terms, self.terms)) != 0)
+	})
+}
+
 // The one of several changes that stands, or nil where none can.
 func programScheduleStands(entries map[Id]*programScheduleVersion, changes []*programScheduleVersion) *programScheduleVersion {
 	var stands *programScheduleVersion
 	least := 0
 	for _, change := range changes {
 		rank, able := change.rank(entries[recordIdOf(change.body.GetReplaces())].body)
+		if rank == 2 && !change.within(changes) {
+			// the approval beside it may be the narrower one, so neither goes before the other
+			rank = 3
+		}
 		if able && (stands == nil || cmp.Or(cmp.Compare(rank, least), cmp.Compare(change.pushTimeMillis, stands.pushTimeMillis),
 			change.entryId.Cmp(stands.entryId)) < 0) {
 			stands, least = change, rank
@@ -180,8 +192,9 @@ func programScheduleOneLine(line []*programScheduleVersion) (ordered []*programS
 }
 
 // Marks each version that its person approved as it reads: the log holds the request of the device that wrote it, for the very
-// action its header names, and that person's own signed yes. Only versions beside others are asked for it; a run's
-// start asks for its own (ProgramStanding.Check). The reader's lock is held.
+// action its header names, and that person's own signed yes. Every version under such an approval gets the terms that it leaves
+// of it. Only versions beside others are asked for it; a run's start asks for its own (ProgramStanding.Check). The reader's
+// lock is held.
 func programScheduleApprovals(auth RecordAuthView, log *recordReadLog, versions []*programScheduleVersion) {
 	replaced := map[Id]bool{}
 	branches := false
@@ -211,31 +224,51 @@ func programScheduleApprovals(auth RecordAuthView, log *recordReadLog, versions 
 			}
 		}
 	}
+	agreed := map[Id]*ProgramStandingApproval{}
 	for _, version := range versions {
 		if version.body == nil || version.enclaveWriter || len(version.actionId) != sha256.Size {
 			continue
 		}
 		id := recordIdOf(version.body.GetApprovalId())
 		version.approved = slices.ContainsFunc(requests[id], func(request *StoredApprovalRequest) bool {
-			return version.asked(request) && slices.ContainsFunc(answers[id], func(answer *RecordReadEntry) bool {
+			terms := version.asked(request)
+			if terms == nil || !slices.ContainsFunc(answers[id], func(answer *RecordReadEntry) bool {
 				return programScheduleYes(auth, request, answer)
-			})
+			}) {
+				return false
+			}
+			agreed[id] = terms
+			return true
 		})
+	}
+	for _, version := range versions {
+		if version.body == nil || version.enclaveWriter {
+			continue
+		}
+		id := recordIdOf(version.body.GetApprovalId())
+		if terms := agreed[id]; terms != nil {
+			if left, err := ProgramStandingEffective(id, terms, version.body, nil); err == nil {
+				version.terms = left
+			}
+		}
 	}
 }
 
-// Whether request is this version's own: its writer's, for the action its header names, whose terms it says.
-func (self *programScheduleVersion) asked(request *StoredApprovalRequest) bool {
+// What request asks for where it is this version's own, else nil: its writer's, for the action its header names, whose terms
+// it says.
+func (self *programScheduleVersion) asked(request *StoredApprovalRequest) *ProgramStandingApproval {
 	action := ApprovalActionId(request.ApprovalId(), request.Action.Bytes)
 	if !bytes.Equal(self.actionId, action[:]) || recordIdOf(request.Request.GetRequesterSidecarId()) != self.writer {
-		return false
+		return nil
 	}
 	terms, err := ParseProgramScheduleAction(request.Action.Bytes, nil)
 	if err != nil {
-		return false
+		return nil
 	}
-	_, err = ProgramStandingEffective(request.ApprovalId(), terms, self.body, nil)
-	return err == nil
+	if _, err := ProgramStandingEffective(request.ApprovalId(), terms, self.body, nil); err != nil {
+		return nil
+	}
+	return terms
 }
 
 // Whether answer is the signed yes to request of the member whose device asked, by the policy as answer reached the log: a
