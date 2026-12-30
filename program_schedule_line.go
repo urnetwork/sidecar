@@ -206,7 +206,8 @@ func programScheduleApprovals(auth RecordAuthView, log *recordReadLog, versions 
 				requests[request.ApprovalId()] = append(requests[request.ApprovalId()], request)
 			}
 		case RecordKindApprovalDecision:
-			if id, ok := recordAnswerApprovalId(entry); ok {
+			// of an entry that is apart too: programScheduleYes checks the signature itself, and nothing starts by it
+			if id, ok := recordAnswerApprovalIdOf(entry.Kind(), entry.Body); ok {
 				answers[id] = append(answers[id], entry)
 			}
 		}
