@@ -23,10 +23,11 @@ type templateHealthWrite struct {
 	previous *programHistoryEntry
 }
 
-// Whether the vault is past the view this was read from, or does not show writer's newest entry yet.
+// Whether the vault is past the view this was read from, or does not show writer's newest entry yet. After a whole read, a
+// log with entries unread is one that another sync, cut off, has begun to read.
 func (self *templateHealthWrite) moved(log *recordReadLog, writer Id) bool {
-	return log != nil && log.complete && log.pins != nil &&
-		(log.searchRevision != self.revision || log.pins.writerHeads[writer] != self.head)
+	return log != nil && (!log.complete || log.pins != nil &&
+		(log.searchRevision != self.revision || log.pins.writerHeads[writer] != self.head))
 }
 
 // Caller holds programWriteLock. A journal still awaiting publication
@@ -74,18 +75,18 @@ func (self *ProgramStore) appendHealth(ctx context.Context, write *templateHealt
 		return nil, err
 	}
 	body.TemplateHealthJson = bytes.Clone(raw)
-	complete, current := false, false
+	current := false
 	if err := self.record.Reader().viewSynced(ctx, write.scope.vaultId, nil, func(log *recordReadLog) {
-		complete = log != nil && log.complete
-		current = complete && log.searchRevision == write.revision
+		current = log != nil && log.complete && log.searchRevision == write.revision
 	}); err != nil {
 		return nil, err
 	}
-	if complete && !current {
+	if !current {
+		// the write comes from a whole read, so another entry or another sync, cut off, came since (moved)
 		return nil, errProgramScheduleMoved
 	}
 	scope, err := self.readableVaultScope()
-	if !current || err != nil || scope != write.scope || source == RecordSourceApprover && runner {
+	if err != nil || scope != write.scope || source == RecordSourceApprover && runner {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	if err := ctx.Err(); err != nil {
