@@ -17223,7 +17223,8 @@ featured  under those, a section, "Featured skills, each in its own enclave": th
           each with its one line and price per hour, all unchecked; Space checks one, as for a row; picked
           skills join the one preview with their values and price (38.8, §43.17)
 helper    last, a section, "This computer", with one row (CO-258): "ur tun's helper · lets this computer join
-          the network's private addresses · asks for your password" (DESIGN §17.11.1). It is shown, with
+          the network's private addresses, and carry its traffic where that is turned on · asks for your
+          password" (DESIGN §17.11.1). It is shown, with
           no harness found as well, where this system takes the helper, it isn't there yet and the daemon has no
           right of its own; checked, but not where the URnetwork app is installed, whose VPN carries the network, nor for an account that can't
           administer the computer
@@ -17274,8 +17275,10 @@ approval  one question on /dev/tty: "Write these changes to 3 harnesses' files a
           changes to 3 harnesses' files and import 2 featured skills? [y/N]", and y files one kind 19 for each
           import, which that answer approves on an approval-capable device, each elsewhere waiting there
           (K-54), the harnesses' files written at once (§43.17)
-helper    with ur tun's helper picked, the preview names its program, its unit and that sudo asks for a password,
-          or Windows for permission, and the question names it, "Write these changes to 3 harnesses' files, seal
+helper    with ur tun's helper picked, the preview names its program, its unit, that sudo asks for a password, or
+          Windows for permission, and that the one yes covers all the helper can do: "Where your network or you
+          turn that on, the tunnel carries all internet traffic of this computer, other accounts' too" ([owner
+          decision 1701](DESIGN.md#od-1701)). The question names it, "Write these changes to 3 harnesses' files, seal
           them and install ur tun's helper? [y/N]". It comes last, after every harness is written. A password
           not given leaves the rest as it is, "ur tun's helper: not installed; ur tun asks again", and is no
           failure (D-INST-20)
@@ -17471,8 +17474,8 @@ sudo      only to remove what root owns, one step at a time: a script install's 
           `pkgutil --forget network.ur.cli`; or the package by its own manager, `apt-get remove ur`,
           `dnf remove ur` (`rpm -e ur` without dnf) or `pacman -R ur`; `ur` never runs as root
 helper    ur tun's helper goes for every account, as `ur` does, with sudo and before the binary: each unit
-          unloaded, which ends its tunnel and takes its routes and names off, then its unit, grant, state and
-          log, then the program, all at the paths of DESIGN §17.11.1, so also when `ur` won't run; on Windows
+          unloaded, which ends its tunnel and takes its routes and names off, then its unit and its log,
+          then the program, all at the paths of DESIGN §17.11.1, so also when `ur` won't run; on Windows
           `ur-tun-helper.exe remove`, after Windows' own question
 order     ur's own steps first, while `ur` runs, and the binary last; a step that fails is named, and the
           steps that don't depend on it go on
@@ -17575,7 +17578,7 @@ The owner: "we also need `ur doctor` that fixes the local setup and install issu
 | Hooks waiting for trust | the instance's record: each harness's sessions since its install | sessions that called ur's tools with no hook event since ur's hooks were written, as Codex's are until the person trusts them in its `/hooks` (findings §4) | none applied: "open codex and trust ur's hooks in /hooks", named |
 | A Team's fail-closed form | `ur status`'s settings (`cli/status_settings.go`) | a harness installed fail-open while a Team this instance hosts requires fail-closed hooks | `ur install`'s template again, with the daemon up |
 | Harnesses not set up | 38.6's detection | never: a note | none applied: `ur install`, named (Q-INST-15) |
-| ur tun's helper (DESIGN §17.11.1) | its program, unit and grant, the owner and modes of each and of the folders above them, and its answer to `hello` | something of it is there and it doesn't answer, on macOS also since it's switched off in System Settings; somebody other than the system may write to it; it is older than the oldest this `ur` takes without a remark | none applied: `ur tun helper install`, or the switch, named. Not installed, or older and working, is a note |
+| ur tun's helper (DESIGN §17.11.1) | its program and unit, the owner and modes of each and of the folders above them, and its answer to `hello` | something of it is there and it doesn't answer, on macOS also since it's switched off in System Settings; somebody other than the system may write to it; it is older than the oldest this `ur` takes without a remark | none applied: `ur tun helper install`, or the switch, named. Not installed, or older and working, is a note. Its line says what it may do: "ur tun's helper is installed: it opens the tunnel, all internet traffic with it where that is turned on" |
 | The gateway | while a grant stands: the unit's socket, the port's listener, and each harness's token command | the port is held by another process; a token command names another `ur` | the unit written again; `ur install`'s template again for that harness |
 | The extension's host | the native host's manifests for the default instance (`cli/native_host_manifest.go`) | one is missing or names another launcher | written again from `install-daemon`'s plan |
 | `<state>` | each instance's folder and its files' owner and modes | not the person's, or open to group or others | narrowed to 0700 and 0600, never widened |

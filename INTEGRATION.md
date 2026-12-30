@@ -209,7 +209,7 @@ This document refers to it rather than repeating it.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   SKL-1 to SKL-20 and SHL-1 to SHL-17 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
-  TUN-1 to TUN-13 gate the first build that carries `ur tun`'s root helper, on each system by itself ([owner decision 1700](DESIGN.md#od-1700)).
+  TUN-1 to TUN-13 gate this release, with the outside review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1702](DESIGN.md#od-1702)).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -2223,19 +2223,19 @@ parentheses.
 | [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
 | [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
 | [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
-| [TUN-1](#tun-1) | Three requests, and nothing else | P0 | the tunnel helper, on M6 | package tests |
-| [TUN-2](#tun-2) | Its own bounds | P0 | the tunnel helper, on M6 | package tests |
-| [TUN-3](#tun-3) | One account, and our `ur` | P0 | the tunnel helper, on M6 | package tests, Linux containers |
-| [TUN-4](#tun-4) | Default traffic after its own yes | P0 | the tunnel helper, on M6 | package tests |
-| [TUN-5](#tun-5) | Either end dies | P0 | the tunnel helper, on M6 | package tests, Linux containers |
-| [TUN-6](#tun-6) | Older and newer | P1 | the tunnel helper, on M6 | package tests |
-| [TUN-7](#tun-7) | The question | P0 | the tunnel helper, on M6 | package tests, a pseudo-terminal |
-| [TUN-8](#tun-8) | A right of its own | P0 | the tunnel helper, on M6 | package tests, Linux containers |
-| [TUN-9](#tun-9) | Setup, doctor and uninstall | P1 | the tunnel helper, on M6 | package tests, a pseudo-terminal, Linux containers |
-| [TUN-10](#tun-10) | Little inside, little said | P0 | the tunnel helper, on M6 | package tests |
-| [TUN-11](#tun-11) | On a real Mac | P0 | the tunnel helper, on M6 | by hand, on arm64 and Intel, the newest macOS and the one before |
-| [TUN-12](#tun-12) | On real Linux | P0 | the tunnel helper, on M6 | by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd |
-| [TUN-13](#tun-13) | On real Windows | P0 | the tunnel helper, on M6 | by hand, on Windows 11, x64 and arm64 |
+| [TUN-1](#tun-1) | Two requests, and nothing else | P0 | this release, on M6 | package tests |
+| [TUN-2](#tun-2) | Its own bounds | P0 | this release, on M6 | package tests |
+| [TUN-3](#tun-3) | One account | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-4](#tun-4) | Default traffic, all or nothing | P0 | this release, on M6 | package tests |
+| [TUN-5](#tun-5) | Either end dies | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-6](#tun-6) | Older and newer | P1 | this release, on M6 | package tests |
+| [TUN-7](#tun-7) | The one question | P0 | this release, on M6 | package tests, a pseudo-terminal |
+| [TUN-8](#tun-8) | A right of its own | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-9](#tun-9) | Setup, doctor and uninstall | P1 | this release, on M6 | package tests, a pseudo-terminal, Linux containers |
+| [TUN-10](#tun-10) | Little inside, little said | P0 | this release, on M6 | package tests |
+| [TUN-11](#tun-11) | On a real Mac | P0 | this release, on M6 | by hand, on arm64 and Intel, the newest macOS and the one before |
+| [TUN-12](#tun-12) | On real Linux | P0 | this release, on M6 | by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd |
+| [TUN-13](#tun-13) | On real Windows | P0 | this release, on M6 | by hand, on Windows 11, x64 and arm64 |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -3649,7 +3649,7 @@ version 0's.
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
-- TUN-1 to TUN-10 gate the first build that carries `ur tun`'s root helper, and TUN-11, TUN-12 and TUN-13 the first on macOS, Linux and Windows, each with its review (DESIGN.md's Q-BRIDGE-15). None is written yet (2026-12-29).
+- TUN-1 to TUN-13 gate this release, and with them the outside review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1702](DESIGN.md#od-1702)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-8 and TUN-10 are written and pass (2026-12-29), TUN-11 has its script, and TUN-9 waits for the row in `ur setup`. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
@@ -23945,77 +23945,93 @@ model that caches by itself.
 
 #### TUN. `ur tun`'s root helper
 
-*From DESIGN.md §17.11.1. TUN-1 to TUN-10 are the repository's own Go tests, on a recorder in the kernel's place. Where they need two accounts or a real device they run in a container as root. The last three are lists for a person at a real computer: a system's own question, its settings and its sleep are in no container.*
+*From DESIGN.md §17.11.1. TUN-1 to TUN-10 are the repository's own Go tests, on a kernel that only writes down what it is asked. Where they need two accounts or a real device they run in a container as root. The last three are lists for a person at a real computer: a system's own question, its settings and its sleep are in no container.*
 
 <a id="tun-1"></a>
 
-##### TUN-1. Three requests, and nothing else
+##### TUN-1. Two requests, and nothing else
 
-*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
 
-**It holds when** — The helper takes `hello`, `open` and `set` in their order and form alone. An unknown field, a longer message, a second one before the answer, a wrong type or a number out of range ends the connection, and the tunnel with it. A fuzzed decoder never stops the helper
+**It holds when** — The helper takes `hello` and then `set`, as often as the tunnel changes, in that form alone. An unknown field, a message too long, cut short or with more behind it, a wrong type or a number out of range ends the connection, and the tunnel with it. Fuzzed bytes never stop the reader
+
+*In* cli/tunhelper/tunhelper_test.go: `TestMessageGoesThere`, `TestReadRefusesWhatIsNoMessage`, `TestReadStopsAtTheMostBytes`, `TestReadTellsAnEndFromACut`, `FuzzRead`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestOutOfBoundsEndsTheTunnel`.
 
 <a id="tun-2"></a>
 
 ##### TUN-2. Its own bounds
 
-*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
 
-**It holds when** — Each row of the bounds holds at its edge and one past it, whatever `ur` asks: tunnels, names, sizes, addresses, routes, zones. A route that another interface already covers, or that holds this computer's own address, a gateway or a resolver, is left out and counted. A fuzzed `set` never puts on what the table refuses, held by a recorder in the kernel's place
+**It holds when** — Each row of the bounds holds at its edge and one past it, whatever `ur` asks: counts, addresses, routes, zones. A route that another interface already covers is left to it and counted, an address there stays off, and another program's file for a name stays. A link where the helper writes or reads leads it nowhere. Setting the same again changes nothing
+
+*In* cli/tunhelper/tunhelper_test.go: `TestAddressBounds`, `TestRouteBounds`, `TestZoneBounds`, `TestCheckCounts`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestFilesFollowNoLink`, `TestSetChangesOnlyTheDifference`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLeavesOutWhatItWouldRefuse`.
 
 <a id="tun-3"></a>
 
-##### TUN-3. One account, and our `ur`
+##### TUN-3. One account
 
-*P0 · the tunnel helper, on M6 · package tests, Linux containers · from D-BRIDGE-32; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-32; DESIGN.md §17.11.1*
 
-**It holds when** — Another account can't open the socket, and is refused where the socket's mode is loosened by hand. On macOS a program that isn't signed as `ur` is refused, and is heard once the grant says `any`. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
+**It holds when** — Another account can't open the socket, and is refused by the kernel's word for it where it could. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestAnotherAccountIsNotHeard`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperIsNoAgentsToInstall`.
 
 <a id="tun-4"></a>
 
-##### TUN-4. Default traffic after its own yes
+##### TUN-4. Default traffic, all or nothing
 
-*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-32, Q-BRIDGE-12; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests · from D-BRIDGE-32, Q-BRIDGE-12; DESIGN.md §17.11.1*
 
-**It holds when** — Without the grant the helper puts no default route on, `ur tun` says that it is held and why, and the network's own addresses work. After the yes it goes on with no restart of the tunnel. With `--default-traffic=off` it comes off
+**It holds when** — With default traffic on, the ways round go on before the halves and come off after them, and follow the computer to another network. With no default route, another VPN's half or a refused half, none of it is on, the network's own addresses work and `ur tun` says why. The daemon's own sockets are bound before it is on and let go after it is off. No second question comes
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestDefaultTrafficIsAllOrNothing`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperBindsBeforeDefaultTraffic`, `TestTunHelperHoldsDefaultTraffic`.
 
 <a id="tun-5"></a>
 
 ##### TUN-5. Either end dies
 
-*P0 · the tunnel helper, on M6 · package tests, Linux containers · from D-BRIDGE-33; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-33; DESIGN.md §17.11.1*
 
-**It holds when** — `ur tun down`, a killed daemon and a killed helper each leave no route, rule, address, name or device of ours. After a killed helper the tunnel comes back by itself, with nobody asked. What a killed helper left is off before the next one opens anything. Two people's tunnels don't touch each other
+**It holds when** — `ur tun down`, a dead daemon and a dead helper each leave no route, rule, address, name or device of ours. After a dead helper the tunnel comes back by itself, with nobody asked. What it left is off once the next one starts, and a living one's things stay. Two people's tunnels don't touch each other
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestNextRunTakesOffWhatACrashLeft`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLostEndsTheTunnel`, `TestLostTunComesBack`.
 
 <a id="tun-6"></a>
 
 ##### TUN-6. Older and newer
 
-*P1 · the tunnel helper, on M6 · package tests · from D-BRIDGE-33; DESIGN.md §17.11.1*
+*P1 · this release, on M6 · package tests · from D-BRIDGE-33; DESIGN.md §17.11.1*
 
-**It holds when** — The oldest helper ever released serves today's `ur`, and today's helper the oldest `ur` that knows it. An older `ur` doesn't replace a newer helper. Below the oldest one that `ur` takes without a remark, `ur tun` asks once, and a no goes on with the old helper
+**It holds when** — A helper answers a later `ur` with its own protocol, and today's `ur` works with every helper ever released. An installed helper as new as this `ur`'s is not replaced. An older one works, and `ur tun helper` says that this `ur` has a newer
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestHelloAloneOpensNothing`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperSaysWhatIsThere`, `TestTunHelperInstallsOverAnOlderOneAlone`.
 
 <a id="tun-7"></a>
 
-##### TUN-7. The question
+##### TUN-7. The one question
 
-*P0 · the tunnel helper, on M6 · package tests, a pseudo-terminal · from D-BRIDGE-34; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests, a pseudo-terminal · from D-BRIDGE-34, Q-BRIDGE-12; DESIGN.md §17.11.1*
 
-**It holds when** — In a pseudo-terminal, with a `sudo` of the test's own: the words of DESIGN.md §17.11.1 come before anything else. Only y or yes goes on. A no, a refused password, an account that can't administer the computer and no terminal each say what to do and leave nothing behind. `--dry-run` prints each of root's steps, and the ones that run are the same. A program changed between the check and the copy isn't installed
+**It holds when** — The words of DESIGN.md §17.11.1 come before anything else, all internet traffic of the computer among them. Only y or yes goes on. A no, a refused password, an account that can't administer the computer and no terminal each say what to do and leave the computer as it was. `--dry-run` prints each of root's steps, and the ones that run are the same. A copy that isn't what `ur` wrote, or a folder that others can change, stops it before anything uses it
+
+*In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperAsksOnceAndInstalls`, `TestTunHelperNoLeavesEverything`, `TestTunHelperNeedsATerminalAndAnAdministrator`, `TestTunHelperDryRunShowsTheVerySteps`, `TestTunHelperUsesNoCopyThatChanged`, `TestTunHelperRemoves`.
 
 <a id="tun-8"></a>
 
 ##### TUN-8. A right of its own
 
-*P0 · the tunnel helper, on M6 · package tests, Linux containers · from D-BRIDGE-34; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-34; DESIGN.md §17.11.1*
 
 **It holds when** — A daemon with the file capability, one in a container with NET_ADMIN, an enclave's, root's own and an elevated one on Windows open the tunnel as before and never look for the helper. Linux without systemd keeps the `setcap` line
+
+*In* cli/tun_helper_darwin_test.go: `TestTunHelperIsNotAskedByRoot`.
 
 <a id="tun-9"></a>
 
 ##### TUN-9. Setup, doctor and uninstall
 
-*P1 · the tunnel helper, on M6 · package tests, a pseudo-terminal, Linux containers · from CO-258; DESIGN.md §17.11.1*
+*P1 · this release, on M6 · package tests, a pseudo-terminal, Linux containers · from CO-258; DESIGN.md §17.11.1*
 
 **It holds when** — `ur setup` ends with the helper checked, installs it after every harness, and stands without it when the password isn't given. `--all --yes` leaves it out. `ur doctor` tells one that is missing, switched off, writable by somebody else and too old apart, and runs no `sudo`. uninstall.sh removes it for every account, also with a broken `ur`
 
@@ -24023,23 +24039,25 @@ model that caches by itself.
 
 ##### TUN-10. Little inside, little said
 
-*P0 · the tunnel helper, on M6 · package tests · from D-BRIDGE-31, I-13; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31, I-13; DESIGN.md §17.11.1*
 
-**It holds when** — The helper's imports are on the list: nothing that reaches a network or starts a program. After every other test of this area its log holds no address, range, name or interface
+**It holds when** — The helper's imports are on the list, and nothing in it dials, listens on a network or starts a program. Its log holds no address, range, name or interface, also of a request that it refused
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestImportsAreTheListed`, `TestLogNamesNothingOfTheNetwork`.
 
 <a id="tun-11"></a>
 
 ##### TUN-11. On a real Mac
 
-*P0 · the tunnel helper, on M6 · by hand, on arm64 and Intel, the newest macOS and the one before · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · by hand, on arm64 and Intel, the newest macOS and the one before · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
 
-**It holds when** — From a release's `.pkg`, install.sh and Homebrew: `ur setup` and a first `ur tun`, with a password and with Touch ID, over ssh, and for an account that isn't an administrator's. Another program, `curl`, reaches another device by name. Default traffic goes through an exit and its yes is asked once. `kill -9` of either end, sleep, another Wi-Fi, a cable pulled, a restart with the power cut, two accounts at once, the URnetwork app beside it. Switched off in System Settings, `ur tun` names the switch; what macOS shows there and in its notice is written down here. An update, and `ur tun helper remove`, leave `netstat -rn`, `scutil --dns` and `/etc/resolver` as they were
+**It holds when** — `cli/ur-tun-helper/try-on-a-mac.sh` passes: a tunnel opened as root reads and writes in the person's own process, and nothing of it is left. Then, from a release's `.pkg`, install.sh and Homebrew: `ur setup` and a first `ur tun`, with a password and with Touch ID, over ssh, and for an account that isn't an administrator's. Another program, `curl`, reaches another device by name. Default traffic goes through an exit, with no second question. `kill -9` of either end, sleep, another Wi-Fi, a cable pulled, a restart with the power cut, two accounts at once, the URnetwork app beside it. Switched off in System Settings, `ur tun` names the switch; what macOS shows there and in its notice is written down here. An update, and `ur tun helper remove`, leave `netstat -rn`, `scutil --dns` and `/etc/resolver` as they were
 
 <a id="tun-12"></a>
 
 ##### TUN-12. On real Linux
 
-*P0 · the tunnel helper, on M6 · by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
 
 **It holds when** — As TUN-11, from the packages and from install.sh, with `ip route`, `ip rule` and `resolvectl` as they were at the end. SELinux lets the descriptor pass. Default traffic goes without a mark, on sockets bound to the interface, and is held on a kernel before 5.7. systemd-networkd, which by default removes rules that aren't its own, is seen to leave ours or the tunnel says so
 
@@ -24047,7 +24065,7 @@ model that caches by itself.
 
 ##### TUN-13. On real Windows
 
-*P0 · the tunnel helper, on M6 · by hand, on Windows 11, x64 and arm64 · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+*P0 · this release, on M6 · by hand, on Windows 11, x64 and arm64 · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
 
 **It holds when** — As TUN-11, from the zip and winget, with Windows' own question for an administrator, for a standard user and with Administrator protection on, over ssh, and with the URnetwork app's service beside it. The packets a second through the pipe are measured against an elevated daemon's own Wintun
 

@@ -9409,3 +9409,21 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Question: the owner's, 2026-12-29: “I have one question, how does tun ask for root privilieges to install the tun device?” It didn't ask: opening a tunnel takes root on macOS, CAP_NET_ADMIN on Linux and an administrator on Windows, and ur's daemon runs as the person. Offered was “a small helper that asks once”.
     - Answer: “ok let's go the helper direction. `ur setup` can just preinstall the helper also”. §17.11.1 is its design, and DESIGN-COMPUTE.md §38.7 has it in `ur setup`.
     - Statement: the owner's own answer, 2026-12-29.
+
+1701. **Does all internet traffic through `ur tun`'s root helper need a yes of its own?**
+    - Question: the helper runs as root and opens ur's tunnel. Should a network that sends all internet traffic of the computer through its exits need a second yes, apart from installing the helper? Recommended was yes.
+    - Answer: “No, one yes covers all”. The one question at the installation says that the tunnel can carry all internet traffic of the computer, other accounts' too.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1702. **Does the whole first release of `ur` wait for the outside review of `ur tun`'s root helper?**
+    - Question: the helper runs as root, so somebody outside should review it before it ships. Recommended was that each system's helper comes after its own review and no release waits.
+    - Answer: “Yes, wait for the review”.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1703. **Is `ur tun`'s root helper ever replaced without a password?**
+    - Answer: No, by our release signatures alone it isn't. It comes along where ur's own update runs as root anyway. Elsewhere the person is asked once more, and only when the helper itself must change.
+    - Taken by the lead as recommended, 2026-12-29.
+
+1704. **Does the Windows helper of `ur tun` bring `wintun.dll`?**
+    - Answer: Yes, the pinned one, once counsel has read its license. Until then a person fetches it, as owner decision 222 has it, and no release waits for counsel.
+    - Taken by the lead as recommended, 2026-12-29.

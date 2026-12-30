@@ -148,9 +148,9 @@ M6       the CAA chain (§12, §13); the audit reader's receipts and the team   
          (Q-QUOTA-3's residual); the custom-host map's versions, interface    FS-124's and FS-135's Team cases;
          reports and readiness (§12, §13, §19); service                       FS-126, the P2P schedule
          discovery's watch messages, records, caps and                        (D-PROTO-10); the record's checkpoint
-         translation (§12, §17; owner decision 778); for each system that     and packet vectors (RECORD.md section
-         carries ur tun's root helper, its review, Q-BRIDGE-12, Q-BRIDGE-13,  20); FS-76's and FS-80's team-record
-         Q-BRIDGE-14 and Q-BRIDGE-15 (§17; owner decision 1700)               cases, FS-83's team cases, the
+         translation (§12, §17; owner decision 778); ur tun's root helper on  and packet vectors (RECORD.md section
+         macOS, Linux and Windows, each with its outside review (§17; owner   20); FS-76's and FS-80's team-record
+         decisions 1700, 1702)                                                cases, FS-83's team cases, the
                                                                               directory's format-2 cases and
                                                                               FS-111's team-record case once M10's
                                                                               Gn-out has passed
