@@ -52,6 +52,7 @@ func TestHarnessSanitizeStripsEscC0C1(t *testing.T) {
 		{name: "bidi", input: "abc‮def⁦g⁩", want: "abcdefg"},
 		{name: "del", input: "a\x7fb", want: "ab"},
 		{name: "tab and newline", input: "a\tb\nc", want: "a b\nc"},
+		{name: "unicode's ends of a line and a paragraph", input: "a\u2028b\u2029c", want: "a b c"},
 		{name: "plain", input: "nothing to do here: 1 < 2", want: "nothing to do here: 1 < 2"},
 	}
 	for _, c := range cases {
