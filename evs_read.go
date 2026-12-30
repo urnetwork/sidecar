@@ -1166,7 +1166,9 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	if err != nil {
 		return nil, err
 	}
-	takesWritesMs := result.takesWritesMs
+	if args.takesWritesMs != nil {
+		args.takesWritesMs(result.takesWritesMs)
+	}
 	walk := &evsPrefixRead{}
 	if ruled != nil && args.Version == 0 {
 		// the effective version: evs's newest one this device does not ignore (DESIGN-DETAILS 16.2.5)
@@ -1240,7 +1242,6 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 		}
 		info.Path = args.Path
 		info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
-		info.takesWritesMs = takesWritesMs
 		if keep != nil {
 			keep(ctx, result, verified, args, info)
 		}
@@ -1289,7 +1290,6 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()
 	info.Path = args.Path
 	info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
-	info.takesWritesMs = takesWritesMs
 	if keep != nil {
 		keep(ctx, result, verified, args, info)
 	}

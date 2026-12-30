@@ -122,7 +122,7 @@ func (self *harnessSessionLease) rest(ctx context.Context) {
 	if !self.confirmResting(isIdle()) {
 		return
 	}
-	written, err := self.vault.write(operation, self.released(), version, self.claims.settings)
+	written, err := self.claims.write(operation, self.vault, self.released(), version, false)
 	if err != nil && (self.ctx.Err() != nil || ctx.Err() != nil) {
 		// the agent closes, which gives the claim up (release)
 		self.stateLock.Lock()

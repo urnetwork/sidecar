@@ -258,20 +258,22 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 	return claim, version, err
 }
 
-// read, and for how long at least the store has taken this network's writes without a break, 0 where it gave no claim or
-// did not say (EvsFileInfo.takesWritesMs).
+// read, and for how long at least the store has taken this network's writes without a break, 0 where it did not say
+// (EvsReadArgs.takesWritesMs).
 func (self *sessionClaimVault) readWithBreak(ctx context.Context, runId Id, settings *HarnessSettings) (*sessionClaim, uint64, uint64, error) {
 	ctx, endpoint := self.repo.Client().http.withQueueEndpoint(ctx)
 	if runId == (Id{}) || !self.current(false) || settings.SessionClaimByteCount <= 0 {
 		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
 	buffer := &approvalNoticeBuffer{limit: settings.SessionClaimByteCount}
-	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
+	takesWritesMs := uint64(0)
+	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount),
+		takesWritesMs: func(ms uint64) { takesWritesMs = ms }}, buffer)
 	if !self.current(false) {
 		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
 	if ctx.Err() == nil && errors.Is(err, ErrEvsPathAbsent) {
-		return nil, 0, 0, nil
+		return nil, 0, takesWritesMs, nil
 	}
 	if ctx.Err() != nil || err != nil {
 		return nil, 0, 0, self.failure(ctx, endpoint, err)
@@ -291,7 +293,7 @@ func (self *sessionClaimVault) readWithBreak(ctx context.Context, runId Id, sett
 	if err != nil || !bytes.Equal(canonical, buffer.data) {
 		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
-	return &claim, info.Version, info.takesWritesMs, nil
+	return &claim, info.Version, takesWritesMs, nil
 }
 
 // Each attempt and each response belong to the selected store. A later
@@ -412,6 +414,8 @@ type harnessSessionClaims struct {
 
 	stateLock    sync.Mutex
 	observations map[Id]sessionClaimObservation
+	// the last write of a claim, where the store refused it as read-only until the network pays (harness_session_unpaid.go)
+	unpaid *sessionClaimUnpaid
 	// the last session that this device took and gave back, with the claim that stood there before (harness_session_switch.go)
 	givenBack *sessionClaimGivenBack
 	pending   map[*harnessSessionLease]bool
@@ -520,6 +524,7 @@ func (self *harnessSessionClaims) read(ctx context.Context, vault *sessionClaimV
 		}
 		return nil, err
 	}
+	self.heard(vault, read.takesWritesMs)
 	return read, nil
 }
 
@@ -634,6 +639,7 @@ func (self *harnessSessionClaims) wrote(vault *sessionClaimVault, err error) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.noteUnpaidWithLock(vault, readOnly, now)
 	for runId, seen := range self.observations {
 		if seen.enrollment != vault.enrollment || seen.swapped != vault.swapped || seen.vaultId != vault.repo.RepoId() {
 			continue

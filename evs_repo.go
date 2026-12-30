@@ -118,6 +118,9 @@ type EvsReadArgs struct {
 	// to come back, as an MCP tool asks (§16; D-MCP-36). A read that does not ask waits, until its ctx ends. A Fresh
 	// read asks for the holder's head, which no cache answers, so it is never read from the cache.
 	NoWait bool
+	// ReadHead: hears for how long at least the store had refused this network no write for its plan as it answered a fresh
+	// read, of an absent path too: in ms, 1 while it did (EvsReadFrame.takes_writes_ms), 0 where it did not say.
+	takesWritesMs func(ms uint64)
 }
 
 // One file version as a read shows it, verified against its signed statement (§11.9).
@@ -145,9 +148,6 @@ type EvsFileInfo struct {
 	// The ref's head the read verified and pinned.
 	HeadVersion uint64
 	headChain   [32]byte
-	// For how long at least the store had refused this network no write for its plan as it answered a fresh read, 1 while
-	// it did, in ms (EvsReadFrame.takes_writes_ms); 0 where it did not say.
-	takesWritesMs uint64
 	// Under the repo's prefix write rules (DESIGN-DETAILS 16.2.5): the versions over this one that this device
 	// ignores, 0 where it is evs's newest; and held or update where a rule set this device cannot read yet, pending
 	// or a later release's, holds back everything above the version shown, empty otherwise.
