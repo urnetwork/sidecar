@@ -319,16 +319,14 @@ func TestCloudGcpPageSignInNamesItsPerson(t *testing.T) {
 	device.adapter.LeaveSetup(stackId)
 	_, err := device.adapter.SignedInAs(t.Context(), stackId)
 	testCloudGcpRefusedWith(t, "after the setup", err, sidecar.CloudCodeSignIn)
+	testCloudGcpAwaitRevocations(t, device.world.fake, 1)
 
-	for _, c := range []struct {
+	for i, c := range []struct {
 		person     string
 		isVerified bool
 	}{{person: ""}, {person: "sam@gcp.example"}, {person: "sam@gcp.example\nproject", isVerified: true}, {person: strings.Repeat("s", 250) + "@gcp.example", isVerified: true}} {
 		device.world.fake.SetPerson(c.person, c.isVerified)
-		start, err := device.adapter.BeginSignIn(t.Context(), &sidecar.CloudSignInBeginArgs{Cloud: sidecar.CloudGcp})
-		if err != nil {
-			t.Fatal(err)
-		}
+		start := device.beginSignIn(t, sidecar.Id{})
 		redirect, err := device.world.fake.Approve(start.Url)
 		if err != nil {
 			t.Fatal(err)
@@ -339,8 +337,13 @@ func TestCloudGcpPageSignInNamesItsPerson(t *testing.T) {
 		}
 		_, err = device.adapter.EndSignIn(t.Context(), start, string(answer))
 		testCloudGcpRefusedWith(t, fmt.Sprintf("%.20q", c.person), err, sidecar.CloudCodeSignIn)
+		if !strings.Contains(err.Error(), "whose account") {
+			t.Fatalf("%.20q is refused for something else: %v", c.person, err)
+		}
 		_, err = device.adapter.SignedInAs(t.Context(), stackId)
 		testCloudGcpRefusedWith(t, "nothing is kept of it", err, sidecar.CloudCodeSignIn)
+		// Google ends the account's other tokens with it, so the app below signs in only once the page's last one is ended
+		testCloudGcpAwaitRevocations(t, device.world.fake, i+2)
 	}
 
 	app := device.world.adapterDevice(t, nil)
