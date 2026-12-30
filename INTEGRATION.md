@@ -32,9 +32,10 @@ tests and other documents name.
 - **The cases.** Section 10 plans 613 tests, and 132 more have joined since (the front of 10, and 10.7). Each is one
   use case of DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a
   person would. It maps every use case to its tests. All 613 have their test (5.2).
-- **What they gate.** 239 of them hold the first release, which these documents call version 0. The others gate the
-  second pass, the third pass or the part they test. The gates in [10.7](#107-order-cadence-and-gates) name each
-  family, and 10.4 marks each case. No test is waived ([10.9](#109-the-owners-decisions), decision 1).
+- **What they gate.** The first release waits for the tests of all three passes, since it shows every finished feature
+  ([owner decision 1588](DESIGN.md#od-1588)). 239 of them are version 0's own. The gates in
+  [10.7](#107-order-cadence-and-gates) name each family, with the few tests that hold only the part they test, and 10.4
+  marks each case. No test is waived ([10.9](#109-the-owners-decisions), decision 1).
 - **What has passed.** The front of section 11 has the last pass over the whole schedule. It qualifies nothing. The
   counts that release a version come from the campaign of `tests/RUN-ALL.md` (10.7).
 - **What no run here gives**: real phones, Macs and Windows computers, live accounts at other companies, and load at
