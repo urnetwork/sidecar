@@ -270,16 +270,24 @@ func (self *templatePracticeTask) evalTask(commit string) *templateEvalTask {
 		check: self.check, files: self.files, solution: self.solution, manual: true}
 }
 
-// The task's file under .ur/evals/tasks, by its name and text. The words say why it can't be one, "" where it can.
-func (self *templatePracticeTask) file(settings *ProgramTemplateEvalSettings) (name, text, fault string) {
-	own := &templateOwnTask{Task: self.request, Check: self.check, Skill: self.skill, Files: self.files, Solution: self.solution}
+// A task's file as text, which templateOwnTasks reads. sdk's TestLicenseRuntimeDoesNotImportYAML names it.
+func templateOwnTaskText(own *templateOwnTask) (string, error) {
 	encoded := &bytes.Buffer{}
 	encoder := yaml.NewEncoder(encoded)
 	encoder.SetIndent(2)
 	if err := cmp.Or(encoder.Encode(own), encoder.Close()); err != nil {
+		return "", err
+	}
+	return encoded.String(), nil
+}
+
+// The task's file under .ur/evals/tasks, by its name and text. The words say why it can't be one, "" where it can.
+func (self *templatePracticeTask) file(settings *ProgramTemplateEvalSettings) (name, text, fault string) {
+	own := &templateOwnTask{Task: self.request, Check: self.check, Skill: self.skill, Files: self.files, Solution: self.solution}
+	text, err := templateOwnTaskText(own)
+	if err != nil {
 		return "", "", "it can't be written as a file"
 	}
-	text = encoded.String()
 	if settings.PracticeTaskMaxByteCount < len(text) || settings.PracticeTaskMaxLineCount < strings.Count(text, "\n") {
 		return "", "", "it is longer than a person would read"
 	}
