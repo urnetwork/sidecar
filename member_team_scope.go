@@ -13,7 +13,9 @@
 // sessions there that a person's control session opens (1681; harness_enclave_link.go), a program or a template that the
 // person runs there (program_enclave_entry.go), the agents there that ur harness ls and an agent's own listing ask for, an
 // agent that an agent here starts there (internalHarnessScope), and the person's decision about a thread that one holds
-// (thread_owner_link.go). Nothing else does: opening an agent on another device by any other call, a device's management,
+// (thread_owner_link.go), and so does the link to a teammate's session that its person allowed this one, for the daemon's
+// team methods alone (teamAgentWay; owner decision 1718). Nothing else does: opening an agent on another device by any
+// other call, a device's management,
 // an agent's own listing of devices and a program's export by any other call stay refused without a replica. A capture
 // pins this device's committed enrollment (its network row, the opened keychain and the hash of its signed identity
 // record, whose inner binding it verifies again), the standing config client with its log and state, and the installed
@@ -127,8 +129,8 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 
 // CaptureMemberTeamScope for ur daemon's own team.read and member.review.* methods, its listing of the member's other
 // devices, its search of the member's sessions and its program.export and program.share methods, which check the person's
-// own control session first, and for captureEnclaveCommandScope: where no replica is registered, the verified config is
-// the daemon's own follower's.
+// own control session first, for captureEnclaveCommandScope and for teamAgentWay: where no replica is registered, the
+// verified config is the daemon's own follower's.
 func (self *Sidecar) captureDaemonMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, self.memberTeamFollower)
 }

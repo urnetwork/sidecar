@@ -16,6 +16,9 @@
 //	its agents    while a session of it is open, the agents of this computer's own Harness may place steps of their plans
 //	              on the device (owner, 2026-12-28; attachRemoteHost). No method of the daemon places one, and no helper
 //	              of a connected harness, of another device's agent or for a guest gets a place there
+//	a teammate's  session that its person allowed this one needs no unlock (owner decision 1718): their approval, its end
+//	              and its spending limit bound it. The daemon's team methods open that link (teamAgentWay). It is
+//	              recorded here as these are, ends with a lock too, and permits nothing else
 
 package sidecar
 
@@ -268,8 +271,13 @@ func (self *harnessDeviceLinks) revoke(deviceId Id) {
 
 // ctx, ending too with the daemon's Sidecar and once its keys are locked, until end is called.
 func (self *harnessDeviceLinks) whileOpen(ctx context.Context) (open context.Context, end context.CancelFunc) {
+	return harnessWhileOpen(ctx, self.core)
+}
+
+// ctx, ending too with core and once its keys are locked, until end is called.
+func harnessWhileOpen(ctx context.Context, core *Sidecar) (open context.Context, end context.CancelFunc) {
 	open, end = context.WithCancel(ctx)
-	instance := self.core.instance
+	instance := core.instance
 	if instance == nil {
 		end()
 		return open, end
@@ -280,8 +288,8 @@ func (self *harnessDeviceLinks) whileOpen(ctx context.Context) (open context.Con
 		return open, end
 	}
 	var closed <-chan struct{}
-	if self.core.ctx != nil {
-		closed = self.core.ctx.Done()
+	if core.ctx != nil {
+		closed = core.ctx.Done()
 	}
 	go func() {
 		defer end()
@@ -299,18 +307,23 @@ func (self *harnessDeviceLinks) whileOpen(ctx context.Context) (open context.Con
 	return open, end
 }
 
-// Writes the opening of a link into this device's record, and its close once it ends. A link that can't be written is
-// refused, as the other end refuses one (QD-2019).
+// Writes the opening of a link into this device's record, and its close once it ends.
 func (self *harnessDeviceLinks) recordLink(session *HarnessRemoteSession) error {
+	return recordHarnessLink(self.core, self.record, session)
+}
+
+// Writes the opening of core's link into its record, and its close once it ends. A link that can't be written is refused,
+// as the other end refuses one (QD-2019).
+func recordHarnessLink(core *Sidecar, record func() (RecordWriter, error), session *HarnessRemoteSession) error {
 	link, ok := session.codec.link.(*sshDeviceLink)
 	if !ok || link.grant == nil || len(link.exchange) == 0 {
 		return ErrHarnessRpcRefused
 	}
-	writer, err := self.record()
+	writer, err := record()
 	if err != nil {
 		return err
 	}
-	clock := clockOrReal(self.core.clock)
+	clock := clockOrReal(core.clock)
 	action := sshDeviceAttachAction(link.exchange)
 	opened := clock.Now().UnixMilli()
 	if err := appendSshDeviceReceipt(writer, link.grant, action, opened, 0, link.written.Load(), link.read.Load()); err != nil {
@@ -319,8 +332,8 @@ func (self *harnessDeviceLinks) recordLink(session *HarnessRemoteSession) error 
 	go func() {
 		<-session.closed
 		closed := max(opened, clock.Now().UnixMilli())
-		if err := appendSshDeviceReceipt(writer, link.grant, action, opened, closed, link.written.Load(), link.read.Load()); err != nil && self.core.log != nil {
-			self.core.log.Warningf("[harness]the end of a link to another device was not recorded: %s", err)
+		if err := appendSshDeviceReceipt(writer, link.grant, action, opened, closed, link.written.Load(), link.read.Load()); err != nil && core.log != nil {
+			core.log.Warningf("[harness]the end of a link to another device was not recorded: %s", err)
 		}
 	}()
 	return nil

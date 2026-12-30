@@ -199,6 +199,7 @@ func (self *Sidecar) TeamAgents(ctx context.Context) (*TeamAgents, error) {
 			}
 		}
 		keeper.readWork(ctx, agents)
+		self.dropEndedTeamAgents(ctx, agents)
 	}
 	list := &TeamAgents{Agents: []*TeamAgent{}, Closed: !state.asks(), CanChangeRules: state.config.IsConfigWriter(state.own)}
 	for _, agent := range agents {
@@ -270,6 +271,25 @@ func (self *teamAgents) readWork(ctx context.Context, agents map[TeamAgentRef]*T
 				self.sidecar.log.Infof("[team]a teammate's device didn't say what its sessions do: %v", err)
 			}
 		})
+	}
+}
+
+// Takes off each row what this person was given and that ended while its device was asked: the session isn't away then.
+func (self *Sidecar) dropEndedTeamAgents(ctx context.Context, agents map[TeamAgentRef]*TeamAgent) {
+	var state *teamAgentsState
+	for ref, agent := range agents {
+		if agent.Given == nil || agent.Work != TeamAgentAway {
+			continue
+		}
+		if state == nil {
+			var err error
+			if state, err = self.teamAgentsState(ctx); err != nil {
+				return
+			}
+		}
+		if state.given(ref) == nil {
+			agent.Given, agent.Work = nil, ""
+		}
 	}
 }
 

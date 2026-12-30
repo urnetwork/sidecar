@@ -39,7 +39,8 @@ func testCalendarFlowSession(t *testing.T, approves bool) {
 	world := sidecar.NewCalendarFlowWorldForTest(t, &sidecar.CalendarFlowWorldArgsForTest{Router: router, Links: stand.links, Transport: stand.transport},
 		computetest.ScriptedModelDefaultName)
 	adds := func(says string, id string, label string, title string, hour int) *computetest.ScriptedTurn {
-		return &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{UserText: says},
+		// each names a day, so a word of the Harness's about the time may follow it
+		return &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{AfterUserText: says},
 			ToolCalls: []*computetest.ScriptedToolCall{{Id: id, Name: sidecar.CalendarToolAdd,
 				Arguments: `{"calendar":"` + label + `","events":[` + testCalendarYesEvent(title, hour, "") + `]}`}}}
 	}
@@ -95,21 +96,36 @@ func testCalendarFlowSession(t *testing.T, approves bool) {
 		agent.Idle()
 	}
 	if stand.written() != written || world.RequestCount() != 1 {
-		t.Fatalf("%d events written, %d requests", stand.written(), world.RequestCount())
+		t.Fatalf("%d events written, %d requests: the agents heard %q and %q", stand.written(), world.RequestCount(), testCalendarFlowHeard(world), testCalendarFlowHeard(child))
 	}
 
 	// the session's next change
 	stand.nextSecond()
 	world.Prompt("Add dinner on Tuesday.")
-	events := world.Until(sidecar.HarnessEventAgentSettled)
+	// the end of its call: what came before it is of this change or of an earlier turn's end
+	events := world.Until(sidecar.HarnessEventToolExecutionEnd)
+	world.Until(sidecar.HarnessEventAgentSettled)
 	world.Idle()
 	asked := slices.IndexFunc(events, func(event *sidecar.HarnessEvent) bool { return event.Type == sidecar.HarnessEventApprovalPending })
 	if approves && (asked != -1 || stand.written() != 3 || world.RequestCount() != 1) {
-		t.Fatalf("after the yes: asked %v, %d events written, %d requests", asked != -1, stand.written(), world.RequestCount())
+		t.Fatalf("after the yes: asked %v, %d events written, %d requests: the agent heard %q", asked != -1, stand.written(), world.RequestCount(), testCalendarFlowHeard(world))
 	}
-	if !approves && (asked == -1 || stand.written() != 0 || testCalendarFlowCard(t, events[asked]) == approvalId) {
-		t.Fatalf("after the no: asked %v, %d events written, %d requests", asked != -1, stand.written(), world.RequestCount())
+	if !approves && (asked == -1 || stand.written() != 0 || world.RequestCount() != 2 || testCalendarFlowCard(t, events[asked]) == approvalId) {
+		t.Fatalf("after the no: asked %v, %d events written, %d requests: the agent heard %q", asked != -1, stand.written(), world.RequestCount(), testCalendarFlowHeard(world))
 	}
+}
+
+// Each event that the agent's world read, by its type, with a message's text beside it.
+func testCalendarFlowHeard(world *sidecar.CalendarFlowWorldForTest) []string {
+	heard := []string{}
+	for _, event := range world.Events() {
+		says := string(event.Type)
+		if message := event.Message(); message != nil && event.Type == sidecar.HarnessEventMessageEnd {
+			says += ": " + message.Text()
+		}
+		heard = append(heard, says)
+	}
+	return heard
 }
 
 // The card of a session's first change, which a clean run asks for: its request.

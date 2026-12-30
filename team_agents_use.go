@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -49,16 +50,7 @@ func (self *Sidecar) TeamAgentUse(ctx context.Context, ref TeamAgentRef) (*TeamA
 	}
 	use := &TeamAgentUse{TeamAgentRef: ref, Answer: used.Answer}
 	if grant == nil {
-		use.Work = TeamAgentOver
-		if use.Answer != nil {
-			// whatever wasn't sent by the end never is
-			switch use.Answer.State {
-			case TeamAgentAnswerWorking:
-				use.Answer = &TeamAgentAnswer{State: TeamAgentAnswerNone}
-			case TeamAgentAnswerWaiting:
-				use.Answer = &TeamAgentAnswer{State: TeamAgentAnswerNotSent}
-			}
-		}
+		use.end()
 		return use, nil
 	}
 	row, err := keeper.askState(ctx, ref)
@@ -66,7 +58,9 @@ func (self *Sidecar) TeamAgentUse(ctx context.Context, ref TeamAgentRef) (*TeamA
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		use.Work = TeamAgentAway
+		if use.Work = TeamAgentAway; errors.Is(self.teamAgentUnasked(ctx, ref, err), ErrTeamAgentGone) {
+			use.end()
+		}
 		return use, nil
 	}
 	use.Work = teamAgentWorkOf(row.Status)
@@ -89,6 +83,29 @@ func (self *Sidecar) TeamAgentUse(ctx context.Context, ref TeamAgentRef) (*TeamA
 		}
 	}
 	return use, nil
+}
+
+// The session of an access that is over: whatever wasn't sent by its end never is.
+func (self *TeamAgentUse) end() {
+	self.Work = TeamAgentOver
+	if self.Answer == nil {
+		return
+	}
+	switch self.Answer.State {
+	case TeamAgentAnswerWorking:
+		self.Answer = &TeamAgentAnswer{State: TeamAgentAnswerNone}
+	case TeamAgentAnswerWaiting:
+		self.Answer = &TeamAgentAnswer{State: TeamAgentAnswerNotSent}
+	}
+}
+
+// Why ref's device gave no answer, err being what came of asking it: ErrTeamAgentGone where the access ended meanwhile, else
+// err.
+func (self *Sidecar) teamAgentUnasked(ctx context.Context, ref TeamAgentRef, err error) error {
+	if state, _, given := self.teamAgentGiven(ctx, ref, TeamAgentLevelLook); state != nil && errors.Is(given, ErrTeamAgentGone) {
+		return ErrTeamAgentGone
+	}
+	return err
 }
 
 // The session's row as its device answers it.
@@ -135,7 +152,7 @@ func (self *Sidecar) SendTeamAgentTask(ctx context.Context, args *TeamAgentTaskA
 	}
 	row, err := keeper.askState(ctx, args.Ref)
 	if err != nil {
-		return err
+		return self.teamAgentUnasked(ctx, args.Ref, err)
 	}
 	if row.Guest == nil || !row.Guest.Ready {
 		return ErrTeamAgentBusy
@@ -194,14 +211,17 @@ func (self *Sidecar) StopTeamAgent(ctx context.Context, ref TeamAgentRef, confir
 	}
 	row, err := keeper.askState(ctx, ref)
 	if err != nil {
-		return err
+		return self.teamAgentUnasked(ctx, ref, err)
 	}
 	if row.Guest == nil || row.Guest.State != TeamAgentAnswerWorking {
 		// nothing of theirs runs
 		return nil
 	}
-	return keeper.withLink(ctx, ref.DeviceId, func(ctx context.Context, session *HarnessRemoteSession) error {
+	if err := keeper.withLink(ctx, ref.DeviceId, func(ctx context.Context, session *HarnessRemoteSession) error {
 		_, err := session.ManageAgent(ctx, ref.AgentId, HarnessRpcAbort, "")
 		return err
-	})
+	}); err != nil {
+		return self.teamAgentUnasked(ctx, ref, err)
+	}
+	return nil
 }

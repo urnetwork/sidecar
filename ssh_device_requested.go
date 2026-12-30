@@ -156,6 +156,13 @@ func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, ex
 // enumerate another member's devices or load that member's settings.
 // An enclave remains on the separate evidence-bound channel.
 func (self *Sidecar) requestedDeviceManagement(ctx context.Context, name string) (*HarnessRemoteSession, bool, error) {
+	return self.requestedDeviceManagementBy(ctx, nil, name)
+}
+
+// requestedDeviceManagement over the scope that way gives, an app's own over its member replica for nil. By a way, the link
+// is one to another member's device under grants of single sessions: not to one of the member's own, whose link needs this
+// computer's unlock (harness_device_link.go), nor under a grant of every agent there.
+func (self *Sidecar) requestedDeviceManagementBy(ctx context.Context, way *teamAgentWay, name string) (*HarnessRemoteSession, bool, error) {
 	raw, ok := strings.CutPrefix(name, "device:")
 	if !ok {
 		return nil, false, nil
@@ -185,7 +192,17 @@ func (self *Sidecar) requestedDeviceManagement(ctx context.Context, name string)
 		return nil, false, nil
 	}
 	member := acl.harnessDeviceMember(from, at)
-	scope, err := self.CaptureMemberTeamScope(ctx, member)
+	capture := self.CaptureMemberTeamScope
+	if way != nil {
+		if holder := acl.harnessDeviceMember(AclSidecarSubject(id), at); member == (Id{}) || holder == (Id{}) || holder == member ||
+			!bytes.Equal(grant, aclGrantsOfSingleAgents) {
+			return nil, true, ErrHarnessRpcRefused
+		}
+		capture = func(ctx context.Context, member Id) (*MemberTeamScope, error) {
+			return self.settleMemberTeamScope(ctx, way.capture, member)
+		}
+	}
+	scope, err := capture(ctx, member)
 	if err != nil || scope.state != state || scope.owner.identity.SidecarId != local.device {
 		return nil, true, ErrHarnessRpcRefused
 	}
