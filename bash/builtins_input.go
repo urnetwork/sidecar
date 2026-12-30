@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"mvdan.cc/sh/v3/expand"
+	"github.com/urnetwork/sidecar/sh/expand"
 )
 
 // read, a byte at a time, so that what follows the line is there for the next command.

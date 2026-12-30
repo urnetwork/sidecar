@@ -181,7 +181,8 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 					panic(fmt.Sprintf("unexpected process substitution operator: %q", ps.Op))
 				}
 				r2.dropUnusedHolds(len(r2.holds))
-				r2.stmts(ctx, ps.Stmts)
+				// sidecar has the next line for: r2.stmts(ctx, ps.Stmts)
+				r2.guarded(ctx, func() { r2.stmts(ctx, ps.Stmts) })
 				r2.exitSubshell()
 			})
 			return psf.Path, nil
@@ -433,7 +434,8 @@ func (r *Runner) stmt(ctx context.Context, st *syntax.Stmt) {
 		}
 		r.bgProcs = append(r.bgProcs, bg)
 		r.bgJobs.Go(func() {
-			r2.Run(bgCtx, &st2)
+			// sidecar has the next line for: r2.Run(bgCtx, &st2)
+			r2.guarded(ctx, func() { r2.Run(bgCtx, &st2) })
 			r2.reportBgStart(0) // in case we didn't get to start a program
 			r2.exitSubshell()
 			r2.releaseHolds(0)
@@ -775,7 +777,8 @@ func (r *Runner) cmd(ctx context.Context, cm syntax.Command) {
 			}
 			var wg sync.WaitGroup
 			wg.Go(func() {
-				r2.pipeElem(ctx, cm.X, pw, nil)
+				// sidecar has the next line for: r2.pipeElem(ctx, cm.X, pw, nil)
+				r2.guarded(ctx, func() { r2.pipeElem(ctx, cm.X, pw, nil) })
 				r2.exitSubshell()
 			})
 			if r.opts[optLastPipe] {

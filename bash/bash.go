@@ -1,12 +1,13 @@
 // Package bash runs bash scripts inside this process (DESIGN-COMPUTE §61). The language is bash's, read by
-// mvdan.cc/sh. Every command is one of ours, no program is ever started, and the files are those a Files holds:
+// mvdan.cc/sh and run by our copy of its interpreter (sidecar's sh/URNETWORK.md). Every command is one of ours, no program
+// is ever started, and the files are those a Files holds:
 //
 //	commands  the core Unix commands of this package, and those the caller adds (Args.Commands)
 //	files     Args.Files alone. The interpreter's own ways to the system are each taken by a hook in run.go
 //	ends      with the script, its context or a limit of Settings. Nothing goes on running after Run returns
 //
-// It imports nothing of sidecar's, so the root's Harness, the command line and the apps can each hold it to their own
-// files, commands and checks.
+// It imports nothing of sidecar's but that copy, so the root's Harness, the command line and the apps can each hold it to
+// their own files, commands and checks.
 //
 // Run is safe for concurrent use where its Files is.
 package bash
@@ -21,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/sh/interp"
 )
 
 // The exit statuses a shell gives of its own.
@@ -115,6 +118,8 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
 	script, crash, status := newScript(shell, name, 0, !args.IsFile), &runCrash{stop: stop}, 0
 	crashCtx := context.WithValue(stopCtx, runCrashKey{}, crash)
+	// for what the interpreter runs in goroutines of its own, where Guard isn't around it
+	crashCtx = interp.WithPanicHandler(crashCtx, func(value any) error { return caught(crashCtx, value) })
 	err := Guard(crashCtx, func() (err error) {
 		status, err = script.run(yielding(crashCtx), &scriptArgs{
 			environ: args.Env, dir: args.Dir, words: args.Words, stdin: args.Stdin, stdout: budget.writer(stdout), stderr: budget.writer(stderr),

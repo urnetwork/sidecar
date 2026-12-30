@@ -10,7 +10,7 @@ import (
 	"path"
 	"strings"
 
-	"mvdan.cc/sh/v3/expand"
+	"github.com/urnetwork/sidecar/sh/expand"
 )
 
 // A command of a script. It answers its exit status, and says what went wrong on Stderr itself.

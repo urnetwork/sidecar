@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"mvdan.cc/sh/v3/expand"
+	"github.com/urnetwork/sidecar/sh/expand"
 )
 
 // test and [, as bash's own have it, or as the program of that name has where program is set, whose words are others.

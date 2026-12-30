@@ -5,8 +5,7 @@ import (
 )
 
 // The error of a text that has `${x@a$y}`, an operator of more than its one letter. The parser looks at the first part of it
-// alone, and the interpreter then panics on the rest: in a pipe or in the background that ends the whole process, since no
-// guard of ours is around what it starts there. bash calls it a bad substitution. nil for any other text.
+// alone, and the interpreter then panics on the rest. bash calls it a bad substitution. nil for any other text.
 func badOperator(text string, node syntax.Node) error {
 	var found error
 	syntax.Walk(node, func(node syntax.Node) bool {

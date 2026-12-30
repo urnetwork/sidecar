@@ -26717,7 +26717,7 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
 - **What any command reads marks the whole run,** as one tool call would (§7.6).
 - **No secret here.** A stand-in is filled only in an enclave (§37.16), so a script that holds one is refused and names `--enclave`.
 - **Limits, all settings:** 60 seconds, 1 MB of output of which the model sees the ends, 64 MB of memory on a phone, and nothing left running after it ends.
-- **A fault of ours ends that script alone** (found while building). It ends with status 70 and one line, whether it came in a command, in a pipe or in a background job, and our Harness, the daemon and the terminal go on. The log has the place of the fault, and nothing of the script.
+- **A fault of ours ends that script alone** (found while building). It ends with status 70 and one line, whether it came in a command, in a pipe or in a background job, from our code or the interpreter's, and our Harness, the daemon and the terminal go on. The log has the place of the fault, and nothing of the script.
 
 ### 61.6 `--enclave`
 
@@ -26773,8 +26773,8 @@ All decided by the owner on 2026-12-28 (CO-231, CO-232).
 | Many small writes make many pushes | `buffer`, which the tool's own description names for work on several files |
 | `rm -rf` in the wrong place | 61.3's limit, and history |
 | Our small tools differ from GNU's | each is tested against the real one over the same inputs |
-| The interpreter is one person's project | BSD-licensed, and taken from upstream at the version that go.mod pins (mvdan.cc/sh/v3 v3.15.0). A copy of ours can take its place, as with our other third-party code |
-| **Open:** a fault of the interpreter's own code in a pipe, a background job or `<( )` ends the whole process, not the script alone. The library starts those by itself, where no guard of ours reaches (61.5) | no script is known that does it. Our guard in those three places needs a copy of the library: about 24,000 lines in seven packages to keep beside upstream, and its tests, 25,000 more |
+| The interpreter is one person's project | BSD-licensed. The parser is upstream's at the version that go.mod pins (mvdan.cc/sh/v3 v3.15.0), and what runs a script is our copy of that version, in `sh/` |
+| A fault of the interpreter's own code in a pipe, a background job or `<( )` | it ends its script alone (61.5). The library starts those by itself, where no guard of a caller's reaches, so our copy guards those three places. It is 12,200 lines in four packages, and a check holds the rest of it to upstream's text |
 
 ### 61.11 Alternatives considered
 

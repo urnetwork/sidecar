@@ -19,8 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/interp"
+	"github.com/urnetwork/sidecar/sh/expand"
+	"github.com/urnetwork/sidecar/sh/interp"
 	"mvdan.cc/sh/v3/syntax"
 )
 

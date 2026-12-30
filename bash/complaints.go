@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"mvdan.cc/sh/v3/expand"
+	"github.com/urnetwork/sidecar/sh/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 

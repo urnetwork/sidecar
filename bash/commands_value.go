@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"mvdan.cc/sh/v3/expand"
+	"github.com/urnetwork/sidecar/sh/expand"
 )
 
 // Commands that answer a value or an outcome: true, false, yes, seq, factor, date, sleep, timeout, env, printenv, and

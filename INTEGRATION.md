@@ -23918,9 +23918,9 @@ model that caches by itself.
 
 *P0 · third pass, on M13a · package tests · from CO-228; §61.5*
 
-**It holds when** — A command of ours that panics ends its own script with status 70 and one line, alone, in a pipe, in a background job, in `$( )` and in a function too. The script after it runs in the same process: in the daemon, in our Harness and at the terminal. The log has the place of the fault and no word of the script
+**It holds when** — A command of ours that panics ends its own script with status 70 and one line, alone, in a pipe, in a background job, in `$( )` and in a function too. So does a panic of the interpreter's own code, in the goroutines that it starts for a pipe, a background job and `<( )` too, and its copy in `sh/` differs from upstream in nothing but what its URNETWORK.md names. The script after it runs in the same process: in the daemon, in our Harness and at the terminal. The log has the place of the fault and no word of the script
 
-*In* bash/crash_test.go: `TestAPanicEndsItsScriptAlone`. *In* bash/fuzz_test.go: `FuzzScript`, `FuzzSplicedScript`. *In* scriptevs/shell_test.go: `TestShellOutlivesAPanic`. *In* harness_shell_test.go: `TestShellCrashIsLogged`. *In* daemon_script_test.go: `TestScriptFaultEndsItsCallAlone`. *In* cli/cmd_bash_here_test.go: `TestUrBashOutlivesAPanic`.
+*In* bash/crash_test.go: `TestAPanicEndsItsScriptAlone`, `TestAPanicOfTheInterpretersEndsItsScriptAlone`. *In* sh/interp/urnetwork_test.go: `TestAPanicInAnOwnGoroutineEndsTheScriptAlone`, `TestAPanicInAPipeIsTheScriptsError`. *In* sh/expand/urnetwork_test.go: `TestValueKindNamesAreTheirSources`. *In* check/shell_interpreter_test.go: `TestShellInterpreterIsUpstreams`, `TestShellCopyFindings`. *In* bash/fuzz_test.go: `FuzzScript`, `FuzzSplicedScript`. *In* scriptevs/shell_test.go: `TestShellOutlivesAPanic`. *In* harness_shell_test.go: `TestShellCrashIsLogged`. *In* daemon_script_test.go: `TestScriptFaultEndsItsCallAlone`. *In* cli/cmd_bash_here_test.go: `TestUrBashOutlivesAPanic`.
 
 #### TUNE. Tuning in the app
 

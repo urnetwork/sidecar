@@ -315,6 +315,8 @@ func defaultCheckSettings() *checkSettings {
 			// DESIGN-COMPUTE §28.7's support log registry as Go, from support/registry.yml, which check/support_log_test.go
 			// generates
 			"support_log_registry.go": "TestSupportLogRegistryMatchesItsSource",
+			// upstream's, in our copy of the shell's interpreter (sh/URNETWORK.md)
+			"sh/expand/valuekind_string.go": "TestValueKindNamesAreTheirSources",
 		},
 		wallClockExceptions: map[string]wallClockException{
 			"id.go time.Now": {

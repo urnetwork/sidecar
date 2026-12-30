@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// Each of these made the interpreter panic, the last three where no guard of ours reaches and the whole process ends.
+// Each of these made the interpreter panic, the last three in goroutines of its own.
 func TestAnOperatorOfMoreThanOneLetterIsABadSubstitution(t *testing.T) {
 	for _, one := range []struct {
 		script string

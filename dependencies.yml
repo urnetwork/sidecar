@@ -451,5 +451,5 @@ modules:
     leg: [client, engine, cli, test]
   - module: mvdan.cc/sh/v3
     spdx: BSD-3-Clause
-    reason: ur bash's language (DESIGN-COMPUTE §61), at v3.15.0, its parser and interpreter with every way to the system taken by a hook of bash/run.go; read from its LICENSE
+    reason: ur bash's language (DESIGN-COMPUTE §61), at v3.15.0, its parser. The interpreter is our copy in sh/, with every way to the system taken by a hook of bash/run.go; read from its LICENSE
     leg: [client, engine, cli, test]

@@ -90,3 +90,24 @@ func TestAPanicEndsItsScriptAlone(t *testing.T) {
 		}
 	}
 }
+
+// Where the interpreter itself writes, what panics is in none of our hooks.
+type crashingWriter struct{}
+
+func (crashingWriter) Write([]byte) (int, error) { panic("words of kiln") }
+
+// A fault in the interpreter's own code ends its script alone as well, in the goroutines that it starts for a pipe, a
+// background job and <( ) too. Those ended the whole process.
+func TestAPanicOfTheInterpretersEndsItsScriptAlone(t *testing.T) {
+	for _, script := range []string{
+		"echo ${none?gone}", "echo ${none?gone} | cat", "echo one | { echo ${none?gone}; } | cat", "echo ${none?gone} & wait", "cat <(echo ${none?gone})",
+		"echo one > >(cat > /dev/null; echo ${none?gone}); wait", "x=$(echo ${none?gone} | cat)", "bash -c 'echo ${none?gone} | cat'",
+	} {
+		status, err := Run(t.Context(), &Args{Files: NewMemoryFiles(DefaultSettings(), time.Now), Stderr: crashingWriter{}}, script)
+		if crash := (*CrashError)(nil); !errors.As(err, &crash) || status != StatusCrashed {
+			t.Errorf("%s: ended with %d and %v", script, status, err)
+		} else if !strings.Contains(crash.Report, "crash_test.go:") || strings.Contains(crash.Report, "kiln") {
+			t.Errorf("%s: the report is %s", script, crash.Report)
+		}
+	}
+}

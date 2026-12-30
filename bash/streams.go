@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"mvdan.cc/sh/v3/interp"
+	"github.com/urnetwork/sidecar/sh/interp"
 )
 
 var errBadStream = errors.New("Bad file descriptor")

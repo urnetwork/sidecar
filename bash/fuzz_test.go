@@ -65,8 +65,8 @@ func fuzzRun(t *testing.T, script string) {
 	}
 }
 
-// Random letters: go test -run '^$' -fuzz '^FuzzScript$' -fuzztime 10m ./bash. A fault of ours fails it with its place. One of
-// the interpreter's own in a pipe ends the program that tests, and go names the script.
+// Random letters: go test -run '^$' -fuzz '^FuzzScript$' -fuzztime 10m ./bash. A fault of ours or of the
+// interpreter's fails it with its place.
 func FuzzScript(f *testing.F) {
 	scripts, err := fuzzScripts()
 	if err != nil {

@@ -25,6 +25,10 @@ URNETWORK.md says:
 third_party/logger is the silent compatibility shim for github.com/google/logger v1.1.2 (QD-1526),
 under the Apache License, Version 2.0, in third_party/logger/LICENSE. Copyright (c) 2026 BringYour, Inc.
 
+sh/ holds four packages of mvdan.cc/sh/v3 v3.15.0, which run ur bash's scripts, changed only as
+its URNETWORK.md says, under the BSD 3-Clause license in sh/LICENSE. Copyright (c) 2016, Daniel
+Martí. golang.org/x/term v0.48.0 (BSD-3-Clause, The Go Authors) is theirs.
+
 The compute extension (DESIGN-COMPUTE.md, Appendix D's §4.5 and §4.7 row; CARCH-M11-02) adds these
 modules to the root's go.mod, each under the license its own files state, as dependencies.yml lists
 it: github.com/ebitengine/purego v0.11.3 (Apache-2.0, The Ebitengine Authors); github.com/pkg/sftp
