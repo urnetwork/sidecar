@@ -182,6 +182,9 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 		}, says: []string{"services is no line a device can read"}},
 		{name: "a VBIOS below the floor", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			testAttestGiveCard(changes.Providers[0].Profiles[0], "1.2.1", "1.2.0")
+			for _, model := range changes.Providers[0].Models {
+				model.GpuCount = 1
+			}
 		}, says: []string{"providers.teetest, profile teetest-2026.12.1, gpu_vbios_releases, 97.00.00.00.01 belongs to release 1.2.0, and a device takes no b200 below 1.2.1: take that version out"}},
 		{name: "a machine of Chutes' on AMD's chips", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			changes.Providers[0].Cpus = append(changes.Providers[0].Cpus, ComputePolicyCpuSnp)

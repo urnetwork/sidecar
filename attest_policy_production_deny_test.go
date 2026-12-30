@@ -587,7 +587,7 @@ func TestPolicyBuilderLabelMovesTakeANewVersion(t *testing.T) {
 
 	// a provider whose label stays, or one new to the policy, needs no disclosure change
 	unchanged := testAttestReleaseChanges().Providers[0]
-	unchanged.Models = append(unchanged.Models, &ComputePolicyModel{Model: "test-model-8b", ProviderModelId: "chute-test-0002"})
+	unchanged.Models = append(unchanged.Models, &ComputePolicyModel{Model: "test-model-8b", ProviderModelId: "chute-test-0002", GpuCount: unchanged.Models[0].GpuCount})
 	if _, err := legacy.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{unchanged}}}); err != nil {
 		t.Errorf("a provider replaced at its own label: %v", err)
 	}
