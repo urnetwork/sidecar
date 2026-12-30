@@ -184,6 +184,15 @@ func (self *testWatch) Moved(from string, to string) {
 func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
 	self.heard = append(self.heard, fmt.Sprintf("%s:%d %s for %s", name, number, line[start:end], line))
 }
+func (self *testWatch) Unchanged(name string, commands string) {
+	self.heard = append(self.heard, fmt.Sprintf("%s unchanged by %q", name, commands))
+}
+func (self *testWatch) Skipped(ranCount int, count int) {
+	self.heard = append(self.heard, fmt.Sprintf("%d of %d ran", ranCount, count))
+}
+func (self *testWatch) Unclosed(mark string, line int, text string) {
+	self.heard = append(self.heard, fmt.Sprintf("%s unclosed on line %d before %q", mark, line, text))
+}
 
 // The Harness hears a script's searches and moves by the names that the network's files have.
 func TestShellIsHeard(t *testing.T) {
@@ -195,6 +204,26 @@ func TestShellIsHeard(t *testing.T) {
 	want := []string{`search ["torch"] in ["/evs/notes"]`, "/evs/notes/a.txt", "1 wick", "2 lamp", "found false", "names aren't heard", "/evs/notes/a.txt to /evs/notes/b.txt"}
 	if len(watch.heard) < len(want) || strings.Join(watch.heard[:len(want)], "\n") != strings.Join(want, "\n") {
 		t.Errorf("heard\n%s", strings.Join(watch.heard, "\n"))
+	}
+}
+
+// The Harness hears what a script replaced, and what didn't happen: a sed that fitted no line, the commands after one that
+// failed and a quotation mark that is never closed.
+func TestShellTellsWhatDidntHappen(t *testing.T) {
+	for script, want := range map[string]string{
+		"sed -i s/lamp/oar/ /evs/notes/a.txt":                       "/evs/notes/a.txt:2 lamp for lamp",
+		"cd /evs/notes; sed -i s/torch/oar/ a.txt":                  `/evs/notes/a.txt unchanged by "s/torch/oar/"`,
+		"echo one && mv /evs/notes/none /tmp/x && echo two":         "2 of 3 ran",
+		"echo 'one\nmv /evs/notes/a.txt /evs/notes/b.txt; echo two": `' unclosed on line 1 before "one"`,
+	} {
+		watch := &testWatch{}
+		run := &testRun{t: t, notesId: sidecar.NewId(), watch: watch}
+		if _, err := run.run(script); err != nil {
+			t.Errorf("%s: %v", script, err)
+		}
+		if got := strings.Join(watch.heard, "\n"); got != want {
+			t.Errorf("%s: heard\n%s\nwant\n%s", script, got, want)
+		}
 	}
 }
 
