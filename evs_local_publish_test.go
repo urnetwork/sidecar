@@ -1132,35 +1132,33 @@ func TestEvsLocalPublishAFileThatEvsCantTakeByItsCitation(t *testing.T) {
 				reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE, Recorded: true}}}
 		}, posts: 2},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			publisher, _, merge := open(t)
-			c.arrange(publisher)
-			posted := publisher.posted()
-			result, err := publisher.publish("main", &merge)
-			if err != nil {
-				t.Fatalf("the merge, after %d posts: %v", publisher.posted()-posted, err)
-			}
-			if cited := len(publisher.payload("main", result.Version).ReuseList); cited != c.cited || publisher.posted()-posted != c.posts {
-				t.Errorf("the merge cites %d files after %d posts, want %d after %d", cited, publisher.posted()-posted, c.cited, c.posts)
-			}
-			if read, _, err := publisher.writer.read(t, "mine.txt"); err != nil || string(read) != merged["mine.txt"] {
-				t.Errorf("the merged file on main reads as %d bytes: %v", len(read), err)
-			}
-		})
-	}
-	t.Run("a branch that starts while main's copy has not run", func(t *testing.T) {
-		publisher, m1, _ := open(t)
-		turn(publisher, "main")
+		t.Log(c.name)
+		publisher, _, merge := open(t)
+		c.arrange(publisher)
 		posted := publisher.posted()
-		next := publisher.commit(map[string]string{"shared.txt": "shared\n", "big.txt": big + "and more\n"}, m1)
-		created, err := publisher.publish("agent", &next)
+		result, err := publisher.publish("main", &merge)
 		if err != nil {
-			t.Fatalf("the branch, after %d posts: %v", publisher.posted()-posted, err)
+			t.Fatalf("the merge, after %d posts: %v", publisher.posted()-posted, err)
 		}
-		if payload := publisher.payload("agent", created.Version); len(payload.ReuseList) != 0 || payload.Base == nil || publisher.posted()-posted != 1 {
-			t.Errorf("the branch cites %d files on base %v after %d posts", len(payload.ReuseList), payload.Base, publisher.posted()-posted)
+		if cited := len(publisher.payload("main", result.Version).ReuseList); cited != c.cited || publisher.posted()-posted != c.posts {
+			t.Errorf("the merge cites %d files after %d posts, want %d after %d", cited, publisher.posted()-posted, c.cited, c.posts)
 		}
-	})
+		if read, _, err := publisher.writer.read(t, "mine.txt"); err != nil || string(read) != merged["mine.txt"] {
+			t.Errorf("the merged file on main reads as %d bytes: %v", len(read), err)
+		}
+	}
+	t.Log("a branch that starts while main's copy has not run")
+	publisher, m1, _ := open(t)
+	turn(publisher, "main")
+	posted := publisher.posted()
+	next := publisher.commit(map[string]string{"shared.txt": "shared\n", "big.txt": big + "and more\n"}, m1)
+	created, err := publisher.publish("agent", &next)
+	if err != nil {
+		t.Fatalf("the branch, after %d posts: %v", publisher.posted()-posted, err)
+	}
+	if payload := publisher.payload("agent", created.Version); len(payload.ReuseList) != 0 || payload.Base == nil || publisher.posted()-posted != 1 {
+		t.Errorf("the branch cites %d files on base %v after %d posts", len(payload.ReuseList), payload.Base, publisher.posted()-posted)
+	}
 }
 
 // A file added and removed inside one push is in no net change, so its blob is a history blob.

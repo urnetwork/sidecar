@@ -151,43 +151,42 @@ func TestAPolicysEffectsReadAnApprovedAccesssPorts(t *testing.T) {
 			if each.detail != both && each.detail != detail {
 				continue
 			}
-			t.Run(each.name+", "+detail, func(t *testing.T) {
-				team := newAclTeamWorld(t, aclEffectTestDocument("", true))
-				grantId := aclEffectTestGrant(t, team, true, &protocol.AclTarget{SidecarId: team.amirDevice.Bytes()}, protocol.AclAction_ACL_ACTION_DIAL)
-				details := &testAclGrantDetails{
-					details: map[string]*protocol.CanonicalActionDetail{},
-					errs:    map[string]error{string(grantId): errors.New("no key here")},
+			t.Log(each.name + ", " + detail)
+			team := newAclTeamWorld(t, aclEffectTestDocument("", true))
+			grantId := aclEffectTestGrant(t, team, true, &protocol.AclTarget{SidecarId: team.amirDevice.Bytes()}, protocol.AclAction_ACL_ACTION_DIAL)
+			details := &testAclGrantDetails{
+				details: map[string]*protocol.CanonicalActionDetail{},
+				errs:    map[string]error{string(grantId): errors.New("no key here")},
+			}
+			if detail == opened {
+				details.errs = nil
+				details.details[string(grantId)] = &protocol.CanonicalActionDetail{TargetPort: 22, GrantDst: []string{aclTestDst(team.amirDevice) + ":tcp:22"}}
+			}
+			numbers := map[string]int{}
+			before := aclEffectTestSide(t, team, team.world.compile(t), details, numbers)
+			grants := ""
+			if each.adds {
+				grants = `, { "src": ["user:dana@team.example"], "dst": ["sidecar:` + team.amirDevice.String() + `"], "allow": ["dial"]` + each.ports + ` }`
+			}
+			team.world.setPolicy(t, aclEffectTestDocument(grants, each.asks))
+			after := aclEffectTestSide(t, team, team.world.compile(t), details, numbers)
+			effects, _ := aclPolicyEffects(aclEffectTestConfig(team), before, after, numbers, team.owner, aclTestNow.UnixMilli())
+			told := false
+			for _, effect := range effects {
+				if effect.Kind != AclPolicyEffectReach || !slices.Contains(effect.Devices, team.danaFirst) && !slices.Contains(effect.Members, team.dana) {
+					continue
 				}
-				if detail == opened {
-					details.errs = nil
-					details.details[string(grantId)] = &protocol.CanonicalActionDetail{TargetPort: 22, GrantDst: []string{aclTestDst(team.amirDevice) + ":tcp:22"}}
+				told = effect.Gains == each.gains && slices.Equal(effect.Ports, each.told) && slices.Contains(effect.Members, team.dana) == each.whole
+				if each.nothing || !told {
+					t.Errorf("dana's first device is told %+v", *effect)
 				}
-				numbers := map[string]int{}
-				before := aclEffectTestSide(t, team, team.world.compile(t), details, numbers)
-				grants := ""
-				if each.adds {
-					grants = `, { "src": ["user:dana@team.example"], "dst": ["sidecar:` + team.amirDevice.String() + `"], "allow": ["dial"]` + each.ports + ` }`
-				}
-				team.world.setPolicy(t, aclEffectTestDocument(grants, each.asks))
-				after := aclEffectTestSide(t, team, team.world.compile(t), details, numbers)
-				effects, _ := aclPolicyEffects(aclEffectTestConfig(team), before, after, numbers, team.owner, aclTestNow.UnixMilli())
-				told := false
+			}
+			if !told && !each.nothing {
 				for _, effect := range effects {
-					if effect.Kind != AclPolicyEffectReach || !slices.Contains(effect.Devices, team.danaFirst) && !slices.Contains(effect.Members, team.dana) {
-						continue
-					}
-					told = effect.Gains == each.gains && slices.Equal(effect.Ports, each.told) && slices.Contains(effect.Members, team.dana) == each.whole
-					if each.nothing || !told {
-						t.Errorf("dana's first device is told %+v", *effect)
-					}
+					t.Logf("%+v", *effect)
 				}
-				if !told && !each.nothing {
-					for _, effect := range effects {
-						t.Logf("%+v", *effect)
-					}
-					t.Error("dana's first device is told nothing")
-				}
-			})
+				t.Error("dana's first device is told nothing")
+			}
 		}
 	}
 }

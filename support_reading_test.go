@@ -755,25 +755,24 @@ func TestSupportWriterOfAnAdmissionThatEndsNeedsNoClockOfItsHost(t *testing.T) {
 		{name: "standing", ago: time.Minute},
 		{name: "ended", ago: 2 * time.Hour, err: ErrSupportUnavailable},
 	} {
-		t.Run(admitted.name, func(t *testing.T) {
-			net := newTestConfigNetAt(t, "support on real time", testConfigLogSettings(), time.Now().Add(-admitted.ago).UnixMilli())
-			tag := testConfigId("tag support")
-			net.withTagOwner(tag, net.ownerMemberId)
-			delegation := net.delegate(net.owner, "support writer", []Id{tag}, 1, net.timeMs+time.Hour.Milliseconds())
-			device := net.device("support writer for a time", Id{})
-			if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
-				net.agentAdmission(delegation, device, false, delegation.notAfter)); !verdict.Accepted() {
-				t.Fatal(verdict.Refusal)
-			}
-			fixture := newSupportReadingFixtureOnClock(t, net, device, nil, supportReadingAttemptCount)
-			owner, err := fixture.client.captureSupportWriteOwner(t.Context())
-			if !errors.Is(err, admitted.err) {
-				t.Fatalf("the writer is answered %v, not %v", err, admitted.err)
-			}
-			if err == nil && owner.author() != (supportDataAuthor{WriterId: device.sidecarId}) {
-				t.Fatalf("the writer is %+v", owner.author())
-			}
-		})
+		t.Log(admitted.name)
+		net := newTestConfigNetAt(t, "support on real time", testConfigLogSettings(), time.Now().Add(-admitted.ago).UnixMilli())
+		tag := testConfigId("tag support")
+		net.withTagOwner(tag, net.ownerMemberId)
+		delegation := net.delegate(net.owner, "support writer", []Id{tag}, 1, net.timeMs+time.Hour.Milliseconds())
+		device := net.device("support writer for a time", Id{})
+		if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+			net.agentAdmission(delegation, device, false, delegation.notAfter)); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+		fixture := newSupportReadingFixtureOnClock(t, net, device, nil, supportReadingAttemptCount)
+		owner, err := fixture.client.captureSupportWriteOwner(t.Context())
+		if !errors.Is(err, admitted.err) {
+			t.Fatalf("the writer is answered %v, not %v", err, admitted.err)
+		}
+		if err == nil && owner.author() != (supportDataAuthor{WriterId: device.sidecarId}) {
+			t.Fatalf("the writer is %+v", owner.author())
+		}
 	}
 }
 

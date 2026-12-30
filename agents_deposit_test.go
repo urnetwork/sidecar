@@ -709,7 +709,8 @@ func TestAWatchThatHasNoLeaseYetTriesAgainSoon(t *testing.T) {
 			return watch.Close, nil
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			t.Log(name)
 			ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(15*time.Second))
 			defer cancel()
 			world := newTestAgentCardsWorld(t)
@@ -751,7 +752,7 @@ func TestAWatchThatHasNoLeaseYetTriesAgainSoon(t *testing.T) {
 			if count := world.watcherCount(env.bob.InboxRepoId); count != 1 {
 				t.Errorf("%d leases of the agent's repo", count)
 			}
-		})
+		}()
 	}
 }
 

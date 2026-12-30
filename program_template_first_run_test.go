@@ -373,67 +373,66 @@ func TestProgramTemplateApprovalLeavesAScheduleOff(t *testing.T) {
 // it by itself: whether its due time ended before the person approved, or in the very moment the approval is used.
 func TestProgramTemplateApprovalStartsAScheduleThatWaitsForIt(t *testing.T) {
 	for _, when := range []string{"before the approval", "as the approval is used"} {
-		t.Run(when, func(t *testing.T) {
-			run := newTemplateFirstRun(t)
-			ctx, gate, clock := t.Context(), run.world.gate, run.world.records.clock
-			if result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule); err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted {
-				t.Fatalf("the install ended %+v %v", result, err)
-			}
-			waiting, err := run.scheduler().RunDue(ctx, run.schedule)
-			if err != nil || waiting == nil || waiting.Next.IsZero() {
-				t.Fatalf("the weekly occurrence after the install: %+v %v", waiting, err)
-			}
-			// the program as an earlier release saved it, which an update is for
-			version, err := run.world.store.Get(ctx, run.program)
-			if err != nil {
-				t.Fatal(err)
-			}
-			old := version.Program
-			old.Template.Version, old.Template.Checks[0].Version, old.Template.Selection.Original = "0.9", "previous", ""
-			digest, err := sidecar.ProgramManifestSha256(old)
-			if err != nil {
-				t.Fatal(err)
-			}
-			old.Template.Selection.Original = sidecar.ProgramSha256(digest).String()
-			run.world.put(old, &version.EntryId, sidecar.RecordSourceApprover)
+		t.Log(when)
+		run := newTemplateFirstRun(t)
+		ctx, gate, clock := t.Context(), run.world.gate, run.world.records.clock
+		if result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule); err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+			t.Fatalf("the install ended %+v %v", result, err)
+		}
+		waiting, err := run.scheduler().RunDue(ctx, run.schedule)
+		if err != nil || waiting == nil || waiting.Next.IsZero() {
+			t.Fatalf("the weekly occurrence after the install: %+v %v", waiting, err)
+		}
+		// the program as an earlier release saved it, which an update is for
+		version, err := run.world.store.Get(ctx, run.program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := version.Program
+		old.Template.Version, old.Template.Checks[0].Version, old.Template.Selection.Original = "0.9", "previous", ""
+		digest, err := sidecar.ProgramManifestSha256(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old.Template.Selection.Original = sidecar.ProgramSha256(digest).String()
+		run.world.put(old, &version.EntryId, sidecar.RecordSourceApprover)
 
-			gate.approvalId, gate.approved = sidecar.NewId(), false
-			request := *run.request
-			request.Update, request.PreviewSha256 = true, ""
-			preview, err := run.standing.PreviewTemplate(ctx, &request)
-			if err != nil || !preview.CanInstall {
-				t.Fatalf("the update's preview: %+v %v", preview, err)
-			}
-			request.PreviewSha256 = preview.PreviewSha256
-			if pending, err := run.standing.InstallTemplate(ctx, &request, true); err != nil || pending.Pending == "" || pending.Schedule != run.schedule {
-				t.Fatalf("the unapproved update answered %+v %v", pending, err)
-			}
-			card := gate.presented[len(gate.presented)-1]
+		gate.approvalId, gate.approved = sidecar.NewId(), false
+		request := *run.request
+		request.Update, request.PreviewSha256 = true, ""
+		preview, err := run.standing.PreviewTemplate(ctx, &request)
+		if err != nil || !preview.CanInstall {
+			t.Fatalf("the update's preview: %+v %v", preview, err)
+		}
+		request.PreviewSha256 = preview.PreviewSha256
+		if pending, err := run.standing.InstallTemplate(ctx, &request, true); err != nil || pending.Pending == "" || pending.Schedule != run.schedule {
+			t.Fatalf("the unapproved update answered %+v %v", pending, err)
+		}
+		card := gate.presented[len(gate.presented)-1]
 
-			due := func() {
-				clock.AdvanceTo(waiting.Next)
-				if result, err := run.scheduler().RunDue(ctx, run.schedule); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || result == nil || !result.Paused {
-					t.Errorf("the occurrence that came due before the update's approval ended %+v %v", result, err)
-				}
-				if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() != 2 || bodies[len(bodies)-1].GetOffReason() != sidecar.ProgramScheduleReasonApproval {
-					t.Errorf("the schedule stands at %+v, not paused for an approval", bodies[len(bodies)-1])
-				}
+		due := func() {
+			clock.AdvanceTo(waiting.Next)
+			if result, err := run.scheduler().RunDue(ctx, run.schedule); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || result == nil || !result.Paused {
+				t.Errorf("the occurrence that came due before the update's approval ended %+v %v", result, err)
 			}
-			if when == "before the approval" {
-				due()
-			} else {
-				gate.using = due
+			if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() != 2 || bodies[len(bodies)-1].GetOffReason() != sidecar.ProgramScheduleReasonApproval {
+				t.Errorf("the schedule stands at %+v, not paused for an approval", bodies[len(bodies)-1])
 			}
-			gate.approved = true
-			if err := sidecar.FileApprovedTemplateForTest(ctx, run.standing, gate.approvalId, card); err != nil {
-				t.Fatalf("filing the approved update: %v", err)
-			}
-			gate.using = nil
-			bodies := run.world.schedules(run.schedule)
-			if last := bodies[len(bodies)-1]; last.GetState() != 1 || sidecar.Id(last.GetApprovalId()) != gate.approvalId {
-				t.Fatalf("the update's approval left the schedule at %+v", last)
-			}
-		})
+		}
+		if when == "before the approval" {
+			due()
+		} else {
+			gate.using = due
+		}
+		gate.approved = true
+		if err := sidecar.FileApprovedTemplateForTest(ctx, run.standing, gate.approvalId, card); err != nil {
+			t.Fatalf("filing the approved update: %v", err)
+		}
+		gate.using = nil
+		bodies := run.world.schedules(run.schedule)
+		if last := bodies[len(bodies)-1]; last.GetState() != 1 || sidecar.Id(last.GetApprovalId()) != gate.approvalId {
+			t.Fatalf("the update's approval left the schedule at %+v", last)
+		}
 	}
 }
 
