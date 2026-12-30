@@ -65,10 +65,10 @@ func (self *testUrHarnessConsoleGuide) feed(text string) {
 
 // Both signed design blocks have the same bytes, including the final line feed.
 func TestUrHarnessConsoleGuideKeepsSignedWideText(t *testing.T) {
-	const wantDigest = "ee0ef60fc0e40829908fd05bcd2ce757264ee8633d98cf362e9608542d9721fd"
+	const wantDigest = "41f71a6bcb8aa00ff0011b3cc101117c50d33d06e6b1467b76ee85b2d67eab8f"
 	for _, columns := range []int{132, 160} {
 		document := urHarnessConsoleGuideDocument(columns)
-		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(document))); len(document) != 721 || got != wantDigest {
+		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(document))); len(document) != 1358 || got != wantDigest {
 			t.Fatalf("at %d columns got %d bytes with digest %s", columns, len(document), got)
 		}
 	}
@@ -77,7 +77,7 @@ func TestUrHarnessConsoleGuideKeepsSignedWideText(t *testing.T) {
 // Each signed row stays intact if it fits or reflows in its original reading order.
 func TestUrHarnessConsoleGuideReflowsInReadingOrder(t *testing.T) {
 	wideRows := strings.Split(strings.TrimSuffix(urHarnessConsoleGuideDocument(132), "\n"), "\n")
-	for _, columns := range []int{131, 80, 32} {
+	for _, columns := range []int{131, 120, 80, 40, 32} {
 		document := urHarnessConsoleGuideDocument(columns)
 		if !strings.HasSuffix(document, "\n") {
 			t.Fatalf("at %d columns the document has no final line feed", columns)
@@ -105,7 +105,8 @@ func TestUrHarnessConsoleGuideReflowsInReadingOrder(t *testing.T) {
 			remaining := strings.Join(strings.Fields(wideRow), " ")
 			for remaining != "" {
 				row := nextRow()
-				rest, found := strings.CutPrefix(remaining, row)
+				// two spaces part a topic from its explanation and that from its place
+				rest, found := strings.CutPrefix(remaining, strings.Join(strings.Fields(row), " "))
 				if row == "" || !found || strings.TrimSpace(row) != row || (rest != "" && rest[0] != ' ') {
 					t.Fatalf("at %d columns row %q does not continue %q", columns, row, remaining)
 				}
@@ -116,7 +117,7 @@ func TestUrHarnessConsoleGuideReflowsInReadingOrder(t *testing.T) {
 			t.Fatalf("at %d columns got extra rows %q", columns, rows)
 		}
 		for _, unit := range []string{
-			"Model › Add a mentor", "Harness, Agents, @name", "↓ pills",
+			"Model › Add a mentor", "Harness, Agents, @name", "Your yes comes first", "Your files", "Your own commands", "↓ pills",
 			"Esc prompt", "Ctrl-C clear", "Ctrl-R search", "Ctrl-D leave",
 		} {
 			if !strings.Contains(document, unit) {
@@ -125,6 +126,50 @@ func TestUrHarnessConsoleGuideReflowsInReadingOrder(t *testing.T) {
 		}
 		if strings.Count(document, "built in") != 3 {
 			t.Fatalf("at %d columns split a built-in destination or topic", columns)
+		}
+	}
+}
+
+// The welcome tells how to work with tools: what to ask for, what waits for a yes, where the files are, how to run a
+// command oneself and where help is, each row whole at the 120 columns of a wide terminal. The short one says it in a line.
+func TestUrHarnessConsoleGuideTellsHowToWorkWithTools(t *testing.T) {
+	_, tools, found := strings.Cut(urHarnessConsoleFullGuide, "\nSay what you want done, and your agent picks the tools\n\n")
+	tools, _, closed := strings.Cut(tools, "\n\n")
+	rows := strings.Split(tools, "\n")
+	if !found || !closed || len(rows) != 5 {
+		t.Fatalf("the tools have the rows %q", rows)
+	}
+	for i, want := range []string{"What did we spend", "Needs you", "/evs/house", "ur bash", "ur -h"} {
+		if columns := urHarnessConsoleColumns(rows[i]); !strings.Contains(rows[i], want) || 120 < columns {
+			t.Errorf("row %d has %d columns and no %q: %q", i, columns, want, rows[i])
+		}
+	}
+	short := strings.Split(strings.TrimSuffix(urHarnessConsoleShortGuide, "\n"), "\n")
+	if len(short) != 2 || !strings.HasSuffix(short[0], "/guide") {
+		t.Fatalf("the short welcome is %q", short)
+	}
+	for _, row := range short {
+		if columns := urHarnessConsoleColumns(row); 80 < columns {
+			t.Errorf("a short row has %d columns: %q", columns, row)
+		}
+	}
+}
+
+// /guide shows the welcome in the session's text at the terminal's own width, whatever console.guide says.
+func TestUrHarnessConsoleGuideShowsAgainAtTheWidth(t *testing.T) {
+	for _, columns := range []int{40, 80, 120, 160} {
+		transcript := &urHarnessConsoleTranscript{data: make([]byte, 0, 8192)}
+		view := &urHarnessView{agent: &sidecar.HarnessAgentReply{}, renderer: sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: transcript})}
+		screen := &urHarnessLiveScreen{view: view, settings: defaultUrHarnessConsoleSettings(), shortGuide: true, transcript: transcript}
+		first := strings.Join(screen.layout(urHarnessConsoleSize{columns: columns, rows: 64}).rows, "\n")
+		if !strings.Contains(first, "it asks before it mails someone new") && columns != 40 || strings.Contains(first, "Mix and match models") {
+			t.Errorf("at %d columns the short welcome is %q", columns, first)
+		}
+		if err := screen.submit(t.Context(), "/guide"); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(transcript.data); got != "\n"+urHarnessConsoleGuideDocument(columns) {
+			t.Errorf("at %d columns /guide wrote %q", columns, got)
 		}
 	}
 }
@@ -142,7 +187,7 @@ func TestUrHarnessConsoleGuideOpensWithOneWelcome(t *testing.T) {
 		if want := urHarnessConsoleGuideDocument(columns) + suffix; document != want {
 			t.Fatalf("at %d columns got transcript %q, want %q", columns, document, want)
 		}
-		layout := view.frame.layout(urHarnessConsoleSize{columns: columns, rows: 48}, document)
+		layout := view.frame.layout(urHarnessConsoleSize{columns: columns, rows: 64}, document)
 		visible := strings.Join(layout.rows[:layout.cursorRow-1], "\n")
 		if !strings.HasSuffix(visible, strings.TrimSuffix(document, "\n")) {
 			t.Fatalf("at %d columns the full transcript is absent from %q", columns, visible)
@@ -170,7 +215,7 @@ func TestUrHarnessConsoleGuideOpensWithOneWelcome(t *testing.T) {
 	setup.input.checkIntents(t)
 }
 
-// A short frame shows a suffix while the underlying document retains all five topics.
+// A short frame shows a suffix while the underlying document retains every topic.
 func TestUrHarnessConsoleGuideKeepsDocumentBeyondViewport(t *testing.T) {
 	const columns = 32
 	setup := newTestUrHarnessConsoleGuide("", 0)
@@ -183,6 +228,7 @@ func TestUrHarnessConsoleGuideKeepsDocumentBeyondViewport(t *testing.T) {
 	}
 	for _, topic := range []string{
 		"Mentor", "Focus on delivery", "Mix and match models", "Coordinate across harnesses", "Private tools, built in",
+		"Just ask", "Your yes comes first", "Your files", "Your own commands", "Tools and help",
 	} {
 		if !strings.Contains(document, topic) {
 			t.Fatalf("the underlying document lost %q", topic)

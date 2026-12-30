@@ -1131,6 +1131,8 @@ repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
+A prompt on `ur harness`'s command line (CO-257, DESIGN-COMPUTE.md §7.11) adds BOT-15, the repository's own Go tests too.
+
 Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. They need the real apps, so 10.7's
 leg-runs and hours don't count them either.
 
@@ -1441,8 +1443,9 @@ parentheses.
 | [BOT-10](#bot-10) | Done means checked | P0 | M11; retries at M13a, enclaves at M14 | stack (ScriptedModel, fake engine); live (one cheap model in an enclave) |
 | [BOT-11](#bot-11) | A stronger mentor, paired in one tap | P1 | M12a | stack (ScriptedModel as agent and as mentor, hosted); live (one cheap model with one strong mentor) |
 | [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, strong harness) |
-| [BOT-13](#bot-13) | Type `ur`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [BOT-13](#bot-13) | Type `ur harness`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
 | [BOT-14](#bot-14) | The agent asks when a choice is yours, and says what it understood | P1 | M11 | stack (ScriptedModel) |
+| [BOT-15](#bot-15) | One prompt on the command line, and its answer | P1 | M11 | package tests |
 
 **ENC.** Enclaves and machines in my own cloud
 
@@ -2450,7 +2453,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-13](#himp-13), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-18](#cache-18) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-10](#irev-10) |
 | CO-60 | Say why pairing a stronger mentor pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
-| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
+| CO-61 | `ur harness` opens the console (CO-257): session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9), [PICK-13](#pick-13) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
@@ -2606,6 +2609,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
 | CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
+| CO-257 | The console tells how to work with tools, and `ur harness` answers a prompt | [BOT-13](#bot-13), [BOT-15](#bot-15) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -7172,26 +7176,27 @@ evs, gkm; outside: ScriptedModel.
 
 <a id="bot-13"></a>
 
-##### BOT-13. Type `ur`, and every key does one thing
+##### BOT-13. Type `ur harness`, and every key does one thing
 
-*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, UI-32, UI-34, UI-35, UI-36*
+*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, CO-257, UI-32, UI-34, UI-35, UI-36*
 
-A person types `ur` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
+A person types `ur harness` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
 always goes to the prompt, Ctrl-C always clears it, a run stops only from the Stop pill, and leaving keeps the agents
 working.
 
 **Who:** sam (a laptop's terminal), an agent on a scripted model with a long task, three earlier prompts in Sam's
 record from his phone.
 
-1. Sam types `ur`. The console opens on Sam's session with "Get more from your AI" and its five lines, and the pills
-   under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
+1. Sam types `ur harness`. The console opens on Sam's session with "Get more from your AI" and its five lines, then
+   "Say what you want done, and your agent picks the tools" and its five: what to ask for, what waits for his yes,
+   `/evs`, how to run a command himself and where help is. The pills are under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
    brings back the draft. Ctrl-R finds a prompt by a word, and Enter puts it in the prompt.
 2. Sam sends a long task. While it runs, Escape and Ctrl-C at an empty prompt stop nothing; Down moves to the pills,
    where Stop has appeared; Escape goes back to the prompt. Sam opens Model, then Agents: each takes over the screen,
    and Escape returns to the prompt each time.
 3. Sam types half a prompt and presses Ctrl-C: the prompt is empty, and the run goes on. Down, Stop, Enter: the run
    stops. Sam starts another and presses Ctrl-D: the console closes, and the agent keeps working in the daemon. Sam
-   types `ur` again: the session is as it was, the hint says one agent is still working, and the draft is back.
+   types `ur harness` again: the session is as it was, the hint says one agent is still working, and the draft is back.
 
 **Holds**
 
@@ -7201,8 +7206,9 @@ record from his phone.
   never shows.
 - Untrusted text reaches the screen with its control characters removed, as the line renderer's does.
 
-**Also:** `ur` with stdin that isn't a terminal speaks MCP. `ur --plain` gives the line renderer. A request that waits
-shows the Needs you pill, whose takeover answers it where its rule allows. `/guide` shows the welcome again.
+**Also:** `ur` alone prints help, with a terminal and without one, and `ur mcp` speaks MCP (CO-257). `ur harness --plain`
+gives the line renderer. A request that waits shows the Needs you pill, whose takeover answers it where its rule allows.
+`/guide` shows the welcome again, whole at 40, 80 and 120 columns, and `console.guide` set to `short` makes it two lines.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, Abort, AddListener); CLI: `ur`, `ur harness`, `ur --help`;
 services: evs, api, compute; outside: ScriptedModel, a pseudo-terminal.
@@ -7255,6 +7261,16 @@ any write until Dana taps Go.
 `ur harness instructions`; services: evs, api, compute; outside: ScriptedModel.
 
 *In* `user_bot_intent_test.go`, `TestE2eUserBot14`. *Builds on* DESIGN-COMPUTE §33; DESIGN-UI.md T32 to T34.
+
+<a id="bot-15"></a>
+
+##### BOT-15. One prompt on the command line, and its answer
+
+*P1 · M11 · package tests · from CO-257; DESIGN-COMPUTE §7.11*
+
+**It holds when** — Dana types `ur harness "add up what we spent on the garden in May"` and the sum alone is on stdout. The same holds of `-c`, of words without quotes, of a file or a pipe as the prompt, and of a pipe beside one, whose text reaches the model fenced and taints the run. `--agent` goes on in the first prompt's session. The statuses are 0, 1, 2, 4 and 130, and what the agent does meanwhile is on stderr, where that is a terminal. An approval is asked at Dana's terminal, and the agent goes on with her yes. Without a terminal nothing is approved: stderr says what waits and with which commands it goes on. Ctrl-C stops the run and says how to go on. A prompt is Dana's own words where she typed it, or said so when her terminal asked. From a script without her yes it isn't sent, and without a terminal, on one that nobody looks at, or under a harness it is an unknown run's. "rnus" starts nothing and names `runs`
+
+*In* cli/cmd_harness_prompt_test.go: `TestUrHarnessAnswersAPrompt`, `TestUrHarnessPromptIsThePersonsOnlyFromTheirTerminal`, `TestUrHarnessPromptStatus`, `TestUrHarnessPromptWrongUse`, `TestUrHarnessPromptKeepsItsStreamsApart`, `TestUrHarnessPromptWaitsForAYes`, `TestUrHarnessPromptAsksAtTheTerminal`, `TestUrHarnessPromptGoesOnInItsSession`, `TestUrHarnessPromptStopsAtCtrlC`, `TestUrHarnessReadsAPipe`, `TestUrHarnessWordsAreToldApart`, `TestUrHarnessPromptElsewhereIsThePersonsAlone`. *In* cli/cmd_harness_typed_unix_test.go: `TestUrTypedHereTellsAShellFromAScript`. *In* cli/daemon_harness_prompt_test.go: `TestDaemonHarnessAnswersPromptsOfUrHarness`. *In* harness_prompt_material_test.go: `TestHarnessPromptMaterialIsNeverAnOrder`, `TestHarnessSteerTakesNoMaterial`. *In* harness_daemon_test.go: `TestUrHarnessHarnessAncestorInputTaints`.
 
 #### ENC. Enclaves and machines in my own cloud
 

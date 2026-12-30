@@ -173,12 +173,12 @@ func TestUrHarnessConsoleScrollbackKeepsGuidePositionOnResize(t *testing.T) {
 	var position urHarnessConsoleScrollbackPosition
 	for range len(document.rows(size.columns)) {
 		setup.feed(testUrHarnessConsolePageUp)
-		if setup.layout().rows[0] == "machines and harnesses." {
+		if setup.layout().rows[0] == "other machines and harnesses." {
 			position = setup.scrollback.anchor
 			break
 		}
 	}
-	if want := strings.Index(urHarnessConsoleFullGuide, "machines and harnesses."); position.offset != want {
+	if want := strings.Index(urHarnessConsoleFullGuide, "other machines and harnesses."); position.offset != want {
 		t.Fatalf("guide anchor %+v, want signed byte offset %d", position, want)
 	}
 	setup.size.columns = 80
@@ -189,7 +189,7 @@ func TestUrHarnessConsoleScrollbackKeepsGuidePositionOnResize(t *testing.T) {
 		t.Fatal("resize moved the original guide position")
 	}
 	setup.size = size
-	if row := setup.layout().rows[0]; row != "machines and harnesses." {
+	if row := setup.layout().rows[0]; row != "other machines and harnesses." {
 		t.Fatalf("resize back lost the earlier guide row: %q", row)
 	}
 	setup.input.checkIntents(t)
@@ -262,13 +262,13 @@ func TestUrHarnessConsoleScrollbackKeepsPositionWithoutMovableRows(t *testing.T)
 	setup.feed(testUrHarnessConsolePageUp)
 	before := setup.layout()
 	position := setup.scrollback
-	for _, rows := range []int{2, 48} {
+	for _, rows := range []int{2, 64} {
 		setup.size.rows = rows
 		layout := setup.layout()
 		if rows == 2 && layout.transcriptRows != 0 {
 			t.Fatalf("at %d rows transcript height is %d", rows, layout.transcriptRows)
 		}
-		if rows == 48 && layout.transcriptRows < len(document.rows(size.columns)) {
+		if rows == 64 && layout.transcriptRows < len(document.rows(size.columns)) {
 			t.Fatal("the tall frame did not fit the full guide")
 		}
 		setup.feed(testUrHarnessConsolePageUp + testUrHarnessConsolePageDown)

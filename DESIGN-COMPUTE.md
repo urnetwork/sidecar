@@ -268,6 +268,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
 | CO-254 | "I think the `ur bash` tool `ifconfig` should show the ur tunnel configuration" (2026-12-29) | §61.4; SHL-17 |
+| CO-257 | "the `ur ...` tool needs detailed help with passing the `-h` of `--?` flags. each subcommand should have its own help, e.g. `ur git -h` . Teh top level `ur` without args not in tty mode should print help. in tty mode it should run the tty harness, and the tty harness should have an intro message that explains how to use tools."; "`ur bash` also in tty should have an intro message"; "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp"; and the last, which stands where they differ, "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help. `ur harness` should also eval a prompt when given similar to how 1ur bash` can eval a command" (2026-12-29) | §7.11; BOT-13, BOT-15 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -3547,7 +3548,7 @@ record     each command enters the receiving run's record with its origin, and e
 
 ### 7.11 The console
 
-**The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur` with no arguments on a terminal, and `ur harness [--agent <name>] [--model <name>] [--enclave <name>]`, open the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. Bare `ur` whose stdin is not a terminal still speaks MCP (owner decision 57), `ur --help` prints help, and `--plain` keeps the line renderer below, for screen readers, pipes and logs.
+**The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur harness [--agent <name>] [--model <name>] [--enclave <name>]` on a terminal opens the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. `ur harness --plain` keeps the line renderer below, for screen readers, pipes and logs. Plain `ur` opened the console too until 2026-12-29. It prints help alone now, with a terminal and without one, and only `ur mcp` speaks MCP (CO-257, which changes owner decision 57 and CO-61).
 
 **A run budget (QD-1805).** `ur harness --run-budget=<usd>` sends `run_budget_usd` to `harness.agent` for a new agent, as a positive amount in whole cents. With this option the CLI uses the line view unless asked for JSON. A request for an open agent with the same budget attaches. Refuse attachment if the amount differs. Changing its budget requires kind 21 (§9.11).
 
@@ -3561,7 +3562,7 @@ From top to bottom it shows the session's text, the run rendered as the line ren
 | Left, Right | move the cursor in the prompt; move between pills |
 | Enter | does what has focus: sends the prompt, opens a pill, chooses in a takeover |
 | Ctrl-R | searches prompt history |
-| Ctrl-D | leaves the console; agents keep running, the draft is kept, and the next `ur` comes back to the session |
+| Ctrl-D | leaves the console; agents keep running, the draft is kept, and the next `ur harness` comes back to the session |
 | PgUp, PgDn | scroll the session text |
 | Tab | completes a slash command, an agent's name or a path in the prompt |
 | Alt-Enter | starts a new line in the prompt |
@@ -3575,7 +3576,7 @@ No key stops a run: the Stop pill does (DESIGN-UI.md Q-UI-108). No key changes m
 
 **While a run goes.** Enter steers it (§7.4's `Steer`), and the hint line shows the steer queued. A `ui_request` (§7.6), a disclosure or the model-failure offer (§7.4) takes over the screen as a pill does; Escape leaves it unanswered, and it waits under Needs you.
 
-**The welcome** (CO-62). When the console opens, the session's text starts with a guide to getting more from the model, each line naming where to use it:
+**The welcome** (CO-62, CO-257). When the console opens, the session's text starts with a guide to getting more from the model, and under it how to work with tools, each line naming where to use it:
 
 ```text
 Get more from your AI
@@ -3586,10 +3587,36 @@ Get more from your AI
   Coordinate across harnesses Hand work to agents on your other machines and harnesses.                      Harness, Agents, @name
   Private tools, built in     Encrypted files, mail and calendar your agents use, at no extra charge.        built in
 
+Say what you want done, and your agent picks the tools
+
+  Just ask                    "What did we spend on the garden in May?", "Tell Dana that Friday works"       here
+  Your yes comes first        when it mails someone new, publishes or buys. It looks things up by itself.    Needs you
+  Your files                  are under /evs, such as /evs/house. It edits them, and old versions stay.      /open
+  Your own commands           run in another terminal: ur bash "ls /evs/house", or ur bash for a shell.      ur bash
+  Tools and help              ur -h lists every command. Your agent knows its own: ask what it can do.       /help
+
 ↓ pills · Esc prompt · Ctrl-C clear · Ctrl-R search · Ctrl-D leave · /guide
 ```
 
-`/guide` shows it again. The harness config's `console.guide`, `full` by default, makes it one line when set to `short`.
+`/guide` shows it again, at the terminal's width. The harness config's `console.guide`, `full` by default, makes it two lines when set to `short`: the title with `/guide`, and "Say what you want done · it asks before it mails someone new, publishes or buys".
+
+**A prompt on the command line** (CO-257). `ur harness` with a prompt runs it and ends, as `ur bash` does with a script:
+
+```text
+ur harness "add up what we spent on the garden in May"
+ur harness -c "ls"                              a prompt that reads like a command of ur harness
+ur harness < question.md                        the prompt from a file or a pipe; ur harness - says so
+cat may.csv | ur harness "add these up"         the prompt, and what is on the pipe as material for it
+```
+
+- **The words.** A first word that is one of `ur harness`'s commands is that command. Any other text is a prompt, and words without quotes are one. A word that is a slip of the hand away from a command starts nothing and names the command.
+- **The session.** Each prompt has a session of its own, which the console lists. `--agent=<name>` goes on in that one, so a second prompt can follow the first. A session that still works on another prompt is left alone, and `ur` says so. `--model`, `--task`, `--run-budget`, `--plan`, `--network`, `--enclave` and `--device` mean what they do without a prompt.
+- **The streams.** Stdout has the answer alone: what the agent says as a turn ends by itself. Stderr has a line for each thing that the agent does meanwhile, only where it is a terminal, and what went wrong. `--json` writes the run's events to stdout instead. `--plain` stays the line view of a session.
+- **Questions.** They are asked at the person's terminal (`/dev/tty`), an approval as `ur approve` asks it, and the agent goes on with the answer. Without a terminal nothing is approved: `ur` prints the answer so far, says on stderr what waits, the command that gives it and the one that goes on, and ends with status 4.
+- **The status.** 0 when the work is done, 1 when it failed or stopped at a limit, 2 for a wrong use, 4 when something waits for the person, and 130 for Ctrl-C, which stops the run and says how to go on.
+- **Whose words** (7.10's origin). A prompt is the person's where they typed it: their shell started `ur` as a job of its own, with the prompt among its arguments. One that a script or an installer gives at the person's terminal is shown there and asked about, and nothing is sent without a yes. Without a terminal, on a terminal that none of `ur`'s streams is, and under a harness, it is an unknown run's. On Windows nothing tells the first two apart, so `ur` always asks.
+- **What is on standard input** is an unknown run's text, whoever wrote the prompt beside it: `harness.prompt`'s `material` taints the run before the model reads it, and reaches the model after the prompt, between untrusted-data markers. It is text of at most 256 KiB.
+- **Elsewhere.** With `--enclave` or `--device` the prompt goes to the session there that the person names or chooses, or starts a new one. It has to be the person's own words, with nothing on standard input.
 
 `/redact` redacts a string from the person's history and the screens (§37.12): alone, it opens a masked field (DESIGN-UI.md CN10); with a string after it, it redraws the prompt's line without it; neither is ever kept in the prompt history or the record. Once a redaction is done, the console redraws its alternate screen from the redacted history, never sending ESC[3J, and the result names what the terminal's main screen and other programs keep (§37.11). A run's human-only prompt opens as a takeover with a masked field (§37.15; DESIGN-UI.md CN11).
 
@@ -29344,6 +29371,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | being built, 2026-12-29 |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | being built, 2026-12-29 |
 | CO-254 | `ifconfig` shows ur's tunnel, and nothing of the computer's own network; e.g. Dana can't reach her other laptop, runs `ur bash ifconfig`, and reads that the tunnel is down and that `ur tun` brings it up | §61.4; SHL-17 | supported |
+| CO-257 | the console tells how to work with tools, and `ur harness` answers one prompt; e.g. Dana types `cat may.csv \| ur harness "add these up"`, and the sum alone comes back, ready for the next command | §7.11; BOT-13, BOT-15 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

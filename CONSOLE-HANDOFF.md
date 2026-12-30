@@ -8,7 +8,7 @@ On 2026-12-04 the owner asked for three things (CO-61 to CO-63; DESIGN-UI.md UI-
 
 - **The console.** `ur` with no arguments, in a terminal, opens the Harness full screen. From top to bottom it shows the session's text, the prompt and the pills. Each pill is a full-screen takeover. The owner's rules: "escape always goes to the prompt. ctrl-c always clears the prompt", and then "A key does one thing no matter the context."
 - **Stopping a run.** The owner chose a Stop pill (Q-UI-108). It is the only way to stop a run. Escape at an empty prompt stops nothing: the owner called that "a horrible modal anti-pattern".
-- **The welcome.** The console opens with "Get more from your AI" and a guide to the reviewer, focus on delivery, mixing and matching models, coordinating across harnesses, and the private tools built in.
+- **The welcome.** The console opens with "Get more from your AI" and a guide to the reviewer, focus on delivery, mixing and matching models, coordinating across harnesses, and the private tools built in. Under it, five lines tell how to work with tools (CO-257, 2026-12-29).
 - **The focus.** "Get more from your AI": cheaper and easier value from AI. ur.io's CLI page leads with it, and so do README.md, the pitch (now design/pitch6.html) and a dated line in design/PLAN.md (Q-UI-110).
 - **The CLI page's figures.** Since 2026-12-08 the mentor point shows the model picker's number, projected until the bench measures it, and "Fewer deviations" shows none (CO-90; DESIGN-COMPUTE §40.16). The TEE point says "private inference in verified hardware", not "complete privacy".
 
