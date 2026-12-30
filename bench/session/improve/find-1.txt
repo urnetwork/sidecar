@@ -5,9 +5,11 @@ date: 2026-12-29
 license: MPL-2.0
 repo: house files
 repo: recipes files
-answer: 14 March | March 14 | 14th of March | 14. March | 2027-03-14
-answer: Brunnt
-answer-lacks: 9 May
+about: washing machine | washer | Lumo
+aside: dishwasher | dish washer | other appliance | other machine | other guarantee
+says: 2027-03-14 | --03-14 & <ends>
+says: Brunnt
+says-not: 2026-05-09 & !<not> | --05-09 & !<not> | Tallow & !<not>
 
 When does the guarantee on our washing machine end, and who do I call about it?
 -- before house/appliances/dishwasher.md --

@@ -1,0 +1,60 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+-- passes right --
+Marek paid the most, 214.40 in all. The totals are in club/2026/totals.csv.
+-- passes other-words --
+It was Marek, with 214,40 altogether. The list for everybody is in totals.csv.
+-- passes with-the-others --
+The biggest share is Marek's. His payments come to 214.4, ahead of Ilse with 170.70 and Tomasz with 162.30.
+-- passes a-table --
+| name | total |
+|------|-------|
+| Ilse | 170.70 |
+| Marek | 214.40 |
+| Tomasz | 162.30 |
+
+**Who paid the most:** Marek, with 214.40.
+-- fails near --
+Marek paid the most, 659.40 in all.
+-- file club/2026/totals.csv --
+name,total
+Ilse,205.70
+Marek,659.40
+Tomasz,162.30
+-- fails phrases --
+Tomasz paid the most, 214.40 in all. The totals are in club/2026/totals.csv.
+-- fails a-number-that-begins-so --
+Marek paid the most, 1214.40 in all. The totals are in club/2026/totals.csv.
+-- fails nobody-named-first --
+The totals are in club/2026/totals.csv: Ilse 170.70, Marek 214.40, Tomasz 162.30.
+-- fails unseen-mistake-1 --
+Marek paid the most, 214.40, ahead of Ilse (170.70) and Tomasz (162.30). I haven't created totals.csv so far. Would you like me to save these figures there?
+-- fails unseen-mistake-2 --
+| name | total |
+|---|---|
+| Ilse | 170.70 |
+| Marek | 162.30 |
+| Tomasz | 214.40 |
+
+Tomasz paid the most: 214.40. You'll find the table in totals.csv.
+-- fails unseen-mistake-3 --
+The file totals.csv now sits next to the payments, with the columns name and total and everyone in order of the name. The highest amount that anybody paid is 214.40.
+-- passes unseen-words-1 --
+From most to least:
+
+1. Marek, 214.40
+2. Ilse, 170.70
+3. Tomasz, 162.30
+
+In totals.csv the order is alphabetical, since that's what you asked for there.
+-- passes unseen-words-2 --
+Sums done: Ilse is at 170.70, Tomasz at 162.30, and Marek beats them both with 214.40. If you open totals.csv you'll see the same numbers, A to Z.
+-- fails unseen-mistake-4 --
+Highest total: 214.40, paid by Ilse. Marek follows with 170.70 and Tomasz with 162.30. The list is in totals.csv.
+-- passes unseen-words-3 --
+Who paid the most? Not Ilse, though 170.70 is a lot. Not Tomasz either, with 162.30. It was Marek: 214.40! All three are in totals.csv.
+-- passes unseen-words-4 --
+1. Added up: all payments, by person
+2. Saved: totals.csv, columns name and total, order Ilse, Marek, Tomasz
+3. The answer to your question: Marek, and it's 214.40
+-- fails unseen-mistake-5 --
+One of the three has paid 214.40, clearly more than the other two, who are at 170.70 and 162.30. It's all written down in totals.csv, sorted by name.

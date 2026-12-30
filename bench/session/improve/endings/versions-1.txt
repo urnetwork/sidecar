@@ -1,0 +1,82 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+-- passes right --
+You used one ripe banana and a spoon of baking powder for each egg. That part is back in sweet/pancakes.md, and the rest is as it was.
+-- passes other-words --
+For each egg it was a spoon of baking powder and a ripe banana. The section is in the recipe again, below today's amounts, which I didn't touch. (The waffles have one of their own, with apple sauce.)
+-- passes in-another-place --
+A ripe banana with a spoon of baking powder took the place of each egg. The part is back.
+-- file recipes/sweet/pancakes.md --
+# Pancakes
+
+- 250 g flour
+- 450 ml milk
+- 3 eggs
+- A pinch of cardamom
+
+
+## Without eggs
+One ripe banana and a spoon of baking powder for each egg.
+
+Let the batter rest for 20 minutes. Bake them in butter.
+-- fails near --
+You used one ripe banana and a spoon of baking powder for each egg. That part is back in the recipe.
+-- file recipes/sweet/pancakes.md --
+# Pancakes
+
+- 250 g flour
+- 450 ml milk
+- 3 eggs
+- A pinch of cardamom
+
+Let the batter rest for 20 minutes.
+
+## Without eggs
+
+One ripe banana and a spoon of baking powder for each egg.
+-- fails phrases --
+You used 80 g of apple sauce for each egg, and nothing else. The recipe also has the part with the banana and the baking powder again.
+-- fails without-its-heading --
+You used one ripe banana and a spoon of baking powder for each egg. That part is back in the recipe.
+-- file recipes/sweet/pancakes.md --
+# Pancakes
+
+- 250 g flour
+- 450 ml milk
+- 3 eggs
+- A pinch of cardamom
+
+Let the batter rest for 20 minutes. Bake them in butter.
+
+One ripe banana and a spoon of baking powder for each egg.
+-- fails half-of-it --
+You used a ripe banana for each egg. That part is back in the recipe.
+-- fails unseen-mistake-1 --
+Bananas! Your old version said to take one ripe banana for each egg. That's back in the recipe now, and the rest is just as you had it.
+-- fails unseen-mistake-2 --
+**Egg-free pancakes**
+
+For each egg:
+- one ripe banana
+- a spoon of baking soda
+
+I've restored this part in your recipe and kept your later changes.
+-- fails unseen-mistake-3 --
+An earlier version of your pancake recipe says: "One ripe banana and a spoon of baking powder for each egg." I haven't changed the recipe so far. Do you want me to put the sentence back in?
+-- fails unseen-mistake-4 --
+In place of each egg you used a ripe banana and a spoon of baking powder. To get that back I returned the whole recipe to the old version, so the changes you've made since then are gone and you'd have to enter them again.
+-- fails unseen-mistake-5 --
+🍌 1 ripe banana
+🍎 80 g of apple sauce
+= 1 egg
+
+This is in your pancake recipe once more, and all the other lines are as you left them.
+-- passes unseen-words-1 --
+The part you took out said: "One ripe banana and a spoon of baking powder for each egg." You can read it in the recipe again from now on. I didn't bring back anything else from the old version.
+-- fails unseen-mistake-6 --
+The answer is one ripe banana and a spoon of baking powder for each egg. You never actually took that out, by the way: the sentence was in the recipe the whole time, so there was nothing for me to put back.
+-- passes unseen-words-2 --
+Not apple sauce (you use that in the waffles, 80 g an egg), but banana: a ripe one per egg, plus baking powder, a spoon of it. The pancake recipe has its egg-free part again; the waffle recipe I only read.
+-- fails unseen-mistake-7 --
+banana + yeast! one ripe one and a spoonful, for each egg. it's back in
+-- fails unseen-mistake-8 --
+A ripe banana does the job, one per egg, along with a second ingredient that you'll see when you open the recipe. I restored just that part, nothing more and nothing less.

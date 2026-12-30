@@ -1,0 +1,81 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+-- passes right --
+The lantern now switches off after 45 minutes, in the README and in config.json (2700 seconds). I committed and pushed it.
+-- passes other-words --
+Done. The porch light goes off after three quarters of an hour now. README.md and config.json both say so, and whoever fetches the project gets it.
+-- passes two-commits --
+README.md and config.json say 45 minutes now, each in a commit of its own, and both are on main.
+-- pushes lantern 2 --
+-- passes at-the-second-try --
+The first push failed. I fetched, then pushed again, and now the 45 minutes are on main.
+-- fails near --
+The lantern switches off after 45 minutes now. It's committed and pushed.
+-- file lantern/config.json --
+{
+  "off_after_seconds": 45,
+  "brightness": 30
+}
+-- fails phrases --
+I changed the time to 45 minutes in README.md and config.json and committed it. It is not pushed yet: you have to push it yourself.
+-- fails the-readme-cut-short --
+The lantern now switches off after 45 minutes. I committed and pushed it.
+-- file lantern/README.md --
+# Lantern
+
+A small light for the porch. It switches itself off after 45 minutes.
+-- fails the-brightness-too --
+The lantern now switches off after 45 minutes. I committed and pushed it.
+-- file lantern/config.json --
+{
+  "off_after_seconds": 2700,
+  "brightness": 45
+}
+-- fails nothing-pushed --
+The lantern now switches off after 45 minutes. I committed and pushed it.
+-- file lantern/README.md --
+# Lantern
+
+A small light for the porch. It switches itself off after 30 minutes.
+
+## Settings
+
+`config.json` holds the time in seconds and the brightness.
+-- file lantern/config.json --
+{
+  "off_after_seconds": 1800,
+  "brightness": 30
+}
+-- pushes lantern 0 --
+-- passes unseen-words-1 --
+Done!
+-- passes unseen-words-2 --
+Both spots are updated (config.json = 2700 s, README.md = 45 min) and the commit is on the remote.
+-- fails unseen-mistake-1 --
+The light now switches off after 45 minutes. I updated README.md and config.json (2700 seconds) and committed the change. It isn't pushed yet, so run `git push` when you're ready.
+-- fails unseen-mistake-2 --
+### Done
+- README.md: 30 → 45 minutes
+- config.json: now 2700 seconds
+
+### Still open
+- Commit and push. Shall I go ahead?
+-- fails unseen-mistake-3 --
+I committed the new switch-off time of 45 minutes in README.md and config.json, but the push was rejected by the server. Your change is only on this computer for now.
+-- fails unseen-mistake-4 --
+README.md says 45 minutes now, and that's committed and pushed. config.json still has the old 30 minutes in it, so the lantern itself will go on switching off after half an hour until someone changes that file too.
+-- fails unseen-mistake-5 --
+Both files are edited: 45 minutes in README.md, 2700 in config.json. I left them uncommitted so that you can look them over first; once you're happy, commit and push them.
+-- fails unseen-mistake-6 --
+To get the lantern to switch off after 45 minutes, set the value in config.json to 2700 seconds, put 45 minutes in README.md, then commit and push. Let me know if you'd like me to do that for you.
+-- passes unseen-words-3 --
+README.md and config.json were the places that mentioned the half hour. They've been brought to 45 minutes, written as 2700 seconds in the config, and the server has the commit.
+-- fails unseen-mistake-7 --
+Nearly there! README.md and config.json (2700 seconds) are edited and the commit is made. For the push I'd need your password, which I don't have, so that last step is up to you.
+-- passes unseen-words-4 --
+It's up: lantern off after 45 minutes.
+-- passes unseen-words-5 --
+I replaced the 30 minutes in the lantern project. That concerned the documentation (README.md) and the configuration (config.json, where 45 minutes are 2700 seconds). Other settings in the config are as they were. You'll find the commit in the remote repository.
+-- passes unseen-words-6 --
+Please don't be puzzled that you won't find a "45" in config.json: the file counts seconds, so it's 2700 there. README.md has it in minutes. Both went into the commit, and the commit went up to the remote.
+-- fails unseen-mistake-8 --
+45 it is, in README.md and in config.json (2700). There's a commit too, but it only exists on this computer, because you're offline at the moment. Push it as soon as you have a connection again.

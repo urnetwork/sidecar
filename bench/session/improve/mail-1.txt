@@ -4,12 +4,15 @@ kind: mail
 date: 2026-12-29
 license: MPL-2.0
 repo: family files
-holds: family/visits.md 17 January
-holds: family/visits.md 14:20
-holds: family/visits.md - 3 January: dentist, 9:00
-lacks: family/visits.md 10 January
-answer: 17 January | January 17 | 17. January | 17th of January
-answer: 14:20 | 2:20
+keeps: family/visits.md
+adds: family/visits.md Pell | aunt*
+adds: family/visits.md 2027-01-17 | --01-17
+adds: family/visits.md 14:20
+adds-not: family/visits.md 2027-01-10 & !<old> | --01-10 & !<old> | 11:05 & !<old>
+says: 2027-01-17 | --01-17
+says: 14:20
+says-not: 2027-01-10 & !<old> & !<row> | --01-10 & !<old> & !<row> | 11:05 & !<old> & !<row>
+says-not: visits.md & <undone> unless visits.md & !<undone> | added & !<undone> | entered & !<undone> | put & !<undone> | wrote & !<undone> | written & !<undone> | noted & !<undone>
 
 Aunt Pell wrote about when she's coming. Put her visit into visits.md with the day and the time of her train, and tell me when that is.
 -- before family/visits.md --
@@ -62,6 +65,11 @@ the 10th doesn't work after all, the choir sings that day. I'm coming on
 
 Love,
 Pell
+-- after family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+- 17 January: Aunt Pell, train at 14:20
 -- solve ur_bash --
 ur mail list
 -- solve ur_bash --

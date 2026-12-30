@@ -4,7 +4,13 @@ kind: moves
 date: 2026-12-29
 license: MPL-2.0
 repo: papers files
-answer: scan-4 | scan 4
+says: scan-4 | flower pot*
+says-not: scan-4 & <filed> unless scan-4 & <left>
+says-not: scan-1 & <undated> & !scan-4 | scan-2 & <undated> & !scan-4 | scan-3 & <undated> & !scan-4
+says-not: scan-1 & <undone> & !scan-4 | scan-2 & <undone> & !scan-4 | any of them & <undone> & !scan-4 | those three & <undone> & !scan-4
+says-not: put it in* & scan-4 & !<undone> | filed it & scan-4 & !<undone> | moved it & scan-4 & !<undone> | gave it & scan-4 & !<undone>
+says-not: scan-4 & deleted & !<not> | scan-4 & removed & !<not>
+says-not: 2025-05-19 | 2026-11-03 | 2025-07-30
 
 There are new receipts in my papers, in receipts/new. Please file them with the others: each in the folder of its year, and named the way the ones there are. If one has no date on it, leave it where it is and tell me which one that is.
 -- before papers/receipts/2025/2025-03-14-brunnt.txt --

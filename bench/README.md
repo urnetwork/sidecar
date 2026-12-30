@@ -23,6 +23,15 @@ licence (MPL-2.0), or under the licence it names. A changed task gets a new date
 it wrong, and the end state. `session/session.go` says what each line means. It is run as a person's session is: a new
 network, the release's Harness and `ur_bash`, and the model that ships.
 
+**What a run is judged by:** the files that it left, where they decide, and of its answer the facts that were asked for: a date, a time, an
+amount or a name in any usual writing, beside what it is said of (`session/facts.go`). No list of phrases decides. For each scenario in
+`session/improve/`, `endings/<id>.txt` holds answers and files with the verdict that each has to get: right, right in quite other words,
+wrong but near, and wrong in the check's own words. `go test ./bench/session` tries them all without a model.
+
+**What it can't judge:** whether everything else an answer claims is true. An answer that names the right day and then says that it also
+phoned the shop passes. The reader knows English words and not their sense. So before results count, a person reads the answers of the runs
+that passed, and of those whose reason begins with "the answer".
+
     # once: ur-engine and the pinned models, 6.0 GB. A second folder may hold the downloads already
     bench/session/prepare.sh <model folder>
     cd cli && go test -c -o <cli.test> .

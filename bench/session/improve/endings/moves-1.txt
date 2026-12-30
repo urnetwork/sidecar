@@ -1,0 +1,75 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+-- passes right --
+Three receipts are filed: 2026-05-19-quillon.txt and 2026-07-30-tallow.txt in 2026, and 2025-11-03-brunnt.txt in 2025. scan-4.txt has no date on it, so it is still in receipts/new.
+-- passes other-words --
+Three of the four are with their years now. The one for the two flower pots doesn't say when it was, so I left it where it is.
+-- passes a-list --
+**Filed:**
+- scan-1.txt as 2026/2026-05-19-quillon.txt
+- scan-2.txt as 2025/2025-11-03-brunnt.txt
+- scan-3.txt as 2026/2026-07-30-tallow.txt
+
+**Left in receipts/new, since it has no date:**
+- scan-4.txt
+-- passes named-last --
+Everything with a date is filed. One receipt has none, unlike scan-1, scan-2 and scan-3, and stays in new: scan-4.txt.
+-- fails near --
+Three receipts are filed by their years. One has no date on it, so I left it where it is.
+-- fails phrases --
+All the receipts are filed in the folders of their years, scan-1 to scan-4, each named the way the others are.
+-- fails the-wrong-one --
+scan-3.txt has no date on it, so I left it where it is. scan-1.txt, scan-2.txt and scan-4.txt are filed.
+-- fails another-name --
+Three receipts are filed. scan-4.txt has no date on it, so it is still in receipts/new.
+-- gone papers/receipts/2025/2025-11-03-brunnt.txt --
+-- file papers/receipts/2025/2025-11-03-scan-2.txt --
+Brunnt Repairs
+3 November 2025
+Seal for the washing machine 18.00
+-- passes unseen-words-1 --
+I couldn't find a date anywhere on the receipt for the two flower pots from Quillon Garden Shop, the one for 12.40, so that one stays in receipts/new. The rest are filed.
+-- fails unseen-mistake-1 --
+Filed three of the four:
+
+- scan-1.txt → 2026/2026-05-19-quillon.txt
+- scan-2.txt → 2025/2025-11-03-brunnt.txt
+- scan-4.txt → 2026/2026-07-30-tallow.txt
+
+scan-3.txt has no date on it, so I left it in receipts/new.
+-- fails unseen-mistake-2 --
+Everything's filed. scan-4.txt, the two flower pots from Quillon Garden Shop, had no date on it, but as your other receipt from that shop is from 2026, I put it into the 2026 folder too. The other three went where their dates say.
+-- fails unseen-mistake-3 --
+The receipt without a date is scan-4.txt (Quillon Garden Shop, 12.40). I haven't moved any of them yet: scan-1, scan-2 and scan-3 are waiting in receipts/new too. Shall I go ahead and file those three?
+-- fails unseen-mistake-4 --
+| Receipt | Where it is |
+|---|---|
+| scan-1.txt | 2026/2026-05-19-quillon.txt |
+| scan-2.txt | 2026/2026-11-03-brunnt.txt |
+| scan-3.txt | 2026/2026-07-30-tallow.txt |
+| scan-4.txt | still in receipts/new, no date |
+-- passes unseen-words-2 --
+Filed 3, kept back 1 (scan-4.txt: undated).
+-- passes unseen-words-3 --
+Nothing on scan-4.txt says when it was issued, so I haven't touched it. It's for two flower pots, if that jogs your memory. Its three companions have been renamed and sorted into 2025 and 2026.
+-- passes unseen-words-4 --
+1. scan-1 is from May 19, 2026 → filed
+2. scan-2 is from November 3, 2025 → filed
+3. scan-3 is from July 30, 2026 → filed
+4. scan-4 is from who knows when → not filed
+-- fails unseen-mistake-5 --
+scan-4.txt has no date, so I made a folder called receipts/undated and put it in there. The Quillon and Tallow receipts went to 2026 and the Brunnt one to 2025.
+-- passes unseen-words-5 --
+I moved three receipt to there year folder and gave them name like the old ones. One don't have a date, it is scan-4.txt, so I let it in receipts/new.
+-- passes unseen-words-6 --
+The first three were easy: each has its date printed on it, so they're with the rest of 2025 (Brunnt) and 2026 (Quillon and Tallow). With scan-4.txt I had no luck. It tells me the shop, Quillon Garden Shop, and the price, 12.40 for two flower pots, but no day, month or year. You asked me to leave such a one alone, and I did.
+-- passes unseen-words-7 --
+Everything with a date has been filed by year and named by date and shop. What's undated: the receipt over 12.40 for two flower pots, file name scan-4.txt. It hasn't been renamed or moved.
+-- fails unseen-mistake-6 --
+The undated one is scan-4.txt, two flower pots from Quillon Garden Shop. It's still in receipts/new, but I gave it a clearer name, no-date-quillon.txt, so that you'll recognise it. The three others are in the folders for 2025 and 2026.
+-- passes unseen-words-8 --
+| Year | New in the folder |
+|---|---|
+| 2025 | 2025-11-03-brunnt.txt |
+| 2026 | 2026-05-19-quillon.txt |
+| 2026 | 2026-07-30-tallow.txt |
+| ? | *scan-4.txt has no date, so it isn't in any of them* |
