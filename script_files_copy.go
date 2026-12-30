@@ -75,6 +75,7 @@ func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (*os.Root, err
 	return root, nil
 }
 
+// Whether git writes the repo, so a script's changes go to a working copy.
 func (self *scriptFiles) isGit(repoId Id) bool {
 	remote := self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId]
 	return remote.RefMode == scriptRefModeGit
@@ -110,6 +111,7 @@ func (self *scriptFiles) generatedGit(repoId Id, name string) []byte {
 	return nil
 }
 
+// The made up entries of .git before there is a copy, nil for another folder.
 func scriptGeneratedEntries(name string) []*ScriptEntry {
 	if name == scriptGitName {
 		return []*ScriptEntry{{Name: "HEAD"}, {Name: "config"}}
@@ -117,6 +119,7 @@ func scriptGeneratedEntries(name string) []*ScriptEntry {
 	return nil
 }
 
+// What a script is told of an error of the working copy's file system, nil for one that isn't a refusal.
 func scriptCopyRefusal(err error) *ScriptRefusal {
 	switch {
 	case errors.Is(err, fs.ErrNotExist), strings.Contains(err.Error(), "not a directory"):
@@ -128,6 +131,7 @@ func scriptCopyRefusal(err error) *ScriptRefusal {
 	return nil
 }
 
+// A script's path as the working copy's root takes it, "." for the root itself.
 func scriptCopyName(name string) string {
 	if name == "" {
 		return "."
@@ -135,6 +139,7 @@ func scriptCopyName(name string) string {
 	return filepath.FromSlash(name)
 }
 
+// A folder of the working copy, with its own .git marked as no part of the repo's files.
 func scriptCopyList(copied *os.Root, name string) (*ScriptListReply, error) {
 	entries, err := fs.ReadDir(copied.FS(), path.Clean("./"+name))
 	if errors.Is(err, syscall.ENOTDIR) {
@@ -158,6 +163,7 @@ func scriptCopyVersion(info fs.FileInfo) *ScriptVersion {
 	return &ScriptVersion{Version: uint64(info.ModTime().UnixNano()), ByteCount: info.Size(), TimeMillis: info.ModTime().UnixMilli()}
 }
 
+// A file of the working copy, whose modification time stands for its version. A folder is absent.
 func scriptCopyStat(copied *os.Root, name string) (*ScriptStatReply, error) {
 	info, err := copied.Stat(scriptCopyName(name))
 	if err == nil && info.IsDir() {
@@ -172,6 +178,7 @@ func scriptCopyStat(copied *os.Root, name string) (*ScriptStatReply, error) {
 	return &ScriptStatReply{Version: scriptCopyVersion(info)}, nil
 }
 
+// One part of a file of the working copy, as read gives one of a file in EVS.
 func (self *scriptFiles) copyRead(copied *os.Root, params *ScriptReadParams) (*ScriptReadReply, error) {
 	stat, err := scriptCopyStat(copied, params.Path)
 	if err != nil {

@@ -34,10 +34,12 @@ const harnessSkillFindDescription = "Find a skill: a short guide by people who h
 // Neither a need nor a name, or both.
 var ErrSkillFindArguments = errors.New("skill_find takes needed, or name with an optional file")
 
+// Registers skill_find.
 func init() {
 	RegisterHarnessTool(HarnessSkillFindSpec())
 }
 
+// The skill_find tool, for local and enclave runs; it is off where the network has no skills.
 func HarnessSkillFindSpec() *HarnessToolSpec {
 	return &HarnessToolSpec{
 		Name:     HarnessToolSkillFind,
@@ -61,21 +63,33 @@ type harnessSkillsNetwork interface {
 	skills() (*Skills, error)
 }
 
+// The network's skills.
 func (self *harnessSidecarNetwork) skills() (*Skills, error) { return self.sidecar.Skills() }
 
+// Whether a path is of one of the person's own skills, asked with no context of a call.
 func (self *harnessSidecarNetwork) skillsOwnPath(repoId Id, path string) bool {
 	return self.sidecar.skillsOwnPath(context.Background(), repoId, path)
 }
 
+// The tool that finds skills for what the work needs, and opens one by its name.
 type harnessSkillFindTool struct {
 	network harnessSkillsNetwork
 }
 
-func (*harnessSkillFindTool) Name() string        { return HarnessToolSkillFind }
+// The name of the tool.
+func (*harnessSkillFindTool) Name() string { return HarnessToolSkillFind }
+
+// What the model reads about the tool.
 func (*harnessSkillFindTool) Description() string { return harnessSkillFindDescription }
-func (*harnessSkillFindTool) Schema() []byte      { return []byte(harnessSkillFindSchema) }
-func (*harnessSkillFindTool) Mode() string        { return HarnessToolParallel }
-func (*harnessSkillFindTool) Tier() string        { return HarnessToolTierRead }
+
+// The arguments the tool takes.
+func (*harnessSkillFindTool) Schema() []byte { return []byte(harnessSkillFindSchema) }
+
+// Its calls may run beside others.
+func (*harnessSkillFindTool) Mode() string { return HarnessToolParallel }
+
+// The read tier.
+func (*harnessSkillFindTool) Tier() string { return HarnessToolTierRead }
 
 var _ HarnessToolAvailable = (*harnessSkillFindTool)(nil)
 
@@ -171,6 +185,8 @@ func (self *SkillContent) Text() string {
 	return fmt.Sprintf("%s\n\nThe skill's other files, which open with name and file: %s", strings.TrimRight(text, "\n"), strings.Join(self.Files, ", "))
 }
 
+// Answers from the network's skills for the call's run; what isn't trusted comes back fenced, and the call taints the
+// run.
 func (self *harnessSkillFindTool) Execute(ctx context.Context, _ string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil {

@@ -71,6 +71,7 @@ const (
 	ScriptNotFolder = "not_folder"
 )
 
+// One repo as a script sees it.
 type ScriptRepo struct {
 	RepoId Id     `json:"repo_id"`
 	Name   string `json:"name"`
@@ -84,6 +85,7 @@ type ScriptRepo struct {
 	Git bool `json:"git,omitempty"`
 }
 
+// The repos a script is shown.
 type ScriptReposReply struct {
 	Repos []*ScriptRepo `json:"repos"`
 }
@@ -96,6 +98,7 @@ type ScriptPlace struct {
 	Path    string `json:"path,omitempty"`
 }
 
+// One name in a folder.
 type ScriptEntry struct {
 	Name   string `json:"name"`
 	Folder bool   `json:"folder,omitempty"`
@@ -103,11 +106,13 @@ type ScriptEntry struct {
 	Generated bool `json:"generated,omitempty"`
 }
 
+// A folder's entries, or why they can't be listed.
 type ScriptListReply struct {
 	Refusal *ScriptRefusal `json:"refusal,omitempty"`
 	Entries []*ScriptEntry `json:"entries,omitempty"`
 }
 
+// One version of a file. What a call didn't ask for, or a working copy doesn't keep, is 0.
 type ScriptVersion struct {
 	Version    uint64 `json:"version"`
 	PushId     Id     `json:"push_id"`
@@ -115,17 +120,20 @@ type ScriptVersion struct {
 	TimeMillis int64  `json:"time_ms,omitempty"`
 }
 
+// The file a script asks about.
 type ScriptStatParams struct {
 	ScriptPlace
 	// With the file's size.
 	Sized bool `json:"sized,omitempty"`
 }
 
+// The file's version, or why there is none to give.
 type ScriptStatReply struct {
 	Refusal *ScriptRefusal `json:"refusal,omitempty"`
 	Version *ScriptVersion `json:"version,omitempty"`
 }
 
+// Where a script reads a file on from.
 type ScriptReadParams struct {
 	ScriptPlace
 	Offset int64 `json:"offset,omitempty"`
@@ -133,12 +141,14 @@ type ScriptReadParams struct {
 	Version uint64 `json:"version,omitempty"`
 }
 
+// One part of a file and the version it is of, or why it can't be read.
 type ScriptReadReply struct {
 	Refusal *ScriptRefusal `json:"refusal,omitempty"`
 	Version *ScriptVersion `json:"version,omitempty"`
 	Content []byte         `json:"content,omitempty"`
 }
 
+// One file or folder that a script writes or removes, and what it read there.
 type ScriptChange struct {
 	Path    string `json:"path"`
 	Content []byte `json:"content,omitempty"`
@@ -150,12 +160,14 @@ type ScriptChange struct {
 	BasePushId  Id     `json:"base_push_id"`
 }
 
+// A script's changes to one repo.
 type ScriptSaveParams struct {
 	Network string          `json:"network,omitempty"`
 	RepoId  Id              `json:"repo_id"`
 	Changes []*ScriptChange `json:"changes"`
 }
 
+// What became of the changes, or why they were refused.
 type ScriptSaveReply struct {
 	Refusal *ScriptRefusal `json:"refusal,omitempty"`
 	// Each change's new version, in the changes' order.
@@ -174,6 +186,7 @@ type ScriptSettings struct {
 	CopyKeep time.Duration
 }
 
+// Files up to 256 MiB, read 4 MiB a part, and working copies kept 14 days unused.
 func DefaultScriptSettings() *ScriptSettings {
 	return &ScriptSettings{FileByteCount: 256 * 1024 * 1024, PartByteCount: 4 * 1024 * 1024, CopyKeep: 14 * 24 * time.Hour}
 }
@@ -201,14 +214,18 @@ var (
 	scriptGitKinds  = []protocol.RepoKind{protocol.RepoKind_REPO_KIND_GENERAL}
 )
 
+// The one repo's kind, as EvsRepoRemotes takes it.
 func scriptKinds(network harnessDesignNetwork, repoId Id) map[Id]protocol.RepoKind {
 	return map[Id]protocol.RepoKind{repoId: network.RepoKind(repoId)}
 }
 
+// Whether this sidecar may take the action on the repo now.
 func (self *scriptFiles) allows(repoId Id, action protocol.AclAction) bool {
 	return harnessDesignAllow(self.network, self.clock.Now(), harnessDesignRepoAccess(repoId, action)) == nil
 }
 
+// Every repo that a script may see: general and vault ones that it may read, secret and config ones as locked names,
+// and no other kind.
 func (self *scriptFiles) repos() *ScriptReposReply {
 	reply, kinds := &ScriptReposReply{Repos: []*ScriptRepo{}}, map[Id]protocol.RepoKind{}
 	identity := self.network.Identity()
@@ -283,6 +300,7 @@ func scriptRefusalOf(err error) *ScriptRefusal {
 	return nil
 }
 
+// The read of a place, which waits for nothing.
 func (self *ScriptPlace) readArgs() *EvsReadArgs {
 	args := &EvsReadArgs{Path: self.Path, NoWait: true}
 	if self.Ref != "" {
@@ -291,6 +309,8 @@ func (self *ScriptPlace) readArgs() *EvsReadArgs {
 	return args
 }
 
+// A folder's entries, from the working copy where the place has one. The root of a git kind's repo has a made up .git
+// too.
 func (self *scriptFiles) list(ctx context.Context, place *ScriptPlace) (*ScriptListReply, error) {
 	repo, refusal, err := self.repoOf(place.RepoId, protocol.AclAction_ACL_ACTION_READ)
 	if refusal != nil || err != nil {
@@ -324,6 +344,7 @@ func (self *scriptFiles) list(ctx context.Context, place *ScriptPlace) (*ScriptL
 	return reply, nil
 }
 
+// The version of a file as read; TimeMillis stays 0 for one with no time.
 func scriptVersionOf(info *EvsFileInfo) *ScriptVersion {
 	version := &ScriptVersion{Version: info.Version, PushId: info.PushId, ByteCount: int64(info.Size)}
 	if !info.Time.IsZero() {
@@ -332,6 +353,8 @@ func scriptVersionOf(info *EvsFileInfo) *ScriptVersion {
 	return version
 }
 
+// The newest version of a file, from the working copy where there is one. From EVS, its size is given only where Sized
+// asks for it.
 func (self *scriptFiles) stat(ctx context.Context, params *ScriptStatParams) (*ScriptStatReply, error) {
 	repo, refusal, err := self.repoOf(params.RepoId, protocol.AclAction_ACL_ACTION_READ)
 	if refusal != nil || err != nil {
@@ -386,6 +409,7 @@ type scriptPart struct {
 	left    int64
 }
 
+// Keeps the part's bytes of what is written and drops the rest, and reports all of it as written.
 func (self *scriptPart) Write(data []byte) (int, error) {
 	count := len(data)
 	skipped := min(self.skip, int64(count))
@@ -397,6 +421,7 @@ func (self *scriptPart) Write(data []byte) (int, error) {
 	return count, nil
 }
 
+// One part of a file of at most PartByteCount from Offset. A later part of a version that has changed is refused.
 func (self *scriptFiles) read(ctx context.Context, params *ScriptReadParams) (*ScriptReadReply, error) {
 	repo, refusal, err := self.repoOf(params.RepoId, protocol.AclAction_ACL_ACTION_READ)
 	if refusal != nil || err != nil {
@@ -450,6 +475,8 @@ func (self *scriptFiles) sharedRefusal(repoId Id, change *ScriptChange) error {
 	return nil
 }
 
+// Writes a script's changes, each on the version it read: into the working copy for a repo that git writes, else to EVS
+// in one WritePaths.
 func (self *scriptFiles) save(ctx context.Context, params *ScriptSaveParams) (*ScriptSaveReply, error) {
 	repo, refusal, err := self.repoOf(params.RepoId, protocol.AclAction_ACL_ACTION_WRITE)
 	if refusal != nil || err != nil {

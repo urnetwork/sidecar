@@ -1335,8 +1335,10 @@ type EvsReadTooLargeError struct {
 	text string
 }
 
+// The message as the read that refused it wrote it, with both sizes.
 func (self *EvsReadTooLargeError) Error() string { return self.text }
 
+// So that errors.Is finds ErrEvsReadTooLarge.
 func (self *EvsReadTooLargeError) Unwrap() error { return ErrEvsReadTooLarge }
 
 // The file info a verified version gives, before its sealed fields are opened.

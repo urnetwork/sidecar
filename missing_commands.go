@@ -49,10 +49,12 @@ type MissingCommandsSettings struct {
 	SentCount int
 }
 
+// A report a day, a try each hour, at most 100 names counted up to 1000 each, and 30 reports kept.
 func DefaultMissingCommandsSettings() *MissingCommandsSettings {
 	return &MissingCommandsSettings{SendInterval: 24 * time.Hour, RetryInterval: time.Hour, SendTimeout: 30 * time.Second, NameCount: 100, TimeCount: 1000, SentCount: 30}
 }
 
+// One public name, and how often a command of it was missing.
 type MissingCommand struct {
 	Name  string `json:"name"`
 	Count int    `json:"count"`
@@ -65,6 +67,7 @@ type MissingCommandsReport struct {
 	Other int `json:"other"`
 }
 
+// A report that was sent, and when.
 type MissingCommandsSent struct {
 	TimeMillis int64                  `json:"time_ms"`
 	Report     *MissingCommandsReport `json:"report"`
@@ -83,6 +86,7 @@ type missingCommandsState struct {
 	Sent       []*MissingCommandsSent `json:"sent,omitempty"`
 }
 
+// What waits as it would be sent: the most often missing first, then by name. Commands is empty, never nil.
 func (self *missingCommandsState) report() *MissingCommandsReport {
 	report := &MissingCommandsReport{Commands: []*MissingCommand{}, Other: self.Other}
 	for _, name := range slices.Sorted(maps.Keys(self.NameCounts)) {
@@ -108,6 +112,7 @@ type missingCommandsNetwork interface {
 	send(ctx context.Context, report []byte) error
 }
 
+// Counts the commands that scripts didn't find, and reports them where the person turned that on.
 type MissingCommands struct {
 	network  missingCommandsNetwork
 	settings *MissingCommandsSettings
@@ -117,6 +122,7 @@ type MissingCommands struct {
 	stateLock sync.Mutex
 }
 
+// Registers the component; one of a Sidecar with a context looks for a due report until that ends.
 func init() {
 	registerComputeComponent(missingCommandsComponentName, func(sidecar *Sidecar) (*MissingCommands, error) {
 		self := &MissingCommands{network: &missingCommandsSidecar{sidecar: sidecar}, settings: DefaultMissingCommandsSettings(), clock: sidecar.clock}
@@ -132,6 +138,8 @@ func (self *Sidecar) MissingCommands() (*MissingCommands, error) {
 	return sidecarComputeComponent[MissingCommands](self, missingCommandsComponentName)
 }
 
+// Reads the file, lets change alter the state, and writes it where it differs, all under stateLock. Nothing is written
+// where change fails.
 func (self *MissingCommands) change(change func(state *missingCommandsState) error) (*missingCommandsState, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -157,6 +165,8 @@ func (self *MissingCommands) change(change func(state *missingCommandsState) err
 	return state, aclPrefixWriteStoreFile(store, missingCommandsFileName, after)
 }
 
+// Whether what a run's script misses is reported: the run's own setting, else the one for new sessions, which the zero
+// id reads too. Called within change, which holds stateLock.
 func (self *MissingCommands) onWithLock(state *missingCommandsState, runId Id) (bool, error) {
 	if runId == (Id{}) {
 		return state.On, nil
@@ -241,6 +251,7 @@ func (self *MissingCommands) Set(ctx context.Context, runId Id, on bool) error {
 	return err
 }
 
+// The settings, what waits and what was sent. On is the run's, nil with the zero id.
 func (self *MissingCommands) View(runId Id) (*MissingCommandsView, error) {
 	view := &MissingCommandsView{Sent: []*MissingCommandsSent{}}
 	state, err := self.change(func(state *missingCommandsState) error {
@@ -292,6 +303,7 @@ func (self *MissingCommands) sendDue(ctx context.Context) error {
 	return err
 }
 
+// Looks every RetryInterval for a due report and sends it, until ctx ends.
 func (self *MissingCommands) run(ctx context.Context) {
 	for {
 		select {
@@ -304,16 +316,20 @@ func (self *MissingCommands) run(ctx context.Context) {
 	}
 }
 
+// What MissingCommands needs of a Sidecar.
 type missingCommandsSidecar struct {
 	sidecar *Sidecar
 }
 
+// The Sidecar's runs, which keep each session's setting.
 func (self *missingCommandsSidecar) runs() (*RunStore, error) { return self.sidecar.Runs() }
 
+// The component's own folder in the local store.
 func (self *missingCommandsSidecar) store() (SidecarStore, error) {
 	return self.sidecar.LocalStore().Directory(missingCommandsComponentName, missingCommandsComponentName)
 }
 
+// Posts a report to the api's bash/missing-commands. A redirect isn't followed, and any status but 200 is an error.
 func (self *missingCommandsSidecar) send(ctx context.Context, report []byte) error {
 	if self.sidecar.sidecarApi == nil {
 		return ErrComputeComponentUnavailable

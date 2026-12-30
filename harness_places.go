@@ -20,6 +20,7 @@ type harnessNetworkNamed interface {
 	isNetworkName(text string) bool
 }
 
+// Whether text is a name of this network, as the Sidecar knows it.
 func (self *harnessSidecarNetwork) isNetworkName(text string) bool {
 	return self.sidecar.IsNetworkName(text)
 }

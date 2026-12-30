@@ -27,6 +27,7 @@ import (
 	"sync"
 )
 
+// What a session has written, which a size that a report states is checked against.
 type harnessWritten struct {
 	stateLock sync.Mutex
 	// How long each file of the network is, as this session last wrote it.
@@ -159,6 +160,8 @@ func (self *HarnessCall) wroteUnnamed() {
 	}
 }
 
+// Notes that something may have written what isn't recorded, so no file is said to have no recorded write. Takes
+// stateLock.
 func (self *harnessWritten) hide() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

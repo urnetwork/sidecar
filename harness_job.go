@@ -555,6 +555,7 @@ func (self *harnessAgent) onlyReads(name string) bool {
 	return ok && harnessOnlyReads(tool)
 }
 
+// Whether a tool is of the read tier at every call: one whose tier turns on its run never is.
 func harnessOnlyReads(tool HarnessTool) bool {
 	_, runTier := tool.(HarnessRunTier)
 	return !runTier && tool.Tier() == HarnessToolTierRead

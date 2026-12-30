@@ -138,6 +138,7 @@ type harnessRunSizeOut struct {
 	ClaimedBy      []string `json:"claimed_by,omitempty"`
 }
 
+// One run's size as a tool's result has it; an id that isn't there is "".
 func harnessRunSizeOf(run *SessionRunSize) *harnessRunSizeOut {
 	idText := func(id *Id) string {
 		if id == nil {
@@ -162,6 +163,7 @@ type harnessSizeGroupOut struct {
 	BlobSize int64  `json:"blob_size"`
 }
 
+// The totals by agent or by device as a tool's result has them. Empty, never nil.
 func harnessSizeGroupsOf(groups []*SessionSizeGroup) []*harnessSizeGroupOut {
 	listed := []*harnessSizeGroupOut{}
 	for _, group := range groups {

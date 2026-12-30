@@ -66,6 +66,8 @@ type EvsPlaceNetworkError struct {
 	Here string
 }
 
+// Gives the prefix that the network's own addresses begin with, where that could be told, and the repository of this
+// network that the address may have meant.
 func (self *EvsPlaceNetworkError) Error() string {
 	if self.Own == "" {
 		return "that address isn't known to be of this session's network, which can't be told now"
@@ -113,6 +115,8 @@ type EvsPlacesArgs struct {
 	Kinds     func() map[Id]protocol.RepoKind
 }
 
+// Places that ask for the names and the kinds only when a call needs them, and keep what they read. Names are asked
+// once, their error too; kinds again while the answer is nil.
 func NewEvsPlaces(args *EvsPlacesArgs) *EvsPlaces {
 	places := &EvsPlaces{networkId: args.NetworkId, isNetwork: args.IsNetwork}
 	var names map[Id]string
@@ -208,6 +212,7 @@ func (self *EvsPlaces) called() (map[Id]string, error) {
 	return called, nil
 }
 
+// Every repository that is called exactly name, in no order; empty for none.
 func evsCalledIds(called map[Id]string, name string) []Id {
 	ids := []Id{}
 	for repoId, held := range called {
@@ -451,6 +456,8 @@ func (self *EvsPlaces) PlaceWhole(repo string, path string) (*EvsPlace, error) {
 	return place, self.Explained(err, repo, path)
 }
 
+// Place and PlaceWhole before their error is explained; isWhole takes no start of an id. Where repo and path each say a
+// repository or a folder and the two don't go together, it is ErrEvsPlaceTwice.
 func (self *EvsPlaces) place(repo string, path string, isWhole bool) (*EvsPlace, error) {
 	var named, inPath *EvsPlace
 	var err error

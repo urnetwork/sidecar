@@ -47,6 +47,8 @@ type harnessEditRefusal struct {
 	reasons []*harnessEditReason
 }
 
+// Every reason that nothing was changed, within harnessEditRefusalByteCount: their lines are left out first, then the
+// later reasons, which are counted.
 func (self *harnessEditRefusal) Error() string {
 	text := "Nothing was changed"
 	for i, reason := range self.reasons {
@@ -158,6 +160,7 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 	return "", nil, refusal
 }
 
+// The text with CRLF and lone CR written as LF, so that an edit matches whichever its file has.
 func harnessEditLineEnds(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }

@@ -19,6 +19,7 @@ const (
 	DaemonMethodSkillsKeep    = "skills.keep"
 )
 
+// What to find or open among the skills.
 type DaemonSkillsFindParams struct {
 	Network string `json:"network,omitempty"`
 	// What to find, or a skill's name and maybe one of its files, to open.
@@ -30,6 +31,7 @@ type DaemonSkillsFindParams struct {
 	Library bool `json:"library,omitempty"`
 }
 
+// What was found, or the file that was opened.
 type DaemonSkillsFindReply struct {
 	Found  []*SkillFound `json:"found,omitempty"`
 	Opened *SkillContent `json:"opened,omitempty"`
@@ -60,6 +62,7 @@ type DaemonSkillsNameParams struct {
 	Name    string `json:"name"`
 }
 
+// What the daemon's skills methods need of their host.
 type DaemonSkillsBackends struct {
 	// The run of the harness that the caller is in, nil for a person's own terminal.
 	AncestorRun func(ctx context.Context, call *DaemonCall) (*Id, error)
@@ -68,6 +71,8 @@ type DaemonSkillsBackends struct {
 // A person's terminal that asks for its session's switch.
 var errSkillsNoRun = errors.New("this terminal is in no session: name one with --session, or use --default for new ones")
 
+// The daemon's skills methods. Under the harness keep, get and remove are refused, and library may only turn it off for
+// the caller's own session.
 func DaemonSkillsMethods(backends *DaemonSkillsBackends) []*DaemonMethod {
 	return []*DaemonMethod{
 		{Name: DaemonMethodSkillsFind, Network: true, Handler: skillsServe(backends, func(call *skillsCall, ctx context.Context, params *DaemonSkillsFindParams) (*DaemonSkillsFindReply, error) {
@@ -158,12 +163,14 @@ func DaemonSkillsMethods(backends *DaemonSkillsBackends) []*DaemonMethod {
 	}
 }
 
+// One call of a skills method, with the network's skills.
 type skillsCall struct {
 	*DaemonCall
 	skills   *Skills
 	backends *DaemonSkillsBackends
 }
 
+// A method's handler: it finds the network's skills, decodes the params into what serve takes and gives serve's reply.
 func skillsServe[P any, R any](backends *DaemonSkillsBackends, serve func(call *skillsCall, ctx context.Context, params *P) (*R, error)) func(ctx context.Context, call *DaemonCall) (any, error) {
 	return func(ctx context.Context, call *DaemonCall) (any, error) {
 		if call.Sidecar == nil {
@@ -200,6 +207,7 @@ func (self *skillsCall) runId(ctx context.Context, named string) (Id, error) {
 	return *runId, nil
 }
 
+// The skills as they stand for the run named, else the caller's own.
 func (self *skillsCall) status(ctx context.Context, params *DaemonSkillsLibraryParams) (*SkillsView, error) {
 	runId, err := self.runId(ctx, params.Run)
 	if err != nil {

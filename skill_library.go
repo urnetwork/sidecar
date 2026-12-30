@@ -173,6 +173,7 @@ type Skills struct {
 	readTime time.Time
 }
 
+// Registers the skills component, with the default settings where the Sidecar has none.
 func init() {
 	registerComputeComponent(skillsComponentName, func(sidecar *Sidecar) (*Skills, error) {
 		settings := sidecar.settings.Skill
@@ -194,12 +195,14 @@ func (self *Skills) Api() (apiUrl string, transport http.RoundTripper, err error
 	return self.network.api()
 }
 
+// Gives the library on this device and the search over skills; nil takes them away. Takes stateLock.
 func (self *Skills) SetHost(host SkillsHost) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.host = host
 }
 
+// The host that SetHost gave, or ErrSkillsUnavailable. Takes stateLock.
 func (self *Skills) Host() (SkillsHost, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -273,6 +276,7 @@ func (self *Skills) OpenForPerson(ctx context.Context, name string, file string)
 	return self.open(ctx, name, file, func() (bool, error) { return true, nil })
 }
 
+// A file of a skill, SKILL.md for "": a release or own skill first, else the library's, where libraryOn says so.
 func (self *Skills) open(ctx context.Context, name string, file string, libraryOn func() (bool, error)) (*SkillContent, error) {
 	if file == "" {
 		file = skillFileName
@@ -389,6 +393,8 @@ func (self *Skills) own(ctx context.Context) ([]*SkillEntry, error) {
 	return texts, nil
 }
 
+// The skills in the repository's own folder, at most OwnCount: each folder with a SKILL.md. One whose SKILL.md isn't
+// its person's word is Untrusted.
 func (self *Skills) readOwn(ctx context.Context, repoId Id) ([]*SkillEntry, error) {
 	repo, err := self.network.repo(repoId)
 	if err != nil {
@@ -420,6 +426,8 @@ func (self *Skills) readOwn(ctx context.Context, repoId Id) ([]*SkillEntry, erro
 	return texts, nil
 }
 
+// One file of an own skill, and whether an agent may take it as its person's word. ErrSkillFileAbsent where it isn't
+// there.
 func (self *Skills) readOwnFile(ctx context.Context, repo harnessEvsRepo, name string, file string) (content []byte, trusted bool, err error) {
 	out := &bytes.Buffer{}
 	args := &EvsReadArgs{Path: path.Join(skillsOwnFolder, name, file), NoWait: true, Provenance: true, MaxByteCount: self.settings.OwnFileByteCount}
@@ -564,6 +572,8 @@ func (self *Skills) Get(ctx context.Context, name string) (*SkillFound, error) {
 	return &found, nil
 }
 
+// Saves a skill's files in the skills repository, which it makes where there is none, SKILL.md last, in writes of at
+// most OwnWriteCount.
 func (self *Skills) writeOwn(ctx context.Context, name string, nameContents map[string][]byte) error {
 	repoId, err := self.network.repository(ctx)
 	if err != nil {
@@ -748,6 +758,7 @@ func (self *Skills) SetKept(ctx context.Context, kept bool) error {
 	return self.saveLibrary(ctx, Id{}, false)
 }
 
+// Keeps the library switch: in the top run of runId, or as this device's setting for new runs with the zero id.
 func (self *Skills) saveLibrary(ctx context.Context, runId Id, on bool) error {
 	if runId != (Id{}) {
 		runs, err := self.network.runs()
@@ -776,6 +787,7 @@ type skillsSidecar struct {
 	sidecar *Sidecar
 }
 
+// Our api's address and the Sidecar's transport to it, or ErrSkillsUnavailable where it has none.
 func (self *skillsSidecar) api() (string, http.RoundTripper, error) {
 	if self.sidecar.sidecarApi == nil {
 		return "", nil, ErrSkillsUnavailable
@@ -783,6 +795,7 @@ func (self *skillsSidecar) api() (string, http.RoundTripper, error) {
 	return self.sidecar.settings.ApiUrl, self.sidecar.sidecarApi.Transport(), nil
 }
 
+// The general repository that is named for skills, the zero id for none.
 func (self *skillsSidecar) repository(ctx context.Context) (Id, error) {
 	names, err := self.sidecar.PersonRepoNames(ctx)
 	if err != nil {
@@ -799,6 +812,7 @@ func (self *skillsSidecar) repository(ctx context.Context) (Id, error) {
 	return found, nil
 }
 
+// Makes the skills repository as one that the person confirmed.
 func (self *skillsSidecar) makeRepository(ctx context.Context) (Id, error) {
 	setup, err := self.sidecar.GitHostSetup()
 	if err != nil {
@@ -811,16 +825,20 @@ func (self *skillsSidecar) makeRepository(ctx context.Context) (Id, error) {
 	return made.RepoId, nil
 }
 
+// The repository, opened as the harness opens one.
 func (self *skillsSidecar) repo(repoId Id) (harnessEvsRepo, error) {
 	return harnessEvsRepoOf(&harnessSidecarNetwork{sidecar: self.sidecar}, repoId)
 }
 
+// Whether the version's signer and provenance make it trusted; never where no judge of content is linked.
 func (self *skillsSidecar) trusts(ctx context.Context, info *EvsFileInfo) bool {
 	return evsContentTrust != nil && evsContentTrust(ctx, self.sidecar.EvsClient(), info.SignerSidecarId, info.Provenance)
 }
 
+// The Sidecar's runs, which keep each session's switch.
 func (self *skillsSidecar) runs() (*RunStore, error) { return self.sidecar.Runs() }
 
+// The component's own folder in the local store.
 func (self *skillsSidecar) store() (SidecarStore, error) {
 	return self.sidecar.LocalStore().Directory(skillsComponentName, skillsComponentName)
 }

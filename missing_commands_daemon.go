@@ -18,12 +18,14 @@ const (
 // An agent asked for the person's setting.
 var ErrMissingCommandsPersonOnly = errors.New("only you can have missing commands reported: use a terminal of your own, or the app")
 
+// The commands a script didn't find, to be counted or not.
 type DaemonBashMissingNoteParams struct {
 	Network string `json:"network,omitempty"`
 	// One for each time a command was missing.
 	Names []string `json:"names"`
 }
 
+// What noting them asks of the caller.
 type DaemonBashMissingNoteReply struct {
 	// The person may be asked now, once, whether to report them.
 	Offer bool `json:"offer,omitempty"`
@@ -37,6 +39,7 @@ type DaemonBashMissingParams struct {
 	On  bool   `json:"on,omitempty"`
 }
 
+// What the daemon's missing-command methods need of their host.
 type DaemonBashMissingBackends struct {
 	// The run of the harness that the caller is in, nil for a person's own terminal.
 	AncestorRun func(ctx context.Context, call *DaemonCall) (*Id, error)
@@ -44,6 +47,8 @@ type DaemonBashMissingBackends struct {
 	IsKnown func(name string) bool
 }
 
+// The daemon's methods that note missing commands and show and set their report. Only a caller outside the harness may
+// set it.
 func DaemonBashMissingMethods(backends *DaemonBashMissingBackends) []*DaemonMethod {
 	serve := func(name string, serve func(ctx context.Context, call *DaemonCall, missing *MissingCommands) (any, error)) *DaemonMethod {
 		return &DaemonMethod{Name: name, Network: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {

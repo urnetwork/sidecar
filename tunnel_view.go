@@ -103,6 +103,7 @@ type TunnelDefaultChoice struct {
 	IsLocal bool `json:"is_local"`
 }
 
+// Another device that the tunnel has a link to.
 type TunnelDevice struct {
 	SidecarId string `json:"sidecar_id"`
 	// Its private name, which its member chose, and which bridge_list answers with.
@@ -227,6 +228,7 @@ type TunnelRoute struct {
 	IsListed bool     `json:"is_listed,omitempty"`
 }
 
+// Counts of what went one way through the tunnel.
 type TunnelTraffic struct {
 	PacketCount  uint64 `json:"packet_count"`
 	ByteCount    uint64 `json:"byte_count"`
@@ -300,6 +302,7 @@ func (self *TunnelView) setApp(listeners *ListenersComponent) {
 	}
 }
 
+// The view from what the bridge of this process has compiled: its state, and its blocks and rules where it has them.
 func (self *BridgeComponent) tunnelView() *TunnelView {
 	view, compiled := &TunnelView{}, self.Compiled()
 	switch self.Status().Decision.State {
@@ -333,6 +336,7 @@ func (self *BridgeComponent) tunnelView() *TunnelView {
 	return view
 }
 
+// What the network's log says of this device: its blocks and its own address, and nothing of a running tunnel.
 func (self *bridgeFileView) tunnelView() *TunnelView {
 	view := &TunnelView{}
 	view.setBlocks(bridgeBlockPrefixes(self.block, self.state.TimeMs()))

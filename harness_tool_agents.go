@@ -341,6 +341,7 @@ type harnessThreadLeft struct {
 	Blocks        bool     `json:"blocks,omitempty"`
 }
 
+// The left-open threads as a tool's result has them: ids as tools write them and times as text. Empty, never nil.
 func harnessThreadsLeftOf(views []*HarnessThreadView) []*harnessThreadLeft {
 	left := []*harnessThreadLeft{}
 	for _, view := range views {

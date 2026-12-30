@@ -27,6 +27,7 @@ type SupportToolItem struct {
 	Hold     SupportHold `json:"hold,omitempty"`
 }
 
+// The listed items as a tool's answer has them. Empty, never nil.
 func SupportToolItems(stubs []*SupportItemStub) []*SupportToolItem {
 	items := []*SupportToolItem{}
 	for _, stub := range stubs {
@@ -39,6 +40,7 @@ func SupportToolItems(stubs []*SupportItemStub) []*SupportToolItem {
 	return items
 }
 
+// The ids as tools write them. Empty, never nil.
 func supportToolIds(texts []string) []string {
 	ids := []string{}
 	for _, text := range texts {
@@ -66,6 +68,7 @@ type SupportToolRead struct {
 	Messages []*SupportToolMessage `json:"messages"`
 }
 
+// One item's messages as a tool's answer has them.
 func SupportToolReadOf(read *SupportReadResult) *SupportToolRead {
 	out := &SupportToolRead{Entry: read.Entry, Status: read.Status, FixedIn: read.FixedIn, Final: read.Final, Messages: []*SupportToolMessage{}}
 	for _, message := range read.Messages {

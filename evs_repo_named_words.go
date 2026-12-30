@@ -28,6 +28,7 @@ func (self *EvsPlaces) readableIds() []Id {
 	return repoIds
 }
 
+// The repositories that readableIds gives, each as every tool writes it.
 func (self *EvsPlaces) readable() []string {
 	repos := []string{}
 	for _, repoId := range self.readableIds() {

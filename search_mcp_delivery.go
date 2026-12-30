@@ -346,6 +346,7 @@ func searchMcpShown(view *SearchHit, hit *SearchToolHit) bool {
 		hit.Version == view.Version && (hit.Doc.Key == hex.EncodeToString(view.DocKey[:]) || hit.Doc.Key == ToolIdText(view.DocKey))
 }
 
+// Whether the hit's place is that repo and ref; a hit whose place can't be read is in none.
 func (self *SearchToolHit) isIn(repoId Id, refId Id) bool {
 	heldRepoId, heldRefId, err := self.Place()
 	return err == nil && heldRepoId == repoId && heldRefId == refId

@@ -44,6 +44,8 @@ func tunnelRules(state *bridge.BridgeState) *bridge.BridgeRules {
 	return rules
 }
 
+// Sets Devices from the rules: those with a link for an address of their own, and the exits. Named ones come first, by
+// name.
 func (self *TunnelView) setDevices(rules *bridge.BridgeRules, names map[string]uint32) {
 	addressNames := map[uint32]string{}
 	for name, address := range names {
@@ -208,6 +210,7 @@ func tunnelRouteOf(rules *bridge.BridgeRules, prefix netip.Prefix) *TunnelRoute 
 // The last part of the resolver's address in a block: 100.80.0.53.
 const tunnelResolverHost = 53
 
+// The prefix as netip has it, false for none or one that isn't valid.
 func tunnelPrefix(wire *bridge.BridgeIpv4Prefix) (netip.Prefix, bool) {
 	if wire == nil {
 		return netip.Prefix{}, false

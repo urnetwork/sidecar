@@ -68,12 +68,15 @@ type HarnessScript struct {
 	OutputByteCount int
 }
 
+// What a script, or one of ur's commands in it, printed and ended with.
 type HarnessScriptAnswer struct {
 	Stdout string
 	Stderr string
 	Status int
 }
 
+// How a whole script ended. Temporary is its /tmp, which the agent's next script is given; TimedOut is whether its time
+// ran out.
 type HarnessScriptEnd struct {
 	HarnessScriptAnswer
 	Temporary any
@@ -88,10 +91,12 @@ type HarnessShell interface {
 // Written only by init of the package that has the interpreter.
 var harnessShell HarnessShell
 
+// Gives the harness the interpreter, without which the ur bash tool is off.
 func RegisterHarnessShell(shell HarnessShell) {
 	harnessShell = shell
 }
 
+// Registers the ur bash tool for local runs; it is off without a network or a registered interpreter.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     HarnessToolUrBash,
@@ -106,14 +111,20 @@ func init() {
 	})
 }
 
+// The tool that runs one script of an agent's with the registered interpreter.
 type harnessShellTool struct {
 	harness *Harness
 	shell   HarnessShell
 }
 
-func (*harnessShellTool) Name() string        { return HarnessToolUrBash }
+// The name of the ur bash tool.
+func (*harnessShellTool) Name() string { return HarnessToolUrBash }
+
+// What the model reads about the tool.
 func (*harnessShellTool) Description() string { return harnessShellDescription }
-func (*harnessShellTool) Schema() []byte      { return harnessShellSchema }
+
+// The arguments the tool takes: the command alone.
+func (*harnessShellTool) Schema() []byte { return harnessShellSchema }
 
 // Sequential: an agent's scripts share its /tmp.
 func (*harnessShellTool) Mode() string { return HarnessToolSequential }
@@ -121,6 +132,7 @@ func (*harnessShellTool) Mode() string { return HarnessToolSequential }
 // W, since a script may save. What reaches others is judged as each command's own tool is.
 func (*harnessShellTool) Tier() string { return HarnessToolTierWrite }
 
+// What the model reads of a script: its exit status and what it printed.
 type harnessShellResult struct {
 	ExitCode int    `json:"exit_code"`
 	TimedOut bool   `json:"timed_out,omitempty"`
@@ -139,10 +151,14 @@ type harnessShellParked struct {
 	text string
 }
 
+// What the parked command's call says.
 func (self *harnessShellParked) Error() string { return self.parked.Error() }
 
+// So that errors.As finds the parked call beneath.
 func (self *harnessShellParked) Unwrap() error { return self.parked }
 
+// Runs the script with its files and commands judged as the agent's own calls are. A command that parks its call gives
+// an error that is a harnessShellParked, with what the script had printed.
 func (self *harnessShellTool) Execute(ctx context.Context, callId string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.run == nil || call.agent == nil {
@@ -256,6 +272,7 @@ type harnessNamedNetwork interface {
 	repoNames(ctx context.Context) (map[Id]string, error)
 }
 
+// The names of the repositories, as PersonRepoNames has them.
 func (self *harnessSidecarNetwork) repoNames(ctx context.Context) (map[Id]string, error) {
 	return self.sidecar.PersonRepoNames(ctx)
 }
@@ -266,6 +283,7 @@ type harnessTunnelNetwork interface {
 	tunnelView(ctx context.Context) (*TunnelView, error)
 }
 
+// The tunnel as AgentTunnelView gives it.
 func (self *harnessSidecarNetwork) tunnelView(ctx context.Context) (*TunnelView, error) {
 	return self.sidecar.AgentTunnelView(ctx)
 }
@@ -321,6 +339,8 @@ type harnessShellGuard struct {
 
 var _ evsContentGuard = (*harnessShellGuard)(nil)
 
+// Asks the table of the evs tools about one use of a path, and marks the run private for more than the names of a
+// private repo. A whole or unnamed use is refused outside a general repo.
 func (self *harnessShellGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
 	repoId := repo.repoId
 	operation := harnessRepoRead
@@ -343,6 +363,7 @@ func (self *harnessShellGuard) admitContent(ctx context.Context, repo *EvsRepo, 
 	return nil
 }
 
+// Taints the script's run, and notes it so that the script's result is fenced.
 func (self *harnessShellGuard) taintContent(ctx context.Context) error {
 	if err := self.call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
 		return errHarnessDesignTaint
@@ -351,12 +372,14 @@ func (self *harnessShellGuard) taintContent(ctx context.Context) error {
 	return nil
 }
 
+// Notes that something untrusted went into the script, without tainting the run here. Takes stateLock.
 func (self *harnessShellGuard) noteTaint() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.tainted = true
 }
 
+// Whether something untrusted went into the script.
 func (self *harnessShellGuard) contentTainted() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -368,8 +391,10 @@ func (self *harnessShellGuard) limitContent(ctx context.Context) error {
 	return self.call.mark(ctx, HarnessMarkLimitedUse)
 }
 
+// Whether the script's run has read limited-use data.
 func (self *harnessShellGuard) contentLimited() bool { return self.call.run.LimitedUse() }
 
+// The run's own taint and limited-use mark, which what the script writes carries.
 func (self *harnessShellGuard) runsProvenance(context.Context) (tainted bool, limitedUse bool) {
 	return self.call.run.Tainted(), self.call.run.LimitedUse()
 }

@@ -32,6 +32,7 @@ func (self *mailAuthoritySilentError) Error() string {
 	return ErrMailUnbound.Error()
 }
 
+// So that errors.Is takes it for ErrMailUnbound, as its message does.
 func (self *mailAuthoritySilentError) Unwrap() error {
 	return ErrMailUnbound
 }

@@ -72,6 +72,7 @@ type gitWhichWorktreeError struct {
 	folders []string
 }
 
+// Says to name a worktree where the workspace has some, else what there is to clone, else where the person's files are.
 func (self *gitWhichWorktreeError) Error() string {
 	switch {
 	case 0 < len(self.worktrees):
@@ -86,6 +87,7 @@ func (self *gitWhichWorktreeError) Error() string {
 	return errGitToolWhichWorktree.Error()
 }
 
+// So that errors.Is takes it for errGitToolWhichWorktree, whatever it lists.
 func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
 
 // The measured Linux profile supplies its private per-call transport.

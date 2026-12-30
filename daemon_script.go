@@ -15,15 +15,18 @@ import (
 	"time"
 )
 
+// Adds the daemon guard's refusals to those that a script reads as denied.
 func init() {
 	scriptGuardRefusals = []error{errDaemonContentUntold, errDaemonContentVault, errDaemonContentUnnamed}
 }
 
+// What files.script.copy takes: the repo that git is to work in.
 type ScriptCopyParams struct {
 	Network string `json:"network,omitempty"`
 	RepoId  Id     `json:"repo_id"`
 }
 
+// Where git may run for a repo, or why it may not.
 type ScriptCopyReply struct {
 	Refusal *ScriptRefusal `json:"refusal,omitempty"`
 	// The copy's folder on this computer, where git.run runs.
@@ -98,6 +101,7 @@ func DaemonScriptMethods(settings *ScriptSettings) []*DaemonMethod {
 	}
 }
 
+// Decodes a method's params into what serve takes; params that aren't that JSON are refused before serve runs.
 func scriptServe[P any, R any](ctx context.Context, params json.RawMessage, serve func(ctx context.Context, params *P) (*R, error)) (any, error) {
 	in := new(P)
 	if err := json.Unmarshal(params, in); err != nil {

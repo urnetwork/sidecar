@@ -29,8 +29,10 @@ type ToolArgumentError struct {
 	cause   error
 }
 
+// The sentence that answers the call.
 func (self *ToolArgumentError) Error() string { return self.text }
 
+// The refusal, and its cause where there is one, so that errors.Is finds either.
 func (self *ToolArgumentError) Unwrap() []error {
 	if self.cause == nil {
 		return []error{self.refusal}
@@ -121,6 +123,8 @@ func harnessListedNames(names []string) string { return harnessNamesSaid(names, 
 // names in a sentence as they are: "/evs/club, /evs/family and 3 more".
 func harnessPlainNames(names []string) string { return harnessNamesSaid(names, HarnessSanitizeLine) }
 
+// The names as say writes each, cut off with "and N more" past harnessListedNameCount names or harnessListedByteCount
+// bytes; the first is always said.
 func harnessNamesSaid(names []string, say func(name string) string) string {
 	shown, byteCount := []string{}, 0
 	for _, name := range names {
