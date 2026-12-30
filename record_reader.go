@@ -3292,7 +3292,9 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 			continue
 		}
 		if merged {
-			log.mergedErasedEntryIds[recordMergedErased{logId: sourceLogId, entryId: Id(entryId)}] = body.GetReason() == recordErasureReasonExpiry
+			// one that expired stays so where a redaction, which had not read that, erased it as well
+			named := recordMergedErased{logId: sourceLogId, entryId: Id(entryId)}
+			log.mergedErasedEntryIds[named] = log.mergedErasedEntryIds[named] || body.GetReason() == recordErasureReasonExpiry
 			continue
 		}
 		log.erasedEntryIds[Id(entryId)] = true

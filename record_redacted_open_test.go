@@ -47,7 +47,8 @@ func TestRecordErasuresOpenAfterALateCopy(t *testing.T) {
 
 // Which erasures end an entry, so that no replacement stands for it: a person's, or an expiry, of the entry's own log, and
 // for an entry a vault merge brought also one of the log it came from. A redaction's ends none, and an erasure of another
-// log that came with a merge says nothing of this log's own entries.
+// log that came with a merge says nothing of this log's own entries. One that ended stays so where a redaction's follows, as
+// that of a device which had not read the first.
 func TestRecordErasureEndsAnEntry(t *testing.T) {
 	logId, sourceLogId, otherLogId := NewId(), NewId(), NewId()
 	person, redaction := uint32(RecordErasureReasonPerson), recordErasureReasonRedaction
@@ -56,7 +57,9 @@ func TestRecordErasureEndsAnEntry(t *testing.T) {
 		entryLogId   Id
 		erasureLogId Id
 		reason       uint32
-		ended        bool
+		// that of a further erasure from the same log, none where 0
+		then  uint32
+		ended bool
 	}{
 		{entryLogId: logId, erasureLogId: logId, reason: person, ended: true},
 		{entryLogId: logId, erasureLogId: logId, reason: recordErasureReasonExpiry, ended: true},
@@ -67,6 +70,12 @@ func TestRecordErasureEndsAnEntry(t *testing.T) {
 		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: recordErasureReasonExpiry, ended: true},
 		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: redaction},
 		{entryLogId: sourceLogId, erasureLogId: otherLogId, reason: person},
+		{entryLogId: logId, erasureLogId: logId, reason: person, then: redaction, ended: true},
+		{entryLogId: logId, erasureLogId: logId, reason: recordErasureReasonExpiry, then: redaction, ended: true},
+		{entryLogId: logId, erasureLogId: logId, reason: redaction, then: recordErasureReasonExpiry, ended: true},
+		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: person, then: redaction, ended: true},
+		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: recordErasureReasonExpiry, then: redaction, ended: true},
+		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: redaction, then: recordErasureReasonExpiry, ended: true},
 	} {
 		// with no authorization state each eraser would read as removed as compromised, whose erasure only hides
 		reader := NewRecordReader(&RecordReaderArgs{
@@ -80,14 +89,19 @@ func TestRecordErasureEndsAnEntry(t *testing.T) {
 		}
 		entry := read(RecordKindNote, step.entryLogId, []byte("a note"))
 		log.ordered = append(log.ordered, entry)
-		reader.applyErasureEntry(log, read(RecordKindErasure, step.erasureLogId, testConfigMarshal(t, &protocol.ErasureBody{
-			ErasureId: NewId().Bytes(), Reason: step.reason, EntryIds: [][]byte{entry.EntryId.Bytes()},
-		})))
+		for _, reason := range []uint32{step.reason, step.then} {
+			if reason == 0 {
+				continue
+			}
+			reader.applyErasureEntry(log, read(RecordKindErasure, step.erasureLogId, testConfigMarshal(t, &protocol.ErasureBody{
+				ErasureId: NewId().Bytes(), Reason: reason, EntryIds: [][]byte{entry.EntryId.Bytes()},
+			})))
+		}
 		reader.stateLock.Lock()
 		ended := log.endedWithLock(entry)
 		reader.stateLock.Unlock()
 		if ended != step.ended {
-			t.Errorf("an entry of %s, an erasure of %s for reason %d: ended %t", step.entryLogId, step.erasureLogId, step.reason, ended)
+			t.Errorf("an entry of %s, an erasure of %s for reason %d, then %d: ended %t", step.entryLogId, step.erasureLogId, step.reason, step.then, ended)
 		}
 	}
 }
