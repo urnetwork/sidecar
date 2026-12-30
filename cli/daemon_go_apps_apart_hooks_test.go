@@ -53,13 +53,21 @@ func testGoAppIsApartByItsKeys(t *testing.T, newWorld func(t *testing.T) *testGo
 		t.Fatal(err)
 	}
 	repoIds := map[string]sidecar.Id{"the network's config": configId}
-	for what, args := range map[string]*sidecar.EvsCreateRepoArgs{
+	creates := map[string]*sidecar.EvsCreateRepoArgs{
 		"another space of the person's": {Kind: protocol.RepoKind_REPO_KIND_GENERAL},
 		"their mail":                    {Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: &memberId},
 		"a Team's directory":            {Kind: protocol.RepoKind_REPO_KIND_DIRECTORY},
 		"the network's config":          {Kind: protocol.RepoKind_REPO_KIND_CONFIG, ResumeRepoId: &configId},
-	} {
+	}
+	if world.running.StorageStatus().HolderThis {
+		// a Team's storage is ours, so a log that a device of the network holds takes no directory
+		// (ConfigSequencer.appendStatement)
+		delete(creates, "a Team's directory")
+	}
+	for what, args := range creates {
 		world.during("making "+what, func() error {
+			// each is the person's own act, as a command that they confirmed
+			args.Confirmed, args.FileStatement = true, world.running.ConfirmedStatements(nil)
 			created, err := world.evs.CreateRepo(world.ctx, args)
 			if err == nil {
 				repoIds[what] = created.RepoId()
@@ -78,7 +86,8 @@ func testGoAppIsApartByItsKeys(t *testing.T, newWorld func(t *testing.T) *testGo
 			}
 		}
 	}
-	if len(repoIds) != 5 {
+	// and the vault, which the network has from its start
+	if len(repoIds) != len(creates)+1 {
 		t.Fatalf("the network has %v", repoIds)
 	}
 	beside := testGoAppJoinName + "/other/" + path
