@@ -1036,7 +1036,7 @@ func TestHarnessConfigReadKeptWhileStoreSlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	older, _, writeCount := store.keptFile(place, file)
-	written, err := store.Update(t.Context(), testMemberConfigConfirmed, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	written, err := store.Update(t.Context(), testMemberConfigDeclared, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{{Path: []string{"harness"}, Value: json.RawMessage(`{}`)}}, nil
 	})
 	if err != nil || written.Version != 3 {
