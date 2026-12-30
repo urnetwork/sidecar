@@ -362,6 +362,10 @@ func (self *goAppSidecarMember) sidecarId() Id {
 func (self *goAppSidecarMember) evsRepo(ctx context.Context, repoId Id) (goAppEvsRepo, error) {
 	write, ok := self.args.access()[repoId]
 	if !ok {
+		if goAppChecksSwitchedOff() {
+			// a test asks what the run's keys and the network's policy say to that by themselves
+			return &goAppMemberRepo{EvsRepo: self.evs.Repo(repoId), member: self, repoId: repoId}, nil
+		}
 		return nil, errGoAppRefused
 	}
 	_, state, _, err := self.network.delegations.log()

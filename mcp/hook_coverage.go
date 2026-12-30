@@ -41,6 +41,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	caller mcpCallerProcess, event *HookEvent, payload []byte) error {
 	now := self.server.clock.Now()
 	if network.Status().State == sidecar.SidecarStateLocked {
+		event.locked = true
 		if err := self.ingestLocked(ctx, network, caller, event, now); err != nil {
 			return err
 		}

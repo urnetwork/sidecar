@@ -246,7 +246,8 @@ func (self *testDisclosureWantWorld) changeCount() int {
 // fetches the policy by itself, tells its readers, and the same request's card then opens.
 func TestApproverFetchesThePolicyThatOpensACard(t *testing.T) {
 	for name, heldIds := range map[string][]string{"no policy": nil, "a policy without this line": {"inference:local"}} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			t.Log(name)
 			world := newTestDisclosureWantWorld(t, heldIds...)
 			version := 1 + min(len(heldIds), 1)
 			world.publish(version, append([]string{"inference:local"}, testDisclosureWantIds...)...)
@@ -264,7 +265,7 @@ func TestApproverFetchesThePolicyThatOpensACard(t *testing.T) {
 				t.Fatalf("the readers were told %d times of the newer policy", world.changeCount())
 			}
 			world.opens("once the policy is here", request, "enclave:hippius")
-		})
+		}()
 	}
 }
 
@@ -304,7 +305,8 @@ func TestApproverThatFetchesAlreadyGetsACardsLineSoon(t *testing.T) {
 		"hours after its last pass": {after: 2 * time.Hour},
 		"20 s after its last pass":  {after: 20 * time.Second, rest: 40 * time.Second},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			t.Log(name)
 			world := newTestDisclosureWantWorld(t, "inference:local")
 			world.gate.Want()
 			world.awaitPass("the fetch for something else", settings.FetchInterval)
@@ -322,7 +324,7 @@ func TestApproverThatFetchesAlreadyGetsACardsLineSoon(t *testing.T) {
 				t.Fatalf("the readers were told %d times of the newer policy", world.changeCount())
 			}
 			world.opens("soon after the card", request, "enclave:hippius")
-		})
+		}()
 	}
 }
 

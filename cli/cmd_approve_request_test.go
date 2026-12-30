@@ -147,7 +147,8 @@ func TestApproveWaitsForTheDisclosureThatOpensARequest(t *testing.T) {
 		{name: "the line never comes", lineAfter: never, wait: 100 * time.Millisecond},
 		{name: "a no", lineAfter: never, wait: time.Minute, deny: true, decided: sidecar.SidecarDecisionDeny},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			t.Log(test.name)
 			whole := testUrDnsRequestItem(t, "set app.example")
 			target := &testUrUndisclosedTarget{waiting: testUrUndisclosedItem(whole), whole: whole, lineAfter: test.lineAfter}
 			daemon := startTestControlDaemon(t, target, nil)
@@ -175,7 +176,7 @@ func TestApproveWaitsForTheDisclosureThatOpensARequest(t *testing.T) {
 			if test.deny && target.askCount != 1 {
 				t.Fatalf("a no looked for the request %d times", target.askCount)
 			}
-		})
+		}()
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goappengine"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -161,6 +162,8 @@ type testGoAppJoinWorld struct {
 	await func(what string, done func() (bool, string))
 	// the generation of the repo's key, nil where the world has no key client to ask
 	generation func() uint64
+	// makes a storage space of the network's, as its person does
+	create func(kind protocol.RepoKind, ownerMemberId *sidecar.Id) (sidecar.Id, error)
 }
 
 const testGoAppJoinName = "notes"
@@ -205,6 +208,13 @@ func openTestGoAppHostedWorld(t *testing.T, timeout time.Duration) (*testGoAppJo
 			t.Fatal(err)
 		}
 		return key.Generation()
+	}
+	self.create = func(kind protocol.RepoKind, ownerMemberId *sidecar.Id) (sidecar.Id, error) {
+		keys, err := urDaemonGkmClient(running)
+		if err != nil {
+			return sidecar.Id{}, err
+		}
+		return engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: keys, Kind: kind, OwnerMemberId: ownerMemberId})
 	}
 	return self, world, engines
 }
@@ -266,6 +276,13 @@ func newTestGoAppIslandWorld(t *testing.T) *testGoAppJoinWorld {
 			case <-time.After(20 * time.Millisecond):
 			}
 		}
+	}
+	self.create = func(kind protocol.RepoKind, ownerMemberId *sidecar.Id) (sidecar.Id, error) {
+		created, err := evs.CreateRepo(island.ctx, &sidecar.EvsCreateRepoArgs{Kind: kind, OwnerMemberId: ownerMemberId})
+		if err != nil {
+			return sidecar.Id{}, err
+		}
+		return created.RepoId(), nil
 	}
 	self.begin()
 	return self
@@ -432,7 +449,7 @@ func (self *testGoAppJoinWorld) answer(thing string, access string) {
 	})
 }
 
-// What it printed, the newest first.
+// The newest of what it printed, the last line last.
 func (self *testGoAppJoinWorld) logText() string {
 	self.t.Helper()
 	text := []string{}

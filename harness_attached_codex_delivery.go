@@ -212,7 +212,9 @@ func (self *AttachedHarnessHost) pollCodex(ctx context.Context, candidate *attac
 	thread := controller.thread
 	if route.Active != (AgentThreadId{}) {
 		if peer == nil || thread == nil || thread.task != route.Active || !thread.current(ctx) {
-			self.retireCodex(ctx, candidate, route.Active)
+			if !self.closedUnder(candidate) {
+				self.retireCodex(ctx, candidate, route.Active)
+			}
 			return
 		}
 		// what arrives behind the running task still queues, or starts beside it
@@ -236,7 +238,7 @@ func (self *AttachedHarnessHost) pollCodex(ctx context.Context, candidate *attac
 				return
 			}
 		}
-		if err := thread.Control(ctx); err != nil {
+		if err := thread.Control(ctx); err != nil && !self.closedUnder(candidate) {
 			self.retireCodex(ctx, candidate, route.Active)
 		}
 		return

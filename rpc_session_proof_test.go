@@ -695,7 +695,8 @@ func TestHelloRunsAgainWhicheverEndMovedFirst(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			t.Log(c.name)
 			pair := newTestRpcPair(t)
 			world := &rekeyed{pair: pair, a: pair.add(nil, nil), b: pair.add(nil, nil)}
 			c.move(world)
@@ -715,7 +716,7 @@ func TestHelloRunsAgainWhicheverEndMovedFirst(t *testing.T) {
 			if code, _ := SubprotocolErrorCode(responseError(refusals[0], refusals[0].RequestId)); code != c.refused {
 				t.Errorf("refused with %s, want %s", code, c.refused)
 			}
-		})
+		}()
 	}
 }
 
@@ -734,7 +735,8 @@ func TestARefusedHelloWaitsForARenewalUntilItsDeadline(t *testing.T) {
 			a.clock.Advance(a.settings.DefaultCallTimeout)
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			t.Log(c.name)
 			pair := newTestRpcPair(t)
 			a := pair.add(nil, nil)
 			b := pair.add(nil, nil)
@@ -769,7 +771,7 @@ func TestARefusedHelloWaitsForARenewalUntilItsDeadline(t *testing.T) {
 			if hellos := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); hellos != 1 {
 				t.Errorf("%d Hellos", hellos)
 			}
-		})
+		}()
 	}
 }
 

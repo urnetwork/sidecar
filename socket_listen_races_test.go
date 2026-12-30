@@ -225,11 +225,10 @@ func TestSocketListenCloseLeavesNoGoroutineOnItsGeneration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), testSocketAwaitTimeout)
 	defer cancel()
 	for stack := waiting(); stack != ""; stack = waiting() {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			t.Fatalf("the closed listener left\n%s", stack)
-		case <-time.After(time.Millisecond):
 		}
+		runtime.Gosched()
 	}
 }
 

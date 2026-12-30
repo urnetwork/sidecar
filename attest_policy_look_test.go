@@ -104,7 +104,8 @@ func TestALookDuringASlowFetch(t *testing.T) {
 		"within the minute": {after: settings.FetchLookMinInterval - time.Second, askedCount: 1},
 		"after a minute":    {after: settings.FetchLookMinInterval, askedCount: 2},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			t.Log(name)
 			world := newTestDisclosureWantWorld(t, "inference:local")
 			world.source.failure = errors.New("unreachable")
 			world.source.onAsked = func() {
@@ -117,6 +118,6 @@ func TestALookDuringASlowFetch(t *testing.T) {
 			if asked := world.source.askedCount.Load(); asked != test.askedCount {
 				t.Fatalf("%d policies were asked for, want %d", asked, test.askedCount)
 			}
-		})
+		}()
 	}
 }
