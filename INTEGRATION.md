@@ -2604,6 +2604,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
+| CO-273 | Git finds a repository by its folder's own `.git/config` | [SHL-14](#shl-14) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23885,10 +23886,11 @@ model that caches by itself.
 
 ##### SHL-14. git in a folder
 
-*P0 · third pass, on M13a · package tests · from CO-237, CO-244; §61.2*
+*P0 · third pass, on M13a · package tests · from CO-237, CO-244, CO-273; §61.2, §61.7*
 
-**It holds when** — In a Git repository's folder, a file changed, committed and pushed is on another device after the push and not before. Two agents' changes are in two copies. In any other, `git log` has a commit for each save
+**It holds when** — In a Git repository's folder, a file changed, committed and pushed is on another device after the push and not before, for a person and for an agent, with any of its tools and from a folder below too. Two agents' changes are in two copies. In any other, `git log` has a commit for each save, and add, commit and push end well. A planted `.git/config` opens nothing that the caller may not read
 
+*In* harness_copies_test.go: `TestAgentChangesAGitRepositoryInItsFolder`, `TestAgentsHaveACopyEach`, `TestPlantedConfigOpensNothing`, `TestCopyTaintsOnlyWhereItIsRead`, `TestGitInARepositoryOfFiles`, `TestGitReadsTheSavesOfARepositoryOfFiles`, `TestLaterItemChangesTheRunsCopy`, `TestRunEndsWithWhatIsNotPushed`. *In* harness_copies_shell_test.go: `TestAgentsScriptChangesAGitRepositoryInItsFolder`. *In* git_tool_folder_test.go: `TestGitRunsInTheFolderThatIsNamed`, `TestGitRunsInTheOneClone`.
 *In* daemon_script_copy_test.go: `TestScriptChangesAGitRepoInItsWorkingCopy`, `TestScriptHistoryIsTheReposVersions`. *In* cli/cmd_bash_here_test.go: `TestUrBashGitInAFolder`. *In* script_copies_keep_test.go: `TestOldScriptCopiesGoOnceNothingIsOnlyThere`.
 
 <a id="shl-15"></a>
