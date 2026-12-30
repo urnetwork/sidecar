@@ -37,10 +37,10 @@ const HarnessToolUrBash = "ur_bash"
 
 const harnessShellDescription = "Runs a bash script inside sidecar, over the network's files: /evs/<name> is a repository, and /tmp is yours alone. " +
 	"It is the cheapest and fastest way to look through your person's files or change them: one script does many steps in one call. " +
+	"For any arithmetic use ur calc, which takes Excel formulas and tables: ur calc 'sum(price)' /evs/<name>/orders.csv --by customer. " +
 	"It has bash's own language, the usual Unix commands (ls, cat, grep, find, sed, awk, sort, jq, tar and more) and ur's commands by name, and starts no " +
 	"program. A change under /evs is saved when its command ends; between buffer and sync, all of them are saved together. " +
-	"A Git repository is read there and changed in your workspace. The script stops at the first command that your person has to allow. " +
-	"For any arithmetic use ur calc, which takes Excel formulas and tables: ur calc 'sum(price)' /evs/<name>/orders.csv --by customer."
+	"A Git repository is read there and changed in your workspace. The script stops at the first command that your person has to allow."
 
 var harnessShellSchema = []byte(`{"type":"object","properties":{` +
 	`"command":{"type":"string","minLength":1,"description":"The script, as after bash -c."}},` +
