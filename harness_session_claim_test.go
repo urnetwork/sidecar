@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +26,65 @@ func testSessionClaimPair(t *testing.T, runId Id) (*evsTestWriter, *harnessSessi
 	writer := newEvsTestWriter(t)
 	one, two := testSessionClaimPairOn(t, writer, runId)
 	return writer, one, two
+}
+
+// A session list reads the claims of its sessions side by side, so a person waits for the store once and not once for each
+// session. Each row still names its own holder and no other's.
+func TestSessionListReadsItsClaimsSideBySide(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	heldId := NewId()
+	writer, first, second := testSessionClaimPair(t, heldId)
+	lease, err := first.acquire(ctx, heldId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	list := func(rows ...*SessionRunSize) {
+		second.project(ctx, &SessionSizes{LogId: writer.world.repoId, Runs: rows})
+	}
+	// what a device reads once, whatever it asks next
+	alone := &SessionRunSize{RunId: heldId}
+	if list(alone); !alone.ClaimKnown || len(alone.ClaimedBy) != 1 {
+		t.Fatalf("one held session is listed as %+v", alone)
+	}
+
+	rows := []*SessionRunSize{}
+	for range 2 * sessionClaimListReadCount {
+		runId := NewId()
+		writer.server.know(sessionClaimPath(runId))
+		rows = append(rows, &SessionRunSize{RunId: runId})
+	}
+	rows[5].RunId = heldId
+	// no read is answered before as many are under way as the list reads at once
+	var askCount atomic.Int64
+	together := make(chan struct{})
+	func() {
+		writer.world.stateLock.Lock()
+		defer writer.world.stateLock.Unlock()
+		writer.world.beforeRead = func(*protocol.EvsReadRequest) {
+			if askCount.Add(1) == sessionClaimListReadCount {
+				close(together)
+			}
+			select {
+			case <-together:
+			case <-ctx.Done():
+			}
+		}
+	}()
+	list(rows...)
+	if ctx.Err() != nil {
+		t.Fatalf("the list asked for %d claims at once, not %d", askCount.Load(), sessionClaimListReadCount)
+	}
+	for i, row := range rows {
+		holders := []string(nil)
+		if i == 5 {
+			holders = []string{"device:" + writer.world.signer.sidecarId.String()}
+		}
+		if !row.ClaimKnown || !slices.Equal(row.ClaimedBy, holders) {
+			t.Errorf("session %d is listed as known %t, held by %q", i, row.ClaimKnown, row.ClaimedBy)
+		}
+	}
 }
 
 // The writer's device and another of its member's, each with a clock of its own, over the writer's store.
