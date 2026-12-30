@@ -107,6 +107,59 @@ func TestStorageHostedReposDropAnAnswerFromBeforeTheListWent(t *testing.T) {
 	}
 }
 
+// A call that home didn't answer waits for the question that another call asked. The device goes over to its own store
+// meanwhile, so the log that the call looked at is the one of the store left: nothing is asked by it.
+func TestStorageHostedReposAskNothingByTheLogThatWasLeft(t *testing.T) {
+	store, clock, configId, repoId := newEvsTestStore(t), newEvsTestClock(), NewId(), NewId()
+	stand := &testHostedStand{there: map[Id]bool{configId: true, repoId: true}}
+	repos := newTestHostedRepos(t, store, clock, stand)
+	left := &storageHostedView{configRepoId: configId, repoIds: []Id{configId, repoId}, sources: []Id{NewId()}}
+	looked := make(chan struct{}, 1)
+	repos.args.View = func() *storageHostedView {
+		looked <- struct{}{}
+		return left
+	}
+	// the question under way
+	repos.asking <- struct{}{}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		repos.ask(t.Context())
+	}()
+	testAwait(t, looked, "the call that waits")
+	repos.clear()
+	<-repos.asking
+	testAwait(t, ended, "the call that waited")
+	if len(stand.asked) != 0 || repos.any() || repos.hasLog() {
+		t.Errorf("a call that waited while the list was dropped asked %d times, and the list has %v, the log %t", len(stand.asked), repos.repoIds, repos.hasLog())
+	}
+}
+
+// From the moment that a device begins to go over to its own store until it reads that one's log, the log at hand is still the
+// one of the store left, which names a move. Nothing is asked by it. Once it went over, a move that its own log names is.
+func TestStorageHostedReposAskNothingWhileTheDeviceGoesOver(t *testing.T) {
+	clock, configId, repoId, ownId := newEvsTestClock(), NewId(), NewId(), NewId()
+	stand := &testHostedStand{
+		view:  &storageHostedView{configRepoId: configId, repoIds: []Id{configId, repoId}, sources: []Id{NewId()}},
+		there: map[Id]bool{configId: true, repoId: true},
+	}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), clock, stand)
+	repos.goOver()
+	repos.wakeForTest()
+	repos.ask(t.Context())
+	if len(stand.asked) != 0 || repos.any() || repos.hasLog() {
+		t.Errorf("while the device goes over our servers were asked %d times, and the list has %v, the log %t", len(stand.asked), repos.repoIds, repos.hasLog())
+	}
+	asked := len(stand.asked)
+	stand.view = &storageHostedView{configRepoId: ownId, repoIds: []Id{ownId}, sources: []Id{NewId()}}
+	repos.wentOver()
+	clock.advance(storageHostedReposAskInterval)
+	repos.wakeForTest()
+	if len(stand.asked) != asked+1 || !slices.Equal(stand.asked[asked], []Id{ownId}) {
+		t.Errorf("once the device went over our servers were asked %v", stand.asked[asked:])
+	}
+}
+
 // The hosted store is asked at the first use and when a source goes, never without a move, and a call that home didn't
 // answer has it asked at most once a minute. A question that fails changes nothing.
 func TestStorageHostedReposAreAskedFor(t *testing.T) {

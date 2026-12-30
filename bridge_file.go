@@ -2794,17 +2794,14 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 	if pending != nil {
 		return self.postPendingInOrder(ctx, pending)
 	}
-	logClient, err := self.storeLogClient()
-	if err != nil {
-		return nil, fmt.Errorf("no log to post the statement again: %w", err)
-	}
-	pin, err := logClient.PostConfigDelta(ctx, signedBytes)
+	pin, err := self.postConfigDelta(ctx, signedBytes)
 	if err == nil {
 		self.noteLanded(pin, signedBytes)
 	}
 	if err != nil {
 		apiErr := &SidecarApiError{}
-		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
+		// a log that is elsewhere refuses no statement (postPendingStatement)
+		if errors.As(err, &apiErr) && !sidecarLogIsElsewhere(err) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, err)
 		}
 		return nil, err

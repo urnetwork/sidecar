@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -596,6 +597,177 @@ func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) 
 				t.Fatalf("InUse after MOVED: %+v, want %s", inUse, test.want)
 			}
 		}(t)
+	}
+}
+
+// A person's act while the network's log has just gone up to our servers and this device hasn't heard of it: the store at
+// home refuses the statement as moved, and the same bytes land at our servers at once, so nobody is told that what they
+// did waits. Where the device knows of no other store, or our servers don't have the log yet, the statement stays pending,
+// also where the device heard of the move before and asks our servers first.
+func TestStorageCurrentRemoteAStatementGoesWhereItsLogWent(t *testing.T) {
+	const route = "/network/config/delta"
+	landed, err := json.Marshal(&sidecarConfigPinReply{N: 101, Chain: bytes.Repeat([]byte{1}, sha256.Size)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		// the device follows its network's log, by which it takes the store's word for the log alone
+		follows bool
+		// the device heard before that the log went up
+		up bool
+		// what our servers' log answers, nil for the statement's entry
+		hosted *storageCurrentTestAnswer
+		// what the store at home answers, nil for its log having moved
+		home *storageCurrentTestAnswer
+		// the statements our servers are sent, and whether the act lands
+		posts int
+		lands bool
+	}{
+		{name: "the log is at our servers", follows: true, posts: 1, lands: true},
+		{name: "our servers don't have it yet", follows: true, posts: 1,
+			hosted: &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store"}`)}},
+		{name: "no other store is known"},
+		{name: "our servers, asked first, don't have the whole of it yet", follows: true, up: true, posts: 1,
+			hosted: &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store"}`)}},
+		{name: "the log is at home again", follows: true, up: true, posts: 1, lands: true,
+			hosted: &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store"}`)},
+			home:   &storageCurrentTestAnswer{status: http.StatusOK, body: landed}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			home := test.home
+			if home == nil {
+				home = &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store_moved"}`)}
+			}
+			holder := newStorageCurrentRemoteTestHolder(t, home)
+			device, instance, _ := newIdentityTestSidecar(t)
+			device.instance, device.clock = instance, newIdentityTestClock()
+			api := &testDeltaApi{}
+			hosted, err := newSidecarApi(device.settings, api, device.clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hosted.SetByJwt("a-synthetic-client-token-for-a-log-that-moves")
+			device.sidecarApi = hosted
+			t.Cleanup(device.InstallAuthority(newTestActAuthority()))
+			device.setStorageRemoteDial(holder.remoteDial)
+			storageCurrentTestCloseRemotes(t, device)
+			device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+			device.RefreshCurrentStore()
+			storageCurrentTestDesignate(device, holder.holderId, "nas")
+			if ref, err := device.CompleteStoreJoin(holder.genesis); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holder.holderId) {
+				t.Fatalf("the join: %+v, %v", ref, err)
+			}
+			if test.follows {
+				device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding)})
+			}
+			device.hostedRepos().setLog(test.up)
+			refusedPosts := atomic.Int64{}
+			if test.hosted != nil {
+				device.sidecarApi = newTestSidecarApi(t, &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+					if request.URL.Path == route {
+						refusedPosts.Add(1)
+					}
+					test.hosted.ServeHTTP(writer, request)
+				})})
+			}
+			act, err := device.newAct(SidecarActConfirmed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			subjectId := testConfigId("the subject of an act while the log moves")
+			if err := act.Add(bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: subjectId.Bytes()}); err != nil {
+				t.Fatal(err)
+			}
+			pins, err := act.Run(t.Context(), nil)
+			posts := api.postsSoFar()
+			if !holder.sawRoute(http.MethodPost, route) {
+				t.Error("the store at home was never asked")
+			}
+			if sent := len(posts) + int(refusedPosts.Load()); sent != test.posts {
+				t.Errorf("our servers were sent %d statements, not %d: %v", sent, test.posts, err)
+			}
+			pendings, pendingErr := device.pendingStatements()
+			if pendingErr != nil {
+				t.Fatal(pendingErr)
+			}
+			if test.lands {
+				if err != nil || len(pins) != 1 || len(pendings) != 0 {
+					t.Fatalf("the act didn't land: %d entries, %d pending, %v", len(pins), len(pendings), err)
+				}
+				if test.hosted == nil && !bytes.Equal(posts[0], act.Signed()[0]) {
+					t.Fatal("our servers were sent other bytes than the device signed")
+				}
+			} else if _, moved := StorageMoveClaimOf(err); moved == test.up || !errors.Is(err, ErrSidecarActPending) || len(pendings) != 1 {
+				t.Fatalf("a statement that no log took: %d pending, %v", len(pendings), err)
+			}
+			if _, inUse := device.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeNetwork, &holder.holderId) {
+				t.Fatalf("one statement's answer moved the store in use: %+v", inUse)
+			}
+		})
+	}
+}
+
+// A configuration saved while the network's log has just gone up to our servers and this device hasn't heard of it: the
+// store at home refuses the base as moved, and the same base lands at our servers at once, so nobody reads that it wasn't
+// saved. A base that no log took comes back with the first store's answer.
+func TestStorageCurrentRemoteABaseGoesWhereItsLogWent(t *testing.T) {
+	const route = "/network/config/projection"
+	landed, err := json.Marshal(&sidecarConfigPinReply{N: 101, Chain: bytes.Repeat([]byte{1}, sha256.Size)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	here := &storageCurrentTestAnswer{status: http.StatusOK, body: landed}
+	wentUp := &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store_moved"}`)}
+	notHere := &storageCurrentTestAnswer{status: http.StatusConflict, body: []byte(`{"code":"local_store"}`)}
+	for _, test := range []struct {
+		name string
+		// the device heard before that the log went up
+		up     bool
+		home   *storageCurrentTestAnswer
+		hosted *storageCurrentTestAnswer
+		lands  bool
+	}{
+		{name: "the log is at our servers", home: wentUp, hosted: here, lands: true},
+		{name: "our servers don't have it yet", home: wentUp, hosted: notHere},
+		{name: "our servers, asked first, don't have the whole of it yet", up: true, home: wentUp, hosted: notHere},
+		{name: "the log is at home again", up: true, home: here, hosted: notHere, lands: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			holder := newStorageCurrentRemoteTestHolder(t, test.home)
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding)})
+			device.hostedRepos().setLog(test.up)
+			bases := make(chan []byte, 4)
+			device.sidecarApi = newTestSidecarApi(t, &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.Method == http.MethodPost && request.URL.Path == route {
+					body, err := io.ReadAll(request.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					bases <- body
+				}
+				test.hosted.ServeHTTP(writer, request)
+			})})
+			source := device.CurrentStore().Ref()
+			projection := &sidecarConfigFollowerProjection{
+				follower: &SidecarConfigFollower{sidecar: device}, source: source, genesisChain: [sha256.Size]byte(source.GenesisSha256),
+			}
+			pin, err := projection.PublishConfigBase(t.Context(), &ConfigBasePublish{SignedHeader: []byte("signed"), Rows: []byte("rows")})
+			if !holder.sawRoute(http.MethodPost, route) || len(bases) != 1 {
+				t.Errorf("the base was sent home %t and to our servers %d times", holder.sawRoute(http.MethodPost, route), len(bases))
+			}
+			if test.lands {
+				if err != nil || pin.GetVersion() != 101 {
+					t.Fatalf("the base didn't land: %v, %v", pin, err)
+				}
+			} else if _, moved := StorageMoveClaimOf(err); err == nil || moved == test.up {
+				t.Fatalf("a base that no log took answers %v, %v", pin, err)
+			}
+			if _, inUse := device.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeNetwork, &holder.holderId) {
+				t.Fatalf("one base's answer moved the store in use: %+v", inUse)
+			}
+		})
 	}
 }
 

@@ -1520,10 +1520,12 @@ evacuate  hourly, 11.13's evacuation resolves every record of batches over 25 h 
 Resolve   head window, then at most two log pages of (b, b+64]: P is committed at u, with its place, iff they name P
           at a version u in (b, b+64] (file mode) or at b+1 (git mode); dead iff not committed and the head is at or
           past b+64 (git mode: b+1), or its statement can no longer pass the time checks (time_ms + 35 min) and the
-          head's fence_ms is later than that; otherwise pending; log pages never change, so evs caches them; a
-          re-seed's records, a one-part push's, a re-seeded part's and a reseed seal's, take the fence in place of
-          the time clause, dead only on a head whose fence_ms is at or past the time the evacuation run held
-          the record, never because time_ms + 35 min has passed (11.13's resolve row; owner decisions 404, 564)
+          head's fence_ms is later than that; otherwise pending; log pages never change while their repo stays, so
+          evs caches them until a record that one names is found nowhere: a repo that left and came back has the
+          same versions in other batches; a re-seed's records, a one-part push's, a re-seeded part's and a reseed
+          seal's, take the fence in place of the time clause, dead only on a head whose fence_ms is at or past the
+          time the evacuation run held the record, never because time_ms + 35 min has passed (11.13's resolve row;
+          owner decisions 404, 564)
 ```
 
 Invariants (§22 model-checks them):
@@ -2333,6 +2335,9 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           a device that knows it is out of the network takes nothing into its queue, for it could deliver none of it:
           a git push, a file or a deposit whose sending its own removal cut off is refused, in the words its next one
           gets, unless its statement went out and only the answer was lost;
+          a holder that is there and refuses the device, as it does one that its log has removed or suspended (§7.10),
+          is not away: a git push it refuses so is refused at once and never queued, though the device may not have
+          read of its removal yet, and git says that the device that keeps the repo doesn't let this computer in;
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
           goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
@@ -2799,7 +2804,7 @@ drops      a drop's job pauses while repo/ shows deleted, resumes at a restore a
 
 **A mailbox's `vault/` family is closed to the general reader.** Whatever opens a file's version by its path, a head, an older version, the offline cache, a change waiting for its store's holder, a search or an export, first asks what the path is: one under a mailbox's `vault/` opens to `MailVault`, to the merge of two stores' mailboxes and to a write that rewrites the same path (the planner, a rekey, a history drop's kept version, a prefix repair, a change of versioning), and to nothing else, whichever process asked and through whichever call. A file of a mailbox whose path the reader does not know is refused alike, a deposit under its random id aside. So a new call is closed until it is named a reader. What stays sealed, the store export, a replica and a backup, is untouched, and names, versions and sizes stay readable: a login's file is named by a random id. The gate stops a call from handing a login out; a program that reads `ur`'s own keys and store files as the same user is past it (owner decision 47).
 
-**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, which no hold stops, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. Before the first of phase 5's deletes the frees write `begun` into `repo/`, and their final pass writes `done`: a repo that moves back meanwhile gets 429 BUSY until `done`, so it arrives either with every head, log page and index entry it left or with none, and it waits for no hold. Where `done` was written less than 20 s before, or no `begun` yet, a delete that the frees sent may still land: the call that turns the tombstone arriving answers 429 BUSY with 20 s, once. After that a returning repo waits for nothing, since a storage brings its repos one after another and each wait would add to its move; frees that run once more, because something was left, write `begun` again before their first delete. What a hold covers of phase 5's families is copied into `held/<repo>/<migration>/` before it is deleted, and the copies go once no hold covers the repo. No route serves them and no count takes them. Its records in shared batches go with the frees (11.13). A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
+**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, which no hold stops, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. Before the first of phase 5's deletes the frees write `begun` into `repo/`, and their final pass writes `done`: a repo that moves back meanwhile gets 429 BUSY until `done`, so it arrives either with every head, log page and index entry it left or with none, and it waits for no hold. Where `done` was written less than 20 s before, or no `begun` yet, a delete that the frees sent may still land: the call that turns the tombstone arriving answers 429 BUSY with 20 s, once. After that a returning repo waits for nothing, since a storage brings its repos one after another and each wait would add to its move, and no process of evs or gkm answers by a `moved` that it read before, since the mover's first file may reach any of them; frees that run once more, because something was left, write `begun` again before their first delete. What a hold covers of phase 5's families is copied into `held/<repo>/<migration>/` before it is deleted, and the copies go once no hold covers the repo. No route serves them and no count takes them. Its records in shared batches go with the frees (11.13). A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
 
 **What a hold keeps moves aside (owner decision 1284; in the core, its tests not run yet, and moving home isn't switched on, 2026-12-25).** The removal of a repo that moved away doesn't stop at a preservation hold (§21.9). It copies each object that is left into `held/`, which no route serves and no quota counts, deletes the original and goes to its end. So a repo that moves back waits no longer than for any removal, where it once waited as long as the hold stood (owner decision 1279). Hourly evacuation puts the repo's last batch records there too. The copies are deleted when the hold ends. The last batch records of a held repo that was deleted for good are to go there as well. Until counsel has answered (§21.9) a setting that is off keeps them where they are, and such a batch, which holds other repos' records too, waits for the hold's end (owner decision 1293). *Not built yet, and needed before moving home is switched on:* where a repo leaves and comes back within about a day under a hold, the last batch records of the history that left aren't kept yet.
 
@@ -4031,9 +4036,12 @@ copy      per repo, the source's committed history in version order through the 
           the quota gate kept: its group's GroupForm, ladder and RecoveryWraps first, through gkm's re-seed routes,
           a whole move carrying the store's gkm objects byte for byte by POST /gkm/repos/<id>/migrate, one object
           a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
-          by each device's upkeep (QD-1547). While both stores are in use a device that seals something of a repo to
-          another device reads that one's key where the repo is, and then at the other store: a device let in
-          during the move has published its key at one of them alone;
+          by each device's upkeep (QD-1547), and with them the reader key of the device's forwarding Delegation, so
+          that its app's VPN component stays a reader of the config. Neither waits for the store at home to answer:
+          one that is off for longer than a key lasts keeps no device from the repos that have moved. While both
+          stores are in use a device that seals something of a repo to another device reads that one's key where the
+          repo is, and then at the other store: a device let in during the move has published its key at one of them
+          alone;
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
           last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
           DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the
@@ -4464,6 +4472,10 @@ repos     every repo the held log names is listed again at the start and once mo
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
+          A device whose statement the stopped log answers so learns where the log went, and sends the same bytes there
+          at once, so nobody is told that what they did waits. Until the whole of the log is there api answers
+          local_store, which refuses no statement: it waits with its signer. A base goes after the log in the same
+          way, and where no store takes it yet its writer is told
 back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
           migration waits as it did before its start. Once api holds the run, the move only goes on. A tip handed over
           alone leaves no trace in what api holds, and api refuses it a second time once the plan has fallen again or
@@ -4885,7 +4897,11 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           person compares the safety number over that Genesis unless the island admits its owner device paired, a
           device of the hosted log admits it, and the island's repos are then recorded as the merge and the hosted
           store is in use. A merge that waits, no repo of it part done, follows its destination where that store
-          moves whole
+          moves whole. Our servers take another log's repo under its device's merge entry alone (§20's second
+          device), so the merge of a device whose Owner agreed to it becomes a later device's there, joined or not
+          yet moved alike: it asks for the yes on that device, which names it in the log, waits for the devices
+          named before it, and the island stays open beside the hosted store until then. Where the storage goes
+          home before anything was entered, the merge waits for the store at home again
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.

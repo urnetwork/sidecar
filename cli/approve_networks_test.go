@@ -238,7 +238,7 @@ func TestApproveDecidesInTheItemsNetwork(t *testing.T) {
 			}
 		}
 		// what a command of ur waits for is asked for on its own terminal
-		if place := urApprovePlace(t.Context(), cli, unlockId); place != urApproveOnThisComputer {
+		if place := urApprovePlace(t.Context(), cli, unlockId, nil); place != urApproveOnThisComputer {
 			t.Errorf("unread %v: the request is approved %q", unread, place)
 		}
 	}

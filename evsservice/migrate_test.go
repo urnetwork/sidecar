@@ -180,6 +180,31 @@ func TestMigrateTakesASegmentAgainDaysLater(t *testing.T) {
 	requireRefusal(t, upload(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
 }
 
+// Each process keeps repo/ in its own cache. A repo that comes back turns arriving on one of them while another, which a
+// device asked for it a moment before, knew it as gone: the mover's first file is taken there all the same.
+func TestMigrateTakesAFileOnAProcessThatKnewTheRepoAsGone(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	other, err := NewEvsEngine(fixture.ctx, fixture.host.ServiceHost(), DefaultEvsSettings(), fixture.engine.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(other.Close)
+	admin := fixture.token(fixture.adminId, "admin")
+	fixture.putRepoObject(&protocol.EvsRepoObject{
+		State: protocol.EvsRepoState_EVS_REPO_MOVED, MigrationId: testId("the move away").Bytes(),
+		MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND, MovedFrees: protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE,
+	})
+	requireRefusal(t, fixture.requestOn(other, http.MethodGet, "", admin, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+
+	fixture.arriving()
+	segment := testSegment(fixture.check.repoId, 4096, 73)
+	segmentId := sha256.Sum256(segment)
+	path := "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(testId("a push of the source's"))
+	if uploaded := fixture.requestOn(other, http.MethodPut, path, admin, segment); uploaded.Code != http.StatusOK {
+		t.Fatalf("the mover's first file on the process that knew the repo as gone: %d %s", uploaded.Code, refusalOf(t, uploaded).GetCode())
+	}
+}
+
 // The take row keeps the quota gate (owner decision 816): at the storage limit a migration's push that adds payload is
 // refused as the push route refuses it, refusing nothing, while a recovery's re-seed of the same statement passes at
 // the limit (QD-084).

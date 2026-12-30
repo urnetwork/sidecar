@@ -473,7 +473,21 @@ func (self *evsTestPushServer) worldOf(refId Id) *evsTestWorld {
 	return nil
 }
 
-// Commits a checked push into its ref's world after 5f's base and 5g's CAS on each file path, or answers their 409.
+// Whether evs finds a reuse item's version, as its step 4 reads one: under the item's token path in the ref's current epoch
+// alone, so not where the path still stands in an older epoch that the store has yet to copy.
+func (self *evsTestWorld) holdsReused(reuse *EvsReuse) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	current := self.currentWithLock()
+	for path, state := range self.paths {
+		if state.removal == nil && max(1, state.home) == current && state.versions[reuse.EntryVersion] != nil && self.tokensAt(path, current).Equal(reuse.TokenPath) {
+			return true
+		}
+	}
+	return false
+}
+
+// Commits a checked push into its ref's world after 5h's reuse, 5f's base and 5g's CAS on each file path, or answers their 409.
 // A git-mode push commits only on the head (TIP, else 409 NON_FAST_FORWARD), takes a creation over a standing path
 // of the other kind, and copies a creating push's sections 15 and 16 into the head; a DELETE marks the head deleted
 // and an IMMUTABLE ref takes nothing but a DELETE (§11.8's refs table).
@@ -485,6 +499,12 @@ func (self *evsTestPushServer) commit(world *evsTestWorld, statement *EvsStateme
 			self.t.Fatalf("a change to a path the test did not register")
 		}
 		paths[i] = path
+	}
+	for _, reuse := range checked.ReuseList {
+		// 5h: a reuse item names a version that its ref holds in its current epoch
+		if !self.worldOf(reuse.RefId).holdsReused(reuse) {
+			return 0, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE, Recorded: true}}
+		}
 	}
 	world.stateLock.Lock()
 	defer world.stateLock.Unlock()

@@ -52,6 +52,9 @@ func (self *Sidecar) keptRepoSource(repoId Id) (StorageStoreRef, bool) {
 	if engine == nil || identity == nil {
 		return StorageStoreRef{}, false
 	}
+	if source, kept := self.storageSecondKeeps(repoId); kept {
+		return source, true
+	}
 	for _, pending := range engine.Pending() {
 		if pending.Repo.RepoId != repoId {
 			continue

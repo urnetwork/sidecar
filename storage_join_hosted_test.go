@@ -17,6 +17,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -359,6 +360,9 @@ func TestAWaitingMergeFollowsItsDestination(t *testing.T) {
 		"paused in a repo's copy": {migrationId: record(storeGenesis, begun(SidecarMigrationPaused, SidecarMigrationStepCopied))},
 		"running":                 {migrationId: record(storeGenesis, begun(SidecarMigrationRunning, SidecarMigrationStepNone))},
 		"into another log":        {migrationId: record(otherGenesis, func(*SidecarMigration) {})},
+		"a later device's": {migrationId: record(storeGenesis, func(migration *SidecarMigration) {
+			migration.State, migration.Second = SidecarMigrationFailed, &SidecarMigrationSecond{}
+		})},
 	} {
 		if err := engine.followMergeDestinations(hosted); err != nil {
 			t.Fatal(err)
@@ -376,6 +380,65 @@ func TestAWaitingMergeFollowsItsDestination(t *testing.T) {
 	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &phoneId, GenesisSha256: islandGenesis}
 	if err := engine.followMergeDestinations(island); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The network's storage went to our servers and home again before a device that had joined it brought anything there: its merge
+// waits for the store at home as the join recorded it, under the id it had. One of which something was entered stays.
+func TestAJoinedDevicesMergeWaitsForTheStoreThatCameHome(t *testing.T) {
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoneId, nasId := NewId(), NewId()
+	islandGenesis, storeGenesis := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+	nas := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &nasId, GenesisSha256: storeGenesis}
+	hosted := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storeGenesis}
+	record := func(change func(migration *SidecarMigration)) (migrationId Id, repoId Id) {
+		t.Helper()
+		repo := &SidecarMigrationRepo{RepoId: NewId(), Admin: true, ObjectCount: 3, ByteCount: 7}
+		migration := &SidecarMigration{
+			MigrationId: NewId(), Reason: SidecarMigrationUpgrade, State: SidecarMigrationRunning, Stage: StorageMoveStageAsk, Detected: true,
+			Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &phoneId, GenesisSha256: islandGenesis},
+			Destinations: []StorageStoreRef{hosted}, Destination: &hosted, Second: &SidecarMigrationSecond{}, Repos: []*SidecarMigrationRepo{repo},
+		}
+		change(migration)
+		if err := engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+		return migration.MigrationId, repo.RepoId
+	}
+	list := &SidecarMigrationRepo{RepoId: NewId(), Kind: protocol.RepoKind_REPO_KIND_LISTENERS, Admin: true}
+	for name, test := range map[string]struct {
+		inUse   StorageStoreRef
+		change  func(migration *SidecarMigration)
+		returns bool
+	}{
+		"asks":                  {inUse: nas, change: func(*SidecarMigration) {}, returns: true},
+		"waits for its turn":    {inUse: nas, change: func(migration *SidecarMigration) { migration.Stage = StorageMoveStageWait }, returns: true},
+		"the storage is hosted": {inUse: hosted, change: func(*SidecarMigration) {}},
+		"a repo was entered": {inUse: nas, change: func(migration *SidecarMigration) {
+			migration.Stage, migration.Repos[0].Step = StorageMoveStageFiles, SidecarMigrationStepPlaced
+		}},
+		"it was given over": {inUse: nas, change: func(migration *SidecarMigration) { migration.Second.Given = true }},
+	} {
+		migrationId, repoId := record(test.change)
+		if err := engine.returnMerge(migrationId, []*SidecarMigrationRepo{{RepoId: repoId, Admin: true}, list}, test.inUse, phoneId); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		migration, err := engine.Get(migrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if returned := migration.Second == nil; returned != test.returns {
+			t.Errorf("%s: it came back %t", name, returned)
+			continue
+		}
+		if test.returns && (migration.State != SidecarMigrationPending || migration.toServers() || migration.Destination != nil ||
+			!storageMoveSameRef(migration.Destinations[0], nas) || !storageBringsIsland(migration, phoneId) ||
+			len(migration.Repos) != 2 || migration.Repos[0].ByteCount != 7 || migration.ByteCount != 7) {
+			t.Errorf("%s: the merge is %+v", name, migration)
+		}
 	}
 }
 

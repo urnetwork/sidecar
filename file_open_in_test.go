@@ -77,6 +77,32 @@ func TestFileCardHandsOverWhatTheEditorCannotTake(t *testing.T) {
 	}
 }
 
+// OPEN-5. A device whose apps show pictures and other files without text in a form of their own still tells a terminal
+// that it can't, and why, on the card and in what it opens, for its own files and for another host's.
+func TestFileCardSaysAtATerminalWhatOnlyAnAppShows(t *testing.T) {
+	const name = "letter.txt"
+	core, _, card, call := testFileCardHost(t, name, []byte("Dear Ines\x00\xff"))
+	core.settings.FileDocuments = testFileDocuments{}
+	for _, host := range []string{"", "demo"} {
+		if shown := card(host); shown.ReadOnly != fileNotUtf8Reason || !shown.HandOver || shown.Preview != "" {
+			t.Errorf("a terminal's card at %q is %+v", host, shown)
+		}
+		selection := FileOpenArgs{Host: host, Path: name}
+		answer, err := call("files.open", &FileEditorCall{FileOpenArgs: selection})
+		if err != nil || answer.Editor.ReadOnly != fileNotUtf8Reason || answer.Editor.Text != "" || answer.Editor.Content != nil {
+			t.Fatalf("a terminal opened it at %q as %+v, %v", host, answer, err)
+		}
+		if _, err := call("files.leave", &FileEditorCall{SessionId: answer.Editor.SessionId}); err != nil {
+			t.Error(err)
+		}
+		// an app's own editor takes it, with its facts
+		answer, err = call("files.card", &FileEditorCall{FileOpenArgs: selection, Documents: true})
+		if err != nil || len(answer.Card.Cards) != 1 || answer.Card.Cards[0].ReadOnly != "" || answer.Card.Cards[0].HandOver {
+			t.Fatalf("an app's card at %q is %+v, %v", host, answer, err)
+		}
+	}
+}
+
 // The person's own editor stands on the file's card from when a terminal gives it the file until it returns, or until
 // the terminal ended without a word: on this device's card and on the one a device drawn over the link gets.
 func TestFileCardNamesTheEditorThatHasTheFile(t *testing.T) {

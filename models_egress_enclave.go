@@ -268,13 +268,14 @@ type modelEnclaveConfigCheck struct {
 	device    *Sidecar
 	stateLock sync.Mutex
 	read      *MemberHarnessConfigRead
-	// the file as an agents' enclave's Harness service read it in this check, and that service
-	served   *MemberHarnessConfigRead
-	servedBy any
+	// both of the sponsor's files as an agents' incarnation read them in this check, and which one did
+	settings  *EnclaveDaemonSponsorSettings
+	enclaveId Id
+	sidecarId Id
 }
 
-// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file. The
-// next check reads it again, so what the person changed holds from there.
+// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file, on an
+// agents' enclave with its own settings file. The next check reads again, so what the person changed holds from there.
 func (self *Sidecar) withModelEnclaveConfigCheck(ctx context.Context) context.Context {
 	return context.WithValue(ctx, modelEnclaveConfigCheckKey{}, &modelEnclaveConfigCheck{device: self})
 }
@@ -299,32 +300,34 @@ func (self *modelEnclaveConfigCheck) config(read func() (*MemberHarnessConfigRea
 	return config, nil
 }
 
-// The sponsor's Harness file as service reads it, by the check's own read of it in a context of withModelEnclaveConfigCheck
-// and by a read of its own outside one. A check takes nothing from another service's read, nor from a failed one.
-func modelEnclaveConfigServed(ctx context.Context, service any, read func(context.Context) (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
+// The sponsor's settings of an agents' incarnation: what an earlier step of the same check read (withModelEnclaveConfigCheck),
+// and read's outside one. The caller judges them anew at each step. A check takes nothing from another incarnation's
+// read, nor from a failed one.
+func (self *Sidecar) enclaveSponsorSettingsOnce(ctx context.Context, enclaveId Id, sidecarId Id,
+	read func() (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonSponsorSettings, error) {
 	check, _ := ctx.Value(modelEnclaveConfigCheckKey{}).(*modelEnclaveConfigCheck)
-	if check == nil {
-		return read(ctx)
+	if check == nil || check.device != self {
+		return read()
 	}
-	kept := func() *MemberHarnessConfigRead {
+	kept := func() *EnclaveDaemonSponsorSettings {
 		check.stateLock.Lock()
 		defer check.stateLock.Unlock()
-		if check.servedBy != service {
+		if check.enclaveId != enclaveId || check.sidecarId != sidecarId {
 			return nil
 		}
-		return check.served
+		return check.settings
 	}()
 	if kept != nil {
 		return kept, nil
 	}
-	config, err := read(ctx)
+	settings, err := read()
 	if err != nil {
 		return nil, err
 	}
 	check.stateLock.Lock()
 	defer check.stateLock.Unlock()
-	check.served, check.servedBy = config, service
-	return config, nil
+	check.settings, check.enclaveId, check.sidecarId = settings, enclaveId, sidecarId
+	return settings, nil
 }
 
 // On the daemon the sponsor's authenticated Harness file is the read source.

@@ -484,7 +484,7 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 		return errors.New("it could not be taken back for certain: look in Sent before you send it again")
 	}
 	if !reply.Done && reply.Action != nil && reply.ApprovalId != nil {
-		where, err := urApproveInPlace(ctx, cli, *reply.ApprovalId)
+		where, err := urApproveInPlace(ctx, cli, *reply.ApprovalId, nil)
 		if err != nil {
 			back := takeBack(&sidecar.DaemonMailOnApprovalActionParams{Network: scope.Network, Action: *reply.Action})
 			if back != nil || ctx.Err() != nil {

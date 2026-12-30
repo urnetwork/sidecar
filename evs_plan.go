@@ -1974,7 +1974,9 @@ type EvsGitTreeEntries interface {
 //	reuse      a cited entry (EvsGitPathChange.ReuseRefId) is read on its ref after the ref's own reads: a base's
 //	           entry holding the blob that stood takes the write's diff, a source's holding the new blob is cited
 //	           whole where the checkpoint rules let it stand, each with a reuse item {ref, entry version, its token
-//	           path there}; one holding another blob, or none, plans a checkpoint
+//	           path there}; one holding another blob, or none, plans a checkpoint, and so does one that evs served from
+//	           an older epoch's copy: the item names the entry in its ref's current epoch alone, where evs finds none
+//	           until it has copied the path over, and refuses the push 409 SEGMENT_GONE
 //
 //	tainted    a re-creating update's tainted token paths (8.5; 8.2.4's chain row, amendment 16-D), with the head read
 //	           first: each must be in the push's epoch, else ErrEvsGitTaintedPath, as every reader fails closed on
@@ -2664,7 +2666,7 @@ func (self *EvsRepo) planGitReuse(ctx context.Context, plan *EvsWritePlan, refId
 	if change.ReuseWhole {
 		expected = change.Oid
 	}
-	if verified.Entry != nil && verified.Lacking == nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+	if verified.Entry != nil && verified.EntryEpoch == 0 && verified.Lacking == nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
 		fields, err := self.openStandingFields(ctx, result, verified)
 		if err != nil {
 			return err
