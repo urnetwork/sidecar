@@ -151,23 +151,28 @@ func TestGoAppSignsByItsExactFileAndPermission(t *testing.T) {
 func TestGoAppHeldRepoStaysInItsFolders(t *testing.T) {
 	storageRepo := newGoAppTestRepo(&goAppTestStorage{pathVersions: map[string][]*goAppTestVersion{}}, NewId())
 	repoId := NewId()
-	held := &goAppHeldRepo{repo: storageRepo, repoId: repoId, allows: func(askedId Id, path string, write bool) bool {
-		return askedId == repoId && (path == "notes/a" || path == "plans/a" && !write)
+	held := &goAppHeldRepo{repo: storageRepo, repoId: repoId, allows: func(askedId Id, path string, isFile bool, write bool) bool {
+		return askedId == repoId && isFile && (path == "notes/a" || path == "plans/a" && !write)
 	}}
 	refId := NewId()
 	for name, err := range map[string]error{
-		"another folder":         held.check("payroll/a", false, nil, nil),
-		"writing where it reads": held.check("plans/a", true, nil, nil),
-		"a path with dots":       held.check("payroll/../notes/a", false, nil, nil),
-		"another branch":         held.check("notes/a", false, []byte("branch"), nil),
-		"another ref":            held.check("notes/a", false, nil, &refId),
+		"another folder":         held.check("payroll/a", true, false, nil, nil),
+		"writing where it reads": held.check("plans/a", true, true, nil, nil),
+		"a path with dots":       held.check("payroll/../notes/a", true, false, nil, nil),
+		"another branch":         held.check("notes/a", true, false, []byte("branch"), nil),
+		"another ref":            held.check("notes/a", true, false, nil, &refId),
 	} {
 		if !errors.Is(err, errGoAppOutside) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := errors.Join(held.check("notes/a", true, nil, nil), held.check("plans/a", false, nil, nil)); err != nil {
+	if err := errors.Join(held.check("notes/a", true, true, nil, nil), held.check("plans/a", true, false, nil, nil)); err != nil {
 		t.Errorf("what it may do: %v", err)
+	}
+	_, listErr := held.List(t.Context(), &EvsReadArgs{Path: "notes/a"})
+	_, followErr := held.FollowFolder(t.Context(), &EvsFollowArgs{Folder: "notes/a"})
+	if !errors.Is(listErr, errGoAppOutside) || !errors.Is(followErr, errGoAppOutside) {
+		t.Errorf("a file's name as a folder: %v, %v", listErr, followErr)
 	}
 	if _, err := held.Write(t.Context(), &EvsWriteArgs{Path: "payroll/a"}); !errors.Is(err, errGoAppOutside) || len(storageRepo.writes) != 0 {
 		t.Errorf("writing elsewhere: %v", err)

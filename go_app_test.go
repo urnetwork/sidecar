@@ -98,7 +98,11 @@ func TestGoAppPermissionCoversItsOwnThing(t *testing.T) {
 	folder := func(path string, write bool) *goAppNeed {
 		return &goAppNeed{area: goAppAreaEvs, thing: repo + ":" + path, write: write}
 	}
+	file := func(path string, write bool) *goAppNeed {
+		return &goAppNeed{area: goAppAreaEvs, thing: repo + ":" + path, isFile: true, write: write}
+	}
 	grants := &GoAppGrants{}
+	grants.put(&GoAppPermission{Key: "e", Area: goAppAreaEvs, Thing: repo + ":visits", IsFile: true, Access: GoAppAccessRead})
 	grants.put(&GoAppPermission{Key: "a", Area: goAppAreaEvs, Thing: repo + ":apps/notes", Access: GoAppAccessRead})
 	grants.put(&GoAppPermission{Key: "b", Area: goAppAreaEvs, Thing: repo + ":apps/notes/new", Access: GoAppAccessReadWrite})
 	grants.put(&GoAppPermission{Key: "c", Area: goAppAreaTls, Thing: "tls/443/api", Access: GoAppAccessAllow, DeviceId: &device, ExpiresMillis: now.Add(time.Hour).UnixMilli()})
@@ -115,6 +119,11 @@ func TestGoAppPermissionCoversItsOwnThing(t *testing.T) {
 		{what: "writing where it may", need: folder("apps/notes/new/x", true), at: now, want: goAppCoverWhole},
 		{what: "a name that begins alike", need: folder("apps/notes-old", false), at: now, want: goAppCoverNone},
 		{what: "what is above it", need: folder("apps", false), at: now, want: goAppCoverNone},
+		{what: "a file by its folder's name", need: file("apps/notes", false), at: now, want: goAppCoverWhole},
+		{what: "reading its file", need: file("visits", false), at: now, want: goAppCoverWhole},
+		{what: "writing its file", need: file("visits", true), at: now, want: goAppCoverReadOnly},
+		{what: "a folder of its file's name", need: folder("visits", false), at: now, want: goAppCoverNone},
+		{what: "a file in a folder of its file's name", need: file("visits/2026", false), at: now, want: goAppCoverNone},
 		{what: "another repo", need: &goAppNeed{area: goAppAreaEvs, thing: other.String() + ":apps/notes"}, at: now, want: goAppCoverNone},
 		{what: "its name", need: &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &device}, at: now, want: goAppCoverWhole},
 		{what: "its name elsewhere", need: &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &other}, at: now, want: goAppCoverNone},
@@ -125,6 +134,33 @@ func TestGoAppPermissionCoversItsOwnThing(t *testing.T) {
 	} {
 		if cover, _ := grants.covers(test.need, test.at); cover != test.want {
 			t.Errorf("%s: %d, want %d", test.what, cover, test.want)
+		}
+	}
+}
+
+// Another device's answer to the file of a folder's name takes the folder back, and one to the folder takes nothing back.
+func TestGoAppLosesAFolderThatWasPutDownToAFile(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	allowed := func(isFile bool, access string) *GoAppGrants {
+		thing := world.repoId.String() + ":visits"
+		return &GoAppGrants{Permissions: []*GoAppPermission{{Key: goAppPermissionKey(goAppAreaEvs, thing, nil), Area: goAppAreaEvs, Thing: thing, IsFile: isFile, Access: access}}}
+	}
+	for _, test := range []struct {
+		what      string
+		before    *GoAppGrants
+		after     *GoAppGrants
+		lostCount int
+	}{
+		{what: "the folder, then the file", before: allowed(false, GoAppAccessRead), after: allowed(true, GoAppAccessRead), lostCount: 1},
+		{what: "the folder, then the file to write too", before: allowed(false, GoAppAccessRead), after: allowed(true, GoAppAccessReadWrite), lostCount: 1},
+		{what: "the file, then the folder", before: allowed(true, GoAppAccessRead), after: allowed(false, GoAppAccessRead)},
+		{what: "the file, then to write it too", before: allowed(true, GoAppAccessRead), after: allowed(true, GoAppAccessReadWrite)},
+	} {
+		run, _ := device.stillRun("notes-api")
+		run.setGrants(test.before, sdkScheduleNow)
+		if lost := run.setGrants(test.after, sdkScheduleNow); len(lost) != test.lostCount {
+			t.Errorf("%s: it lost %d, want %d", test.what, len(lost), test.lostCount)
 		}
 	}
 }

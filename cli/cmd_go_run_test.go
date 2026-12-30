@@ -251,6 +251,8 @@ func TestUrGoRunAsksOnTheTerminal(t *testing.T) {
 		Permissions: []*sidecar.GoAppPermission{
 			{Key: "first", Area: "evs", Name: "photos", Access: sidecar.GoAppAccessRead},
 			{Key: "second", Area: "mail", Name: "team@example.com", Access: sidecar.GoAppAccessAllow},
+			{Key: "third", Area: "evs", Name: "/evs/family/visits.csv", IsFile: true, Access: sidecar.GoAppAccessRead},
+			{Key: "fourth", Area: "evs", Name: "count.txt", IsFile: true, Access: sidecar.GoAppAccessReadWrite},
 		},
 	}
 	apps.started = func(run *sidecar.GoAppRunView) {
@@ -279,6 +281,7 @@ func TestUrGoRunAsksOnTheTerminal(t *testing.T) {
 	for _, want := range []string{
 		"It can ask to read and write files in your network's storage, to publish web addresses. Each asks you first.", "The agent scout built it.",
 		"  changed: main.go\n", "  1) read the folder photos\n", "  2) send mail to team@example.com\n",
+		"  3) read the file /evs/family/visits.csv\n", "  4) read and write the file count.txt\n",
 		"notes wants to publish notes.example.net for 7 days. Who may open it?", "  2) Anybody who has the link\n", "  3) Don't publish\n",
 	} {
 		if !strings.Contains(tty.written.String(), want) {
@@ -300,6 +303,39 @@ func TestUrGoRunAsksOnTheTerminal(t *testing.T) {
 	apps.started = func(run *sidecar.GoAppRunView) { run.State = sidecar.GoAppStateFinished }
 	if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitOk || !slices.Equal(apps.callsOf("goapps.run"), []string{"goapps.run "}) {
 		t.Errorf("an agent's: exit %d, calls %q, %s", code, apps.callsOf("goapps."), stderr)
+	}
+}
+
+// A question about one file says the file, and one about a folder the folder.
+func TestUrGoRunAsksForAFileAsAFile(t *testing.T) {
+	apps, folder := newTestUrGoApps(t)
+	for _, test := range []struct {
+		thing  string
+		isFile bool
+		want   string
+	}{
+		{thing: "/evs/family/visits.csv", isFile: true, want: "notes wants to use the file /evs/family/visits.csv."},
+		{thing: "photos", want: "notes wants to use the folder photos."},
+	} {
+		apps.calls = nil
+		apps.started = func(run *sidecar.GoAppRunView) {
+			run.State = sidecar.GoAppStateWaiting
+			run.Questions = []*sidecar.GoAppQuestion{{Key: "question", Digest: "asked", Area: "evs", Thing: test.thing, IsFile: test.isFile,
+				Accesses: []string{sidecar.GoAppAccessReadWrite, sidecar.GoAppAccessRead, sidecar.GoAppAccessDeny}}}
+		}
+		apps.answered = func(run *sidecar.GoAppRunView, answer *sidecar.GoAppAnswer) { run.State = sidecar.GoAppStateFinished }
+		cli, _, stderr := newTestUrCli("")
+		tty := &testTty{lines: []string{"2"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", test.thing, code, stderr)
+		}
+		if !strings.Contains(tty.written.String(), test.want) || !strings.Contains(tty.written.String(), "  2) Read only\n") {
+			t.Errorf("%s: the terminal shows %q", test.thing, tty.written.String())
+		}
+		if calls := apps.callsOf("goapps.answer"); !slices.Equal(calls, []string{"goapps.answer read "}) {
+			t.Errorf("%s: calls %q", test.thing, calls)
+		}
 	}
 }
 

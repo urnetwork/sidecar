@@ -514,7 +514,7 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 		return nil
 	}
 	now := self.parts.clock.Now()
-	permission := &GoAppPermission{Key: question.Key, Area: question.Area, Thing: question.Target, Name: question.Thing, Access: answer.Access, AtMillis: now.UnixMilli()}
+	permission := &GoAppPermission{Key: question.Key, Area: question.Area, Thing: question.Target, Name: question.Thing, IsFile: question.IsFile, Access: answer.Access, AtMillis: now.UnixMilli()}
 	if question.Kind == GoAppAskPublish {
 		if answer.Access != GoAppAccessAllow || !slices.Contains(question.Audiences, answer.Audience) || answer.DurationMillis <= 0 || question.LongestMillis < answer.DurationMillis {
 			return goAppRefusal(GoAppRefusedNotAllowed, "the network's rules don't let this device publish it so", nil)
@@ -616,8 +616,10 @@ func (self *goAppRun) setGrants(grants *GoAppGrants, now time.Time) []*GoAppPerm
 			// the run knows its name's grant before the vault does
 			still.GrantId = held.GrantId
 		}
-		if still == nil || still.Access != held.Access || still.Audience != held.Audience {
-			if still != nil && (held.Access == GoAppAccessRead && still.Access == GoAppAccessReadWrite || still.Area == goAppAreaTls) {
+		// its folder was put down to the file of that name
+		isNarrower := still != nil && still.IsFile && !held.IsFile
+		if still == nil || isNarrower || still.Access != held.Access || still.Audience != held.Audience {
+			if still != nil && !isNarrower && (held.Access == GoAppAccessRead && still.Access == GoAppAccessReadWrite || still.Area == goAppAreaTls) {
 				// it may do more, or the same name for others from its next start on
 				continue
 			}

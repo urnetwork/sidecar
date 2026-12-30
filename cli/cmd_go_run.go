@@ -450,6 +450,14 @@ var urGoAccessWords = map[string]string{
 	sidecar.GoAppAccessReadWrite: "Read and write", sidecar.GoAppAccessRead: "Read only", sidecar.GoAppAccessAllow: "Allow", sidecar.GoAppAccessDeny: "Don't allow",
 }
 
+// What a question or a permission of evs is for, in a word.
+func urGoEvsKind(isFile bool) string {
+	if isFile {
+		return "file"
+	}
+	return "folder"
+}
+
 func urGoShownKey(question *sidecar.GoAppQuestion) string {
 	shownKey := question.Key + " " + question.Digest
 	if question.ApprovalId != nil {
@@ -515,7 +523,7 @@ func (self *urGoRunning) askOne(ctx context.Context, question *sidecar.GoAppQues
 	} else {
 		switch question.Area {
 		case "evs":
-			words = fmt.Sprintf("%s wants to use the folder %s.", name, thing)
+			words = fmt.Sprintf("%s wants to use the %s %s.", name, urGoEvsKind(question.IsFile), thing)
 		case "mail":
 			words = fmt.Sprintf("%s wants to send mail to %s.", name, thing)
 		default:
@@ -584,9 +592,9 @@ func urGoPermissionLine(permission *sidecar.GoAppPermission) string {
 		return line
 	case "evs":
 		if permission.Access == sidecar.GoAppAccessRead {
-			return "read the folder " + name
+			return "read the " + urGoEvsKind(permission.IsFile) + " " + name
 		}
-		return "read and write the folder " + name
+		return "read and write the " + urGoEvsKind(permission.IsFile) + " " + name
 	case "mail":
 		return "send mail to " + name
 	}

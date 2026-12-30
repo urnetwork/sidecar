@@ -385,6 +385,8 @@ type GoAppQuestion struct {
 	DeviceName string `json:"device_name"`
 	Area       string `json:"area"`
 	Thing      string `json:"thing"`
+	// of evs: the thing is one file, not a folder
+	IsFile bool `json:"is_file,omitempty"`
 	// the same as a permission names it
 	Target string `json:"target"`
 	// of a use: what it can be answered with
@@ -424,7 +426,7 @@ func (self *goAppRun) questions() []*GoAppQuestion {
 func (self *goAppRun) questionWithLock(key string, question *goAppQuestion) *GoAppQuestion {
 	need := question.need
 	shown := &GoAppQuestion{
-		Key: key, Kind: GoAppAskUse, DeviceId: self.deviceId, DeviceName: self.deviceName, Area: need.area, Thing: need.name, Target: need.thing,
+		Key: key, Kind: GoAppAskUse, DeviceId: self.deviceId, DeviceName: self.deviceName, Area: need.area, Thing: need.name, IsFile: need.isFile, Target: need.thing,
 		EndsWithApp: self.network.endsWithApp(), ApprovalId: question.approval,
 	}
 	switch need.area {

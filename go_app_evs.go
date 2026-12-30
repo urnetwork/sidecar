@@ -8,7 +8,8 @@
 //	           a file of any repository, by the one reader of them (evs_repo_named.go; CO-277). Repos of kind general
 //	           alone: the vault, a mailbox, the config and the records have no path from here
 //	folder     what is asked for is the folder that ur.OpenFolder names, else the first folder of the path; a file that
-//	           lies in no folder is asked for alone. It is asked for by the repository's id, whichever way it was named
+//	           lies in no folder is asked for alone, as a file, and a yes to it is for no folder of that name. It is asked
+//	           for by the repository's id, whichever way it was named
 //	unseen     a repository that the person let the Go app into nowhere answers as one that isn't there, before they were
 //	           asked and after they said no. So a program can't find out what there is by trying names
 //	opened     a file that ur.Open opens to write asks for writing then, and is written by one push when it is closed
@@ -229,7 +230,9 @@ func (self *goAppRun) evsPlace(ctx context.Context, request *goAppRequest, args 
 	if !isBelow {
 		name = places.Path(place.repoId, asked)
 	}
-	place.need = &goAppNeed{area: goAppAreaEvs, thing: place.repoId.String() + ":" + asked, name: name, write: write}
+	// a listing or a watch is of a folder, whatever is there
+	isFile := !isList && args.Folder == "" && asked == place.path
+	place.need = &goAppNeed{area: goAppAreaEvs, thing: place.repoId.String() + ":" + asked, name: name, isFile: isFile, write: write}
 	return place, nil
 }
 

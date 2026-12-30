@@ -59,19 +59,20 @@ func TestGoAppPathsStayInTheirFolder(t *testing.T) {
 		written string
 		thing   string
 		name    string
+		isFile  bool
 	}{
-		{"apps/notes-api", wire.EvsRequest{Path: "notes/a.txt"}, "apps/notes-api/notes/a.txt", "notes/a.txt", own + "apps/notes-api/notes", "notes"},
-		{"apps/notes-api", wire.EvsRequest{Path: "./notes//2026/a.txt"}, "apps/notes-api/notes/2026/a.txt", "notes/2026/a.txt", own + "apps/notes-api/notes", "notes"},
-		{"apps/notes-api", wire.EvsRequest{Path: "a.txt"}, "apps/notes-api/a.txt", "a.txt", own + "apps/notes-api/a.txt", "a.txt"},
-		{"apps/notes-api", wire.EvsRequest{Folder: "notes/2026", Path: "a.txt"}, "apps/notes-api/notes/2026/a.txt", "notes/2026/a.txt", own + "apps/notes-api/notes/2026", "notes/2026"},
-		{"apps/notes-api", wire.EvsRequest{Path: "/evs/work/shared/b/c.txt"}, "shared/b/c.txt", "/evs/work/shared/b/c.txt", own + "shared", "/evs/work/shared"},
-		{"apps/notes-api", wire.EvsRequest{Path: "/work/apps/notes-api/notes/a.txt"}, "apps/notes-api/notes/a.txt", "/evs/work/apps/notes-api/notes/a.txt", own + "apps", "/evs/work/apps"},
-		{"apps/notes-api", wire.EvsRequest{Path: "/work/apps/notes-apis/a"}, "apps/notes-apis/a", "/evs/work/apps/notes-apis/a", own + "apps", "/evs/work/apps"},
-		{"apps/notes-api", wire.EvsRequest{Folder: "/work/apps/notes-api/notes", Path: "a"}, "apps/notes-api/notes/a", "/evs/work/apps/notes-api/notes/a", own + "apps/notes-api/notes", "notes"},
-		{"apps/notes-api", wire.EvsRequest{Path: "ur://family/team/x.txt"}, "team/x.txt", "/evs/family/team/x.txt", family + "team", "/evs/family/team"},
-		{"apps/notes-api", wire.EvsRequest{Path: "/evs/family/x.txt"}, "x.txt", "/evs/family/x.txt", family + "x.txt", "/evs/family/x.txt"},
-		{"apps/notes-api", wire.EvsRequest{Folder: "/family", Path: "x.txt"}, "x.txt", "/evs/family/x.txt", family, "/evs/family"},
-		{"", wire.EvsRequest{Path: "notes/a.txt"}, "notes/a.txt", "notes/a.txt", own + "notes", "notes"},
+		{"apps/notes-api", wire.EvsRequest{Path: "notes/a.txt"}, "apps/notes-api/notes/a.txt", "notes/a.txt", own + "apps/notes-api/notes", "notes", false},
+		{"apps/notes-api", wire.EvsRequest{Path: "./notes//2026/a.txt"}, "apps/notes-api/notes/2026/a.txt", "notes/2026/a.txt", own + "apps/notes-api/notes", "notes", false},
+		{"apps/notes-api", wire.EvsRequest{Path: "a.txt"}, "apps/notes-api/a.txt", "a.txt", own + "apps/notes-api/a.txt", "a.txt", true},
+		{"apps/notes-api", wire.EvsRequest{Folder: "notes/2026", Path: "a.txt"}, "apps/notes-api/notes/2026/a.txt", "notes/2026/a.txt", own + "apps/notes-api/notes/2026", "notes/2026", false},
+		{"apps/notes-api", wire.EvsRequest{Path: "/evs/work/shared/b/c.txt"}, "shared/b/c.txt", "/evs/work/shared/b/c.txt", own + "shared", "/evs/work/shared", false},
+		{"apps/notes-api", wire.EvsRequest{Path: "/work/apps/notes-api/notes/a.txt"}, "apps/notes-api/notes/a.txt", "/evs/work/apps/notes-api/notes/a.txt", own + "apps", "/evs/work/apps", false},
+		{"apps/notes-api", wire.EvsRequest{Path: "/work/apps/notes-apis/a"}, "apps/notes-apis/a", "/evs/work/apps/notes-apis/a", own + "apps", "/evs/work/apps", false},
+		{"apps/notes-api", wire.EvsRequest{Folder: "/work/apps/notes-api/notes", Path: "a"}, "apps/notes-api/notes/a", "/evs/work/apps/notes-api/notes/a", own + "apps/notes-api/notes", "notes", false},
+		{"apps/notes-api", wire.EvsRequest{Path: "ur://family/team/x.txt"}, "team/x.txt", "/evs/family/team/x.txt", family + "team", "/evs/family/team", false},
+		{"apps/notes-api", wire.EvsRequest{Path: "/evs/family/x.txt"}, "x.txt", "/evs/family/x.txt", family + "x.txt", "/evs/family/x.txt", true},
+		{"apps/notes-api", wire.EvsRequest{Folder: "/family", Path: "x.txt"}, "x.txt", "/evs/family/x.txt", family, "/evs/family", false},
+		{"", wire.EvsRequest{Path: "notes/a.txt"}, "notes/a.txt", "notes/a.txt", own + "notes", "notes", false},
 	} {
 		run, request := device.stillRun(c.source)
 		place, err := run.evsPlace(t.Context(), request, &c.args, false, false)
@@ -79,8 +80,8 @@ func TestGoAppPathsStayInTheirFolder(t *testing.T) {
 			t.Errorf("%+v: %v", c.args, err)
 			continue
 		}
-		if place.path != c.path || place.written != c.written || place.need.thing != c.thing || place.need.name != c.name {
-			t.Errorf("%+v goes to %s, written %s, for %s, shown as %s", c.args, place.path, place.written, place.need.thing, place.need.name)
+		if place.path != c.path || place.written != c.written || place.need.thing != c.thing || place.need.name != c.name || place.need.isFile != c.isFile {
+			t.Errorf("%+v goes to %s, written %s, for %s, shown as %s, a file: %v", c.args, place.path, place.written, place.need.thing, place.need.name, place.need.isFile)
 		}
 	}
 	run, request := device.stillRun("apps/notes-api")
@@ -243,6 +244,37 @@ func TestGoAppCannotTellAHiddenRepositoryFromNone(t *testing.T) {
 	}
 }
 
+// A file that lies in no folder is asked for as that file. The yes is for it alone: once a folder has its name, the
+// person is asked for the folder, and what the program had in the file it has no more there.
+func TestGoAppAsksForOneFileAsAFile(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	world.storage.put("notes-api/visits", "a count", device.id, &EvsPushProvenance{})
+	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		program.call("evs.read", map[string]any{"path": "visits"}, "").want(t, "the file", 0)
+		program.call("evs.write", map[string]any{"path": "visits", "version": program.call("evs.read", map[string]any{"path": "visits"}, "").head["version"]}, "another").want(t, "writing the file", 0)
+		world.storage.putAll(&goAppTestVersion{path: "notes-api/visits", removed: true, signerId: device.id})
+		world.storage.put("notes-api/visits/2026", "hidden", device.id, &EvsPushProvenance{})
+		program.call("evs.read", map[string]any{"path": "visits/2026"}, "").want(t, "a file in the folder", GoAppCodeRefused)
+		program.call("evs.list", map[string]any{"path": "visits"}, "").want(t, "listing the folder", GoAppCodeRefused)
+		return 0
+	})
+	device.run()
+	if question := device.question("visits"); !question.IsFile || question.Target != world.repoId.String()+":notes-api/visits" {
+		t.Errorf("it asks for %+v", question)
+	}
+	device.answer("visits", &GoAppAnswer{Access: GoAppAccessReadWrite})
+	if question := device.question("visits"); question.IsFile {
+		t.Errorf("it asks for the folder as %+v", question)
+	}
+	page, err := device.apps.Page(t.Context(), world.key)
+	if err != nil || len(page.Permissions) != 1 || !page.Permissions[0].IsFile {
+		t.Errorf("the page of the Go app: %+v, %v", page, err)
+	}
+	device.answer("visits", &GoAppAnswer{Access: GoAppAccessDeny})
+	device.awaitState(GoAppStateFinished)
+}
+
 // A path that begins with / named the own repository's root before CO-277: the refusal writes that out, and nothing of
 // what is there.
 func TestGoAppIsToldTheRightPathForAnOldOne(t *testing.T) {
@@ -293,7 +325,10 @@ func TestGoAppsOwnFolderNamedEvsGoesFirst(t *testing.T) {
 	})
 	device.run()
 	device.answer("/evs/family/a", &GoAppAnswer{Access: GoAppAccessRead})
-	device.answer("evs", &GoAppAnswer{Access: GoAppAccessRead})
+	// the file of that name, and then the folder, for which the yes to the file isn't one
+	for range 2 {
+		device.answer("evs", &GoAppAnswer{Access: GoAppAccessRead})
+	}
 	device.awaitState(GoAppStateFinished)
 
 	// where nobody can tell which it is, it is neither

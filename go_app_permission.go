@@ -60,7 +60,9 @@ type GoAppPermission struct {
 	// internet: a host. dial and listen: a name of the network
 	Thing string `json:"thing"`
 	// the thing as a person reads it, untrusted where the program chose it
-	Name   string `json:"name"`
+	Name string `json:"name"`
+	// evs: the thing is one file, and the permission is for nothing in a folder that has its name
+	IsFile bool   `json:"is_file,omitempty"`
 	Access string `json:"access"`
 	// a publish: the one device it is for, who may open it and until when. The device's name is filled in where it is
 	// shown, "" where it isn't known, and never kept.
@@ -99,6 +101,8 @@ type goAppNeed struct {
 	area  string
 	thing string
 	name  string
+	// the thing is one file, and not a folder with what lies in it
+	isFile bool
 	// it writes; a folder's read asks for reading and writing together, and takes reading alone
 	write bool
 	// a publish, for this device
@@ -128,7 +132,7 @@ const (
 )
 
 // Whether a permission covers what is needed: its own thing, and for a folder everything under it. Text that only
-// begins alike is no folder.
+// begins alike is no folder. One for a file covers no folder of that name, whose content the person wasn't told of.
 func (self *GoAppPermission) covers(need *goAppNeed, now time.Time) goAppCover {
 	if self.Area != need.area || self.ExpiresMillis != 0 && self.ExpiresMillis <= now.UnixMilli() {
 		return goAppCoverNone
@@ -145,6 +149,9 @@ func (self *GoAppPermission) covers(need *goAppNeed, now time.Time) goAppCover {
 	held, heldPath, _ := strings.Cut(self.Thing, ":")
 	wanted, wantedPath, _ := strings.Cut(need.thing, ":")
 	if held != wanted || heldPath != "" && wantedPath != heldPath && !strings.HasPrefix(wantedPath, heldPath+"/") {
+		return goAppCoverNone
+	}
+	if self.IsFile && (!need.isFile || wantedPath != heldPath) {
 		return goAppCoverNone
 	}
 	switch self.Access {

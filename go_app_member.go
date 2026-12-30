@@ -36,7 +36,7 @@ type goAppJoinArgs struct {
 	// the repos that the file may read now, true for one that it may write too
 	access func() map[Id]bool
 	// whether the file may do this now at a path of a repo
-	allows func(repoId Id, path string, write bool) bool
+	allows func(repoId Id, path string, isFile bool, write bool) bool
 }
 
 // A run in the network as itself. Safe for concurrent use.
@@ -157,11 +157,11 @@ func (self *goAppRun) evsAccess() map[Id]bool {
 	return self.grants.evsAccess(self.clock.Now())
 }
 
-// Whether the file may do this now at a path of a repo.
-func (self *goAppRun) evsAllows(repoId Id, path string, write bool) bool {
+// Whether the Go app may do this now at a path of a repo: to the one file there, or to the folder.
+func (self *goAppRun) evsAllows(repoId Id, path string, isFile bool, write bool) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	cover, _ := self.grants.covers(&goAppNeed{area: goAppAreaEvs, thing: repoId.String() + ":" + path, write: write}, self.clock.Now())
+	cover, _ := self.grants.covers(&goAppNeed{area: goAppAreaEvs, thing: repoId.String() + ":" + path, isFile: isFile, write: write}, self.clock.Now())
 	return cover == goAppCoverWhole
 }
 
@@ -194,7 +194,7 @@ func (self *GoAppGrants) evsAccess(now time.Time) map[Id]bool {
 type goAppHeldRepo struct {
 	repo   goAppEvsRepo
 	repoId Id
-	allows func(repoId Id, path string, write bool) bool
+	allows func(repoId Id, path string, isFile bool, write bool) bool
 }
 
 var _ goAppEvsRepo = (*goAppHeldRepo)(nil)
@@ -202,8 +202,8 @@ var _ goAppEvsRepo = (*goAppHeldRepo)(nil)
 var errGoAppOutside = newGoAppError(GoAppCodeRefused, "this lies outside the folders that the person allowed", nil)
 
 // Whether the file may do this at a path of the main ref, written in the one way that it can be.
-func (self *goAppHeldRepo) check(name string, write bool, refName []byte, refId *Id) error {
-	if len(refName) != 0 || refId != nil || path.Clean("/"+name) != "/"+name || !self.allows(self.repoId, name, write) {
+func (self *goAppHeldRepo) check(name string, isFile bool, write bool, refName []byte, refId *Id) error {
+	if len(refName) != 0 || refId != nil || path.Clean("/"+name) != "/"+name || !self.allows(self.repoId, name, isFile, write) {
 		return errGoAppOutside
 	}
 	return nil
@@ -211,7 +211,7 @@ func (self *goAppHeldRepo) check(name string, write bool, refName []byte, refId 
 
 // See goAppEvsRepo.
 func (self *goAppHeldRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
-	if err := self.check(args.Path, false, args.RefName, args.RefId); err != nil {
+	if err := self.check(args.Path, false, false, args.RefName, args.RefId); err != nil {
 		return nil, err
 	}
 	return self.repo.List(ctx, args)
@@ -219,7 +219,7 @@ func (self *goAppHeldRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsLis
 
 // See goAppEvsRepo.
 func (self *goAppHeldRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
-	if err := self.check(args.Path, false, args.RefName, args.RefId); err != nil {
+	if err := self.check(args.Path, true, false, args.RefName, args.RefId); err != nil {
 		return nil, err
 	}
 	return self.repo.ReadHead(ctx, args, out)
@@ -227,7 +227,7 @@ func (self *goAppHeldRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out 
 
 // See goAppEvsRepo.
 func (self *goAppHeldRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
-	if err := self.check(args.Path, false, args.RefName, args.RefId); err != nil {
+	if err := self.check(args.Path, true, false, args.RefName, args.RefId); err != nil {
 		return nil, err
 	}
 	return self.repo.ReadQueued(ctx, args, out)
@@ -235,7 +235,7 @@ func (self *goAppHeldRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, ou
 
 // See goAppEvsRepo.
 func (self *goAppHeldRepo) ReadVersion(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
-	if err := self.check(args.Path, false, args.RefName, args.RefId); err != nil {
+	if err := self.check(args.Path, true, false, args.RefName, args.RefId); err != nil {
 		return nil, err
 	}
 	return self.repo.ReadVersion(ctx, args, out)
@@ -243,7 +243,7 @@ func (self *goAppHeldRepo) ReadVersion(ctx context.Context, args *EvsReadArgs, o
 
 // See goAppEvsRepo.
 func (self *goAppHeldRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
-	if err := self.check(args.Path, true, args.RefName, nil); err != nil {
+	if err := self.check(args.Path, true, true, args.RefName, nil); err != nil {
 		return nil, err
 	}
 	return self.repo.Write(ctx, args)
@@ -251,7 +251,7 @@ func (self *goAppHeldRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 
 // See goAppEvsRepo.
 func (self *goAppHeldRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
-	if err := self.check(args.Path, true, args.RefName, nil); err != nil {
+	if err := self.check(args.Path, true, true, args.RefName, nil); err != nil {
 		return nil, err
 	}
 	return self.repo.WriteAtTip(ctx, args)
@@ -259,7 +259,7 @@ func (self *goAppHeldRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipAr
 
 // See goAppEvsRepo.
 func (self *goAppHeldRepo) FollowFolder(ctx context.Context, args *EvsFollowArgs) (EvsFolderFollower, error) {
-	if err := self.check(args.Folder, false, nil, nil); err != nil {
+	if err := self.check(args.Folder, false, false, nil, nil); err != nil {
 		return nil, err
 	}
 	return self.repo.FollowFolder(ctx, args)
