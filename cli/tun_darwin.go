@@ -71,16 +71,6 @@ const urTunDarwinDeviceName = "utun"
 const urTunDarwinPrivilegeText = "ur tun needs its helper on macOS, since only root may open a tunnel there, and ur " +
 	"runs as you: at a terminal, " + urTunHelperRefusal + ". ur bridge works without a tunnel"
 
-// Why the default route stays off the tun under exits on macOS, besides a refusal of the kernel's.
-var (
-	// No default route leaves by another interface, so the daemon's own transport would have no way out.
-	errUrTunExitsNoDefault = errors.New("no default route leaves this host by another interface for the daemon's own " +
-		"transport to keep")
-	// Another program's route holds one of IPv4's or IPv6's halves, as another VPN's does.
-	errUrTunExitsHalfInUse = errors.New("another program's route holds half of IPv4's or IPv6's space, as another " +
-		"VPN's does")
-)
-
 // What ur tun asks of the kernel, a test's recorder standing in for it.
 type urTunDarwinKernel interface {
 	// Sets the interface up.
@@ -149,7 +139,7 @@ func newUrTunDarwinSystem(settings *urTunSettings, log sidecar.Logger) urTunSyst
 		kernel:             &urTunDarwinSockets{},
 		create:             urTunDarwinCreate,
 		interfaceIndex:     urTunDarwinIndex,
-		ownAddresses:       urTunDarwinOwnAddresses,
+		ownAddresses:       urTunOwnAddresses,
 		resolverDirectory:  urTunDarwinResolverDirectory,
 		resolvConfPath:     urResolvConfPath,
 		setEgressInterface: connect.SetEgressInterfaceIndex,
@@ -656,7 +646,7 @@ type urTunDarwinInterface struct {
 	index      int
 	device     tun.Device
 	eventsDone chan struct{}
-	// what the utun gets of a family in which the network gives it no address (tun_own_address_darwin.go)
+	// what the utun gets of a family in which the network gives it no address (tun_own_address.go)
 	ownIpv4 netip.Addr
 	ownIpv6 netip.Addr
 

@@ -1,16 +1,8 @@
 //go:build darwin
 
-// ur tun's tunnel by way of ur-tun-helper on macOS (§17.11.1), for a daemon that runs as the person. The helper opens
-// the utun and sets what is set on it, as root; this file asks it, over tunhelper's two messages, and reads and writes
-// the packets on the descriptor it hands over. A daemon that is root opens its own, as before (tun_darwin.go).
-//
-//	ask      every change sends all that is wanted, never the change: the helper finds the difference
-//	bounds   what the helper would refuse is left out here first, so a range or a name it takes none of is counted or
-//	         said, and never ends the tunnel
-//	sockets  the daemon's own go round the tunnel while it carries default traffic, bound to the default route's
-//	         interface, which takes no right: bound before it is asked for, let go once it is off
-//	lost     a helper that ends takes the tunnel with it: the device closes, and the daemon brings the tunnel back
-//	         (bridge_wire.go's returnLostTun)
+// The helper's half of ur tun on macOS (tun_helper.go; §17.11.1), for a daemon that runs as the person: launchd's socket,
+// and the utun's descriptor, on which this daemon reads and writes the packets. A daemon that is root opens its own, as
+// before (tun_darwin.go).
 
 package cli
 
@@ -20,10 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
-	"slices"
-	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -150,26 +139,28 @@ func (self *urTunHelperSystem) Open(name string, mtu int) (urTunInterface, error
 		conn.Close()
 		return nil, err
 	}
-	ownIpv4, ownIpv6 := self.ownAddresses()
-	iface := &urTunHelperInterface{
-		system:     self,
-		ownIpv4:    ownIpv4,
-		ownIpv6:    ownIpv6,
-		conn:       conn,
-		device:     device,
-		name:       welcome.Device,
-		index:      index,
-		dones:      make(chan *tunhelper.Done),
-		lost:       make(chan struct{}),
-		eventsDone: make(chan struct{}),
-	}
+	utun := &urTunHelperUtun{Device: device, eventsDone: make(chan struct{})}
 	go func() {
-		defer close(iface.eventsDone)
+		defer close(utun.eventsDone)
 		for range device.Events() {
 		}
 	}()
-	go iface.listen()
-	return iface, nil
+	return newUrTunHelperInterface(&urTunHelperHost{
+		settings: self.settings,
+		name:     "macOS",
+		defaultInterfaces: func(string) (uint32, uint32, error) {
+			table, err := self.kernel.Routes()
+			if err != nil {
+				return 0, 0, err
+			}
+			default4, default6 := urTunDarwinDefaultRoutes(table, index)
+			return uint32(default4.index), uint32(default6.index), nil
+		},
+		setEgressInterface: self.setEgressInterface,
+		networkChanged:     self.networkChanged,
+		ownAddresses:       self.ownAddresses,
+		resolverStep:       urTunDarwinResolverStep,
+	}, &urTunHelperSocket{conn: conn, writeTimeout: self.settings.PlatformTimeout}, utun, welcome.Device), nil
 }
 
 // Has the helper take off what a tunnel that died left, which it does whenever it is called.
@@ -183,289 +174,52 @@ func (self *urTunHelperSystem) ClearPastEnd(name string) {
 	}
 }
 
-var _ urTunNamedInterface = (*urTunHelperInterface)(nil)
-var _ urTunCarvedInterface = (*urTunHelperInterface)(nil)
-var _ urTunTranslatorInterface = (*urTunHelperInterface)(nil)
+// The connection to a helper that opened a utun.
+type urTunHelperSocket struct {
+	conn         *net.UnixConn
+	writeTimeout time.Duration
+}
 
-// A tunnel the helper opened. Its configuration calls are serialized.
-type urTunHelperInterface struct {
-	system     *urTunHelperSystem
-	conn       *net.UnixConn
-	device     tun.Device
-	name       string
-	index      int
+func (self *urTunHelperSocket) send(wanted any) error {
+	wire, err := tunhelper.Encode(wanted)
+	if err != nil {
+		return err
+	}
+	self.conn.SetWriteDeadline(time.Now().Add(self.writeTimeout))
+	_, err = self.conn.Write(wire)
+	return err
+}
+
+func (self *urTunHelperSocket) next(done any) error {
+	return tunhelper.Read(self.conn, done)
+}
+
+// The helper takes everything off when the connection ends, and then ends it from its side.
+func (self *urTunHelperSocket) finish() error {
+	return self.conn.CloseWrite()
+}
+
+func (self *urTunHelperSocket) Close() error {
+	return self.conn.Close()
+}
+
+// The utun on the descriptor that the helper handed over.
+type urTunHelperUtun struct {
+	tun.Device
 	eventsDone chan struct{}
-	// what the tunnel gets of a family in which the network gives it no address (tun_own_address_darwin.go)
-	ownIpv4 netip.Addr
-	ownIpv6 netip.Addr
-	// each answer of the helper's, and its end
-	dones chan *tunhelper.Done
-	lost  chan struct{}
-
-	stateLock sync.Mutex
-	// what is wanted, the translator's address and range apart
-	wanted              tunhelper.Set
-	translatorAddress   netip.Addr
-	translatorInstances netip.Prefix
-	// the interfaces connect's sockets are bound to, 0 for unbound
-	boundIndex4 int
-	boundIndex6 int
-	closed      bool
 }
 
-func (self *urTunHelperInterface) Name() string {
-	return self.name
-}
-
-// As urTunDarwinInterface's; a read that ends since the helper has says so.
-func (self *urTunHelperInterface) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+// As urTunDarwinInterface's.
+func (self *urTunHelperUtun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	if offset < urTunDarwinFamilyByteCount {
 		return 0, fmt.Errorf("a utun read needs %d bytes in front of each packet", urTunDarwinFamilyByteCount)
 	}
-	count, err := self.device.Read(bufs, sizes, offset)
-	if err != nil {
-		select {
-		case <-self.lost:
-			return count, fmt.Errorf("%w (%v)", errUrTunHelperLost, err)
-		default:
-		}
-	}
-	return count, err
+	return self.Device.Read(bufs, sizes, offset)
 }
 
-func (self *urTunHelperInterface) Write(bufs [][]byte, offset int) (int, error) {
-	return self.device.Write(bufs, offset)
-}
-
-func (self *urTunHelperInterface) BatchSize() int {
-	return self.device.BatchSize()
-}
-
-// Hands over each answer until the helper ends, which ends the tunnel: nothing keeps its routes in step any more.
-func (self *urTunHelperInterface) listen() {
-	defer func() {
-		close(self.lost)
-		self.device.Close()
-	}()
-	for {
-		done := &tunhelper.Done{}
-		if err := tunhelper.Read(self.conn, done); err != nil {
-			return
-		}
-		select {
-		case self.dones <- done:
-		case <-time.After(self.system.settings.PlatformTimeout):
-			// nobody asked
-			return
-		}
-	}
-}
-
-// Sends all that is wanted, and answers what the helper did. The caller holds stateLock.
-func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
-	if self.closed {
-		return nil, errUrTunClosed
-	}
-	wanted := self.wanted
-	wanted.Addresses = slices.Clone(wanted.Addresses)
-	if !slices.ContainsFunc(wanted.Addresses, netip.Addr.Is4) && (0 < len(wanted.Routes) || wanted.DefaultTraffic) {
-		wanted.Addresses = append(wanted.Addresses, self.ownIpv4)
-	}
-	if self.translatorAddress.IsValid() {
-		wanted.Addresses = append(wanted.Addresses, self.translatorAddress)
-		wanted.Routes = append(slices.Clone(wanted.Routes), self.translatorInstances)
-	} else if wanted.DefaultTraffic {
-		wanted.Addresses = append(wanted.Addresses, self.ownIpv6)
-	}
-	// the helper would end the tunnel over it
-	if err := wanted.Check(); err != nil {
-		return nil, fmt.Errorf("ur's tunnel helper takes no such tunnel: %w", err)
-	}
-	wire, err := tunhelper.Encode(&wanted)
-	if err != nil {
-		return nil, err
-	}
-	timeout := self.system.settings.PlatformTimeout
-	self.conn.SetWriteDeadline(time.Now().Add(timeout))
-	if _, err := self.conn.Write(wire); err != nil {
-		return nil, errUrTunHelperLost
-	}
-	select {
-	case done := <-self.dones:
-		if 0 < done.FailedCount {
-			return done, fmt.Errorf("macOS refused %s", done.Why())
-		}
-		return done, nil
-	case <-self.lost:
-		return nil, errUrTunHelperLost
-	case <-time.After(timeout):
-		// an answer that comes later would be taken for the next one's
-		self.conn.Close()
-		return nil, fmt.Errorf("%w: it did not answer in time", errUrTunHelperLost)
-	}
-}
-
-func (self *urTunHelperInterface) SetAddresses(addresses []netip.Addr) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.wanted.Addresses = slices.DeleteFunc(slices.Clone(addresses), func(address netip.Addr) bool {
-		return !tunhelper.AddressAllowed(address)
-	})
-	_, err := self.askWithLock()
-	return err
-}
-
-// Answers how many routes another interface has, those the helper takes none of among them.
-func (self *urTunHelperInterface) SetRoutes(routes []netip.Prefix) (int, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.wanted.Routes = slices.DeleteFunc(slices.Clone(routes), func(route netip.Prefix) bool {
-		return !tunhelper.RouteAllowed(route)
-	})
-	done, err := self.askWithLock()
-	if done == nil {
-		return 0, err
-	}
-	return len(routes) - len(self.wanted.Routes) + done.LeftCount, err
-}
-
-// Answers the step a person takes for the zones the helper takes none of, or that another program's file has.
-func (self *urTunHelperInterface) SetResolver(resolver netip.Addr, zones []string) (string, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if !resolver.IsValid() {
-		zones = nil
-	}
-	allowedZones := []string{}
-	for _, zone := range zones {
-		if name, ok := urTunZoneName(zone, self.system.settings); ok && tunhelper.ZoneAllowed(name) &&
-			tunhelper.AddressAllowed(resolver) {
-			allowedZones = append(allowedZones, name)
-		}
-	}
-	self.wanted.Zones, self.wanted.Resolver = allowedZones, resolver
-	if len(allowedZones) == 0 {
-		self.wanted.Resolver = netip.Addr{}
-	}
-	done, err := self.askWithLock()
-	if done == nil || done.Names && len(allowedZones) == len(zones) {
-		return "", err
-	}
-	return urTunDarwinResolverStep(resolver, zones), err
-}
-
-// Asks for default traffic, connect's sockets bound first, or for none, and lets them go after. As
-// urTunDarwinInterface's, it answers whether the default route rides the tunnel, and why not where it was asked for.
-func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
-	rebound, on, err := func() (bool, bool, error) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		wasOn := self.wanted.DefaultTraffic
-		off := func(reason error) (bool, bool, error) {
-			self.wanted.DefaultTraffic = false
-			done, err := self.askWithLock()
-			if done != nil && 0 < done.FailedCount {
-				// a half may still be on, and the daemon's own sockets must go round it
-				self.wanted.DefaultTraffic = wasOn
-				return false, false, errors.Join(reason, err)
-			}
-			self.bind(0, 0)
-			return false, false, errors.Join(reason, err)
-		}
-		if !exits {
-			return off(nil)
-		}
-		table, err := self.system.kernel.Routes()
-		if err != nil {
-			return off(fmt.Errorf("the routes did not read (%v)", err))
-		}
-		default4, default6 := urTunDarwinDefaultRoutes(table, self.index)
-		if default4.index == 0 {
-			return off(errUrTunExitsNoDefault)
-		}
-		if default6.index == 0 {
-			default6.index = default4.index
-		}
-		rebound := self.bind(default4.index, default6.index)
-		self.wanted.DefaultTraffic = true
-		done, err := self.askWithLock()
-		if done == nil {
-			return false, false, err
-		}
-		switch done.DefaultTraffic {
-		case tunhelper.DefaultOn:
-			// what else was refused, SetCarved asks for again and answers
-			return rebound || !wasOn, true, nil
-		case tunhelper.DefaultNoDefaultRoute:
-			return off(errUrTunExitsNoDefault)
-		case tunhelper.DefaultHalfInUse:
-			return off(errUrTunExitsHalfInUse)
-		}
-		why := done.Why()
-		if why == "" {
-			why = "the default route"
-		}
-		return off(fmt.Errorf("macOS refused %s", why))
-	}()
-	if rebound {
-		// a socket made before the binding takes the tunnel's way: connect's transports dial again, bound
-		self.system.networkChanged()
-	}
-	return on, err
-}
-
-// Binds connect's sockets to come to the two interfaces, or to none, and answers whether that is a change.
-func (self *urTunHelperInterface) bind(index4 int, index6 int) bool {
-	if self.boundIndex4 == index4 && self.boundIndex6 == index6 {
-		return false
-	}
-	self.system.setEgressInterface(uint32(index4), uint32(index6))
-	self.boundIndex4, self.boundIndex6 = index4, index6
-	return true
-}
-
-// The addresses that keep the host's own way while default traffic rides the tunnel.
-func (self *urTunHelperInterface) SetCarved(addresses []netip.Addr) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.wanted.Keep = urTunCarvedHostAddrs(addresses)
-	if !self.wanted.DefaultTraffic {
-		return nil
-	}
-	_, err := self.askWithLock()
-	return err
-}
-
-// The translator's own address and the range of the instances' (urTunTranslatorInterface).
-func (self *urTunHelperInterface) SetTranslator(own netip.Addr, instances netip.Prefix) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if !own.Is6() || !tunhelper.AddressAllowed(own) || !instances.Addr().Is6() || !tunhelper.RouteAllowed(instances.Masked()) {
-		return errors.New("the translator's addresses are not the tunnel's to have")
-	}
-	self.translatorAddress, self.translatorInstances = own, instances.Masked()
-	_, err := self.askWithLock()
-	return err
-}
-
-// Ends the connection, waits until the helper took everything off, and closes the device, which the kernel destroys.
-func (self *urTunHelperInterface) Close() error {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.closed {
-			return
-		}
-		self.closed = true
-		self.conn.CloseWrite()
-		select {
-		case <-self.lost:
-		case <-time.After(self.system.settings.PlatformTimeout):
-		}
-		self.conn.Close()
-		self.bind(0, 0)
-	}()
-	err := self.device.Close()
+// Closes the device, which the kernel destroys.
+func (self *urTunHelperUtun) Close() error {
+	err := self.Device.Close()
 	<-self.eventsDone
 	return err
 }

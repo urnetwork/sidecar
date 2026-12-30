@@ -136,7 +136,7 @@ func TestTunDarwinRouteMessagesReadBack(t *testing.T) {
 
 // The kernel's calls as the device makes them, and a table to answer from. It refuses what xnu does (route.c's
 // ifa_ifwithroute_common_locked): a route through the utun while that has no address of the route's family. The utun's
-// own addresses (tun_own_address_darwin.go) count and are not among the calls.
+// own addresses (tun_own_address.go) count and are not among the calls.
 type testDarwinKernel struct {
 	stateLock sync.Mutex
 	calls     []string
@@ -169,7 +169,7 @@ func (self *testDarwinKernel) AddAddress(name string, address netip.Addr) error 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.addresses = append(self.addresses, address)
-	if address != urTunDarwinOwnIpv4 && address != urTunDarwinOwnIpv6 {
+	if address != urTunOwnIpv4 && address != urTunOwnIpv6 {
 		self.calls = append(self.calls, "add address "+address.String())
 	}
 	return nil
@@ -185,7 +185,7 @@ func (self *testDarwinKernel) DeleteAddress(name string, address netip.Addr) err
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.addresses = slices.DeleteFunc(self.addresses, func(held netip.Addr) bool { return held == address })
-	if address != urTunDarwinOwnIpv4 {
+	if address != urTunOwnIpv4 {
 		self.calls = append(self.calls, "delete address "+address.String())
 	}
 	return nil
@@ -393,7 +393,7 @@ func newTestDarwinWorld(t *testing.T) *testDarwinWorld {
 			}
 			return 0, errors.New("no such interface")
 		},
-		ownAddresses:      func() (netip.Addr, netip.Addr) { return urTunDarwinOwnIpv4, urTunDarwinOwnIpv6 },
+		ownAddresses:      func() (netip.Addr, netip.Addr) { return urTunOwnIpv4, urTunOwnIpv6 },
 		resolverDirectory: filepath.Join(directory, "resolver"),
 		resolvConfPath:    filepath.Join(directory, "resolv.conf"),
 		setEgressInterface: func(index4 uint32, index6 uint32) {

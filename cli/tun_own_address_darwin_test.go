@@ -35,7 +35,7 @@ func TestTunDarwinGivesTheUtunAnAddressOfEachFamily(t *testing.T) {
 	if on, err := iface.SetExits(true); !on || err != nil {
 		t.Fatalf("%v, %v", on, err)
 	}
-	if !slices.Equal(world.kernel.addresses, []netip.Addr{urTunDarwinOwnIpv4, urTunDarwinOwnIpv6}) {
+	if !slices.Equal(world.kernel.addresses, []netip.Addr{urTunOwnIpv4, urTunOwnIpv6}) {
 		t.Fatalf("the utun has %v", world.kernel.addresses)
 	}
 
@@ -45,7 +45,7 @@ func TestTunDarwinGivesTheUtunAnAddressOfEachFamily(t *testing.T) {
 	if err := iface.SetAddresses([]netip.Addr{claimed}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(world.kernel.addresses, []netip.Addr{urTunDarwinOwnIpv6, claimed}) || 0 < len(world.kernel.stale()) {
+	if !slices.Equal(world.kernel.addresses, []netip.Addr{urTunOwnIpv6, claimed}) || 0 < len(world.kernel.stale()) {
 		t.Fatalf("the utun has %v, and an address that is gone serves %v", world.kernel.addresses, world.kernel.stale())
 	}
 	if calls := world.kernel.take(); !slices.Equal(calls, []string{"add address 100.70.9.9"}) {
@@ -111,15 +111,15 @@ func TestTunHelperGivesTheTunnelAnAddressOfEachFamily(t *testing.T) {
 	if _, err := iface.SetRoutes(testPrefixes("100.70.0.0/16")); err != nil {
 		t.Fatal(err)
 	}
-	expect("the network's routes", urTunDarwinOwnIpv4)
+	expect("the network's routes", urTunOwnIpv4)
 	if on, err := iface.SetExits(true); !on || err != nil {
 		t.Fatalf("%v, %v", on, err)
 	}
-	expect("default traffic", urTunDarwinOwnIpv4, urTunDarwinOwnIpv6)
+	expect("default traffic", urTunOwnIpv4, urTunOwnIpv6)
 	if err := iface.SetAddresses([]netip.Addr{claimed}); err != nil {
 		t.Fatal(err)
 	}
-	expect("a claimed address", claimed, urTunDarwinOwnIpv6)
+	expect("a claimed address", claimed, urTunOwnIpv6)
 	if err := iface.SetTranslator(translator, netip.MustParsePrefix("fd12:0:0:1::/96")); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestTunHelperGivesTheTunnelAnAddressOfEachFamily(t *testing.T) {
 
 // A device's 8 addresses, the translator's and the utun's own are within what the helper takes.
 func TestTunHelperTakesEveryAddressThereMayBe(t *testing.T) {
-	addresses := []netip.Addr{urTunDarwinOwnIpv6, netip.MustParseAddr("fd12::1")}
+	addresses := []netip.Addr{urTunOwnIpv6, netip.MustParseAddr("fd12::1")}
 	for i, address := 0, netip.MustParseAddr("100.70.1.1"); i < 8; i, address = i+1, address.Next() {
 		addresses = append(addresses, address)
 	}
@@ -181,16 +181,16 @@ func TestTunDarwinWritesTheHelpersMessages(t *testing.T) {
 
 // Everybody's utun has the same, since a web page may see them. A second person's beside the first's has the next.
 func TestTunDarwinOwnAddressesTellNobodyApart(t *testing.T) {
-	for _, first := range []netip.Addr{urTunDarwinOwnIpv4, urTunDarwinOwnIpv6} {
+	for _, first := range []netip.Addr{urTunOwnIpv4, urTunOwnIpv6} {
 		if !tunhelper.AddressAllowed(first) {
 			t.Errorf("the helper takes no %s", first)
 		}
-		if address := urTunDarwinFreeAddress(first, nil); address != first {
+		if address := urTunFreeAddress(first, nil); address != first {
 			t.Errorf("one drew %s", address)
 		}
 		held := []netip.Addr{}
-		for range urTunDarwinOwnCount {
-			address := urTunDarwinFreeAddress(first, held)
+		for range urTunOwnCount {
+			address := urTunFreeAddress(first, held)
 			if slices.Contains(held, address) {
 				t.Errorf("%s is taken", address)
 			}
@@ -198,7 +198,7 @@ func TestTunDarwinOwnAddressesTellNobodyApart(t *testing.T) {
 		}
 	}
 	// no network's block is there (§17.4)
-	if !netip.MustParsePrefix("100.64.0.0/16").Contains(urTunDarwinOwnIpv4) {
-		t.Errorf("%s may be a network's", urTunDarwinOwnIpv4)
+	if !netip.MustParsePrefix("100.64.0.0/16").Contains(urTunOwnIpv4) {
+		t.Errorf("%s may be a network's", urTunOwnIpv4)
 	}
 }
