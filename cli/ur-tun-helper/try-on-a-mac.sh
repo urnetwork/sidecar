@@ -1,19 +1,20 @@
 #!/bin/sh
 # Tries ur's tunnel helper on a real Mac, for what no test without root can show (INTEGRATION.md, TUN-11):
 #
-#   1  the helper opens a tunnel as root for a program that runs as you, and all of it is gone afterwards
-#   2  one that ur installed doesn't hear a program that URnetwork didn't sign
-#   3  it takes the Mac's internet traffic, with the ways round it, and gives it back
-#   4  another account gets nothing of yours; and whichever side is killed, all of it goes
-#   5  this checkout's own ur installs the helper, sees it, and removes it
-#   6  if you say yes: Wi-Fi goes off and on, and the Mac sleeps, while the tunnel is up
+#   1  what macOS itself takes and refuses, each route by itself: the helper's own calls, run by root
+#   2  the helper takes the Mac's internet traffic, IPv6 too, with the ways round it, and gives it back
+#   3  another account gets nothing of yours; and whichever side is killed, all of it goes
+#   4  if you say yes: the network goes and comes back while the tunnel is up
+#   5  if you say yes: the Mac sleeps while the tunnel is up
+#   6  a small tunnel, and all of it is gone afterwards; one that ur installed doesn't hear another program; and this
+#      checkout's own ur installs its helper, sees it, and removes it
 #
 # Run it as yourself, from any folder: sh cli/ur-tun-helper/try-on-a-mac.sh
-# sudo asks for your password once. In 3 and 4 the Mac's internet traffic goes into the tunnel for a few seconds each
-# time. Every program that takes it lets it go by itself after 20 seconds, whatever happens, and the helper then takes
-# all of it off. Nothing stays installed: 1 to 4 and 6 run under a name of this test's own, and the last step, which also
-# runs when you press Ctrl-C, takes everything off again. After a crash in the middle, the same script with the word undo
-# behind it does that alone.
+# It asks what to leave out first, and then sudo asks for your password once. In 1 to 5 the Mac's internet traffic goes
+# into the tunnel for a few seconds at a time. Every program that takes it lets it go by itself, whatever happens, and the
+# helper then takes all of it off. Nothing stays installed: the helper runs under a name of this test's own, and the last
+# step, which also runs when you press Ctrl-C, takes everything off again. After a crash in the middle, the same script
+# with the word undo behind it does that alone.
 set -eu
 [ "$(uname)" = Darwin ] || { echo "This is for a Mac."; exit 1; }
 [ "$(id -u)" != 0 ] || { echo "Run it as yourself. It asks sudo for the steps that need root."; exit 1; }
@@ -28,7 +29,9 @@ units=/Library/LaunchDaemons
 real=$units/network.ur.tun-helper.$uid.plist
 installed=no
 keeper=
-result=passed
+passed=
+failed=
+left_out=
 # the helper makes this folder for its file of a name, where a Mac has none yet
 resolver=there
 [ -d /etc/resolver ] || resolver=new
@@ -45,20 +48,53 @@ ask() {
 	case "$answer" in y | Y | yes) return 0 ;; *) return 1 ;; esac
 }
 
-no() {
-	echo "  NO   $1"
-	result=FAILED
+# A part of the test, by its number and what it shows.
+begin() {
+	part="$1  $2"
+	bad=no
+	echo
+	echo "$part"
 }
 
-# What the tunnel put on this Mac: its routes, its file of a name, and the way round it.
-on() {
-	netstat -rn -f inet | grep -E '^(100\.127\.255|1\.1\.1\.1 |0/1 |128\.0/1 )' || true
+no() {
+	echo "  NO   $1"
+	bad=yes
+}
+
+finish() {
+	if [ "$bad" = no ]; then passed="$passed
+  $part"; else failed="$failed
+  $part"; fi
+}
+
+leave_out() {
+	left_out="$left_out
+  $1"
+}
+
+summary() {
+	echo
+	[ -z "$passed" ] || echo "Passed:$passed"
+	[ -z "$failed" ] || echo "Didn't pass:$failed"
+	[ -z "$left_out" ] || echo "Left out:$left_out"
+	echo
+	echo "${1:-}Please send back everything above."
+}
+
+# The routes and the file of a name that a tunnel of this test's puts on this Mac. One with a W is macOS's own note of a
+# way it took lately.
+found() {
+	netstat -rn -f inet | awk '$3 !~ /W/' | grep -E '^(100\.127\.255|1\.1\.1\.1 |0/1 |128\.0/1 )' || true
+	netstat -rn -f inet6 | awk '$3 !~ /W/' | grep -E '^(::/1 |8000::/1 |2606:4700:4700::1111 |fd12:3456:789a:)' || true
 	ls /etc/resolver 2>/dev/null | grep '^ur-tun-helper-try' || true
 }
+# what this Mac had of them before is not ours
+found > "$work/before"
+on() { found | grep -vxF -f "$work/before" || true; }
 
 # Waits until nothing of the tunnel is on, or says what is.
 gone() {
-	for _ in 1 2 3 4 5 6 7 8 9 10; do
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 		[ -n "$(on)" ] || { echo "  yes  $1"; return; }
 		sleep 0.5
 	done
@@ -92,16 +128,22 @@ undo() {
 	[ -z "$keeper" ] || { kill "$keeper" && wait "$keeper"; } 2>/dev/null || true
 	echo
 	echo "Undoing: the units, the program, the log and this run's folder"
-	for part in mine signed other; do
-		[ ! -e "$units/$name.$part.plist" ] || root launchctl bootout "system/$name.$part" 2>&1 || true
-		root rm -f "$units/$name.$part.plist" "/var/run/$name.$part.sock"
+	for unit in mine signed other; do
+		[ ! -e "$units/$name.$unit.plist" ] || root launchctl bootout "system/$name.$unit" 2>&1 || true
+		root rm -f "$units/$name.$unit.plist" "/var/run/$name.$unit.sock"
 	done
 	root rm -f "$program" "/var/log/$name.log"
 	if [ "$installed" = yes ] && [ -e "$real" ]; then "$work/ur" tun helper remove --yes || true; fi
+	# a route that part 1 left, had it been killed in the middle
+	for half in ::/1 8000::/1; do
+		if on | grep -q "^$half "; then root route -n delete -inet6 -net "$half" || true; fi
+	done
+	if on | grep -q '^1\.1\.1\.1 '; then root route -n delete -host 1.1.1.1 || true; fi
+	if on | grep -q '^2606:4700:4700::1111 '; then root route -n delete -inet6 -host 2606:4700:4700::1111 || true; fi
 	[ "$resolver" = there ] || root rmdir /etc/resolver 2>/dev/null || true
-	rm -rf "$work"
 	left=$(ls /Library/PrivilegedHelperTools $units /var/run /etc/resolver 2>/dev/null | grep -c 'tun-helper-try\|^network.ur.tun-helper\.[0-9]*\.[0-9]*$' || true)
 	echo "Files left: $left. Routes and names left: $(on | grep -c . || true)"
+	rm -rf "$work"
 }
 
 if [ "${1:-}" = undo ]; then
@@ -110,18 +152,26 @@ if [ "${1:-}" = undo ]; then
 	exit
 fi
 
-echo "Building the helper, the program that tries it and ur, as you. ur takes some minutes the first time"
+echo "Three questions, then it runs by itself, but for one Enter in part 4."
+older=no network=no sleeps=no
+if ask "Part 4: you turn the network off and on again, about a minute. Include it?"; then network=yes; fi
+if ask "Part 5: the Mac sleeps for about 30 seconds and wakes by itself. Everything on it stops meanwhile. Include it?"; then sleeps=yes; fi
+if ask "Part 6: what passed on 2026-12-29 already. It compiles ur, which can take minutes. Include it?"; then older=yes; fi
+
+echo
+echo "Building, as you"
 cd "$top/cli"
 export CGO_ENABLED=0 GOFLAGS=-mod=mod
 go build -o "$work/ur-tun-helper" ./ur-tun-helper
 go build -o "$work/try" ./ur-tun-helper/try
-go build -gcflags='-N -l' -o "$work/ur" ./ur
+go test -c -o "$work/kernel" ./ur-tun-helper
+[ "$older" = no ] || go build -gcflags='-N -l' -o "$work/ur" ./ur
 chmod 755 "$work"
 
 echo
 echo "Installing the helper under this test's own name. sudo asks for your password now"
-trap 'result=FAILED; undo' EXIT
-trap 'undo; exit 1' INT TERM
+trap 'undo; summary "It stopped in the middle. "' EXIT
+trap 'undo; summary "It was stopped in the middle. "; exit 1' INT TERM
 root mkdir -p /Library/PrivilegedHelperTools
 root tee "$program" < "$work/ur-tun-helper" > /dev/null
 root chmod 755 "$program"
@@ -133,88 +183,102 @@ unit signed "$uid"
 unit other "$(id -u $other)" own-build
 mine=/var/run/$name.mine.sock
 
-echo
-echo "1  A tunnel for a test range, 100.127.255.0/24"
-"$work/try" tunnel "$mine" || result=FAILED
-
-echo
-echo "2  Who is heard"
-"$work/try" refused "/var/run/$name.signed.sock" || result=FAILED
-
-echo
-echo "3  The Mac's internet traffic goes into the tunnel now, for a few seconds"
-"$work/try" internet "$mine" || result=FAILED
+begin 1 "What macOS takes and refuses, each route by itself"
+echo "   Each line is macOS's answer to one call of the helper's. yes: the helper is built on that answer"
+root "$work/kernel" -test.timeout=60s -test.run '^TestRealKernelTakesWhatTheTunnelNeeds$' -test.count=1 > "$work/said" 2>&1 || bad=yes
+grep -vE '^(PASS|FAIL|ok|---)' "$work/said" || true
 gone "all of it is off"
+finish
 
-echo
-echo "4  Again, for a few seconds each: another account, and either side killed"
+# What the parts after it need of macOS: every half taken once the tunnel has both addresses.
+halves=$(grep -cE '^  yes  with (that address, (0\.0\.0\.0|128\.0\.0\.0)/1|both, (::|8000::)/1): ok$' "$work/said" || true)
 hold() {
 	"$work/try" hold "$mine" > "$work/held" 2>&1 &
 	holder=$!
-	for _ in 1 2 3 4 5 6 7 8 9 10; do
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 		if grep -q '^holding' "$work/held"; then return 0; fi
 		sleep 0.5
 	done
 	no "the tunnel to be killed didn't come up: $(cat "$work/held")"
 	return 1
 }
-if hold; then
-	echo "  as $other: try other"
-	sudo -u $other "$work/try" other "/var/run/$name.other.sock" "$mine" || result=FAILED
-	kill -9 $holder
-	wait $holder 2>/dev/null || true
-	gone "the program that had the tunnel was killed, and the helper took everything off"
-fi
-if hold; then
-	root pkill -9 -f "^$program $uid own-build" || no "no helper to kill"
-	wait $holder 2>/dev/null || no "the program didn't see the helper's end: $(cat "$work/held")"
-	if netstat -rn -f inet | grep -qE '^(0/1|128\.0/1) '; then no "the internet traffic still goes into the tunnel"; else
-		echo "  yes  the helper was killed, and the Mac had its internet back at once"
-	fi
-	echo "       what it couldn't take off: $(on | tr -s ' ' | tr '\n' ';')"
-	"$work/try" clear "$mine" || result=FAILED
-	gone "the next helper took that off"
-fi
-
-echo
-if [ -e "$real" ]; then
-	echo "5  Left out: ur tun's helper is installed on this Mac already"
+if [ "$halves" != 4 ]; then
+	echo
+	echo "macOS doesn't take the whole default route even so. Parts 2 to 5 need it, so they are left out"
+	for words in "2  the internet traffic" "3  another account, and either side killed" "4  the network's return" "5  sleep"; do leave_out "$words"; done
 else
-	echo "5  This checkout's ur installs its helper. It asks as it will ask people: answer y"
-	installed=yes
-	"$work/ur" tun helper install || result=FAILED
-	"$work/ur" tun helper | tee "$work/said"
-	if grep -q 'is installed and works$' "$work/said"; then echo "  yes  it is installed and answers"; else no "it isn't installed, or doesn't answer"; fi
-	"$work/ur" doctor --dry-run 2>&1 | grep "tun's helper" || no "ur doctor doesn't name it"
-	"$work/ur" tun helper remove --yes || result=FAILED
-	if [ -e "$real" ] || [ -e /Library/PrivilegedHelperTools/network.ur.tun-helper ]; then no "something of it is left"; else
-		echo "  yes  ur removed it whole"
-		installed=no
+	begin 2 "The Mac's internet traffic goes into the tunnel now, for a few seconds"
+	"$work/try" internet "$mine" || bad=yes
+	gone "all of it is off"
+	finish
+
+	begin 3 "Again, for a few seconds each: another account, and either side killed"
+	if hold; then
+		echo "  as $other: try other"
+		sudo -u $other "$work/try" other "/var/run/$name.other.sock" "$mine" || bad=yes
+		kill -9 $holder
+		wait $holder 2>/dev/null || true
+		gone "the program that had the tunnel was killed, and the helper took everything off"
 	fi
+	if hold; then
+		root pkill -9 -f "^$program $uid own-build" || no "no helper to kill"
+		wait $holder 2>/dev/null || no "the program didn't see the helper's end: $(cat "$work/held")"
+		if on | grep -qE '^(0/1|128\.0/1|::/1|8000::/1) '; then no "the internet traffic still goes into the tunnel"; else
+			echo "  yes  the helper was killed, and the Mac had its internet back at once"
+		fi
+		echo "       what it couldn't take off: $(on | tr -s ' ' | tr '\n' ';')"
+		"$work/try" clear "$mine" || bad=yes
+		gone "the next helper took that off"
+	fi
+	finish
+
+	if [ "$network" = yes ]; then
+		begin 4 "The network goes and comes back"
+		echo "   Now: turn Wi-Fi off, or pull the cable. Wait 5 seconds, turn it on, and press Enter once it is back"
+		"$work/try" again "$mine" || bad=yes
+		gone "all of it is off"
+		finish
+	else leave_out "4  the network's return"; fi
+
+	if [ "$sleeps" = yes ]; then
+		begin 5 "The Mac sleeps now, and wakes by itself"
+		{
+			root pmset relative wake 40 >&2
+			pmset sleepnow >&2
+			# this stands still while the Mac sleeps
+			sleep 20
+			echo
+		} | "$work/try" again "$mine" || bad=yes
+		gone "all of it is off"
+		finish
+	else leave_out "5  sleep"; fi
 fi
 
-echo
-echo "6  Two parts that stop the internet for longer, each only if you say yes"
-if ask "   The network goes and comes back: you turn Wi-Fi off and on, or pull the cable. Try it?"; then
-	echo "   Now: turn the network off, wait 5 seconds, turn it on, and press Enter once it is back"
-	"$work/try" again "$mine" || result=FAILED
-	gone "all of it is off"
-fi
-if ask "   The Mac sleeps for about 30 seconds and wakes by itself. Everything on it stops meanwhile. Try it?"; then
-	{
-		root pmset relative wake 40 >&2
-		pmset sleepnow >&2
-		# this stands still while the Mac sleeps
-		sleep 20
-		echo
-	} | "$work/try" again "$mine" || result=FAILED
-	gone "all of it is off"
+if [ "$older" = no ]; then leave_out "6  the small tunnel, who is heard, and ur's own install"; else
+	begin 6 "A small tunnel, who is heard, and ur's own install"
+	"$work/try" tunnel "$mine" || bad=yes
+	"$work/try" refused "/var/run/$name.signed.sock" || bad=yes
+	if [ -e "$real" ]; then
+		echo "       ur tun's helper is installed on this Mac already, so its install isn't tried"
+	else
+		echo "   This checkout's ur installs its helper. It asks as it will ask people: answer y"
+		installed=yes
+		"$work/ur" tun helper install || bad=yes
+		"$work/ur" tun helper | tee "$work/said"
+		if grep -q 'is installed and works$' "$work/said"; then echo "  yes  it is installed and answers"; else no "it isn't installed, or doesn't answer"; fi
+		"$work/ur" doctor --dry-run 2>&1 | grep "tun's helper" || no "ur doctor doesn't name it"
+		"$work/ur" tun helper remove --yes || bad=yes
+		if [ -e "$real" ] || [ -e /Library/PrivilegedHelperTools/network.ur.tun-helper ]; then no "something of it is left"; else
+			echo "  yes  ur removed it whole"
+			installed=no
+		fi
+	fi
+	finish
 fi
 
 echo
 echo "The helper's log, which has no address, name or interface in it:"
 cat "/var/log/$name.log" 2>/dev/null || echo "  none"
 undo
-echo
-echo "It $result. Please send back everything above."
-[ "$result" = passed ]
+summary
+[ -z "$failed" ]

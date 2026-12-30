@@ -2,7 +2,7 @@
 
 2026-12-29. The design is [DESIGN.md §17.11.1](DESIGN.md#17111-the-tunnel-helper), with `ur setup`'s part in DESIGN-COMPUTE.md §38.7 to §38.16. The owner decided for the helper (1700, CO-258), that one yes covers all it can do (1701), and that the whole first release of `ur` waits for its review, which we do in house (1702). It isn't replaced without a password (1703), and brings `wintun.dll` once counsel has read its license (1704).
 
-**Built for macOS,** on `feature/tun-helper` in sidecar, mmm and build: the helper, with the check that `ur` is ours; the daemon's side; `ur tun helper`; the row in `ur install` and so in `ur setup`; `ur doctor`'s check; uninstall.sh; the release's signing and packing. The helper ran as root on the owner's Mac on 2026-12-29 and passed the first form of `cli/ur-tun-helper/try-on-a-mac.sh`. The script has grown since, and that part is still to be run.
+**Built for macOS,** on `feature/tun-helper` in sidecar, mmm and build: the helper, with the check that `ur` is ours; the daemon's side; `ur tun helper`; the row in `ur install` and so in `ur setup`; `ur doctor`'s check; uninstall.sh; the release's signing and packing. The helper ran as root on the owner's Mac twice on 2026-12-29, by `cli/ur-tun-helper/try-on-a-mac.sh`. The tunnel, the check of who calls, and `ur tun helper install` and `remove` passed. The internet traffic didn't: macOS refused IPv6's half of the default route, since the tunnel had no IPv6 address. That is mended, and the script waits for a third run.
 
 ## The way to the release
 
@@ -10,8 +10,8 @@ All three systems stand before the first release, each with its tries on real co
 
 | # | Part | Where | Lines | Its review can start |
 |---|---|---|---:|---|
-| 1 | macOS: the helper and the wire | `cli/ur-tun-helper`, `tunhelper` | 1,211, built | now. The rest of `try-on-a-mac.sh` runs beside it |
-| 2 | macOS: the daemon's side, `ur tun helper`, the question, setup and doctor | `cli/tun_helper_darwin.go`, `cli/tun_helper_install_darwin.go`, `cli/cmd_tun_helper.go`, `cli/cmd_tun_helper_setup.go` | 1,170, built | the plist and root's steps go with 1 |
+| 1 | macOS: the helper and the wire | `cli/ur-tun-helper`, `tunhelper` | 1,343, built | now. The rest of `try-on-a-mac.sh` runs beside it |
+| 2 | macOS: the daemon's side, `ur tun helper`, the question, setup and doctor | `cli/tun_helper_darwin.go`, `cli/tun_own_address_darwin.go`, `cli/tun_helper_install_darwin.go`, `cli/cmd_tun_helper.go`, `cli/cmd_tun_helper_setup.go` | 1,170, built | the plist and root's steps go with 1 |
 | 3 | Linux with systemd: the same program over netlink, two unit templates; connect's sockets bound to an interface | sidecar, connect | 700 | once it runs on Ubuntu and Fedora |
 | 4 | Windows: the service, the packets' pipe, installing itself | sidecar | 1,300 | once it runs on Windows 11 |
 | 5 | uninstall.sh; the packages and signing | mmm, build | macOS built; 150 for the others | not under review: nothing of it runs as root by itself |
@@ -20,7 +20,7 @@ The order is Mac, Linux, Windows. Windows is the longest and sets the date.
 
 ## For the reviewer
 
-Two folders, 1,211 lines: `cli/ur-tun-helper` and `tunhelper`. `go list -deps` shows the standard library, `golang.org/x/net/route` and `golang.org/x/sys/unix`. No code of `ur`'s is in the program. Read `tunhelper.go` first, then `main`, `caller`, `tunnel`, `left` and `kernel`.
+Two folders, 1,343 lines: `cli/ur-tun-helper` and `tunhelper`. `go list -deps` shows the standard library, `golang.org/x/net/route` and `golang.org/x/sys/unix`. No code of `ur`'s is in the program. Read `tunhelper.go` first, then `main`, `caller`, `tunnel`, `left` and `kernel`.
 
 You know the project, so some questions won't come up by themselves. Please read as if the caller were an enemy: assume that every message was written by a program that wants root, or wants the computer's traffic without the person's yes. Trust no comment, and nothing that `ur` is said to do.
 
@@ -28,13 +28,15 @@ You know the project, so some questions won't come up by themselves. Please read
 
 | Try | Where | How you would notice |
 |---|---|---|
-| A message, or an order of them, that puts on what the bounds refuse: a public route, a name outside ur.network, a /0 | `tunhelper.go` 108 to 165, `Check`; `tunnel_darwin.go`, `set` | `netstat -rn`, `scutil --dns`, `ls /etc/resolver` show it while the tunnel is up |
+| A message, or an order of them, that puts on what the bounds refuse: a public route, a name outside ur.network, a /0 | `tunhelper.go` 165 to 222, `Check`; `tunnel_darwin.go`, `set` | `netstat -rn`, `scutil --dns`, `ls /etc/resolver` show it while the tunnel is up |
 | A message that has it read or hold without end: a length and no body, 64 KiB of brackets, a number as long as the message | `tunhelper.go` `Read`; `main_darwin.go` `serve`, whose hello alone has a deadline | the process grows, or stays after its caller ended: `ps -axo pid,rss,etime,command` |
 | Being heard without being `ur`: from another account, with a descriptor that `ur` was given or gave, by `exec`, by two programs on one connection | `caller_darwin.go`; `main_darwin.go` `read` | `Welcome` without `refused`. §17.11.1's table says which ways are known to work. Any other is a finding |
 | Two connections at once, or one that dies in the middle of a `set`, so that one's things are taken off by the other, or stay | `left_darwin.go` `createLeft`, `rememberLeft`, `clearLeft`; `tunnel_darwin.go` `setRoutes` | after both ended, a route by the real interface to an address of `keep`, or a file in `/etc/resolver`, is left. Or the living one's is gone |
 | A file, link or folder in `/etc/resolver` or `/var/run` that has it write, remove or read elsewhere. Both are root's; the group `daemon` may write to `/var/run` | `left_darwin.go` `clearLeft`, `nameOwner`, `setNames`, `writeNew` | a file changed outside the two folders, or a route gone that the helper didn't put on |
 | Taking off, or covering, another program's route: another VPN's half, a carrier's range in 100.64.0.0/10, a LAN host's address | `tunnel_darwin.go` `takenByOther`, `waysRound`, `setDefault`, `setAddresses` | compare `netstat -rn` from before the tunnel, with it, and after |
 | Memory that the kernel writes past, or a struct of a wrong size: this is the only `unsafe` | `kernel_darwin.go` `open`, `address`, `ioctl`; `caller_darwin.go` `askPeer`, `signatureOf` | compare each struct and number with the SDK's `net/if_utun.h`, `netinet6/in6_var.h`, `sys/un.h` and xnu's `bsd/sys/codesign.h`. No test can show a size that is wrong and happens to work |
+| IPv6, or a program's traffic, that leaves beside the tunnel while the answer says `on` | `tunnel_darwin.go` `setDefault`, `ownDefaults` | `route -n get -inet6 2001:db8::1` names another interface than the utun |
+| An address that is gone and still serves: macOS goes on having programs use the one there was when a route went on | `tunnel_darwin.go` `setAddresses`, `waysRound`; `kernel_darwin.go` `leanMessage` | `route -n get` an address of the network and one of `keep`, and compare its `interface` with `ifconfig`: `nc -v` shows from where it calls |
 | Many connections, to fill the process table or `/var/run` | the plist's `Instances`, 8, in `tun_helper_install_darwin.go`. Apple's `ssh.plist` has the key, launchd.plist(5) doesn't | more than 8 helpers in `ps` |
 | Something in the log that names a network, an address or an interface | every `log.` in `main_darwin.go`, and each error that ends `run` | `/var/log/network.ur.tun-helper.<uid>.log` |
 | Installing: a program of root's that isn't ours, or a unit that others can change | `tun_helper_install_darwin.go` `InstallSteps`, `rootsAlone` | the next section, step by step |
@@ -66,7 +68,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/network.ur.tun-helper.501
 3. reads the hello, asks the kernel which program sent it, and tells one that isn't `ur` so, and ends
 4. makes its own locked file in `/var/run`, opens a utun, sets its MTU and brings it up
 5. hands the descriptor over and closes its own
-6. for each `set`: reads the message, asks the kernel again who sent it, checks its bounds, reads the routing table, and changes addresses, routes and files of names. The ways round go on before the default halves
+6. for each `set`: reads the message, asks the kernel again who sent it, checks its bounds, reads the routing table, and changes addresses, routes and files of names. A new address goes on before an old one comes off, and the ways round go on before the default halves. What macOS refuses goes into the answer and the log, with the kernel's reason
 7. when the connection ends, by whichever side, or launchd ends it: takes the halves off, then the ways round, the other routes, the names and the addresses, removes its file, and ends
 
 It never opens a file that the person can write, except to see whether one in `/etc/resolver` is its own.
@@ -76,10 +78,10 @@ It never opens a file that the person can write, except to see whether one in `/
 `go test ./ur-tun-helper` in `cli`, and `go test ./tunhelper`, take seconds and need no root.
 
 - **Shown:** every bound, at its edge and past it; the order in which things go on and off; that only the difference is changed; what a crash leaves and the next run takes off; that links aren't followed; each part of the signature by itself; that the real kernel names the program that wrote last; the imports; the log. `FuzzRead` ran 20 seconds with no crash.
-- **Shown once, on a real Mac, by the owner:** a tunnel as root, its packets in the person's process, an address, a route and a name, and nothing left.
-- **Not shown until the script is run again:** default traffic with the ways round, a killed side, a second account, launchd's own refusal of a program that isn't `ur`, and `ur tun helper install` and `remove` for real.
+- **Shown on a real Mac, by the owner, in two runs:** a tunnel as root, its packets in the person's process, an address, a route and a name, and nothing left; a program that isn't `ur` not heard; `ur tun helper install` and `remove` for real.
+- **Not shown until the script is run again:** default traffic with the ways round, a killed side, a second account, a network that comes back, sleep.
 - **Not shown by anything yet:** an `ur` with our signature being heard, since no Mac of ours has one; Intel; the macOS before this one; what System Settings calls the helper; a program signed with somebody's own certificate that names our team.
-- **Never shown by these tests:** that the kernel's answers are right, or that the numbers copied from Apple's headers are. They run on a kernel that only writes down what it is asked.
+- **Never shown by these tests:** that the kernel's answers are right, or that the numbers copied from Apple's headers are. They run on a kernel that writes down what it is asked and refuses what we know xnu to refuse. The second run is what that costs: the test's kernel took a route that macOS doesn't, so every test passed and the Mac didn't. It now refuses that one too. `TestRealKernelTakesWhatTheTunnelNeeds` asks macOS itself, by the helper's own calls, when root runs it: it is the script's first part.
 
 ## For whoever builds the rest
 
@@ -116,7 +118,8 @@ administrator; it says so where it may not.
 
 - INTEGRATION.md, TUN-1 to TUN-13, all of which gate the release. Each names its functions.
 - The daemon's side and setup are in package `cli`: `-run 'TunHelper|LostTun|TunOffers'`. Its tests have no helper unless they make one, so that no checklist's Enter starts `sudo` on the computer that runs them.
-- `sh cli/ur-tun-helper/try-on-a-mac.sh` needs a Mac and a password, once. It says before it takes the internet traffic, for a few seconds each time. It undoes itself, also after Ctrl-C, and `try-on-a-mac.sh undo` does that alone.
+- `sh cli/ur-tun-helper/try-on-a-mac.sh` needs a Mac and a password, once. It asks first which parts to leave out, then asks macOS for each address and route by itself, and goes on to the internet traffic only where macOS takes them. Its last lines say what passed, what didn't and what was left out. It undoes itself, also after Ctrl-C, and `try-on-a-mac.sh undo` does that alone.
+- A daemon that runs as root itself (`sudo ur tun`) has its own copy of these calls. `testdata/tun_darwin_messages.txt` holds both to the same bytes, so what the script shows of one holds for the other's routes.
 - The first release that is signed: `ur tun` is heard, on both kinds of Mac.
 
 ## For whoever packages

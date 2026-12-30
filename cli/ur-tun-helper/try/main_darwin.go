@@ -34,6 +34,7 @@ import (
 
 const (
 	own    = "100.127.255.1"
+	own6   = "fd12:3456:789a::1"
 	other  = "100.127.255.2"
 	subnet = "100.127.255.0/24"
 	// a name nothing has, for the system's resolver to be asked about in the file's place
@@ -43,6 +44,7 @@ const (
 	nobody  = "203.0.113.1"
 	nobody6 = "2001:db8::1"
 	kept    = "1.1.1.1"
+	kept6   = "2606:4700:4700::1111"
 	public  = "8.8.8.8"
 
 	timeout = 15 * time.Second
@@ -136,14 +138,14 @@ func send(conn *net.UnixConn, message any) error {
 
 func (self *tunnel) set(internet bool) (*tunhelper.Done, error) {
 	wanted := &tunhelper.Set{
-		Addresses:      []netip.Addr{netip.MustParseAddr(own)},
+		Addresses:      []netip.Addr{netip.MustParseAddr(own), netip.MustParseAddr(own6)},
 		Routes:         []netip.Prefix{netip.MustParsePrefix(subnet)},
 		Zones:          []string{zone},
 		Resolver:       netip.MustParseAddr(other),
 		DefaultTraffic: internet,
 	}
 	if internet {
-		wanted.Keep = []netip.Addr{netip.MustParseAddr(kept)}
+		wanted.Keep = []netip.Addr{netip.MustParseAddr(kept), netip.MustParseAddr(kept6)}
 	}
 	self.conn.SetDeadline(time.Now().Add(timeout))
 	if err := send(self.conn, wanted); err != nil {
@@ -154,6 +156,13 @@ func (self *tunnel) set(internet bool) (*tunhelper.Done, error) {
 		return nil, fmt.Errorf("the helper ended instead of answering: %w", err)
 	}
 	return done, nil
+}
+
+func whyOf(done *tunhelper.Done) string {
+	if why := done.Why(); why != "" {
+		return why
+	}
+	return "nothing"
 }
 
 // Takes the computer's internet traffic, or says why not. Whatever happens, this program ends in time, and the helper
@@ -168,7 +177,7 @@ func (self *tunnel) takeInternet() error {
 		return err
 	}
 	if done.LeftCount != 0 || done.FailedCount != 0 || !done.Names || done.DefaultTraffic != tunhelper.DefaultOn {
-		return fmt.Errorf("the helper could not take the internet traffic: %+v", *done)
+		return fmt.Errorf("the helper could not take the internet traffic: %s. macOS refused: %s", done.DefaultTraffic, whyOf(done))
 	}
 	return nil
 }
@@ -253,6 +262,30 @@ func (self *tunnel) ping(host string) error {
 	return <-pinged
 }
 
+// Has the system's ping6 send to host, and waits for that packet in the tunnel.
+func (self *tunnel) sees(host string) error {
+	pinging := exec.Command("/sbin/ping6", "-c", "3", host)
+	if err := pinging.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		pinging.Process.Kill()
+		pinging.Wait()
+	}()
+	self.device.SetDeadline(time.Now().Add(timeout))
+	buffer := make([]byte, 2048)
+	for {
+		count, err := self.device.Read(buffer)
+		if err != nil {
+			return fmt.Errorf("no packet for %s came into the tunnel: %w", host, err)
+		}
+		if packet := buffer[familyByteCount:max(count, familyByteCount)]; 40 <= len(packet) && packet[0]>>4 == 6 &&
+			netip.AddrFrom16([16]byte(packet[24:40])) == netip.MustParseAddr(host) {
+			return nil
+		}
+	}
+}
+
 func tryTunnel(args []string) error {
 	opened, err := open(args[0])
 	if err != nil {
@@ -264,7 +297,7 @@ func tryTunnel(args []string) error {
 		return err
 	}
 	if done.LeftCount != 0 || done.FailedCount != 0 || !done.Names {
-		return fmt.Errorf("the helper could not set everything: %+v", *done)
+		return fmt.Errorf("the helper could not set everything. Left to others: %d, names: %v, macOS refused: %s", done.LeftCount, done.Names, whyOf(done))
 	}
 	say("it set an address, a route and a name")
 	if err := opened.ping(other); err != nil {
@@ -308,8 +341,8 @@ func tryInternet(args []string) error {
 	if err := opened.takeInternet(); err != nil {
 		return err
 	}
-	for host, want := range map[string]string{nobody: opened.name, nobody6: opened.name, kept: before} {
-		if host == nobody6 && before6 == "" {
+	for host, want := range map[string]string{nobody: opened.name, kept: before, nobody6: opened.name, kept6: before6} {
+		if strings.Contains(host, ":") && before6 == "" {
 			// a Mac with no IPv6 may refuse the tunnel's
 			continue
 		}
@@ -320,7 +353,13 @@ func tryInternet(args []string) error {
 	if err := opened.ping(nobody); err != nil {
 		return err
 	}
-	say("the Mac's internet traffic went into the tunnel, IPv6 too, and an answer came back out of it")
+	say("the Mac's internet traffic went into the tunnel, and an answer came back out of it")
+	if before6 != "" {
+		if err := opened.sees(nobody6); err != nil {
+			return err
+		}
+		say("its IPv6 went into the tunnel too, and not out beside it, but for the address that keeps its own way")
+	}
 	if err := reach(kept, ""); err != nil {
 		return fmt.Errorf("an address that keeps its own way: %w", err)
 	}
@@ -377,7 +416,8 @@ func tryOther(args []string) error {
 		return err
 	}
 	if done.LeftCount != 1 || done.Names || done.DefaultTraffic != tunhelper.DefaultHalfInUse {
-		return fmt.Errorf("the first account's tunnel wasn't left alone: %+v", *done)
+		return fmt.Errorf("the first account's tunnel wasn't left alone: %d routes left to it, names: %v, internet: %s, macOS refused: %s",
+			done.LeftCount, done.Names, done.DefaultTraffic, whyOf(done))
 	}
 	say("with a helper and a tunnel of its own, it took neither the route, the name nor the internet from the first")
 	return nil
@@ -388,8 +428,12 @@ func tryAgain(args []string) error {
 	if err != nil {
 		return err
 	}
-	if done, err := opened.set(true); err != nil || done.DefaultTraffic != tunhelper.DefaultOn {
-		return fmt.Errorf("the helper could not take the internet traffic: %+v, %v", done, err)
+	done, err := opened.set(true)
+	if err != nil {
+		return err
+	}
+	if done.DefaultTraffic != tunhelper.DefaultOn {
+		return fmt.Errorf("the helper could not take the internet traffic: %s. macOS refused: %s", done.DefaultTraffic, whyOf(done))
 	}
 	giveUp := time.AfterFunc(2*time.Minute, func() {
 		fmt.Println("  NO   nothing came for two minutes, so it let the internet traffic go")
@@ -398,7 +442,7 @@ func tryAgain(args []string) error {
 	bufio.NewReader(os.Stdin).ReadString('\n')
 	giveUp.Stop()
 	// a network that comes back takes a while to have its default route
-	for deadline := time.Now().Add(internetTimeout); ; time.Sleep(time.Second) {
+	for deadline := time.Now().Add(2 * internetTimeout); ; time.Sleep(time.Second) {
 		done, err := opened.set(true)
 		if err != nil {
 			return err
@@ -409,7 +453,8 @@ func tryAgain(args []string) error {
 			}
 		}
 		if deadline.Before(time.Now()) {
-			return fmt.Errorf("on the network that is there now: %+v, %v", *done, err)
+			return fmt.Errorf("on the network that is there now: %s, by %q and by %q for the address that keeps its way, macOS refused: %s, %v",
+				done.DefaultTraffic, wayTo(nobody), wayTo(kept), whyOf(done), err)
 		}
 	}
 	say("the same tunnel carries the internet traffic again, and what keeps its own way has the new one")
