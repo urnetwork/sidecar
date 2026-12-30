@@ -699,10 +699,18 @@ func TestSmtpSenderHoldsACnameDomainsFirstSendUntilTheDomainAnswers(t *testing.T
 	selector := calls[0].Publish[0].Selector
 
 	world.tls.zone.AddTxt(sidecar.SmtpDkimKeyName(selector, testCustomDomainName), publisher.record(t, selector))
-	world.tls.clock.Advance(held.RetryAfter)
-	sent := testDomainOutcome(t, world.send(message), testTlsDomain)
+	// a retry comes sooner than the domain is asked again: it stays held until DkimAnswerRetryInterval is over
+	sent, since := held, time.Duration(0)
+	for sent.Outcome == sidecar.SmtpOutcomeDeferred && since < world.settings.DkimAnswerRetryInterval {
+		if sent.RetryAfter <= 0 {
+			t.Fatalf("held with no retry after %s: %+v", since, sent)
+		}
+		since += sent.RetryAfter
+		world.tls.clock.Advance(sent.RetryAfter)
+		sent = testDomainOutcome(t, world.send(message), testTlsDomain)
+	}
 	if sent.Outcome != sidecar.SmtpOutcomeSent {
-		t.Fatalf("the retry: %+v", sent)
+		t.Fatalf("the retry after %s: %+v", since, sent)
 	}
 	transactions := world.mx.Transactions()
 	if len(transactions) != 1 || !bytes.Contains(transactions[0].Message, []byte("d="+testCustomDomainName+"; s="+selector+";")) {
