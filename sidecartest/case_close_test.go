@@ -1614,23 +1614,22 @@ func TestCaseCloseTimesNothingMadeOffItsClock(t *testing.T) {
 		}, over: true},
 		"a bound that passed first": {steps: func(caseClose *CaseClose) { time.Sleep(bound + time.Second); untimed(caseClose, time.Hour) }, over: true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				settings := caseTestSettings()
-				settings.Bound = bound
-				recorder := caseCloseOf(t, settings, CaseCheckBounds, func(caseClose *CaseClose) {
-					caseClose.TurnOn(CaseCheckBounds)
-					check.steps(caseClose)
-				})
-				if check.over {
-					requireCaseErrors(t, name, recorder, "still running at its bound of 5m0s")
-					return
-				}
-				requireCaseErrors(t, name, recorder)
-				if logs := strings.Join(recorder.logs, "\n"); !strings.Contains(logs, check.note) {
-					t.Errorf("the receipt names no %q:\n%s", check.note, logs)
-				}
+		t.Log(name)
+		synctest.Test(t, func(t *testing.T) {
+			settings := caseTestSettings()
+			settings.Bound = bound
+			recorder := caseCloseOf(t, settings, CaseCheckBounds, func(caseClose *CaseClose) {
+				caseClose.TurnOn(CaseCheckBounds)
+				check.steps(caseClose)
 			})
+			if check.over {
+				requireCaseErrors(t, name, recorder, "still running at its bound of 5m0s")
+				return
+			}
+			requireCaseErrors(t, name, recorder)
+			if logs := strings.Join(recorder.logs, "\n"); !strings.Contains(logs, check.note) {
+				t.Errorf("the receipt names no %q:\n%s", check.note, logs)
+			}
 		})
 	}
 	// a case that ends while something of it is still being made waits for no dump

@@ -639,6 +639,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
 			},
+			"sidecartest/case_close_test.go time.Sleep": {
+				since: "2026-12-30",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
 			"sidecartest/gkmschedule/recovery_retry_test.go time.After": {
 				since: "2026-12-26",
 				why:   "asks again for keys that two devices' key services wrap on their own, neither of which says when it is done, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
