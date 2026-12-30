@@ -13,6 +13,7 @@ import (
 	"strings"
 )
 
+// The sidecar of a Go app's run here, for a test that acts as the app does.
 type GoAppTestSidecar struct {
 	run    *goAppRun
 	member *goAppSidecarMember

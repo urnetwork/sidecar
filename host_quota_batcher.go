@@ -236,6 +236,7 @@ type quotaUsageUnsent struct {
 	storedEventCount int
 }
 
+// Counts one event, unless it says nothing.
 func (self *quotaUsageUnsent) add(event *UsageEvent) {
 	if event.TransferByteCount == 0 && event.StoredByteDelta == 0 {
 		return
@@ -247,10 +248,12 @@ func (self *quotaUsageUnsent) add(event *UsageEvent) {
 	}
 }
 
+// The counts as a log line says them.
 func (self *quotaUsageUnsent) String() string {
 	return fmt.Sprintf("%d usage events, %d transfer bytes, %d with stored bytes", self.eventCount, self.transferByteCount, self.storedEventCount)
 }
 
+// The count now, under the batcher's own lock.
 func (self *QuotaUsageBatcher) unsent() *quotaUsageUnsent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
