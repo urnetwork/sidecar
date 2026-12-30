@@ -27,6 +27,8 @@ type storageRepoRoute interface {
 	ask(ctx context.Context)
 	// Takes out a repo that home served while the hosted store didn't.
 	remove(repoId Id)
+	// Whether err, the hosted store's own answer, says that the storage went on from there to a device.
+	wentOn(err error) bool
 	// The hosted store's endpoints.
 	hostedEvs() (StorageEndpoint, error)
 	hostedGkm() (StorageEndpoint, error)

@@ -6,9 +6,9 @@
 //	waits    while the store here holds a repo that its moving hasn't freed whole, or a deleted one, which its person can
 //	         still restore for up to 7 days. One that is restored moves like any other
 //	ends     this device's designation in the log, so that every device leaves this store
-//	leaves   recorded with the store's directory first: this device's own clients change over, the store closes, in use
-//	         or as the move's source, and the directory goes. A cut in there goes on from the record, since nothing opens
-//	         the store again
+//	leaves   recorded with the store's directory first: this device's own clients change over to our servers, or to the
+//	         device that brought the storage home from there meanwhile, the store closes, in use or as the move's source,
+//	         and the directory goes. A cut in there goes on from the record, since nothing opens the store again
 //
 // A storage kept from an earlier device lies at another place and isn't touched.
 
@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -156,6 +157,29 @@ func hostedStorageComesFrom(state *ConfigState, sidecarId Id) bool {
 	return false
 }
 
+// Tells the list of what moved whether this device still brings its store, where a build has one.
+func init() {
+	sidecarBringsStore = (*Sidecar).bringsStore
+}
+
+// Whether the store in use is this device's own and may still have a repo that no other device has: it doesn't move, or its
+// move to our servers has more to do than clean up.
+func (self *Sidecar) bringsStore() bool {
+	if !self.storeInUseOwn() {
+		return false
+	}
+	identity, engine := self.currentIdentity(), self.StorageMigrations()
+	if identity == nil || engine == nil {
+		return true
+	}
+	migrations, err := engine.List()
+	return err != nil || !slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool {
+		return migration.cleansUpAt(identity.SidecarId) && !slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
+			return !repo.Finished() || repo.Stays != nil
+		})
+	})
+}
+
 // Whether this device is leaving the store that the move took from it, or has left it: nothing opens that one again.
 func (self *SidecarMigration) leavesStore() bool {
 	return self.Upgrade != nil && self.Upgrade.LeftStore != ""
@@ -178,7 +202,12 @@ func (self *storageTeamMover) leaveHome(ctx context.Context, engine *StorageMigr
 	if storePlaceName(identity.NetworkId, placeId) != migration.Upgrade.LeftStore {
 		return fmt.Errorf("%w: this device's storage is at another place", ErrStorageMigrationState)
 	}
-	if _, err := self.sidecar.CompleteStoreMoveTo(*migration.Destination); err != nil {
+	destination := *migration.Destination
+	if holder, named := state.StoreIndexer(); named && holder.SidecarId != identity.SidecarId && !storageRefHosted(self.sidecar.currentStoreRef()) {
+		// another device brought the storage home from our servers meanwhile
+		destination = storageHomeRef(state, holder.SidecarId)
+	}
+	if _, err := self.sidecar.CompleteStoreMoveTo(destination); err != nil {
 		return errors.Join(ErrStorageMoveAway, err)
 	}
 	self.sidecar.hostedRepos().clear()

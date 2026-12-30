@@ -369,7 +369,8 @@ func (self *storageTeamMover) newSecondRecord(ctx context.Context, source *stora
 	return migration, split, nil
 }
 
-// Names the clients that are connected again after the change-over (owner decisions 1347 and 1394).
+// Names the clients that are connected again after the change-over (owner decisions 1347 and 1394), and what was deleted
+// here and goes with this device's store: it can be restored until then. A name that isn't known leaves it to its id.
 func (self *storageTeamMover) nameReconnects(migration *SidecarMigration, look *storageMergeLook, now time.Time) error {
 	repoIds := []Id{}
 	for _, repo := range migration.Repos {
@@ -381,6 +382,19 @@ func (self *storageTeamMover) nameReconnects(migration *SidecarMigration, look *
 		return err
 	}
 	migration.ReconnectNames, migration.DepositingNames = reconnect.Names, reconnect.DepositingNames
+	deletedIds, err := storageRestorableRepos(look.own, now)
+	if err != nil {
+		return err
+	}
+	names, _ := self.sidecar.RepoNames()
+	migration.TrashNames = nil
+	for _, repoId := range deletedIds {
+		name := strings.TrimSpace(names[repoId])
+		if name == "" {
+			name = storageLeftName(repoId, look.own.Repo(repoId).GetKind())
+		}
+		migration.TrashNames = append(migration.TrashNames, name)
+	}
 	return nil
 }
 
