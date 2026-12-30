@@ -292,6 +292,11 @@ func (self *ComputePolicyFetcher) fetchPolicies(ctx context.Context) error {
 // newer policy was taken. A request shown while the schedule waits for FetchInterval ends that wait, but no pass comes
 // sooner after the one before than the pause. So showing a request fetches nothing, however often it is shown, and one that
 // is shown once gets its later passes too.
+//
+// A person who looks at Connected services, Calendars or `ur connect` (ComputePolicyGate.WantNewer) has the next pass come at
+// once, where the last one failed and began at least FetchLookMinInterval before the look, or succeeded and began at least
+// FetchLookMaxAge before it. A look sooner than that is not kept, so nothing is tried again unless somebody looks again. The
+// times are the wall clock's, which runs on while a phone sleeps.
 func (self *ComputePolicyFetcher) run(ctx context.Context, clock Clock) {
 	if self.settings.FetchInterval <= 0 {
 		return
@@ -304,15 +309,16 @@ func (self *ComputePolicyFetcher) run(ctx context.Context, clock Clock) {
 	firstPause := min(self.settings.FetchMinInterval, self.settings.FetchUndisclosedMaxPause)
 	pause := firstPause
 	for {
-		held := self.heldVersion()
+		held, beganAt, lookPause := self.heldVersion(), clock.Now().Round(0), self.settings.FetchLookMaxAge
 		if err := self.Fetch(ctx); err != nil && ctx.Err() == nil {
+			lookPause = self.settings.FetchLookMinInterval
 			self.log.Warningf("[attest]fetching the compute policy: %s", err)
 		}
 		passedAt := clock.Now()
 		if held < self.heldVersion() || !self.gate.undisclosed() {
 			pause = firstPause
 		}
-		paused := self.awaitPass(ctx, clock, passedAt, pause)
+		paused := self.awaitPass(ctx, clock, passedAt, pause, beganAt.Add(lookPause))
 		if ctx.Err() != nil {
 			return
 		}
@@ -331,9 +337,13 @@ func (self *ComputePolicyFetcher) heldVersion() uint64 {
 }
 
 // Waits until the schedule's next pass is due after the one that ended at passedAt, or ctx ends: FetchInterval, or pause
-// while a request to approve lacks its disclosure. Whether it waited for the end of pause.
-func (self *ComputePolicyFetcher) awaitPass(ctx context.Context, clock Clock, passedAt time.Time, pause time.Duration) bool {
+// while a request to approve lacks its disclosure, or a person's look at lookDueAt or later. Whether it waited for the end
+// of pause.
+func (self *ComputePolicyFetcher) awaitPass(ctx context.Context, clock Clock, passedAt time.Time, pause time.Duration, lookDueAt time.Time) bool {
 	for {
+		if self.gate.newerWantedSince(lookDueAt) {
+			return false
+		}
 		// a clock that was set back waits no longer than from now
 		passed := max(clock.Now().Sub(passedAt), 0)
 		rest, paused, noted := self.settings.FetchInterval-passed, false, self.gate.undisclosedNoted
@@ -351,6 +361,7 @@ func (self *ComputePolicyFetcher) awaitPass(ctx context.Context, clock Clock, pa
 		case <-clock.After(rest):
 			return paused
 		case <-noted:
+		case <-self.gate.newerWanted:
 		case <-ctx.Done():
 			return false
 		}

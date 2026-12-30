@@ -123,6 +123,13 @@ type AttestSettings struct {
 	// and one that was given up isn't. NewSidecar refuses a non-positive one, with which the schedule keeps to
 	// FetchInterval.
 	FetchUndisclosedWindow time.Duration
+	// How long after a pass of the schedule that failed began a person's look at Connected services, Calendars or
+	// `ur connect` has another one made at once: a minute, so a person who opens the page again once they are online gets
+	// the newer list, and one who opens it over and over costs a fetch a minute. NewSidecar refuses a non-positive one.
+	FetchLookMinInterval time.Duration
+	// The same after a pass that succeeded: an hour, so a list signed yesterday reaches somebody who opens the page, and
+	// not only at the end of FetchInterval. NewSidecar refuses a non-positive one.
+	FetchLookMaxAge time.Duration
 	// The most policy versions one fetch takes, one after another: 16, a reading, about four months of weekly
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
 	// one forever. NewSidecar refuses a non-positive one, with which a ComputePolicyFetcher fetches no policy.
@@ -343,6 +350,8 @@ func DefaultAttestSettings() *AttestSettings {
 		FetchInterval:            6 * time.Hour,
 		FetchUndisclosedMaxPause: 15 * time.Minute,
 		FetchUndisclosedWindow:   24 * time.Hour,
+		FetchLookMinInterval:     time.Minute,
+		FetchLookMaxAge:          time.Hour,
 		FetchMaxPolicySteps:      16,
 
 		BuilderTicketBatchMaxLifetime: 72 * time.Hour,

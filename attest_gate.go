@@ -31,8 +31,8 @@
 // search tool and the enclave flow show. A refusal a fetch could answer asks the gate's Refresh first, once at a time
 // and at most once per FetchMinInterval, within the caller's context.
 //
-// Safe for concurrent use: the gate keeps only its refresh state and which disclosures requests to approve lacked, under
-// stateLock; what it judges is the store's.
+// Safe for concurrent use: the gate keeps only its refresh state, which disclosures requests to approve lacked and when a
+// person last looked for a newer policy, under stateLock; what it judges is the store's.
 
 package sidecar
 
@@ -194,8 +194,12 @@ type ComputePolicyGate struct {
 	// Holds a value once a request to approve lacked a disclosure since undisclosed read it, which ends the schedule's
 	// long wait.
 	undisclosedNoted chan struct{}
+	// Holds a value once a person looked (WantNewer), which ends the schedule's long wait where that look is due a pass.
+	newerWanted chan struct{}
 
 	stateLock sync.Mutex
+	// When a person last looked so, on the device's wall clock.
+	newerWantedAt time.Time
 	// The disclosures that requests to approve lacked here, by id, with when such a request was last shown, on the
 	// device's clock.
 	undisclosedAts map[string]time.Time
@@ -224,6 +228,7 @@ func NewComputePolicyGate(args *ComputePolicyGateArgs) (*ComputePolicyGate, erro
 
 		undisclosedNoted: make(chan struct{}, 1),
 		undisclosedAts:   map[string]time.Time{},
+		newerWanted:      make(chan struct{}, 1),
 	}, nil
 }
 
@@ -305,11 +310,41 @@ func (self *ComputePolicyGate) Ticket() []byte {
 // Starts the fetcher's schedule, once: for remote work, for work that needs a current policy and no ticket, a person's
 // plan (§30.7), which a newer policy turns off (§30.4), for somebody who turned to support, whose address and readers
 // the policy names (support_component.go), for a request to approve whose disclosure no policy held here has
-// (approval_compute_disclosure.go), and for a person who looks at the services they can connect (oauth_daemon.go).
+// (approval_compute_disclosure.go), and for whoever reads calendars or the services that can be connected (oauth_daemon.go).
 func (self *ComputePolicyGate) Want() {
 	self.wantedOnce.Do(func() {
 		close(self.wanted)
 	})
+}
+
+// Want for a person who looks at what a newer policy may add to. Where the schedule runs already, the look brings its next
+// pass on at once, if the last one failed and began FetchLookMinInterval ago or more, or if it succeeded and began
+// FetchLookMaxAge ago or more (ComputePolicyFetcher.run). Any other look changes nothing, now or later.
+func (self *ComputePolicyGate) WantNewer() {
+	now := self.store.clock.Now().Round(0)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.newerWantedAt = now
+	}()
+	select {
+	case self.newerWanted <- struct{}{}:
+	default:
+	}
+	// last, so the pass that the first look starts begins after the look
+	self.Want()
+}
+
+// Whether a person looked (WantNewer) at dueAt or later. Takes the value of newerWanted, so the fetcher's schedule alone
+// calls it.
+func (self *ComputePolicyGate) newerWantedSince(dueAt time.Time) bool {
+	select {
+	case <-self.newerWanted:
+	default:
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.newerWantedAt.Before(dueAt)
 }
 
 // Notes that a request to approve was shown now without the line of disclosure id, which no policy held here has
