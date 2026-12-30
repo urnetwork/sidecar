@@ -1617,6 +1617,10 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 // The inbox as a model reads it: each message's header, then its subject and body between untrusted-data markers,
 // labeled with its verified sender; a support notice's enumerated fields alone.
 func (self *AgentInboxResult) ModelText(fence func(sender string, text string) string) string {
+	return harnessQuoteOwnLines(self.modelText(fence))
+}
+
+func (self *AgentInboxResult) modelText(fence func(sender string, text string) string) string {
 	if len(self.Messages) == 0 {
 		text := "No messages from other agents" + agentToolPersonsMail + "."
 		if self.Closed {

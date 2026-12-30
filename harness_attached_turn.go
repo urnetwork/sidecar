@@ -77,7 +77,7 @@ func (self *AttachedHarnessHost) Control(ctx context.Context, relay *AttachedHar
 				return nil, err
 			}
 			held.handled[message.Id] = true
-			text := *run.Text
+			text := harnessQuoteOwnLines(*run.Text)
 			if entry.attachedTaint {
 				text = HarnessUntrustedText(string(message.From.Name), text)
 			}
