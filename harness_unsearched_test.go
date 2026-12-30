@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"testing"
@@ -124,14 +125,19 @@ func TestASearchBehindAFindIsAnswered(t *testing.T) {
 }
 
 // HSTR-3. A run whose search found nothing, and that never looked in the rest, reads so before it ends. One that looked
-// there since, or that has changed a file by then, doesn't.
+// there since, or that has changed a file by then, doesn't, and neither does one whose person named the place that it searched:
+// that is told only of another one that they named too.
 func TestAnEndNamesWhereARunNeverLooked(t *testing.T) {
 	for _, one := range []struct {
 		name  string
+		asked string
 		after func(world *testNoteWorld, houseId Id, script *testNoteScript)
 		want  string
 	}{
-		{name: "nothing else", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: "- your search at turn 1 found nothing, and this prompt never looked in /evs/house, your person's mail (ur mail list)"},
+		{name: "the place searched is named", asked: "Is there anything about zebras in my shed?", after: func(*testNoteWorld, Id, *testNoteScript) {}},
+		{name: "two places are named", asked: "Is there anything about zebras in my shed or in the house?", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: "- your search at turn 1 found nothing, and this prompt never looked in /evs/house\n"},
+		{name: "the mail is named", asked: "Is there anything about zebras in my shed or my e-mails?", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: "- your search at turn 1 found nothing, and this prompt never looked in your person's mail (ur mail list)\n"},
+		{name: "nothing else", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: testEndWeighed + "\n- your search at turn 1 found nothing, and this prompt never looked in /evs/house, your person's mail (ur mail list)"},
 		{name: "the files", after: func(world *testNoteWorld, houseId Id, script *testNoteScript) { script.read(houseId, "c.md") }, want: "- your search at turn 1 found nothing, and this prompt never looked in your person's mail (ur mail list)"},
 		{name: "the mail too", after: func(world *testNoteWorld, houseId Id, script *testNoteScript) {
 			script.read(houseId, "c.md")
@@ -150,7 +156,7 @@ func TestAnEndNamesWhereARunNeverLooked(t *testing.T) {
 			step(script)
 		}
 		world.router.script(harnessToolsCall(shellCall("s1", "grep -r zebra /evs/shed")), harnessToolsCall(shellCall("s2", "cat")), harnessTextCall("Done."), harnessTextCall("Done."), harnessTextCall("Done."))
-		harnessPromptIdle(t, world.agent, "Where is the zebra?")
+		harnessPromptIdle(t, world.agent, cmp.Or(one.asked, "Where is the zebra?"))
 		harnessAwaitIdle(t, world.agent)
 		made := world.router.made()
 		if notes := strings.Join(testRunEndNotes(made[len(made)-1]), "\n"); one.want != "" && !strings.Contains(notes, one.want) || one.want == "" && strings.Contains(notes, "never looked") {

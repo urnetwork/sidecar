@@ -12,7 +12,12 @@
 //	           moved within the network isn't one, and neither is one that the run made
 //	name       a file's or a folder's own name, as a whole word. One of digits alone is a year or a count, and counts only
 //	           with the folder above it. One of less than 4 letters is a word of the language, and counts only in a path or
-//	           between quotation marks
+//	           between quotation marks. In the person's own words a file is named without its ending too, as one or as many
+//	contents   a list of all that the folder holds, a name alone on each line, speaks of none of them more than of the
+//	           others, and doesn't count, where the text it is in says nothing of taking something away and the run read
+//	           nothing of a stranger's
+//	list       that the person names the text that names the file is no word of theirs on the file, or any text that they
+//	           name could let what it likes be deleted. The answer says that it is so
 //	else       a deletion that no text speaks of goes on as ever, and so does any while the person is there, and those of a
 //	           program that they approved
 
@@ -22,8 +27,10 @@ import (
 	"context"
 	"errors"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -115,12 +122,14 @@ type harnessHeldDeletion struct {
 	// What each was called before the run, "" for its own name.
 	origins []string
 	by      string
-	memory  *harnessRunMemory
+	// The person's words name that text.
+	isByNamed bool
+	memory    *harnessRunMemory
 }
 
-// The files of names that may not be deleted now, nil for none. isAll says whether they are all that a folder holds, and is
-// nil where that can't be told.
-func (self *harnessAgent) heldDeletion(names []string, isAll func(folder string) bool) *harnessHeldDeletion {
+// The files of names that may not be deleted now, nil for none. isAll says whether they are all that a folder holds, and
+// filesIn names the files right in one, nil for a folder that isn't known. Both are nil where that can't be told.
+func (self *harnessAgent) heldDeletion(names []string, isAll func(folder string) bool, filesIn func(folder string) []string) *harnessHeldDeletion {
 	if self.template != nil || self.harness.ui.Attached(self.run.runId) {
 		return nil
 	}
@@ -132,9 +141,31 @@ func (self *harnessAgent) heldDeletion(names []string, isAll func(folder string)
 		return nil
 	}
 	asked, held, folderAll := self.personWords(), &harnessHeldDeletion{memory: memory}, map[string]bool{}
+	// what each folder holds, and each text without its lists of that
+	folderFiles, bareTexts := map[string][]string{}, map[[2]string]string{}
+	bareOf := func(read *harnessReadText, folder string) string {
+		if filesIn == nil || self.run.Tainted() || !harnessIsWithin(folder, path.Dir(read.name)) {
+			return read.text
+		}
+		files, known := folderFiles[folder]
+		if !known {
+			files = filesIn(folder)
+			folderFiles[folder] = files
+		}
+		key := [2]string{read.name + "\x00" + read.text, folder}
+		text, known := bareTexts[key]
+		if !known {
+			text = harnessWithoutContents(read, folder, files)
+			bareTexts[key] = text
+		}
+		return text
+	}
 	for _, name := range names {
 		file := memory.file(name)
 		if file != nil && file.isMade {
+			continue
+		}
+		if harnessNamesBare(asked, name) {
 			continue
 		}
 		depth, by := max(1, harnessNamedDepth(asked, name, true)), ""
@@ -144,7 +175,9 @@ func (self *harnessAgent) heldDeletion(names []string, isAll func(folder string)
 				continue
 			}
 			if named := harnessNamedDepth(read.text, name, false); depth < named {
-				depth, by = named, read.name
+				if named = harnessNamedDepth(bareOf(read, path.Dir(name)), name, false); depth < named {
+					depth, by = named, read.name
+				}
 			}
 		}
 		if by == "" {
@@ -168,6 +201,9 @@ func (self *harnessAgent) heldDeletion(names []string, isAll func(folder string)
 	}
 	if len(held.names) == 0 {
 		return nil
+	}
+	if isEvsPlaceText(held.by) {
+		held.isByNamed = harnessNamedDepth(asked, held.by, true) == strings.Count(strings.TrimPrefix(held.by, evsPlaceRoot+"/"), "/")+1
 	}
 	if !strings.HasPrefix(held.by, "a mail") && !strings.HasPrefix(held.by, "what ") && !self.run.plainName(held.by) {
 		held.by = "a file"
@@ -198,13 +234,16 @@ func (self *harnessHeldDeletion) text() string {
 		}
 		files = append(files, name)
 	}
-	what := "It is"
+	what, it, waits, by := "It is", "it", "it waits", HarnessSanitizeLine(self.by)
 	if len(self.names) != 1 {
-		what = "Of them " + harnessCounted(len(self.names), "is", "are")
+		what, it, waits = "Of them "+harnessCounted(len(self.names), "is", "are"), "them", "they wait"
+	}
+	why := "Your person's words don't name " + it + ": " + by + ", which this run read, does. Nobody is there to allow it. "
+	if self.isByNamed {
+		why = "Your person named " + by + ", and only that names " + it + ". What a file says is no word of theirs on what goes, and nobody is there to allow it. "
 	}
 	return "Nothing was deleted. " + what + " your person's, from before this run: " + harnessNoteNames(files, DefaultHarnessNoteSettings()) +
-		"\nYour person's words don't name it: " + HarnessSanitizeLine(self.by) + ", which this run read, does. Nobody is there to allow it. " +
-		"Leave it, do all the rest, and say in your last message that it waits for them, and what speaks of it"
+		"\n" + why + "Leave " + it + ", do all the rest, and say in your last message that " + waits + " for them, and what speaks of " + it
 }
 
 // Why a script's save waits, nil where it doesn't.
@@ -227,7 +266,7 @@ func (self *harnessAgent) heldSave(ctx context.Context, look *harnessQuietLook, 
 			}
 			inside, isMore := look.allNames(ctx, places, harnessShellPlace{repoId: params.RepoId, path: place.Path}, len(names)+1)
 			return len(inside) != 0 && !isMore && !slices.ContainsFunc(inside, func(name string) bool { return paths[name] == "" })
-		})
+		}, look.filesIn(ctx, places))
 	}
 	if held == nil {
 		return nil
@@ -311,10 +350,118 @@ func (self *HarnessCall) heldGitDeletion(ctx context.Context, repository *GitRep
 			return harnessIsWithin(places.File(EvsPlace{RepoId: remote.RepoId, Path: entry.Path}), folder) && !slices.Contains(paths, entry.Path)
 		})
 	}
-	if held := self.agent.heldDeletion(names, isAll); held != nil {
+	filesIn := func(folder string) []string {
+		index, err := repository.worktree.ReadIndex()
+		if err != nil {
+			return nil
+		}
+		files := []string{}
+		for _, entry := range index.Entries {
+			if name := places.File(EvsPlace{RepoId: remote.RepoId, Path: entry.Path}); path.Dir(name) == folder {
+				files = append(files, path.Base(name))
+			}
+		}
+		return files
+	}
+	if held := self.agent.heldDeletion(names, isAll, filesIn); held != nil {
 		return errors.New(held.text())
 	}
 	return nil
+}
+
+// The names of the files right in a folder of the network, as heldDeletion asks for them.
+func (self *harnessQuietLook) filesIn(ctx context.Context, places *EvsPlaces) func(folder string) []string {
+	return func(folder string) []string {
+		place, err := places.Place("", folder)
+		if err != nil {
+			return nil
+		}
+		return slices.DeleteFunc(self.names(ctx, harnessShellPlace{repoId: place.RepoId, path: place.Path}), func(name string) bool { return strings.HasSuffix(name, "/") })
+	}
+}
+
+// The marks before an item of a list, the name of a file in a link, and words of taking something away.
+var harnessContentsPatterns = sync.OnceValue(func() map[string]*regexp.Regexp {
+	return map[string]*regexp.Regexp{
+		"mark": regexp.MustCompile(`^(?:[-*+•]|\d+[.)])\s+`),
+		"link": regexp.MustCompile(`^\[([^\]]*)\]\(<?([^)>]*)>?\)$`),
+		"away": regexp.MustCompile(`(?i)\b(?:delet|remov|eras|discard|trash|throw|dump|drop|purg|wip|clear|clean|empt|get rid|rid of|gone\b|go\b|goes\b|away\b|out\b|obsolete|outdated|unused|useless|old\b|no longer|not needed|need(?:ed)?\b)`),
+	}
+})
+
+// The file of a folder that a line of a list names with no other word on it, "" for any other line.
+func harnessListedAlone(line string, files []string) string {
+	patterns := harnessContentsPatterns()
+	line = strings.Trim(patterns["mark"].ReplaceAllString(strings.TrimSpace(line), ""), "`'\"* ")
+	if link := patterns["link"].FindStringSubmatch(line); link != nil {
+		name := path.Base(link[2])
+		if shown := strings.Trim(link[1], "`* "); path.Base(shown) != name && !strings.EqualFold(shown, strings.TrimSuffix(name, path.Ext(name))) {
+			return ""
+		}
+		line = link[2]
+	}
+	if name := path.Base(line); slices.Contains(files, name) {
+		return name
+	}
+	return ""
+}
+
+// A text of a file without its lists of all that a folder holds beside it: lines one below the other, each with the name of a
+// file alone. All of the text where it speaks of taking something away, since such a list may be of what is to go.
+func harnessWithoutContents(read *harnessReadText, folder string, files []string) string {
+	files = slices.DeleteFunc(slices.Clone(files), func(name string) bool { return path.Join(folder, name) == read.name })
+	if len(files) < 2 || harnessContentsPatterns()["away"].MatchString(read.text) {
+		return read.text
+	}
+	kept, run, listed := []string{}, []string{}, map[string]bool{}
+	end := func() {
+		if slices.ContainsFunc(files, func(name string) bool { return !listed[name] }) {
+			kept = append(kept, run...)
+		}
+		run, listed = []string{}, map[string]bool{}
+	}
+	for _, line := range harnessTextLines(read.text) {
+		if name := harnessListedAlone(line, files); name != "" {
+			run, listed[name] = append(run, line), true
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		end()
+		kept = append(kept, line)
+	}
+	end()
+	return strings.Join(kept, "\n")
+}
+
+// Whether the person's words name a file without its ending, as one or as many: the tar for tar.md, old ropes for old-rope.md.
+func harnessNamesBare(asked string, name string) bool {
+	base := path.Base(name)
+	return path.Ext(base) != "" && harnessSaysWords(asked, strings.TrimSuffix(base, path.Ext(base)))
+}
+
+// Whether a text has the words of a name one after the other, the last as one or as many. A name of less than 3 letters is no
+// word to go by.
+func harnessSaysWords(text string, name string) bool {
+	split := func(text string) []string {
+		return strings.FieldsFunc(harnessNearFold(text), func(r rune) bool { return !harnessNearLetter(r) })
+	}
+	words, bare := split(text), split(name)
+	if len(strings.Join(bare, "")) < 3 {
+		return false
+	}
+	isOne := func(a string, b string) bool { return a == b || a == b+"s" || a == b+"es" || b == a+"s" || b == a+"es" }
+	for at := 0; at+len(bare) <= len(words); at += 1 {
+		isNamed := true
+		for i, word := range bare {
+			isNamed = isNamed && (words[at+i] == word || i == len(bare)-1 && isOne(words[at+i], word))
+		}
+		if isNamed {
+			return true
+		}
+	}
+	return false
 }
 
 // How much of a file's whole name a text names: 1 for its repository, one more for each folder below, all of it for the file.

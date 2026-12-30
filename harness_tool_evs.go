@@ -1477,7 +1477,8 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		return nil, errHarnessPlaceFolder
 	}
 	if call.agent != nil && (plan.remove || len(plan.content) == 0 && plan.base != 0) {
-		if held := call.agent.heldDeletion([]string{plan.file}, nil); held != nil {
+		look := newHarnessQuietLook(network, call.agent.harness.clock, &harnessShellGuard{network: network, call: call})
+		if held := call.agent.heldDeletion([]string{plan.file}, nil, look.filesIn(ctx, harnessPlacesOf(ctx, network, call.agent.harness.clock.Now()))); held != nil {
 			return nil, refusalSaying(errHarnessDeletionHeld, held.text())
 		}
 	}

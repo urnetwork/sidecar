@@ -3,8 +3,10 @@
 // What to do about a name that isn't there (DESIGN-COMPUTE §33.8). A model that wanted to move a file into a repository that
 // nobody has made was told "Not a directory", tried twelve more ways, and left the rest of what was asked undone.
 //
-//	repository  a change in one that isn't there: that nothing was changed and the files are where they were, and that only
-//	            the person makes one, by which command, once the rest is done. The second time it is only refused as before
+//	repository  a change in one that isn't there: that nothing was changed and the files are where they were. Where the
+//	            person's words have its name or ask for a new one, that only they make one, by which command, once the rest is done. Where one that
+//	            there is has nearly that name, which it is, and else which there are: a name that the model made up is nothing
+//	            to ask the person for. The second time it is only refused as before
 //	file        one that a command didn't find: the files of that name that there are, the nearest first, else what the
 //	            folder on its way holds. What the run itself moved or deleted is told by that (harness_run_memory.go)
 //	nothing     a script that was to change something of the person's and saved nothing says so
@@ -20,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The reason of urbash for a repository that isn't there.
@@ -57,8 +61,58 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 	if turn := self.memory.toldAt("no repository\x00" + repo); turn != 0 {
 		return append(lines, "It is refused as at turn "+strconv.Itoa(turn)+", for the same reason")
 	}
-	return append(lines, "A new repository is made by your person alone. Do all the rest of what they asked now. Then ask them in your last message to run: ur repo create "+
-		harnessNoteWord(HarnessSanitizeLine(repo)))
+	return append(lines, self.missingRepository(repo))
+}
+
+// A person's words that ask for a new repository without its name.
+var harnessNewRepositoryPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b(?:new|another|separate|own) (?:\w+ ){0,2}repo(?:sitory)?(?:\s*(?:[.!?;]|$)|,?\s+(?:for|to|where|and|that|which|so|in|on|of|from|about)\b)`)
+})
+
+// What to do about a repository that isn't there, by those that there are and by the person's words.
+func (self *harnessShellNoter) missingRepository(name string) string {
+	repos, asked := []string{}, ""
+	repoIds, _ := self.look.repos(self.places)
+	for _, repoId := range repoIds {
+		repos = append(repos, self.places.Path(repoId, ""))
+	}
+	if agent := self.look.guard.call.agent; agent != nil {
+		asked = agent.personWords()
+	}
+	isAsked := harnessNamesPart(strings.ToLower(asked), []string{strings.ToLower(name)}, 0, true) || harnessSaysWords(asked, name) || harnessNewRepositoryPattern().MatchString(asked)
+	shown, near := HarnessSanitizeLine(path.Join(evsPlaceRoot, name)), slices.DeleteFunc(slices.Clone(repos), func(repo string) bool {
+		return !harnessIsNearName(name, strings.TrimPrefix(repo, evsPlaceRoot+"/"))
+	})
+	settings := self.seen.settings.HarnessNoteSettings
+	switch {
+	case len(near) == 1:
+		return "There is " + harnessNoteNames(near, settings) + ", and no " + shown + ": do it there, if that is the one that is meant"
+	case len(near) != 0:
+		return "There are " + harnessNoteNames(near, settings) + ", and no " + shown + ": do it in the one that is meant"
+	case len(repos) != 0 && !isAsked:
+		return "Your person named no repository \"" + HarnessSanitizeLine(name) + "\", and only they make one. Use one that there is: " + harnessNoteNames(repos, settings)
+	}
+	return "A new repository is made by your person alone. Do all the rest of what they asked now. Then ask them in your last message to run: ur repo create " +
+		harnessNoteWord(HarnessSanitizeLine(name))
+}
+
+// Whether two names are one but for capitals, what joins their words, an ending or a slip of a letter or two. Another number is
+// another name.
+func harnessIsNearName(a string, b string) bool {
+	plain := func(name string) string {
+		return strings.Map(func(r rune) rune {
+			if strings.ContainsRune("-_. ", r) {
+				return -1
+			}
+			return r
+		}, harnessNearFold(name))
+	}
+	a, b = plain(a), plain(b)
+	length := min(utf8.RuneCountInString(a), utf8.RuneCountInString(b))
+	if a == b || harnessSameStem(a, b) {
+		return true
+	}
+	return 4 <= length && !strings.ContainsFunc(a+b, unicode.IsDigit) && harnessCommandDistance(a, b) <= max(1, min(2, length/4))
 }
 
 // The name that a message says isn't there, "" for a message on something else and for one on a file that was to be made.

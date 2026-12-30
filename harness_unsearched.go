@@ -16,8 +16,10 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -246,7 +248,7 @@ func (self *harnessShellNoter) notSearched(ctx context.Context) string {
 		return ""
 	}
 	if len(unlooked) != 0 {
-		self.memory.searchedInVain(unlooked)
+		self.memory.searchedInVain(folders, unlooked)
 	}
 	if self.memory.isTold("unsearched\x00" + strings.Join(keys, "\x00")) {
 		return ""
@@ -258,12 +260,22 @@ func (self *harnessShellNoter) notSearched(ctx context.Context) string {
 	return "Not searched: " + strings.Join(said, ", ")
 }
 
-// Keeps that a search found nothing where the prompt has changed no file yet, for its end: where it still hasn't looked. A
-// search after a change is a look at what the change left.
-func (self *harnessRunMemory) searchedInVain(places []string) {
+// A person's words that speak of their mail.
+var harnessMailWordPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(?:e-?)?mails?\b|\binbox\b`) })
+
+// Keeps that a search of some places found nothing where the prompt has changed no file yet, for its end: where it still hasn't
+// looked. A search after a change is a look at what the change left. Where the person's words name a place that was searched,
+// that is where they wanted it looked for, and only another one that they name too is still open.
+func (self *harnessRunMemory) searchedInVain(searched []string, places []string) {
 	if self == nil || func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		for _, place := range searched {
+			if !slices.Contains(self.vainPlaces, place) && len(self.vainPlaces) < harnessOpenCount {
+				self.vainPlaces = append(self.vainPlaces, place)
+			}
+		}
+		searched = slices.Clone(self.vainPlaces)
 		return self.isPlaceChanged
 	}() {
 		return
@@ -271,9 +283,17 @@ func (self *harnessRunMemory) searchedInVain(places []string) {
 	turn := self.atTurn()
 	self.stands("vain", false, func(ctx context.Context, look *harnessOpenLook) string {
 		left := []string{}
+		isAsked := func(place string) bool {
+			if place == harnessLookedMail {
+				return harnessMailWordPattern().MatchString(look.asked)
+			}
+			return harnessNamedDepth(look.asked, place, true) != 0
+		}
+		isNamed := slices.ContainsFunc(searched, isAsked)
 		for _, place := range places {
 			switch {
 			case self.hasLookedIn(place):
+			case isNamed && !isAsked(place):
 			case place == harnessLookedMail:
 				left = append(left, "your person's mail (ur mail list)")
 			case harnessPlainName(place):

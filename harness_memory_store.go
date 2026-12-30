@@ -2,7 +2,7 @@
 
 // Memory (§31.12 and §33.7) lives in a separate versioned member-vault file.
 // The same member writer checks, alarm, authenticated read and conditional
-// head update as harness/config.json apply. Tools cannot write harness/.
+// head update as the configuration in harness/ apply. Tools cannot write there.
 // A model has no API to edit a previous entry or enable storage.
 package sidecar
 

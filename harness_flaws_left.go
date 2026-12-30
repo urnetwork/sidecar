@@ -7,18 +7,22 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
+	"sync"
 	"unicode/utf8"
 )
 
 // How many files are looked at.
 const harnessFlawFileCount = 20
 
-// The flaws of the files of the network that the prompt wrote, in the order in which the run first changed them. No line of
-// a file is in them.
-func (self *harnessRunMemory) flawsLeft(ctx context.Context, look *harnessOpenLook, isPlain func(name string) bool) []string {
-	files, sources, facts := []*harnessRemembered{}, self.tablesRead(), []string{}
+// The flaws of the files of the network that the prompt wrote, in the order in which the run first changed them: headers that
+// are counted as rows, and lines that are there twice, which may have been meant. No line of a file is in them.
+func (self *harnessRunMemory) flawsLeft(ctx context.Context, look *harnessOpenLook, isPlain func(name string) bool) (counted []string, twice []string) {
+	files, sources := []*harnessRemembered{}, self.tablesRead()
 	self.stateLock.Lock()
 	for _, file := range self.files {
 		if self.written[file.name] && !file.isGone && isEvsPlaceText(file.name) && isPlain(file.name) && len(files) < harnessFlawFileCount {
@@ -34,22 +38,46 @@ func (self *harnessRunMemory) flawsLeft(ctx context.Context, look *harnessOpenLo
 		}
 		now := string(read.content)
 		if fact := harnessTableFlawLeft(&harnessChange{path: file.name, after: &now, sources: sources}, file); fact != "" {
-			facts = append(facts, fact)
+			counted = append(counted, fact)
 		}
 		if file.before != nil && *file.before != now {
-			compared := harnessCompare(*file.before, now)
-			if first := harnessSameNow(compared.pairs, compared.beforeLines, compared.afterLines); 0 <= first {
-				facts = append(facts, fmt.Sprintf("lines %d and %d of %s are the same now, and weren't before this run", first+1, first+2, file.name))
+			if first := harnessTwinLeft(file.name, *file.before, now); 0 <= first {
+				twice = append(twice, fmt.Sprintf("lines %d and %d of %s are the same now, and weren't before this run", first+1, first+2, file.name))
 			}
 		}
 	}
-	return facts
+	return counted, twice
 }
 
-// What is wrong with the names of a table's columns, "" for nothing, and for what was so before the run.
+// A line that is an item of a list or a row of a table, by itself.
+var harnessItemPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*(?:(?:[-*+•–]|\d+[.)]|\[[ xX]?\])\s+\S|\|.*\|\s*$)`)
+})
+
+// The first line of a list or a table that a change made the same as the one after it, where one of the two stood there before:
+// a line that was to go and got its neighbour's words instead, or one that was added a second time. -1 for none. Two alike that
+// are both new were asked for as two, and a line of a program may well be the same as the next.
+func harnessTwinLeft(name string, before string, now string) int {
+	compared := harnessCompare(before, now)
+	for _, pair := range compared.pairs {
+		first := harnessSameNow([]*harnessChangedPair{pair}, compared.beforeLines, compared.afterLines)
+		if first < 0 || !slices.ContainsFunc(compared.beforeLines, func(line []byte) bool {
+			return bytes.Equal(bytes.TrimSpace(line), bytes.TrimSpace(compared.afterLines[first]))
+		}) {
+			continue
+		}
+		if harnessItemPattern().Match(compared.afterLines[first]) || ToolTableOf(name, []byte(now)) != nil {
+			return first
+		}
+	}
+	return -1
+}
+
+// A header that is counted as a row of a table, "" for none and for what was so before the run. That a table has no header at
+// all is said by the answer alone: some are wanted without one.
 func harnessTableFlawLeft(change *harnessChange, file *harnessRemembered) string {
 	flaw := change.tableFlaw()
-	if flaw == nil || flaw.named < 0 && (!file.isMade || flaw.source == nil) {
+	if flaw == nil || flaw.named < 0 {
 		return ""
 	}
 	if file.before != nil {
@@ -60,8 +88,6 @@ func harnessTableFlawLeft(change *harnessChange, file *harnessRemembered) string
 	switch {
 	case flaw.isOwn:
 		return fmt.Sprintf("line %d of %s is its header once more, counted as a row", flaw.table.Lines[flaw.named], change.path)
-	case flaw.named < 0:
-		return fmt.Sprintf("%s has no header: its line 1 is a row already", change.path)
 	case flaw.isHeadless:
 		return fmt.Sprintf("line %d of %s is the header of a file that you read, counted as a row, and it has no header of its own", flaw.table.Lines[flaw.named], change.path)
 	}

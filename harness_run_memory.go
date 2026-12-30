@@ -39,8 +39,12 @@ type harnessRunMemory struct {
 	isPlaceChanged bool
 	// The files that the prompt wrote.
 	written map[string]bool
-	// Where the prompt has looked: each repository by its folder, and the person's mail (harness_unsearched.go).
-	looked map[string]bool
+	// The texts of several words that the prompt replaced, each with the files that it did so in (harness_replaced.go).
+	replacedNames map[string][]string
+	// Where the prompt has looked: each repository by its folder, and the person's mail, and the places where a search of it
+	// found nothing (harness_unsearched.go).
+	looked     map[string]bool
+	vainPlaces []string
 	// What the run read of files, mail and pages, each as far as it was shown it (harness_held_deletion.go).
 	texts         []*harnessReadText
 	textByteCount int

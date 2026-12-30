@@ -18,13 +18,16 @@ import (
 	"github.com/urnetwork/sidecar/bash"
 )
 
-// ur evs undo <path> --version n: undoes what one version of a file did and keeps all that came since (DESIGN-COMPUTE §61.4).
+// ur evs undo <path> --version n [--line k]: undoes what one version of a file did, or what it did at those lines, and keeps
+// all that came since (DESIGN-COMPUTE §61.4).
 //
 //	lines that it took out     go back after the line that stood before them, or what became of that line, else before the
 //	                           one that stood after them, and at the end if they stood there
 //	lines that it changed      are what they were, if they are as it left them
 //	lines that it added        go, if they are as it left them
 //	anything else              nothing is done, and it shows the lines
+//	--line                     a line by its number as that version left it, as an answer on a change shows it: 2, 2,5 or 2-5.
+//	                           Of lines that became as many others, that one alone
 //
 // The change is the script's own, like that of any command: the file's newest version is written over, by the rules of
 // whatever writes there.
@@ -83,33 +86,73 @@ func withUndo(name string, inner bash.Command, undo bash.Command) bash.Command {
 type undoArgs struct {
 	name    string
 	version uint64
+	// The lines that it is about, as the version left them, from 1. None for all that it did.
+	lines []int
+}
+
+const undoUsage = "usage: ur evs undo <path> --version <n> [--line <n>]"
+
+// The longest range of lines that is taken as one.
+const undoRangeCount = 10_000
+
+// The lines of 2, 2,5 or 2-5, nil for what is none.
+func readUndoLines(text string) []int {
+	lines := []int{}
+	for part := range strings.SplitSeq(text, ",") {
+		first, last, isRange := strings.Cut(strings.TrimSpace(part), "-")
+		from, err := strconv.Atoi(first)
+		to := from
+		if isRange && err == nil {
+			to, err = strconv.Atoi(last)
+		}
+		if err != nil || from < 1 || to < from || undoRangeCount < to-from {
+			return nil
+		}
+		for line := from; line <= to; line += 1 {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 func readUndo(words []string) (*undoArgs, error) {
 	undo := &undoArgs{}
 	for i := 0; i < len(words); i += 1 {
 		number, isVersion := strings.CutPrefix(words[i], "--version=")
+		which, isLine := strings.CutPrefix(words[i], "--line=")
+		if (words[i] == "--line" || words[i] == "--lines") && i+1 < len(words) {
+			i += 1
+			which, isLine = words[i], true
+		}
+		if isLine {
+			lines := readUndoLines(which)
+			if lines == nil {
+				return nil, errors.New(undoUsage)
+			}
+			undo.lines = append(undo.lines, lines...)
+			continue
+		}
 		switch {
 		case isVersion:
 		case (words[i] == "--version" || words[i] == "-v") && i+1 < len(words):
 			i += 1
 			number, isVersion = words[i], true
 		case strings.HasPrefix(words[i], "-") || undo.name != "":
-			return nil, errors.New("usage: ur evs undo <path> --version <n>")
+			return nil, errors.New(undoUsage)
 		default:
 			undo.name = words[i]
 		}
 		if isVersion {
 			version, err := strconv.ParseUint(strings.TrimPrefix(number, "v"), 10, 64)
 			if err != nil || version == 0 || undo.version != 0 {
-				return nil, errors.New("usage: ur evs undo <path> --version <n>")
+				return nil, errors.New(undoUsage)
 			}
 			undo.version = version
 		}
 	}
 	switch {
 	case undo.name == "":
-		return nil, errors.New("usage: ur evs undo <path> --version <n>")
+		return nil, errors.New(undoUsage)
 	case undo.version == 0:
 		return nil, fmt.Errorf("which version's change? ur evs history %s says what each one changed. Then: ur evs undo %s --version <n>", shellWord(undo.name), shellWord(undo.name))
 	}
@@ -148,7 +191,7 @@ func (self *undoArgs) run(ctx context.Context, call *bash.Call, files *EvsFiles)
 			return fmt.Errorf("it isn't text. To have the whole file as it was at version %d again: ur evs read %s --version %d > %s", self.version-1, shellWord(name), self.version-1, shellWord(name))
 		}
 	}
-	text, err := undone(ctx, string(before), string(after), string(now), self.version)
+	text, err := undone(ctx, string(before), string(after), string(now), self.version, self.lines)
 	if err != nil {
 		return fmt.Errorf("%w\nThe file as it was before version %d: ur evs read %s --version %d", err, self.version, shellWord(name), self.version-1)
 	}
@@ -214,15 +257,46 @@ type undoEdit struct {
 	lines    []string
 }
 
-// now without what a version did, which made after of before. The error says why there is no such text, with the lines.
-func undone(ctx context.Context, before string, after string, now string, version uint64) (string, error) {
-	if now == after {
+// The parts of changes that are about lines of what they left, numbered from 1, all of them for none. A line of a change that
+// put as many as it took stands for the one that was there.
+func undoChangesAt(changes []bash.LineChange, lines []int) []bash.LineChange {
+	if len(lines) == 0 {
+		return changes
+	}
+	parts := []bash.LineChange{}
+	for _, change := range changes {
+		for at := change.FromB; at < change.ToB; at += 1 {
+			if !slices.Contains(lines, at+1) {
+				continue
+			}
+			if change.To-change.From != change.ToB-change.FromB {
+				parts = append(parts, change)
+				break
+			}
+			from := change.From + at - change.FromB
+			parts = append(parts, bash.LineChange{From: from, To: from + 1, FromB: at, ToB: at + 1})
+		}
+	}
+	return parts
+}
+
+// now without what a version did, which made after of before, at the lines that are given or at all of them. The error says why
+// there is no such text, with the lines.
+func undone(ctx context.Context, before string, after string, now string, version uint64, lines []int) (string, error) {
+	if now == after && len(lines) == 0 {
 		return before, nil
 	}
 	beforeLines, afterLines, nowLines := undoLines(before), undoLines(after), undoLines(now)
 	changes := bash.LineChanges(ctx, beforeLines, afterLines)
 	if len(changes) == 0 {
 		return "", fmt.Errorf("version %d changed no line of it", version)
+	}
+	shown := []string{}
+	for _, change := range changes {
+		shown = append(shown, undoShown(beforeLines, afterLines, change))
+	}
+	if changes = undoChangesAt(changes, lines); len(changes) == 0 {
+		return "", fmt.Errorf("version %d put nothing at that line. It changed these lines:\n%s", version, strings.Join(shown[:min(len(shown), undoLineCount)], "\n"))
 	}
 	at := newUndoPlaces(ctx, afterLines, nowLines)
 	edits := []*undoEdit{}
@@ -248,18 +322,26 @@ func undone(ctx context.Context, before string, after string, now string, versio
 		edits = append(edits, &undoEdit{from: place, to: place, lines: taken})
 	}
 	made, last := []string{}, 0
-	for _, edit := range edits {
+	// the last line ends as it does now, or as it did where that is the one that comes back
+	isEnded := now == "" || strings.HasSuffix(now, "\n")
+	for i, edit := range edits {
 		if edit.from < last {
 			return "", fmt.Errorf("the lines that version %d changed stand in another order now", version)
 		}
 		made = append(append(made, nowLines[last:edit.from]...), edit.lines...)
-		last = edit.to
+		if last = edit.to; last == len(nowLines) && changes[i].To == len(beforeLines) {
+			isEnded = strings.HasSuffix(before, "\n")
+		}
 	}
 	made = append(made, nowLines[last:]...)
 	if len(made) == 0 {
 		return "", nil
 	}
-	return strings.Join(made, "\n") + "\n", nil
+	text := strings.Join(made, "\n")
+	if isEnded {
+		text += "\n"
+	}
+	return text, nil
 }
 
 // Where the lines that a version left stand now.

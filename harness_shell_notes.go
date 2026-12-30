@@ -108,6 +108,23 @@ type harnessShellSave struct {
 	isCopied bool
 	// How many files the script had read before the last of them.
 	readCount int
+	// The versions that they made, in their order.
+	made []harnessShellMade
+}
+
+// A version of a file that one save of a script made, the call for it counted from 1 among the script's saves.
+type harnessShellMade struct {
+	call    int
+	version uint64
+}
+
+// The version that the first save after so many calls made, 0 for none that the network keeps.
+func (self *harnessShellSave) madeAfter(callCount int) uint64 {
+	at := slices.IndexFunc(self.made, func(made harnessShellMade) bool { return callCount < made.call })
+	if at < 0 || self.isCopied {
+		return 0
+	}
+	return self.made[at].version
 }
 
 // A file that sed -i left as it was, with its commands as the script has them and the patterns that they looked for.
@@ -133,6 +150,8 @@ type harnessShellSeen struct {
 	stateLock sync.Mutex
 	reads     []*harnessShellRead
 	saves     []*harnessShellSave
+	// How many calls saved something.
+	saveCount int
 	listed    []harnessShellPlace
 	moves     [][2]string
 	// The folders that the script's calls met, by what they are, and those that hold nothing.
@@ -280,7 +299,8 @@ func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveRe
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for _, change := range in.Changes {
+	self.saveCount += 1
+	for i, change := range in.Changes {
 		place := harnessShellPlace{repoId: in.RepoId, path: change.Path}
 		if change.Folder {
 			if self.goneFolders == nil {
@@ -296,6 +316,9 @@ func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveRe
 		}
 		save := self.saves[at]
 		save.content, save.removed, save.isCopied, save.readCount = change.Content, change.Remove, reply.Copied, len(self.reads)
+		if i < len(reply.Versions) && reply.Versions[i] != nil && !change.Remove {
+			save.made = append(save.made, harnessShellMade{call: self.saveCount, version: reply.Versions[i].Version})
+		}
 	}
 }
 
@@ -804,7 +827,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) *harnessShellChanged
 	}
 	self.withNameForms(shown)
 	self.memory.changed(changes)
-	changed := &harnessShellChanged{changes: shown, notes: append(self.oddReplacements(ctx), self.stillStands(ctx)...)}
+	changed := &harnessShellChanged{changes: shown, notes: append(self.oddReplacements(), self.stillStands(ctx)...)}
 	for _, save := range self.seen.saves {
 		if save.keptVersion() != 0 && !save.removed && saveChanges[save] == nil && len(self.seen.saves) <= settings.ReadCount {
 			back := &harnessHalfBack{look: self.look, place: save.place, name: self.shown(save.place), base: save.base, agentId: self.agentId, memory: self.memory, settings: settings}
