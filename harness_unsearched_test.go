@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"context"
-	"path"
 	"strings"
 	"testing"
 
@@ -116,7 +115,7 @@ func TestASearchBehindAFindIsAnswered(t *testing.T) {
 		names.File("/evs/shed/a.md")
 		names.End(true)
 		for _, name := range []string{"a.md", "in/b.md"} {
-			script.grep(world.repoId, "/evs/shed/"+path.Dir(name), "zebra", name)
+			script.grep(world.repoId, "/evs/shed", "zebra", name)
 		}
 	})
 	if want := `Nothing holds "zebra", nor a word like it, in the 2 files searched: /evs/shed/a.md, /evs/shed/in/b.md`; !strings.HasPrefix(result.Near, want+"\n") {

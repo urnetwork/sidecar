@@ -113,18 +113,13 @@ func TestGitRunsInTheOneClone(t *testing.T) {
 		}
 	}
 	world.clone(network, "lantern", "second")
-	// by the name that a script has for it too, where the agent has scripts
-	lamp := "lamp"
-	if harnessShellHolds(world.workspace) {
-		lamp = harnessScriptPath(lamp)
-	}
-	if text, err := world.answer("", "status", "-s"); err != nil || !strings.HasPrefix(text, "?? a.txt\n[sidecar] in "+lamp+"\n") {
+	if text, err := world.answer("", "status", "-s"); err != nil || !strings.HasPrefix(text, "?? a.txt\n[sidecar] in /tmp/lamp\n") {
 		t.Errorf("git status beside an untouched clone: %q, %v", text, err)
 	}
 	if text, err := world.answer("", "-C", "/evs/lantern", "status", "-s"); err != nil || !strings.Contains(text, "holds 1 changed file") {
 		t.Errorf("git status in the working copy: %q, %v", text, err)
 	}
-	if text, err := world.answer("", "add", "a.txt"); err != nil || text != "[sidecar] in "+lamp+"\n" {
+	if text, err := world.answer("", "add", "a.txt"); err != nil || text != "[sidecar] in /tmp/lamp\n" {
 		t.Errorf("git add beside an untouched working copy: %q, %v", text, err)
 	}
 	world.write("second/b.txt", "two\n")

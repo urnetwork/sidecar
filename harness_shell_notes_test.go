@@ -141,7 +141,7 @@ func (self *testNoteWorld) answer(t *testing.T, script string, run func(script *
 	id := strings.Repeat("s", self.calls)
 	self.router.script(harnessToolsCall(shellCall(id, script)), harnessTextCall("Done."))
 	if self.agent.harness.settings.EndFactsCount != 0 {
-		// what is open is asked before the end, and answered
+		// after the look at what is open, where something is
 		self.router.script(harnessTextCall("Done."))
 		defer self.router.leave()
 	}

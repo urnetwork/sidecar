@@ -110,6 +110,12 @@ type harnessShellSave struct {
 	readCount int
 }
 
+// A file that sed -i left as it was, with its commands as the script has them and the patterns that they looked for.
+type harnessShellUnchanged struct {
+	name, commands string
+	patterns       []string
+}
+
 // The version that the network keeps of what stood there, 0 for none.
 func (self *harnessShellSave) keptVersion() uint64 {
 	if self.isCopied {
@@ -135,8 +141,7 @@ type harnessShellSeen struct {
 	// Those that it removed.
 	goneFolders map[harnessShellPlace]bool
 	// The files that sed -i left as they were, each with its replacements, and what it looked for in the first of them.
-	unchanged [][2]string
-	missed    []string
+	unchanged []*harnessShellUnchanged
 	// How many commands ran and how many the script lists, where some didn't run.
 	ranCount, listCount int
 	unclosed            string
@@ -345,10 +350,7 @@ func (self *harnessShellSeen) Unchanged(name string, commands string, patterns [
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if (isEvsPlaceText(name) || harnessInShellFolder(name)) && len(self.unchanged) < self.settings.SearchCount {
-		if len(self.unchanged) == 0 {
-			self.missed = patterns
-		}
-		self.unchanged = append(self.unchanged, [2]string{name, commands})
+		self.unchanged = append(self.unchanged, &harnessShellUnchanged{name: name, commands: commands, patterns: patterns})
 	}
 }
 
@@ -398,11 +400,11 @@ func (self *harnessShellSeen) undoneWithLock(status int, stderr string, hasOwnCh
 	names, commands := []string{}, ""
 	for i, one := range self.unchanged {
 		if i == 0 {
-			commands = one[1]
-		} else if commands != one[1] {
+			commands = one.commands
+		} else if commands != one.commands {
 			commands = ""
 		}
-		names = append(names, one[0])
+		names = append(names, one.name)
 	}
 	if len(names) == 0 {
 		return lines
@@ -468,7 +470,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	files := append(self.gone(), self.holds(ctx)...)
 	files = append(files, self.absentNames(ctx)...)
 	// before what the script changed, which closes what it did after all
-	self.failed()
+	self.failed(ctx)
 	changed, own := self.changed(ctx), self.changedInWorkspace()
 	lines := self.withAbsent(self.withMissed(ctx, self.seen.undoneWithLock(self.status, self.stderr, own != "")))
 	for _, text := range []string{changed, own} {

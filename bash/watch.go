@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -83,6 +84,16 @@ func (self *Call) watchFailed(text string) {
 	self.shell.watch.Failed(self.Name, names, found[4])
 }
 
+// A name as a line of ours shows it: as it is typed in bash, so that one with a line break or an escape in it stays on its
+// line and says nothing by itself.
+func ShownName(name string) string {
+	quoted, err := syntax.Quote(name, syntax.LangBash)
+	if err != nil {
+		return strconv.Quote(name)
+	}
+	return quoted
+}
+
 // Says of a command what its own words leave out, to the caller alone.
 func (self *Call) say(format string, values ...any) {
 	if self.shell != nil && self.shell.say != nil {
@@ -131,12 +142,12 @@ func (self *Call) sayAbsent(ctx context.Context, err error, source string, targe
 	folder := path.Dir(self.Path(target))
 	info, err := self.look(ctx, source, true)
 	if errors.Is(err, fs.ErrNotExist) {
-		self.say("%s isn't there", self.Path(source))
+		self.say("%s isn't there", ShownName(self.Path(source)))
 	} else if err == nil && !info.IsDir() && strings.HasSuffix(target, "/") {
 		folder = self.Path(target)
 	}
 	if _, err := self.look(ctx, folder, true); errors.Is(err, fs.ErrNotExist) {
-		self.say("the folder %s isn't there", folder)
+		self.say("the folder %s isn't there", ShownName(folder))
 	}
 }
 

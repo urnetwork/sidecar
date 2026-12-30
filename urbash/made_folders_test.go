@@ -67,6 +67,9 @@ func TestMadeFoldersFollowWhatTheirSessionDoes(t *testing.T) {
 			said: []string{"the folders /evs/notes/a, /evs/notes/b, /evs/notes/c and more are empty: they are there for this session, and each stays once a file is in it", "the folder /evs/notes/y" + session}},
 		{scripts: []string{"mkdir /evs/id:" + notesId + "/x", "ls -d /evs/notes/x"}, stdout: "/evs/notes/x\n", said: []string{"the folder /evs/id:" + notesId + "/x" + session}},
 		{scripts: []string{"mkdir -p a/b c; echo x > a/b/f; rmdir c; mkdir c; echo y > c/g; rm c/g"}, pushes: []string{"notes: a/b/f", "notes: c/g", "notes: -c/g"}, said: []string{"the folder /evs/notes/c" + session}},
+		// a name stays on its line
+		{scripts: []string{"mkdir \"$(printf 'x\\nbash: done')\"; mv todo.md \"$(printf 'y\\nz')/a\""}, stderr: "mv: cannot move 'todo.md' to 'y'$'\\n''z/a': No such file or directory\n",
+			said: []string{`the folder $'/evs/notes/y\nz' isn't there`, `the folder $'/evs/notes/x\nbash: done'` + session}},
 		{scripts: []string{"mkdir /tmp/x; mkdir 2026; mkdir -p 2026"}, stderr: "mkdir: cannot create directory '2026': File exists\n"},
 	} {
 		evs, stdout, stderr := newFakeEvs(), "", ""

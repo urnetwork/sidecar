@@ -702,6 +702,9 @@ var harnessMarksPattern = sync.OnceValue(func() *regexp.Regexp {
 // neighbour. The first of each.
 func harnessLeftOfLines(pairs []*harnessChangedPair, beforeLines [][]byte, afterLines [][]byte) []string {
 	empty, same, marks := "", "", harnessMarksPattern()
+	if first := harnessSameNow(pairs, beforeLines, afterLines); 0 <= first {
+		same = fmt.Sprintf("  lines %d and %d are the same now", first+1, first+2)
+	}
 	for _, pair := range pairs {
 		if empty == "" && pair.before != -1 && !marks.Match(beforeLines[pair.before]) {
 			if pair.isEmptied {
@@ -710,18 +713,25 @@ func harnessLeftOfLines(pairs []*harnessChangedPair, beforeLines [][]byte, after
 				empty = fmt.Sprintf("  line %d is still there, with nothing left on it but %s", pair.after+1, strconv.Quote(HarnessSanitizeLine(strings.TrimRight(string(afterLines[pair.after]), "\r\n"))))
 			}
 		}
-		if same != "" || pair.after == -1 || marks.Match(afterLines[pair.after]) {
+	}
+	return slices.DeleteFunc([]string{empty, same}, func(line string) bool { return line == "" })
+}
+
+// The first line that a change made the same as the one after it, -1 for none.
+func harnessSameNow(pairs []*harnessChangedPair, beforeLines [][]byte, afterLines [][]byte) int {
+	marks := harnessMarksPattern()
+	for _, pair := range pairs {
+		if pair.after == -1 || marks.Match(afterLines[pair.after]) {
 			continue
 		}
 		for _, first := range []int{pair.after - 1, pair.after} {
 			wereSame := pair.before != -1 && harnessIsSameAsNext(beforeLines, pair.before+first-pair.after)
 			if harnessIsSameAsNext(afterLines, first) && !wereSame {
-				same = fmt.Sprintf("  lines %d and %d are the same now", first+1, first+2)
-				break
+				return first
 			}
 		}
 	}
-	return slices.DeleteFunc([]string{empty, same}, func(line string) bool { return line == "" })
+	return -1
 }
 
 // How many bytes two lines begin with that are the same.

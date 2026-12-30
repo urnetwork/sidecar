@@ -269,7 +269,7 @@ func (self *harnessRunMemory) searchedInVain(places []string) {
 		return
 	}
 	turn := self.atTurn()
-	self.stands("vain", func(ctx context.Context, look *harnessOpenLook) string {
+	self.stands("vain", false, func(ctx context.Context, look *harnessOpenLook) string {
 		left := []string{}
 		for _, place := range places {
 			switch {
