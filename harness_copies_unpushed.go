@@ -34,6 +34,7 @@ func (self *harnessCopiesTold) first(repoId Id) bool {
 	return true
 }
 
+// Whether a check told of the copies.
 func (self *harnessCopiesTold) isTold() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

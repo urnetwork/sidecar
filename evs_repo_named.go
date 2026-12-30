@@ -68,6 +68,7 @@ type EvsPlaceNetworkError struct {
 	Here string
 }
 
+// What this session's addresses begin with, and which repository was perhaps meant.
 func (self *EvsPlaceNetworkError) Error() string {
 	if self.Own == "" {
 		return "that address isn't known to be of this session's network, which can't be told now"
@@ -115,6 +116,7 @@ type EvsPlacesArgs struct {
 	Kinds     func() map[Id]protocol.RepoKind
 }
 
+// Reads the names once, when something first asks for them.
 func NewEvsPlaces(args *EvsPlacesArgs) *EvsPlaces {
 	places := &EvsPlaces{networkId: args.NetworkId, isNetwork: args.IsNetwork}
 	var names map[Id]string
@@ -210,6 +212,7 @@ func (self *EvsPlaces) called() (map[Id]string, error) {
 	return called, nil
 }
 
+// Those of called that have exactly this name.
 func evsCalledIds(called map[Id]string, name string) []Id {
 	ids := []Id{}
 	for repoId, held := range called {
@@ -453,6 +456,7 @@ func (self *EvsPlaces) PlaceWhole(repo string, path string) (*EvsPlace, error) {
 	return place, self.Explained(err, repo, path)
 }
 
+// See Place and PlaceWhole. isWhole takes no start of an id.
 func (self *EvsPlaces) place(repo string, path string, isWhole bool) (*EvsPlace, error) {
 	var named, inPath *EvsPlace
 	var err error

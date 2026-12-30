@@ -138,6 +138,7 @@ type harnessRunSizeOut struct {
 	ClaimedBy      []string `json:"claimed_by,omitempty"`
 }
 
+// One session's size as a tool shows it.
 func harnessRunSizeOf(run *SessionRunSize) *harnessRunSizeOut {
 	idText := func(id *Id) string {
 		if id == nil {
@@ -162,6 +163,7 @@ type harnessSizeGroupOut struct {
 	BlobSize int64  `json:"blob_size"`
 }
 
+// The sizes by repository or device as a tool shows them.
 func harnessSizeGroupsOf(groups []*SessionSizeGroup) []*harnessSizeGroupOut {
 	listed := []*harnessSizeGroupOut{}
 	for _, group := range groups {

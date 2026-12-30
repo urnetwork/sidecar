@@ -30,6 +30,7 @@ const harnessCopyWholeName = ".git/ur/copy"
 // A folder in the place of a repository's working copy that is one of another.
 var errHarnessCopyOther = errors.New("its .git names another repository, so nothing in it is opened")
 
+// The Harness opens and makes working copies where git is built in.
 func init() {
 	harnessOpenCopy, harnessMakeCopy = openHarnessCopy, makeHarnessCopy
 }
@@ -62,7 +63,7 @@ func openHarnessCopy(workspace *harnessWorkspace, network harnessDesignNetwork, 
 	if state.Remote != EvsRepoIdUrl(network.Identity(), repoId) {
 		return nil, errHarnessCopyOther
 	}
-	return &harnessCopy{scriptCopy: &gitCopy{opened}, folder: folder, untrusted: gitWorktreeUntrusted(opened.GitFileSystem),
+	return &harnessCopy{scriptCopy: &gitCopy{gitOpenedWorktree: opened}, folder: folder, untrusted: gitWorktreeUntrusted(opened.GitFileSystem),
 		mark: func() error { return gitMarkUntrusted(opened.GitFileSystem) }}, nil
 }
 
@@ -123,6 +124,7 @@ func (self *gitCopy) held(name string, isLast bool) (string, error) {
 	return path.Join(".", held, last), nil
 }
 
+// See scriptCopy.
 func (self *gitCopy) Lstat(name string) (fs.FileInfo, error) {
 	held, err := self.held(name, false)
 	if err != nil {
@@ -131,6 +133,7 @@ func (self *gitCopy) Lstat(name string) (fs.FileInfo, error) {
 	return self.gitOpenedWorktree.Lstat(held)
 }
 
+// See scriptCopy.
 func (self *gitCopy) Stat(name string) (fs.FileInfo, error) {
 	held, err := self.held(name, true)
 	if err != nil {
@@ -139,6 +142,7 @@ func (self *gitCopy) Stat(name string) (fs.FileInfo, error) {
 	return self.gitOpenedWorktree.Lstat(held)
 }
 
+// See scriptCopy.
 func (self *gitCopy) ReadDir(name string) ([]fs.DirEntry, error) {
 	held, err := self.held(name, true)
 	if err != nil {
@@ -154,6 +158,7 @@ func (self *gitCopy) ReadDir(name string) ([]fs.DirEntry, error) {
 	return self.gitOpenedWorktree.ReadDir(held)
 }
 
+// See scriptCopy.
 func (self *gitCopy) Open(name string) (scriptCopyFile, error) {
 	held, err := self.held(name, true)
 	if err != nil {
@@ -171,7 +176,7 @@ func (self *gitCopy) Open(name string) (scriptCopyFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &gitCopyContent{bytes.NewReader(content)}, nil
+	return &gitCopyContent{Reader: bytes.NewReader(content)}, nil
 }
 
 // A file of a file system that gives no part of one.
@@ -179,8 +184,10 @@ type gitCopyContent struct {
 	*bytes.Reader
 }
 
+// Its bytes are in memory.
 func (*gitCopyContent) Close() error { return nil }
 
+// See scriptCopy.
 func (self *gitCopy) WriteFile(name string, content []byte) error {
 	held, err := self.held(name, true)
 	if err != nil {
@@ -195,6 +202,7 @@ func (self *gitCopy) WriteFile(name string, content []byte) error {
 	return gitWriteFile(self.gitOpenedWorktree.GitFileSystem, held, content, 0o644)
 }
 
+// See scriptCopy.
 func (self *gitCopy) Remove(name string) error {
 	held, err := self.held(name, false)
 	if err != nil {
@@ -206,6 +214,7 @@ func (self *gitCopy) Remove(name string) error {
 	return self.gitOpenedWorktree.Remove(held)
 }
 
+// See scriptCopy.
 func (self *gitCopy) Close() error { return self.close() }
 
 // See harnessMakeCopy.

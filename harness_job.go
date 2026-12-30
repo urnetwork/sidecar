@@ -555,6 +555,7 @@ func (self *harnessAgent) onlyReads(name string) bool {
 	return ok && harnessOnlyReads(tool)
 }
 
+// Whether no call of the tool can change something: a tool that may run what it is given can.
 func harnessOnlyReads(tool HarnessTool) bool {
 	_, runTier := tool.(HarnessRunTier)
 	return !runTier && tool.Tier() == HarnessToolTierRead

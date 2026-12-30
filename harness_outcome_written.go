@@ -29,6 +29,7 @@ import (
 	"unicode"
 )
 
+// What a session wrote and ran, to hold its report against.
 type harnessWritten struct {
 	stateLock sync.Mutex
 	// How long each file of the network is, as this session last wrote it.
@@ -169,6 +170,7 @@ func (self *HarnessCall) wroteUnnamed() {
 	}
 }
 
+// From here on no claim about a file of the workspace is false, since anything may have written it.
 func (self *harnessWritten) hide() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

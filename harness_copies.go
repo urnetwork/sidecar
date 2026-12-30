@@ -213,6 +213,7 @@ func (self *harnessCopy) Open(name string) (scriptCopyFile, error) {
 	return self.scriptCopy.Open(name)
 }
 
+// Before a change: one by a tainted run leaves the mark of what an untrusted push brought.
 func (self *harnessCopy) changing() error {
 	if self.untrusted || !self.run.Tainted() {
 		return nil
@@ -307,10 +308,12 @@ type harnessCopyRepo struct {
 	open   func(ctx context.Context) (*harnessCopy, error)
 }
 
+// Whether args mean the files as they are now, which are the copy's. An older version or another branch is the repository's.
 func (*harnessCopyRepo) isCopied(args *EvsReadArgs) bool {
 	return args.Version == 0 && args.RefId == nil && len(args.RefName) == 0
 }
 
+// The copy's files, or the repository's at another version or branch.
 func (self *harnessCopyRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if !self.isCopied(args) {
 		return self.harnessEvsRepo.List(ctx, args)
@@ -347,6 +350,7 @@ func (self *harnessCopyRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsL
 	return listing, nil
 }
 
+// The copy's file, or the repository's at another version or branch.
 func (self *harnessCopyRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	if !self.isCopied(args) {
 		return self.harnessEvsRepo.ReadHead(ctx, args, out)
@@ -390,6 +394,7 @@ func (self *harnessCopyRepo) ReadHead(ctx context.Context, args *EvsReadArgs, ou
 	return info, err
 }
 
+// A copy's change waits for no queue: the file is as ReadHead gives it.
 func (self *harnessCopyRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	if !self.isCopied(args) {
 		return self.harnessEvsRepo.ReadQueued(ctx, args, out)
@@ -436,6 +441,7 @@ func (self *harnessCopy) walk(ctx context.Context, folder string, visit func(nam
 	return nil
 }
 
+// What the listing of a repository calls it.
 func harnessCopyKind(info fs.FileInfo) string {
 	switch {
 	case info.IsDir():
@@ -468,6 +474,7 @@ func (self *harnessCopyRepo) FileNames(ctx context.Context, ref []byte, git bool
 	})
 }
 
+// A repository that lists all its files' names at once.
 type fileNamesSource interface {
 	FileNames(ctx context.Context, ref []byte, git bool) (*FileNames, error)
 }
