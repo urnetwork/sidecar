@@ -244,45 +244,25 @@ func (self *testGoAppWatchWorld) wrote(pathTexts map[string]string) {
 }
 
 // Pushes, and waits until the Go app says each of lines while no more than testGoAppServeTimeout passes by the network's
-// clock, the push among it. That clock goes slower than time does, so what a busy machine takes to compute is no part of
-// it, and what waits for longer than that fails however fast the machine is.
+// clock, the push among it. That clock goes slower than time does, so what a busy machine takes to compute is hardly any
+// part of it, and what waits for longer than that fails however fast the machine is.
 func (self *testGoAppWatchWorld) served(pathTexts map[string]string, lines ...string) {
 	self.t.Helper()
-	const step, pause = 100 * time.Millisecond, 250 * time.Millisecond
-	began, spent, stepped := time.Now(), time.Duration(0), time.Now()
-	look := func() {
-		if err := self.member.engines.Sync(self.ctx, self.member.networkId); err != nil {
-			self.t.Fatal(err)
-		}
-		self.member.carryHints()
-		if spent < testGoAppServeTimeout && pause <= time.Since(stepped) {
-			self.net.Clock().Advance(step)
-			spent, stepped = spent+step, time.Now()
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	// the log is asked for over the daemon's socket, meanwhile the clock goes no faster
-	await := self.await
-	defer func() { self.await = await }()
-	self.await = func(what string, done func() (bool, string)) {
-		self.t.Helper()
-		for {
-			ok, seen := done()
-			if ok {
-				return
-			}
-			if self.ctx.Err() != nil || spent == testGoAppServeTimeout && urTestTimeout < time.Since(stepped) {
-				self.t.Fatalf("%s: not in %s of the network's time; %s", what, spent, seen)
-			}
-			look()
-		}
-	}
+	pace, limit, pause := self.member.pace, self.member.limit, self.member.pause
+	defer func() { self.member.pace, self.member.limit, self.member.pause = pace, limit, pause }()
+	self.member.pace, self.member.limit, self.member.pause = 1, testGoAppServeTimeout, 12*time.Millisecond
+
+	began, now := time.Now(), self.net.Clock().Now()
 	self.during("the change", func() error { return self.push(pathTexts) })
 	self.wrote(pathTexts)
 	self.await(fmt.Sprintf("the Go app serves %q", lines), func() (bool, string) {
 		log := strings.Split(self.logText(), "\n")
 		return !slices.ContainsFunc(lines, func(line string) bool { return !slices.Contains(log, line) }), strings.Join(log, "\n")
 	})
+	spent := self.net.Clock().Now().Sub(now)
+	if testGoAppServeTimeout < spent {
+		self.t.Fatalf("%q after %s of the network's time:\n%s", lines, spent, self.logText())
+	}
 	self.t.Logf("%q after %s of the network's time, %s in all", lines, spent, time.Since(began).Round(time.Millisecond))
 }
 

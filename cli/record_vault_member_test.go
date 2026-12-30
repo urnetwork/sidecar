@@ -39,6 +39,8 @@ type testMemberVaultWorld struct {
 	// no limit
 	pace  int
 	limit time.Duration
+	// how long await waits between two looks where that is longer than its 5 ms, by which the clock then goes slower
+	pause time.Duration
 	// what the services tell the devices, which await hands on
 	hints *testMemberHints
 	// what the act that runs beside the clock still waits for
@@ -183,7 +185,7 @@ func (self *testMemberVaultWorld) await(what string, done func() (bool, string))
 		select {
 		case <-self.ctx.Done():
 			self.t.Fatalf("%s: %v; %s, %s ago", what, self.ctx.Err(), seen, time.Since(looked))
-		case <-time.After(step):
+		case <-time.After(max(step, self.pause)):
 		}
 	}
 }
