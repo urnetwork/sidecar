@@ -112,14 +112,6 @@ func (self *gitWhichWorktreeError) Error() string {
 	return errGitToolWhichWorktree.Error()
 }
 
-// A word of a command as a shell and a person read it: in quotation marks where it holds more than a name does.
-func gitWord(word string) string {
-	if gitNoteName(word) == word {
-		return word
-	}
-	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
-}
-
 func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
 
 // The measured Linux profile supplies its private per-call transport.

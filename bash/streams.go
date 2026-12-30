@@ -166,7 +166,12 @@ func (self *script) closeStreams() {
 	}()
 	releaseInputs(inputs)
 	for _, number := range self.streams.numbers() {
-		if err := self.streams.put(number, nil).shared.release(); err != nil {
+		one := self.streams.put(number, nil)
+		if one == nil {
+			// a coprocess that ended meanwhile closed it
+			continue
+		}
+		if err := one.shared.release(); err != nil {
 			fmt.Fprintf(self.stderr, "%s: %d: %s\n", self.name, number, errorText(err))
 			self.noteUnsaved(0)
 		}

@@ -17,7 +17,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
 )
 
 // How many names a note of ours shows of a folder.
@@ -54,16 +53,6 @@ func gitNoteFiles(names []string) string {
 		text += fmt.Sprintf(" and %d more", more)
 	}
 	return text
-}
-
-// A file's name in a line of ours, in quotation marks where it could be read as more than a name.
-func gitNoteName(name string) string {
-	if strings.ContainsFunc(name, func(one rune) bool {
-		return !unicode.IsLetter(one) && !unicode.IsDigit(one) && !strings.ContainsRune("._-+@~/", one)
-	}) {
-		return fmt.Sprintf("%q", name)
-	}
-	return name
 }
 
 // The note of a clone, "" where there is nothing to say. worktree is its folder in the workspace.
