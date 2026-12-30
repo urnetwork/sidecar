@@ -9937,9 +9937,7 @@ let-in   where the log is at home (owner decision 1610). POST /sidecar/let-in, f
          can't know whether the Team's threshold was reached. For the person's program pages (DESIGN-COMPUTE 29.11,
          QD-1984) api keeps beside that whether the device was let in by its own person's word, as the log's consent
          is (8.5): it began the network, one of the same person's that was let in so signed for it, or it is an
-         invited member's first; a park ends that until one of theirs confirms the device. A SidecarRevoke of
-         compromise comes with what the signer's log parked by it: from that call on neither these nor the removed device
-         count, also while its remove-client (Community, below) is refused or still on its way. And it takes the
+         invited member's first; a park ends that until one of theirs confirms the device. And it takes the
          SidecarAdmit of the caller's own person's agents' enclave, until its not_after, for these pages alone. Or the
          caller's own KeyRegister or KeyRevoke of a
          presence key, whose public half api keeps
