@@ -25,9 +25,9 @@ const gitRemoteScheme = evsAddressScheme
 
 var (
 	// A remote of any kind but ur://: Q-GIT-2's answer.
-	ErrGitRemoteUnsupported = errors.New("not supported by ur git: the only remote is ur://<net>/<repo>, EVS")
+	ErrGitRemoteUnsupported = errors.New("not supported by ur git: it takes the repositories of your network, each by its name")
 	// A ur:// remote whose <net> or <repo> does not read.
-	ErrGitRemoteInvalid = errors.New("git: a remote that is not ur://<net>/id:<repo_id>")
+	ErrGitRemoteInvalid = errors.New("git: this is no address of a repository")
 )
 
 // A remote, ur://<net>/<repo>.
@@ -50,14 +50,14 @@ func ParseGitRemoteUrl(url string) (*GitRemoteUrl, error) {
 	}
 	idText, found := strings.CutPrefix(repo, "id:")
 	if !found {
-		return nil, fmt.Errorf("%w: ur git takes a repo as id:<repo_id>, never by its name", ErrGitRemoteInvalid)
+		return nil, fmt.Errorf("%w: it takes the repository's whole id, behind id:", ErrGitRemoteInvalid)
 	}
 	if repoId, err := ParseId(idText); err == nil {
 		return &GitRemoteUrl{Network: network, RepoId: repoId}, nil
 	}
 	decoded, err := hex.DecodeString(idText)
 	if err != nil || len(decoded) != len(Id{}) {
-		return nil, fmt.Errorf("%w: id:<repo_id> takes a repo id", ErrGitRemoteInvalid)
+		return nil, fmt.Errorf("%w: it takes the repository's whole id, behind id:", ErrGitRemoteInvalid)
 	}
 	return &GitRemoteUrl{Network: network, RepoId: Id(decoded)}, nil
 }

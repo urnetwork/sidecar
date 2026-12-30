@@ -80,7 +80,7 @@ type harnessWorkspaceArgs struct {
 var (
 	errHarnessNetworkPath = fmt.Errorf("%w: /evs is your person's network. Use ur_bash for it, with ls, cat, grep or sed on the same path", ErrHarnessWorkspacePath)
 	// write and edit, whose change would stand on no version that was read
-	errHarnessNetworkWrite = fmt.Errorf("%w: /evs is your person's network. Read the file with evs_read and write it with evs_write, on the same path and the version read. A Git repository's file is changed in a clone", ErrHarnessWorkspacePath)
+	errHarnessNetworkWrite = fmt.Errorf("%w: /evs is your person's network. Read the file with evs_read and write it with evs_write, on the same path and the version read", ErrHarnessWorkspacePath)
 )
 
 // A path held to its form, as the root names it: its components joined by /, "." for the root itself. Refuses `..`,
@@ -110,6 +110,9 @@ func harnessWorkspacePath(name string) (string, error) {
 			return "", fmt.Errorf("%w: a .git component, which only git writes", ErrHarnessWorkspacePath)
 		}
 		kept = append(kept, component)
+	}
+	if len(kept) != 0 && harnessInCopies(kept[0]) {
+		return "", fmt.Errorf("%w: a name that the working copies of /evs have", ErrHarnessWorkspacePath)
 	}
 	if len(kept) == 0 {
 		return ".", nil

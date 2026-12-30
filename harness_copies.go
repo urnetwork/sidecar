@@ -8,8 +8,9 @@
 //	         workspace's limit, stands as long as the workspace does, and is kept like a clone where it isn't pushed
 //	whose    the caller's rights open the repository each time, and .git/config names it, no more: a copy whose config
 //	         names another one is none
-//	marks    a copy that holds what an untrusted push brought taints a run before a byte of it is given, by the mark
-//	         that git left (gitMarkUntrusted)
+//	marks    opening a file of a copy that holds what an untrusted push brought taints the run before a byte of it is
+//	         given, by the mark that git left (gitMarkUntrusted). A tainted run's first change leaves the same mark, so
+//	         that a later run doesn't publish it as its own
 
 package sidecar
 
@@ -39,6 +40,14 @@ func harnessInCopies(held string) bool {
 	return strings.EqualFold(first, harnessCopiesFolder)
 }
 
+// A path of the workspace for git: a repository's working copy, and else as every tool has it (harnessWorkspacePath).
+func harnessWorktreePath(name string) (string, error) {
+	if place, ok := harnessCopyPlace(name); ok && place.Path == "" && harnessCopyFolder(place.RepoId) == name {
+		return name, nil
+	}
+	return harnessWorkspacePath(name)
+}
+
 // The repository whose working copy a path of the workspace is in, and the path from the copy's folder.
 func harnessCopyPlace(held string) (place EvsPlace, ok bool) {
 	parts := strings.SplitN(held, "/", 3)
@@ -56,37 +65,160 @@ func harnessCopyPlace(held string) (place EvsPlace, ok bool) {
 	return place, true
 }
 
+// The repositories that a workspace holds a working copy of.
+func harnessCopiesOf(workspace *harnessWorkspace) []Id {
+	repoIds := []Id{}
+	for _, name := range workspace.copyNames() {
+		if repoId, err := ParseId(name); err == nil {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	return repoIds
+}
+
+// Who writes a repository's commits, as EvsRepoRemotes says it, for one of files alone too. A repository that this device
+// hasn't opened yet is opened for it, and "" is one that has no commit, or that can't be reached now.
+func harnessRepoMode(ctx context.Context, network harnessDesignNetwork, repoId Id) string {
+	kind := network.RepoKind(repoId)
+	if !EvsRepoKindHasRemote(kind) {
+		return scriptRefModeFile
+	}
+	mode := func() string { return network.EvsRepoRemotes(map[Id]protocol.RepoKind{repoId: kind})[repoId].RefMode }
+	if held := mode(); held != "" {
+		return held
+	}
+	if repo := network.EvsRepo(repoId); repo != nil {
+		// only for what the client learns of it
+		_, _ = repo.List(ctx, &EvsReadArgs{})
+	}
+	return mode()
+}
+
 // Opens the working copy of a repository in a workspace, nil for none. Set where the bundled git is part of the build.
 var harnessOpenCopy func(workspace *harnessWorkspace, network harnessDesignNetwork, repoId Id) (*harnessCopy, error)
+
+// Makes the working copy of a Git repository for a call of any tool, by the git of the call's agent, where there is none.
+// An agent without git could publish none of its changes, so it gets none. Set where harnessOpenCopy is.
+var harnessMakeCopy func(ctx context.Context, call *HarnessCall, repoId Id) error
+
+// A change in a Git repository by an agent that has no git to publish it with.
+var errHarnessCopyNoGit = errors.New("nothing was changed: this is a Git repository, and you have no git to commit with. evs_write saves one file there as a commit of its own")
 
 // One working copy, open. Its folder is a path of the workspace.
 type harnessCopy struct {
 	scriptCopy
-	folder    string
+	folder string
+	// It holds what others wrote. mark says so for each later run.
 	untrusted bool
+	mark      func() error
+
+	ctx context.Context
+	run *HarnessRun
 }
 
-// The working copy that ctx's call has for a repository, nil for none. What came from outside taints the call's run first.
+// Whether a call has no place for a working copy: it runs in an enclave, or in no workspace.
+func harnessCopyAway(call *HarnessCall) bool {
+	return harnessOpenCopy == nil || call == nil || call.agent == nil || call.Run() == nil || call.Workspace() == nil || call.Workspace().inContainer()
+}
+
+// The workspace with the working copies of a call: its agent's own, also while a later item of a deadline works in a copy
+// of the files, which goes with the item. A change under /evs is no part of that copy.
+func harnessCopiesWorkspace(call *HarnessCall) *harnessWorkspace {
+	if call.agent != nil && call.agent.workspace != nil {
+		return call.agent.workspace
+	}
+	return call.Workspace()
+}
+
+// The working copy that ctx's call has for a repository, nil for none.
 func harnessCopyOf(ctx context.Context, network harnessDesignNetwork, repoId Id) (*harnessCopy, error) {
 	call, ok := HarnessCallFromContext(ctx)
-	if !ok || harnessOpenCopy == nil || call.Run() == nil || call.Workspace() == nil || call.Workspace().inContainer() {
+	if !ok || harnessCopyAway(call) {
 		return nil, nil
 	}
-	copied, err := harnessOpenCopy(call.Workspace(), network, repoId)
+	copied, err := harnessOpenCopy(harnessCopiesWorkspace(call), network, repoId)
 	if err != nil || copied == nil {
 		return nil, err
 	}
-	if copied.untrusted {
-		if guard := evsContentGuardOf(ctx); guard != nil {
-			err = guard.taintContent(ctx)
-		} else if err = call.Run().Taint(ctx, RunTaintUntrustedData); err != nil {
-			err = fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
-		}
-		if err != nil {
-			return nil, errors.Join(err, copied.Close())
+	copied.ctx, copied.run = ctx, call.Run()
+	return copied, nil
+}
+
+// See scriptCopy. What came from outside taints the call's run first.
+func (self *harnessCopy) Open(name string) (scriptCopyFile, error) {
+	if self.untrusted {
+		if guard := evsContentGuardOf(self.ctx); guard != nil {
+			if err := guard.taintContent(self.ctx); err != nil {
+				return nil, err
+			}
+		} else if err := self.run.Taint(self.ctx, RunTaintUntrustedData); err != nil {
+			return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
 		}
 	}
-	return copied, nil
+	return self.scriptCopy.Open(name)
+}
+
+func (self *harnessCopy) changing() error {
+	if self.untrusted || !self.run.Tainted() {
+		return nil
+	}
+	if err := self.mark(); err != nil {
+		return err
+	}
+	self.untrusted = true
+	return nil
+}
+
+// See scriptCopy.
+func (self *harnessCopy) WriteFile(name string, content []byte) error {
+	if err := self.changing(); err != nil {
+		return err
+	}
+	return self.scriptCopy.WriteFile(name, content)
+}
+
+// See scriptCopy.
+func (self *harnessCopy) Remove(name string) error {
+	if err := self.changing(); err != nil {
+		return err
+	}
+	return self.scriptCopy.Remove(name)
+}
+
+// Makes the change of an evs_write or an evs_delete in the working copy that the run has of the repository, false where it
+// has none.
+func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork) (bool, error) {
+	copied, err := harnessCopyOf(ctx, network, self.repoId)
+	if err != nil || copied == nil {
+		return false, err
+	}
+	defer copied.Close()
+	if self.base != 0 {
+		// a version is the network's, read before the copy was made, and the copy has the newest
+		newest, _, err := harnessEvsParkedBase(ctx, tool, network, self)
+		if err != nil {
+			return false, err
+		}
+		if newest != self.base {
+			return false, errHarnessEvsConflict
+		}
+	}
+	standing, err := copied.Stat(self.path)
+	switch {
+	case err == nil && standing.IsDir() && self.remove:
+		return false, ErrEvsDeleteFolder
+	case err == nil && standing.IsDir():
+		return false, errHarnessPlaceFolder
+	case self.remove && err != nil:
+		return false, harnessCopyError(err)
+	case self.remove:
+		if err := copied.Remove(self.path); err != nil {
+			return false, harnessCopyError(err)
+		}
+		removeEmptyFolders(copied, path.Dir(self.path))
+		return true, nil
+	}
+	return true, copied.WriteFile(self.path, self.content)
 }
 
 // The repository's calls as ctx's call reads them: its files as the call's working copy has them, where there is one.

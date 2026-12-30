@@ -16,6 +16,9 @@ import (
 // A worktree or a repository outside the agent's workspace.
 var errGitWorkspaceOutside = errors.New("git: a worktree outside the workspace")
 
+// A worktree in a folder of /evs, where each folder is a repository of the network.
+var errGitWorktreeInCopy = errors.New("git: a second worktree of a folder under /evs is made in " + harnessShellFolder + ": git worktree add " + harnessShellFolder + "/<folder>")
+
 // Opens the worktree at name in workspace, a linked one with its repository, and says where worktree add, list and
 // remove may reach.
 func openGitWorkspaceWorktree(workspace *harnessWorkspace, name string) (*gitOpenedWorktree, *GitWorktreeDirectories, error) {
@@ -26,7 +29,7 @@ func openGitWorkspaceWorktree(workspace *harnessWorkspace, name string) (*gitOpe
 		if err != nil || !filepath.IsLocal(relative) {
 			return "", errGitWorkspaceOutside
 		}
-		return harnessWorkspacePath(filepath.ToSlash(relative))
+		return harnessWorktreePath(filepath.ToSlash(relative))
 	}
 	open := func(directory string) (GitFileSystem, func() error, error) {
 		held, err := nameOf(directory)
@@ -43,8 +46,18 @@ func openGitWorkspaceWorktree(workspace *harnessWorkspace, name string) (*gitOpe
 	return opened, &GitWorktreeDirectories{
 		Main: opened.mainDirectory, Own: own,
 		Resolve: func(argument string) (string, error) {
+			if held, ok := harnessShellPath(workspace, argument); ok {
+				held, err := harnessWorkspacePath(held)
+				if err != nil {
+					return "", err
+				}
+				return directoryOf(held), nil
+			}
 			if path.IsAbs(argument) || filepath.IsAbs(argument) {
 				return "", errGitWorkspaceOutside
+			}
+			if harnessInCopies(name) {
+				return "", errGitWorktreeInCopy
 			}
 			held, err := harnessWorkspacePath(path.Join(name, argument))
 			if err != nil {

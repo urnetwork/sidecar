@@ -29,6 +29,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const DaemonMethodScriptCopy = "files.script.copy"
@@ -186,6 +188,20 @@ func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (scriptCopy, e
 		}
 	}
 	return &scriptRootCopy{root: root}, nil
+}
+
+// Makes the working copy of an agent's run.
+func (self *scriptFiles) copyMade(ctx context.Context, repoId Id) (*ScriptCopyReply, error) {
+	if self.makeCopy == nil {
+		return &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: errScriptNoCopy.Error()}}, nil
+	}
+	if _, refusal, err := self.repoOf(repoId, protocol.AclAction_ACL_ACTION_WRITE); refusal != nil || err != nil {
+		return &ScriptCopyReply{Refusal: refusal}, err
+	}
+	if err := self.makeCopy(ctx, repoId); err != nil {
+		return &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: err.Error()}}, nil
+	}
+	return &ScriptCopyReply{}, nil
 }
 
 func (self *scriptFiles) isGit(repoId Id) bool {

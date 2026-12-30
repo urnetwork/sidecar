@@ -6,9 +6,10 @@
 //	whitelist  gitParseArgs before anything is opened: §13.5's commands and flags alone; anything else answers "not
 //	           supported by ur git; supported: …", writes nothing, and counts the command by name
 //	           (GitUnsupportedCounts) in the network's local state
-//	worktrees  in the agent's workspace (§7.5), counted against its cap (newGitWorkspaceFileSystem): -C <dir> names
-//	           one; with none, the workspace's root where it is a worktree, else its one worktree, else the answer
-//	           asks for -C; clone makes <dir> (the repo's id where none is named) and init takes -C's directory
+//	worktrees  in the agent's workspace (§7.5), counted against its cap (newGitWorkspaceFileSystem): -C names one or a
+//	           folder in one, and /evs/<repository> is the run's own copy of that repository (git_tool_folder.go). With
+//	           none, the workspace's root where it is a worktree, else its one clone where the run has no such copy, else
+//	           the answer names the folders that there are; clone makes one and init takes -C's directory
 //	evs        a remote's repo must be one evs_repos lists for this sidecar (held by the network's state, readable by
 //	           §8's local allow, never a repo the guard keeps from agents), through the network's evs client; a push
 //	           the agent's grants do not cover is refused by evs as any write is
@@ -44,11 +45,16 @@ import (
 
 // The tool's description and schema, fixed by the build.
 const (
-	harnessGitDescription = "Runs git in your workspace with the arguments you give, as argv: the bundled git, whose " +
-		"only remote is EVS (ur://<net>/id:<repo>, a repo evs_repos lists). It takes init, clone, status, diff, add, rm, " +
+	harnessGitDescription = "Runs git with the arguments you give, as argv. A Git repository of the network is a folder that " +
+		"it works in as it stands: -C /evs/<repository>. What you change there is yours alone until you commit and push it. " +
+		"clone <repository> makes another copy in your workspace. " + harnessGitCommandWords
+	// Where the tools don't reach the network's files by /evs.
+	harnessGitEnclaveDescription = "Runs git in your workspace with the arguments you give, as argv. clone <repository> brings a " +
+		"repository of the network there, and -C <folder> names its folder. " + harnessGitCommandWords
+	harnessGitCommandWords = "It takes init, clone, status, diff, add, rm, " +
 		"mv, commit, log, show, branch, switch, checkout, restore, reset, merge, fetch, pull, push, stash, tag, grep " +
-		"and worktree (add, list, remove) with their usual flags; anything else answers what is supported. Name a worktree " +
-		"with -C <dir>. No pager and no color; output past 256 KiB is cut."
+		"and worktree (add, list, remove) with their usual flags; anything else answers what is supported. " +
+		"No pager and no color; output past 256 KiB is cut."
 	harnessGitSchema = `{"type":"object","properties":{"args":{"type":"array","items":{"type":"string"},` +
 		`"description":"git's arguments after git, as argv: [\"status\", \"-s\"]"}},"required":["args"],"additionalProperties":false}`
 )
@@ -63,27 +69,55 @@ var (
 	errGitToolWhichWorktree = errors.New("fatal: not a git repository: name the worktree with -C <dir>, or clone one first")
 )
 
-// errGitToolWhichWorktree with the worktrees of the workspace.
+// errGitToolWhichWorktree with the folders that git works in, as the call writes them.
 type gitWhichWorktreeError struct {
-	worktrees []string
-	// The repositories that the call could clone, where there is no worktree, and the folders of all there are, where none can
-	// be cloned.
+	// A folder that git can't go to, "" where there is only no repository in the one that it runs in.
+	folder string
+	// The clones in the workspace, the Git repositories of the network, and, where there is none of either, all its folders.
+	clones  []string
 	repos   []string
 	folders []string
+	// The call that works, without its folder: "git" and "status".
+	program string
+	command string
 }
 
 func (self *gitWhichWorktreeError) Error() string {
+	text := "fatal: not a git repository"
+	if self.folder != "" {
+		text = "fatal: cannot change to '" + HarnessSanitizeLine(self.folder) + "': No such file or directory"
+	}
+	said := func(one string, many string, names []string) string {
+		if len(names) == 1 {
+			return one + harnessPlainNames(names)
+		}
+		return many + harnessPlainNames(names)
+	}
+	held := []string{}
+	if len(self.clones) != 0 {
+		held = append(held, said("your clone is ", "your clones are ", self.clones))
+	}
+	if len(self.repos) != 0 {
+		held = append(held, said("your person's Git repository is ", "your person's Git repositories are ", self.repos))
+	}
 	switch {
-	case 0 < len(self.worktrees):
-		return "fatal: not a git repository: name the worktree with -C, which is one of " + harnessPlainNames(self.worktrees)
-	case 0 < len(self.repos):
-		return "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are " +
-			harnessPlainNames(self.repos)
-	case 0 < len(self.folders):
-		return "fatal: not a git repository, and the workspace holds none. Your person's files are in no Git repository: read and write them in " +
-			harnessPlainNames(self.folders)
+	case len(held) != 0:
+		listed := strings.Join(held, ", and ")
+		return text + ". " + strings.ToUpper(listed[:1]) + listed[1:] + ": " + self.program + " -C " + gitWord(slices.Concat(self.clones, self.repos)[0]) + " " + self.command
+	case len(self.folders) != 0:
+		return text + ". Your person's files are in no Git repository: read and write them in " + harnessPlainNames(self.folders)
+	case self.folder != "":
+		return text
 	}
 	return errGitToolWhichWorktree.Error()
+}
+
+// A word of a command as a shell and a person read it: in quotation marks where it holds more than a name does.
+func gitWord(word string) string {
+	if gitNoteName(word) == word {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
@@ -184,10 +218,14 @@ func (self *GitTool) Description() string {
 	if self.jj {
 		return harnessJjDescription
 	}
-	if hosts, _ := self.outside(); hosts != nil {
-		return harnessGitDescription + gitHostToolDescription
+	description := harnessGitDescription
+	if self.harness != nil && self.harness.profile() == HarnessProfileEnclave {
+		description = harnessGitEnclaveDescription
 	}
-	return harnessGitDescription
+	if hosts, _ := self.outside(); hosts != nil {
+		return description + gitHostToolDescription
+	}
+	return description
 }
 
 // See HarnessTool.
@@ -326,39 +364,51 @@ func gitCloneDirectory(args []string) string {
 	return ""
 }
 
-// The worktree a command runs in, a workspace path ("." for its root): see the file header's worktrees row.
-func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedArgs) (string, error) {
+// The worktree a command runs in, a workspace path ("." for its root), and the folder of it that the command runs in: see
+// the file header's worktrees row.
+func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedArgs) (worktree string, prefix string, err error) {
+	if place, ok := harnessCopyPlace(parsed.Dir); ok && parsed.Command != "clone" {
+		return harnessCopyFolder(place.RepoId), place.Path, nil
+	}
 	target := parsed.Dir
 	if parsed.Command == "clone" {
 		target = path.Join(target, gitCloneDirectory(parsed.Args))
 	}
 	held, err := harnessWorkspacePath(target)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if parsed.Command == "clone" || parsed.Command == "init" || parsed.Dir != "" {
-		return held, nil
+	if parsed.Command == "clone" || parsed.Command == "init" {
+		return held, "", nil
 	}
-	if gitWorkspaceHasMetadata(workspace, held) {
-		return held, nil
+	for above := held; ; above = path.Dir(above) {
+		if gitWorkspaceHasMetadata(workspace, above) {
+			if above == held {
+				return above, "", nil
+			}
+			return above, strings.TrimPrefix(held, strings.TrimPrefix(above+"/", "./")), nil
+		}
+		if above == "." {
+			break
+		}
+	}
+	if parsed.Dir != "" {
+		return held, "", nil
 	}
 	entries, _, err := workspace.ReadDir(held)
 	if err != nil {
-		return "", errGitToolWhichWorktree
+		return "", "", errGitToolWhichWorktree
 	}
 	worktrees := []string{}
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		if gitWorkspaceHasMetadata(workspace, entry.Name()) {
+		if entry.IsDir() && gitWorkspaceHasMetadata(workspace, entry.Name()) {
 			worktrees = append(worktrees, entry.Name())
 		}
 	}
-	if len(worktrees) != 1 {
-		return "", &gitWhichWorktreeError{worktrees: worktrees}
+	if len(worktrees) != 1 || len(harnessCopiesOf(workspace)) != 0 {
+		return "", "", &gitWhichWorktreeError{}
 	}
-	return worktrees[0], nil
+	return worktrees[0], "", nil
 }
 
 // Where this device keeps the store of a remote's repo (git_store.go), for what the Harness itself reads of a worktree:
@@ -447,7 +497,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	argv, err := self.argv(call, args)
 	if err != nil {
 		if self.harness != nil && self.harness.network != nil {
-			err = harnessDesignCheckedError(self.harness.network, err)
+			err = harnessDesignCheckedError(self.harness.network, self.whichWorktree(ctx, call, args, err))
 		}
 		return nil, err
 	}
@@ -471,14 +521,24 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if workspace == nil {
 		return nil, errGitToolNoWorkspace
 	}
-	worktree, err := self.worktreeOf(workspace, parsed)
-	if which := (*gitWhichWorktreeError)(nil); self.harness != nil && errors.As(err, &which) && len(which.worktrees) == 0 {
-		if which.repos = harnessClonableRepoNames(ctx, self.harness.network, self.harness.clock.Now()); len(which.repos) == 0 {
-			which.folders = harnessEvsFolders(ctx, self.harness)
-		}
-	}
+	worktree, prefix, err := self.worktreeOf(workspace, parsed)
 	if err != nil {
-		return nil, err
+		return nil, self.whichWorktree(ctx, call, args, err)
+	}
+	dir, root := worktree, ""
+	copied, isCopy := harnessCopyPlace(worktree)
+	if isCopy {
+		workspace = harnessCopiesWorkspace(call)
+		dir = harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()).Path(copied.RepoId, "")
+		root = dir
+		if harnessRepoMode(ctx, self.harness.network, copied.RepoId) == scriptRefModeFile {
+			return self.filesAnswer(ctx, call, copied.RepoId, prefix, parsed)
+		}
+		if err := self.makeCopy(ctx, call, copied.RepoId); err != nil {
+			return nil, fmt.Errorf("%s couldn't be copied for your changes: %w", dir, err)
+		}
+	} else if harnessShellHolds(workspace) {
+		root = harnessScriptPath(worktree)
 	}
 	opened, worktrees, err := openGitWorkspaceWorktree(workspace, worktree)
 	if err != nil {
@@ -492,8 +552,16 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			activity.publish(call)
 		}
 	}()
+	if prefix != "" {
+		if info, err := fileSystem.Lstat(prefix); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("fatal: cannot change to '%s': No such file or directory", path.Join(dir, prefix))
+		}
+		if parsed.jj {
+			return nil, refusalSaying(errGitToolFolder, "ur jj takes its paths from the top of "+dir+": ur jj -C "+dir)
+		}
+	}
 	run := call.Run()
-	if gitWorktreeUntrusted(fileSystem) {
+	if gitWorktreeUntrusted(fileSystem) && (!isCopy || parsed.Command != "status" && parsed.Command != "remote") {
 		// what an untrusted push brought into this worktree is read in a tainted run alone
 		if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
 			return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
@@ -542,14 +610,16 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
 		fileSystem = activity
 	}
-	cloned := (*gitCloned)(nil)
+	cloned, unsaid := (*gitCloned)(nil), &gitUnsaid{}
 	result := GitRun(ctx, &GitRunArgs{
 		cloned: func(made *gitCloned) { cloned = made },
+		added:  func(repository *GitRepository, paths []string) { unsaid.added(ctx, repository, paths) },
 		observedBranch: func(repository *GitRepository, commit *GitCommitResult, push *GitPushResult) {
 			call.run.noteProgramGit(repository, commit, push)
 			call.wrotePushed(ctx, repository, push)
+			unsaid.published(ctx, repository, commit, push)
 		},
-		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
+		FileSystem: fileSystem, Dir: dir, Prefix: prefix, Root: root, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
 		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
@@ -567,8 +637,14 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, run.checkedText)
 	// ours, after all that is git's
 	notes := self.cloneNote(ctx, workspace, worktree, cloned)
-	if result.ExitCode == 0 {
-		notes += self.placeNote(parsed)
+	if result.ExitCode == 0 && !parsed.jj {
+		notes += unsaid.line
+		if !isCopy {
+			notes += self.placeNote(parsed, worktree)
+		}
+		if parsed.Command == "status" {
+			notes += self.besideNote(ctx, workspace, worktree)
+		}
 	}
 	if personWanted {
 		notes += gitHostPersonWantedText
@@ -607,12 +683,17 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 	}
 	succeeded = result.ExitCode == 0
+	return gitToolAnswer(ctx, result.ExitCode, stdout, stderr, notes, details, trust), nil
+}
+
+// A command's answer, notes being what is ours. A script reads git's output as a program's: its errors and what is ours
+// apart, and its end as its status.
+func gitToolAnswer(ctx context.Context, exitCode int, stdout string, stderr string, notes string, details []byte, trust string) *HarnessToolResult {
 	if HarnessScriptFolder(ctx) != "" {
-		// a script reads git's output as a program's: its errors and what is ours apart, and its end as its status
-		return &HarnessToolResult{Text: stdout, diagnostics: stderr + notes, Details: details, Trust: trust}, nil
+		return &HarnessToolResult{Text: stdout, diagnostics: stderr + notes, Details: details, Trust: trust}
 	}
-	if result.ExitCode != 0 {
-		stderr += fmt.Sprintf("exit status %d\n", result.ExitCode)
+	if exitCode != 0 {
+		stderr += fmt.Sprintf("exit status %d\n", exitCode)
 	}
-	return &HarnessToolResult{Text: stdout + stderr + notes, Details: details, Trust: trust}, nil
+	return &HarnessToolResult{Text: stdout + stderr + notes, Details: details, Trust: trust}
 }

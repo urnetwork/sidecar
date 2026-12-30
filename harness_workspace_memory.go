@@ -280,6 +280,9 @@ func (self *harnessMemoryWorkspace) ReadDir(name string) ([]fs.DirEntry, string,
 		return nil, "", err
 	}
 	entries, err := self.readDir(held)
+	if held == "." {
+		entries = slices.DeleteFunc(entries, func(entry fs.DirEntry) bool { return harnessInCopies(entry.Name()) })
+	}
 	return entries, held, err
 }
 

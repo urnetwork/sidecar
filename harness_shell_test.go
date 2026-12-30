@@ -255,7 +255,7 @@ func TestShellFolderIsTheWorkspaceOfEachTool(t *testing.T) {
 	made := world.router.made()
 	for id, want := range map[string]string{
 		"write": "Successfully wrote", "edit": "Successfully", "read": "shade\nlamp", "ls": "a.txt", "root": "lamp/", "grep": "shade",
-		"commit": "(root-commit)", "log": " first", "inner": "git -C lamp, with paths from there", "git": "only git writes", "out": "a .. component",
+		"commit": "(root-commit)", "log": " first", "inner": "fatal: cannot change to 'lamp/src': No such file or directory", "git": "only git writes", "out": "a .. component",
 	} {
 		if text := testHarnessAskToolText(t, made[len(made)-1], id); !strings.Contains(text, want) {
 			t.Errorf("%s answered %q, not %q", id, text, want)
@@ -331,11 +331,11 @@ func TestShellGitCommitsInNoOtherProject(t *testing.T) {
 	harnessPromptIdle(t, agent, "commit it")
 	harnessAwaitIdle(t, agent)
 	made := world.router.made()
-	if text := testHarnessAskToolText(t, made[len(made)-1], "other"); !strings.Contains(text, `"exit_code":1`) || !strings.Contains(text, "/evs/house is a repository of files, and git doesn't run on it here") || strings.Contains(text, "(root-commit)") {
+	if text := testHarnessAskToolText(t, made[len(made)-1], "other"); !strings.Contains(text, `"exit_code":0`) || !strings.Contains(text, "/evs/house saves each file as it is written, so nothing is left to commit") || strings.Contains(text, "(root-commit)") {
 		t.Errorf("git from the folder of files: %s", text)
 	}
-	// the first commit there is
-	if text := testHarnessAskToolText(t, made[len(made)-1], "own"); !strings.Contains(text, `"exit_code":0`) || !strings.Contains(text, "(root-commit)") || !strings.Contains(text, "first") {
-		t.Errorf("git from the clone's own repository: %s", text)
+	// the run's own copy of the clone's repository has none of the clone's files
+	if text := testHarnessAskToolText(t, made[len(made)-1], "own"); !strings.Contains(text, `"exit_code":1`) || !strings.Contains(text, "nothing to commit") || strings.Contains(text, "a.txt") {
+		t.Errorf("git from the folder of the clone's repository: %s", text)
 	}
 }

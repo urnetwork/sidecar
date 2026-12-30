@@ -85,9 +85,9 @@ var gitArgsHints = map[string]string{
 
 // The whitelist: see the file header.
 var gitArgsCommands = map[string]*gitArgsCommand{
-	"init": {usage: []string{"init [ur://<net>/id:<repo> | ur://<net>]"}, noOps: []string{"-q", "--quiet"}},
+	"init": {usage: []string{"init [<folder>]"}, noOps: []string{"-q", "--quiet"}},
 	"clone": {
-		usage: []string{"clone ur://<net>/id:<repo> [<dir>] [--branch <branch>] [--sparse <prefix>]"},
+		usage: []string{"clone <repository> [<folder>] [--branch <branch>] [--sparse <prefix>]"},
 		flags: []gitArgsFlag{{names: []string{"--branch", "-b"}, value: true}, {names: []string{"--sparse"}, value: true}},
 		noOps: gitArgsSaid, passed: gitArgsHistory,
 	},

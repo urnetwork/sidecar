@@ -5,8 +5,8 @@
 // package can't import: a build that links it has the tool, by RegisterHarnessShell.
 //
 //	files     /evs/<name>, each repository that the agent's own file tools may read or write, under the same guard and
-//	          grants, and /tmp, which is the agent's workspace and in no EVS (harness_shell_workspace.go). A Git repository is
-//	          read here and changed in a clone there, with git
+//	          grants, and /tmp, which is the agent's workspace and in no EVS (harness_shell_workspace.go). A Git repository's
+//	          files are changed there too, and stay with the run until its git commit and git push (harness_copies.go)
 //	commands  bash's and Unix's own, and those of the ur tool by their names, each a call of its typed tool with that tool's
 //	          tier, checks, gate and record of taint
 //	waits     a command that the person has to allow parks as any call does (§34.6), and the script ends there: what came
@@ -39,7 +39,7 @@ const harnessShellDescription = "Runs a bash script inside sidecar, over the net
 	"It is the cheapest and fastest way to look through your person's files or change them: one script does many steps in one call. " +
 	"It has bash's own language, the usual Unix commands (ls, cat, grep, find, sed, awk, sort, jq, tar and more) and ur's commands by name, and starts no " +
 	"program. A change under /evs is saved when its command ends; between buffer and sync, all of them are saved together. " +
-	"A Git repository is read there and changed in a clone, with git. The script stops at the first command that your person has to allow."
+	"git works in the folder of a Git repository as it stands, and what you change there is yours alone until you commit and push it. The script stops at the first command that your person has to allow."
 
 var harnessShellSchema = []byte(`{"type":"object","properties":{` +
 	`"command":{"type":"string","minLength":1,"description":"The script, as after bash -c."}},` +
@@ -156,6 +156,19 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	agentId := call.AgentId()
 	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
+	if !harnessCopyAway(call) {
+		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
+			copied, err := harnessCopyOf(harnessCallContext(ctx, call), self.harness.network, repoId)
+			if err != nil || copied == nil {
+				return nil, err
+			}
+			return copied, nil
+		}
+		files.makeCopy = func(ctx context.Context, repoId Id) error {
+			return harnessMakeCopy(harnessCallContext(ctx, call), call, repoId)
+		}
+		files.firstUnpushed = call.run.copiesTold.first
+	}
 	if named, ok := self.harness.network.(harnessNamedNetwork); ok {
 		names, err := named.repoNames(ctx)
 		if err != nil {
@@ -281,6 +294,9 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 	case DaemonMethodScriptSave:
 		in := &ScriptSaveParams{}
 		reply, err = serve(in, func() (any, error) { return self.save(ctx, in) })
+	case DaemonMethodScriptCopy:
+		in := &ScriptCopyParams{}
+		reply, err = serve(in, func() (any, error) { return self.copyMade(ctx, in.RepoId) })
 	default:
 		return errScriptParams
 	}

@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,11 @@ func newTestReportWorld(t *testing.T) *testReportWorld {
 					return nil, errHarnessEvsUnavailable
 				}
 				return evsOf(ctx, call, remote)
+			}
+			// its commits are this client's, which pushes them
+			tool.clientOf = func() *Id {
+				clientId := writer.test.client.args.Identity().ClientId
+				return &clientId
 			}
 		}
 		return tool, err
@@ -191,5 +197,32 @@ func TestReportIsNotRefusedForWhatCannotBeKnown(t *testing.T) {
 	call.agent.workspace.WriteFile("made/inner/a.txt", []byte("one"))
 	if isKnown, failure := call.agent.fileClaim(call.agent.workspace, "made/inner/a.txt", ""); !isKnown || failure != "" {
 		t.Errorf("a file of a folder that a script moved: %v, %q", isKnown, failure)
+	}
+}
+
+// A report that says which command it ran is held against scripts and git as well as against bash. Right work was done over
+// again for a command that a script had run.
+func TestReportOfACommandThatRanHolds(t *testing.T) {
+	world := newTestReportWorld(t)
+	finds := func(report string) string {
+		return strings.Join(world.agent.reportFinding(t.Context(), world.agent.checkingWorkspace(), report, "").failures, "; ")
+	}
+	world.agent.written.noteRan(&harnessCallResult{builtIn: true, executed: &HarnessPiToolCall{Name: HarnessToolUrBash,
+		Arguments: json.RawMessage(`{"command":"cd /evs/lantern && git -C src status -s\nur mail list | grep -c 'from Ines'; wc -l a.txt"}`)}})
+	world.agent.written.noteRan(&harnessCallResult{builtIn: true, executed: &HarnessPiToolCall{Name: HarnessToolGit, Arguments: json.RawMessage(`{"args":["-C","/evs/lantern","push"]}`)}})
+	for _, command := range []string{"git status", "git status -s", "git push", "git -C /evs/lantern push", "mail list | grep -c \"from Ines\"", "ur mail list", "wc -l a.txt"} {
+		if found := finds("I ran `" + command + "`."); found != "" {
+			t.Errorf("%s: %s", command, found)
+		}
+	}
+	for _, command := range []string{"git commit", "git push --force", "wc -l b.txt", "status git", "git status; go test"} {
+		if found := finds("I ran `" + command + "`."); found != "no recorded execution of "+command {
+			t.Errorf("%s: %q", command, found)
+		}
+	}
+	// what another tool ran nothing here can tell
+	world.agent.written.noteRan(&harnessCallResult{executed: &HarnessPiToolCall{Name: "deploy"}})
+	if found := finds("I ran `go test`."); found != "" {
+		t.Error(found)
 	}
 }

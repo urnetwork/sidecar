@@ -14,9 +14,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The names of the repositories that a call could clone, git's own and those of which this device can't tell yet who writes
-// them.
-func harnessClonableRepoNames(ctx context.Context, network harnessDesignNetwork, now time.Time) []string {
+// How many repositories that this device hasn't opened yet an answer asks who writes them.
+const harnessAskedRepoCount = 6
+
+// The folders of the Git repositories that a call may read, and of those that have no commit yet.
+func harnessGitFolders(ctx context.Context, network harnessDesignNetwork, now time.Time) []string {
 	names, kinds := []string{}, map[Id]protocol.RepoKind{}
 	if network == nil {
 		return names
@@ -31,11 +33,15 @@ func harnessClonableRepoNames(ctx context.Context, network harnessDesignNetwork,
 	if len(kinds) == 0 {
 		return names
 	}
-	remotes := network.EvsRepoRemotes(kinds)
+	remotes, askedCount := network.EvsRepoRemotes(kinds), 0
 	for _, repoId := range repoIds {
 		mode := remotes[repoId].RefMode
+		if mode == "" && kinds[repoId] == protocol.RepoKind_REPO_KIND_GENERAL && askedCount < harnessAskedRepoCount {
+			askedCount += 1
+			mode = harnessRepoMode(ctx, network, repoId)
+		}
 		if mode == scriptRefModeGit || mode == "" && kinds[repoId] == protocol.RepoKind_REPO_KIND_GENERAL {
-			names = append(names, places.Repo(repoId))
+			names = append(names, places.Path(repoId, ""))
 		}
 	}
 	return names

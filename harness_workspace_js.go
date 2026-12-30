@@ -138,6 +138,15 @@ func (self *harnessMemoryWorkspace) followFolder(string) error { return nil }
 func (self *harnessMemoryWorkspace) again() (*harnessMemoryWorkspace, error) { return nil, nil }
 
 // A page's writer gets no copy of its parent's clones (harness_child_branch_js.go).
+func (self *harnessMemoryWorkspace) copyNames() []string {
+	entries, _ := self.readDir(harnessCopiesFolder)
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
 func (self *harnessMemoryWorkspace) holdsClone() (bool, error) {
 	return false, nil
 }

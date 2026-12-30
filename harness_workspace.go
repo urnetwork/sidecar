@@ -32,6 +32,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -239,7 +240,7 @@ func (self *harnessWorkspace) holdsClone() (bool, error) {
 		return false, err
 	}
 	cloned := false
-	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(self.wholeFS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// a folder gone since the listing holds nothing
 			if errors.Is(err, fs.ErrNotExist) {
@@ -426,13 +427,56 @@ func (self *harnessWorkspace) ReadDir(name string) ([]fs.DirEntry, string, error
 	return entries, held, harnessWorkspaceError(err)
 }
 
-// The workspace as a file system to walk, its root's view: links that resolve outside are refused there.
+// The workspace as a file system to walk, its root's view: links that resolve outside are refused there. The working
+// copies of /evs aren't in it: what they hold is the network's, and its tools find it there (harness_copies.go).
 func (self *harnessWorkspace) walkFS() fs.FS {
+	if self.container != nil {
+		return self.container
+	}
+	return harnessListedFS{self.root.FS()}
+}
+
+// All that the workspace holds, the working copies too.
+func (self *harnessWorkspace) wholeFS() fs.FS {
 	if self.container != nil {
 		return self.container
 	}
 	return self.root.FS()
 }
+
+// The names in the folder of the working copies.
+func (self *harnessWorkspace) copyNames() []string {
+	if self.container != nil || self.usable() != nil {
+		return nil
+	}
+	entries, _ := fs.ReadDir(self.root.FS(), harnessCopiesFolder)
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+// A workspace's root without the working copies. A walk of it asks for no more than is here, and opens nothing for it.
+type harnessListedFS struct {
+	fs.FS
+}
+
+func (self harnessListedFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(self.FS, name)
+	if name == "." {
+		entries = slices.DeleteFunc(entries, func(entry fs.DirEntry) bool { return harnessInCopies(entry.Name()) })
+	}
+	return entries, err
+}
+
+func (self harnessListedFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(self.FS, name) }
+
+func (self harnessListedFS) Lstat(name string) (fs.FileInfo, error) { return fs.Lstat(self.FS, name) }
+
+func (self harnessListedFS) ReadLink(name string) (string, error) { return fs.ReadLink(self.FS, name) }
+
+func (self harnessListedFS) ReadFile(name string) ([]byte, error) { return fs.ReadFile(self.FS, name) }
 
 // Restore the absence of a file created by a slice or a child whose work is
 // undone. Its canonical name is still held under the mutation lock.

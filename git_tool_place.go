@@ -19,13 +19,13 @@ import (
 // A clone of a repository whose files are saved as they are written, which Git has none of.
 var errGitToolFiles = errors.New("a repository of files has no clone")
 
-// The call's argv, with the repository that it names as its address, or as the folder of its clone (git_tool_folder.go).
+// The call's argv, with the repository that it names as its address, or as the folder that git runs in (git_tool_folder.go).
 func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	argv, err := gitToolArgv(args)
 	if err != nil || self.harness == nil || self.harness.network == nil || self.harness.network.Identity() == nil {
 		return argv, err
 	}
-	if argv, err = self.inClone(call, argv); err != nil || self.jj {
+	if argv, err = self.inFolder(call, argv); err != nil || self.jj {
 		return argv, err
 	}
 	if _, err := gitParseArgs(argv); errors.As(err, new(*GitUnsupportedError)) {
@@ -49,13 +49,22 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	if command == "init" && errors.Is(err, ErrRepoNameUnknown) {
 		return nil, ErrGitInitNeedsPerson
 	}
+	if elsewhere := (*EvsPlaceNetworkError)(nil); command == "clone" && errors.As(err, &elsewhere) && elsewhere.Own != "" {
+		text := "nothing was cloned: no network here is called " + harnessListedNames([]string{elsewhere.Given})
+		if elsewhere.Here != "" {
+			text += ". " + elsewhere.Here + " is cloned by its name: git clone " + gitWord(strings.TrimPrefix(elsewhere.Here, evsPlaceRoot+"/"))
+		} else if repos := harnessGitFolders(context.Background(), network, self.harness.clock.Now()); len(repos) != 0 {
+			text += ". There " + evsAre(repos) + ", where git works as it stands"
+		}
+		return nil, refusalSaying(elsewhere, text)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if kind, readable := places.kinds()[repoId]; command == "clone" && readable && EvsRepoKindHasRemote(kind) {
 		if remote := network.EvsRepoRemotes(map[Id]protocol.RepoKind{repoId: kind})[repoId]; remote.RefMode == scriptRefModeFile {
 			folder := places.Path(repoId, "")
-			return nil, refusalSaying(errGitToolFiles, folder+" is a repository of files and has no clone: read and write its files as "+folder+"/<path>")
+			return nil, refusalSaying(errGitToolFiles, "nothing was cloned: "+folder+" is a repository of files, which are read and written there as they stand")
 		}
 	}
 	if remote, err := ParseGitRemoteUrl(argv[at]); err == nil && !strings.HasPrefix(remote.Network, "<") {

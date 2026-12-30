@@ -294,7 +294,33 @@ func (self *harnessAgent) threadsScans(ctx context.Context) []*ThreadScanResult 
 			scans = append(scans, scan)
 		}
 	}
+	// the run's own copies of the network's repositories, which are in no folder that it sees
+	copies := harnessCopiesOf(workspace)
+	if self.harness.network == nil || len(copies) == 0 {
+		return scans
+	}
+	places := harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now())
+	for _, repoId := range copies {
+		scan := self.threadsScan(ctx, filepath.Join(workspace.HostPath(), filepath.FromSlash(harnessCopyFolder(repoId))), known)
+		if scan == nil {
+			continue
+		}
+		for _, finding := range scan.Findings {
+			finding.Title = threadTextCut(places.Path(repoId, "")+", "+finding.Title, store.Settings().TitleMaxCharCount)
+		}
+		scans = append(scans, scan)
+	}
 	return scans
+}
+
+// Whether a finding is of the run's own copy of a repository.
+func (self *harnessAgent) isOfCopy(finding *Thread) bool {
+	workspace := self.workspace
+	if workspace == nil || workspace.HostPath() == "" {
+		return false
+	}
+	held, err := filepath.Rel(workspace.HostPath(), finding.Where.Repository)
+	return err == nil && harnessInCopies(filepath.ToSlash(held))
 }
 
 // One repository's scan against the tips of the threads known of it; nil where there is nothing there to read.
@@ -346,7 +372,12 @@ func (self *harnessAgent) threadsUnfiled(ctx context.Context, gathered *harnessT
 			if finding.Unverified || accounted[finding.Key()] || left[finding.Key()] {
 				continue
 			}
-			named = append(named, harnessThreadNamed(finding))
+			if !self.isOfCopy(finding) {
+				named = append(named, harnessThreadNamed(finding))
+			} else if !self.run.copiesTold.isTold() {
+				// else the check of its work told it already (harness_copies_unpushed.go)
+				named = append(named, finding.Title)
+			}
 		}
 	}
 	prose, asks := 0, 0

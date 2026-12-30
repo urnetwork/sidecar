@@ -84,7 +84,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 				}
 				return ErrorOf(reply.Refusal)
 			},
-			Say:  func(text string) { fmt.Fprintf(stderr, "bash: %s\n", text) },
+			Say: func(text string) { fmt.Fprintf(stderr, "[sidecar] %s\n", text) },
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},

@@ -111,6 +111,7 @@ func TestHarnessWriteAndEditTakeAPathOfTheNetwork(t *testing.T) {
 func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 	world := newHarnessPlaceWriteTestWorld(t)
 	answers := world.calls(t,
+		// without git nothing would publish the copy that it changes
 		[3]string{"git", "edit", `{"path":"/evs/lantern/config.json","edits":[{"oldText":"{}","newText":"{\"off\":45}"}]}`},
 		[3]string{"gone", "edit", `{"path":"/evs/workshop/contacts.md","edits":[{"oldText":"a","newText":"b"}]}`},
 		[3]string{"other", "edit", `{"path":"/evs/workshop/contact.md","edits":[{"oldText":"Mill Lane","newText":"b"}]}`},
@@ -120,7 +121,7 @@ func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 		[3]string{"slash", "write", `{"path":"/evs/workshop/drafts/","content":"b"}`},
 		[3]string{"none", "write", `{"path":"/evs/zebra/contact.md","content":"b"}`})
 	for id, want := range map[string]string{
-		"git":    "/evs/lantern/config.json is in a Git repository, whose files are changed in a clone: git clone lantern, then edit config.json in its folder, git commit and git push",
+		"git":    errHarnessCopyNoGit.Error(),
 		"gone":   `the nearest is "/evs/workshop/contact.md"`,
 		"other":  "Nothing was changed: /evs/workshop/contact.md has no text like oldText",
 		"folder": "the path is a folder",
@@ -149,7 +150,7 @@ func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 }
 
 // SKL-19. Whether Git writes a repository is told by the first look at it. A file of one that nobody had looked at yet was
-// published with a commit of its own, where any other is refused with the clone to change it in.
+// published with a commit of its own, where any other is changed in the run's copy, or refused to an agent without git.
 func TestHarnessWriteKnowsAGitRepositoryBeforeItWrites(t *testing.T) {
 	for name, call := range map[string][3]string{
 		"edit":  {"c", "edit", `{"path":"/evs/lantern/config.json","edits":[{"oldText":"{}","newText":"{\"off\":45}"}]}`},
@@ -162,13 +163,13 @@ func TestHarnessWriteKnowsAGitRepositoryBeforeItWrites(t *testing.T) {
 			remotes := known(kinds)
 			lantern.stateLock.Lock()
 			defer lantern.stateLock.Unlock()
-			if remote, ok := remotes[world.gits]; ok && len(lantern.reads)+lantern.histories == 0 {
+			if remote, ok := remotes[world.gits]; ok && len(lantern.reads)+lantern.histories+lantern.lists == 0 {
 				remote.RefMode = ""
 				remotes[world.gits] = remote
 			}
 			return remotes
 		}
-		if answer := world.calls(t, call)["c"]; !strings.Contains(answer, "is in a Git repository, whose files are changed in a clone") || len(lantern.written()) != 0 {
+		if answer := world.calls(t, call)["c"]; !strings.Contains(answer, errHarnessCopyNoGit.Error()) || len(lantern.written()) != 0 {
 			t.Errorf("%s: %s, with %d writes", name, answer, len(lantern.written()))
 		}
 	}

@@ -197,6 +197,8 @@ type scriptFiles struct {
 	// repository's, nil for none, and makes it.
 	agentCopy func(ctx context.Context, repoId Id) (scriptCopy, error)
 	makeCopy  func(ctx context.Context, repoId Id) error
+	// Whether a change is the first of the agent's run in a repository's working copy.
+	firstUnpushed func(repoId Id) bool
 }
 
 const scriptReads = protocol.AclAction_ACL_ACTION_READ
@@ -470,7 +472,20 @@ func (self *scriptFiles) save(ctx context.Context, params *ScriptSaveParams) (*S
 			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptUncopied}}, nil
 		}
 		defer copied.Close()
-		return scriptCopySave(copied, params.Changes)
+		if self.agentCopy == nil {
+			return scriptCopySave(copied, params.Changes)
+		}
+		for _, change := range params.Changes {
+			// others read it as soon as it is pushed
+			if err := self.sharedRefusal(params.RepoId, change); err != nil {
+				return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: err.Error()}}, nil
+			}
+		}
+		reply, err := scriptCopySave(copied, params.Changes)
+		if err == nil && reply.Refusal == nil {
+			reply.Untold = self.firstUnpushed(params.RepoId)
+		}
+		return reply, err
 	}
 	writes := []*EvsPathWrite{}
 	for _, change := range params.Changes {
