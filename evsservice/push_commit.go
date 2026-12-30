@@ -146,6 +146,7 @@ func (self *pushAttempt) commit() (*pushOutcome, bool) {
 			self.engine.metrics.alarms.Add(1, "push_head_rule")
 			return self.unavailable(), false
 		default:
+			self.engine.log.Infof("[evs] push head write: repo %s ref %s: %v", sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId), err)
 			return self.unknown(), false
 		}
 	}
