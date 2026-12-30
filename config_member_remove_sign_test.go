@@ -24,7 +24,7 @@ import (
 // another one, which signs nothing until it was shown too, and an entry about somebody else changes nothing.
 func TestSignMemberRevokeSignsOnlyThePlanThatWasShown(t *testing.T) {
 	net, member, _, _ := newTestConfigMemberRemoveNet(t)
-	sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
+	sidecar, authority, deltaApi, _ := newTestMemberRemover(t, net)
 	ctx := context.Background()
 	shown := testMemberRevokePlanId(t, sidecar, member)
 
@@ -54,7 +54,7 @@ func TestSignMemberRevokeSignsOnlyThePlanThatWasShown(t *testing.T) {
 func TestSignMemberRevokeBesideAnotherAdminsRemoval(t *testing.T) {
 	team := newTestConfigTeam(t)
 	member, _ := team.consentedMember("leaving too")
-	sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, team.testConfigNet)
+	sidecar, authority, deltaApi, _ := newTestMemberRemover(t, team.testConfigNet)
 	ctx := context.Background()
 	shownAdmin, shownMember := testMemberRevokePlanId(t, sidecar, team.adminC.memberId), testMemberRevokePlanId(t, sidecar, member)
 
@@ -85,7 +85,7 @@ func TestSignMemberRevokeBesideAnotherAdminsRemoval(t *testing.T) {
 // revoked, then track the position.
 func TestSignMemberRevokePostsOneMemberRevoke(t *testing.T) {
 	net, member, first, _ := newTestConfigMemberRemoveNet(t)
-	sidecar, authority, deltaApi, effects := newTestMemberRemoveSidecar(t, net)
+	sidecar, authority, deltaApi, effects := newTestMemberRemover(t, net)
 	ctx := context.Background()
 	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
 		if _, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), origin, nil); !errors.Is(err, ErrSidecarActMode) {
@@ -146,7 +146,7 @@ func TestSignMemberRevokePostsOneMemberRevoke(t *testing.T) {
 func TestSignMemberRevokeAtK2WaitsForItsCompletion(t *testing.T) {
 	team := newTestConfigTeam(t)
 	member := team.adminC.memberId
-	sidecar, authority, deltaApi, effects := newTestMemberRemoveSidecar(t, team.testConfigNet)
+	sidecar, authority, deltaApi, effects := newTestMemberRemover(t, team.testConfigNet)
 	ctx := context.Background()
 	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil)
 	if err != nil {

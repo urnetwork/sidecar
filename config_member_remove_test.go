@@ -193,6 +193,17 @@ func newTestMemberRemoveSidecar(t *testing.T, net *testConfigNet) (*Sidecar, *te
 	return sidecar, authority, deltaApi, effects
 }
 
+// newTestMemberRemoveSidecar's as the Owner's own device, which signs a removal: one that its person agreed to
+// (DESIGN-COMPUTE §16.6).
+func newTestMemberRemover(t *testing.T, net *testConfigNet) (*Sidecar, *testMemberRemoveAuthority, *testDeltaApi, *revokeTestEffects) {
+	t.Helper()
+	sidecar, authority, deltaApi, effects := newTestMemberRemoveSidecar(t, net)
+	sidecar.stateLock.Lock()
+	defer sidecar.stateLock.Unlock()
+	sidecar.identity.SidecarId = net.owner.sidecarId
+	return sidecar, authority, deltaApi, effects
+}
+
 // The id of the plan that a person is shown now.
 func testMemberRevokePlanId(t *testing.T, sidecar *Sidecar, memberId Id) string {
 	t.Helper()
