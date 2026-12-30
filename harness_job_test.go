@@ -21,6 +21,8 @@ func testHarnessJobWorld(t *testing.T, tool HarnessTool, limit int) (*harnessTes
 	t.Helper()
 	settings := DefaultHarnessSettings()
 	settings.JobConcurrentCount = limit
+	// a call sent to the background is a job at once here, a read's among them
+	settings.JobReadForegroundLimit = 0
 	specs := map[string]*HarnessToolSpec{tool.Name(): harnessTestSpec(tool, true, HarnessProfileLocal)}
 	for _, name := range []string{HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop} {
 		specs[name] = harnessToolSpecs[name]
@@ -278,6 +280,54 @@ func TestHarnessJobForegroundCallsStartTogether(t *testing.T) {
 	defer agent.jobs.stateLock.Unlock()
 	if agent.jobs.active != 0 || len(agent.jobs.queued) != 0 {
 		t.Fatalf("%d jobs hold a slot and %d wait after the last ended", agent.jobs.active, len(agent.jobs.queued))
+	}
+}
+
+// SKL-19. A read that the model sent to the background is answered in its turn where it is done in a moment, and is a job
+// from then on. A call that writes is a job at once.
+func TestHarnessBriefReadIsNoJob(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), harnessTestGuard())
+	defer cancel()
+	finish := make(chan struct{})
+	for _, tier := range []string{HarnessToolTierRead, HarnessToolTierWrite} {
+		tool := &harnessTestTool{name: "compare", tier: tier, execute: func(ctx context.Context, id string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			if id == "slow" {
+				select {
+				case <-finish:
+				case <-ctx.Done():
+				}
+			}
+			return &HarnessToolResult{Text: "compared", Trust: HarnessToolTrusted}, nil
+		}}
+		world, agent := testHarnessJobWorld(t, tool, 4)
+		agent.harness.settings.JobReadForegroundLimit = DefaultHarnessSettings().JobReadForegroundLimit
+		run := func(id string) *harnessCallResult {
+			return agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: id, Name: tool.name, Arguments: json.RawMessage(`{"background":true}`)})
+		}
+		if brief := run("brief"); (brief.text == "compared") != (tier == HarnessToolTierRead) {
+			t.Errorf("a call of tier %s that is done at once answered %q", tier, brief.text)
+		}
+		if tier == HarnessToolTierWrite {
+			agent.jobs.workers.Wait()
+			continue
+		}
+		slow := make(chan *harnessCallResult, 1)
+		go func() { slow <- run("slow") }()
+		if err := world.clock.AwaitTimers(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(agent.harness.settings.JobReadForegroundLimit)
+		view := &harnessJobView{}
+		select {
+		case result := <-slow:
+			if json.Unmarshal(result.details, view) != nil || view.Job == "" || view.Status != "running" {
+				t.Errorf("a read that takes longer answered %q", result.text)
+			}
+		case <-ctx.Done():
+			t.Fatal("a read that takes longer never became a job")
+		}
+		close(finish)
+		agent.jobs.workers.Wait()
 	}
 }
 

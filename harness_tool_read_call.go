@@ -39,10 +39,7 @@ func harnessReadCall(schema *harnessToolSchema, tool HarnessTool, spec *HarnessT
 	if own {
 		schema = schema.taking(call.Name)
 	}
-	reader := &ToolArguments{name: call.Name, schema: schema, own: own, limit: limit, reads: func() bool {
-		_, runTier := tool.(HarnessRunTier)
-		return !runTier && tool.Tier() == HarnessToolTierRead
-	}}
+	reader := &ToolArguments{name: call.Name, schema: schema, own: own, limit: limit, reads: func() bool { return harnessOnlyReads(tool) }}
 	return reader.Read(call.Arguments)
 }
 
