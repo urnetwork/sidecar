@@ -19,6 +19,18 @@ func TestFs127Erase(t *testing.T) {
 	RunRegisteredClause(t, "FS-127", "erase", nil)
 }
 
+// The purge case (fs127_deletes.go): H's versionless purge and evacuation's sweep on H's own disk, killed and its power
+// cut inside their deletes: nothing a head names goes, and what went stays gone.
+func TestFs127Purge(t *testing.T) {
+	RunRow(t, "FS-127", "purge", nil)
+}
+
+// The drop case (fs127_deletes.go): a drop job cut at its start and inside two of its deletes, taken up again to its
+// end, with the kept versions whole.
+func TestFs127Drop(t *testing.T) {
+	RunRow(t, "FS-127", "drop", nil)
+}
+
 func TestFs127NoFault(t *testing.T) {
 	if result := runBuilt(t.Context(), Fs127NoFault, nil, nil); result.Err != nil {
 		t.Fatalf("%s", result)
