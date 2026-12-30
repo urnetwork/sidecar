@@ -2218,6 +2218,7 @@ parentheses.
 | [SHL-14](#shl-14) | git in a folder | P0 | third pass, on M13a | package tests |
 | [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
 | [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
+| [SHL-20](#shl-20) | A calculator that never guesses | P1 | third pass, on M13a | package tests |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2599,6 +2600,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-245 | Both sections built | [SKL-1](#skl-1), [SHL-1](#shl-1) |
 | CO-246 | The library starts off, and comes once somebody wants it | [SKL-14](#skl-14), [SKL-16](#skl-16) |
 | CO-248 | Our Unix commands held against the real ones | [SHL-9](#shl-9), [SHL-16](#shl-16) |
+| CO-270 | `ur calc`: Excel formulas for files | [SHL-20](#shl-20) |
 | CO-249 | A tool does what it can, before the model is asked to | [SKL-19](#skl-19) |
 | CO-250 | Every model assumes that `ur` is the cheapest way | [SKL-18](#skl-18) |
 | CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
@@ -3545,7 +3547,7 @@ itself (10.1).
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
-| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16) |
+| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-20](#shl-20) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -23910,6 +23912,16 @@ model that caches by itself.
 **It holds when** — Every case of SHL-9 does the same through `ur bash` itself, a daemon and EVS of a real network, where `/evs/plum` and `/evs/lamps` are repositories with the tree of the cases and `/evs/keys` is locked. What a network can't keep of a disk, such as a file's own time, is in one list with its reasons, and nothing else differs
 
 *In* cli/cmd_bash_compat_test.go: `TestUrBashDoesAsTheRealOnesOverANetwork`. A part runs alone with `-compat-part text/1`, and `-compat-script` runs one script of your own there. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestBufferHoldsUntilSync`.
+
+<a id="shl-20"></a>
+
+##### SHL-20. A calculator that never guesses
+
+*P1 · third pass, on M13a · package tests · from CO-270; §61.4*
+
+**It holds when** — Every example of Microsoft's pages on the functions that `ur calc` has gives the answer of the page. A column is the same by its header, its letter and its range, from a file and from a pipe. What has two readings is refused with how each is written, and an unknown function, column or text is answered with what there is. Cells without a number are named beside the answer
+
+*In* calc: `TestTheAnswersAreThoseOfMicrosoftsPages`, `TestAColumnByItsNameOrItsLetter`, `TestWhatIsUnclearIsAsked`, `TestOnlyTheRowsThatAWhereHoldsForCount`, `TestWhatIsLeftOutIsSaid`, `TestHostileExpressions`. *In* urbash/calc_test.go: `TestCalcInAScript`. *In* harness_ur_paths_test.go: `TestHarnessUrCalcIsAScript`. *In* cli/cmd_calc_test.go: `TestUrCalcHere`.
 
 #### TUNE. Tuning in the app
 

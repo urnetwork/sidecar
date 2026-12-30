@@ -13,7 +13,6 @@ As in Excel: a formula that it takes gives Excel's answer, exact in decimals.
   cells and ranges by letter: C2, C2:C11, C:C, B2:D11. Row 1 is the header
   names in either case, 15% is 0.15, <> is not equal
   a text or an empty cell in a range is passed over, and named on standard error
-
   SUMIF, COUNTIF, AVERAGEIF and their like: sumif(customer, "Ilse", price)
 
 Beyond Excel:

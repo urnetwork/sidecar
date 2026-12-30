@@ -81,7 +81,7 @@ func TestAValueForEachRow(t *testing.T) {
 
 func TestDaysInATable(t *testing.T) {
 	for _, one := range [][2]string{
-		{"max(day)", "2026-06-12 08:30"}, {"min(day)", "2026-05-04"}, {"days(max(day), min(day))", "39"}, {"year(B2)", "2026"}, {`day("2025-03-14")`, "14"}, {`countif(day, ">=2026-06-02")`, "3"},
+		{"max(day)", "2026-06-12 08:30"}, {"min(day)", "2026-05-04"}, {"days(max(day), min(day))", "39"}, {"year(B2)", "2026"}, {`day("2025-03-14")`, "14"}, {"days(2025-03-14, 2025-02-01)", "41"}, {`countif(day, ">=2026-06-02")`, "3"},
 		{"sum(rate) by month(day)", "month(day),sum(rate)\n5,152.50\n6,141.90"},
 	} {
 		if answer := reckon(visitsCsv, nil, one[0]); strings.TrimSpace(answer.out) != one[1] {

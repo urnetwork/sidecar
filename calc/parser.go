@@ -610,7 +610,7 @@ func (self *parser) primary() (*node, error) {
 			made.value = value{kind: valueText, text: one.text, isDay: true}
 			return made, nil
 		}
-		return nil, refuse("%s reads as a date, and ur calc has no dates yet. For a number, put spaces around its signs", one.text)
+		return nil, refuse("%s reads as a date, which ur calc compares and takes in year, month, day and days(end, start), but doesn't add to yet. For a number, put spaces around its signs", one.text)
 	case tokenSign:
 		if one.text != "(" {
 			return nil, self.unexpected()
@@ -747,6 +747,10 @@ func (self *parser) call(one token) (*node, error) {
 
 // One argument. SUMIF's condition is a text in Excel, ">100", and can mean nothing else without its quotes.
 func (self *parser) argument(function *function) (*node, error) {
+	if one := self.peek(); function.kind == kindDate && one.kind == tokenDay && isDay(one.text) {
+		self.at += 1
+		return &node{value: textValue(one.text), from: one.from, to: one.to}, nil
+	}
 	if one := self.peek(); function.hasCriteria && self.isSign("=", "<>", "<", "<=", ">", ">=") {
 		next := self.tokens[self.at+1]
 		if next.kind == tokenNumber || next.kind == tokenName || next.kind == tokenQuoted || next.kind == tokenDay {

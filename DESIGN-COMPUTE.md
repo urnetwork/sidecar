@@ -26684,7 +26684,7 @@ text       head tail wc sort uniq cut paste join comm tr nl tac rev fold fmt pr 
            shuf tsort ptx strings od xxd hexdump
 search     grep egrep fgrep rg find xargs which
 edit       sed awk diff cmp patch tee
-numbers    seq factor expr bc numfmt jq
+numbers    seq factor expr bc numfmt jq calc
 check      md5sum sha1sum sha224sum sha256sum sha384sum sha512sum b2sum cksum sum base32 base64 basenc
 packed     tar gzip gunzip zcat zip unzip
 the rest   date cal sleep timeout env printenv yes true false test printf echo whoami id hostname uname
@@ -26696,6 +26696,12 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
 - **What stays different:** 169 of the cases. Most are what EVS is: it keeps no modes and no links, and it keeps a file's history, so `shred` can't erase one. `sh` and `dash` are our bash, as `sh` is on a Mac and on Red Hat. `awk` is GoAWK, which lacks some of gawk's own additions. Nine are marked as not done yet: packing with bzip2 and xz, conditions in `grep -P`, `printf` formats of `awk` that number their values, `column` on a page too narrow for its table, and an alias taken back on the line that uses it. Over a network, 126 more can't be the same. A file has the time at which it was saved. Each repository has its `.git`, and `/evs/mail` stands beside them. A refusal says who makes and removes a repository. A link in `/tmp` doesn't lead out of it. What a script makes in `/tmp` is the person's alone, since others may share that folder.
 - **What can't run here is refused before the first command runs,** by its line, so that no script stops halfway: a script that our parser doesn't take though bash may, and a range of more than 1,048,576 words. Traps, `PIPESTATUS`, `declare -i`, `coproc` and streams above 2 work as in bash.
 - **`jq` keeps the order of names,** as jq does, so that changing one value of a file moves nothing else.
+- **`ur calc` is ours** (CO-270): Excel formulas for files, a subset of Excel, and more. It is a command of a terminal, of a script by itself or as `ur calc`, and of the one `ur` tool.
+  - *As in Excel.* Functions by Excel's names with Excel's answers, held to the examples of Microsoft's pages, and cells and ranges by letter (`C2:C11`). Numbers are exact decimals. A formula that Excel and a calculator read in two ways, such as `80 + 15%` or `-2^2`, is refused with both spellings.
+  - *Beyond Excel.* A column by its header, `sum(price)`, and a range by it, `price2:price11`; `where`, with and, or and not; `--by` for a row for each group; `--as` for a column more. It takes CSV, TSV, Markdown tables, JSON lines and plain numbers, from files or a pipe, and several files as one table. Which row is the header is told by the one rule that all our tools go by.
+  - *What it answers.* The number alone on a line, or a table with its header. On standard error it says what bears on the number: cells passed over, how many rows a `where` left, which row it took for the header, the rows and days of each of several files.
+  - *What isn't there* is answered with what is: an unknown function with the nearest and the list of all, a function of Excel's that it lacks as that, a wrong column with the table's columns, a text that no row has with those that the column holds.
+  - *Not yet:* `.xlsx`, times, sums of days, and lookups between tables. Each says so.
 - **What the tree can't hold** is said plainly. EVS has no owners, modes or device files, so `chown`, `chgrp`, `mkfifo` and `mknod` answer that, and `chmod` takes only what lets a file be read and run (`+x`, `755`, `644`), which every file here already is. A mode that would hide a file is refused, so that no script thinks it did. `shred` names what really erases (`ur evs erase`), and `ln` makes links in `/tmp` alone.
 - **What needs a real machine** isn't here: `ps`, `kill`, `nice`, `nohup`, `chroot`, `stty`, `mount`. Each names `--enclave`.
 
