@@ -778,7 +778,8 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	}
 
 	// a strong agent's calls that don't fit are answered before they run (DESIGN-COMPUTE §31.5): a write with no
-	// content and a call to a tool the agent lacks, then a listing that shows the write never ran
+	// content and a call to a tool the agent lacks, then a listing that shows the write never ran. The run says once before
+	// its end that the write was refused (§36.10)
 	const admissionPrompt = "Write the notes."
 	refusalByteCount := sidecar.DefaultHarnessSettings().ToolRefusalByteCount
 	admissionFrom := script(
@@ -787,12 +788,17 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 				{Id: "unknown-1", Name: "notes_tool", Arguments: `{}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthStrongName},
 			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-2", Name: "ls", Arguments: "{}"}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthStrongName}, Text: []string{"All done."}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthStrongName}, Text: []string{"Nothing was written."}, Usage: usage()})
 	dispatchedBefore = len(path.dispatched())
 	if printed := view("admission-agent", testHarnessStrengthStrongName, "--plain", admissionPrompt); !strings.Contains(printed, "Nothing was written.") {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
-	admissions := played(admissionFrom, 3)
+	admissions := played(admissionFrom, 4)
+	const refused = "[sidecar] Before you end: your change of notes.txt at turn 1 was refused, and nothing was changed since. Go on, or say so in your last message."
+	if messages := admissions[3].Request.Messages; messages[len(messages)-1].Text() != refused {
+		t.Fatalf("before its end the run was told %q", messages[len(messages)-1].Text())
+	}
 	// each refusal, then the run's status line
 	refusal := func(call *computetest.ScriptedCall, callId string) string {
 		t.Helper()
