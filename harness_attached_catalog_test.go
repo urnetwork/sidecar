@@ -163,6 +163,47 @@ func TestAttachedBusyDefaults(t *testing.T) {
 	}
 }
 
+// A session that only takes its next task by another path is the one that was
+// listed. With any other change beside it, it isn't.
+func TestAttachedChoiceMovedPath(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	vault := testAttachedVault(t, env.phone)
+	list := func(change func(*attachedSession)) *AttachedModelChoice {
+		session := testAttachedSession()
+		change(session)
+		offer := &attachedOffer{hostId: env.world.laptop, agentId: env.fix.AgentId, device: "laptop", updated: env.world.clock.Now(), session: session}
+		choices, err := attachedChoices(vault, testConfigId("network"), 1, []*attachedOffer{offer}, nil)
+		if err != nil || len(choices) == 0 {
+			t.Fatalf("list the session: %v, %v", choices, err)
+		}
+		return choices[0]
+	}
+	listed := list(func(*attachedSession) {})
+	review, err := listed.switchReview(testConfigId("network"), 1, vault.place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moves := func(change func(*attachedSession)) bool {
+		return list(change).movedPath(listed, review, testConfigId("network"), 1, vault.place)
+	}
+	if !moves(func(session *attachedSession) { session.Path = "acp" }) {
+		t.Error("another path alone reads as another session")
+	}
+	for name, change := range map[string]func(*attachedSession){
+		"nothing":                 func(*attachedSession) {},
+		"another permission mode": func(session *attachedSession) { session.Path, session.Permissions = "acp", "yolo" },
+		"another project":         func(session *attachedSession) { session.Path, session.Label = "acp", "other" },
+		"another release":         func(session *attachedSession) { session.Path, session.Version = "acp", "9.9.9" },
+	} {
+		if moves(change) {
+			t.Errorf("%s reads as another path alone", name)
+		}
+	}
+	if !errors.Is(errAttachedMoved, errAttachedStale) || errAttachedMoved.Error() != errAttachedStale.Error() {
+		t.Error("a moved path tells its caller more than a stale choice")
+	}
+}
+
 // A person's pick outlives a turn of the session, a task that waits there
 // and the device's next refresh, since the task then waits its turn. What
 // the person agreed to still binds it (D-HARN-21, D-HARN-24).

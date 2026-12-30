@@ -47,6 +47,19 @@ func (self *AttachedModelChoice) switchReview(network Id, generation int64, plac
 	return string(data), err
 }
 
+// Whether review, which switchReview gave for listed, is this choice's but for
+// the path by which its session takes a task.
+func (self *AttachedModelChoice) movedPath(listed *AttachedModelChoice, review string, network Id, generation int64, place *agentsPlace) bool {
+	session, offer, choice := *self.offer.session, *self.offer, *self
+	if session.Path == listed.offer.session.Path {
+		return false
+	}
+	session.Path = listed.offer.session.Path
+	offer.session, choice.offer = &session, &offer
+	before, err := choice.switchReview(network, generation, place)
+	return err == nil && before == review
+}
+
 // Resolve the exact request again, rather than matching an alias or picking
 // another live session with a similar name.
 func (self *Sidecar) attachedContinuation(ctx context.Context, vault *attachedVault, opening *AgentMessageRead) (*AttachedModelChoice, string, error) {

@@ -269,6 +269,11 @@ var errAttachedUnanswered = fmt.Errorf("%w: the store gave no answer", errAttach
 var errAttachedInput = errors.New("invalid_request")
 var errAttachedDisclosure = errors.New("disclosure_required")
 
+// The session takes its next task by another path than when it was listed, as
+// once its App's companion waits for one. Nothing else changed, and nothing
+// was sent. A choice the person made on the older path reads as any stale one.
+var errAttachedMoved = fmt.Errorf("%w", errAttachedStale)
+
 // Another agent sent this task. It reads as any stale one, so the caller
 // learns nothing of a task it did not send.
 var ErrAttachedTaskOther = fmt.Errorf("%w", errAttachedStale)

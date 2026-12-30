@@ -118,7 +118,13 @@ func (self *Sidecar) postReviewedPerson(ctx context.Context, vault *attachedVaul
 		if err != nil {
 			return err
 		}
-		if review != expected || !current.place.attachedWriter(current.place.sidecarId, false) {
+		if !current.place.attachedWriter(current.place.sidecarId, false) {
+			return errAttachedStale
+		}
+		if review != expected {
+			if choice.movedPath(&reviewed, expected, identity.NetworkId, identity.Generation, current.place) {
+				return errAttachedMoved
+			}
 			return errAttachedStale
 		}
 		return current.checkRoute(ctx, choice, message.To)
@@ -207,9 +213,20 @@ func (self *Sidecar) reviewAttached(ctx context.Context, choice *AttachedModelCh
 	return check.requireHarness(ctx, choice.Binary)
 }
 
+// A model that the person names binds no path, so where only that moved since
+// the sessions were listed, they are listed and checked again, once. A choice
+// they picked from a list is refused, as for any other change.
+func (self *Sidecar) startAttachedPerson(ctx context.Context, vault *attachedVault, request *attachedStart) (*attachedStartResult, error) {
+	result, err := self.startListedPerson(ctx, vault, request)
+	if request.Offer == "" && errors.Is(err, errAttachedMoved) {
+		return self.startListedPerson(ctx, vault, request)
+	}
+	return result, err
+}
+
 // The review is for one exact issuer, agent, session, effort and current
 // disclosure, even if two similarly named sessions are available.
-func (self *Sidecar) startAttachedPerson(ctx context.Context, vault *attachedVault, request *attachedStart) (*attachedStartResult, error) {
+func (self *Sidecar) startListedPerson(ctx context.Context, vault *attachedVault, request *attachedStart) (*attachedStartResult, error) {
 	choices, err := self.attachedTaskChoices(ctx, vault, request.Model)
 	if err != nil {
 		return nil, err
