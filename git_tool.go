@@ -543,8 +543,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		fileSystem = activity
 	}
 	result := GitRun(ctx, &GitRunArgs{
-		observedBranch: call.run.noteProgramGit,
-		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
+		observedBranch: func(repository *GitRepository, commit *GitCommitResult, push *GitPushResult) {
+			call.run.noteProgramGit(repository, commit, push)
+			call.wrotePushed(ctx, repository, push)
+		},
+		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
 		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
