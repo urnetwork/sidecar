@@ -10,7 +10,9 @@
 //	try hold <socket>       takes it and waits to be killed, or for the helper to be
 //	try other <socket> <another account's socket>
 //	                        as another account: isn't heard there, and is left what the first account doesn't have
-//	try again <socket>      takes it, waits for a line, and takes it again on the network that is there then
+//	try again <socket>      takes it, asks for it over and over as ur does while the network changes, until a line comes,
+//	                        and once more on the network that is there then. It sends without a pause meanwhile, and
+//	                        sees that nothing leaves beside the tunnel
 //	try clear <socket>      only says hello, so that the helper takes off what one that was killed left
 
 package main
@@ -428,11 +430,29 @@ func tryAgain(args []string) error {
 	if done.DefaultTraffic != tunhelper.DefaultOn {
 		return fmt.Errorf("the helper could not take the internet traffic: %s. "+systemName+" refused: %s", done.DefaultTraffic, whyOf(done))
 	}
+	allInside := opened.sends()
 	giveUp := time.AfterFunc(2*time.Minute, func() {
 		fmt.Println("  NO   nothing came for two minutes, so it let the internet traffic go")
 		os.Exit(1)
 	})
-	bufio.NewReader(os.Stdin).ReadString('\n')
+	line := make(chan struct{})
+	go func() {
+		defer close(line)
+		bufio.NewReader(os.Stdin).ReadString('\n')
+	}()
+	for waiting := true; waiting; {
+		select {
+		case <-line:
+			waiting = false
+		case <-time.After(200 * time.Millisecond):
+			// with no network too, the tunnel keeps the traffic
+			if done, err := opened.set(true); err != nil {
+				return err
+			} else if done.DefaultTraffic != tunhelper.DefaultOn {
+				return fmt.Errorf("while the network changed the helper let the internet traffic go: %s. "+systemName+" refused: %s", done.DefaultTraffic, whyOf(done))
+			}
+		}
+	}
 	giveUp.Stop()
 	// a network that comes back takes a while to have its default route
 	for deadline := time.Now().Add(2 * internetTimeout); ; time.Sleep(time.Second) {
@@ -451,6 +471,9 @@ func tryAgain(args []string) error {
 		}
 	}
 	say("the same tunnel carries the internet traffic again, and what keeps its own way has the new one")
+	if err := allInside(); err != nil {
+		return err
+	}
 	if err := opened.end(); err != nil {
 		return err
 	}
@@ -459,6 +482,58 @@ func tryAgain(args []string) error {
 	}
 	say("the computer has its internet back")
 	return nil
+}
+
+// Sends to two hosts that nobody has, as any program may, about once a millisecond, and has each packet's own address say
+// which way it went. The answer ends that, and says whether all of them went into the tunnel. One that has no way at all
+// goes nowhere, which is no leak.
+func (self *tunnel) sends() func() error {
+	stop, ended := make(chan struct{}), make(chan struct{})
+	insideCount, besideCount := 0, 0
+	// how long it was from the first packet beside the tunnel to the last one, of those with none inside in between
+	longest, first := time.Duration(0), time.Time{}
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+			}
+			beside := false
+			for _, host := range []string{nobody, nobody6} {
+				conn, err := net.Dial("udp", net.JoinHostPort(host, "9"))
+				if err != nil {
+					continue
+				}
+				conn.Write([]byte("try"))
+				if from := conn.LocalAddr().(*net.UDPAddr).IP.String(); from == own || from == own6 {
+					insideCount += 1
+				} else {
+					besideCount += 1
+					beside = true
+				}
+				conn.Close()
+			}
+			if !beside {
+				first = time.Time{}
+			} else if first.IsZero() {
+				first = time.Now()
+			}
+			if beside {
+				longest = max(longest, time.Since(first))
+			}
+		}
+	}()
+	return func() error {
+		close(stop)
+		<-ended
+		if 0 < besideCount || insideCount == 0 {
+			return fmt.Errorf("%d packets went into the tunnel and %d beside it, for %v at the longest", insideCount, besideCount, longest)
+		}
+		say(fmt.Sprintf("all %d packets that a program sent meanwhile went into the tunnel", insideCount))
+		return nil
+	}
 }
 
 func tryClear(args []string) error {

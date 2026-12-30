@@ -5,7 +5,8 @@
 #      namespace of the test's own, which changes nothing on this computer
 #   2  the helper takes the computer's internet traffic, IPv6 too, with the ways round it, and gives it back
 #   3  another account gets nothing of yours; and whichever side is killed, all of it goes
-#   4  if you say yes: the network goes and comes back while the tunnel is up
+#   4  if you say yes: the network goes and comes back while the tunnel is up, and systemd-networkd starts anew where it
+#      sets the network up; nothing leaves beside the tunnel meanwhile
 #   5  if you say yes: the computer sleeps while the tunnel is up
 #   6  a small tunnel with a name, and all of it is gone afterwards
 #   7  ur installs its helper, sees it, and removes it
@@ -89,7 +90,7 @@ summary() {
 
 # The helper's rules, its routes, which the kernel keeps as protocol 118's, and what leads to this test's range.
 found() {
-	{ ip -4 rule; ip -6 rule; } | grep -E '^327(60|61):' || true
+	{ ip -4 rule; ip -6 rule; } | grep -E '^327(62|63):' || true
 	{ ip -4 route show table all; ip -6 route show table all; } | grep -E 'proto (118|0x76)|100\.127\.255|fd12:3456:789a' || true
 	ip -br link | grep -E '^ur[0-9]+ ' || true
 }
@@ -132,7 +133,7 @@ fi
 older=yes network=no sleeps=no
 if [ "${1:-}" = "" ]; then
 	echo "Two questions, then it runs by itself, but for one Enter in part 4 and one yes in part 7."
-	if ask "Part 4: you turn the network off and on again, about a minute. Include it?"; then network=yes; fi
+	if ask "Part 4: you turn the network off and on again, about a minute, and systemd-networkd starts anew where it runs. Include it?"; then network=yes; fi
 	if ask "Part 5: the computer sleeps for about 30 seconds and wakes by itself. Everything on it stops meanwhile. Include it?"; then sleeps=yes; fi
 elif [ -n "${TRY_NETWORK:-}" ]; then
 	network=yes
@@ -228,6 +229,10 @@ else
 		else
 			echo "   Now: turn Wi-Fi off, or pull the cable. Wait 5 seconds, turn it on, and press Enter once it is back"
 			"$work/try" again "$mine" || bad=yes
+		fi
+		if systemctl -q is-active systemd-networkd; then
+			echo "   systemd-networkd starts anew, which takes off every rule and way that isn't its own or the kernel's"
+			{ sleep 2; root systemctl restart systemd-networkd >&2; sleep 5; echo; } | "$work/try" again "$mine" || bad=yes
 		fi
 		gone "all of it is off"
 		finish
