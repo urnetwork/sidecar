@@ -26,8 +26,9 @@ func TestARunCountsWhatItDid(t *testing.T) {
 		{tool: sidecar.HarnessToolUrBash, args: script(`for f in /evs/house/many/*.md /evs/house/note.md; do cat "$f"; done > /tmp/all`), want: `{"v":1,"files":{"read":6,"written":1},"tool_calls":4}`},
 		{tool: "read", args: map[string]string{"path": "/evs/house/none.md"}, want: `{"v":1,"files":{"read":6,"written":1},"tool_calls":5}`},
 		{tool: "none", args: map[string]string{}, want: `{"v":1,"files":{"read":6,"written":1},"tool_calls":6}`},
-		{tool: sidecar.HarnessToolUrBash, args: script(`cp /evs/house/many/a.md /evs/house/copy.md; echo two >> /evs/house/new.md; rm /evs/house/many/b.md`), want: `{"v":1,"files":{"read":6,"written":3},"tool_calls":7}`},
-		{tool: "write", args: map[string]string{"path": "own.md", "content": "one\n"}, want: `{"v":1,"files":{"read":6,"written":4},"tool_calls":8}`},
+		// what is added to a file is added to what the shell read of it
+		{tool: sidecar.HarnessToolUrBash, args: script(`cp /evs/house/many/a.md /evs/house/copy.md; echo two >> /evs/house/new.md; rm /evs/house/many/b.md`), want: `{"v":1,"files":{"read":7,"written":2},"tool_calls":7}`},
+		{tool: "write", args: map[string]string{"path": "own.md", "content": "one\n"}, want: `{"v":1,"files":{"read":7,"written":3},"tool_calls":8}`},
 	} {
 		answer := call(one.tool, one.args)
 		if text, _ := json.Marshal(counts()); string(text) != one.want {

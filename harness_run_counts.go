@@ -6,7 +6,7 @@
 //	           that the person gave: what the record of the run's changes holds (harness_outcome_written.go), noted with it.
 //	           A file that was removed isn't written
 //	read       a file of the network that evs_read or a script read, one of the workspace that read read, and one of a given
-//	           folder
+//	           folder. A script that adds to a file reads what is there first
 //	open       a file of the network that a running script has open, as the shell itself says
 //	/tmp       what a script does there is the script's own, and in neither count
 //	calls      each call that a turn announces, whatever becomes of it. The commands of a script are parts of its one call

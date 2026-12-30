@@ -218,8 +218,8 @@ func TestAgentStatusCarriesItsRunsCounts(t *testing.T) {
 func TestTheEntryAgentsCountsAreTheRuns(t *testing.T) {
 	runId, entryId := NewId(), NewId()
 	members := []AgentWorkMember{
-		{RunId: runId, AgentId: NewId(), Busy: AgentStateWorking, Counts: &AgentWorkCounts{V: AgentWorkCountsVersion, ToolCalls: 2}},
-		{RunId: runId, AgentId: entryId, Busy: AgentStateWorking, Counts: &AgentWorkCounts{V: AgentWorkCountsVersion, ToolCalls: 5}},
+		{ScopeRunId: runId, RunId: runId, AgentId: NewId(), Busy: AgentStateWorking, Counts: &AgentWorkCounts{V: AgentWorkCountsVersion, ToolCalls: 2}},
+		{ScopeRunId: runId, RunId: runId, AgentId: entryId, Busy: AgentStateWorking, Counts: &AgentWorkCounts{V: AgentWorkCountsVersion, ToolCalls: 5}},
 	}
 	view := ProjectAgentWorkRun(runId, entryId, members, nil)
 	if view.Counts == nil || view.Counts.ToolCalls != 5 {
