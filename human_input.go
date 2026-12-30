@@ -328,8 +328,9 @@ func (self *HumanInput) dropEnded(id Id) {
 	}
 }
 
-// Ends every run the broker holds a value or a wait for.
-func (self *HumanInput) endRuns() {
+// Ends every run the broker holds a value or a wait for, as its host does once the device's enrollment or the host itself
+// ends.
+func (self *HumanInput) EndRuns() {
 	if self == nil {
 		return
 	}
