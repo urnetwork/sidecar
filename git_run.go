@@ -37,6 +37,9 @@ type GitRunArgs struct {
 	observedBranch func(*GitRepository, *GitCommitResult, *GitPushResult)
 	// Told what a clone made, and what it wasn't made for. Installed only by the local Harness.
 	cloned func(cloned *gitCloned)
+	// Told of an add that ended well, with its paths from the worktree's top, none for the whole of it. Installed only by the
+	// local Harness.
+	added func(repository *GitRepository, paths []string)
 	// The worktree's file system, its root the worktree: an empty one for clone and init, which make one there.
 	FileSystem GitFileSystem
 	// The worktree's directory as messages name it.
@@ -47,7 +50,7 @@ type GitRunArgs struct {
 	Root string
 	// What each path was given as, for messages. GitRun's own.
 	givenPaths map[string]string
-	Settings *GitSettings
+	Settings   *GitSettings
 	// argv after `git`: the command and its arguments.
 	Args []string
 	// Args are ur jj's (jj_run.go), over the same repository.
@@ -286,6 +289,10 @@ func gitRunInit(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 			remote = arg
 		}
 	}
+	if _, err := args.FileSystem.Lstat(".git"); err == nil && remote == "" {
+		out.out("Reinitialized existing Git repository in " + strings.TrimSuffix(args.Dir, "/") + "/.git/")
+		return nil
+	}
 	if _, _, err := GitInit(ctx, &GitInitCommandArgs{FileSystem: args.FileSystem, Settings: settings, Remote: remote, CreateRepo: args.CreateRepo, Connect: args.Connect}); err != nil {
 		return err
 	}
@@ -471,6 +478,9 @@ func gitRunAdd(ctx context.Context, args *GitRunArgs, settings *GitSettings, res
 			return nil
 		}
 		return err
+	}
+	if args.added != nil {
+		args.added(repository, paths)
 	}
 	return nil
 }
