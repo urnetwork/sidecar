@@ -198,6 +198,15 @@ func TestAgentStatusCarriesItsRunsCounts(t *testing.T) {
 			t.Errorf("%s reads as %+v: %v", older, read, err)
 		}
 	}
+	// the list of agents has them where no plan stands
+	entry := func(status *AgentStatus) *AgentListEntry {
+		return agentListEntryOf(&AgentRead{Card: &AgentCardView{AgentCardRead: &AgentCardRead{Card: &AgentCard{Name: "fix"}}}, Status: &AgentStatusRead{Status: status}}, status.Updated)
+	}
+	planned := *status
+	planned.Work = &AgentWorkSnapshot{}
+	if listed, beside := entry(status).Counts, entry(&planned).Counts; testCountsText(listed) != testCountsText(counts) || beside != nil {
+		t.Errorf("the list has %s, and %s beside a plan", testCountsText(listed), testCountsText(beside))
+	}
 	ofNoRun := *status
 	ofNoRun.RunId = Id{}
 	if _, err := EncodeAgentStatus(&ofNoRun, settings); !errors.Is(err, ErrAgentStatusInvalid) {

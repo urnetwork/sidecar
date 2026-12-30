@@ -14433,7 +14433,7 @@ release   a path of its own, new-session, in the delivery manifest, one row a ha
 - A sub-agent's counts are in those of every agent above it, a file that both read once.
 - Beside a shell that isn't sidecar's nobody knows the files. Once a container's `bash`, `ssh_exec` or another harness ran, the run has no counts of files, never a wrong zero; its calls and approvals still show.
 - They travel as numbers alone, with a version, in `AgentWorkActivity` and in the agent's status (§20.6): no name of a file, a tool or an approval. A tainted run's counts so need no stub. A reader that doesn't know the version, or an older writer, shows nothing in their place.
-- A view hears of them at most twice a second, as of the rest of a run's activity, a device that watches the run over a link as each of its turns settles (the meter of its `usage` event), and any other at the pace of the status.
+- A view hears of them at most twice a second, as of the rest of a run's activity, a device that watches the run over a link as each of its turns settles (the meter of its `usage` event), and any other at the pace of the status. An agent's card has them from its entry in the list of agents, where no plan stands in its status; a list that a model reads leaves them out.
 - A run that is opened again goes on from the numbers of its last settled turn (§7.4's journal). Which files those were isn't kept, so one that is read once more after that counts once more.
 
 **Measured** (D-PAR-12, R-PAR-7). The meter (§7.4) gains three figures, each shown once it applies:
