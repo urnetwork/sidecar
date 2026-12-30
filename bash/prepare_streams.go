@@ -34,6 +34,9 @@ func (self *preparer) testPart(statement *syntax.Stmt, expression syntax.TestExp
 		return &syntax.Stmt{Position: statement.Position, Cmd: command}
 	}
 	own := func(words ...*syntax.Word) *syntax.Stmt {
+		for i, word := range words {
+			words[i] = oneWord(word)
+		}
 		return leaf(self.hiddenCommand(statement, "[[", words...))
 	}
 	value := func(expression syntax.TestExpr) *syntax.Word {

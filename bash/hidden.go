@@ -169,7 +169,11 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 	case closeName:
 		return self.native(ctx, "exit", strconv.Itoa(handler.LastExitStatus))
 	case readFileName:
-		return self.readFile(ctx, handler, made, words[0])
+		if len(words) != 2 {
+			self.complain(handler.Stderr, made.before()+words[0]+": ambiguous redirect")
+			return interp.ExitStatus(1)
+		}
+		return self.readFile(ctx, handler, made, words[1])
 	case substitutedName:
 		self.substituted.Store(int32(handler.LastExitStatus))
 		return same
@@ -263,6 +267,7 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		self.quietly(ctx, words[0]+"=("+strings.Join(quoted, " ")+")")
 		return same
 	case "((":
+		words = joinedWords(words)
 		if strings.Contains(handler.Env.Get(shellFlagsName).String(), "x") {
 			self.complain(handler.Stderr, self.tracePrompt()+"(( "+strings.TrimSpace(words[0])+" ))")
 		}
@@ -285,7 +290,7 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		}
 		return statusError(int(arithmeticTruth(value == 0)))
 	case "[[":
-		return self.condition(ctx, handler, made, words)
+		return self.condition(ctx, handler, made, joinedWords(words))
 	case "declare":
 		return self.declare(ctx, handler, made, words[0], words[1:])
 	}
