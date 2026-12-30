@@ -119,7 +119,11 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 		uid: uid,
 		run: func(ctx context.Context, argv []string, input []byte) error {
 			command := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			command.Stdin, command.Stderr = bytes.NewReader(input), os.Stderr
+			command.Stdin = bytes.NewReader(input)
+			if argv[0] == "sudo" {
+				// what goes wrong as root is the person's to read. The questions ur asks for itself aren't
+				command.Stderr = os.Stderr
+			}
 			return command.Run()
 		},
 		build: func() (int, error) {

@@ -600,6 +600,33 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	requireNothingLeft(t, helper, before)
 }
 
+// Wi-Fi that goes off and on again takes the routes by it along, those of ours too, and the tunnel's own stay.
+func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
+	kernel := newTestKernel()
+	before := slices.Clone(kernel.held)
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic, wanted.Keep = true, []netip.Addr{netip.MustParseAddr("198.51.100.53")}
+	way := func(held heldRoute) bool { return held.To == netip.MustParsePrefix("198.51.100.53/32") }
+	if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || !slices.ContainsFunc(kernel.held, way) {
+		t.Fatalf("%+v, on: %v", done, kernel.held)
+	}
+	kernel.held = slices.DeleteFunc(kernel.held, way)
+	kernel.asked = nil
+	if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || done.LeftCount != 0 || done.FailedCount != 0 {
+		t.Fatalf("%+v", done)
+	}
+	if !slices.Equal(kernel.asked, []string{"+198.51.100.53/32"}) {
+		t.Fatalf("asked %q", kernel.asked)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, helper, before)
+}
+
 func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 	refuse := func(refused ...string) func(route route, on bool) bool {
 		return func(route route, on bool) bool { return on && slices.Contains(refused, route.To.String()) }

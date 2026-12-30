@@ -109,7 +109,7 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	if wanted.DefaultTraffic {
 		self.setDefault(routes, held, wanted, done)
 	} else {
-		left, failed := self.setRoutes(routes)
+		left, failed := self.setRoutes(routes, held)
 		done.LeftCount += left
 		done.FailedCount += len(failed)
 	}
@@ -134,7 +134,7 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 	}
 	if done.DefaultTraffic == "" {
 		// the ways round the tunnel go on before the halves, so nothing meets a half that should not
-		left, failed := self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), halves))
+		left, failed := self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), halves), held)
 		// a computer with no IPv6 of its own may refuse IPv6's halves, and loses nothing by it
 		failed = slices.DeleteFunc(failed, func(route route) bool {
 			return default6.Index == 0 && slices.Contains(halves6, route.To)
@@ -147,7 +147,7 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 		}
 		done.DefaultTraffic = tunhelper.DefaultRefused
 	}
-	left, failed := self.setRoutes(routes)
+	left, failed := self.setRoutes(routes, held)
 	done.LeftCount += left
 	done.FailedCount += len(failed)
 }
@@ -213,9 +213,10 @@ func (self *tunnel) takenByOther(held []heldRoute, to netip.Prefix) bool {
 	})
 }
 
-// Puts exactly wanted on, the last to go on the first to come off. Answers how many another program has, and those the
-// system refused, which stay as they were.
-func (self *tunnel) setRoutes(wanted []route) (int, []route) {
+// Puts exactly wanted on, the last to go on the first to come off. Of what is on already, it puts on again what held no
+// longer has: a network that goes away takes the ways round by it along. Answers how many another program has, and those
+// the system refused, which stay as they were.
+func (self *tunnel) setRoutes(wanted []route, held []heldRoute) (int, []route) {
 	// first the file, so a crash in the middle leaves nothing that no file names
 	self.rememberLeft(slices.Concat(self.routes, wanted))
 	leftCount, failed, on := 0, []route{}, []route{}
@@ -230,11 +231,13 @@ func (self *tunnel) setRoutes(wanted []route) (int, []route) {
 		on = append(on, held)
 	}
 	for _, route := range wanted {
-		if slices.Contains(on, route) {
+		ours := slices.Contains(on, route)
+		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.route == route }) {
 			continue
 		}
 		err := self.helper.kernel.route(route, true)
 		switch {
+		case ours && (err == nil || errors.Is(err, unix.EEXIST)):
 		case err == nil:
 			on = append(on, route)
 		case errors.Is(err, unix.EEXIST) && !slices.Contains(halves4, route.To) && !slices.Contains(halves6, route.To):
@@ -285,7 +288,7 @@ func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute) int {
 
 // Takes off all that is on. What lies in the tunnel alone goes with the daemon's descriptor in any case.
 func (self *tunnel) close() {
-	self.setRoutes(nil)
+	self.setRoutes(nil, nil)
 	self.setNames(nil, netip.Addr{})
 	self.setAddresses(nil, nil)
 	self.helper.removeLeft(self.left)

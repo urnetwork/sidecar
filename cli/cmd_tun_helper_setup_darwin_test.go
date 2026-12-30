@@ -22,6 +22,8 @@ func newTestTunHelperSetup(t *testing.T, answers ...string) (*urCli, *testTunHel
 	mac := newTestTunHelperMac(t)
 	cli, tty, home, _, _ := testInstallBatch(t, answers...)
 	testInstallFile(t, filepath.Join(home, ".local/bin/claude"), "#!/bin/sh\n", 0o700)
+	// --project's files go into the folder it runs in
+	cli.cwd = func() (string, error) { return home, nil }
 	return cli, mac, func() string { return tty.written.String() }, home
 }
 
