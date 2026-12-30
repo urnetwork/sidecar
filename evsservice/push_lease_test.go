@@ -15,6 +15,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // One POST .../push/<pushId>/lease of a minute on the fixture's ref through engine's handler.
@@ -133,6 +134,85 @@ func TestLeaseRightAfterActivationOnAnotherProcessLands(t *testing.T) {
 	if recorder := fixture.leaseOn(other, token, testId("early lease"), 0); recorder.Code != http.StatusOK {
 		t.Fatalf("the lease right after the activation: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
 	}
+}
+
+// The same window where a repo has just arrived from another store: its mover opened it on one process, and another still
+// holds the arriving repo/ it read a moment before. A person's save there lands, and so does a lease. While the repo really is
+// arriving both are refused as before, after one more read of repo/, and the reads answer from what the process holds.
+func TestASaveRightAfterAnArrivalOpenedOnAnotherProcessLands(t *testing.T) {
+	for _, state := range []protocol.EvsRepoState{protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING} {
+		fixture := newPushFixture(t, nil)
+		object := fixture.repoObjectNow()
+		object.State, object.MigrationId = state, testId("the move").Bytes()
+		fixture.putRepoObjectNow(object)
+		other := fixture.otherEngine()
+		start, token := fixture.clock.Now(), fixture.token(fixture.check.signerId)
+		if _, code := fixture.repoStateOn(other); code != protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING {
+			t.Fatalf("%s: a reader's read on the other process: %s", state, code)
+		}
+		plan := fixture.plan()
+		fixture.create(plan, "a")
+		body := fixture.body(plan)
+		save := func() *httptest.ResponseRecorder { return fixture.postOn(other, token, body) }
+		lease := func() *httptest.ResponseRecorder { return fixture.leaseOn(other, token, testId("a lease"), 0) }
+
+		for name, send := range map[string]func() *httptest.ResponseRecorder{"save": save, "lease": lease} {
+			requests := fixture.host.Blobs.WatchRequests("meta-1")
+			refused := send()
+			readCount := 0
+			for _, request := range requests() {
+				if request == sidecartest.FaultOpGet+" "+RepoKey(fixture.check.repoId) {
+					readCount += 1
+				}
+			}
+			requireRefusal(t, refused, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+			if refusalOf(t, refused).GetRecorded() || readCount != 1 {
+				t.Errorf("%s: a %s while the repo arrives was refused for good: %t, after %d reads of repo/", state, name, refusalOf(t, refused).GetRecorded(), readCount)
+			}
+		}
+
+		// the mover's activation, on the fixture's process
+		object.State, object.MigrationId = protocol.EvsRepoState_EVS_REPO_ACTIVE, nil
+		fixture.putRepoObjectNow(object)
+		if _, code := fixture.repoStateOn(other); code != protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING {
+			t.Fatalf("%s: the other process no longer holds what it read: %s", state, code)
+		}
+		if state == protocol.EvsRepoState_EVS_REPO_ARRIVING {
+			fixture.requireCommitted(save(), 1)
+		} else if leased := lease(); leased.Code != http.StatusOK {
+			t.Errorf("%s: the lease right after the repo opened: %d %s", state, leased.Code, refusalOf(t, leased).GetCode())
+		}
+		if !fixture.clock.Now().Equal(start) {
+			t.Error("the clock moved")
+		}
+	}
+}
+
+// repo/ as the store has it.
+func (self *pushFixture) repoObjectNow() *protocol.EvsRepoObject {
+	self.t.Helper()
+	read, err := self.engine.repos.ReadFresh(self.ctx, self.cluster, self.check.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return cloneEvsRepoObject(read.Object)
+}
+
+// Writes object as repo/, as a transition on the fixture's process does, which then forgets what it read.
+func (self *pushFixture) putRepoObjectNow(object *protocol.EvsRepoObject) {
+	self.t.Helper()
+	objectBytes, err := sidecar.MarshalEvsRepoObject(object)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	info, err := self.cluster.Head(self.ctx, RepoKey(self.check.repoId))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := self.cluster.PutIfMatch(self.ctx, RepoKey(self.check.repoId), info.Etag, objectBytes, nil); err != nil {
+		self.t.Fatal(err)
+	}
+	self.engine.repos.Forget(self.check.repoId)
 }
 
 // An owned ref takes its owner's pushes alone (5c), and so its owner's leases: another sidecar with rw on the repo is
