@@ -10,7 +10,7 @@ All three systems stand before the first release, each with its tries on real co
 
 | # | Part | Where | Lines | Its review can start |
 |---|---|---|---:|---|
-| 1 | macOS: the helper and the wire | `cli/ur-tun-helper`, `tunhelper` | 1,367, built | now |
+| 1 | macOS: the helper and the wire | `cli/ur-tun-helper`, `tunhelper` | 1,391, built | after the merge |
 | 2 | macOS: the daemon's side, `ur tun helper`, the question, setup and doctor | `cli/tun_helper_darwin.go`, `cli/tun_own_address_darwin.go`, `cli/tun_helper_install_darwin.go`, `cli/cmd_tun_helper.go`, `cli/cmd_tun_helper_setup.go` | 1,170, built | the plist and root's steps go with 1 |
 | 3 | Linux with systemd: the same program over netlink, two unit templates; `ur`'s side; connect's sockets bound to an interface | `cli/ur-tun-helper/*_linux.go`, `units`; `cli/tun_helper_linux.go`, `cli/tun_helper_install_linux.go`; connect's `egress_linux.go` | 1,201 and 636, built | now: it runs in guests with Ubuntu and Fedora |
 | 4 | Windows: the service, the packets' pipe, installing itself | `cli/ur-tun-helper/windows`, beside `tunhelper` | 1,600, built | now. It ran on Windows 11 on arm64; x64 is still to run |
@@ -21,9 +21,9 @@ The order is Mac, Linux, Windows. Windows is the longest and sets the date.
 
 ## For the reviewer
 
-The Mac's review can begin. Read `96227db5d` or a later commit of `feature/tun-helper`.
+The Mac's review comes after the merge. One thing changed in `tunnel_darwin.go` after `96227db5d`: a tunnel that carries default traffic goes on while the Mac has no default route (`carries`, in `set` and `setDefault`).
 
-Two folders, 1,367 lines: `cli/ur-tun-helper` and `tunhelper`. `go list -deps` shows the standard library, `golang.org/x/net/route` and `golang.org/x/sys/unix`. No code of `ur`'s is in the program. Read `tunhelper.go` first (259 lines), then `main_darwin.go` (188), `caller` (106), `tunnel` (353), `left` (165) and `kernel` (296). The Linux and Windows helpers are other files. Of these they change `tunhelper.go` alone, by a few lines each.
+Two folders, 1,391 lines: `cli/ur-tun-helper` and `tunhelper`. `go list -deps` shows the standard library, `golang.org/x/net/route` and `golang.org/x/sys/unix`. No code of `ur`'s is in the program. Read `tunhelper.go` first (274 lines), then `main_darwin.go` (188), `caller` (106), `tunnel` (362), `left` (165) and `kernel` (296). The Linux and Windows helpers are other files. Of these they change `tunhelper.go` alone, by a few lines each.
 
 You know the project, so some questions won't come up by themselves. Please read as if the caller were an enemy: assume that every message was written by a program that wants root, or wants the computer's traffic without the person's yes. Trust no comment, and nothing that `ur` is said to do.
 
@@ -31,7 +31,7 @@ You know the project, so some questions won't come up by themselves. Please read
 
 | Try | Where | How you would notice |
 |---|---|---|
-| A message, or an order of them, that puts on what the bounds refuse: a public route, a name outside ur.network, a /0 | `tunhelper.go` 165 to 222, `Check`; `tunnel_darwin.go`, `set` | `netstat -rn`, `scutil --dns`, `ls /etc/resolver` show it while the tunnel is up |
+| A message, or an order of them, that puts on what the bounds refuse: a public route, a name outside ur.network, a /0 | `tunhelper.go` 175 to 232, `Check`; `tunnel_darwin.go`, `set` | `netstat -rn`, `scutil --dns`, `ls /etc/resolver` show it while the tunnel is up |
 | A message that has it read or hold without end: a length and no body, 64 KiB of brackets, a number as long as the message | `tunhelper.go` `Read`; `main_darwin.go` `serve`, whose hello alone has a deadline | the process grows, or stays after its caller ended: `ps -axo pid,rss,etime,command` |
 | Being heard without being `ur`: from another account, with a descriptor that `ur` was given or gave, by `exec`, by two programs on one connection | `caller_darwin.go`; `main_darwin.go` `read` | `Welcome` without `refused`. §17.11.1's table says which ways are known to work. Any other is a finding |
 | Two connections at once, or one that dies in the middle of a `set`, so that one's things are taken off by the other, or stay | `left_darwin.go` `createLeft`, `rememberLeft`, `clearLeft`; `tunnel_darwin.go` `setRoutes` | after both ended, a route by the real interface to an address of `keep`, or a file in `/etc/resolver`, is left. Or the living one's is gone |
@@ -139,6 +139,7 @@ stops an older helper that runs: its tunnel comes back by itself
 - *Whose socket was called* it reads from the socket's own name. With `Accept=yes` systemd names each run itself and passes no instance. `SO_PEERCRED` is asked as well.
 - *No check of a signature,* since a program of the same account can put its code into `ur`'s process.
 - *Default traffic* is a table with two rules for each family, not parts of a default route, so a bound socket needs nothing special. One tunnel of all has it at a time, by a lock beside the sockets.
+- *The rules say that the kernel put them on* (`ruleProtocol`), which is not so. systemd-networkd removes every rule that isn't its own, and by its manual leaves those. The helper knows its own by their places.
 - *Names* go to systemd-resolved over D-Bus, by about 230 lines of its own, held in a test against the library that `ur` uses. That library would be the largest thing in the program.
 - *The tun belongs to root* (`TUNSETOWNER`), and is deleted at the end: a holder of the descriptor can make it stay, and one with no owner is anybody's to take over.
 
@@ -177,6 +178,7 @@ Linuxes ur has to run as root; it says so where it may not.
 |---|---|
 | What macOS calls the background item, and what `ur` sees once it's switched off | TUN-11 |
 | Whether launchd holds a helper back that is started again within 10 seconds, as it does other programs | `try-on-a-mac.sh`, which starts several in a row |
+| How many milliseconds pass on Linux between somebody's removal of a rule and the daemon's next `set`. Nothing leaves beside the tunnel while systemd-networkd starts or the network changes, by the tests on stand-ins alone so far | TUN-12, in the virtual machines |
 | Whether firewalld's IPv6 path filter on Fedora Workstation drops the answers to `ur`'s bound IPv6 sockets while the tunnel has the default traffic. IPv4 has no such rule there | TUN-12, on a real Fedora |
 | Whether systemd-resolved still takes names from a daemon that has CAP_NET_ADMIN by file capability, as `cli/bridge_dns_linux.go` says. Its current source names root and its own account alone | a try of its own; it concerns today's way alone |
 | Windows: x64, Administrator protection, sleep, and the program's name in Windows' window once it is signed | TUN-13 |
