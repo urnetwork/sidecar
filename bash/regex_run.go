@@ -611,6 +611,10 @@ type regex struct {
 	// Others, of which one that matches will do.
 	either []*regex
 
+	// The same pattern for whole numbers alone, nil where it is taken as it is written, and on which sides that one asks.
+	whole                     *regex
+	numberBefore, numberAfter bool
+
 	ctx context.Context
 	// How many steps a search may take where there is no ctx to end it, and how many pages note them.
 	tryCount, pageCount int

@@ -37,6 +37,10 @@ type script struct {
 	fromWords bool
 	// How many scripts are around it.
 	depth int
+	// Its text is the caller's own words, or theirs for bash -c, and no file's. What a file that it read with source runs can't
+	// be told from it, so nothing is its own from then on.
+	fromCaller bool
+	hasSourced atomic.Bool
 	// Its own standard error, for what is said after a command's is gone.
 	stderr io.Writer
 	// Its own standard input as the interpreter has it, to tell a pipe's from it.

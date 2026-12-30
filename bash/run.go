@@ -23,17 +23,19 @@ import (
 //	~name          environment, which answers for every name, so that no account of the system is looked up
 //	builtins       turned off with enable -n, so that ExecHandlers has them too
 type shell struct {
-	settings *Settings
-	files    *deviceFiles
-	commands map[string]Command
-	missing  func(name string) string
-	watch    Watch
-	say      func(text string)
-	user     string
-	host     string
-	now      func() time.Time
-	zone     *time.Location
-	started  time.Time
+	settings  *Settings
+	files     *deviceFiles
+	commands  map[string]Command
+	missing   func(name string) string
+	watch     Watch
+	say       func(text string)
+	left      func(left *LeftNumber)
+	inNumbers func(lines *NumberLines)
+	user      string
+	host      string
+	now       func() time.Time
+	zone      *time.Location
+	started   time.Time
 	// The number of the first script's process.
 	pid int
 	// PATH names no folder that has the commands here, as another system's doesn't, so that it says nothing about them.
@@ -130,18 +132,19 @@ func absolute(ctx context.Context, name string) string {
 func (self *script) newCall(ctx context.Context, args []string) *Call {
 	handler := interp.HandlerCtx(ctx)
 	call := &Call{
-		Name:     path.Base(args[0]),
-		Args:     args[1:],
-		Dir:      cleanDir(handler.Dir),
-		Files:    self.files,
-		Settings: self.settings,
-		Stdin:    self.realInput(handler.Stdin),
-		Stdout:   plainWriter(handler.Stdout),
-		Stderr:   plainWriter(handler.Stderr),
-		shell:    self.shell,
-		script:   self,
-		depth:    self.depth,
-		environ:  handler.Env,
+		Name:       path.Base(args[0]),
+		Args:       args[1:],
+		Dir:        cleanDir(handler.Dir),
+		Files:      self.files,
+		Settings:   self.settings,
+		Stdin:      self.realInput(handler.Stdin),
+		Stdout:     plainWriter(handler.Stdout),
+		Stderr:     plainWriter(handler.Stderr),
+		shell:      self.shell,
+		script:     self,
+		depth:      self.depth,
+		fromCaller: self.fromCaller,
+		environ:    handler.Env,
 	}
 	if isSubstitution(call.Stdout) {
 		call.Stdout = &nullWatch{script: self, writer: call.Stdout, stderr: call.Stderr}

@@ -66,6 +66,11 @@ type Args struct {
 	// Hears what we say of a command beside its own words, as which file of two isn't there, nil for nobody. Safe for
 	// concurrent use.
 	Say func(text string)
+	// Set for an agent's session alone: its own commands replace whole numbers, and this hears each place that they left as
+	// it was (whole_numbers.go), valid until the call returns. Nil has the real commands. Safe for concurrent use.
+	Left func(left *LeftNumber)
+	// Hears of a search of such a session that found a number also inside longer ones, nil for nobody. Safe for concurrent use.
+	InNumbers func(lines *NumberLines)
 	// What id, whoami and hostname answer, "" for "user" and "ur".
 	User string
 	Host string
@@ -100,16 +105,18 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	budget := newOutputBudget(settings.OutputByteCount, func() { stop(ErrOutputLimit) })
 	defer budget.end()
 	shell := &shell{
-		settings: settings,
-		files:    newDeviceFiles(args.Files),
-		commands: commandsWith(args.Commands),
-		missing:  args.Missing,
-		watch:    args.Watch,
-		say:      args.Say,
-		user:     cmp.Or(args.User, "user"),
-		host:     cmp.Or(args.Host, "ur"),
-		now:      args.Now,
-		zone:     args.Zone,
+		settings:  settings,
+		files:     newDeviceFiles(args.Files),
+		commands:  commandsWith(args.Commands),
+		missing:   args.Missing,
+		watch:     args.Watch,
+		say:       args.Say,
+		left:      args.Left,
+		inNumbers: args.InNumbers,
+		user:      cmp.Or(args.User, "user"),
+		host:      cmp.Or(args.Host, "ur"),
+		now:       args.Now,
+		zone:      args.Zone,
 	}
 	if shell.now == nil {
 		shell.now = time.Now
@@ -121,6 +128,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	shell.pid = int(shellPids().Add(100)) - 100
 	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
 	script, crash, status := newScript(shell, name, 0, !args.IsFile), &runCrash{stop: stop}, 0
+	script.fromCaller = !args.IsFile
 	crashCtx := context.WithValue(stopCtx, runCrashKey{}, crash)
 	err := Guard(crashCtx, func() (err error) {
 		status, err = script.run(yielding(crashCtx), &scriptArgs{

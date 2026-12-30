@@ -44,9 +44,10 @@ type rgSearch struct {
 	partMatches int
 	isContext   bool
 
-	out     *bufio.Writer
-	failed  bool
-	watched *watchedSearch
+	out       *bufio.Writer
+	failed    bool
+	watched   *watchedSearch
+	inNumbers *numberSearch
 }
 
 // Says what went wrong with a file, which goes on with the others.
@@ -136,6 +137,7 @@ func Rg(ctx context.Context, call *Call) int {
 
 	matched, searched, printed, stats := false, false, false, rgStats{}
 	defer func() { self.watched.end(matched) }()
+	defer self.inNumbers.end()
 	between := ""
 	switch {
 	case args.mode != rgLines || args.quiet:
@@ -347,6 +349,9 @@ func (self *rgSearch) compile(ctx context.Context) (*regex, error) {
 		if args.caseMode == "ignore-case" || args.caseMode == "smart-case" && hasLetter && !hasUpper {
 			how.ignoreCase = true
 			compiled, err = how.compile(given...)
+		}
+		if self.inNumbers = nil; err == nil && !args.inverts && !args.quiet && !args.multiline && (args.mode == rgLines || args.mode == rgCount) {
+			self.inNumbers = call.numberSearch(how, patterns, args.paths)
 		}
 		return compiled, err
 	}
@@ -802,6 +807,7 @@ func (self *rgCore) take(text []byte, matches [][]int) bool {
 	}
 	self.hasMatched = true
 	self.watched.end(true)
+	self.inNumbers.found(plain)
 	if self.isGap(part) {
 		self.printer.gap()
 	}

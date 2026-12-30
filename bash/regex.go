@@ -88,6 +88,8 @@ type regexArgs struct {
 	bytes bool
 	// In Perl's kind \w, \d and \s take all of Unicode's.
 	wide bool
+	// No digit, nor a point and a digit, stands right before or after a match.
+	numberBefore, numberAfter bool
 	// A dot takes a newline in Perl's and Rust's kind.
 	dotAll bool
 	// Ends a match that goes on for too long.
@@ -142,7 +144,10 @@ func (self regexArgs) compile(patterns ...string) (*regex, error) {
 			return &regexNode{operation: regexOpLook, negative: true, behind: behind, least: 1, most: 1, nodes: []*regexNode{regexSetNode(compiled.word)}}
 		}
 		compiled.node = regexSequence(beside(true), compiled.node, beside(false))
+	case self.numberBefore, self.numberAfter:
+		compiled.node = self.besideNumbers(compiled.node)
 	}
+	compiled.numberBefore, compiled.numberAfter = self.numberBefore, self.numberAfter
 	compiled.node.each(func(node *regexNode) {
 		switch node.operation {
 		case regexOpBoundary, regexOpNoBoundary, regexOpWordStart, regexOpWordEnd, regexOpWordStartHalf, regexOpWordEndHalf:

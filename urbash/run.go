@@ -37,6 +37,9 @@ type Args struct {
 	Missing func(name string) string
 	// Hears what the script looks for and moves, nil for nobody.
 	Watch bash.Watch
+	// Set for an agent's session alone, whose own commands replace whole numbers. See bash.Args.
+	Left      func(left *bash.LeftNumber)
+	InNumbers func(lines *bash.NumberLines)
 	// Hears what we say of its commands beside their own words, nil for nobody.
 	Say func(text string)
 	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
@@ -122,7 +125,7 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	}
 	status, err := bash.Run(ctx, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
-		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, Watch: args.Watch, Say: args.Say, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, Watch: args.Watch, Say: args.Say, Left: args.Left, InNumbers: args.InNumbers, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
 	if status == bash.StatusUsage && err == nil {
