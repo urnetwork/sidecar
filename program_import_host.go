@@ -213,7 +213,8 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 // go by the record as the store had it when the read began, so the store is asked once for them (§43.13). It is asked
 // once more at the end: an import that isn't the one shown any more moved under the page. What refuses such a read is
 // looked at again with every look asking for itself, since this device's own files can be newer than the record the page
-// began with. No act goes by a page: ControlPack reads for itself.
+// began with. No act rests on a page alone: ControlPack looks for itself, and a removal, an update and a kept notice, which
+// begin with one, each ask the store again for the version they act on.
 func (self *ProgramSettings) importPage(ctx context.Context, read func(ctx context.Context) ([]*ProgramImportProgress, error)) ([]*ProgramImportProgress, error) {
 	if self == nil || self.importStore == nil {
 		return read(ctx)
