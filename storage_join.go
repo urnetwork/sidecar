@@ -525,7 +525,11 @@ func (self *Sidecar) storeJoinStatusSwitching(switching *StorageSwitchingError) 
 		Lists:          join.lists,
 		ListError:      join.listError,
 
+		Switching:       switching != nil,
 		FinishingWrites: join.finishingWrites,
+	}
+	if switching != nil {
+		status.SwitchingWaitsFor = switching.HolderId
 	}
 	if join.joined != nil {
 		status.Joined = join.joined.clone()
