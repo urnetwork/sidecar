@@ -23793,9 +23793,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-280; §31.5, §61.7*
 
-**It holds when** — Every tool of the Harness that can change something, and every command of `ur bash`, begins what we say of a call with what it changed, counted, or with that nothing was changed. It holds for files, folders, links, modes and times, under `/evs` and in the run's own `/tmp`, for redirections, for commands behind `find`, `xargs`, `env` or a `sh -c`, for `ur evs write` in a script, and for each command of git that writes. A script that never came to its change says so. A command that only reads says nothing of changes. A new tool or command that is on no list of the test fails it. A person's own `ur bash` prints what the real commands print, to the byte
+**It holds when** — Every tool of the Harness that can change something, and every command of `ur bash`, begins what we say of a call with what it changed, counted, or with that nothing was changed. It holds for files, folders, links, modes and times, under `/evs` and in the run's own `/tmp`, for redirections, for commands behind `find`, `xargs`, `env` or a `sh -c`, for `ur evs write` in a script, and for each command of git that writes. A script that never came to its change says so. A command that only reads says nothing of changes. What waited for the person, or was refused, isn't told as done. A file in a folder that the person gave is told in the same words, and that one of theirs stood there isn't. A new tool or command that is on no list of the test fails it. A person's own `ur bash` prints what the real commands print, to the byte
 
-*In* harness_every_change_ext_test.go: `TestEveryChangeIsSaid`. *In* harness_change_heard_test.go, git_changed_test.go, bash/changes_test.go: all.
+*In* harness_every_change_ext_test.go: `TestEveryChangeIsSaid`. *In* harness_change_heard_test.go, git_changed_test.go, bash/changes_test.go: all. *In* harness_own_lines_ext_test.go: `TestEachLineOfOursIsOurs`. *In* harness_tool_folder_test.go: `TestGivenFolderChangesAreTold`.
 
 <a id="skl-23"></a>
 
