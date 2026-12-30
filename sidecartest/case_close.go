@@ -275,6 +275,10 @@ type CaseClose struct {
 	worldRead  bool
 	finished   bool
 	stalled    bool
+	// what was made off the case's clock (Untimed), how long that took in all, and whether some is under way
+	untimed         []string
+	untimedDuration time.Duration
+	untiming        bool
 }
 
 // caseId's close, which must be the first thing the case makes: what stands now is not the case's, and what the case
@@ -515,6 +519,48 @@ func (self *CaseClose) OnStall(dump func() string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.dumps = append(self.dumps, dump)
+}
+
+// Runs work off the case's clock, and names it with the time it took in the bounds' receipt: a tool of the test's own that
+// a worker may as well be handed ready, as a program built from the source beside it. Nothing the product does goes in
+// here. It is called from the case's own goroutine; one within another is part of the outer.
+func (self *CaseClose) Untimed(what string, work func()) {
+	outer := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		outer := !self.untiming
+		self.untiming = true
+		return outer
+	}()
+	if !outer {
+		work()
+		return
+	}
+	// false once the bound has passed, which nothing after it undoes
+	waits := self.stallTimer.Stop()
+	start := time.Now()
+	// a work that ends the test ends here too
+	defer func() {
+		duration := time.Since(start)
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.untiming = false
+			self.untimedDuration += duration
+			self.untimed = append(self.untimed, fmt.Sprintf("%s: %s", what, duration.Round(time.Millisecond)))
+		}()
+		if waits {
+			self.stallTimer.Reset(max(self.settings.Bound-self.elapsed(), 0))
+		}
+	}()
+	work()
+}
+
+// How long the case has run, without what it made off its clock.
+func (self *CaseClose) elapsed() time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return time.Since(self.start) - self.untimedDuration
 }
 
 func (self *CaseClose) stall() {
@@ -763,14 +809,17 @@ func (self *CaseClose) readLeftovers(ctx context.Context) (*CaseReading, error) 
 func (self *CaseClose) readBounds(ctx context.Context) (*CaseReading, error) {
 	reading := NewCaseReading()
 	reading.Looked("cases timed", 1)
-	elapsed := time.Since(self.start)
+	elapsed := self.elapsed()
 	reading.Note("elapsed", elapsed.Round(time.Millisecond).String())
 	reading.Note("bound", self.settings.Bound.String())
-	stalled := func() bool {
+	stalled, untimed := func() (bool, []string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.stalled
+		return self.stalled, slices.Clone(self.untimed)
 	}()
+	if 0 < len(untimed) {
+		reading.Note("off the clock", strings.Join(untimed, "; "))
+	}
 	if stalled || self.settings.Bound < elapsed {
 		reading.Findf("the case took %s, over its bound of %s", elapsed.Round(time.Millisecond), self.settings.Bound)
 	}

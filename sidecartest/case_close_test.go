@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -1551,6 +1552,55 @@ func TestCaseCloseBoundsDumpsAStalledCase(t *testing.T) {
 	requireCaseErrors(t, "a quick case", caseCloseOf(t, caseTestSettings(), CaseCheckBounds, func(caseClose *CaseClose) {
 		caseClose.TurnOn(CaseCheckBounds)
 	}))
+}
+
+// What a case makes off its clock takes nothing of its bound, however long, and the receipt says how long it took. The
+// clock goes on after it, and a bound that had passed before stays passed.
+func TestCaseCloseTimesNothingMadeOffItsClock(t *testing.T) {
+	const bound = 5 * time.Minute
+	untimed := func(caseClose *CaseClose, duration time.Duration) {
+		caseClose.Untimed("ur", func() {
+			caseClose.Untimed("a part of it", func() { time.Sleep(duration) })
+		})
+	}
+	for name, check := range map[string]struct {
+		steps func(caseClose *CaseClose)
+		over  bool
+		note  string
+	}{
+		"a long build": {steps: func(caseClose *CaseClose) {
+			time.Sleep(time.Minute)
+			untimed(caseClose, time.Hour)
+			time.Sleep(time.Minute)
+		}, note: "ur: 1h0m0s"},
+		"two builds":           {steps: func(caseClose *CaseClose) { untimed(caseClose, bound); untimed(caseClose, bound) }, note: "ur: 5m0s; ur: 5m0s"},
+		"a slow case after it": {steps: func(caseClose *CaseClose) { untimed(caseClose, time.Hour); time.Sleep(bound + time.Second) }, over: true},
+		"slow before and after it": {steps: func(caseClose *CaseClose) {
+			time.Sleep(bound / 2)
+			untimed(caseClose, time.Hour)
+			time.Sleep(bound/2 + time.Second)
+		}, over: true},
+		"a bound that passed first": {steps: func(caseClose *CaseClose) { time.Sleep(bound + time.Second); untimed(caseClose, time.Hour) }, over: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				settings := caseTestSettings()
+				settings.Bound = bound
+				recorder := caseCloseOf(t, settings, CaseCheckBounds, func(caseClose *CaseClose) {
+					caseClose.TurnOn(CaseCheckBounds)
+					check.steps(caseClose)
+				})
+				if check.over {
+					requireCaseErrors(t, name, recorder, "still running at its bound of 5m0s")
+					return
+				}
+				requireCaseErrors(t, name, recorder)
+				if logs := strings.Join(recorder.logs, "\n"); !strings.Contains(logs, check.note) {
+					t.Errorf("the receipt names no %q:\n%s", check.note, logs)
+				}
+			})
+		})
+	}
 }
 
 func TestCaseCloseReplayNeedsEveryFactItNames(t *testing.T) {
