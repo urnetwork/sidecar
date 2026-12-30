@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -99,6 +100,8 @@ func (self *storageUpgradeRun) judgeRights(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	thisId := self.held.identity.SidecarId
+	_, stands := state.standingSidecar(thisId, self.mover.sidecar.clock.Now().UnixMilli())
 	for _, repo := range self.migration.Repos {
 		if repo.Step != SidecarMigrationStepNone && repo.Step != SidecarMigrationStepInventoried {
 			continue
@@ -108,8 +111,14 @@ func (self *storageUpgradeRun) judgeRights(ctx context.Context) error {
 			continue
 		}
 		if repo.Stays == nil {
-			if repo.Stays = storageRepoStays(state, acl.Repo(repo.RepoId), self.held.identity.SidecarId); repo.Stays == nil {
-				memberId, _ := configRowMember(state.SidecarRow(self.held.identity.SidecarId))
+			if !stands || state.Suspended(thisId) {
+				// the network took this device out in the middle, which the store here has in its log and doesn't judge by yet.
+				// Nobody else has what is only here, so the move doesn't end as one that brought everything: our servers then ask
+				// the person's other devices whether to go on without this one
+				return fmt.Errorf("%w: this device's rights in the network ended before the move did", ErrStorageMoveAway)
+			}
+			if repo.Stays = storageRepoStays(state, acl.Repo(repo.RepoId), thisId); repo.Stays == nil {
+				memberId, _ := configRowMember(state.SidecarRow(thisId))
 				repo.Stays = &memberId
 			}
 		}

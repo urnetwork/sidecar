@@ -289,6 +289,48 @@ func TestProgramRunProofThatBeginsAgainSeesTheScheduleTurnedOff(t *testing.T) {
 	}
 }
 
+// The person turns a schedule off on their phone just as a run of it starts on another device, before that device has sent
+// its claim. The run ends at its next proof and its end is recorded, and the person's list on the phone opens and says off.
+func TestProgramRunEndsWhereItsScheduleWasTurnedOffBeforeItsClaimWasSent(t *testing.T) {
+	ctx := t.Context()
+	world, standing, installed := newTestInstalledTemplate(t)
+	clock := world.records.clock
+	clock.Advance(time.Hour)
+	phone := newTestStandingDevice(t, world.records, world.phone)
+	phone.record.Bind(world.phone.tap, world.auth)
+	if err := phone.record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sheet := sidecar.NewProgramSchedules(phone.standing, clock, nil, nil)
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
+	steps := 0
+	result, err := sidecar.ProveProgramTemplateForTest(ctx, scheduler, installed.Schedule, func(prove func() error) error {
+		if _, err := sheet.Unschedule(ctx, installed.Program); err != nil {
+			return err
+		}
+		if err := phone.record.Flush(ctx); err != nil {
+			return err
+		}
+		if err := prove(); !errors.Is(err, sidecar.ErrProgramScheduleRefused) {
+			t.Errorf("the proof after the person turned the schedule off beside the claim: %v", err)
+		}
+		steps++
+		return nil
+	})
+	if err != nil || steps != 1 {
+		t.Fatalf("the run took its steps %d times and ended %+v: %v", steps, result, err)
+	}
+	if err := world.record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := sheet.List(ctx)
+	if err != nil || len(rows) != 1 || rows[0].State != sidecar.ProgramStateOff || rows[0].LastOutcome != sidecar.ProgramScheduleCompleted {
+		t.Fatalf("the person's list on the phone: %+v, %v", rows, err)
+	}
+}
+
 // A vault out of reach as a run asks whether it still stands says nothing against the run: its delivery asks again after the
 // settings' wait and goes on.
 func TestTemplateDeliveryAsksAgainWhetherItsRunStands(t *testing.T) {

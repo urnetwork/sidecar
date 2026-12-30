@@ -213,3 +213,124 @@ func TestProgramScheduleRunnerEndsAcrossAnApproval(t *testing.T) {
 		}
 	}
 }
+
+// Every order of versions, a version's place in the vault being its writer's own.
+func testProgramVersionOrders(versions []*programScheduleVersion) [][]*programScheduleVersion {
+	if len(versions) == 0 {
+		return [][]*programScheduleVersion{nil}
+	}
+	orders := [][]*programScheduleVersion{}
+	for i, first := range versions {
+		for _, rest := range testProgramVersionOrders(slices.Delete(slices.Clone(versions), i, i+1)) {
+			orders = append(orders, append([]*programScheduleVersion{first}, rest...))
+		}
+	}
+	return orders
+}
+
+// A person changes a schedule on one device while its runner writes on another, and neither has read the other's version. The
+// person's change stands over that run, and the run's end over the claim. No schedule of the vault is lost with it.
+func TestProgramScheduleChangeBesideTheRunnersClaim(t *testing.T) {
+	after := func(previous *programScheduleVersion, change func(version *programScheduleVersion)) *programScheduleVersion {
+		version := &programScheduleVersion{entryId: NewId(), writer: NewId(), writtenMillis: 202, body: proto.Clone(previous.body).(*protocol.ProgramScheduleBody)}
+		version.body.Replaces = previous.entryId.Bytes()
+		change(version)
+		return version
+	}
+	off := func(version *programScheduleVersion) { version.body.State = programScheduleStateOff }
+	approve := func(version *programScheduleVersion) {
+		version.actionId, version.body.State, version.body.ApprovalId = make([]byte, sha256.Size), programScheduleStateActive, NewId().Bytes()
+	}
+	for _, c := range []struct {
+		name string
+		// what the vault has beside the activation and the claim, the last one being the schedule's newest
+		more    func(base, claim, done *programScheduleVersion) []*programScheduleVersion
+		state   uint32
+		outcome string
+	}{
+		{name: "off beside the claim", state: programScheduleStateOff, outcome: ProgramScheduleRunning,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				return []*programScheduleVersion{after(base, off)}
+			}},
+		{name: "off beside the claim and its end", state: programScheduleStateOff, outcome: ProgramScheduleCompleted,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				return []*programScheduleVersion{done, after(base, off)}
+			}},
+		{name: "off beside the end", state: programScheduleStateOff, outcome: ProgramScheduleCompleted,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				return []*programScheduleVersion{done, after(claim, off)}
+			}},
+		{name: "off beside the claim, then the end", state: programScheduleStateOff, outcome: ProgramScheduleCompleted,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				turned := after(base, off)
+				// a member's own device ends its run on what it has read by then
+				claim.enclaveWriter, done.enclaveWriter = false, false
+				done.body.Replaces, done.body.State = turned.entryId.Bytes(), programScheduleStateOff
+				return []*programScheduleVersion{turned, done}
+			}},
+		{name: "a new approval beside the claim", state: programScheduleStateActive, outcome: ProgramScheduleRunning,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				return []*programScheduleVersion{after(base, approve)}
+			}},
+		{name: "a new approval beside the claim, then the end", state: programScheduleStateActive, outcome: ProgramScheduleCompleted,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				approved := after(base, approve)
+				done.body.Replaces, done.body.ApprovalId = approved.entryId.Bytes(), approved.body.ApprovalId
+				return []*programScheduleVersion{approved, done}
+			}},
+		{name: "off and approved again by a device that has read no claim", state: programScheduleStateActive, outcome: ProgramScheduleRunning,
+			more: func(base, claim, done *programScheduleVersion) []*programScheduleVersion {
+				turned := after(base, off)
+				return []*programScheduleVersion{turned, after(turned, approve)}
+			}},
+	} {
+		catalog, base, claim, done := testProgramRunnerChain()
+		more := c.more(base, claim, done)
+		newest := more[len(more)-1]
+		_, other, _, _ := testProgramRunnerChain()
+		for _, order := range testProgramVersionOrders(append([]*programScheduleVersion{base, claim}, more...)) {
+			catalog.versions = append([]*programScheduleVersion{other}, order...)
+			history, err := catalog.history()
+			if err != nil {
+				t.Fatalf("%s: no schedule of the vault opens: %v", c.name, err)
+			}
+			head := history.heads[recordIdOf(base.body.GetScheduleId())]
+			if head.entryId != newest.entryId || head.body.GetState() != c.state || head.body.GetLastOutcome() != c.outcome ||
+				recordIdOf(head.body.GetLastRunId()) != recordIdOf(claim.body.GetLastRunId()) {
+				t.Fatalf("%s: the schedule stands as %v", c.name, head.body)
+			}
+			if history.heads[recordIdOf(other.body.GetScheduleId())] != other {
+				t.Fatalf("%s: the other schedule is lost", c.name)
+			}
+			want := c.state == programScheduleStateActive && c.outcome == ProgramScheduleRunning
+			if count, active, err := history.usage(recordIdOf(base.body.GetProgramId()), time.UnixMilli(203), nil); err != nil || count != 1 || active != want {
+				t.Fatalf("%s: %d runs, one going %t, %v", c.name, count, active, err)
+			}
+		}
+	}
+
+	// neither says which of the two stands
+	for name, more := range map[string]func(base, claim *programScheduleVersion) []*programScheduleVersion{
+		"two changes": func(base, claim *programScheduleVersion) []*programScheduleVersion {
+			return []*programScheduleVersion{after(base, off), after(base, approve)}
+		},
+		"two claims": func(base, claim *programScheduleVersion) []*programScheduleVersion {
+			return []*programScheduleVersion{claim, after(base, func(version *programScheduleVersion) {
+				version.writer, version.enclaveWriter, version.body.LastTimeMillis = claim.writer, true, 201
+				version.body.LastRunId, version.body.LastOutcome = NewId().Bytes(), ProgramScheduleRunning
+			})}
+		},
+		"a change that tells of another run": func(base, claim *programScheduleVersion) []*programScheduleVersion {
+			return []*programScheduleVersion{claim, after(base, func(version *programScheduleVersion) {
+				off(version)
+				version.body.LastTimeMillis, version.body.LastRunId, version.body.LastOutcome = 200, NewId().Bytes(), ProgramScheduleRunning
+			})}
+		},
+	} {
+		catalog, base, claim, _ := testProgramRunnerChain()
+		catalog.versions = append([]*programScheduleVersion{base}, more(base, claim)...)
+		if _, err := catalog.history(); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

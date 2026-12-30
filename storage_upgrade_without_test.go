@@ -432,6 +432,72 @@ func TestAStolenDeviceIsRemovedWhileItsStorageMoves(t *testing.T) {
 	}
 }
 
+// The network takes a device out while it still has folders that nobody else has. The store here refuses it once its gate has
+// read that, which can be a while after the log has it, as when a load of the gate failed. In between the move doesn't end as
+// one that brought them, so the person's other device is asked whether to go on without this one. Once it had brought them
+// all, its move ends as any does.
+func TestTheMoveOfADeviceThatWasTakenOutDoesNotEndWithWhatItAloneHas(t *testing.T) {
+	ctx := t.Context()
+	for _, c := range []struct {
+		name string
+		out  func(net *testConfigNet, desktop testConfigDevice)
+		step SidecarMigrationStep
+		away bool
+	}{
+		{name: "removed", step: SidecarMigrationStepNone, away: true, out: func(net *testConfigNet, desktop testConfigDevice) {
+			net.mustPost(desktop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}},
+		{name: "suspended", step: SidecarMigrationStepNone, away: true, out: func(net *testConfigNet, desktop testConfigDevice) {
+			net.mustPost(desktop, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+				Header: net.header(), Subject: net.owner.sidecarId.Bytes(), SuspendId: testConfigId("the suspension").Bytes(),
+			})
+		}},
+		{name: "removed after its last folder", step: SidecarMigrationStepFreed, out: func(net *testConfigNet, desktop testConfigDevice) {
+			net.mustPost(desktop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}},
+	} {
+		world := newStorageMergeHomeWorld(t)
+		net := world.home
+		desktop := net.device("desktop", net.ownerMemberId)
+		net.admitDevice(net.owner, desktop, 0)
+		repoId := testConfigId("a folder that only this device has")
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+		})
+		c.out(net, desktop)
+
+		home := world.atHome()
+		mover := home.sidecar
+		mover.setAuthority(&storageJoinTestAuthority{testActAuthority: &testActAuthority{}, state: net.log.State()})
+		engine := mover.StorageMigrations()
+		if engine == nil {
+			t.Fatal("the migration engine did not open")
+		}
+		migration := testStorageMove(StorageMoveStageFiles)
+		migration.Upgrade = &SidecarMigrationToHosted{LogMoveId: NewId()}
+		migration.Repos = []*SidecarMigrationRepo{{RepoId: repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL, Admin: true, Step: c.step}}
+		migration.Source = StorageStoreRef{Mode: StorageModeNetwork, HolderId: &net.owner.sidecarId, GenesisSha256: net.chain0()}
+		// as its gate judges by the log before the removal
+		behind := &testUpgradeStore{t: t, state: protocol.EvsRepoState_EVS_REPO_ACTIVE}
+		run := &storageUpgradeRun{
+			mover: &storageTeamMover{sidecar: mover}, engine: engine, migration: migration,
+			held: &storageUpgradeSource{
+				service: home.service(), ref: migration.Source, state: net.log.State(),
+				identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()},
+			},
+			source:      evsTestPipeClient(t, behind, evsTestDiskStore(t), nil),
+			destination: evsTestPipeClient(t, http.NotFoundHandler(), evsTestDiskStore(t), nil),
+		}
+		err := run.moveFiles(ctx)
+		if c.away != errors.Is(err, ErrStorageMoveAway) || !c.away && err != nil {
+			t.Errorf("%s: the files' stage ended with: %v", c.name, err)
+		}
+		if repo := migration.repo(repoId); repo == nil || repo.Stays != nil || migration.Upgrade.Closed == c.away {
+			t.Errorf("%s: the folder is %+v, the store closed to new ones: %t", c.name, repo, migration.Upgrade.Closed)
+		}
+	}
+}
+
 // What the hosted store says of a copy that isn't whole is final; a right or an entry that it doesn't know yet isn't.
 func TestStorageWithoutAsksAgainForWhatIsNew(t *testing.T) {
 	for code, want := range map[protocol.EvsRefusalCode]bool{
