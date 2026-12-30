@@ -501,11 +501,15 @@ func (self *EvsFiles) versionsOf(ctx context.Context, places []*Place, folders m
 		for range min(self.settings.StatCount, len(places)) {
 			group.Go(func() {
 				for place := range waiting {
-					if version, err := self.version(ctx, place, !folders[place.Path]); err == nil && version != nil {
-						resultLock.Lock()
-						pathVersions[place.Path] = version
-						resultLock.Unlock()
-					}
+					_ = bash.Guard(ctx, func() error {
+						version, err := self.version(ctx, place, !folders[place.Path])
+						if err == nil && version != nil {
+							resultLock.Lock()
+							defer resultLock.Unlock()
+							pathVersions[place.Path] = version
+						}
+						return err
+					})
 				}
 			})
 		}
@@ -867,12 +871,14 @@ func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash
 	begun := &begunWriter{writer: writer, begun: make(chan struct{})}
 	ended, saveCount := make(chan error, 1), self.saveCountOf(place)
 	go func() {
-		version, err := self.evs.Read(ctx, place, begun)
-		if err == nil {
+		err := bash.Guard(ctx, func() error {
+			version, err := self.evs.Read(ctx, place, begun)
+			if err != nil {
+				return pathError("read", name, err)
+			}
 			self.noteVersion(place, version, saveCount)
-		} else {
-			err = pathError("read", name, err)
-		}
+			return nil
+		})
 		ended <- err
 		if err == nil {
 			err = io.EOF

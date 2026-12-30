@@ -619,7 +619,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			call.wrotePushed(ctx, repository, push)
 			unsaid.published(ctx, repository, commit, push)
 		},
-		FileSystem: fileSystem, Dir: dir, Prefix: prefix, Root: root, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
+		FileSystem: fileSystem, Dir: dir, Prefix: prefix, Root: root, Settings: self.settings, Args: parsed.Args, Quiet: parsed.Quiet, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
 		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})

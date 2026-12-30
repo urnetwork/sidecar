@@ -8,7 +8,8 @@
 //	        file held them. Never a core.* command (fsmonitor, hooksPath, sshCommand, pager, editor), an alias, an
 //	        include, a filter, a hook or any other key: whatever else the file held is dropped by the next write, so a
 //	        person's own git that opens the worktree finds nothing planted to run
-//	read    user.name and user.email alone, which a commit's author takes (§13.4); and, to refuse and never to obey,
+//	read    user.name and user.email, which a commit's author takes (§13.4), and in a worktree without that state its
+//	        ur:// origin and the upstreams on it (git_repository.go); and, to refuse and never to obey,
 //	        the repository format: a version but 0 or any extensions.* key, a sha256 repository's objectformat
 //	        among them, is refused before anything is written (GIT-M13-02). No other key is read, so no global
 //	        excludes file, alias or include is ever honored (§13.4's ignore row)

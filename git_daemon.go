@@ -429,7 +429,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			return gitDaemonConnection(ctx, call, held, remote, opened.mainDirectory, fileSystem)
 		}
 		runArgs := &GitRunArgs{
-			FileSystem: fileSystem, Dir: worktree, Prefix: prefix, Root: filepath.ToSlash(worktree), Settings: settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect,
+			FileSystem: fileSystem, Dir: worktree, Prefix: prefix, Root: filepath.ToSlash(worktree), Settings: settings, Args: parsed.Args, Quiet: parsed.Quiet, Jj: parsed.jj, Connect: connect,
 			Worktrees: gitDaemonWorktrees(opened, worktree, backends.openDirectory),
 		}
 		if network != nil {

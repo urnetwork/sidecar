@@ -96,6 +96,24 @@ func TestCheckoutRestoreSwitch(t *testing.T) {
 	if created.Stderr != "Switched to a new branch 'feature'\n" {
 		t.Fatalf("switch -c printed %q", created.Stderr)
 	}
+	// checkout -b is the same, from the start that it names
+	if again := porcelain.run("checkout", "-b", "earlier", "HEAD~1"); again.Stderr != "Switched to a new branch 'earlier'\n" || porcelain.read("a.txt") != "a on main\n" {
+		t.Fatalf("checkout -b printed %q, a.txt holds %q", again.Stderr, porcelain.read("a.txt"))
+	}
+	if taken := porcelain.try("checkout", "-b", "feature"); taken.ExitCode != 128 || taken.Stderr != "fatal: a branch named 'feature' already exists\n" {
+		t.Fatalf("checkout -b of a branch that there is: %d %q", taken.ExitCode, taken.Stderr)
+	}
+	// with -q a command prints nothing but its warnings and why it failed
+	if quiet := porcelain.quiet("switch", "feature"); quiet.ExitCode != 0 || quiet.Stdout+quiet.Stderr != "" || porcelain.read("a.txt") != "a, second on main\n" {
+		t.Fatalf("switch -q: %d %q%q", quiet.ExitCode, quiet.Stdout, quiet.Stderr)
+	}
+	porcelain.run("branch", "-D", "earlier")
+	if warned := porcelain.quiet("reset", "--hard"); warned.ExitCode != 0 || warned.Stdout != "" || warned.Stderr != sidecar.GitResetHardWarning+"\n" {
+		t.Fatalf("reset -q --hard: %d %q%q", warned.ExitCode, warned.Stdout, warned.Stderr)
+	}
+	if failed := porcelain.quiet("switch", "none"); failed.ExitCode != 128 || failed.Stderr != "fatal: invalid reference: none\n" {
+		t.Fatalf("switch -q to no branch: %d %q", failed.ExitCode, failed.Stderr)
+	}
 	porcelain.write("a.txt", "staged on feature\n")
 	porcelain.run("add", "a.txt")
 	porcelain.run("restore", "--staged", "a.txt")

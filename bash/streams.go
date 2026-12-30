@@ -530,7 +530,7 @@ func sharedOf(reader io.Reader) *sharedInput {
 }
 
 func (self *script) standFor(real io.Reader) (io.ReadWriteCloser, error) {
-	input, err := openOwnInput(strings.NewReader(""))
+	input, err := openOwnInput(context.Background(), strings.NewReader(""))
 	if err != nil {
 		return nil, err
 	}

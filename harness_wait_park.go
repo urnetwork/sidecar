@@ -822,6 +822,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			// what the run's check reads of the write, as of one that never waited
 			result.readback, result.writtenPath, result.executed = call.readback, ran.result.writtenPath, entry.toolCall
 			result.text = ran.result.Text
+			result.note = ran.result.note
 			result.keep = ran.keep
 			result.untrusted = ran.result.Trust == HarnessToolUntrusted
 			if result.keep && entry.calendar != nil {
@@ -965,8 +966,11 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		resultOf = nil
 	}
 	entry.decided = answer
-	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,
-		self.harness.settings.ParkedResultByteCount), answer.calendarProposals, resultOf)
+	text = harnessParkedResultText(text, self.harness.settings.ParkedResultByteCount)
+	if answer.note != "" {
+		text += "\n[sidecar] " + answer.note
+	}
+	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+text, answer.calendarProposals, resultOf)
 	return true
 }
 

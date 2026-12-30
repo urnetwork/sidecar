@@ -6,7 +6,6 @@ package scriptevs
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"slices"

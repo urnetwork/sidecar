@@ -7,13 +7,17 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"sync"
 	"time"
 )
+
+var errScriptFault = errors.New("the daemon failed at this by a fault of its own, which its log has")
 
 func init() {
 	scriptGuardRefusals = []error{errDaemonContentUntold, errDaemonContentVault, errDaemonContentUnnamed}
@@ -54,7 +58,7 @@ func DaemonScriptMethods(settings *ScriptSettings) []*DaemonMethod {
 				files.agentId = call.Agent.Id
 			}
 			files.copies = scriptCopiesDirectory(call.Sidecar, call.NetworkId, scriptCallerName(ctx, call, files.agent))
-			return serve(ctx, files, call.Params)
+			return scriptServeGuarded(call.Sidecar.log, func() (any, error) { return serve(ctx, files, call.Params) })
 		}}
 	}
 	copyMethod := method(DaemonMethodScriptCopy, func(ctx context.Context, files *scriptFiles, params json.RawMessage) (any, error) {
@@ -98,6 +102,18 @@ func DaemonScriptMethods(settings *ScriptSettings) []*DaemonMethod {
 			return scriptServe(ctx, params, files.save)
 		}),
 	}
+}
+
+// Serves one call of a script. A fault of ours in it is the call's error and has its place in the log, since the daemon
+// goes on for everybody else. The panic's own words may have some of a file in them, and are left out.
+func scriptServeGuarded(log Logger, serve func() (any, error)) (reply any, err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			log.Errorf("[script]a call of a script failed by a fault here: %T\n%s", value, debug.Stack())
+			reply, err = nil, errScriptFault
+		}
+	}()
+	return serve()
 }
 
 func scriptServe[P any, R any](ctx context.Context, params json.RawMessage, serve func(ctx context.Context, params *P) (*R, error)) (any, error) {

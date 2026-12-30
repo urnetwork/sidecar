@@ -241,7 +241,7 @@ func (self *GitRepository) worktreeStart(ctx context.Context, branch string, det
 		if held, err := self.refs.Read(GitBranchPrefix + start.branch); err != nil {
 			return nil, err
 		} else if held != nil {
-			return nil, fmt.Errorf("%w: '%s'", ErrGitBranchExists, start.branch)
+			return nil, gitBranchTaken(start.branch)
 		}
 	}
 	if rev == "" {

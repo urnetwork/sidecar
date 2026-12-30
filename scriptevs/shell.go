@@ -92,6 +92,9 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		Temporary: temporary, Commands: commands, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
 	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
+		end.Crash = crash.Report
+	}
 	end.Status = status
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause

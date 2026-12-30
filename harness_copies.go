@@ -6,8 +6,8 @@
 //
 //	where    a folder of the agent's workspace for each repository, which no tool lists. So a copy counts against the
 //	         workspace's limit, stands as long as the workspace does, and is kept like a clone where it isn't pushed
-//	whose    the caller's rights open the repository each time, and .git/config names it, no more: a copy whose config
-//	         names another one is none
+//	whose    the caller's rights open the repository each time, and .git names it, no more: a copy whose .git names
+//	         another one isn't opened
 //	marks    opening a file of a copy that holds what an untrusted push brought taints the run before a byte of it is
 //	         given, by the mark that git left (gitMarkUntrusted). A tainted run's first change leaves the same mark, so
 //	         that a later run doesn't publish it as its own
