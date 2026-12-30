@@ -1,0 +1,25 @@
+ur record show-again: texts that a removed device erased, shown again
+
+When an erasure comes from a device that was removed, and no device can check
+it, ur hides the texts and deletes none of them. Alone, this lists each such
+device and how many texts it hides. With --device it lists those texts, asks for
+your yes, and shows them again on every device. To keep them erased for good,
+erase them with ur record erase. An agent can't do it.
+
+Options:
+  --device=<id>  show again what this device's erasure hides
+  --log=<log>    vault, team or a log's id; vault if left out
+  --entry=<id>   only this entry; may be given more than once
+  --dry-run      only list the texts
+
+Examples:
+  ur record show-again
+      what is hidden, and by which device
+  ur record show-again --device=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --dry-run
+      the texts that this device's erasure hides
+  ur record show-again --device=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      shows them again, after your yes
+
+See also:
+  ur record erase
+  ur record log

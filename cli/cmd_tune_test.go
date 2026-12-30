@@ -322,11 +322,14 @@ func TestUrHarnessTellsThatTunedSettingsEnded(t *testing.T) {
 		name   string
 		args   []string
 		person bool
+		prompt bool
 		tells  bool
 	}{
 		{name: "a person", args: []string{"ur", "harness"}, person: true, tells: true},
 		{name: "a person with JSON", args: []string{"ur", "harness", "--json"}, person: true},
-		{name: "no terminal", args: []string{"ur", "harness"}},
+		{name: "a person's one prompt", args: []string{"ur", "harness", "what is due"}, person: true, prompt: true, tells: true},
+		{name: "a person's one prompt with JSON", args: []string{"ur", "harness", "--json", "what is due"}, person: true, prompt: true},
+		{name: "no terminal", args: []string{"ur", "harness"}, prompt: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fake := newTestUrHarnessDaemon()
@@ -340,7 +343,13 @@ func TestUrHarnessTellsThatTunedSettingsEnded(t *testing.T) {
 			cli.openTty = func() (urTty, error) { return tty, nil }
 			if !test.person {
 				cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
-				cli.stdin = strings.NewReader("/quit\n")
+				cli.stdin = strings.NewReader("What is due?\n")
+			}
+			if test.prompt {
+				cli.typedHere = func(words ...string) (typed bool, foreground bool) { return test.person, test.person }
+				cli.stdinIsTerminal = func() bool { return test.person }
+				cli.stderrIsTerminal = func() bool { return test.person }
+				fake.queue(1, false, `{"type":"agent_settled","agent":"`+fake.agent.Agent+`","seq":1,"aborted":false,"stopReason":"ended"}`)
 			}
 			if code := cli.main(t.Context(), test.args); code != urExitOk {
 				t.Fatalf("exit %d: %s", code, stderr)
