@@ -44,7 +44,7 @@ func (self *CloudSettings) SetEnclaveReleaseForTest(source CloudEnclaveReleaseSo
 // over the Sidecar's own egress, which reaches no test's stand-ins: the evidence of an enclave in the person's own cloud
 // is checked as on every device. Set it before the Sidecar is made.
 func (self *CloudSettings) SetEnclaveCollateralForTest(collateral *AttestCollateralClient) {
-	self.enclaveCollateral = func() *AttestCollateralClient { return collateral }
+	self.enclaveCollateral = func() any { return collateral }
 }
 
 // Sets what the wizard sets on a sign-in it holds (CloudWizard.SignInBegin), for a test that drives an adapter alone: the

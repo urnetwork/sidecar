@@ -55,7 +55,7 @@ var providerKeyDisclosureWordings = []*providerKeyDisclosureWords{
 	{
 		provider: ProviderKeyOpenAi, reader: "OpenAI",
 		summary: "Uses your own OpenAI API key from your own devices. OpenAI reads everything in these conversations.",
-		read:    "OpenAI says it doesn't train on what the API gets unless you opt in, and may keep it for up to 30 days to look for abuse.",
+		read:    "OpenAI says it doesn't train its models on what the API gets unless you opt in, but may use some customers' content to train the systems that detect abuse. It may keep what it gets for up to 30 days to look for abuse.",
 		end:     "Only you can, on OpenAI's page for API keys.",
 	},
 	{

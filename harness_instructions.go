@@ -108,7 +108,7 @@ func (self *Sidecar) harnessInstructions(ctx context.Context, orHeld bool) (*Har
 		}
 		var config *MemberHarnessConfigRead
 		if orHeld {
-			config, err = store.readOrHeld(ctx, place, read)
+			config, err = store.readOrHeld(ctx, place, false, read)
 		} else {
 			config, err = read(ctx)
 		}

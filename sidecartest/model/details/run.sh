@@ -15,7 +15,8 @@
 # exit: 0 every run did what it must; 1 one did not; 64 usage
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-ROOT=/Users/builder/urnetwork-sidecar
+# the folder that holds every repo, whose .stack/tools has the tlc wrapper
+ROOT=${TLC_ROOT:-$(cd "$here/../../../.." && pwd)}
 [ $# -ge 1 ] || { echo "usage: run.sh <track> [all | design | twins | <Config>...]" >&2; exit 64; }
 track=$1
 shift

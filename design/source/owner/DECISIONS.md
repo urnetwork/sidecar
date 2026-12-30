@@ -9092,6 +9092,14 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: In one list, on the app's Storage page and in `ur storage conflicts`, for the files that met a newer version and for all that the storage refused.
     - Taken by the lead, 2026-12-26.
 
+1481. **Is the person's own cloud computer offered as the network's storage while this device holds that storage?**
+    - Answer: No, not while this device's own storage holds anything, since the device would not follow it. As the indexer or as a plain computer it stays offered.
+    - Taken by the lead, 2026-12-26.
+
+1484. **Which devices may read the terms of the web search?**
+    - Answer: Besides the member devices, each device of a network that keeps its own storage, for whose devices our server knows no member. Tagged devices, enclaves and Delegations stay refused. Who may accept the terms doesn't change.
+    - Taken by the lead, 2026-12-26.
+
 1487. **Can a Team's member make a private repository or a Go app while the Team's directory is switched off?**
     - Answer: Yes, without a directory. That the team isn't shown it is a note in the person's own vault, written before the repository is filed. Once a directory stands, it becomes the private marker; while the notes can't be read, nothing without an entry is announced. Showing a repository to the team stays refused until the directory can hold that.
     - Taken by the lead, 2026-12-26.
@@ -9163,6 +9171,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: “Don't count them as pages (Recommended)”: it counts only toward the plan's DNS entries. The abuse rule of a network's first 7 days stays, and says why and until when.
     - Statement: the owner's own answer, 2026-12-26.
 
+1513. **Who sees what a teammate's session answered to somebody who prompted it?**
+    - Answer: “Yes, after the teammate's OK (Recommended)”: the teammate reads the answer first and sends it with one press. Nothing goes out by itself.
+    - Statement: the owner's own answer, 2026-12-26.
+
 1514. **What is a running agent called where a person reads it?**
     - Answer: “just call it session not harness session”. So lists, counts, limits, status, buttons and settings say session. A device has harnesses, a harness has zero or more sessions, and a session has one or more agents that share its context. Agent stays where AI agents in general are meant, and code, keys, protocol names and `ur`'s command names stay.
     - Statement: the owner's own answer, 2026-12-27.
@@ -9170,6 +9182,18 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1515. **Is there a limit of Sidecar sessions beside the one of devices?**
     - Answer: “i really don't want to have a separate session limit … we only have to use resources for each device”: one limit, the devices connected at once. A device counts once with whatever runs on it, and a computer that has only `ur`, or a cloud computer, is a device. Changes owner decision 4 and owner decision 786.
     - Statement: the owner's own answer, 2026-12-27.
+
+1517. **How do a harness, its sessions and their agents belong together?**
+    - Answer: “a harness that has zero or more sessions inside of it. a session has one or more agents that share context and reporting with each other as organized by the harness”. A session is what a person starts, opens, names, shares, stops and pays for. Its agents are the one that leads and the helpers that the harness starts for it. Completes 1514.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1521. **What may a session do for a teammate who prompts it?**
+    - Answer: Nothing is written or pushed for them where others read it, and no thread with other members is closed: it is refused, not asked. They get the result by the answer that the person sends (1513). The approval of the grant says that files changed there stay and may be run later, and that what the teammate wrote stays in the session.
+    - Taken by the lead, 2026-12-27.
+
+1522. **Where is the choice kept that a repository is “not for the team”?**
+    - Answer: As a note in the person's own vault, since everybody with access to a repository reads what is kept in it. No release announces a repository to the team unasked. Says 1487 exactly.
+    - Taken by the lead, 2026-12-27.
 
 1525. **Do helpers count as sessions?**
     - Answer: No. Counts and lists of sessions leave a session's helpers out, and the open sessions of one harness stand under one row of that harness on a device's page. By 1514.
@@ -9190,6 +9214,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1530. **Does the limit of 100 signed-in devices stay?**
     - Answer: “remove the older limit and just keep the concurrent device limit”: it goes on every plan, and what counts is the devices connected at once. Embed networks keep the limit that is set for them.
     - Statement: the owner's own answer, 2026-12-27.
+
+1532. **Where can a web page on the person's own domain be made?**
+    - Answer: In every app and in `ur`. Those who may add a domain also read the network's own list of them (`GET /network/domains`). By 1423 and 1509.
+    - Taken by the lead, 2026-12-27.
 
 1533. **What goes on sale while only the web search is open?**
     - Answer: Credit alone. The compute plans go on sale once enclaves can run, since their sheet promises a mail enclave.
@@ -9411,9 +9439,21 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: Yes, where the holder is one of the person's own devices, never where it is an enclave. A device that still has the storage refuses the restore, and at the end our servers sign out every device that the export brings.
     - Taken by the lead, 2026-12-28.
 
+1643. **Is an agent offered a higher budget where our server refuses every one?**
+    - Answer: No. It is told that its person changes the budget in the settings.
+    - Taken by the lead, 2026-12-28.
+
 1644. **Which skills does the Featured page show?**
     - Answer: “The 15 simple ones (Recommended)”: those of the twenty (DESIGN-COMPUTE.md §43.15) that install no extra program, each only once it has passed §43.14's gates and the owner or the builder has said yes to it. The other five come later.
     - Statement: the owner's own answer, 2026-12-28.
+
+1645. **May the computer's own unlock confirm that an agent gets a private value, where the computer has no presence key?**
+    - Answer: Yes: one request, one value and one destination, shown whole before, and never anything that lasts. No program under an agent can answer for the person, and a Team can turn it off (`evidenceUnlock`). By 1151 and 1423.
+    - Taken by the lead, 2026-12-28.
+
+1646. **What does the app say on the person's only computer when an agent asks for something that lasts?**
+    - Answer: The ask stays refused there (1472). For a change of the rules file or a higher budget the app names the way that works: the person changes it themselves, which the computer's unlock approves.
+    - Taken by the lead, 2026-12-28.
 
 1647. **Who has the storage when somebody pays again while its device is lost?**
     - Answer: Our server goes on saying that the storage is with the person's own devices until the log has come back from there, so that a new device is offered “Restore from an export”. No deletion and no charge follows from that answer.
@@ -9467,8 +9507,20 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: Of every one, not only of take-overs: each move writes the new holder as the old one's successor before it counts as finished. Where our servers name a holder that the device at hand doesn't know, an Owner may say once more that this one is lost too. They see which device holds the storage, no contents and no names of files. Widens 1654.
     - Taken by the lead, 2026-12-28.
 
+1664. **May a computer that runs `ur` run commands in the person's own cloud computers?**
+    - Answer: “Yes, like on the phone (Recommended)”: `ur ssh`, `ur enclave ssh`, Map it and an agent's tools there, scheduled agents among them, without the unlock that another device needs. A program of the same user could use `ur` for it, which the question named. Registered keys, the enclave's evidence and the approvals stay.
+    - Statement: the owner's own answer, 2026-12-28.
+
+1665. **Who asks before a login as root in an own cloud computer from a computer that runs `ur`?**
+    - Answer: `ur daemon` itself, before each one, since a program that talks to it skips what the command asks. The computer's unlock answers, or a presence key held there where the computer has none. A phone can't answer it, and where neither is there the login is refused with a reason.
+    - Taken by the lead, 2026-12-28.
+
 1666. **May the person's agents start plan steps on the person's other computers?**
     - Answer: “Yes, while connected (Recommended)”: on a computer whose sessions go through `ur daemon`, while the person has a session open there that they allowed with the computer's unlock. Only agents that `ur` itself runs there, and it ends with the session. The receiving computer keeps its own checks.
+    - Statement: the owner's own answer, 2026-12-28.
+
+1671. **May a session of a computer that runs `ur` go on in the person's own cloud computer?**
+    - Answer: “Yes, like on the phone (Recommended)”, by the person or by an agent. The checks and approvals there stay.
     - Statement: the owner's own answer, 2026-12-28.
 
 1674. **With how many featured skills does the page start?**
@@ -9481,6 +9533,14 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 
 1677. **Does pay as you go that was turned on elsewhere go on working in the App Store's and Google Play's versions?**
     - Answer: “Yes, let it keep working”, also after the credit is used up. Those versions still never turn it on, and show its state alone and no price. Completes 1478.
+    - Statement: the owner's own answer, 2026-12-28.
+
+1681. **May a person open their agents' sessions in their own cloud computers from a computer that runs `ur`?**
+    - Answer: “Yes, like on the phone (Recommended)”: to follow, to answer and to take the files made there, in the desktop app and with `ur enclave attach`, without a further unlock. Their other devices keep the unlock, and a teammate's enclave its own rules.
+    - Statement: the owner's own answer, 2026-12-28.
+
+1682. **What else may a computer that runs `ur` do in the person's own cloud computers?**
+    - Answer: “Yes, everything like on the phone (Recommended)”: also an agent that starts one there, the list of the agents, programs and templates, and the management of a session. The approvals and spending limits are the phone's. A teammate's cloud computers and the person's other devices keep their own rules.
     - Statement: the owner's own answer, 2026-12-28.
 
 1683. **May a device that was removed be signed out where its own log doesn't show it?**
@@ -9515,22 +9575,70 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: The device that put it away, alone. If it doesn't come back within 7 days, the vault goes. A rare case of seconds.
     - Taken by the lead, 2026-12-29.
 
+1695. **Do the tests of the second and the third pass hold the first release?**
+    - Answer: Yes, since the first launch shows every finished feature (1588). “Version 0's own” tests are only a count. The skills' opening check holds nothing back. Changes 1303 and 1353 where they say that a feature doesn't hold the release.
+    - Taken by the lead, 2026-12-29.
+
 1696. **Does a chat that began without a network go on without one after the phone closed its app?**
     - Answer: “In this release”. The app reads the chat back from what the device still has to send. Only a chat that the network's store was told nothing of goes on so, and any other asks first who has it, as before.
     - Statement: the owner's own answer, 2026-12-29.
 
-1703. **May Chutes' machines run a graphics driver with a known security hole?**
-    - Answer: “Accept the old driver”: 595.91.07 and later in its branch, though CVE-2026-65152 stands in it, for Chutes alone, until Chutes updates it. A sentence beside its models, on each run and in its disclosure says that another customer on the same machine could use the hole to read the text.
-    - Statement: the owner's own answer, 2026-12-29.
-
-1704. **Is a certificate of Chutes' pinned?**
-    - Answer: “Yes, drop the pin (Recommended)”: none is, since each machine makes its own at every start. The device holds it by its hash in the processor's signed proof and by its signature over the answer. Only Chutes' system 1.6.0 or later is accepted, whose proof covers the reports of the cards and switches, which ends what decision 1684 allowed.
-    - Statement: the owner's own answer, 2026-12-29.
-
-1705. **May a model of Chutes' use a part of a machine's graphics cards?**
-    - Answer: “Yes, on newer cards (Recommended)”: on B200, B300 and RTX Pro 6000. Every card that the model uses is checked, and the signed list fixes their number for each model. H200 passes only as a whole machine of 8 cards and 4 switches.
-    - Statement: the owner's own answer, 2026-12-29.
-
-1706. **Which firmware may an RTX Pro 6000 have?**
-    - Answer: Only versions that the signed list names one by one, since nobody has published a lowest safe one for that card. Where none is named, the card is refused.
+1697. **What does a device do that is asked to approve something whose card opens with a provider's text that it lacks?**
+    - Answer: It fetches the newest signed list itself and shows the card again, also where it uses no remote model, plan or support of its own. Before, such a phone could only refuse. In the first release.
     - Taken by the lead, 2026-12-29.
+
+1698. **Is Cathedral part of the first release?**
+    - Answer: “Cathedral is part of the first” release: it stands in the first signed list, and the release waits until its enclaves have passed their gate. Changes 1303 and 1353.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1699. **Does the first release wait for Chutes?**
+    - Answer: “Yes, wait for Chutes (Recommended)”: for its models, the values that a device checks and one real paid call. Changes 1243. Its models stay closed for customers billed in the EEA or the UK (1390), and engy, SayGM and Partner P stay out until each agrees in writing.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1700. **Which other companies' services does the first release wait for?**
+    - Answer: All four that were asked: the person's own AWS account, their own Google Cloud with its sealed computers, connecting Google and Microsoft accounts, for calendars alone, and the Grok plan. The question said that Google and Microsoft can take weeks.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1701. **Do the calendars of Google and Microsoft wait for the 30-day exit test?**
+    - Answer: “No, run it alongside (Recommended)”: they open once the company has approved our app and our own tests pass. The calls start by the network's exit (`auto`), and the signed list sets `direct` for a company that ends sign-ins during the test. Until then some people may have to sign in again.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1702. **Which models may an agent use after it read a Google calendar?**
+    - Answer: “Own API keys too (Recommended)”: models on the person's own devices, the sellers on the signed list's `limited_use` line, and, after one yes of the person's, their own API key at a company whose terms rule out training. ChatGPT and Grok plans stay blocked. Microsoft's calendars have no such limit.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1703. **May Chutes' machines run a graphics driver that has been repaired since?**
+    - Answer: “Accept the old driver”: for Chutes alone, 595.91.07 or later, with a sentence beside its models that says so. The lowest driver goes up as soon as Chutes ships a repaired image. The release goes on waiting for Chutes (1699).
+    - Statement: the owner's own answer, 2026-12-29.
+
+1704. **Does the device pin a certificate of Chutes?**
+    - Answer: “Yes, drop the pin (Recommended)”: each machine makes its own at every start. The device checks that it is the one that the processor's signed proof names, and its signature over the answer. Only Chutes' system 1.6.0 or later counts, whose proof covers the reports of the graphics cards and switches, so 1684's exception and its sentence go.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1705. **May a model of Chutes use only a part of a machine's graphics cards?**
+    - Answer: “Yes, on newer cards (Recommended)”: on B200 and B300, whose links are encrypted, and on RTX Pro 6000, which has none. Every card that the model uses is checked, and the signed list fixes their number for each model. H200 passes only as a whole machine.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1706. **With which firmware may the signed list name the RTX Pro 6000?**
+    - Answer: Only with versions named one by one, since nobody has published a lowest safe one for that card. Where none is named, it is refused.
+    - Taken by the lead, 2026-12-29.
+
+1707. **What do our pages say of a Google AI plan?**
+    - Answer: Nothing that offers one, by 1599: the security page loses its sentences on a Google AI plan in Antigravity, and the page of `ur` says that Antigravity works with API plans only.
+    - Taken by the lead, 2026-12-29.
+
+1708. **Do OpenAI's API keys count for a Google calendar's data?**
+    - Answer: “Yes, allow OpenAI”, beside Anthropic and xAI. OpenAI doesn't train its models on what its API gets unless the customer allows it. For some customers it may train the systems that detect abuse on it, and the text that the person says yes to tells them so. Widens 1702.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1709. **Does an agent ask before it changes a Google calendar?**
+    - Answer: “Once per session (Recommended)”: the first time in a session the person is asked, and after that the session goes on as before (CO-40). Google's calendars alone, whose policy asks for such a confirmation. Microsoft's stay as they are.
+    - Statement: the owner's own answer, 2026-12-30.
+
+1710. **May a network's API key change its plan from monthly to yearly?**
+    - Answer: “Yes, leave it as it is”: `POST /subscription/stripe/plan-change` takes a key with full access, as before. A Team's seats stay closed to API keys.
+    - Statement: the owner's own answer, 2026-12-30.
+
+1711. **May an agent undo what a run changed on this device while the network or the storage is away?**
+    - Answer: “Yes, allow offline (Recommended)”: for `run_restore` alone, by the model settings this device last verified. Where the person turned “Not private” off on another device meanwhile, the agent may still get the names, kinds, sizes and hashes of the files that the run changed on this device, never their contents.
+    - Statement: the owner's own answer, 2026-12-30.

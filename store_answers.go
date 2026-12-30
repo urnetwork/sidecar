@@ -15,13 +15,19 @@ var errStoreLate = errors.New("the store did not answer in time")
 
 // Runs ask for at most limit, and says of its error whether the store gave no answer at all.
 func askStore(ctx context.Context, clock Clock, limit time.Duration, ask func(ctx context.Context) error) (isSilent bool, err error) {
+	return askStoreJudged(ctx, clock, limit, ask, storeWasSilent)
+}
+
+// askStore with another judge of the error, asked while operation still says what ended it.
+func askStoreJudged(ctx context.Context, clock Clock, limit time.Duration, ask func(ctx context.Context) error,
+	judge func(operation context.Context, answers *storeAnswers, err error) bool) (judged bool, err error) {
 	operation, cancel := context.WithCancelCause(ctx)
 	defer cancel(context.Canceled)
 	stop := clock.AfterFunc(limit, func() { cancel(errStoreLate) })
 	defer stop()
 	operation, answers := withStoreAnswers(operation)
 	if err := ask(operation); err != nil {
-		return storeWasSilent(operation, answers, err), err
+		return judge(operation, answers, err), err
 	}
 	return false, nil
 }

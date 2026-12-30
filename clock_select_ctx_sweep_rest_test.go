@@ -812,6 +812,7 @@ func newClockSelectHeadCheckTransport(t *testing.T, clock Clock, rounds *atomic.
 		roundCount:           NewMonitorValue[uint64](0),
 		wakeCount:            NewMonitorValue[uint64](0),
 		peerRotations:        map[Id]*headCheckRotation{},
+		peerAnswers:          map[Id]headCheckAnswer{},
 		peerExchangeTimes:    map[Id]time.Time{},
 		peerExchangesRunning: map[Id]bool{},
 	}

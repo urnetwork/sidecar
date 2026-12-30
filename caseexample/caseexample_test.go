@@ -153,7 +153,7 @@ func TestRefusesWhatNoExampleMayHold(t *testing.T) {
 		"a private key":              "-----BEGIN EC PRIVATE KEY-----",
 		"an api key":                 "key ur_sk_0123456789abcdefgh",
 		"a password in an address":   "https://dana:hunter2@example.com/",
-		"a folder of the test's":     "kept in /mnt/data/run",
+		"a folder of the test's":     "kept in /mnt/disk/run",
 		"a host of the test's own":   "sent to mx.internal",
 		"an address":                 "from 10.1.2.3",
 		"an id":                      "of 01a2be10-63e0-8cab-8f36-0f85cc271452",

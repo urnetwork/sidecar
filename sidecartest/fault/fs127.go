@@ -50,7 +50,7 @@
 // parts and its seal (the world writes one path a push), nor a crash in a push's slot write (above), nor FS-2's and
 // FS-3's schedules with H in evs's place, FS-2's disjoint pushes at v+1 and v+2 among them (every request of H's runs
 // on H's one actor, so two pushes held at its head CAS would be one hold); the M5 case over evs/store is
-// storage-socket's and the M10 purge and drop cases later.
+// storage-socket's. The M10 purge and drop cases are fs127_deletes.go's.
 
 package fault
 
