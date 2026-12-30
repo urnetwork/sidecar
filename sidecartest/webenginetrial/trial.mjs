@@ -107,6 +107,15 @@ async function sample(label) {
   return taken;
 }
 
+// on a busy computer top takes longer than the time between two samples: one at a time
+let sampling = false;
+async function sampleNow() {
+  if (sampling) return;
+  sampling = true;
+  try { await sample("every 10 s"); } catch (error) { console.error("no memory sample: " + error.message); }
+  sampling = false;
+}
+
 // ---- the servers
 
 let ended;
@@ -232,7 +241,7 @@ async function runBrowser(name, query = "") {
   browser = {pid: child.pid};
   console.log(`${name} is process ${child.pid}; results in ${log}`);
   const left = new Promise((resolve) => child.once("exit", resolve));
-  const watch = setInterval(() => sample("every 10 s").catch(() => {}), 10000);
+  const watch = setInterval(sampleNow, 10000);
   let late;
   await Promise.race([finished, left, new Promise((resolve) => { late = setTimeout(resolve, 90 * 60 * 1000); })]);
   clearInterval(watch); clearTimeout(late);
@@ -310,6 +319,13 @@ async function selftest() {
   check("the WASM is npm's", digest(Buffer.from(await wasm.arrayBuffer())) === sums()["litertlm_wasm_internal.wasm"]);
   check("no model yet is a 404", existsSync(modelPath(models.web)) || (await get(`${api}/compute/models/${models.web.sha256}/index`)).status === 404);
   check(`a run waits for free swap (${freeSwapMegabytes()} MB now)`, starved(1500) && starved(4095) && !starved(4096));
+  for (const model of Object.values(models).filter((one) => existsSync(modelPath(one)))) {
+    const route = `${api}/compute/models/${model.sha256}/`;
+    const {chunks, sha256} = JSON.parse((await get(route + "index")).text);
+    const chunk = async (n) => digest(Buffer.from(await (await fetch(route + "chunks/" + n)).arrayBuffer())) === chunks[n];
+    check("the last chunk of " + model.name, sha256 === model.sha256 && await chunk(chunks.length - 1));
+    if (!damaged) check("chunk 3 is damaged once", !await chunk(3) && await chunk(3));
+  }
   browser = {pid: process.pid};
   const taken = await sample("this process");
   check(`memory is read (${Math.round(taken.bytes / 1048576)} MB)`, 10 * 1048576 < taken.bytes);
@@ -325,7 +341,7 @@ const withQuery = (query) => query ? "&" + query : "";
 if (command === "serve") {
   await serve();
   console.log(`open ${page}/?run=safari${withQuery(rest[0])}&forget`);
-  setInterval(() => sample("every 10 s").catch(() => {}), 10000);
+  setInterval(sampleNow, 10000);
   await finished;
   console.log("finished");
   process.exit();

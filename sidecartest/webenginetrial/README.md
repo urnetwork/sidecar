@@ -14,6 +14,7 @@ npm install --ignore-scripts --save-exact esbuild@0.28.2   # in <work>/tools
 ./get-model.sh <work> web
 ./get-model.sh <work> general <the apps' gemma-4-E2B-it.litertlm>
 node trial.mjs selftest <work>                             # no browser
+node trial.mjs serve <work> & node standin.mjs             # the cases against a stand-in for the engine; no browser
 node trial.mjs run <work> chrome                           # or edge
 node trial.mjs run <work> chrome build=asyncify            # the build for browsers without JSPI
 node trial.mjs run <work> chrome file=general              # the apps' file

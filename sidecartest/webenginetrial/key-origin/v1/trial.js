@@ -342,7 +342,8 @@ const cases = {
         const facts = [["the number on the boat house's door", "4417"], ["the name of the ferry", "Marigold"], ["the colour of the third oar", "green"]];
         const words = toolset.system.split("Notes:")[1].trim().replace(/\.$/, "").split(" ");
         const fill = (count) => Array.from({length: count}, (_, n) => words[n % words.length]).join(" ");
-        const part = Math.floor(tokens * 0.84 / 4);
+        // about a token a word: 28,800 of 32,768, which leaves room for the answers
+        const part = Math.floor(tokens * 0.88 / 4);
         const system = "Answer from these notes. " + facts.map(([what, value]) => `${fill(part)}. Remember that ${what} is ${value}. `).join("") + fill(part) + ".";
         const created = await engine.ask("create", {key: "long", system}, 300);
         const answers = [];
