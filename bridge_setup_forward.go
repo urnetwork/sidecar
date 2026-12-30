@@ -330,6 +330,7 @@ func (self *Sidecar) saveForwardingSetupRecord(setup *sidecarForwardingSetup, re
 	return writer.Commit()
 }
 
+// Joins the forwarding reader key to what serves it, which builds without this file too.
 func init() {
 	sidecarForwardingReaderKey = (*Sidecar).forwardingReaderKey
 }
