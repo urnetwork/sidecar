@@ -200,6 +200,10 @@ func TestProgramScheduleListSaysThatAChangeWasOvertaken(t *testing.T) {
 	if _, err := sheet.Unschedule(t.Context(), w.program.Id); err != nil {
 		t.Fatal(err)
 	}
+	// the phone reads what reached the vault, not what the laptop still holds
+	if err := w.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	phone := newTestStandingDevice(t, w.records, w.records.device(true))
 	phone.program = w.program
 	w.records.clock.Advance(time.Minute)
