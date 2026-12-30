@@ -2,18 +2,17 @@
 
 // What a replacement did beside what was meant, said by sed -i in a script and by edit (DESIGN-COMPUTE §31.5; CO-267):
 //
-//	1 of the 9 places held another number, "Pier 63" and not "Pier 6". It says "Dock 93" now:
-//	  /evs/shed/list.csv:2 (columns name,place)
-//	  2 - "Rope,Pier 63"
-//	  2 + "Rope,Dock 93"
-//	  to put the file back: ur evs read /evs/shed/list.csv --version 3 > /evs/shed/list.csv
+//	1 of the 9 places held another number, "Pier 63" and not "Pier 6", and says "Dock 93" now: /evs/shed/list.csv:2
+//	  to put that line back: ur evs undo /evs/shed/list.csv --version 4 --line 2
 //	"Pier 6" still stands in 2 files that this command didn't change:
 //	  /evs/attic/keys.md:3  "spare key: Pier 6"
 //	  /evs/attic/log.md:14  "Mended at Pier 6"
 //	  not searched: /evs/bank (locked)
 //
 //	odd        a place where the text was a part of a longer number or word. A longer number is told wherever it is, and a
-//	           longer word where most places held the text alone
+//	           longer word where most places held the text alone. The line itself stands among those that changed. Where no
+//	           place held the text alone, and it is a number without a name, it is how longer ones begin: that is a fact
+//	           without a way back, and none that the end asks of
 //	stands     the text as whole words, where it is two words or a word and a number: a single word stands in too much. It is
 //	           looked for in all that the call may read, by the quiet look and within its bounds, and what wasn't read
 //	           counts as not searched
@@ -55,6 +54,8 @@ type harnessOddPlace struct {
 	// Where the longer one stood in the line.
 	from, to int
 	isNumber bool
+	// How many of the script's calls had saved something before it.
+	saveCount int
 }
 
 func (self *harnessOddPlace) longer() string { return self.line[self.from:self.to] }
@@ -122,7 +123,7 @@ func (self *harnessShellSeen) Replaced(name string, number int, line []byte, sta
 	if whole := string(line); len(replaced.odd) < harnessOddCount && isEvsPlaceText(name) && self.check(whole) == whole {
 		before, _ := utf8.DecodeRune(line[from:])
 		after, _ := utf8.DecodeLastRune(line[:to])
-		replaced.odd = append(replaced.odd, &harnessOddPlace{name: name, number: number, line: whole, from: from, to: to,
+		replaced.odd = append(replaced.odd, &harnessOddPlace{name: name, number: number, line: whole, from: from, to: to, saveCount: self.saveCount,
 			isNumber: from < start && unicode.IsDigit(before) || end < to && unicode.IsDigit(after)})
 	}
 }
@@ -130,6 +131,17 @@ func (self *harnessShellSeen) Replaced(name string, number int, line []byte, sta
 // The odd places of a text that are told: a longer number always, and a longer word where it is the odd one.
 func (self *harnessShellReplaced) told() []*harnessOddPlace {
 	return slices.DeleteFunc(slices.Clone(self.odd), func(odd *harnessOddPlace) bool { return !odd.isNumber && self.wholeCount < self.partCount })
+}
+
+// Whether the text is how longer numbers begin or end, and was meant as that: digits that stood alone nowhere.
+func (self *harnessShellReplaced) isPart() bool {
+	return self.wholeCount == 0 && !strings.ContainsFunc(self.text, unicode.IsLetter)
+}
+
+// Whether a place that is odd was surely hit by accident: it is another number of a name that stood alone elsewhere, as Pier 63
+// is beside Pier 6.
+func (self *harnessShellReplaced) isAccident(odd *harnessOddPlace) bool {
+	return odd.isNumber && self.wholeCount != 0 && 1 < len(strings.Fields(self.text)) && strings.ContainsFunc(self.text, unicode.IsLetter)
 }
 
 // "pine" and "oak"
@@ -147,51 +159,65 @@ func harnessQuotedNames(names []string, settings *HarnessNoteSettings) string {
 }
 
 // The replacements that took a part of something else, with what stands there now and the way back.
-func (self *harnessShellNoter) oddReplacements(ctx context.Context) []string {
+func (self *harnessShellNoter) oddReplacements() []string {
 	settings, lines := self.seen.settings.HarnessNoteSettings, []string{}
 	for _, replaced := range self.seen.replaced {
 		odd := replaced.told()
 		if len(odd) == 0 {
 			continue
 		}
-		longer, kind := []string{}, "longer word"
+		longer, kind := []string{}, "a longer word"
 		for _, one := range odd {
 			if longer = append(longer, one.longer()); one.isNumber {
-				kind = "number"
+				kind = "another number"
 			}
 		}
-		count := replaced.wholeCount + replaced.partCount
-		which := fmt.Sprintf("%d of the %d places held", len(odd), count)
+		count, text := replaced.wholeCount+replaced.partCount, strconv.Quote(harnessNoteLine(replaced.text, 0, settings))
+		if replaced.isPart() {
+			which := fmt.Sprintf("None of the %d places held %s alone. It was a part of ", count, text)
+			if count == 1 {
+				which = fmt.Sprintf("The place didn't hold %s alone. It was a part of ", text)
+			}
+			lines = append(lines, which+harnessQuotedNames(longer, settings))
+			continue
+		}
+		head := fmt.Sprintf("%d of the %d places held ", len(odd), count)
 		if count == 1 {
-			which = "The place held"
+			head = "The place held "
 		}
-		head := fmt.Sprintf("%s %s, %s and not %s", which, map[string]string{"number": "another number", "longer word": "a longer word"}[kind], harnessQuotedNames(longer, settings), strconv.Quote(harnessNoteLine(replaced.text, 0, settings)))
-		places, files := []string{}, []string{}
+		head += fmt.Sprintf("%s, %s and not %s", kind, harnessQuotedNames(longer, settings), text)
+		places := []string{}
 		for _, one := range odd {
-			save := self.savedAs(one.name)
-			after, isKnown := one.after(save)
-			place := "  " + HarnessSanitizeLine(one.name) + ":" + strconv.Itoa(one.number)
-			if save != nil {
-				place += (&harnessChange{path: one.name}).columnWords(string(save.content))
-			}
-			places = append(places, place, fmt.Sprintf("  %d - %s", one.number, strconv.Quote(harnessNoteLine(one.line, one.from, settings))))
-			if isKnown {
-				if now := after[one.from : len(after)-(len(one.line)-one.to)]; len(odd) == 1 && now != "" {
-					head += ". It says " + strconv.Quote(harnessNoteLine(now, 0, settings)) + " now"
+			place, now := HarnessSanitizeLine(one.name)+":"+strconv.Itoa(one.number), ""
+			if after, isKnown := one.after(self.savedAs(one.name)); isKnown {
+				if now = after[one.from : len(after)-(len(one.line)-one.to)]; now != "" {
+					now = strconv.Quote(harnessNoteLine(now, 0, settings))
 				}
-				places = append(places, fmt.Sprintf("  %d + %s", one.number, strconv.Quote(harnessNoteLine(after, one.from, settings))))
-				self.memory.stands("odd\x00"+one.name+"\x00"+after, true, harnessOddStands(one, replaced.text, after, self.memory.atTurn()))
+				isAccident, back := replaced.isAccident(one), ""
+				if isAccident {
+					back = self.lineBack([]*harnessOddPlace{one})
+				}
+				self.memory.stands("odd\x00"+one.name+"\x00"+after, isAccident, harnessOddStands(one, replaced.text, after, self.memory.atTurn(), isAccident, back))
 			}
-			if !slices.Contains(files, one.name) {
-				files = append(files, one.name)
+			switch {
+			case len(odd) != 1 && now != "":
+				place += fmt.Sprintf("  %s is %s now", strconv.Quote(harnessNoteLine(one.longer(), 0, settings)), now)
+			case now != "":
+				place = ", and says " + now + " now: " + place
+			case len(odd) == 1:
+				place = ": " + place
 			}
+			places = append(places, place)
 		}
-		for _, name := range files {
-			if back := self.wayBack(ctx, name); back != "" {
-				places = append(places, "  "+back)
-			}
+		if len(odd) == 1 {
+			head += places[0]
+		} else {
+			head += ":\n  " + strings.Join(places, "\n  ")
 		}
-		lines = append(lines, strings.Join(append([]string{head + ":"}, places...), "\n"))
+		if back := self.lineBack(odd); back != "" {
+			head += "\n  to put " + map[bool]string{true: "that line", false: "those lines"}[len(odd) == 1] + " back: " + back
+		}
+		lines = append(lines, head)
 	}
 	return lines[:min(len(lines), self.seen.settings.VainCount)]
 }
@@ -223,42 +249,32 @@ func (self *harnessOddPlace) after(save *harnessShellSave) (line string, ok bool
 	return line, len(before)+len(rest) <= len(line) && strings.HasPrefix(line, before) && strings.HasSuffix(line, rest)
 }
 
-// The call that puts a file back as this script found it, where the odd places are all that the script changed in it, and
-// else the one that shows it. "" where no version of it is kept.
-func (self *harnessShellNoter) wayBack(ctx context.Context, name string) string {
-	save := self.savedAs(name)
-	if save == nil || save.keptVersion() == 0 {
-		return ""
-	}
-	before := self.text(self.read(ctx, save.place, save.base))
-	if before == nil || !utf8.ValidString(*before) {
-		return ""
-	}
-	odd := map[int]bool{}
-	for _, replaced := range self.seen.replaced {
-		for _, one := range replaced.told() {
-			if one.name == name {
-				odd[one.number] = true
+// The calls that put the lines of places back as they were and leave the others, "" where no version of them is kept.
+func (self *harnessShellNoter) lineBack(places []*harnessOddPlace) string {
+	calls, lines := []string{}, map[string][]string{}
+	for _, one := range places {
+		save := self.savedAs(one.name)
+		if _, isKnown := one.after(save); !isKnown || save.madeAfter(one.saveCount) == 0 {
+			continue
+		}
+		call := fmt.Sprintf("ur evs undo %s --version %d --line ", harnessNoteWord(HarnessSanitizeLine(one.name)), save.madeAfter(one.saveCount))
+		if number := strconv.Itoa(one.number); !slices.Contains(lines[call], number) {
+			if len(lines[call]) == 0 {
+				calls = append(calls, call)
 			}
+			lines[call] = append(lines[call], number)
 		}
 	}
-	changed := map[int]bool{}
-	for _, pair := range harnessCompare(*before, string(save.content)).pairs {
-		changed[pair.before+1] = true
+	for i, call := range calls {
+		calls[i] = call + strings.Join(lines[call], ",")
 	}
-	word := harnessNoteWord(HarnessSanitizeLine(name))
-	read := fmt.Sprintf("ur evs read %s --version %d", word, save.base)
-	for number := range changed {
-		if !odd[number] {
-			return "the file as it was before this: " + read
-		}
-	}
-	return "to put the file back: " + read + " > " + word
+	return strings.Join(calls, "; ")
 }
 
-// A look at whether a line still stands as an odd replacement left it: what it held, what it says now, and the command that
-// puts it back. The words are shown where they are a few plain ones. A place that the person's own words name was meant.
-func harnessOddStands(odd *harnessOddPlace, text string, line string, turn int) func(ctx context.Context, look *harnessOpenLook) string {
+// A look at whether a line still stands as an odd replacement left it: what it held and what it says now, and for one that was
+// surely hit by accident the call that puts it back, "" for none. The words are shown where they are a few plain ones. A place
+// that the person's own words name was meant.
+func harnessOddStands(odd *harnessOddPlace, text string, line string, turn int, isAccident bool, back string) func(ctx context.Context, look *harnessOpenLook) string {
 	held, now := odd.longer(), line[odd.from:len(line)-(len(odd.line)-odd.to)]
 	return func(ctx context.Context, look *harnessOpenLook) string {
 		read := look.read(ctx, odd.name)
@@ -271,19 +287,23 @@ func harnessOddStands(odd *harnessOddPlace, text string, line string, turn int) 
 				return ""
 			}
 		}
-		place := fmt.Sprintf("turn %d: %s:%d", turn, odd.name, number)
-		if !harnessIsPlainWords(held) || !harnessIsPlainWords(text) || !harnessIsPlainWords(now) || strings.Index(line, now) != odd.from {
-			return place + " held a longer number or word than the one that you replaced, and still stands as you left it"
+		said := fmt.Sprintf("turn %d: %s:%d", turn, odd.name, number)
+		if !harnessIsPlainWords(held) || !harnessIsPlainWords(text) || !harnessIsPlainWords(now) {
+			said += " held a longer number or word than the one that you replaced, and still stands as you left it"
+		} else {
+			said += fmt.Sprintf(" held %q, another %s than the %q that you replaced, and says %q now", held, map[bool]string{true: "number", false: "word"}[odd.isNumber], text, now)
+			if look.asked != "" && isAccident {
+				said += ". Your person didn't name that one"
+			}
 		}
-		said := fmt.Sprintf("%s held %q, another %s than the %q that you replaced, and says %q now", place, held, map[bool]string{true: "number", false: "word"}[odd.isNumber], text, now)
-		if look.asked != "" {
-			said += ". Your person didn't name that one"
+		if back != "" {
+			said += ". To put it back: " + back
 		}
-		return said + fmt.Sprintf(". This puts it back: sed -i '%ds/%s/%s/' %s", number, strings.ReplaceAll(now, ".", `\.`), held, odd.name)
+		return said
 	}
 }
 
-// Whether a text is a few words that a line of the Harness's own may show and that sed takes as they are but for a dot.
+// Whether a text is a few words that a line of the Harness's own may show.
 func harnessIsPlainWords(text string) bool {
 	return text != "" && utf8.RuneCountInString(text) <= harnessPlainNameCharCount/2 && utf8.ValidString(text) && HarnessSanitizeLine(text) == text &&
 		!strings.ContainsFunc(text, func(r rune) bool {
@@ -494,13 +514,67 @@ func (self *harnessShellNoter) stillStands(ctx context.Context) []string {
 		if text := look.said(replaced.text, self.seen.check, self.seen.settings.HarnessNoteSettings); text != "" {
 			lines = append(lines, text)
 		}
-		self.memory.stands("still\x00"+replaced.text, false, harnessStillStands(replaced.text, self.memory.atTurn(), self.seen.settings))
+		names := []string{}
+		for place := range replaced.places {
+			names = append(names, place[:strings.LastIndexByte(place, ':')])
+		}
+		self.memory.replacedIn(replaced.text, names, self.seen.settings)
 	}
 	return lines
 }
 
-// A look at whether a text that was replaced stands anywhere at the run's end.
-func harnessStillStands(text string, turn int, settings *HarnessShellNoteSettings) func(ctx context.Context, look *harnessOpenLook) string {
+// Keeps that a text was replaced in files, for the end of the prompt. A day and an amount stand in many files that have nothing
+// to do with each other, and are none that an end asks of.
+func (self *harnessRunMemory) replacedIn(text string, names []string, settings *HarnessShellNoteSettings) {
+	if self == nil || harnessIsAmount(text) || harnessHasDay(text) {
+		return
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.replacedNames == nil {
+			self.replacedNames = map[string][]string{}
+		}
+		for _, name := range names {
+			if held := self.replacedNames[text]; !slices.Contains(held, name) && len(held) < harnessOpenCount {
+				self.replacedNames[text] = append(held, name)
+			}
+		}
+		names = slices.Clone(self.replacedNames[text])
+	}()
+	self.stands("still\x00"+text, false, harnessStillStands(text, names, self.atTurn(), settings))
+}
+
+// Whether a text is a number with what it counts, as 500 ml is and Pier 6 isn't.
+func harnessIsAmount(text string) bool {
+	counted := strings.TrimLeft(text, "0123456789.,/ \t")
+	if counted == "" || counted == text || !unicode.IsDigit(rune(text[0])) {
+		return false
+	}
+	return len(strings.FieldsFunc(counted, func(r rune) bool { return !unicode.IsLetter(r) })) == 1
+}
+
+// Whether a file that still holds a text that was replaced in others is within what the person asked for, by their words: all
+// is where they name neither one of those files nor a folder that it is in, and else what they name themselves and what is in
+// the folders that they named. The name of a repository counts for nothing here: it is often that of the thing itself.
+func harnessIsAskedOf(asked string, replacedNames []string, name string) bool {
+	hasScope := false
+	for _, replaced := range replacedNames {
+		depth := harnessNamedDepth(asked, replaced, true)
+		if depth < 2 {
+			continue
+		}
+		hasScope = true
+		if parts := strings.Split(strings.TrimPrefix(replaced, evsPlaceRoot+"/"), "/"); harnessIsWithin(name, path.Join(evsPlaceRoot, path.Join(parts[:depth]...))) {
+			return true
+		}
+	}
+	return !hasScope || 1 < harnessNamedDepth(asked, name, true)
+}
+
+// A look at whether a text that was replaced in some files stands in others at the run's end that the person's words are about
+// as well.
+func harnessStillStands(text string, replacedNames []string, turn int, settings *HarnessShellNoteSettings) func(ctx context.Context, look *harnessOpenLook) string {
 	return func(ctx context.Context, open *harnessOpenLook) string {
 		if open.look == nil {
 			return ""
@@ -510,7 +584,7 @@ func harnessStillStands(text string, turn int, settings *HarnessShellNoteSetting
 		look.search(ctx, text)
 		names := []string{}
 		for _, found := range look.found {
-			if harnessPlainName(found.name) {
+			if harnessPlainName(found.name) && harnessIsAskedOf(open.asked, replacedNames, found.name) {
 				names = append(names, fmt.Sprintf("%s:%d", found.name, found.number))
 			}
 		}

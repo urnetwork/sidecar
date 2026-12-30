@@ -12,6 +12,9 @@ import (
 func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 	const missing = `there is no repository "attic". There is one: shed`
 	world := newTestNoteWorld(t)
+	world.router.script(harnessTextCall("Done."))
+	harnessPromptIdle(t, world.agent, "Move it all to a new repository called attic, and the lamps to one called loft.")
+	harnessAwaitIdle(t, world.agent)
 	try := func(act func(script *testNoteScript)) string {
 		_, result := world.answer(t, "mv", func(script *testNoteScript) {
 			script.end.Status, script.end.Stderr = 1, "mv: no\n"
@@ -40,6 +43,29 @@ func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 		"Nothing was changed"+strings.Replace(rest, "attic", "loft", 1) {
 		t.Errorf("another one: %q", got)
 	}
+	// a name that the person never said is none to ask them for: it is nearly that of one that there is, or made up
+	for name, want := range map[string]string{
+		"sheds":     "There is /evs/shed, and no /evs/sheds: do it there, if that is the one that is meant",
+		"documents": "Your person named no repository \"documents\", and only they make one. Use one that there is: /evs/shed",
+	} {
+		if got := try(func(script *testNoteScript) {
+			script.script.Watch.Failed("mkdir", []string{"/evs/" + name}, strings.Replace(missing, "attic", name, 1))
+		}); got != "Nothing was changed\n"+want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	// a name of several words, and a new one that has no name yet
+	for asked, name := range map[string]string{"Put it all into the winter notes.": "winter-notes", "Make a new repository for the bills.": "costs"} {
+		world = newTestNoteWorld(t)
+		world.router.script(harnessTextCall("Done."))
+		harnessPromptIdle(t, world.agent, asked)
+		harnessAwaitIdle(t, world.agent)
+		if got := try(func(script *testNoteScript) {
+			script.script.Watch.Failed("mkdir", []string{"/evs/" + name}, strings.Replace(missing, "attic", name, 1))
+		}); got != "Nothing was changed"+strings.Replace(rest, "attic", name, 1) {
+			t.Errorf("%q: %q", asked, got)
+		}
+	}
 	if got := try(func(script *testNoteScript) {
 		script.script.Watch.Failed("cp", []string{"/evs/shed/none/a.md"}, "No such file or directory")
 	}); got != "Nothing was changed" {
@@ -56,6 +82,21 @@ func TestAMissingRepositorySaysWhatCanStillBeDone(t *testing.T) {
 		script.script.Watch.Failed("mkdir", []string{"/evs/shed/in"}, "File exists")
 	}); got != "Nothing was changed" {
 		t.Errorf("a folder that is there: %q", got)
+	}
+}
+
+// Names are near each other but for capitals, what joins their words, an ending or a slip.
+func TestNamesThatAreNearEachOther(t *testing.T) {
+	for _, one := range []struct {
+		a, b string
+		want bool
+	}{
+		{"note", "notes", true}, {"My-Notes", "my_notes", true}, {"recipies", "recipes", true}, {"gardn", "garden", true},
+		{"2025", "2026", false}, {"bills2025", "bills2026", false}, {"boat", "bolt-parts", false}, {"loft", "left", true}, {"tax", "tar", false}, {"attic", "shed", false},
+	} {
+		if got := harnessIsNearName(one.a, one.b); got != one.want {
+			t.Errorf("%s and %s: %v", one.a, one.b, got)
+		}
 	}
 }
 

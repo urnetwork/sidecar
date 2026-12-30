@@ -29,9 +29,11 @@ import (
 	"maps"
 	"math"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -229,6 +231,10 @@ func harnessPatternText(pattern string, search *HarnessScriptSearch) string {
 		return pattern
 	}
 	text, runes := []rune{}, []rune(pattern)
+	if !search.Names {
+		// how often something stands there is no word of it
+		runes = []rune(harnessBracesPattern().ReplaceAllString(pattern, "{}"))
+	}
 	for i := 0; i < len(runes); i++ {
 		switch r := runes[i]; {
 		case r == '\\' && i+1 < len(runes):
@@ -275,6 +281,9 @@ func harnessPatternText(pattern string, search *HarnessScriptSearch) string {
 	}
 	return string(text)
 }
+
+// A count in braces, as grep takes it with backslashes and without.
+var harnessBracesPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\\?\{\d*,?\d*\\?\}`) })
 
 // The one letter that a class of both its cases stands for, a space for any other class.
 func harnessClassLetter(class []rune) rune {

@@ -176,6 +176,8 @@ func TestNearWordsOfAPattern(t *testing.T) {
 	}{
 		{&HarnessScriptSearch{Patterns: []string{`\bblue\s+lamps?\b`}}, []string{"blue", "lamp"}},
 		{&HarnessScriptSearch{Patterns: []string{`[Bb]lue.*(lamp|torch)[0-9]{2,3}`}}, []string{"blue", "lamp", "torch"}},
+		// how often something stands there, as grep takes it with backslashes
+		{&HarnessScriptSearch{Patterns: []string{`[0-9]\{4\}-[0-9]\{2\} lamp`, `a\{1,\}torch\{,3\}`}}, []string{"lamp", "torch"}},
 		{&HarnessScriptSearch{Patterns: []string{`(?i)Café\p{L}+`, "the café"}}, []string{"cafe"}},
 		{&HarnessScriptSearch{Patterns: []string{`a?`}}, []string{}},
 		{&HarnessScriptSearch{Patterns: []string{`[`, `\`, `{`, `[]`, `(?`, `x{`}}, []string{"x"}},

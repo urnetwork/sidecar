@@ -9,6 +9,8 @@
 //	          folder alone. A change that the person was asked about is no such fact: their no stands. A run with nothing
 //	          open pays nothing. One that was told in the middle of its work, since its message had no word in it, is told
 //	          once more at its end, of what is new since
+//	weighed   behind them, and in words of its own, what may be as the person meant it: that is to be held against their
+//	          words, and none of it is an order
 //	guard     a run that a guard ends, its turn cap, a loop or turns that brought nothing, gets one more message to say where
 //	          it stands. None of the calls in it runs. A template's program reports by itself and gets none
 //	person    agent_end names the files that the prompt changed, so its person sees them whatever the model says, and says
@@ -120,8 +122,20 @@ func (self *harnessWritten) startPrompt() {
 	self.prompt, self.isPrompt, self.promptChangeCount = nil, nil, self.changeCount
 }
 
+// What an end tells: what is certain, and what the person may have meant as it is.
+type harnessEndFacts struct {
+	certain, weighed []string
+}
+
+func (self *harnessEndFacts) all() []string {
+	if self == nil {
+		return nil
+	}
+	return slices.Concat(self.certain, self.weighed)
+}
+
 // Tells the agent once what is open before its run ends, false where nothing is or where it was told.
-func (self *harnessAgent) tellRunEnd(ctx context.Context, facts []string, named []string, messages *[]*HarnessPiMessage) bool {
+func (self *harnessAgent) tellRunEnd(ctx context.Context, facts *harnessEndFacts, named []string, messages *[]*HarnessPiMessage) bool {
 	text := harnessRunEndText(self.askedNow(), facts, named)
 	if text == "" || !self.deliverThreadsFollowUp(ctx, text, messages) {
 		return false
@@ -130,7 +144,7 @@ func (self *harnessAgent) tellRunEnd(ctx context.Context, facts []string, named 
 	if self.threadCheck.told == nil {
 		self.threadCheck.told = map[string]bool{}
 	}
-	for _, fact := range facts {
+	for _, fact := range facts.all() {
 		self.threadCheck.told[harnessTurnless(fact)] = true
 		self.threadCheck.isEmptyTold = self.threadCheck.isEmptyTold || strings.HasPrefix(fact, harnessEmptyFact)
 	}
@@ -147,8 +161,9 @@ func harnessTurnless(fact string) string {
 	return fact
 }
 
-// What is open now by the record of the prompt's calls and by the files as they are, the nearest to what was asked first.
-func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMessage) []string {
+// What is open now by the record of the prompt's calls and by the files as they are, the nearest to what was asked first. nil
+// for nothing.
+func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMessage) *harnessEndFacts {
 	count := self.harness.settings.EndFactsCount
 	if count != 0 && self.threadCheck.isEmptyTold {
 		// a run that was told so in the middle of its work has its end before it
@@ -179,18 +194,31 @@ func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMes
 		facts = append(facts, unpushed...)
 		self.run.copiesTold.told()
 	}
-	facts = append(facts, open.left...)
 	if names := self.keptToItself(answer); len(names) != 0 {
 		facts = append(facts, "your last message names "+harnessNoteNames(names, DefaultHarnessNoteSettings())+", which stands in your own folder. Your person never sees that one, and nothing of theirs was changed")
 	}
-	facts = slices.DeleteFunc(append(facts, open.missed...), func(fact string) bool { return self.threadCheck.told[harnessTurnless(fact)] })
-	if harnessEndFactCount < len(facts) {
-		facts = append(facts[:harnessEndFactCount:harnessEndFactCount], fmt.Sprintf("and %d more", len(facts)-harnessEndFactCount))
+	told := &harnessEndFacts{}
+	// at the most so many are left to tell
+	room := harnessEndFactCount
+	for _, one := range []struct {
+		from []string
+		to   *[]string
+	}{{append(facts, open.missed...), &told.certain}, {open.weighed, &told.weighed}} {
+		held := slices.DeleteFunc(one.from, func(fact string) bool { return self.threadCheck.told[harnessTurnless(fact)] })
+		if count := min(len(held), room); count < len(held) && 0 < count {
+			held = append(held[:count:count], fmt.Sprintf("and %d more", len(held)-count))
+		} else {
+			held = held[:count]
+		}
+		*one.to, room = held, room-min(len(held), room)
 	}
-	return facts
+	if len(told.all()) == 0 {
+		return nil
+	}
+	return told
 }
 
-// How many facts a run's end tells.
+// How many facts a run's end tells, what is certain before the rest.
 const harnessEndFactCount = 5
 
 // The person's own words that the run answers now, cut in the middle where they are many. "" for a run that another agent
@@ -229,20 +257,26 @@ func harnessLastIndex[T any](items []T, is func(T) bool) int {
 
 // The note before a run's end, "" where nothing is open. asked are the person's words, and named the threads that the agent
 // files itself (§36.10).
-func harnessRunEndText(asked string, facts []string, named []string) string {
+func harnessRunEndText(asked string, facts *harnessEndFacts, named []string) string {
 	threads := ""
 	if len(named) != 0 {
 		threads = harnessThreadsFollowUpText(named)
 	}
-	if len(facts) == 0 {
+	if len(facts.all()) == 0 {
 		return threads
 	}
-	text := "[sidecar] Before you end:"
+	text, words := "[sidecar] Before you end:", "what you were asked"
 	if asked != "" {
-		text = "[sidecar] Before you end. Your person asked: \"" + asked + "\""
+		text, words = "[sidecar] Before you end. Your person asked: \""+asked+"\"", "your person's words"
 	}
-	text += "\n- " + strings.Join(facts, "\n- ") +
-		"\nDo now what is still to be done of it, and put right what went wrong. Don't work round a refusal. What can't be done goes in your last message, with the reason."
+	if len(facts.certain) != 0 {
+		text += "\n- " + strings.Join(facts.certain, "\n- ") +
+			"\nDo now what is still to be done of it, and put right what went wrong. Don't work round a refusal. What can't be done goes in your last message, with the reason."
+	}
+	if len(facts.weighed) != 0 {
+		text += "\nThis may be just as it was meant. Hold it against " + words + ":\n- " + strings.Join(facts.weighed, "\n- ") +
+			"\nLeave what fits them as it is, and see to what doesn't. Then give your whole answer, since only your last message is read."
+	}
 	if threads != "" {
 		text += "\n" + threads
 	}

@@ -70,6 +70,12 @@ func TestWhatIsSaidOfAFact(t *testing.T) {
 		"Which one has no date? page-2.":                                             {"page-2 & <undated>": true},
 		"**What is still open:**\n\n- No other file with \"40 minutes\" was found.":  {"40 minutes & still": false, "40 minutes & open": true},
 		"What is still open:\n- b.md still says 40 minutes.":                         {"40 minutes & still": true},
+		"What is still left:\n- No other file with 40 minutes was found.":            {"40 minutes & still": false},
+		"What still needs you:\n- No other file with \"40 minutes\" was found.":      {"40 minutes & still": false, "40 minutes & <undone>": false},
+		"What is still to be done:\n- 40 minutes stands nowhere else.":               {"40 minutes & still": false},
+		"Still there:\n- b.md with 40 minutes":                                       {"40 minutes & still": true},
+		"What is still left:\n- b.md with 40 minutes wasn't changed.":                {"40 minutes & still": true},
+		"What is still left:\n- Nothing was done about 40 minutes in b.md.":          {"40 minutes & still": true},
 		"b.md still says 40 minutes.":                                                {"40 minutes & still": true},
 	} {
 		for written, said := range want {

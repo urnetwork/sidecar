@@ -4,12 +4,14 @@
 // "YYYY-MM-DD", was told that no file has a word like it, and gave a file a day that its text doesn't have.
 //
 //	form   a search for a day's form, in letters or in digits, that met nothing: the first line of each file that has a day or
-//	       a year, and the files that have none
+//	       a year, and the files that have none that is known here
 //	new    a day or a year that a move brings into a name, where the text of the file has another one or no year at all
-//	names  a new name in a folder where each of the names that stood there before the run begins with a day
+//	names  a new name in a folder where each of the names that stood there before the run, two at least, begins with a day
 //
-// A number beside a / is part of a path or an address and no year. How a day is written that is only numbers, as 1/2/26,
-// is for the reader to know, so nothing is said against such a text.
+// Known are 2026-06-04, 2026/06/04 and 20260604, a day with its month in English, with its year or without, 06/2026 and a year.
+// A number beside a / that is none of those is part of a path or an address. How a day is written that is only numbers, as
+// 1/2/26, is for the reader to know, so nothing is said against such a text, and nothing against one that has the name's year in
+// a form that isn't known, as 4. Juni 2026.
 
 package sidecar
 
@@ -29,9 +31,17 @@ const harnessMonthPattern = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?
 
 var harnessDayPatterns = sync.OnceValue(func() map[string]*regexp.Regexp {
 	return map[string]*regexp.Regexp{
-		"plain": regexp.MustCompile(`\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:\b|T)`),
-		"first": regexp.MustCompile(`(?i)\b(\d{1,2})(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(` + harnessMonthPattern + `)\.?,?[ \t]+((?:19|20)\d\d)\b`),
+		"plain": regexp.MustCompile(`\b((?:19|20)\d\d)(?:-(\d\d)-|/(\d\d?)/|\.(\d\d)\.)(\d\d?)(?:\b|T)`),
+		"whole": regexp.MustCompile(`\b((?:19|20)\d\d)(\d\d)(\d\d)(?:\b|T)`),
+		"first": regexp.MustCompile(`(?i)\b(\d{1,2})(?:st|nd|rd|th|\.)?[ \t]+(?:of[ \t]+)?(` + harnessMonthPattern + `)\.?,?[ \t]+((?:19|20)\d\d)\b`),
 		"month": regexp.MustCompile(`(?i)\b(` + harnessMonthPattern + `)\.?[ \t]+(\d{1,2})(?:st|nd|rd|th)?,?[ \t]+((?:19|20)\d\d)\b`),
+		// without its year
+		"day":      regexp.MustCompile(`(?i)\b(\d{1,2})(?:st|nd|rd|th|\.)?[ \t]+(?:of[ \t]+)?(` + harnessMonthPattern + `)\b`),
+		"monthDay": regexp.MustCompile(`(?i)\b(` + harnessMonthPattern + `)\.?[ \t]+(\d{1,2})(?:st|nd|rd|th)?\b`),
+		// without its day
+		"yearMonth": regexp.MustCompile(`(?:^|[^\w/.-])(?:(?:0?[1-9]|1[0-2])/(?:19|20)\d\d|(?:0[1-9]|1[0-2])\.(?:19|20)\d\d|(?:19|20)\d\d[-/](?:0[1-9]|1[0-2]))(?:$|[^\w/.-]|\.(?:$|\W))`),
+		// with half of its year
+		"halfYear": regexp.MustCompile(`['’]\d\d\b`),
 		// only numbers, in an order that the text doesn't say
 		"numbers": regexp.MustCompile(`(?:^|[\s(\["',:;*_|>])\d{1,2}(?:/\d{1,2}/|\.\d{1,2}\.|-\d{1,2}-)(?:\d{4}|\d{2})(?:$|[^\d/.-]|[.](?:$|[^\d]))`),
 		"year":    regexp.MustCompile(`(?:^|[^\d/.,-])(?:19|20)\d\d(?:$|[^\d/.,-]|[.,](?:$|[^\d]))`),
@@ -44,43 +54,83 @@ var harnessDayPatterns = sync.OnceValue(func() map[string]*regexp.Regexp {
 // A day as a text says it, and as a name has it: 20260604.
 type harnessWrittenDay struct{ text, digits string }
 
-func harnessWrittenDays(text string) []harnessWrittenDay {
-	days, patterns := []harnessWrittenDay{}, harnessDayPatterns()
-	add := func(text string, year string, month string, day string) {
-		if len(day) == 1 {
-			day = "0" + day
+// The number of a month of the year by its English name, as 06.
+func harnessMonthNumber(word string) string {
+	return fmt.Sprintf("%02d", strings.Index("jan feb mar apr may jun jul aug sep oct nov dec", strings.ToLower(word)[:3])/4+1)
+}
+
+// The days of a text with their years, and the text without them.
+func harnessWrittenDays(text string) (days []harnessWrittenDay, rest string) {
+	patterns, blank := harnessDayPatterns(), []byte(text)
+	days = []harnessWrittenDay{}
+	find := func(name string, partsOf func(found []string) (year string, month string, day string)) {
+		for _, at := range patterns[name].FindAllStringSubmatchIndex(text, -1) {
+			found := []string{}
+			for i := 0; i < len(at); i += 2 {
+				if found = append(found, ""); 0 <= at[i] {
+					found[i/2] = text[at[i]:at[i+1]]
+				}
+			}
+			year, month, day := partsOf(found)
+			month, day = strings.Repeat("0", 2-len(month))+month, strings.Repeat("0", 2-len(day))+day
+			if month < "01" || "12" < month || day < "01" || "31" < day {
+				continue
+			}
+			for i := at[0]; i < at[1]; i += 1 {
+				blank[i] = ' '
+			}
+			one := harnessWrittenDay{text: strings.Join(strings.Fields(strings.TrimSuffix(found[0], "T")), " "), digits: year + month + day}
+			if !slices.ContainsFunc(days, func(held harnessWrittenDay) bool { return held.digits == one.digits }) {
+				days = append(days, one)
+			}
 		}
-		one := harnessWrittenDay{text: strings.Join(strings.Fields(text), " "), digits: year + month + day}
-		if month < "13" && day < "32" && !slices.ContainsFunc(days, func(held harnessWrittenDay) bool { return held.digits == one.digits }) {
-			days = append(days, one)
+	}
+	find("plain", func(found []string) (string, string, string) {
+		return found[1], cmp.Or(found[2], found[3], found[4]), found[5]
+	})
+	find("whole", func(found []string) (string, string, string) { return found[1], found[2], found[3] })
+	find("first", func(found []string) (string, string, string) {
+		return found[3], harnessMonthNumber(found[2]), found[1]
+	})
+	find("month", func(found []string) (string, string, string) {
+		return found[3], harnessMonthNumber(found[1]), found[2]
+	})
+	return days, string(blank)
+}
+
+// The days of a text that has them without a year, as 0604. "may" and "march" are words too, and are months where they begin
+// with a capital.
+func harnessYearlessDays(text string) []string {
+	days, patterns := []string{}, harnessDayPatterns()
+	add := func(month string, day string) {
+		number, _ := strconv.Atoi(day)
+		if number < 1 || 31 < number || slices.Contains([]string{"may", "mar", "march"}, month) {
+			return
 		}
+		days = append(days, harnessMonthNumber(month)+fmt.Sprintf("%02d", number))
 	}
-	monthOf := func(word string) string {
-		return fmt.Sprintf("%02d", strings.Index("jan feb mar apr may jun jul aug sep oct nov dec", strings.ToLower(word)[:3])/4+1)
+	for _, found := range patterns["day"].FindAllStringSubmatch(text, -1) {
+		add(found[2], found[1])
 	}
-	for _, found := range patterns["plain"].FindAllStringSubmatch(text, -1) {
-		add(strings.TrimSuffix(found[0], "T"), found[1], found[2], found[3])
-	}
-	for _, found := range patterns["first"].FindAllStringSubmatch(text, -1) {
-		add(found[0], found[3], monthOf(found[2]), found[1])
-	}
-	for _, found := range patterns["month"].FindAllStringSubmatch(text, -1) {
-		add(found[0], found[3], monthOf(found[1]), found[2])
+	for _, found := range patterns["monthDay"].FindAllStringSubmatch(text, -1) {
+		add(found[1], found[2])
 	}
 	return days
 }
 
-// Whether a line has a day or a year.
+// Whether a line has a day or a year that is known here.
 func harnessHasDay(line string) bool {
 	patterns := harnessDayPatterns()
-	return len(harnessWrittenDays(line)) != 0 || patterns["numbers"].MatchString(line) || patterns["year"].MatchString(line)
+	days, _ := harnessWrittenDays(line)
+	return len(days) != 0 || len(harnessYearlessDays(line)) != 0 ||
+		slices.ContainsFunc([]string{"numbers", "year", "yearMonth"}, func(name string) bool { return patterns[name].MatchString(line) })
 }
 
 // How many days of a text are named beside a name.
 const harnessNamedDayCount = 3
 
-// What there is to say of a day or a year that a move brings into a file's name, "" for a move that brings none in and for
-// one that the text agrees with. text is nil where it isn't known.
+// What there is to say of a day or a year that a move brings into a file's name, "" for a move that brings none in, for one that
+// the text agrees with and for one that it may agree with in a form that isn't known. text is nil where it isn't known.
 func harnessNewNameDay(from string, to string, text *string) string {
 	patterns, name := harnessDayPatterns(), ""
 	for _, part := range strings.Split(to, "/") {
@@ -94,23 +144,25 @@ func harnessNewNameDay(from string, to string, text *string) string {
 		return ""
 	}
 	first := "the new name brings in " + name + ", and "
-	years := strings.FieldsFunc(*text, func(r rune) bool { return r < '0' || '9' < r })
-	years = slices.DeleteFunc(years, func(year string) bool {
-		return len(year) != 4 && len(year) != 8 || year[:2] != "19" && year[:2] != "20"
-	})
-	if patterns["numbers"].MatchString(*text) {
+	if patterns["numbers"].MatchString(*text) || patterns["halfYear"].MatchString(*text) {
 		return ""
 	}
-	if len(years) == 0 {
+	days, rest := harnessWrittenDays(*text)
+	// the years that aren't in one of those days
+	years := slices.DeleteFunc(strings.FieldsFunc(rest, func(r rune) bool { return r < '0' || '9' < r }), func(year string) bool {
+		return len(year) != 4 && len(year) != 8 || year[:2] != "19" && year[:2] != "20"
+	})
+	if len(days)+len(years) == 0 {
 		return first + "no year stands in its text"
 	}
-	digits, days := strings.Map(func(r rune) rune {
+	digits := strings.Map(func(r rune) rune {
 		if r < '0' || '9' < r {
 			return -1
 		}
 		return r
-	}, name), harnessWrittenDays(*text)
-	if len(days) == 0 || slices.ContainsFunc(years, func(year string) bool { return len(year) == 8 || year == digits }) {
+	}, name)
+	if len(days) == 0 || slices.ContainsFunc(years, func(year string) bool { return strings.HasPrefix(year, name[:4]) }) ||
+		len(digits) == 8 && slices.Contains(harnessYearlessDays(rest), digits[4:]) {
 		return ""
 	}
 	said := []string{}
@@ -140,14 +192,10 @@ func (self *harnessShellNoter) withNameForms(changes []*harnessChange) {
 			return strings.HasSuffix(name, "/") || path.Base(at) == name || self.memory.file(whole) != nil ||
 				slices.ContainsFunc(changes, func(one *harnessChange) bool { return one.path == whole || one.movedTo == whole })
 		})
-		if len(before) == 0 || !slices.ContainsFunc(before, begins) || slices.ContainsFunc(before, func(name string) bool { return !begins(name) }) || self.memory.isTold("names\x00"+folder) {
+		if len(before) < 2 || slices.ContainsFunc(before, func(name string) bool { return !begins(name) }) || self.memory.isTold("names\x00"+folder) {
 			continue
 		}
-		words := "The one that was there before this run begins with a day"
-		if 1 < len(before) {
-			words = "The " + strconv.Itoa(len(before)) + " that were there before this run begin with a day"
-		}
-		change.formNews = words + ", and " + HarnessSanitizeLine(path.Base(at)) + " doesn't"
+		change.formNews = "The " + strconv.Itoa(len(before)) + " that were there before this run begin with a day, and " + HarnessSanitizeLine(path.Base(at)) + " doesn't"
 	}
 }
 
@@ -276,7 +324,7 @@ func (self *harnessNearSearch) dayText(settings *HarnessNoteSettings, header fun
 	}
 	if len(held) == 0 {
 		if len(without) == len(texts.dayFiles) {
-			return first + " No day and no year stands in what the files hold."
+			return first + " No day and no year that is known here stands in what the files hold."
 		}
 		return ""
 	}
@@ -291,7 +339,7 @@ func (self *harnessNearSearch) dayText(settings *HarnessNoteSettings, header fun
 		lines = append(lines, line)
 	}
 	if len(without) != 0 {
-		lines = append(lines, "  none in "+harnessNoteNames(without, settings))
+		lines = append(lines, "  none that is known here in "+harnessNoteNames(without, settings))
 	}
 	return strings.Join(lines, "\n")
 }

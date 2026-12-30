@@ -50,7 +50,8 @@ func TestAChangeThatBringsBackHalfOfAPartSaysSo(t *testing.T) {
 		}
 		made := world.router.made()
 		notes := testRunEndNotes(made[len(made)-1])
-		if at := len(notes) != 0 && strings.Contains(notes[len(notes)-1], "\n- turn 1: line "); at != (one.want != "") {
+		// the person may have wanted just that line: no order goes with it
+		if at := len(notes) != 0 && strings.Contains(notes[len(notes)-1], testEndWeighed+"\n- turn 1: line "); at != (one.want != "") || at && strings.Contains(notes[len(notes)-1], "Do now ") {
 			t.Errorf("%s: the end says %q", one.name, notes)
 		}
 	}
