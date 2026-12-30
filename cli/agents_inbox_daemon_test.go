@@ -670,6 +670,7 @@ func TestTheDaysAgentsAreInTheRecordTheNextDay(t *testing.T) {
 type testAgentsMembers struct {
 	t           *testing.T
 	world       *testUrFollowWorld
+	engines     *enginenet.Engines
 	owner       *sidecar.Sidecar
 	other       *sidecar.Sidecar
 	ownerClient *sidecar.AgentsClient
@@ -681,7 +682,7 @@ type testAgentsMembers struct {
 func newTestAgentsMembers(t *testing.T) *testAgentsMembers {
 	t.Helper()
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, true)
-	members := &testAgentsMembers{t: t, world: world, owner: pairs[0].writer, other: pairs[0].reader}
+	members := &testAgentsMembers{t: t, world: world, engines: engines, owner: pairs[0].writer, other: pairs[0].reader}
 	testAgentsFileRepos(t, engines, members.owner)
 	testAgentsFileRepos(t, engines, members.other)
 	testDaemonGkmRepoReader(t, world, members.owner, members.other, testAgentsConfigRepo(t, world, members.owner))
@@ -795,6 +796,10 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 	}
 	lose(members)
 	members.follow(members.owner)
+	// evs takes no write pinned past the log it holds, the message's removal among them, and here learns of the log when told
+	if err := members.engines.Sync(world.ctx, world.networks[0].NetworkId()); err != nil {
+		t.Fatal(err)
+	}
 	release()
 
 	if err := awaitHeld(consumeSite); err != nil {
@@ -803,6 +808,8 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 	if err := barriers.Release(consumeSite); err != nil {
 		t.Fatal(err)
 	}
+	// a call that evs asks to come again waits by the clock
+	defer passTestTime(world.ctx, world.net)()
 	threads, err := members.ownerClient.Threads(world.ctx, members.fix.InboxRepoId)
 	if err != nil {
 		t.Fatal(err)
