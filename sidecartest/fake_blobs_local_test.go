@@ -213,6 +213,71 @@ func TestFakeBlobsOnTheLocalBackendRestartFromTheirDirectoriesAlone(t *testing.T
 	}
 }
 
+// The holder can die under a read of the oracle's, as a purge's crash on its own goroutine does while a check runs: the
+// read answers from the dead holder's store as one that began after the death does, wherever in the read the death
+// came and whether or not the holder is an actor, whose goroutines stop with it. A client's read fails.
+func TestFakeBlobsOnTheLocalBackendAnswerTheOracleAsTheHolderDies(t *testing.T) {
+	inspect := sidecartest.InspectContext(t.Context())
+	for _, isActor := range []bool{false, true} {
+		diedCount := 0
+		// until a List and a Get are over before their nth read of the disk
+		for nth, died := 1, true; died; nth += 1 {
+			clock, store := newLocalBlobs(t, nil)
+			meta := cluster(t, store, "meta-1")
+			kill := store.KillLocal
+			if isActor {
+				driver := sidecartest.NewBarrierDriver(nil)
+				t.Cleanup(driver.Close)
+				holder := sidecartest.NewActorTable(clock, driver).Actor(context.Background(), "H")
+				kill = holder.Kill
+				if err := store.ReopenLocal(holder.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, key := range []string{"head/a", "head/b"} {
+				if _, err := meta.PutIfNoneMatch(context.Background(), key, []byte(key), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			died = false
+			store.Disk().AtRead(nth, func() {
+				died = true
+				kill()
+			})
+			objects, _, err := meta.List(inspect, "head/", "", 10)
+			if err != nil || len(objects) != 2 {
+				t.Fatalf("actor %t: the oracle's list, the holder dying at its read %d: %d objects, %v", isActor, nth, len(objects), err)
+			}
+			object, err := meta.Get(inspect, "head/a")
+			if err != nil {
+				t.Fatalf("actor %t: the oracle's read, the holder dying at its read %d: %v", isActor, nth, err)
+			}
+			if body, err := io.ReadAll(object.Body); err != nil || string(body) != "head/a" {
+				t.Fatalf("actor %t: the oracle read %q, %v", isActor, body, err)
+			}
+			if died {
+				diedCount += 1
+				if _, err := meta.Get(t.Context(), "head/a"); err == nil {
+					t.Fatal("a dead holder answered a read")
+				}
+			}
+		}
+		if diedCount < 3 {
+			t.Fatalf("actor %t: the holder died under %d reads of the disk", isActor, diedCount)
+		}
+	}
+
+	_, store := newLocalBlobs(t, nil)
+	meta := cluster(t, store, "meta-1")
+	if _, err := meta.PutIfNoneMatch(t.Context(), "head/a", []byte("a"), nil); err != nil {
+		t.Fatal(err)
+	}
+	store.Disk().AtRead(1, store.KillLocal)
+	if _, err := meta.Get(t.Context(), "head/a"); err == nil {
+		t.Fatal("a client's read was answered by a holder that died under it")
+	}
+}
+
 // A crash at a rename: the holder dies with the write half done, and its restart serves the old object or the new one,
 // whole.
 func TestFakeBlobsOnTheLocalBackendCrashAtARename(t *testing.T) {
