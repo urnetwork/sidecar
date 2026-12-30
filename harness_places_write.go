@@ -124,7 +124,12 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	call := self.newLoopCall(run, &HarnessPiToolCall{Id: toolCall.Id, Name: readSpec.Name, Arguments: named})
 	call.guidance = nil
 	defer self.harness.parked.release(call)
-	if _, err := harnessRunToolCall(ctx, call, readSpec, &lookup, named, nil); err != nil {
+	_, err = harnessRunToolCall(ctx, call, readSpec, &lookup, named, nil)
+	if _, refusal := harnessPlaceFile(places, network, path); refusal != nil {
+		// what kind of repository it is may be known only once the lookup opened it
+		return nil, harnessDesignCheckedError(network, refusal)
+	}
+	if err != nil {
 		return nil, err
 	}
 	placed := &harnessPlaceWrite{tool: write, spec: writeSpec}

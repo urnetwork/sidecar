@@ -35,6 +35,8 @@ type harnessTestEvsRepo struct {
 	files     map[string]*harnessTestEvsFile
 	writes    []*EvsWritePathsArgs
 	reads     []*EvsReadArgs
+	// how often a file's versions were asked for
+	histories int
 	// the read's context, as the receipt gate would see it
 	readContexts []*EvsReadContext
 	// a Community store's holder away: a read or history of a path the repo does not hold answers it, as one of what
@@ -108,6 +110,7 @@ func (self *harnessTestEvsRepo) holds(directory string) bool {
 func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.histories += 1
 	file, ok := self.files[args.Path]
 	if !ok && self.offline != nil {
 		return nil, self.offline
