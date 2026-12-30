@@ -67,8 +67,8 @@ func (self *storageUpgradeRun) homeEmpty(ctx context.Context) (bool, error) {
 			return true, nil
 		}
 		if storageSecondDeleted(acl.Repo(repoId)) {
-			// by a device that asks our servers alone, which don't have it: the store here takes the deletion off the log at
-			// its next daily walk (evsservice/reconcile.go)
+			// the store here takes a deletion that only the log has at its next daily walk (evsservice/reconcile.go): of a device
+			// that came since the log went, whom this store refuses, or of one cut off after the log's entry
 			return true, nil
 		}
 		tip, err := self.held.service.sequencer.Tip(ctx, self.held.service.networkId)

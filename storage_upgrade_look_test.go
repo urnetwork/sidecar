@@ -209,9 +209,9 @@ func newTestStorageUpgradeLook(t *testing.T, home *storageMergeTestHome, hosted 
 	}
 }
 
-// A device that came to the network since the move up began knows our servers alone. It deletes a folder that is still in the
-// store here, which our servers don't have: that is done with the log's entry, and the store here takes it from there up to a
-// day later. Until then its folder is in use for nobody, and no reason to end the move as failed.
+// A device that came to the network since the log went to our servers deletes a folder that is still in the store here, whose
+// own log doesn't know that device: the store refuses it, and the log alone has the deletion. The store here takes it from
+// there up to a day later. Until then the folder is in use for nobody, and no reason to end the move as failed.
 func TestStorageUpgradeWaitsForADeletionThatOnlyTheLogHas(t *testing.T) {
 	ctx := t.Context()
 	world := newStorageMergeHomeWorld(t)
