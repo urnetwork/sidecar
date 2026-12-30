@@ -859,12 +859,16 @@ func (self *EnclaveCapacityError) Unwrap() error {
 	return self.refused
 }
 
-// err, as an *EnclaveCapacityError where the broker has no machine for the start, and as an *EnclaveLimitError where it
-// refused at a limit this build knows and said when a day's one ends.
+// err, as an *EnclaveCapacityError where the broker has no machine for the start, as an *EnclaveDeviceLimitError where
+// it would connect one device more than the plan lets connect, and as an *EnclaveLimitError where it refused at a limit
+// this build knows and said when a day's one ends.
 func enclaveLimitRefused(err error, now time.Time) error {
 	var refused *ComputeServiceError
 	if errors.As(err, &refused) && refused.Code == "capacity" {
 		return &EnclaveCapacityError{refused: refused}
+	}
+	if refused != nil && refused.Code == enclaveDeviceLimitCode {
+		return &EnclaveDeviceLimitError{Limit: refused.DeviceLimit, Used: refused.DevicesUsed, refused: refused}
 	}
 	if refused == nil || refused.Code != "rate_limited" {
 		return err
@@ -884,7 +888,8 @@ func enclaveLimitRefused(err error, now time.Time) error {
 func enclaveStartRefused(err error) bool {
 	var limit *EnclaveLimitError
 	var capacity *EnclaveCapacityError
-	return errors.As(err, &limit) || errors.As(err, &capacity) || enclaveBalanceRefused(err)
+	var devices *EnclaveDeviceLimitError
+	return errors.As(err, &limit) || errors.As(err, &capacity) || errors.As(err, &devices) || enclaveBalanceRefused(err)
 }
 
 // The exact review and action that reached the approval gate.

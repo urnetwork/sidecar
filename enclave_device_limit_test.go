@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTheBrokersRefusalForWantOfADevice(t *testing.T) {
@@ -41,5 +42,22 @@ func TestTheBrokersRefusalForWantOfADevice(t *testing.T) {
 	}
 	if full := (*EnclaveDeviceLimitError)(nil); errors.As(error(&ComputeServiceError{Code: "spent"}), &full) {
 		t.Error("another refusal names devices")
+	}
+}
+
+// The broker's refusal of a create at the device limit started nothing, so the launch is told as the limit, never as one
+// still awaiting its confirmation.
+func TestEnclaveLaunchRefusedAtTheDeviceLimit(t *testing.T) {
+	for _, status := range []int{http.StatusPaymentRequired, http.StatusConflict} {
+		refused := enclaveLimitRefused(enclaveRefusal(enclaveCreateRoute, status, []byte(`{"code":"device_limit","limit":3,"used":3}`), 64), time.Time{})
+		var full *EnclaveDeviceLimitError
+		var broker *ComputeServiceError
+		if !errors.As(refused, &full) || full.Limit != 3 || full.Used != 3 || !errors.As(refused, &broker) || !enclaveStartRefused(refused) {
+			t.Fatalf("a %d refusal reads %v", status, refused)
+		}
+		outcome := &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: errors.Join(ErrSidecarEffectNotDone, refused)}
+		if err := enclaveLaunchOutcome(outcome); !errors.As(err, &full) || errors.Is(err, ErrEnclaveLaunchPending) {
+			t.Fatalf("the launch answers %v", err)
+		}
 	}
 }

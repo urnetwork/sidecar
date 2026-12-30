@@ -116,6 +116,16 @@ type EnclaveDeviceLimitError struct {
 	// 0 where nobody said how many
 	Limit int64
 	Used  int64
+	// the broker's own refusal, nil where api's limits said it before anything was asked
+	refused *ComputeServiceError
+}
+
+// The broker's own refusal.
+func (self *EnclaveDeviceLimitError) Unwrap() error {
+	if self.refused == nil {
+		return nil
+	}
+	return self.refused
 }
 
 // Says that a cloud computer counts as a device and that the plan's devices are all in use, with the number where it is known.
