@@ -14,9 +14,9 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 
 | Row | What | Design | Cases | Pages | Kinds | Settings | Journeys |
 |---|---|---|---|---|---|---|---|
-| start-community | Make an account and set the network up on Community, its data on this device | A1 T68 | START-1 HOME-1 | SetUp SidecarShell |  |  | StartOnCommunity |
+| start-community | Make an account and set the network up on Community, its data on this device | A1 T68 | START-1 HOME-1 | SetUp SidecarShell SignInMethods |  |  | StartOnCommunity HasBurnerAndBotAtOnce HasBurnerAndBotAfterALostAnswer |
 | start-pro | The same with Pro | A1 T68 | START-1 | SetUp SidecarShell |  |  | StartOnPro |
-| buy-pro | Choose Pro in the app and pay for it | A6 | PAY-6 | ProFeatures PlanChange CryptoInvoice |  |  | BuysPro RenewsAndEndsPro |
+| buy-pro | Choose Pro in the app and pay for it | A6 | PAY-6 | ProFeatures PlanChange CryptoInvoice TrialQuestion |  |  | BuysPro RenewsAndEndsPro |
 | words | See the 12 recovery words and write them down |  | START-1 START-5 | SetUp |  | recovery_code | StartOnPro MakesANewRecoveryCode |
 | restart | Quit and open the app again, in the middle of the set-up and after it: nothing is lost |  | START-1 START-6 HOME-12 | SetUp SidecarShell |  |  | StartOnCommunity StartOnPro AsksForTheAccountOnceAStart |
 | unlock | Open the app again with the device's own unlock |  | HOME-12 SITE-11 | Waiting |  |  | UnlocksAfterAWhile UnlocksAtItsStart |
@@ -38,8 +38,10 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | takeout | Take everything out, as files that open without us, also after a plan has ended (decisions 1497, 1500 to 1502) | ST21 |  | Takeout |  | storage | TakesEverythingOut TakesEverythingOutAfterThePlanEnded |
 | restore | Bring an export back, also when it stopped halfway | ST16 | HOME-6 | StorageRestore |  | storage | RestoresFromAnExport RestoresWithAnotherAttemptOpen |
 | sign-out | Sign out, and in again; also on the only device and on one that holds the storage |  | START-7 | SignOut Kept KeptStorage TakeBack |  | account | SignsOutAndInAgain SignsTheOnlyDeviceOut SignsOutWithItsOwnStorage |
-| left-behind | Erase what a signed-out network left on this device: each network is asked for by its name, and one can stay (decision 1471) |  | START-7 |  |  | account | ErasesWhatASignedOutNetworkLeft |
-| approval-key | Make this device's approval key, by its own unlock |  | SAFE-1 | PresenceKey |  | pending_approvals | MakesAnAddressWhenApproved |
+| left-behind | Erase what a signed-out network left on this device: each network is asked for by its name, and one can stay (decision 1471) |  | START-7 | LeftData |  | account | ErasesWhatASignedOutNetworkLeft |
+| device-find | Find one device among all of the network's | D2 | START-4 | SidecarManageDevices |  |  | FindsADevice |
+| devices-direct | Turn direct connections between one's devices off and on, for all of them (decision 296) |  |  | DirectLinks |  |  | TurnsDirectConnectionsOff |
+| approval-key | Make this device's approval key, by its own unlock |  | SAFE-1 START-5 | PresenceKey |  | pending_approvals | MakesAnAddressWhenApproved IsAskedForACodeBeforeTheFirstKey |
 
 ## Mail and calendar
 
@@ -48,20 +50,24 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | mail-on | Turn mail on and choose the first address | B1 B2 | MAIL-1 | BurnerHome MailReceiving | 2 |  | MakesMailAddresses |
 | mail-off | Turn mail off and on again, for this device or the whole network | B21 | MAIL-1 |  |  |  | TurnsMailOffHere TurnsMailOffForTheNetwork AColleagueReadsThatMailIsOff |
 | mail-address | Make an address or inbox, change and remove it | B9 B3 B4 | MAIL-2 | BurnerHome MailInboxEdit MailList | 8 9 |  | MakesMailAddresses MakesAnAddressWhenApproved |
+| mail-agent-address | Let an agent have an address of its own, see it and delete it | T8 B9 |  | AgentMailAddress |  |  | GivesAnAgentAnAddress |
 | mail-category | Make a category for a site | B8 B6 B14 | MAIL-2 | NewCategory MailCategory | 8 |  | MakesAMailCategory |
 | mail-group | Make a group, add and remove people | B15 B16 B17 | MAIL-5 | NewGroup MailGroup | 8 9 |  | MakesMailAddresses |
 | mail-read | Receive mail and read it, also what came while the app was closed | B12 B3 B4 | MAIL-1 HOME-9 | MailList MailMessage |  |  | MailWithTheInternetOnCommunity MailWithTheInternetOnPro MailComesWhileTheAppIsClosedAndASenderIsBlocked |
 | mail-search | Find a message | B5 | FIND-1 | MailSearch |  |  | MailWithTheInternetOnCommunity MailWithTheInternetOnPro |
-| mail-send | Write, answer and send, with and without "Send when approved" | B12 | MAIL-3 MAIL-4 | MailCompose MailOutbox | 14 |  | MailWithTheInternetOnCommunity MailWithTheInternetOnPro |
+| mail-send | Write, answer and send, with and without "Send when approved" | B12 | MAIL-3 MAIL-4 | MailCompose MailOutbox | 14 |  | MailWithTheInternetOnCommunity MailWithTheInternetOnPro SendsAMessageOnAndAnswersFromACategory |
+| mail-forward | Have all mail of an address sent on to an address elsewhere, once the code that went there is entered; end that (decision 1593) | B21 |  | MailForwarding |  |  | SendsTheirMailOnToAnotherAddress |
 | mail-allowed | Let mail go for some days to a domain whose mail server can't be authenticated, and end that | B12 | MAIL-3 | MailAllowed | 18 |  | AllowsAMailServerThatCantBeChecked |
-| mail-login | See, copy and make a login's password; be done with the login | B7 B8 B13 | MAIL-2 | MailCategory LoginSheet | 8 9 |  | LoginsPassword |
+| mail-login | See, copy and make a login's password; be done with the login | B7 B8 B13 | MAIL-2 | MailCategory LoginSheet PasskeyUse | 8 9 |  | LoginsPassword |
 | mail-deletions | Decide about what a removed device had deleted: it goes only by the person's answer (proved beside the journeys) | B7 | START-4 | RemovedDeletions |  |  |  |
-| mail-fill | Have a site's form filled, and a passkey made there, by the app as the system's password manager | B8 | SITE-4 MAIL-2 |  |  |  | FillsASitesForm |
+| mail-fill | Have a site's form filled, and a passkey made there, by the app as the system's password manager | B8 | SITE-4 MAIL-2 | FillSettings |  |  | FillsASitesForm |
+| mail-fill-browser | Connect the web browser on one's computer to Burner, have a site's form filled through it, and remove it | B8 | SITE-4 | Browsers |  |  | FillsThroughTheWebBrowser |
+| mail-login-find | Find a login over any program and copy its password | B6 B8 | MAIL-2 | QuickLogin |  |  | FindsALogin |
 | mail-rotate | Change a category's address, or burn it | B13 B6 | MAIL-3 | MailCategory | 8 9 |  | LeavesAListRotatesAndBurns |
 | mail-leave | Leave a mailing list | B19 | MAIL-6 | MailMessage MailTools | 30 |  | LeavesAListRotatesAndBurns |
 | mail-block | Block a sender, and unblock | B25 B26 B18 | MAIL-6 | MailBlocked |  |  | MailComesWhileTheAppIsClosedAndASenderIsBlocked |
 | mail-wizard | Go through the senders one at a time | B23 B24 | MAIL-6 | MailCleanup | 30 |  | GoesThroughTheSenders |
-| mail-spam | See what is spam and why, and say what isn't | B20 | MAIL-6 | MailList MailMessage |  |  | SeesSpamAndPutsItRight |
+| mail-spam | See what is spam and why, and say what isn't | B20 B18 | MAIL-6 | MailList MailMessage MailSpam |  |  | SeesSpamAndPutsItRight ChoosesWhatLooksForSpam |
 | mail-rules | Rules that sort mail with a model on the device |  | MAIL-6 | MailRules |  |  | ARuleLeavesTheListsNobodyOpens |
 | mail-records | See the mail's records, and let one be repaired | B21 B22 | MAILDNS-8 MAILDNS-9 | MailRecords |  |  | MailToTheirOwnDomain |
 | mail-domain | Mail at a domain of one's own | TM9 TM10 TM11 | TEAM-7 MAILDNS-13 | TeamDomains MailRecords SidecarNetworkMail |  |  | MailToTheirOwnDomain |
@@ -69,21 +75,25 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | page-own-domain | Put a web page at a domain of one's own (decision 1532) | BR2 BR6 |  | PublishName | 1 | bridge | ServesAPageAtTheirOwnDomain |
 | mail-indexer | Have the mail received while every device sleeps: an indexer | B10 B11 | ENC-3 ENC-4 | MailIndexer | 3 19 |  | LetsTheMailIndexerIn StartsAnEnclaveForTheNetworksMail OtherComputerTakesTheMailWhileTheAppIsClosed |
 | mail-indexer-notice | Be told that the network's mail indexer receives the mail, whoever set it up; it gets in by the yes of an Owner or Admin (decisions 1491 and 1499) | B1 B10 B11 | ENC-3 ENC-4 | BurnerHome MailIndexer | 3 19 |  | HearsOfTheMailIndexer LetsTheMailIndexerIn |
-| calendar | Link a calendar, and read it | B18 | TOOL-3 | MailTools Calendars |  | calendars | LinksACalendar |
+| calendar | Link a calendar, and read it | B18 | TOOL-3 | MailTools Calendars |  | calendars | LinksACalendar LinksACalendarAtHome |
 | calendar-agent | An agent changes the calendar, each time after the person's yes | B18 | TOOL-3 | Approvals | 25 | calendars | AnAgentChangesTheCalendar |
+| calendar-offer | Add an event that an agent proposed to one's own calendar app where none is linked, or say no to it | B18 | TOOL-3 | CalendarOffer |  |  | TakesAnEventThatAnAgentProposed |
 
 ## Bot
 
 | Row | What | Design | Cases | Pages | Kinds | Settings | Journeys |
 |---|---|---|---|---|---|---|---|
 | bot-run | Talk with the bot from start to end; stop it; go on later | T1 T9 T10 T11 | BOT-1 BOT-4 | BotRun Sessions SessionThread HarnessThread |  |  | TalksWithTheBot StopsTheBot GoesOnWithTheBot |
+| bot-behind | Have the bot go on while another app is in front, for as long as the phone gives | T1 | BOT-4 |  |  |  | ItsBotGoesOnBehindAnotherApp |
 | bot-question | Answer an agent's question, also after a restart | T32 T33 | PAR-2 THR-1 | RunQuestions |  |  | AnswersItsBot AnswersItsBotAfterARestart |
 | bot-approve | Say yes or no to what an agent wants to do outside | T1 T5 T21 | REC-2 SAFE-1 | AgentApprovals RunRequests Approvals | 33 | pending_approvals | AnAgentAsksForARepository AnAgentChangesTheCalendar RaisesASpendingLimit |
 | bot-rules-file | Say yes or no when an agent wants to change its own rules |  | REC-2 | Approvals | 10 11 |  | RefusesNewRules AllowsNewRules AnAgentCantAllowItself AnotherDeviceAnswersFirst AsksAgainForAChangedRequest ANewRuleWaitsThroughARestart |
 | bot-crossing | Say yes or no when an agent that read outside text wants to send something on |  | SAFE-4 | Approvals | 24 |  | AnAgentTellsTheTeam AStoppedAgentsRequestIsOver |
 | bot-long-text | Read a long talk back from its beginning | T9 | BOT-4 | SessionThread |  |  | ReadsBackALongTalk |
+| record-erase | Erase a session from the record, for good (decision 1614) | T9 T38 |  | RecordErase |  |  | ErasesASession |
 | bot-plan | See the plan, the deadline and the steps of a run | T25 T26 T27 T33 | PROG-3 DUE-1 | RunPlan ProgramPlan RunDeadline |  |  | FollowsThePlan OrdersThePlan |
 | bot-agents | See all agents, open one, speak to one by its name | T5 T6 T8 D2 | BOT-3 BOT-2 | AgentsFeed Agent |  |  | SpeaksToAnAgentByItsName EndsAnAgent |
+| agent-elsewhere | Say yes or no when an agent wants to start work on another of one's computers | T5 | BOT-3 | Approvals |  |  | AnAgentStartsWorkOnAnotherDevice |
 | harness-sessions | See each harness with its sessions and how many there are; helpers count with their session (decision 1525) | D2 T5 BR1 | BOT-2 BOT-3 | Harnesses AgentsFeed Bridge Sessions |  |  | CountsTheSessionsOfAHarness |
 | bot-left-open | See what is left open; finish it, drop it, bring it back | T35 T36 T37 T85 | THR-9 THR-10 THR-12 | LeftOpen | 32 |  | FinishesWhatIsLeftOpen FinishesABranchThatWasLeft |
 | bot-page | Let the bot read a page, and open an address of its own making with a yes | T12 | TOOL-2 | BotRun Approvals | 23 |  | ReadsAPageAndOpensAnAddress RefusesAnAddress ARefusedAddressStaysRefused |
@@ -114,9 +124,10 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | agent-instructions | One's own instructions for every run | T34 |  | AgentInstructions |  | agents | KeepsTheAgentsInstructions |
 | agent-mentor | Pair a stronger model as mentor | T28 T31 | BOT-11 | Mentor AgentMentor |  | default_mentor | PairsAMentor |
 | tune | Tune a model for one's own work |  | TMPL-15 | Tuning ModelTuning ModelTuningOn |  | models | TunesAModel |
-| compute-balance | See the compute balance, under the data balance, and where the money went | T7 | PAY-1 | Compute SidecarCompute ComputeSpend ComputeBar SidecarComputeBar |  | compute_balance | SeesTheComputeBalance SeesTheBalanceOnlyInTheBeta |
+| compute-balance | See the compute balance, under the data balance, and where the money went | T7 | PAY-1 | Compute SidecarCompute ComputeSpend ComputeBar SidecarComputeBar |  | compute_balance | SeesTheComputeBalance SeesTheBalance |
 | compute-storage | Use the storage in one's plan before paying for more | T7 ST3 | PAY-6 | Compute Storage |  | storage | UsesItsPlansStorageFirst |
-| compute-buy | Buy credits or a compute plan; ask the admin for it | T63 T64 T65 T66 T67 | PAY-1 PAY-6 | ComputePlans SidecarComputePlans |  | balance_codes | BuysAComputePlan BuysCredits APaymentArrivesLate RunsOutOfMoneyAndGoesOn GetsUnspentCreditsBack SeesThatNothingIsSold AStorePurchaseStaysItsNetworks |
+| compute-buy | Buy credits or a compute plan; ask the admin for it | T63 T64 T65 T66 T67 | PAY-1 PAY-6 | ComputePlans SidecarComputePlans |  | balance_codes | BuysAComputePlan BuysCredits APaymentArrivesLate RunsOutOfMoneyAndGoesOn GetsUnspentCreditsBack SeesThatNothingIsSold AStorePurchaseStaysItsNetworks FindsAPaymentAgain APaymentIsItsPersonsAlone |
+| plan-change | Change the compute plan from the next month on, and take that back | T63 T64 | PAY-6 | ComputePlans SidecarComputePlans |  |  | ChangesThePlanFromTheNextMonth TakesThePlansChangeBack |
 | paygo | Turn pay as you go on and off; the App Store's and Google Play's app can only turn it off, and leads nobody to a payment elsewhere (decision 1478) | T7 | PAY-1 | ComputePlans Compute |  | compute_balance | TurnsPayAsYouGoOnAndOff |
 | pay-sign-in | Sign in to the account before a payment on a network that keeps its files itself, and be told why; without it nothing is bought | T7 T64 | PAY-1 PAY-6 | ComputePlans |  |  | SignsInToTheAccountBeforeAPayment |
 | compute-limit | Set a spending limit, and say yes or no to more | T7 T3 | PAY-4 | Compute | 21 |  | RaisesASpendingLimit |
@@ -126,66 +137,74 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | Row | What | Design | Cases | Pages | Kinds | Settings | Journeys |
 |---|---|---|---|---|---|---|---|
 | file-share | Share a file with one's agent, and see its change | T43 T46 | STORE-2 OPEN-2 | FileEditor |  |  | SharesAFileWithItsAgent |
-| file-edit | Open and edit a file; choose where two edits meet | T44 T45 | OPEN-1 OPEN-7 | FileEditor |  |  | EditsWhileAnAgentWaits DecidesWhereTwoEditsMeet |
+| folder-given | Give an agent a folder of one's phone, to read or to write, and take it back | T43 | BOT-1 REC-2 | GivenFolders Approvals | 36 |  | GivesAnAgentAFolderOfThePhone |
+| file-edit | Open and edit a file; choose where two edits meet | T44 T45 | OPEN-1 OPEN-7 | FileEditor |  |  | EditsWhileAnAgentWaits DecidesWhereTwoEditsMeet WritesOnAPage ChangesAWorkbook WritesInADocumentAndAForm |
 | file-find | Find a file by its name or words | T46 | FILE-1 FIND-1 | FileEditor |  |  | FindsAFile |
 | git-key | Make or bring an SSH key, and add it to a host | T78 T79 T80 T81 T82 | STORE-1 | Git GitKeySheet |  |  | PushesWithThePersonsKey |
 | git-push | Clone, commit and push to an outside host with one's own key | T83 T84 | STORE-1 | Git | 33 34 |  | PushesWithThePersonsKey AnAgentAsksForARepository |
 | git-unsaved | See work that isn't saved anywhere else, and save it | T85 | THR-4 | LeftOpen Kept UnsavedWork |  |  | SavesWorkThatWasLeft DeletesWorkThatWasLeft |
-| program-make | Keep a run as a program, run it, see it run, stop it | T13 T14 D4 | PROG-3 | Programs Program ProgramNotices |  |  | SchedulesAProgram TakesOverAProgram |
+| git-serve | Mount a repository on one's server, where any git clones and pushes | T83 | STORE-1 |  |  |  | ServesARepositoryToAnyGit |
+| program-make | Keep a run as a program, run it, see it run, stop it | T13 T14 D4 T15 T17 | PROG-3 | Programs Program ProgramNotices |  |  | SchedulesAProgram TakesOverAProgram ReadsWhyAProgramDoesNotStart |
 | program-schedule | Run a program at its times | T18 | PROG-2 | ProgramSchedule StandingApprovals | 29 | lasting_approvals | SchedulesAProgram |
 | program-share | Share or export a program; the person's own computer answers the link, a Mac alone too (1423) | T15 T16 | PROG-1 | ProgramShare ProgramExport | 28 |  | SharesAProgram |
 | program-import | Take a program over from a file or link | T17 | PROG-1 | ProgramImport |  |  | TakesOverAProgram |
-| template | Install a template, see its checks and its report, take an update | T50 T51 T52 T53 | TMPL-1 TMPL-2 | Templates TemplateChecks TemplateReport TemplateReviewer TemplateDrafts TemplateUpdate |  |  | InstallsATemplate UpdatesATemplate |
+| template | Install a template, see its checks and its report, take an update | T50 T51 T52 T53 | TMPL-1 TMPL-2 | Templates TemplateChecks TemplateReport TemplateReviewer TemplateDrafts TemplateUpdate |  |  | InstallsATemplate UpdatesATemplate LetsAModelDraft |
 | skill-open | Open and read the skills that come with the app | T54 T55 | IMP-1 | Skills SkillGet SkillFile |  |  | OpensASkill |
 | skill-get | Get a skill from the list or a link, update and remove it | T56 T57 T58 T59 | IMP-1 IMP-12 | SkillGet SkillImport SkillCopy SkillLink |  |  | GetsASkill UpdatesAndRemovesASkill |
-| goapp | Write, build and run a Go app; publish it; keep it running | T73 T74 T75 T76 T77 |  | GoApps GoApp GoAppLog GoCompiler | 1 |  | MakesAGoApp |
-| enclave | Start a computer in the cloud at a provider, use it, stop and delete it | T2 T3 T67 B11 | ENC-1 ENC-2 | Harnesses ComputePlans EnclaveLaunch | 19 20 22 |  | UsesAComputerInTheCloud RefusesAComputer ComputerDoesNotCome ComputerNeverStarts RemovesAComputer QuitsWhileAComputerStarts ComputerWithoutMoney CommunityIsRentedNoComputer |
+| goapp | Write, build and run a Go app; publish it; keep it running | T73 T74 T75 T76 T77 |  | GoApps GoApp GoAppLog GoCompiler | 1 |  | MakesAGoApp RunsAGoAppOnAnotherDevice |
+| enclave | Start a computer in the cloud at a provider, use it, stop and delete it | T2 T3 T67 B11 | ENC-1 ENC-2 | Harnesses ComputePlans EnclaveLaunch | 19 20 22 |  | UsesAComputerInTheCloud RefusesAComputer ComputerDoesNotCome ComputerNeverStarts RemovesAComputer QuitsWhileAComputerStarts ComputerWithoutMoney CommunityIsRentedNoComputer AnAgentInTheCloudWorksAsAtHome |
 | cloud-own | Make a computer in one's own Google Cloud or AWS | CL1 CL2 CL3 CL4 CL5 CL6 CL7 CL8 CL9 CL10 | ENC-5 ENC-6 | CloudSetup CloudMachines CloudUnfinished CloudSignIn |  |  | OwnCloudAtGoogle OwnCloudAtAws |
-| service | Connect an account once (Google and others), and let an agent use it (our code proved with a made-up service; a released app connects none until a signed policy names one) |  | TOOL-4 | Connections | 26 | connected_services | ConnectsAServiceOnce |
-| auto-approve | Let the classifier approve the ordinary; see and take back what lasts |  | SAFE-1 | AutoApprovals StandingApprovals AutoApprovalsSheet |  | automatic_approvals lasting_approvals | KeepsAutomaticApprovals TakesBackALink |
+| service | Connect an account once (Google and others), and let an agent use it (our code proved with a made-up service; a released app connects none until a signed policy names one) |  | TOOL-4 | Connections | 26 | connected_services | ConnectsAServiceOnce AnswersAnAgentWhoAsksForAService |
+| assistants | Let an assistant outside URnetwork into what one allows it, by one's yes, at a computer or a cloud computer; remove it, and turn it off (decision 1613) |  |  | Assistants | 35 | assistants | LetsAnAssistantIn TurnsAssistantsOff LetsAnAssistantInOnACloudComputer |
+| auto-approve | Let the classifier approve the ordinary; see and take back what lasts |  | SAFE-1 | AutoApprovals StandingApprovals AutoApprovalsSheet |  | automatic_approvals lasting_approvals | KeepsAutomaticApprovals TakesBackALink LetsTheCheckApprove |
 
 ## Network, Bridge and storage
 
 | Row | What | Design | Cases | Pages | Kinds | Settings | Journeys |
 |---|---|---|---|---|---|---|---|
 | network-name | Give the network another name |  |  | NetworkUser |  | profile | RenamesTheNetwork |
-| name-claim | Claim a name with X, or answer a claim |  |  | NetworkUser |  |  |  |
+| name-claim | Claim a name with X, or answer a claim |  |  | NetworkUser SidecarNamePage SidecarNameCase SidecarNameRights SidecarNameReport NameAddresses |  |  | ClaimsANameWithX AnswersAClaimOnItsName |
 | bridge-see | See every device and what it offers | BR1 BR2 BR3 D3 | NET-1 NET-6 | Bridge |  | bridge | ShowsAPort |
 | port-label | Label, hide and show a port of one's own device | BR2 | NET-6 | Bridge |  | bridge | ShowsAPort |
 | bridge-open | Open a colleague's port by one rule, and close it | BR4 | NET-6 | Bridge |  | bridge | OpensAPort |
 | bridge-sign-in | Let people sign in to a published name | BR5 | WEB-1 WEB-2 | BridgeSignIn | 1 | bridge | SignsPeopleInToAName ChangesANamesRules |
 | bridge-publish | Give a port of one's own computer a public name, from any app; stop it, give it again | BR2 BR3 BR6 |  | PublishName |  | bridge | GivesAPortAName GivesALinkToAName SignsPeopleInToAName |
 | limit-address | Be told how many public addresses the plan has, where one more is refused, and add one after ending another | BR2 BR6 |  | PublishName | 1 | bridge | IsToldTheLimitOfPublicAddresses |
-| share-outside | Share a device or service with another network |  | NET-4 | Bridge NetworkShares | 6 7 | bridge | GivesAShare TakesAShare WithdrawsAShare |
+| share-outside | Share a device or service with another network |  | NET-4 | Bridge NetworkShares | 6 7 | bridge | GivesAShare TakesAShare WithdrawsAShare GivesAShareFromHome TakesAShareAtHome SharesFromHomeToHome EndsAShareWithTheStorageAway |
 | share-repo | Share a repository in the Team, and keep one to oneself |  | TEAM-5 | TeamProjects |  |  | SharesARepository KeepsARepositoryInATeam |
 | repo-for-team | Show a repository of one's own to the Team, and keep one "not for the team" (decisions 1487, 1522 and 1535) |  | TEAM-5 | TeamProjects Git Storage |  | team | ShowsARepositoryToTheTeam KeepsARepositoryNotForTheTeam |
 | share-link | Share a file by a link in one's own network, open one, end it (decision 1433) | BR1 |  | FileLinks |  |  | SharesAFileByLink |
-| storage-see | See what is stored and where; delete some of it | ST3 ST1 ST2 ST17 ST14 ST19 | STORE-4 HOME-8 | Storage OldVersions |  | storage | SeesWhatIsStored DeletesOldVersions StopsADeletionFromAnotherDevice |
-| storage-unsent | Decide about a change that never got into the storage, of a file, a message or what was left for somebody else: it changed on another device too, or the storage refused it. Send it again, save it, delete it (decisions 1466 and 1480) | T45 ST20 |  | StorageConflicts |  | storage | DecidesWhereTwoDevicesChangedAFile SendsARefusedChangeAgain KeepsAMessageThatWasRefused |
+| storage-see | See what is stored and where; delete some of it | ST3 ST1 ST2 ST17 ST14 ST19 | STORE-4 HOME-8 | Storage OldVersions StorageEnclave |  | storage | SeesWhatIsStored DeletesOldVersions StopsADeletionFromAnotherDevice |
+| storage-unsent | Decide about a change that never got into the storage, of a file, a message or what was left for somebody else: it changed on another device too, or the storage refused it. Send it again, save it, delete it (decisions 1466 and 1480) | T45 |  | StorageConflicts |  | storage | DecidesWhereTwoDevicesChangedAFile SendsARefusedChangeAgain KeepsAMessageThatWasRefused |
 | storage-offline | Keep a repository offline on a device that reads from another | ST3 |  | Storage |  | storage | KeepsARepositoryOffline |
 | storage-cap | Set how much this device keeps | ST4 | HOME-5 | Storage |  | storage | CapsItsStorage |
 | storage-backup | Not in this release (decisions 1122 and 1451): no app offers a phone's backup of its data or says that there is one |  | HOME-11 | Storage |  | storage | OffersNoBackupOfADevice |
-| storage-move | Move the network's storage, also after buying a plan | ST7 ST8 ST9 ST10 ST11 ST12 ST13 ST6 ST15 | HOME-4 HOME-7 | StorageMove SidecarStorageMove |  | storage | MovesItsStorage |
+| storage-move | Move the network's storage, also after buying a plan | ST7 ST8 ST9 ST10 ST11 ST12 ST13 ST6 ST15 | HOME-4 HOME-7 | StorageMove SidecarStorageMove |  | storage | MovesItsStorage BringsItsStorageHomeAndUpAgain FollowsItsStorageHome MovesItsStorageToAnotherDevice LeavesEachColleagueTheirOwnToMove |
+| storage-join | Bring a device's own files into the network's storage | ST7 ST8 ST9 |  | StorageJoin |  | storage | BringsItsFilesIntoTheNetworksStorage |
+| storage-bring-back | Bring an export back into the storage in use | ST16 | HOME-6 | StorageBringBack |  | storage | BringsAnExportBackIntoTheStorageInUse |
+| storage-copies | Keep a full copy of the storage on another computer, and go on with it once the first is lost | ST6 |  | StorageCopies |  | storage | GoesOnWithAFullCopyOfTheStorage |
 | storage-pair | Pair two devices that hold their own data | ST18 | HOME-2 | StoragePairing |  | storage | PairsTwoDevices |
 
 ## Team
 
 | Row | What | Design | Cases | Pages | Kinds | Settings | Journeys |
 |---|---|---|---|---|---|---|---|
-| team-make | Make a Team and pay for it | A4 A3 | TEAM-1 | SidecarTeamPlan TeamBilling SidecarTeamBilling |  | team | MakesATeam |
-| team-invite | Invite people, and join by an invite | TM1 TM2 | TEAM-1 | Team SidecarTeam TeamAdd SidecarTeamAdd SidecarTeamJoin TeamPeople SidecarTeamPeople TeamGroup TeamMembership TeamSheet TeamAsk TeamInvites SidecarTeamInvites | 6 | team | JoinsATeam InvitesAndRemovesAPerson TakesAnInvitationBack |
+| team-make | Make a Team and pay for it | A4 A3 | TEAM-1 | SidecarTeamPlan TeamBilling SidecarTeamBilling |  | team | MakesATeam FindsATeamsPaymentAgain |
+| team-invite | Invite people, and join by an invite | TM1 TM2 | TEAM-1 | Team SidecarTeam TeamAdd SidecarTeamAdd SidecarTeamJoin TeamPeople SidecarTeamPeople TeamGroup TeamMembership TeamSheet TeamAsk TeamInvites SidecarTeamInvites TeamJoin | 6 | team | JoinsATeam InvitesAndRemovesAPerson TakesAnInvitationBack |
 | team-role | Give a person another role | TM5 TM6 | TEAM-1 | TeamPeople |  | team | ChangesARole |
 | team-own-role | Make a role of the Team's own, and hold one | TM5 TM6 | TEAM-4 | TeamRoles TeamRoleEdit |  | team | MakesAnOwnRole HoldsAnOwnRole |
 | team-rules | Change who reaches what | TM7 | TEAM-4 | TeamRules |  | team | ChangesTheRules |
+| repo-folders | Say who may change files in which folders of a repository, and be held to it |  |  | RepositoryFolders |  | team | HoldsAColleagueToAFolder IsHeldToAFolder |
 | team-ask | Ask for access to a teammate's repository, answer, and end it |  | TEAM-6 | TeamProjects Approvals | 15 | team | AsksForARepository SharesARepository |
-| team-ask-agent | Ask to use a teammate's session, answer with a spending limit and an end, give it a task, read the answer once they sent it, and end it; or be told no (decisions 1490, 1513 and 1521) |  |  | TeamAgents Approvals | 15 | team | AsksATeammatesSession GivesATeammateASession IsRefusedATeammatesSession EndsTheUseOfASession |
+| team-ask-agent | Ask to use a teammate's session, answer with a spending limit and an end, give it a task, read the answer once they sent it, and end it; or be told no (decisions 1490, 1513 and 1521) |  |  | TeamAgents Approvals | 15 | team | AsksATeammatesSession GivesATeammateASession IsRefusedATeammatesSession EndsTheUseOfASession AsksForATeammatesClaudeCode GivesATeammateTheirClaudeCode |
 | team-remove | Remove a person | TM1 | TEAM-5 | TeamPeople TeamMembership TeamSheet |  | team | RemovesAPerson InvitesAndRemovesAPerson |
 | team-leave | Leave a Team oneself (decision 1431) | A3 | TEAM-9 | Team SidecarTeamLeave TeamLeave |  | team | LeavesATeam CantLeaveAsTheLastOwner |
 | team-code | Recovery codes in a Team, by role |  |  | SetUp |  | recovery_code | MakesCodesInATeam |
-| team-sign-in | Sign in through the company's provider, take it alone, and repair it | TM8 | TEAM-2 | TeamLogin TeamRepair TeamSignIn SidecarTeamSignIn |  | team | SignsInThroughTheCompany RequiresTheCompany RepairsTheCompanysSignIn GivesTheCompanysNewSecret RemovesTheCompany LetsSomebodyBackIn EndsAccessByTheDirectory |
+| team-sign-in | Sign in through the company's provider, take it alone, and repair it | TM8 | TEAM-2 | TeamLogin TeamRepair TeamSignIn SidecarTeamSignIn |  | team | SignsInThroughTheCompany RequiresTheCompany RepairsTheCompanysSignIn GivesTheCompanysNewSecret RemovesTheCompany LetsSomebodyBackIn EndsAccessByTheDirectory SignsInWithTheTeamsKey |
+| team-group-roles | Let a role follow a group of the company's directory | TM8 TM5 |  | TeamGroupRoles |  | team | LetsARoleFollowAGroup |
 | team-domain | The Team's own domain | TM9 | TEAM-7 | TeamDomains SidecarTeamDomains |  | team | AddsTheTeamsDomain |
 | team-own-keys | Allow or forbid the members' own provider keys, by the Team's switch, from every app and ur.io (decisions 1136 and 1554) | TM1 A7 | TEAM-1 MODEL-3 | Team TeamOwnKeys |  | team | SwitchesTheMembersOwnKeys |
-| team-key | Bring devices in by a key | TM4 | TEAM-3 START-3 | TeamAdd |  | team | BringsADeviceInByAKey |
+| team-key | Bring devices in by a key | TM4 | TEAM-3 START-3 | TeamAdd TeamKeys TeamKeySheet |  | team | BringsADeviceInByAKey LetsServersInWithoutAQuestion |
 | team-audit | See what happened | TM1 | TEAM-8 | TeamAudit SidecarTeamAudit |  | team | SeesWhatHappened |
 | team-delete | Close a Team |  | TEAM-9 | TeamDeletion |  | team | ClosesATeam |
 
@@ -194,18 +213,19 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | Row | What | Design | Cases | Pages | Kinds | Settings | Journeys |
 |---|---|---|---|---|---|---|---|
 | support-write | Write to support, get an answer | S1 S3 | HELP-1 | Support | 27 |  | WritesToSupport |
-| support-attach | Send support a file, or the log | S2 | HELP-1 | Support | 27 |  | SendsSupportAFile SendsSupportTheLog |
+| support-attach | Send support a file, or the log | S2 | HELP-1 | Support | 27 |  | SendsSupportAFile SendsSupportTheLog SendsSupportThisDevicesLogs |
+| support-automatic | Let one's agents report failures by themselves for a while, after reading what a report holds; end it | S1 |  | SupportAutomatic |  |  |  |
 | support-delete | Delete a message to support, and the own record of it | S1 | HELP-1 | Support |  |  | DeletesAMessageToSupport |
 | feedback | Send feedback, with logs if wanted; the support form |  | HELP-1 | Feedback SidecarSupportForm |  |  | SendsFeedback SendsFeedbackWithLogs WritesWithTheSupportForm |
 | settings-open | Open every setting, and every row of the account | A1 |  | SidecarShell SidecarAccountRows |  | privacy disclosures models memory agents account profile settings network sessions plans | OpensEverySetting OpensEveryAccountRow |
 | sessions | See where one is signed in, and end a session | A1 | START-4 | AccountPreferences |  | sessions | EndsASignIn |
 | api-keys | Make and end an API key | A1 |  |  |  | api_keys | MakesAnApiKey |
-| connected-apps | See the sites signed in to with URnetwork; stop one, take a charge back | A5 | WEB-2 | ConnectedApps SidecarConnectedApps |  | connected_apps | LeavesASite |
-| beta | Ask for the beta, get in, and see its parts open (decision 1429) |  |  | SidecarShell |  | beta | GetsIntoTheBeta IsAdmittedWhileAway LeavesTheBeta AsksInTheBetaBuild |
-| notices | Hear about what matters while the app is closed |  | LIFE-7 |  |  |  | HearsOfWhatCameWhileItWasClosed |
+| terminal-sign-in | Sign in to a terminal on our site, without a password | A1 |  |  |  |  | SignsInToATerminalOnOurSite |
+| connected-apps | See the sites signed in to with URnetwork; stop one, take a charge back | A5 | WEB-2 | ConnectedApps SidecarConnectedApps SidecarApplications |  | connected_apps | LeavesASite |
+| notices | Hear about what matters while the app is closed |  | LIFE-7 | NoticeSettings |  | notices | HearsOfWhatCameWhileItWasClosed HearsOfWhatEndedWhileItWasClosed |
 | program-told | Be told once when a program ends, if one asked for it | T14 |  | ProgramNotices |  |  | IsToldWhenAProgramEnds |
 | menu | The desktop menu, and keeping the app running | D1 D2 D3 D4 |  | NetworkMenu |  | keep_running | SeesTheNetworkInTheMenu RunsOnWithItsWindowClosed |
-| account-delete | See what a deletion loses, then delete the account | A1 | LIFE-4 | AccountDeletion DeletedNetwork |  | account | ReadsWhatADeletionLosesOnCommunity ReadsWhatADeletionLosesOnPro ReadsWhatADeletionLosesInATeam DeletesTheAccount |
+| account-delete | See what a deletion loses, then delete the account | A1 | LIFE-4 | AccountDeletion DeletedNetwork AccountSignIns |  | account | ReadsWhatADeletionLosesOnCommunity ReadsWhatADeletionLosesOnPro ReadsWhatADeletionLosesInATeam DeletesTheAccount DeletesTheirAccountFromATeam |
 
 ## No row of a person's
 
@@ -217,7 +237,7 @@ Named here so that the check finds nothing unnamed.
 | journeys CommunityIsRentedNoComputer ComputerWithoutMoney RefusesAComputer ComputerDoesNotCome ComputerNeverStarts QuitsWhileAComputerStarts RemovesAComputer | the noes to a cloud computer of ours, on Community, without money, after the person's no, and where the seller gives none that runs. No computer runs in the journeys, so none is used, stopped or deleted at work: the row enclave stays unproven |
 | journeys StartsAnEnclaveForTheNetworksMail OtherComputerTakesTheMailWhileTheAppIsClosed | the first gets as far as the seller, since no app program there has a tunnel. The second shows mail taken by the person's other computer, which stays awake, and not by an indexer: the row mail-indexer stays unproven. In the row mail-indexer-notice, HearsOfTheMailIndexer is told of a colleague's computer, which the journeys' server runs with no seller and no mail receiver behind it, and LetsTheMailIndexerIn ends at the seller: that the app's own is let in after the yes isn't shown |
 | journeys SeesAnAgentOnAnotherComputer SendsATaskWithNoSessionOpen | an agent that is seen and a task that finds no session. No session of the person's own harness is open in the journeys, so nothing it asks is answered: the row bot-attached stays unproven |
-| journeys OwnCloudAtGoogle OwnCloudAtAws | the page up to Google's sign-in, and to the place at AWS. The release names no client, image or template yet: the row cloud-own stays unproven |
+| journeys OwnCloudAtGoogle OwnCloudAtAws OwnCloudSealedSearchAtAws | the page up to Google's sign-in, and to the place at AWS. The release names no client, image or template yet: the row cloud-own stays unproven |
 | C1 | the VPN's own page |
 | C2 | the VPN's own service |
 | A2 | the leaderboard of the VPN's providers |
@@ -254,7 +274,7 @@ Named here so that the check finds nothing unnamed.
 | kind 13 | no app changes DNS by itself |
 | kind 16 | no call files it |
 | kind 17 | only an agent's tool files it, and no app has that tool |
-| pages AccountPoints Account AdvancedSettings AppSplit BlockAction BlockedLocations ClientContractDetails ClientSession ConnectPillStack Connect ContractDetails Contract CrashReport DataLeaderboard Devices DnsLookup Extender Locations NetworkMenuWithDaemon NetworkMenuWithDaemonSettings NetworkMenuWithSidecar Peer PointsLeaderboard PostQuantumIdentity ProviderContractDetails ProviderLocations ProviderSpeedCheck ProviderStatus Provide Proxy ReferralCode SnTopStanding SplitRules SubscriptionBalance Wallet Update | the VPN's own, older than Sidecar |
+| pages AccountPoints Account AdvancedSettings AppSplit BlockAction BlockedLocations ClientContractDetails ClientSession ConnectPillStack Connect ContractDetails Contract CrashReport DataLeaderboard Devices DnsLookup Extender Locations Optimize NetworkMenuWithDaemon NetworkMenuWithDaemonSettings NetworkMenuWithSidecar Peer PointsLeaderboard PostQuantumIdentity ProviderContractDetails ProviderLocations ProviderSpeedCheck ProviderStatus Provide Proxy ReferralCode SnTopStanding SplitRules SubscriptionBalance Wallet Update | the VPN's own, older than Sidecar |
 | settings provider blocked_locations embed widgets extenders check_ip review survey leaderboard referrals earnings developer | the VPN's own, older than Sidecar |
 
 ## Proved beside the journeys
@@ -268,11 +288,9 @@ A row stands here only where no journey can walk it, by the word of who leads th
 
 | Row | App | Sentence | Where |
 |---|---|---|---|
-| mail-fill | ios | Where the system gives Burner no such sheet, as on Linux, on the web and for now on Apple's (D-UI-18), the app has B8a alone and says so in one line, and a login's password or code is copied from B6 after the unlock (Q-UI-10). | DESIGN-UI.md |
-| mail-fill | mac | Where the system gives Burner no such sheet, as on Linux, on the web and for now on Apple's (D-UI-18), the app has B8a alone and says so in one line, and a login's password or code is copied from B6 after the unlock (Q-UI-10). | DESIGN-UI.md |
-| mail-fill | linux | Where the system gives Burner no such sheet, as on Linux, on the web and for now on Apple's (D-UI-18), the app has B8a alone and says so in one line, and a login's password or code is copied from B6 after the unlock (Q-UI-10). | DESIGN-UI.md |
-| mail-fill | windows | Where the system gives Burner no such sheet, as on Linux, on the web and for now on Apple's (D-UI-18), the app has B8a alone and says so in one line, and a login's password or code is copied from B6 after the unlock (Q-UI-10). | DESIGN-UI.md |
-| mail-fill | browser | Where the system gives Burner no such sheet, as on Linux, on the web and for now on Apple's (D-UI-18), the app has B8a alone and says so in one line, and a login's password or code is copied from B6 after the unlock (Q-UI-10). | DESIGN-UI.md |
+| mail-fill | linux | On a computer Burner fills in the browser through our extension, and in any other program the person copies from Find a login. | DESIGN-UI.md |
+| mail-fill | windows | On a computer Burner fills in the browser through our extension, and in any other program the person copies from Find a login. | DESIGN-UI.md |
+| mail-fill | browser | ur.io has B8a alone and says so in one line, and there a login's password or code is copied from B6 after the unlock (Q-UI-10). | DESIGN-UI.md |
 | menu | ios | The menu on macOS's menu bar, Windows' notification-area icon and Linux's tray icon shows the network at a glance, as Tailscale's menu does | DESIGN-UI.md |
 | menu | android | The menu on macOS's menu bar, Windows' notification-area icon and Linux's tray icon shows the network at a glance, as Tailscale's menu does | DESIGN-UI.md |
 | menu | browser | The menu on macOS's menu bar, Windows' notification-area icon and Linux's tray icon shows the network at a glance, as Tailscale's menu does | DESIGN-UI.md |
@@ -286,29 +304,32 @@ The sdk's Sidecar calls that no page makes for the app, each at the row that nee
 
 | Row | Calls |
 |---|---|
-| who-reads | AckDisclosureShown SetDisclosureLocale |
-| mail-fill | CreateCategory CreatePasskey DeleteEntry FillCategories FillCredential FillLogins GeneratePassword PutEntry SetInboxSettings SetEntry |
+| who-reads | AckDisclosureShown |
+| mail-fill | CreateCategory CreatePasskey DeleteEntry FillCategories FillCredential FillLogins GeneratePassword PutEntry SetInboxSettings SetEntry FillChanged AddAlgorithm AddCredential SetUser SetWithoutPerson CredentialId AuthenticatorData UserHandle ErrorId |
 | approval-key | RegisterPresenceKey RegisteredPresenceKeyIds SetPersonUnlock NotSigned NotUnlocked |
-| sign-out | LeftStorage LostNetwork |
+| sign-out | LeftStorage LostNetwork BeginSignOut SignedOut NobodySignedIn NoticeSeen |
 | mail-read | RunWindow RunBackgroundSync SetConditions QuitStopsMail SetMailStoreReceiver CanSetUpMailStore |
-| notices | SetPushToken AddNotificationListener |
+| notices | SetPushToken AddNotificationListener SetNotificationsAllowed MayShowNotice NoticeShown |
 | program-told |  |
 | storage-backup | SetBackup |
 | file-share | SetStorageFolders SetFolders SetFileHost AttachEditorWithHost FileCard |
-| enclave | QuitLosesEnclave |
-| service | SetPageOpener |
+| enclave | QuitLosesEnclave ChangePlan |
 | port-label | HideDevice |
 | bridge-sign-in | SetSignIn |
 | device-in | SetForwardingDevice |
 | template | TemplateChecks TemplateReport |
 | bot-plan | EarlierGoals |
 | connected-apps | ConnectedApps |
-| cloud-own | CloudSetup |
+| cloud-own | CloudSetup CloudConsoleLink |
 | goapp | SetGoAppsHidden |
 | beta | SetShell |
 | unlock | SetUserUnlocked |
 | bridge-open | SetRuns |
-| restart | SignInChanged AddEventListener AddComponentsListener LowMemory SetMetered |
+| restart | SignInChanged AddEventListener AddComponentsListener LowMemory SetMetered SetNetworkSpace DismissAccountNotice DeviceClock |
+| mail-fill-browser | ServeBrowsers |
+| mail-wizard | SetContactAddresses |
+| mail-send | LeaveForeground SayFileShown |
+| bot-behind | BeginWork EndWork SetPower |
 
 ## The apps' own tests
 
@@ -337,13 +358,17 @@ A journey proves that the call does it. That the app's own screen makes this cal
 | mail-on |  | ? BurnerPanesNavigationTest.kt: threePanesKeepTheHomeAndTheListBesideTheMessage | ? app-burner-receiving.browser.test.mjs: what this browser receives can be ended here, and a failure is said while it still receives |  |  |
 | mail-off |  |  |  |  |  |
 | mail-address |  | ? BurnerPanesNavigationTest.kt: threePanesKeepTheHomeAndTheListBesideTheMessage | ? first_device.spec.mjs: a browser that comes first starts its person |  |  |
+| mail-agent-address |  |  |  |  |  |
 | mail-category |  | ? BurnerWiringTest.kt: aCodeAPasswordAndARecordAreCopiedMarkedSensitive | ? app-burner-rules.browser.test.mjs: a login comes back from Trash, and one whose address is burned says so | ? sidecar_shell_test.go: TestSidecarSecretWiring |  |
 | mail-group |  |  | ? view-controllers.test.mjs: a view request names a controller, an action and exactly its arguments, on the member origin |  |  |
 | mail-read |  |  | ? app-burner.browser.test.mjs: a list is asked for in the reader |  |  |
 | mail-search |  |  |  |  |  |
 | mail-send |  |  |  |  |  |
+| mail-forward |  |  |  |  |  |
 | mail-login |  |  | app-burner-rules.browser.test.mjs: a login is shown, changed, added and ended in the key origin's sheet, which the page only names |  |  |
 | mail-fill |  |  |  |  |  |
+| mail-fill-browser |  |  |  |  |  |
+| mail-login-find |  |  |  |  |  |
 | mail-rotate |  |  | ? app-burner-rules.browser.test.mjs: a login comes back from Trash, and one whose address is burned says so |  |  |
 | mail-leave |  | ? BurnerRoutesTest.kt: aSearchIsOfEverythingAndAMessageFromNoAddressUnlessTheyNameAnInbox |  |  |  |
 | mail-block |  |  | ? app-burner-rules.browser.test.mjs: how many lists a rule left leads to them, and one can be kept from it and given back |  |  |
@@ -355,14 +380,18 @@ A journey proves that the call does it. That the app's own screen makes this cal
 | mail-indexer |  |  | ? view-controllers.test.mjs: a view request names a controller, an action and exactly its arguments, on the member origin |  |  |
 | calendar |  | ? BurnerRoutesTest.kt: aSearchIsOfEverythingAndAMessageFromNoAddressUnlessTheyNameAnInbox |  |  |  |
 | calendar-agent |  |  |  | ? sidecar_bot_test.go: TestSidecarBotApprovalsWaitForTheEnd |  |
+| calendar-offer |  |  |  |  |  |
 | bot-run | ? SessionsSdkTests.swift: theAccountApiOpensTheController | ? SessionsPresentationTest.kt: theBodyFollowsTheSnapshot | ? app-bot.browser.test.mjs: a session on another device is followed there, and a message that wasn | ? sessions_test.go: TestSessionsPageControllerLifecycle | ? SessionsWiringTest.cpp: SessionsWiringTest |
+| bot-behind |  |  |  |  |  |
 | bot-question |  |  | ? app-bot.browser.test.mjs: a question |  |  |
 | bot-approve |  |  | ? app-bot.browser.test.mjs: a question about a failed call says over its answers that it may have been charged, and one about a key says why in the reader | ? sidecar_bot_test.go: TestSidecarBotApprovalsWaitForTheEnd |  |
 | bot-rules-file |  |  |  | ? sidecar_bot_test.go: TestSidecarBotApprovalsWaitForTheEnd |  |
 | bot-crossing |  |  |  | ? sidecar_bot_test.go: TestSidecarBotApprovalsWaitForTheEnd |  |
 | bot-long-text |  |  | ? app-bot-thread.browser.test.mjs: each answer of the sdk |  |  |
+| record-erase |  |  |  |  |  |
 | bot-plan |  |  | ? app-bot.browser.test.mjs: a deadline |  |  |
 | bot-agents |  |  | ? app-bot.browser.test.mjs: the agents |  |  |
+| agent-elsewhere |  |  |  |  |  |
 | bot-left-open | ? BotRunTests.swift: nothingIsLeftBehindOnlyWhereTheSdkSaysSo | ? BotRunScreenshotTest.kt: aDeviceThatCannotOpenKeepsWhatWasTyped | ? app-bot.browser.test.mjs: an item is reviewed at the revision shown, and Back closes the review and then the item |  | ? TrayNetworkMenuTest.cpp: TrayNetworkMenuTest |
 | bot-search | ? BotRunTests.swift: aNoticeKeepsWhyAMessageWasNotTaken | ? CloudSetupWiringTest.kt: anUnfinishedEnclaveIsShownUntilItIsDeleted | ? app-bot.browser.test.mjs: what is typed is the controller | ? sidecar_bot_test.go: TestSidecarBotApprovalsWaitForTheEnd | ? SidecarPartsTest.cpp: SidecarPartsTest |
 | bot-page |  |  |  |  |  |
@@ -389,13 +418,16 @@ A journey proves that the call does it. That the app's own screen makes this cal
 | compute-balance |  |  |  |  |  |
 | compute-storage |  | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList | app-storage-move.test.mjs: for Pro it says what the plan includes and which button to press there, and nothing of a Team | sidecar_storage_move_test.go: TestSidecarStorageMovesForATeam |  |
 | compute-buy | ? ComputePlansTests.swift: whatWasAskedOpensOnceAndOnlySoon |  | ? app-compute-link.browser.test.mjs: a plan |  |  |
+| plan-change |  |  |  |  |  |
 | compute-limit |  |  |  |  |  |
 | file-share | ? FileEditorTests.swift: aFileIsNamedByItsNameAndStandsInItsFolder |  | ? app-file-editor.browser.test.mjs: a copy says that it is protected no more, and the controller hears whether the browser took it |  |  |
+| folder-given |  |  |  |  |  |
 | file-edit | ? FileEditorTests.swift: aFileIsNamedByItsNameAndStandsInItsFolder |  | ? app-file-editor.browser.test.mjs: a copy says that it is protected no more, and the controller hears whether the browser took it |  |  |
 | file-find | ? FileEditorTests.swift: aFileIsNamedByItsNameAndStandsInItsFolder |  | ? app-file-editor.browser.test.mjs: a copy says that it is protected no more, and the controller hears whether the browser took it |  |  |
 | git-key | ? GitTests.swift: aFormSaysWhatFailedAndClosesOnWhatWasDone |  |  | ? sidecar_order_test.go: TestSidecarOrderRejects | SidecarBotGitTest.cpp: SidecarBotGitTest |
 | git-push | ? GitTests.swift: aFormSaysWhatFailedAndClosesOnWhatWasDone |  |  | ? sidecar_order_test.go: TestSidecarOrderRejects | ? SidecarBotGitTest.cpp: SidecarBotGitTest |
 | git-unsaved | ? BotRunTests.swift: nothingIsLeftBehindOnlyWhereTheSdkSaysSo | ? BotRunScreenshotTest.kt: aDeviceThatCannotOpenKeepsWhatWasTyped | ? app-bot.browser.test.mjs: an item is reviewed at the revision shown, and Back closes the review and then the item |  | ? TrayNetworkMenuTest.cpp: TrayNetworkMenuTest |
+| git-serve |  |  |  |  |  |
 | program-make | ? NetworkMenuRowsTests.swift: aProgramSaysHowFarItIsAndThatItWaits | ? SidecarSettingsWiringTest.kt: eachOpensItsPage | ? app-amplifiers.browser.test.mjs: a program | ? sidecar_programs_test.go: TestSidecarProgramsRejects |  |
 | program-schedule |  |  | app-programs.browser.test.mjs: a schedule opens from the program, starts in this browser |  |  |
 | program-share |  |  | app-programs.browser.test.mjs: a link says who sees what before it is made, and is made only once all that leaves was read |  |  |
@@ -407,6 +439,7 @@ A journey proves that the call does it. That the app's own screen makes this cal
 | enclave | ? ComputePlansTests.swift: whatWasAskedOpensOnceAndOnlySoon |  | ? app-compute-link.browser.test.mjs: a plan |  |  |
 | cloud-own | ? CloudTests.swift: aDeleteThatWantsASignInAsksForItOnItsOwnCardAlone | ? CloudSetupWiringTest.kt: aMachineStillBeingMadeOpensTheSetupItWasMadeFrom |  |  |  |
 | service |  |  |  |  | ? ExternalLaunchTest.cpp: ExternalLaunchTest |
+| assistants |  |  |  |  |  |
 | auto-approve |  | ? SidecarSettingsScreenshotTest.kt: automaticApprovals | ? app-settings.browser.test.mjs: Automatic can be set to ask here, and not be turned on |  |  |
 | network-name | ? test-api-error-outcomes_test.go: TestSignInMethodsSayALoadFailedInsteadOfLoadingForever | ? ViewModelReadsOffMainWiringTest.kt: theOtherControllersAreReadOffTheMainThread |  |  |  |
 | name-claim | ? test-api-error-outcomes_test.go: TestSignInMethodsSayALoadFailedInsteadOfLoadingForever | ? ViewModelReadsOffMainWiringTest.kt: theOtherControllersAreReadOffTheMainThread |  |  |  |
@@ -424,17 +457,23 @@ A journey proves that the call does it. That the app's own screen makes this cal
 | storage-cap |  | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList |  | ? sidecar_order_test.go: TestSidecarOrderRejects |  |
 | storage-backup |  | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList |  | ? sidecar_order_test.go: TestSidecarOrderRejects |  |
 | storage-move | ? ComputeBarPlacesTests.swift: everyWayToThePageNeedsAnOpenShell | ? RouteLookupTest.kt: aDataClassRouteLooksUpAsNull | ? app-storage-move.test.mjs: a browser that isn | ? sidecar_storage_move_test.go: TestSidecarStorageMovesForATeam | ? SidecarNavigationTest.cpp: SidecarNavigationTest |
+| storage-join |  |  |  |  |  |
+| storage-bring-back |  |  |  |  |  |
+| storage-copies |  |  |  |  |  |
 | storage-pair |  | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList |  |  |  |
 | team-make | ? TeamPlanTests.swift: everyNoteIsSaid | ? ShellWiringTest.kt: theLostKeysPagesOpenInTheShell |  | ? sidecar_bot_test.go: TestSidecarBotApprovalsWaitForTheEnd | ? SidecarPlanStorageTest.cpp: SidecarPlanStorageTest |
 | team-invite | ? TeamPagesTests.swift: whoeverSeesTheBillingMayBuyThePlan | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList | ? app-team-pages.browser.test.mjs: an address is judged once the person has left the field | ? sidecar_team_test.go: TestSidecarTeamRulesSaveSaysWhatElseItSaves | ? SidecarTeamOwnKeysTest.cpp: SidecarTeamOwnKeysTest |
 | team-role | ? TeamAccessPagesTests.swift: aChangeThatAnOwnerHasToSignSaysSo |  | app-team-access.browser.test.mjs: a role is changed to the one that is shown, once, and only with the passkey |  | SidecarTeamSignTest.cpp: SidecarTeamSignTest |
 | team-own-role | ? TeamAccessPagesTests.swift: onlyALargeListHasASearch |  | ? app-team-access.browser.test.mjs: a first role of the Team | ? sidecar_team_test.go: TestSidecarTeamRulesSaveSaysWhatElseItSaves | SidecarTeamOwnRoleTest.cpp: SidecarTeamOwnRoleTest |
 | team-rules | ? TeamAccessPagesTests.swift: aWaitingRoleForAnUnconfirmedAddressIsNotSigned |  |  | ? sidecar_team_test.go: TestSidecarTeamRulesSaveSaysWhatElseItSaves | ? SidecarTeamOwnRoleTest.cpp: SidecarTeamOwnRoleTest |
+| repo-folders |  |  |  |  |  |
 | team-ask | ? TeamAccessPagesTests.swift: aDeviceThatAskedWaitsBeforeTheNextReadSaysSo | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList | ? app-team-ask.browser.test.mjs: it asks with the invitation, shows its number, and the page keeps no invitation |  | ? SidecarTeamAskTest.cpp: SidecarTeamAskTest |
+| team-ask-agent |  |  |  |  |  |
 | team-remove | ? TeamAccessPagesTests.swift: aChangeThatAnOwnerHasToSignSaysSo | KitYesWaitsTest.kt: aPersonIsRemovedOnceAllThatGoesWasShown | ? app-team-access.browser.test.mjs: a role is changed to the one that is shown, once, and only with the passkey |  | ? SidecarSeenToEndTest.cpp: SidecarSeenToEndTest |
 | team-leave | ? TeamPagesTests.swift: whoeverSeesTheBillingMayBuyThePlan | ? DeleteAccountSignOutWiringTest.kt: teamDeletionEndsOnlyTheSignInItWasConfirmedIn | ? app-team-access.browser.test.mjs: another admin |  | ? SidecarTeamOwnKeysTest.cpp: SidecarTeamOwnKeysTest |
 | team-code | ? SetUpTests.swift: aPressThatChangedNothingSaysWhy | ? ShellWiringTest.kt: theFirstSetUpOpensInTheShellAndStaysOpenOverItsNewEnrollments |  | ? sidecar_bot_test.go: TestSidecarBotApprovalsWaitForTheEnd | ? SidecarRestoreTest.cpp: SidecarRestoreTest |
 | team-sign-in |  |  | ? app-team-pages.browser.test.mjs: a new directory token asks first where it ends the current one |  |  |
+| team-group-roles |  |  |  |  |  |
 | team-domain |  |  | ? app-team-pages.browser.test.mjs: a domain opens its records, is checked, and goes only after its effect was said |  |  |
 | team-own-keys |  |  |  |  |  |
 | team-key |  |  | ? app-team-pages.browser.test.mjs: an address is judged once the person has left the field |  |  |
@@ -442,18 +481,21 @@ A journey proves that the call does it. That the app's own screen makes this cal
 | team-delete |  |  | ? app-deleted.browser.test.mjs: without the passkey |  |  |
 | support-write |  | ? SupportWiringTest.kt: withoutASidecarTheTabHasTheFormAndOneMessageGoesBetweenThem | app-support.browser.test.mjs: until the notice is acknowledged the field opens it, and the answer names the text that was shown | ? sidecar_storage_move_test.go: TestSidecarStorageMovesForATeam | ? FeedbackSdkRulesWiringTest.cpp: FeedbackSdkRulesWiringTest |
 | support-attach |  | ? SupportWiringTest.kt: withoutASidecarTheTabHasTheFormAndOneMessageGoesBetweenThem |  | ? sidecar_storage_move_test.go: TestSidecarStorageMovesForATeam | ? FeedbackSdkRulesWiringTest.cpp: FeedbackSdkRulesWiringTest |
+| support-automatic |  |  |  |  |  |
 | support-delete |  | ? SupportWiringTest.kt: withoutASidecarTheTabHasTheFormAndOneMessageGoesBetweenThem |  | ? sidecar_storage_move_test.go: TestSidecarStorageMovesForATeam | ? FeedbackSdkRulesWiringTest.cpp: FeedbackSdkRulesWiringTest |
 | feedback | ? FeedbackLogUploadTests.swift: theFeedbackScreenUploadsThroughTheRouting | ? SupportWiringTest.kt: withoutASidecarTheTabHasTheFormAndOneMessageGoesBetweenThem | ? app-support.browser.test.mjs: a rating mail |  | ? FeedbackSdkRulesWiringTest.cpp: FeedbackSdkRulesWiringTest |
 | settings-open | ? test-sidecar-foundation_test.go: TestSidecarShellNamesAreTheSdks | ? ShellWiringTest.kt: everyScreenALinkOpensIsMapped | ? app-deleted.browser.test.mjs: a browser that never had the sidecar | ? sidecar_shell_test.go: TestSidecarHostWiring |  |
 | sessions |  |  |  |  | ? ProductUpdatesFailureTest.cpp: ProductUpdatesFailureTest |
 | api-keys |  |  |  |  |  |
+| terminal-sign-in |  |  |  |  |  |
 | connected-apps |  | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList | ? app-connected.browser.test.mjs: a link to a site opens it once the sites are read, and a site that is forgotten elsewhere closes |  |  |
-| beta | ? test-sidecar-foundation_test.go: TestSidecarShellNamesAreTheSdks | ? ShellWiringTest.kt: everyScreenALinkOpensIsMapped |  | ? sidecar_shell_test.go: TestSidecarHostWiring |  |
 | notices |  |  | ? app-notices.browser.test.mjs: a finished program is told until it is read, three at a time, and one with a reason that is not known isn |  |  |
 | menu |  |  |  | ? network_menu_test.go: TestNetworkMenuWiring | ? NetworkMenuWiringTest.cpp: NetworkMenuWiringTest |
 | account-delete | ? test-sidecar-foundation_test.go: TestSidecarEntryPagesNamesAreTheSdks | ? SignInNoticeWiringTest.kt: theSignInHostOfEveryFlavorTakesTheNoticeOnceAndShowsIt | ? app-connection.test.mjs: after a deletion only the page about it opens, once the Worker itself heard of it | ? delete_account_subscriptions_test.go: TestDeleteAccountSheetOpensTheSdksController | ? SidecarDeletedNetworkTest.cpp: SidecarDeletedNetworkTest |
 | program-told |  |  |  |  |  |
 | left-behind |  |  |  |  |  |
+| device-find |  |  |  |  |  |
+| devices-direct |  |  |  |  |  |
 | own-domain |  |  |  |  |  |
 | page-own-domain |  |  |  |  |  |
 | mail-allowed |  |  |  |  |  |
