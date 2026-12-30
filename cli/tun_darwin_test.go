@@ -758,6 +758,48 @@ func TestTunDarwinCarvedHostRoutesFollowTheDefaultRoute(t *testing.T) {
 	}
 }
 
+// An interface down and up again: the kernel deletes the routes by its address then (xnu's rip_ctlinput, PRC_IFDOWN), the
+// carved resolver's among them, and with the same default route back a sync puts it on again (tun_host_routes_test.go's
+// root cause, through the interface). A
+// cached route to the same address, by the same gateway, is no host route.
+func TestTunDarwinNetworkThatCameBackGetsItsHostRouteAgain(t *testing.T) {
+	world := newTestDarwinWorld(t)
+	world.kernel.table = append(world.kernel.table, testDarwinHostTable()...)
+	iface := world.open(t)
+	if err := iface.SetCarved(testDarwinCarve("203.0.113.53")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iface.SetExits(true); err != nil {
+		t.Fatal(err)
+	}
+	isHostRoute := func(held urTunDarwinRoute) bool { return held.flags == testDarwinHostRouteFlags }
+	cached := urTunDarwinRoute{dst: netip.MustParsePrefix("203.0.113.53/32"), index: 4, gateway: netip.MustParseAddr("192.0.2.1"),
+		flags: unix.RTF_UP | unix.RTF_GATEWAY | unix.RTF_HOST | unix.RTF_WASCLONED}
+	want := []string{"add host route 203.0.113.53 by 192.0.2.1 on 4"}
+	for name, sync := range map[string]func() error{
+		"SetExits":  func() error { _, err := iface.SetExits(true); return err },
+		"SetCarved": func() error { return iface.SetCarved(testDarwinCarve("203.0.113.53")) },
+	} {
+		world.kernel.replaceRoutes(isHostRoute, cached)
+		world.kernel.take()
+		if err := sync(); err != nil {
+			t.Fatal(err)
+		}
+		if calls := world.kernel.take(); !slices.Equal(calls, want) {
+			t.Errorf("%s: %v", name, calls)
+		}
+		if err := sync(); err != nil || 0 < len(world.kernel.take()) {
+			t.Errorf("%s again wrote what is there: %v", name, err)
+		}
+	}
+	if err := iface.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if table, _ := world.kernel.Routes(); slices.ContainsFunc(table, isHostRoute) {
+		t.Fatalf("left on: %v", table)
+	}
+}
+
 // What the host refuses of a host route: one whose address another route holds by the time it is written is left to
 // that route and never removed; one the kernel refuses is counted, with no address in the words, and tried again at
 // the next SetCarved; one that will not come off is kept and tried again; and exits another program's half holds

@@ -798,7 +798,7 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 		}
 		// before the halves, so no lookup of a carved address meets one: IPv6's go by the IPv6 default route, so a host
 		// with none, whose IPv6 halves may stay off, takes none
-		_ = self.setHostRoutesWithLock(urTunDarwinHostRoutes(self.carvedAddrs, table, self.index, self.routes, self.hostRoutes))
+		_ = self.setHostRoutesWithLock(urTunDarwinHostRoutes(self.carvedAddrs, table, self.index, self.routes, self.hostRoutes), table)
 		for _, half := range urTunExitsHalves() {
 			if slices.Contains(self.exitsHalves, half) {
 				continue
@@ -863,7 +863,7 @@ func (self *urTunDarwinInterface) SetCarved(addresses []netip.Addr) error {
 	self.carvedAddrs = carvedAddrs
 	ipv4, ipv6 := self.halvesWithLock(true), self.halvesWithLock(false)
 	if !ipv4 && !ipv6 {
-		return self.setHostRoutesWithLock(nil)
+		return self.setHostRoutesWithLock(nil, nil)
 	}
 	if len(carvedAddrs) == 0 && len(self.hostRoutes) == 0 {
 		return nil
@@ -874,12 +874,12 @@ func (self *urTunDarwinInterface) SetCarved(addresses []netip.Addr) error {
 		return fmt.Errorf("the routes did not read (%v)", err)
 	}
 	return self.setHostRoutesWithLock(urTunStandingHostRoutes(
-		urTunDarwinHostRoutes(carvedAddrs, table, self.index, self.routes, self.hostRoutes), ipv4, ipv6))
+		urTunDarwinHostRoutes(carvedAddrs, table, self.index, self.routes, self.hostRoutes), ipv4, ipv6), table)
 }
 
-// Sets the host routes to wanted (urTunSetHostRoutes): none for nil. Answers what would not go on or come off, kept as
-// it is for the next call.
-func (self *urTunDarwinInterface) setHostRoutesWithLock(wanted []urTunHostRoute) error {
+// Sets the host routes to wanted (urTunSetHostRoutes): none for nil. table is the routes wanted was made from, nil where
+// wanted only leaves some out. Answers what would not go on or come off, kept as it is for the next call.
+func (self *urTunDarwinInterface) setHostRoutesWithLock(wanted []urTunHostRoute, table []urTunDarwinRoute) error {
 	kernel := self.system.kernel
 	var err error
 	self.hostRoutes, err = urTunSetHostRoutes(self.hostRoutes, wanted, &urTunHostRouteCalls{
@@ -895,6 +895,13 @@ func (self *urTunDarwinInterface) setHostRoutesWithLock(wanted []urTunHostRoute)
 		gone: func(err error) bool {
 			return errors.Is(err, unix.ESRCH)
 		},
+		there: func(hostRoute urTunHostRoute) bool {
+			// a cached route to the address reads the same but for its flags
+			return table == nil || slices.ContainsFunc(table, func(held urTunDarwinRoute) bool {
+				return held.dst.IsSingleIP() && held.dst.Addr() == hostRoute.address && held.gateway == hostRoute.gateway &&
+					uint64(held.index) == hostRoute.link && held.flags&(unix.RTF_IFSCOPE|urTunDarwinCachedRouteFlags) == 0
+			})
+		},
 	})
 	return err
 }
@@ -906,7 +913,7 @@ func (self *urTunDarwinInterface) setHostRoutesWithLock(wanted []urTunHostRoute)
 func (self *urTunDarwinInterface) clearExitsWithLock() error {
 	clearErr := self.clearHalvesWithLock(self.exitsHalves)
 	clearErr = errors.Join(clearErr, self.setHostRoutesWithLock(urTunStandingHostRoutes(self.hostRoutes,
-		self.halvesWithLock(true), self.halvesWithLock(false))))
+		self.halvesWithLock(true), self.halvesWithLock(false)), nil))
 	if self.exitsBound && len(self.exitsHalves) == 0 {
 		self.system.setEgressInterface(0, 0)
 		self.exitsBound, self.boundIndex4, self.boundIndex6 = false, 0, 0
@@ -973,7 +980,7 @@ func (self *urTunDarwinInterface) Close() error {
 		closeErr = errors.Join(closeErr, self.device.Close())
 		// no half outlives the device, so none of these is needed after it
 		self.exitsHalves = nil
-		closeErr = errors.Join(closeErr, self.setHostRoutesWithLock(nil))
+		closeErr = errors.Join(closeErr, self.setHostRoutesWithLock(nil, nil))
 	}()
 	<-self.eventsDone
 	return closeErr
