@@ -318,6 +318,10 @@ func (self MailClientReceiverStatus) equal(other *MailClientReceiverStatus) bool
 	return self == another
 }
 
+// MailClientSenderStatus's problem on ur's daemon where the network's mail was turned on from another device: the
+// daemon sends nothing outside the network until its own enable.
+const MailSenderNotEnabledHere = "mail was enabled on another device: ur mail enable on this one sends from it"
+
 // What this device's sender says of itself, as the component last saw it: §14's SmtpSender, which the component
 // composes over the member's mailbox on a locally enabled, consented prover host (mail_component_smtp.go), sending the
 // member's internet mail from its outbox.
