@@ -1,11 +1,12 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The person's own message to an agent by its name starts a turn of it where it is idle, and nothing else does (owner
-// decision 1477): from this device and from another of theirs, several at once one turn, one that comes during a run no
-// second one where the run reads it. No message of the person to every agent starts any, and none of an agent, a tool, an
-// agent's shell, another member, a tagged sidecar or a push that only says it is the person's. An agent that was stopped,
-// after a restart too, is paused or has ended stays as it is, and so does one that hears of an old message. No message is
-// tried twice. The daemon as ur starts it is in cli/agents_inbox_daemon_test.go.
+// The person's own message to an agent by its name starts a turn of it where it is idle (owner decision 1477): from this
+// device and from another of theirs, several at once one turn, one that comes during a run no second one where the run
+// reads it. So does, within the wake limits, what an untainted run that they started asks of it for them (CO-23), and
+// nothing else. No message of the person to every agent starts any, and none of an agent, a tool, an agent's shell, another
+// member, a tagged sidecar or a push that only says it is the person's. An agent that was stopped, after a restart too, is
+// paused or has ended stays as it is, and so does one that hears of an old message. No message is tried twice. The daemon as
+// ur starts it is in cli/agents_inbox_daemon_test.go.
 
 package sidecar
 
@@ -266,7 +267,7 @@ func TestThePersonsMessageStartsOneTurnOfAnIdleAgent(t *testing.T) {
 	}
 }
 
-// What every way but the person's own writes to an idle agent waits for its next turn.
+// What every way but the person's own and an untainted run's prompt for them writes to an idle agent waits for its next turn.
 func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 	turns := newTestPersonTurns(t)
 	env, world := turns.env, turns.env.world
@@ -313,6 +314,19 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 	}
 	send := testDaemonAgentsMethod(t, (&testDaemonAgentsCaller{underHarness: true}).methods(turns.laptop), DaemonMethodAgentsSend)
 	orchestrator := env.boss.AgentId
+	me := agentsMemberAddress(ctx, turns.laptop, env.me.Name)
+	if me == nil || me.RepoId == (Id{}) {
+		t.Fatalf("the person's me: %+v", me)
+	}
+	// a file as agent_prompt has the core write it for the person, but for change
+	forgePrompt := func(signer Id, body string, change func(message *AgentMessage, version *testAgentsVersion)) {
+		t.Helper()
+		forge(signer, body, func(message *AgentMessage, version *testAgentsVersion) {
+			message.From = AgentMessageFrom{MemberId: world.member, Name: "orchestrator", AgentId: orchestrator, SidecarId: signer, RepoId: env.boss.InboxRepoId}
+			message.ReplyTo, version.agentId = me, &orchestrator
+			change(message, version)
+		})
+	}
 	// the person's thread to every agent
 	toAll := ""
 	ways := []struct {
@@ -363,6 +377,35 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 		}, outside: true},
 		{what: "another member's person", write: func(body string) error {
 			forge(world.otherDevice, body, func(message *AgentMessage, version *testAgentsVersion) { message.From.MemberId = world.otherMember })
+			return nil
+		}, outside: true},
+		{what: "a tainted run's prompt for the person", write: func(body string) error {
+			_, err := turns.laptop.Send(ctx, &AgentSendArgs{From: "orchestrator", To: "helper", Body: body, ReplyTo: me, Tainted: true})
+			return err
+		}},
+		{what: "an agent's prompt whose report goes to an agent", write: func(body string) error {
+			_, err := turns.laptop.Send(ctx, &AgentSendArgs{From: "orchestrator", To: "helper", Body: body,
+				ReplyTo: agentsMemberAddress(ctx, turns.laptop, "orchestrator")})
+			return err
+		}},
+		{what: "a prompt brought in from elsewhere", write: func(body string) error {
+			forgePrompt(world.laptop, body, func(message *AgentMessage, version *testAgentsVersion) { version.imported = true })
+			return nil
+		}},
+		{what: "a prompt under limited use", write: func(body string) error {
+			forgePrompt(world.laptop, body, func(message *AgentMessage, version *testAgentsVersion) { version.limitedUse = true })
+			return nil
+		}},
+		{what: "a prompt that no run signed", write: func(body string) error {
+			forgePrompt(world.laptop, body, func(message *AgentMessage, version *testAgentsVersion) { version.agentId = nil })
+			return nil
+		}},
+		{what: "a prompt from a tagged sidecar of the member", write: func(body string) error {
+			forgePrompt(world.cloud, body, func(message *AgentMessage, version *testAgentsVersion) {})
+			return nil
+		}},
+		{what: "another member's prompt in this person's name", write: func(body string) error {
+			forgePrompt(world.otherDevice, body, func(message *AgentMessage, version *testAgentsVersion) {})
 			return nil
 		}, outside: true},
 		{what: "a tagged sidecar of the member", write: func(body string) error {
@@ -418,6 +461,67 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 	turns.requests(other, "the person's answer to one agent in a thread to all", 4)
 	if turns.heard("how many are yours?") != 1 || turns.heard(said) != 1 || turns.holds(agent, "how many are yours?") {
 		t.Fatal("the answer to one agent did not reach it alone, with what waited for it")
+	}
+}
+
+// "Have the agent in build1 run the tests and tell me": what a run that the person started asks for them starts one turn of
+// an idle agent, each time within the wake limits, which such a turn doesn't start again. It is no word of the person's.
+func TestAPromptForThePersonStartsOneTurnOfAnIdleAgent(t *testing.T) {
+	turns := newTestPersonTurns(t)
+	env, ctx, router := turns.env, turns.env.world.ctx, turns.harness.router
+	env.world.settings.MaxWakesPerSender = 2
+	agent := turns.agent("helper")
+	me := agentsMemberAddress(ctx, turns.laptop, env.me.Name)
+	if me == nil || me.RepoId == (Id{}) {
+		t.Fatalf("the person's me: %+v", me)
+	}
+	prompt := func(text string) {
+		t.Helper()
+		if _, err := turns.laptop.Send(ctx, &AgentSendArgs{From: "orchestrator", To: "helper", Body: text, ReplyTo: me}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turns.listen()
+	for i, text := range []string{"run the tests and tell me", "now the slow ones"} {
+		router.script(harnessTextCall("I run them."))
+		prompt(text)
+		turns.requests(agent, text, 2+i)
+		if turns.heard(text) != 1 || turns.heard("An agent that your person put to work asks this of you") != 1+i ||
+			turns.heard("Your person wrote to your inbox") != 0 {
+			t.Fatalf("the turn did not hear %q once, as an agent's", text)
+		}
+	}
+	native := agent.(*harnessAgent)
+	native.stateLock.Lock()
+	personCount := len(native.personMessages)
+	native.stateLock.Unlock()
+	if personCount != 1 || agent.Run().Tainted() {
+		t.Fatalf("%d messages of the run stand as the person's prompts, and it is tainted: %t", personCount, agent.Run().Tainted())
+	}
+	prompt("and once more")
+	turns.requests(agent, "a prompt past the limit of one sender", 3)
+	if turns.holds(agent, "and once more") {
+		t.Fatal("a prompt past the limit of one sender was handed over")
+	}
+}
+
+// A prompt for the person starts no turn of an agent that was stopped, and is read at its next.
+func TestAPromptForThePersonWaitsForAStoppedAgent(t *testing.T) {
+	turns := newTestPersonTurns(t)
+	ctx, router := turns.env.world.ctx, turns.harness.router
+	agent := turns.agent("helper")
+	turns.listen()
+	agent.AbortAs(HarnessPersonOrigin())
+	if _, err := turns.laptop.Send(ctx, &AgentSendArgs{From: "orchestrator", To: "helper", Body: "run the tests",
+		ReplyTo: agentsMemberAddress(ctx, turns.laptop, turns.env.me.Name)}); err != nil {
+		t.Fatal(err)
+	}
+	turns.requests(agent, "a prompt to a stopped agent", 1)
+	router.script(harnessTextCall("Here."))
+	turns.harness.ask(t, agent, "Go on.")
+	turns.requests(agent, "its next prompt", 2)
+	if turns.heard("run the tests") != 1 {
+		t.Fatal("the prompt after a stop did not read what waited")
 	}
 }
 

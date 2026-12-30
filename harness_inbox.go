@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // Messages to an agent's inbox in its run (DESIGN-COMPUTE §20.7): what waits is put before the next request the run makes
-// anyway. Only the person's own message to the agent by its name starts a run where it is idle (owner decision 1477,
-// startInboxRun). No other wakes an idle agent or keeps a finishing one at work.
+// anyway. Only the person's own message to the agent by its name (owner decision 1477) and what a run they started asks of
+// it for them with agent_prompt (CO-23) start a run where it is idle (startInboxRun). No other wakes an idle agent or keeps
+// a finishing one at work.
 
 package sidecar
 
@@ -17,7 +18,8 @@ type harnessInbox interface {
 	next(agent *harnessAgent) []*harnessInboxMessage
 	// A person wrote to agent.
 	personInput(agent *harnessAgent)
-	// Starts a turn of agent, which became idle, where the person wrote to it meanwhile and no turn has read it.
+	// Starts a turn of agent, which became idle, where the person or a run of theirs for them wrote to it meanwhile and no
+	// turn has read it.
 	startTurn(agent *harnessAgent)
 }
 
@@ -42,9 +44,9 @@ func (self *harnessAgent) hearsInbox() bool {
 	return self.harness.inbox != nil && self.cardName() != "" && self.run != nil && self.run.schedule == nil && !self.run.awaitsCard()
 }
 
-// Starts a run on the person's own message where the agent is idle, and answers whether it did. Nothing starts where the
-// agent was stopped, is paused or has ended, or where another device has its session. claim takes the message for this
-// run, under the lock that starts it, so that no two runs start on one message.
+// Starts a run on the person's own message, or a prompt for them, where the agent is idle, and answers whether it did.
+// Nothing starts where the agent was stopped, is paused or has ended, or where another device has its session. claim takes
+// the message for this run, under the lock that starts it, so that no two runs start on one message.
 //
 // The run is a prompt's in everything that bounds it: its budgets, checks, work slot and plan. Its text comes from the
 // agent's own run and not from the person's input path, so it is journaled as no prompt of theirs and approves nothing.
