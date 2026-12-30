@@ -19,6 +19,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -31,6 +32,19 @@ type HarnessScriptWorkspace struct {
 	ctx       context.Context
 	// Whether the script changed any file.
 	wrote atomic.Bool
+
+	stateLock sync.Mutex
+	// The files that it changed as they stood before, by their first change, and the clones whose own files it reached.
+	touched   []*harnessScriptTouched
+	clones    []string
+	byteCount int64
+}
+
+type harnessScriptTouched struct {
+	held  string
+	stood bool
+	// Nil for a file that is large, or that came once much was kept.
+	before *string
 }
 
 // The call's workspace for its script, nil where it has none on this device's disk.
@@ -70,6 +84,9 @@ func (*HarnessScriptWorkspace) HoldsMark(name string) bool {
 // Called before a script changes the file name, which a run's delivery review compares with what stands afterwards.
 func (self *HarnessScriptWorkspace) Changing(name string) {
 	self.wrote.Store(true)
+	if self.touchClone(name) {
+		return
+	}
 	held, err := harnessWorkspacePath(name)
 	if err != nil || self.workspace == nil {
 		return
@@ -77,13 +94,83 @@ func (self *HarnessScriptWorkspace) Changing(name string) {
 	if call, ok := HarnessCallFromContext(self.ctx); ok {
 		call.wroteScripted(held)
 	}
-	if info, _, err := self.workspace.Stat(held); err == nil && info.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+	info, _, err := self.workspace.Stat(held)
+	if err == nil && info.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return
 	}
+	self.touch(held, err == nil)
 	_ = self.workspace.withMutation(held, func() error {
 		harnessKeepReviewBase(self.ctx, self.workspace, held)
 		return nil
 	})
+}
+
+// Whether a name is of git's own files, whose clone is then remembered. No other tool takes such a name.
+func (self *HarnessScriptWorkspace) touchClone(name string) bool {
+	components := strings.Split(strings.Trim(name, "/"), "/")
+	at := slices.IndexFunc(components, harnessGitPathComponent)
+	if at < 0 {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if clone := path.Join(components[:at]...); clone != "" && !slices.Contains(self.clones, clone) {
+		self.clones = append(self.clones, clone)
+	}
+	return true
+}
+
+// Keeps a file as it stands before its first change.
+func (self *HarnessScriptWorkspace) touch(held string, stood bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	settings := DefaultHarnessShellNoteSettings()
+	if settings.ListedCount <= len(self.touched) || slices.ContainsFunc(self.touched, func(one *harnessScriptTouched) bool { return one.held == held }) {
+		return
+	}
+	one := &harnessScriptTouched{held: held, stood: stood}
+	if stood && self.byteCount < settings.KeepByteCount {
+		if data, _, err := self.workspace.ReadFile(held, settings.ContentByteCount); err == nil {
+			self.byteCount += int64(len(data))
+			one.before = settings.text(data)
+		}
+	}
+	self.touched = append(self.touched, one)
+}
+
+// What the script changed in the workspace, by the names that it has for the files there, and the clones that it took away.
+// isShown is whether what the files hold may be shown.
+func (self *HarnessScriptWorkspace) changes(isShown bool) (changes []*harnessChange, clones []string) {
+	if self == nil || self.workspace == nil {
+		return nil, nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	settings := DefaultHarnessShellNoteSettings()
+	for _, one := range self.touched {
+		info, _, err := self.workspace.Stat(one.held)
+		isThere := err == nil && !info.IsDir()
+		if !one.stood && !isThere {
+			continue
+		}
+		change := &harnessChange{path: harnessScriptPath(one.held), stood: one.stood, removed: !isThere}
+		if data, _, err := self.workspace.ReadFile(one.held, settings.ContentByteCount); isThere && err == nil {
+			change.after = settings.text(data)
+		}
+		if change.before = one.before; change.before != nil && change.after != nil && *change.before == *change.after {
+			continue
+		}
+		if !isShown {
+			change.before, change.after = nil, nil
+		}
+		changes = append(changes, change)
+	}
+	for _, clone := range self.clones {
+		if _, _, err := self.workspace.Stat(clone); errors.Is(err, fs.ErrNotExist) {
+			clones = append(clones, harnessScriptPath(clone))
+		}
+	}
+	return changes, clones
 }
 
 // A path of a script's /tmp as the workspace's, where scripts have the workspace there.

@@ -266,6 +266,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 			}
 		}
 		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
+			call.wrotePushed(life, repository, push)
 			// one that moves nothing too: the device may have missed the push that moved it
 			if repository == nil || push == nil || !push.UpToDate && push.PushId == (Id{}) || push.NewTip == nil {
 				return

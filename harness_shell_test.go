@@ -168,6 +168,21 @@ func TestShellIsHeldAsTheToolsAre(t *testing.T) {
 	}
 }
 
+// SKL-19. What a script prints is in its answer as it is. <, > and & came as \u003c, \u003e and \u0026, and a model that wrote
+// back what it had read wrote those.
+func TestShellAnswersWithWhatWasPrinted(t *testing.T) {
+	shell, network, repo := newTestHarnessShell()
+	repo.put("sign.html", "<b>Potter & Daughter</b>", network.identity.SidecarId, &EvsPushProvenance{})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec()}, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil)
+	world.router.script(harnessToolsCall(shellCall("s", "cat sign.html")), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "read the sign")
+	harnessAwaitIdle(t, agent)
+	if answer := testHarnessAskToolText(t, world.router.made()[1], "s"); !strings.HasPrefix(answer, "<b>Potter & Daughter</b>\n") {
+		t.Errorf("the script's answer is %s", answer)
+	}
+}
+
 // The guard taints the run, write-ahead, and marks a read of the vault private.
 func TestShellGuardTaintsTheRun(t *testing.T) {
 	shell, network, _ := newTestHarnessShell()
@@ -198,15 +213,10 @@ func TestShellGitFailsAsGitDoes(t *testing.T) {
 	harnessAwaitIdle(t, agent)
 	made := world.router.made()
 	answer := func(id string) string { return testHarnessAskToolText(t, made[len(made)-1], id) }
-	ended := struct {
-		ExitCode int    `json:"exit_code"`
-		Stdout   string `json:"stdout"`
-		Stderr   string `json:"stderr"`
-	}{}
-	if text := answer("git"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 1 || ended.Stdout != "" || !strings.Contains(ended.Stderr, "'remote' is not supported") {
+	if text := answer("git"); !strings.HasPrefix(text, "[sidecar] exit 1\n") || !strings.Contains(text, "'remote' is not supported") {
 		t.Errorf("git remote: %s", text)
 	}
-	if text := answer("help"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 0 || !strings.Contains(ended.Stdout, "git <subcommand>") {
+	if text := answer("help"); strings.HasPrefix(text, "[sidecar]") || !strings.Contains(text, "git <subcommand>") {
 		t.Errorf("--help: %s", text)
 	}
 }
@@ -321,11 +331,11 @@ func TestShellGitCommitsInNoOtherProject(t *testing.T) {
 	harnessPromptIdle(t, agent, "commit it")
 	harnessAwaitIdle(t, agent)
 	made := world.router.made()
-	if text := testHarnessAskToolText(t, made[len(made)-1], "other"); !strings.Contains(text, `"exit_code":1`) || !strings.Contains(text, "/evs/house is a repository of files, and git doesn't run on it here") || strings.Contains(text, "(root-commit)") {
+	if text := testHarnessAskToolText(t, made[len(made)-1], "other"); !strings.Contains(text, "[sidecar] exit 1\n") || !strings.Contains(text, "/evs/house is a repository of files, and git doesn't run on it here") || strings.Contains(text, "(root-commit)") {
 		t.Errorf("git from the folder of files: %s", text)
 	}
 	// the first commit there is
-	if text := testHarnessAskToolText(t, made[len(made)-1], "own"); !strings.Contains(text, `"exit_code":0`) || !strings.Contains(text, "(root-commit)") || !strings.Contains(text, "first") {
+	if text := testHarnessAskToolText(t, made[len(made)-1], "own"); strings.Contains(text, "[sidecar] exit") || !strings.Contains(text, "(root-commit)") || !strings.Contains(text, "first") {
 		t.Errorf("git from the clone's own repository: %s", text)
 	}
 }

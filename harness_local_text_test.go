@@ -61,16 +61,18 @@ func TestLocalModelStartsWithTheTextOnUr(t *testing.T) {
 	if !slices.Equal(names, []string{"read", HarnessToolUrBash}) {
 		t.Errorf("the tools are %v", names)
 	}
+	// what the text says of tools that this agent lacks is left out (harness_own_text.go)
+	said := testHarnessNamedTools(t, names...).ownText(SkillStandingLocalText())
 	system := request.Messages[0].Text()
-	if strings.Count(system, SkillStandingLocalText()) != 1 {
+	if strings.Count(system, said) != 1 || strings.Contains(said, "work_plan") || strings.Contains(said, "`git`") {
 		t.Errorf("the system text is %q", system)
 	}
 	other := testHarnessFirstRequest(t, testHarnessLocalModel, nil, func(settings *HarnessSettings) { settings.LocalStandingText = "Another text." })
-	if text := other.Messages[0].Text(); text != strings.Replace(system, SkillStandingLocalText(), "Another text.", 1) {
+	if text := other.Messages[0].Text(); text != strings.Replace(system, said, "Another text.", 1) {
 		t.Errorf("another text makes %q", text)
 	}
 	without := testHarnessFirstRequest(t, testHarnessLocalModel, nil, func(settings *HarnessSettings) { settings.LocalStandingText = "" })
-	if text := without.Messages[0].Text(); text+"\n\n"+SkillStandingLocalText() != system {
+	if text := without.Messages[0].Text(); text+"\n\n"+said != system {
 		t.Errorf("no text makes %q", text)
 	}
 	// one that may not call ur_bash isn't told of it
@@ -156,7 +158,7 @@ func TestLocalModelIsShownTheRepositories(t *testing.T) {
 		return ""
 	}
 	shown := note(testHarnessLocalModel, func(*HarnessSettings) {})
-	if !strings.Contains(shown, "Your person's files are in ") || !strings.Contains(shown, "/evs/keys (locked), /evs/lantern (Git), /evs/plum") ||
+	if !strings.Contains(shown, "Your person's files: ") || !strings.Contains(shown, "/evs/keys (locked), /evs/lantern (Git), /evs/plum") ||
 		strings.Contains(shown, "settings") || strings.Contains(shown, "of line\n") {
 		t.Errorf("the note is %q", shown)
 	}

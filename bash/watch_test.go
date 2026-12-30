@@ -29,6 +29,18 @@ func (self *testWatch) File(name string)             { self.hear("file %s", name
 func (self *testWatch) Line(number int, line []byte) { self.hear("%d %s", number, line) }
 func (self *testWatch) End(found bool)               { self.hear("found %t", found) }
 func (self *testWatch) Moved(from string, to string) { self.hear("moved %s to %s", from, to) }
+func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
+	self.hear("replaced %s:%d %s[%s]%s", name, number, line[:start], line[start:end], line[end:])
+}
+func (self *testWatch) Unchanged(name string, commands string) {
+	self.hear("unchanged %s by %q", name, commands)
+}
+func (self *testWatch) Skipped(ranCount int, count int) {
+	self.hear("%d of %d ran", ranCount, count)
+}
+func (self *testWatch) Unclosed(mark string, line int, text string) {
+	self.hear("%s never closed in line %d before %q", mark, line, text)
+}
 
 const testWatchFiles = `mkdir -p /shed/old; printf 'a lamp\na ladder\n' > /shed/a.md; printf 'paint\n' > /shed/old/b.md; cd /shed; `
 
@@ -59,6 +71,8 @@ func TestWatchHearsASearch(t *testing.T) {
 		"find . -name '*.md' -empty":     {`search ["*.md"] names:true bars:false in ["/shed"]`, "file /shed/", "file /shed/a.md", "found true"},
 		"find . ! -name '*.md'":          {`search ["*.md"] names:true bars:false in ["/shed"]`, "file /shed/", "found true"},
 		"mv a.md old/c.md; mv old new":   {"moved /shed/a.md to /shed/old/c.md", "moved /shed/old to /shed/new"},
+		// each place as it was when it was replaced, and none of a sed that saves nothing
+		"sed -i 's/lad/lat/; s/a/o/2g' a.md; sed s/a/b/ a.md": {"replaced /shed/a.md:1 a l[a]mp", "replaced /shed/a.md:2 a [lad]der", "replaced /shed/a.md:2 a l[a]tder"},
 		// one that only asks, or looks for what isn't there, has nothing near
 		"grep -q torch a.md; grep -v lamp a.md; grep -L torch a.md; rg -q torch; rg -v lamp; find . -empty": {},
 	} {
@@ -70,13 +84,51 @@ func TestWatchHearsASearch(t *testing.T) {
 	}
 }
 
+// What sed -i leaves as it was is heard, and which commands of a list didn't run, or that none did.
+func TestWatchHearsWhatDidNotHappen(t *testing.T) {
+	for script, want := range map[string][]string{
+		"sed -i 's/oak/ash/g; s/Elm/yew/I' a.md":            {`unchanged /shed/a.md by "s/oak/ash/g; s/Elm/yew/I"`},
+		"sed -i '2s/a lamp/x/' a.md old/b.md":               {`unchanged /shed/a.md by ""`, `unchanged /shed/old/b.md by ""`},
+		"sed -i '1d' a.md; sed s/oak/ash/ a.md":             {},
+		"mv nowhere.md x.md && mv a.md y.md && ls":          {"5 of 7 ran"},
+		"cat nowhere.md && ls\necho on":                     {"6 of 7 ran"},
+		"cat a.md && ls; cat a.md | sort":                   {},
+		"cat nowhere.md || ls":                              {},
+		"if cat nowhere.md; then ls; fi; cat nowhere && ls": {},
+		"cat $(ls nowhere) && ls":                           {},
+		"false && ls":                                       {"5 of 6 ran"},
+		"f() { cat nowhere.md && ls; }; f":                  {},
+		"cat nowhere.md > out && ls":                        {"5 of 6 ran"},
+		"[ -f nowhere.md ] && ls":                           {"5 of 6 ran"},
+	} {
+		watch := &testWatch{heard: []string{}}
+		testWatched(t, script, watch)
+		if !slices.Equal(watch.heard, want) {
+			t.Errorf("%s: heard\n%s", script, strings.Join(watch.heard, "\n"))
+		}
+	}
+	for script, want := range map[string]string{
+		"sed -i 's/a/b/ a.md":           `' never closed in line 1 before "s/a/b/ a.md"`,
+		"ls \\\n  \"$(cat 'a\nb')":      `" never closed in line 2 before "$(cat 'a"`,
+		"ls 'a\nb'; echo \"it's\ntwo\n": `" never closed in line 2 before "it's"`,
+	} {
+		watch := &testWatch{heard: []string{}}
+		if _, err := Run(t.Context(), &Args{Files: NewMemoryFiles(DefaultSettings(), time.Now), Dir: "/", Watch: watch}, script); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(watch.heard, []string{want}) {
+			t.Errorf("%s: heard\n%s", script, strings.Join(watch.heard, "\n"))
+		}
+	}
+}
+
 // A command prints the same bytes and ends the same, whether somebody hears it or not.
 func TestWatchChangesNoCommand(t *testing.T) {
 	for _, script := range []string{
 		"grep -rn torch .", "grep -rn a .", "grep -c torch a.md old/b.md", "grep -B1 -A1 lad a.md", "grep -m1 -A3 lamp a.md", "grep torch nowhere.md", "grep -rl a . | sort",
 		"rg --sort path -C1 a", "rg torch", "rg -c a a.md", "rg --json torch a.md | head -c 40", "rg --passthru torch a.md", "rg -U 'lamp\\na' a.md",
 		"find . -name '*torch*'", "find . -name '*.md' -o -name old | sort", "find . -name '*.md' -exec cat {} +", "find . -name a.md -delete; ls",
-		"mv -v a.md c.md", "mv a.md nowhere/c.md", "mv old a.md",
+		"sed -i 's/lad/x/w out' a.md; cat a.md out", "sed -i s/oak/ash/ a.md", "cat nowhere.md && ls", "echo 'a", "mv -v a.md c.md", "mv a.md nowhere/c.md", "mv old a.md",
 	} {
 		stdout, stderr, status := testWatched(t, script, nil)
 		watchedStdout, watchedStderr, watchedStatus := testWatched(t, script, &testWatch{})

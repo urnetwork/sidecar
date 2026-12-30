@@ -62,7 +62,12 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		}
 		_, _ = io.WriteString(call.Stdout, answer.Stdout)
 		if answer.Stderr != "" {
-			fmt.Fprintf(call.Stderr, "ur %s: %s\n", words[0], strings.TrimSuffix(answer.Stderr, "\n"))
+			said := strings.TrimSuffix(answer.Stderr, "\n")
+			if name := "ur " + words[0]; !strings.HasPrefix(said, name+": ") && !strings.HasPrefix(said, name+" ") {
+				// an error that has the command's name already
+				said = name + ": " + strings.TrimPrefix(said, words[0]+": ")
+			}
+			fmt.Fprintln(call.Stderr, said)
 		}
 		return answer.Status
 	}
@@ -116,6 +121,18 @@ func (self scriptWatch) Search(search *bash.Search) bash.SearchWatch {
 }
 
 func (self scriptWatch) Moved(from string, to string) { self.watch.Moved(from, to) }
+
+func (self scriptWatch) Replaced(name string, number int, line []byte, start int, end int) {
+	self.watch.Replaced(name, number, line, start, end)
+}
+
+func (self scriptWatch) Unchanged(name string, commands string) { self.watch.Unchanged(name, commands) }
+
+func (self scriptWatch) Skipped(ranCount int, count int) { self.watch.Skipped(ranCount, count) }
+
+func (self scriptWatch) Unclosed(mark string, line int, text string) {
+	self.watch.Unclosed(mark, line, text)
+}
 
 func contains(names []string, name string) bool {
 	for _, one := range names {

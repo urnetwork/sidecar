@@ -101,6 +101,8 @@ type FileFindArgs struct {
 	Mail FileFindMail `json:"-"`
 	// Search more: also fetch the names this device put away. A device's own choice, never an agent's argument.
 	More bool `json:"-"`
+	// Say what is near where nothing is found: for a model's call, and for a person at a terminal (file_find_near.go).
+	Near bool `json:"-"`
 	// The folder a person searches from, whose own names come first within a
 	// tier. Only their terminal says so, never an agent or an external harness.
 	from string
@@ -139,6 +141,7 @@ type FileFindResult struct {
 	Withheld int      `json:"withheld,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
 	Private  bool     `json:"private,omitempty"`
+	Near     string   `json:"near,omitempty"`
 	// For a run's count of its finds: the first result's name tier, and whether a link from history served a result.
 	tier   uint32
 	linked bool

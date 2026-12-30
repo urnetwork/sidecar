@@ -62,6 +62,7 @@ type harnessAmplifier struct {
 	commands      map[[sha256.Size]byte]bool
 	checks        harnessOutcome
 	pages         map[string]string
+	repeats       harnessRepeats
 	pageBytes     int
 }
 
@@ -158,7 +159,7 @@ func (self *harnessAgent) guardStop(ctx context.Context, reason, explanation str
 	// the question names the stop's own reason: no engine failed
 	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorCode(reason), Model: self.currentModel(), Message: explanation})
 	if retry {
-		self.progress.stalled = 0
+		self.progress.goOn()
 		self.amplifier.calls = nil
 		self.amplifier.firstLoop = nil
 		self.amplifier.detections = 0
@@ -177,7 +178,6 @@ func (self *harnessAgent) checkLoop(ctx context.Context, reviews *harnessStepRev
 	settings := self.harness.settings
 	calls := message.ToolCalls()
 	if cycle := self.detectLoop(calls); len(cycle) > 0 {
-		self.progress.stalled = 0
 		guard.detections++
 		names := make([]string, len(cycle))
 		for index, call := range cycle {
@@ -204,12 +204,18 @@ func (self *harnessAgent) checkLoop(ctx context.Context, reviews *harnessStepRev
 		}
 		for _, result := range slices.Backward(results) {
 			if result.IsError() {
-				text += "\n" + HarnessUntrustedText("last tool error", harnessEvidence(settings, result.Text()))
+				last := harnessEvidence(settings, result.Text())
+				if result.entryUntrusted {
+					text += "\n" + HarnessUntrustedText("last tool error", last)
+				} else {
+					// the Harness's own refusal, and a tool's own words, were read as such in the result too
+					text += "\nThe last answer was: " + last
+				}
 				break
 			}
 		}
 		reviews.consult(self, text)
-		if err := self.steerAmplifier(ctx, point, text, messages); err != nil {
+		if err := self.steerAmplifier(ctx, point, "[sidecar] "+text, messages); err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}

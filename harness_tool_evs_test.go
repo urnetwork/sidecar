@@ -37,6 +37,8 @@ type harnessTestEvsRepo struct {
 	older  map[string][]*harnessTestEvsFile
 	writes []*EvsWritePathsArgs
 	reads  []*EvsReadArgs
+	// how often a file's versions were asked for
+	histories int
 	// the read's context, as the receipt gate would see it
 	readContexts []*EvsReadContext
 	// a Community store's holder away: a read or history of a path the repo does not hold answers it, as one of what
@@ -110,6 +112,7 @@ func (self *harnessTestEvsRepo) holds(directory string) bool {
 func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.histories += 1
 	file, ok := self.files[args.Path]
 	if !ok && self.offline != nil {
 		return nil, self.offline
@@ -117,9 +120,14 @@ func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) 
 	if !ok {
 		return nil, ErrEvsPathAbsent
 	}
-	return &EvsHistory{Path: args.Path, HeadVersion: 9, Versions: []*EvsHistoryVersion{{Version: file.info.Version,
-		CommitVersion: file.info.CommitVersion, PushId: file.info.PushId, SignerSidecarId: file.info.SignerSidecarId,
-		Time: file.info.Time}}}, nil
+	history := &EvsHistory{Path: args.Path, HeadVersion: 9}
+	versions := append(slices.Clone(self.older[args.Path]), file)
+	slices.Reverse(versions)
+	for _, file := range versions {
+		history.Versions = append(history.Versions, &EvsHistoryVersion{Version: file.info.Version, CommitVersion: file.info.CommitVersion,
+			PushId: file.info.PushId, SignerSidecarId: file.info.SignerSidecarId, Time: file.info.Time})
+	}
+	return history, nil
 }
 
 func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {

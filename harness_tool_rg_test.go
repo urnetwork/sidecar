@@ -64,6 +64,10 @@ func harnessRgTestCall(t *testing.T, agent *harnessAgent, argv ...string) *harne
 	if result.isError || result.untrusted || !result.builtIn {
 		t.Fatalf("rg call did not return a trusted built-in result: %+v", result)
 	}
+	// what is near follows the status, and has its own tests (harness_rg_near_test.go)
+	if found, _, isNear := strings.Cut(result.text, harnessRgNoMatch+harnessOwnLinePrefix+" Nothing holds "); isNear {
+		result.text = found + harnessRgNoMatch
+	}
 	return result
 }
 

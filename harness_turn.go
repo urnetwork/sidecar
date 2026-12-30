@@ -270,6 +270,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	end := self.turns(ctx, &newMessages, nil)
+	self.lastWords(ctx, end, &newMessages)
 	self.settle(ctx, newMessages, end)
 }
 
@@ -320,7 +321,9 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 		defer self.leaveDeliveryReview()
 		self.emit(NewHarnessAgentStartEvent())
 		newMessages := []*HarnessPiMessage{}
-		self.settle(runCtx, newMessages, self.turns(runCtx, &newMessages, paused))
+		end := self.turns(runCtx, &newMessages, paused)
+		self.lastWords(runCtx, end, &newMessages)
+		self.settle(runCtx, newMessages, end)
 	}()
 	return nil
 }
@@ -474,6 +477,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if len(self.threadCheck.asks) > 0 {
 		ended.fields.set("asks", slices.Clone(self.threadCheck.asks))
 	}
+	if end.stopReason != HarnessStopBackgrounded {
+		if changed := self.changedInPrompt(context.WithoutCancel(ctx)); changed != nil {
+			ended.SetField(harnessChangedFilesMember, changed)
+		}
+	}
 	if unanswered := harnessQuestionsUnanswered(newMessages); len(unanswered) != 0 {
 		ended.fields.set(harnessQuestionUnansweredMember, unanswered)
 		self.harness.questions.emit(self.id, ended)
@@ -622,7 +630,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	defer self.endIdleHelp(ctx)
 	first := paused == nil
 	if first {
-		self.progress = harnessProgress{}
+		self.progress = self.newProgress()
 	}
 	pending := []*harnessQueued{}
 	// a run can end with these undelivered
@@ -908,7 +916,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		} else {
 			self.followDelivery()
 		}
-		self.progress = harnessProgress{}
+		self.progress = self.newProgress()
 		self.startThreadCheck()
 		followUp = true
 		turnCount = 0

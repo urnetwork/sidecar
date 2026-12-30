@@ -88,7 +88,7 @@ var (
 	// The run read its MailRunReadMaxCount messages.
 	errHarnessMailReadsSpent = errors.New("mail: this run has read the most messages a run reads")
 	// The network's mail is not ready on this device.
-	errHarnessMailUnavailable = errors.New("mail: this network's mail is not ready on this device")
+	errHarnessMailUnavailable = errors.New("mail: this network's mail isn't ready on this device. Nothing was looked through")
 	// A tool reached outside a run.
 	errHarnessMailNoRun = errors.New("mail: the tool runs only in a run")
 )
@@ -271,6 +271,34 @@ type harnessMailListOut struct {
 	NextCursor string               `json:"next_cursor,omitempty"`
 	// The prompt has listed the summary cap's messages: no page lists more until the person's next.
 	CapReached bool `json:"cap_reached,omitempty"`
+	// Why there is no message in it.
+	Note string `json:"note,omitempty"`
+}
+
+// Why a page that ends the list has none of the messages asked for.
+func (self *harnessMailListIn) note(page *MailListPage) string {
+	switch count := len(page.Entries); {
+	case self.Cursor != "" || page.Next != nil || count != 0 && !self.Unread:
+		return ""
+	case count != 0:
+		return "none of its " + harnessCounted(count, "message", "messages") + " is unread"
+	case self.Alias != "":
+		return "no message came to this address"
+	}
+	return "the mailbox is empty: 0 messages"
+}
+
+// err in words that nobody takes for a mailbox without news.
+func harnessMailAbsent(err error) error {
+	switch err {
+	case ErrMailUnbound:
+		return refusalSaying(err, "mail isn't ready on this device. Nothing was looked through")
+	case ErrMailNoMailbox:
+		return refusalSaying(err, "there is no mailbox here, so there is no mail to look in")
+	case ErrMailNoConfig:
+		return refusalSaying(err, "this network has no mailbox, so there is no mail to look in")
+	}
+	return err
 }
 
 // mail_read's arguments: a message's id, or a search hit standing for it.
@@ -424,7 +452,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 		page, err = client.List(ctx, args)
 	}
 	if err != nil {
-		return nil, err
+		return nil, harnessMailAbsent(err)
 	}
 	entries := []*MailViewEntry{}
 	for _, entry := range page.Entries {
@@ -455,6 +483,9 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 		out.Messages = append(out.Messages, listed.shown(places))
 		listedMessages = append(listedMessages, listed)
 		reference.MessageIds = append(reference.MessageIds, listed.Id)
+	}
+	if len(out.Messages) == 0 {
+		out.Note = in.note(page)
 	}
 	capped := func() bool {
 		self.stateLock.Lock()
@@ -562,7 +593,7 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	}
 	out, untrusted, withheld, err := self.renderAs(ctx, client, month, messageId, in.Start, maxChars, self.withholds)
 	if err != nil {
-		return nil, err
+		return nil, harnessMailAbsent(err)
 	}
 	if namedRepoId != nil && out.repoId != *namedRepoId {
 		// the member's mail holds the id in another repo than the one named: nothing of it is shown

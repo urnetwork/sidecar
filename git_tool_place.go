@@ -58,7 +58,7 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 			return nil, refusalSaying(errGitToolFiles, folder+" is a repository of files and has no clone: read and write its files as "+folder+"/<path>")
 		}
 	}
-	if _, err := ParseGitRemoteUrl(argv[at]); err == nil {
+	if remote, err := ParseGitRemoteUrl(argv[at]); err == nil && !strings.HasPrefix(remote.Network, "<") {
 		// an address as it is, whose clone has the folder it always had
 		return argv, nil
 	}

@@ -162,7 +162,7 @@ func TestAgentsCallsGoOnWithOneMessage(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(notes, []string{harnessBatchReminder, AgentSummaryReminderText, harnessJobNoticePrefix + `{"status":"done"}`}) {
+	if !slices.Equal(notes, []string{strings.TrimPrefix(harnessBatchNote, inferEngineNotePrefix), AgentSummaryReminderText, harnessJobNoticePrefix + `{"status":"done"}`}) {
 		t.Errorf("the tools' results end with the notes %q", notes)
 	}
 }

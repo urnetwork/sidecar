@@ -589,3 +589,48 @@ func TestHarnessMailReferencePresence(t *testing.T) {
 		}
 	}
 }
+
+// A list with no message says why there is none, and mail that isn't there or isn't ready says that nothing was looked
+// through, so that nobody takes either for a mailbox without news.
+func TestHarnessMailSaysWhyThereIsNone(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	note := func(args string) string {
+		t.Helper()
+		result, err := mail.tools.List(t.Context(), newTestHarnessMailRun().env, []byte(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return testHarnessMailListed(t, result).Note
+	}
+	if got := note(`{}`); got != "the mailbox is empty: 0 messages" {
+		t.Errorf("an empty one: %q", got)
+	}
+	mail.deposit(testHarnessMailMultipart("Ferry times", "Content-Type: text/plain\r\n\r\nAt nine."))
+	if got := note(`{}`); got != "" {
+		t.Errorf("one with a message: %q", got)
+	}
+	unbound, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: NewId(), Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range []struct {
+		client *MailClient
+		is     error
+		want   string
+	}{
+		{unbound, ErrMailUnbound, "mail isn't ready on this device. Nothing was looked through"},
+		{newMailClientTestWorld(t).client, ErrMailNoMailbox, "there is no mailbox here, so there is no mail to look in"},
+	} {
+		tools, err := NewHarnessMailTools(&HarnessMailToolsArgs{Mail: func() (*MailClient, error) { return one.client, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tools.List(t.Context(), newTestHarnessMailRun().env, []byte(`{}`)); !errors.Is(err, one.is) || err.Error() != one.want {
+			t.Errorf("%v, want %q", err, one.want)
+		}
+	}
+	in := &harnessMailListIn{Unread: true}
+	if got := in.note(&MailListPage{Entries: []*MailViewEntry{{}, {}}}); got != "none of its 2 messages is unread" {
+		t.Errorf("nothing unread: %q", got)
+	}
+}

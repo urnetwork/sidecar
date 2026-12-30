@@ -154,6 +154,17 @@ func (self *urHarnessView) showQuestionDecisions(event *sidecar.HarnessEvent) {
 	}
 }
 
+// The files that the run changed, which its person reads whatever the model says of them.
+func (self *urHarnessView) showChangedFiles(event *sidecar.HarnessEvent) {
+	changed := &sidecar.HarnessChangedFiles{}
+	if self.json || !event.Decode("changed", changed) {
+		return
+	}
+	if text := changed.Text(); text != "" {
+		self.notice(text)
+	}
+}
+
 func urHarnessQuestionPrompt(request *sidecar.HarnessQuestionRequest, index int) string {
 	question := request.Questions[index]
 	choices := "Enter an option number"

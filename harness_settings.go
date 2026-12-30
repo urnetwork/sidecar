@@ -128,6 +128,13 @@ type HarnessSettings struct {
 	WeakLoopRepeatCount int
 	// Continuations of a cut final answer per prompt. Non-positive allows none.
 	AnswerContinuationCount int
+	// How often a prompt's end is told what stands open by the run's own record (harness_run_end.go): 1. Zero never.
+	EndFactsCount int `settings:"zero"`
+	// The messages that a run gets once a guard has ended it, to say where it stands, with none of its calls run: 1. Zero
+	// ends it without a word.
+	GuardAnswerCount int `settings:"zero"`
+	// The changed files that a prompt's end names to its person: 10. Zero names none.
+	EndChangedCount int `settings:"zero"`
 	// Total verification attempts, including the first. Below one gives only the initial check.
 	CheckAttemptCount int
 	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
@@ -181,6 +188,8 @@ type HarnessSettings struct {
 	NoProgressTurnCount     int
 	WeakNoProgressTurnCount int
 	ProgressHistoryCount    int
+	// The most files that the status line names of those that the session changed. The others are counted.
+	MeterChangedCount int
 	// Maximum file cards an agent can request through ur open, which only lists matches.
 	OpenCardCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
@@ -592,11 +601,15 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ClearingErrorByteCount:       1024,
 		ClearingMinimumFraction:      0.25,
 		ProgressHistoryCount:         1024,
+		MeterChangedCount:            3,
 		LoopRepeatCount:              3,
 		WeakLoopRepeatCount:          5,
 		NoProgressTurnCount:          10,
 		WeakNoProgressTurnCount:      30,
 		AnswerContinuationCount:      2,
+		EndFactsCount:                1,
+		GuardAnswerCount:             1,
+		EndChangedCount:              10,
 		CheckAttemptCount:            3,
 		CheckEvidenceByteCount:       4096,
 		CheckParseCount:              8,
@@ -785,6 +798,13 @@ type HarnessSituationSettings struct {
 	// RepoByteCount. Zero leaves them out.
 	RepoCount     int `settings:"zero"`
 	RepoByteCount int `settings:"zero"`
+	// What the note says is in them: of the first RepoFilesCount, 8, up to RepoFilesNameCount names each, 6, in
+	// RepoFilesByteCount bytes together, 400. A prompt waits RepoFilesTimeout at most to learn it, 2 seconds. Zero of any
+	// leaves it out.
+	RepoFilesCount     int           `settings:"zero"`
+	RepoFilesNameCount int           `settings:"zero"`
+	RepoFilesByteCount int           `settings:"zero"`
+	RepoFilesTimeout   time.Duration `settings:"zero"`
 }
 
 // The note's defaults, which are also its ceilings.
@@ -797,6 +817,10 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 		CommitCount:          3,
 		RepoCount:            30,
 		RepoByteCount:        1200,
+		RepoFilesCount:       8,
+		RepoFilesNameCount:   6,
+		RepoFilesByteCount:   400,
+		RepoFilesTimeout:     2 * time.Second,
 	}
 }
 

@@ -96,11 +96,11 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(args, &fields) != nil {
-		return nil, fmt.Errorf("%w: %s", ErrHarnessQuestionInvalid, harnessToolNotOneObject)
+		return nil, harnessNotAsked(fmt.Errorf("%w: %s", ErrHarnessQuestionInvalid, harnessToolNotOneObject))
 	}
 	if fields["withdraw"] == nil && fields["why"] != nil {
 		// beside questions it was left out as the call was read (harnessAskPersonForms), so here there is nothing to ask
-		return nil, fmt.Errorf(`%w: "why" goes with "withdraw", the id of a pending question. To ask, give "questions"`, ErrHarnessQuestionInvalid)
+		return nil, harnessNotAsked(fmt.Errorf(`%w: "why" goes with "withdraw", the id of a pending question. To ask, give "questions"`, ErrHarnessQuestionInvalid))
 	}
 	if fields["withdraw"] != nil {
 		var withdraw struct {
@@ -109,7 +109,7 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 		}
 		switch {
 		case fields["questions"] != nil:
-			return nil, fmt.Errorf(`%w: "withdraw" and "questions" are two calls. Ask in one and withdraw in another`, ErrHarnessQuestionInvalid)
+			return nil, harnessNotAsked(fmt.Errorf(`%w: "withdraw" and "questions" are two calls. Ask in one and withdraw in another`, ErrHarnessQuestionInvalid))
 		case json.Unmarshal(args, &withdraw) != nil || withdraw.Id == (Id{}):
 			return nil, fmt.Errorf(`%w: "withdraw" is the id of a pending question, as ask_person answered it`, ErrHarnessQuestionInvalid)
 		case strings.TrimSpace(withdraw.Why) == "":
@@ -124,7 +124,7 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 	}
 	questions, err := decodeHarnessQuestions(args)
 	if err != nil {
-		return nil, err
+		return nil, harnessNotAsked(err)
 	}
 	prompt := harnessQuestionEntryOf(ctx, self.harness.journal, call.Run().Id(), turn.prompt.Entry.Key)
 	if !prompt.valid() || turn.prompt.Entry.valid() && turn.prompt.Entry != prompt {
@@ -135,6 +135,20 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 		return answer, nil
 	}
 	return self.harness.questions.ask(ctx, call, turn, questions)
+}
+
+// Whether a call to ask_person that wasn't taken only takes a question back.
+func harnessWithdraws(args []byte) bool {
+	value, _ := readHarnessToolSchemaJSON(args)
+	object, _ := value.(map[string]any)
+	return object["withdraw"] != nil && object["questions"] == nil
+}
+
+// err, why a call to ask_person asked nothing, in words that begin with that: a model went on as if its person had read a
+// question that was refused, and waited for the answer.
+func harnessNotAsked(err error) error {
+	why := strings.TrimPrefix(err.Error(), ErrHarnessQuestionInvalid.Error())
+	return refusalSaying(err, harnessQuestionNotAsked+": "+strings.TrimPrefix(why, ": "))
 }
 
 // Reads a single bounded UTF-8 argument object and checks every question.

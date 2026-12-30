@@ -3,6 +3,8 @@ package bash
 import (
 	"io/fs"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // A search that a command of a script begins: grep, rg or find by a name.
@@ -36,6 +38,75 @@ type Watch interface {
 	Search(search *Search) SearchWatch
 	// A file or a folder that mv moved, by its whole names.
 	Moved(from string, to string)
+	// A place of a line, valid until the call returns, that sed -i replaced in a file.
+	Replaced(name string, number int, line []byte, start int, end int)
+	// A file that sed -i left as it was. commands are its replacements as they were given, "" where it did more than that.
+	Unchanged(name string, commands string)
+	// Commands that didn't run, since one before them in their && failed: how many ran, and how many the script has. Only
+	// of a script that does nothing but list commands.
+	Skipped(ranCount int, count int)
+	// Nothing of the script ran, since the quote or bracket on a line of it is never closed. text is what follows it there.
+	Unclosed(mark string, line int, text string)
+}
+
+// How many commands a script lists, 0 for one that does more than list them: a loop, a condition, ||, a function, a command
+// within another.
+func listedCount(text string) int {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, statement := range file.Stmts {
+		listed := listedCountOf(statement)
+		if listed == 0 {
+			return 0
+		}
+		count += listed
+	}
+	return count
+}
+
+func listedCountOf(statement *syntax.Stmt) int {
+	if statement.Negated || statement.Background || statement.Coprocess {
+		return 0
+	}
+	switch command := statement.Cmd.(type) {
+	case *syntax.CallExpr:
+		isPlain := 0 < len(command.Args)
+		syntax.Walk(statement, func(node syntax.Node) bool {
+			switch node.(type) {
+			case *syntax.CmdSubst, *syntax.ProcSubst:
+				isPlain = false
+			}
+			return isPlain
+		})
+		if isPlain {
+			return 1
+		}
+	case *syntax.BinaryCmd:
+		if command.Op == syntax.AndStmt || command.Op == syntax.Pipe {
+			if left, right := listedCountOf(command.X), listedCountOf(command.Y); 0 < left && 0 < right {
+				return left + right
+			}
+		}
+	}
+	return 0
+}
+
+// Says of a script's end what its own output doesn't.
+func (self *script) watchEnd(text string, lineCount int, mistake *syntaxMistake) {
+	watch := self.shell.watch
+	switch {
+	case watch == nil || self.depth != 0:
+	case mistake != nil && lineCount == 0 && mistake.mark != 0:
+		after, _, _ := strings.Cut(text[min(mistake.markAt+1, len(text)):], "\n")
+		watch.Unclosed(string(mistake.mark), 1+strings.Count(text[:min(mistake.markAt, len(text))], "\n"), after)
+	case mistake == nil:
+		if count, ran := listedCount(text), int(self.named.Load()); ran < count {
+			watch.Skipped(ran, count)
+		}
+	}
 }
 
 // The watch of one search of a command, which hears nothing once the search has found something.

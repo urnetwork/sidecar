@@ -3,15 +3,17 @@
 // What an agent gets where its model runs on this device (DESIGN-COMPUTE §60.7a, §61.7). Such a model has a small window and
 // so the small set of tools, which gains ur_bash and evs_repos there (HarnessSettings.LocalToolNames), and a small one opens no skill to
 // learn ur, so its system text says how (HarnessSettings.LocalStandingText, skill_standing_local.md). The text goes with
-// ur_bash: an agent that may not call it isn't told of it. An agent on any other model has neither, and its requests stay
+// ur_bash: an agent that may not call it isn't told of it, nor of any other tool that it lacks (harness_own_text.go). An agent on any other model has neither, and its requests stay
 // as they were. A small model also looks around with scripts, so those may read before the run's first plan, and only their
 // first change waits for it (harnessAgent.onDevice; harness_deadline_plan.go).
 
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -47,16 +49,16 @@ func (self *harnessAgent) localWithoutPlan() bool {
 }
 
 // Where the person's files are, as ur_bash and every tool names it, for the note that opens an agent's prompts: a small
-// model asked its person where to look in most runs, and found the file by itself once it had seen the repositories. ""
-// where there is no network, or where names can't be told now.
-func (self *harnessAgent) localRepoLine(ctx context.Context, settings *HarnessSituationSettings) string {
+// model asked its person where to look in most runs, and found the file by itself once it had seen the repositories. Each
+// line says it whole, the first with what is in them (harness_local_repos.go), the next, for a note without that room, by
+// name alone. nil where there is no network, or where names can't be told now.
+func (self *harnessAgent) localRepoLines(ctx context.Context, settings *HarnessSituationSettings) []string {
 	network := self.harness.network
 	limits := settings.limits()
 	if !self.onDevice || limits.RepoCount <= 0 || network == nil || network.Identity() == nil {
-		return ""
+		return nil
 	}
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
-	words := []string{}
 	repoIds := harnessGuardOmit(network.RepoIds(), func(repoId Id) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, repoId, harnessRepoName, "")
 	})
@@ -71,41 +73,63 @@ func (self *harnessAgent) localRepoLine(ctx context.Context, settings *HarnessSi
 	if len(kinds) != 0 {
 		remotes = network.EvsRepoRemotes(kinds)
 	}
+	named := map[Id]string{}
 	for repoId := range kinds {
-		word := places.Path(repoId, "")
-		if remotes[repoId].RefMode == "git" {
-			word += " (Git)"
-		}
-		words = append(words, word)
+		named[repoId] = places.Path(repoId, "")
 	}
 	for _, repoId := range network.RepoIds() {
-		if network.RepoKind(repoId) != protocol.RepoKind_REPO_KIND_SECRET {
-			continue
-		}
 		// one that nobody gave a name is the network's own, and only sends a model to a door that never opens
-		if word := places.Path(repoId, ""); !strings.HasPrefix(word, evsPlaceRoot+"/id:") {
-			words = append(words, word+" (locked)")
+		if place := places.Path(repoId, ""); network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_SECRET && !strings.HasPrefix(place, evsPlaceRoot+"/"+repoIdPrefix) {
+			named[repoId] = place
 		}
 	}
-	slices.Sort(words)
-	line, shown := "Your person's files are in ", []string{}
-	for _, word := range words {
-		// a name that another member chose is a name, never words of ours
-		if HarnessSanitizeLine(word) == word && len(shown) < limits.RepoCount && len(line)+len(strings.Join(append(shown, word), ", ")) <= limits.RepoByteCount {
-			shown = append(shown, word)
+	count := len(named)
+	// a name that another member chose is a name, never words of ours
+	maps.DeleteFunc(named, func(_ Id, place string) bool {
+		return !self.run.plainName(place)
+	})
+	repoIds = slices.SortedFunc(maps.Keys(named), func(a, b Id) int { return cmp.Compare(named[a], named[b]) })
+	open := slices.DeleteFunc(slices.Clone(repoIds), func(repoId Id) bool { return kinds[repoId] == 0 })
+	files, room := self.repoFiles(ctx, open, &limits), limits.RepoFilesByteCount
+	line := func(withFiles bool) string {
+		line, shown := "Your person's files: ", 0
+		for _, repoId := range repoIds {
+			notes := []string{}
+			if kinds[repoId] == 0 {
+				notes = append(notes, "locked")
+			} else if remotes[repoId].RefMode == "git" {
+				notes = append(notes, "Git")
+			}
+			word := named[repoId]
+			if limits.RepoCount <= shown || limits.RepoByteCount < len(line)+len(word) {
+				break
+			}
+			if held := files[repoId].words(limits.RepoFilesNameCount); withFiles && held != "" && len(held) <= room {
+				room -= len(held)
+				notes = append(notes, held)
+			}
+			if len(notes) != 0 {
+				word += " (" + strings.Join(notes, ", ") + ")"
+			}
+			if shown != 0 {
+				line += ", "
+			}
+			line += word
+			shown += 1
 		}
+		if shown == 0 {
+			return ""
+		}
+		if more := count - shown; more != 0 {
+			line += fmt.Sprintf(", and %d more that ls /evs lists", more)
+		}
+		if _, _, present := self.harness.tools.Tool(HarnessToolUrBash, self.profile); present {
+			line += "\nTheir mail isn't among the files: ur mail list, in " + HarnessToolUrBash
+		}
+		return line
 	}
-	if len(shown) == 0 {
-		return ""
-	}
-	line += strings.Join(shown, ", ")
-	if more := len(words) - len(shown); more != 0 {
-		line += fmt.Sprintf(", and %d more that ls /evs lists", more)
-	}
-	if _, _, present := self.harness.tools.Tool(HarnessToolUrBash, self.profile); present {
-		line += "\nTheir mail isn't among the files: ur mail list, in " + HarnessToolUrBash
-	}
-	return line
+	lines := []string{line(true), line(false)}
+	return slices.DeleteFunc(slices.Compact(lines), func(line string) bool { return line == "" })
 }
 
 // Adds the text on ur to the set of an agent on entry's model.
@@ -113,7 +137,7 @@ func (self *harnessToolSet) localText(settings *HarnessSettings, entry *InferCat
 	if entry == nil || entry.Kind != InferCatalogKindLocal || settings.LocalStandingText == "" || !slices.Contains(self.names, HarnessToolUrBash) {
 		return
 	}
-	self.skills = append(slices.Clone(self.skills), &HarnessToolSkill{Name: harnessLocalTextSection, Text: settings.LocalStandingText})
+	self.skills = append(slices.Clone(self.skills), &HarnessToolSkill{Name: harnessLocalTextSection, Text: self.ownText(settings.LocalStandingText)})
 }
 
 // Empties the text for a run that continues one that had it and has none itself.

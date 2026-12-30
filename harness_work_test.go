@@ -727,7 +727,7 @@ func TestHarnessTurnMeterReopenPreservesPartsAndToolProvenance(t *testing.T) {
 		for _, message := range request.Messages {
 			if original := kept[message.ToolCallId]; original != nil {
 				seen++
-				if message.Text() != original.Text()+"\n"+original.TurnMeter().Text() {
+				if message.Text() != original.Text()+"\n"+original.TurnMeter().ModelText() {
 					t.Fatalf("replay changed the trusted meter or tool payload for %s", message.ToolCallId)
 				}
 			}

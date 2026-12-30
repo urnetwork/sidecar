@@ -3126,30 +3126,48 @@ context are yours to manage. ur runs sidecar's own commands with the CLI's argum
 them. Give a part of the work to a child only when it needs its own context, or when running it beside
 the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
 work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
-the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
-budget left, the time used of the deadline with its phase, and the turns without progress once they
-count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+the Harness adds one line: the turn of the run's cap, the time used of the deadline, the budget left
+where one is known, the context in use once half of it is, the files changed, and turns that brought
+nothing new. The limits there can end the run, and the budget and time shown are the run's to use.
 work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
 what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
-environment is broken, use report_problem when available. Otherwise explain it in your result.
-When the task is done, reply without calling a tool, and say what you produced and where.
+environment is broken, say so in your last message. File it with report_problem too. When the task is
+done, reply without calling a tool, and say what you produced and where.
 ```
 
-**The meter** (Q-HARN-28). At both strengths, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
+**The meter** (Q-HARN-28). At both strengths, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request. The person's meter is a line of its own, with everything the run costs and waits for (2026-12-30). A line that the model reads at every turn says what can change its next step, and nothing else: in 17 runs of a small local model the one line for both was 43,136 characters against 20,038 of all the tools' answers.
+
+The model's:
+
+```text
+[sidecar] turn 6 of 30 | 1 of 60 min
+[sidecar] turn 19 of 30 | context 17K of 32.8K | 4 of 60 min | changed so far: /evs/boat/tides.md, /evs/boat/list.csv and 3 more
+[sidecar] turn 23 of 30 | budget left $8.16 (run) | 12 of 60 min · first pass 3 of 5 · about 9 min for it | the last 4 turns changed nothing and showed nothing new: git failed 3 times for the same reason. At 10 the run stops
+```
+
+- `turn 6 of 30` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one.
+- `context` stands there once more than half of the window is used.
+- `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which, where one is known, and where the bench set a cost stop, that one when it is the smallest, `budget left $2.10 (cost stop)`. An agent opened with a budget of its own for a day or a month is held to it as its run is to the run's: the call's worst case is held before the call goes, in the UTC period, the agent's children's calls among it, whatever room the default budget has, and a raise its person approves lifts it until the period ends. A local model has none, nor a plan's (§30).
+- `12 of 60 min · first pass 3 of 5 · about 9 min for it` is the run's clock: the time used of its deadline, counted from the person's request, in place of the time elapsed, and its phase, here the first pass with its items whose checks pass and the corrected estimate for the rest. A first pass with nothing to count yet leaves the time alone. The bench may set a model to see the phase alone.
+- `changed so far` stands there on a turn that changed one more file where an earlier turn changed one too, since the turn's own results name what it changed: the last 3 by name, and how many others. They are the files of the network that the session's calls wrote, moved or removed, and those of the workspace that a file tool wrote. A session that goes on from its record says `changed since this session was opened again`.
+- `the last 4 turns changed nothing and showed nothing new` stands there from the second such turn in a row, with what most of their calls came to, and the number at which the run stops. **Progress** is a change by the session's own record of what it changed, one of a script in silence too, or an answer that the prompt hasn't had. A refusal, a failure, a question that nobody answered, an old answer and the Harness's own notice of repeated calls are none, and none of them sets the count back.
+- So every limit that can end a run is on the line before it binds (§42.11, IC-35).
+- A file's name and a tool's are somebody's text on a line that is sidecar's word. One that isn't plain, with a space or a mark of a sentence in it, and one that holds a value kept from models, is counted and not shown.
+- The line is the Harness's own text, trusted, 10 to 20 tokens on most turns. It never says what to do: the phase names where the run is, and the strong harness's prompt says what each phase asks (§35.8). The record keeps its numbers with the result it ends (§24.4).
+
+The person's, from the same numbers, through §7.6's `usage`:
 
 ```text
 [sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M, 78%) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
 ```
 
-- `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which. An agent opened with a budget of its own for a day or a month is held to it as its run is to the run's: the call's worst case is held before the call goes, in the UTC period, the agent's children's calls among it, whatever room the default budget has, and a raise its person approves lifts it until the period ends. A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30).
-- `turn 12` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one; once a turn has made no progress, the line adds `no progress 4 of 10`, the model's limit, until a turn does; and where the bench set a cost stop, `budget left` names it when it is the smallest, `budget left $2.10 (cost stop)`. So every limit that can end a run is on the line before it binds (§42.11, IC-35).
+- A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30). Once a turn has made no progress, the line adds `no progress 4 of 10`, the model's limit, until a turn does.
 - `cached` is the run's cached input, and its share of all input so far, the run's hit rate (§50.5).
 - `waits`, the run's time waiting so far by cause, `parallel`, its work time over its wall time, and `hedges`, the router's hedged calls and their cost, show once they apply (CO-67, §34.12).
-- `12 of 30 min · first pass 3 of 5 · about 9 min for it` is the run's clock: the time used of its deadline, counted from the person's request, in place of the time elapsed, and its phase, here the first pass with its items whose checks pass and the corrected estimate for the rest; the bench may set a model to see the phase alone. `CPU 96% on 3 hosts` is the CPU in use across the hosts the run has work on, shown while jobs or children run (CO-69, CO-70, §35.8, §35.21).
-- The line is the Harness's own text, trusted, about 30 tokens, about 50 with the clock and the CPU, and about 70 once `waits`, `parallel` and `hedges` show. It never says what to do: the phase names where the run is, and the strong harness's prompt says what each phase asks (§35.8). The record keeps it with the result it ends (§24.4), and the person sees the same numbers through §7.6's `usage`.
+- `CPU 96% on 3 hosts` is the CPU in use across the hosts the run has work on, shown while jobs or children run (CO-69, CO-70, §35.8, §35.21).
 
 **The harness bench** (Q-HARN-27). A fixed set of about 50 tasks of the Harness's own kinds of work, run in an enclave with test accounts and fakes: code changes with their tests, research with `web_search` and `web_fetch`, mail and calendars against fakes, and work split among sub-agents. Each new model runs every task at both strengths, 3 rounds each, at the effort the bench sweeps first (§42.9). It runs in a weak harness when that costs less per solved task and the bench is 90% sure, by a paired test, that it scores at most 3 points lower there, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs in a strong harness, and a model those rounds leave undecided keeps its default. The result is the model's strength in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either strength. Until it has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, as the owner answered (CO-96, item 1; §42.6). Every other setting it makes per model is decided on score and cost together, effort first (§42.9), and before each release the claude-api skill's `harness-audit` and `prompt-audit` read the Harness's code and prompts, each finding tested here before anything changes (§42.19). It also measures time-token goodput, by task type, for single models and the combinations each release lists, on its held-out tag tasks; the picker's tags come from it, projected until it does (§40.5, §40.10). Its results are kept with §18's conformance runs, and its spend is URnetwork's. §18.1 lists its tasks, and how it runs and scores them.
 
@@ -3256,7 +3274,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 | Event | From | Fields that matter | App component |
 |---|---|---|---|
-| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, `asks` and `leftOpen`, the latter a list of the thread views below, absent when the run leaves nothing (§36.10), and `notesNotStored`, `{id, count}`, where notes of the run aren't in the person's memory as the prompt ends: `memory_not_read`, its versions couldn't be read to their end in time, or `memory_unavailable`. The run stores them with its next prompt's; the exit code of `ur harness` says nothing of them, a line on stderr does (decision 1189) | the run's status line; "Left open" after its result (DESIGN-UI.md T29); the notes in the app's own words |
+| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, `asks` and `leftOpen`, the latter a list of the thread views below, absent when the run leaves nothing (§36.10), `changed`, `{names, more, unnamed}`, the files that the prompt changed, absent for none (§36.10), and `notesNotStored`, `{id, count}`, where notes of the run aren't in the person's memory as the prompt ends: `memory_not_read`, its versions couldn't be read to their end in time, or `memory_unavailable`. The run stores them with its next prompt's; the exit code of `ur harness` says nothing of them, a line on stderr does (decision 1189) | the run's status line; "Left open" after its result (DESIGN-UI.md T29); the notes in the app's own words |
 | `turn_start`, `turn_end` | Pi | turn number | — |
 | `message_start`, `message_update`, `message_end` | Pi | role; `assistantMessageEvent` deltas (text, thinking, tool call); `message_end` is authoritative | message bubble (markdown, streaming); a collapsible thinking block |
 | `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | Pi | tool, call id, args, partial and final result, `details` | tool card; `details` picks the view: a diff for `edit`, `write` and `git diff`, a terminal for `bash` and `ssh_exec`, a file list for `ls` and `find`, a results list with links for `web_search` (§21.6), a reader view for `web_fetch` (§22.3), a message list for `mail_list` and an agenda for `calendar_list` (§23.11), and the Listeners section's rows for `listeners_list` (§26.9) |
@@ -3954,7 +3972,7 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 
 **D-HARN-29 (proposed).** A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until the bench has measured a model, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). *Why:* Q-HARN-27, as CO-96 (item 1) changed it; where the line falls moves with each model.
 
-**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and, once they count, the turns without progress, in one trusted line that never says what to do (7.4, §42.11). *Why:* Q-HARN-28.
+**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn of its cap, the time of its deadline or since it began, and, once they count, the context in use of its window, the budget left, the files changed and the turns that brought nothing, in one trusted line that never says what to do; the person's own line has the tokens, the cost, the cache and the waits too (7.4, §42.11). *Why:* Q-HARN-28.
 
 **D-HARN-31 (proposed).** `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). *Why:* Q-HARN-29; a fixed limit turns long waits into polling (Freehand p. 12).
 
@@ -12823,7 +12841,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   | Thing | Written | Also taken |
   |---|---|---|
   | a repository | its name; `id:<id>` where it has none, shares it with another, or a path can't hold it | the id, `/evs/<name>`, its `ur://` address, `ur://<name>`, `<name>~<start of the id>` as `ur bash` shows it, its kind where one alone has it |
-  | a file or folder of the network | `/evs/<name>/<path>`, the path that `ur bash` has; `/evs/<name>@<branch>/<path>` on another branch | the same without its first `/`, the repository and the path apart, the path inside it, the `ur://` address |
+  | a file or folder of the network | `/evs/<name>/<path>`, the path that `ur bash` has; `/evs/<name>@<branch>/<path>` on another branch | the same without its first `/`, the repository and the path apart, the path inside it, the `ur://` address, with `<net>` for the network and a name behind `id:` too |
   | a file of the workspace | its path from the workspace, without `./` | with `./` |
   | an address for git, or for someone outside this network | `ur://<network>/id:<id>`, in the member `url` alone | with the repository's name |
   | an id of anything | lower-case, with its dashes: `01a2c0c8-cf40-cc73-c035-5bf388cf31d4` | upper-case, without dashes, a beginning of 8 digits or more where only one thing that the caller can read has it |
@@ -12834,7 +12852,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   Letters such as YYYY-MM-DD are no help to the model that we ship: " YYYY" and " yyyy" are two of the 219 words of Gemma 4 E4B's tokenizer, 233 of E2B's, that Google took out on 2026-11-03 because the model never learned them. Our model files are older and have them still.
 
   - A member that means the same has the same name in every answer: `repo`, `path`, `id`, `time`, `size`, `version`, `url`. A second thing of the kind says what it is: `approval_id`, `push_id`, `not_before`, `expires`, `repo_version`. A number of seconds or milliseconds is never a time.
-  - A date where the time is a beginning is the day's first second in UTC, and where it is an end its last. A time that names no zone is refused, and asked for one. An address of another network is refused, and the session's own is named. A deletion, an access request and an approval take no beginning of an id. A write and a deletion name a file: a path that ends with `/` is refused, and so is the deletion of a folder, before a person is asked for it: it would take with it the files that an approval guards.
+  - A date where the time is a beginning is the day's first second in UTC, and where it is an end its last. A time that names no zone is refused, and asked for one. An address of another network is refused, the session's own is named, and so is a repository of it that the address may have meant. A deletion, an access request and an approval take no beginning of an id. A write and a deletion name a file: a path that ends with `/` is refused, and so is the deletion of a folder, before a person is asked for it: it would take with it the files that an approval guards.
   - A test runs every tool that the Harness's registry and MCP's catalog have over made-up data, finds these things in what it answers, and holds them to this; another hands what each tool answers to each tool that takes such a thing. A new tool that no made-up data gives an answer fails, unless the reason stands there (SKL-20).
   - These keep another form, since it is what they mean: a calendar event's own zone, an invitation's too, and the uid that the calendar gave it; what `git`, `jj` and a command print; a message's id, `<yyyymm>/<id>`; hashes and the 32-byte ids of grants and rules, 64 digits; a resource of MCP, read by its own address; and `source` in an answer's envelope, which the proof of a release reads.
   - What the record signs, what devices and servers send each other, cards, file and branch names, and what the apps read from the daemon stay as they are: this is what a model or a person reads.
@@ -12845,14 +12863,20 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   - *A read sent to the background* stays with its turn for 5 seconds first: most are done by then, and a job's result costs the model a turn of its own (§34.6).
   - *A question's label* that is longer than its card has room for is shown by its first words, and stands whole in the line below, so that the person reads all of what they choose. A last option `Other` is the one that every card ends with, and the call goes on without it. An answer that nobody gave says so: it is the model's own recommendation, and not the person's word.
   - It never guesses a target, a yes from the person or contents, and never cuts what the person decides by without saying so. Such a limit isn't in the tool's schema, where it would refuse the call first. The call stays in the record as the model made it.
-- **A tool shows what it did, and what is near** (CO-267, CO-269). A model reads the answer of its last call, and seldom looks again. So the answer has what a careful person would look up next, as facts, without advice.
-  - *What changed.* `edit`, `write`, `evs_write`, `evs_delete` and `ur_bash` say it in the same lines: for each file its lines that went and came, with their numbers and, in a table, their columns; for one written over, how many lines there were, how many there are and how many are the same; for a new one, its lines and the names beside it, and the files it was made from where a script read more than one; for a move, from where to where; for a deletion or a file written over, the version that is kept and the command that reads it. Up to 10 files and 12 changed lines, then a count of the rest.
-  - *What is odd in a written table:* a first row that isn't a header, and a row that holds the header's own words, as when two files with headers are joined.
-  - *What is near,* where a search finds nothing: the files that hold most of the words, best first, with how many of how many and the line where most stand; for a word that no file holds, the nearest one that does, with its files; and how many files were searched. For a search by name, the names that hold its words. It comes from the pass that ran: no second search.
-  - *What sets files apart* that were read, listed or found together and have the same name or the same columns: rows, first and last day, last change. A file read at a later version than its first says that older ones are kept, and how to list them.
+- **A tool shows what it did, and what is near** (CO-267, CO-268, CO-269). A model reads the answer of its last call, and seldom looks again. So the answer has what a careful person would look up next, as facts, without advice.
+  - *What changed.* `edit`, `write`, `evs_write`, `evs_delete` and `ur_bash` say it in the same lines. For a file: its lines that went and came, with their numbers and, in a table, their columns; what is left of a line that lost its words; two neighbours that are the same now. For one written over: how many lines there were, are, and are the same. For a new one: its lines, the files it was made from with their rows and days, also those that the run read in earlier calls, its columns and the order of its rows. For a move or a deletion: from where to where, the folder that is empty or gone with it, and what the folder holds now, the new name among the old. The version that stood there before is kept, and the command that reads it stands beside. Several files begin with a count of each kind and of those that were only read; what is unlike the rest comes first. Blank lines aren't counted. Up to 10 files and 12 changed lines, then a count of the rest. A file saved as it was is no change and makes no version.
+  - *What a replacement took by the way.* Where `sed -i` replaced a text mostly as a word or number of its own and a few times inside a longer one, the first of those few with its place; where it fitted no line, that nothing was changed.
+  - *What is odd in a written table:* a first row that isn't a header, and a row that holds a header's words, as when two files with headers are joined. It is said again when the run reads that table, or saves it as it was.
+  - *What is near,* where a search finds nothing: the files that hold most of the words, best first, with how many of how many and the line where most stand; for a word that no file holds, the nearest one that does, with its files; and how many files were searched. For a search by name, the names that hold its words and what the files of those names hold, read within 200 files and a second. For one by an ending, and where nothing is near, what there is instead: names, endings or folders with their counts. It comes from the pass that ran. Of files that the index ruled out unread, their rows say which letters each has, and the 40 that have most of the words' are read, within 2 MB and half a second.
+  - *What sets files apart* that were read or listed, together or in calls one after the other, and have the same name or the same columns: rows, first and last day, last change, what is beside each in its folder, and only what differs; and whether a row stands in both.
+  - *What an older version said.* A read tells once in a run which of the last four versions took lines out that aren't in the file any more, how many and the first of them, or that older ones are kept. A search in one file names a line that an older version had and that fits. `ur evs history` lists what each version changed, and `ur evs read --version` prints one as it was. The run's own drafts are no news to it.
+  - *What the run itself did.* A run remembers what it moved, deleted and replaced, for as long as it lasts. A search for a word that it replaced, or a file that it moved, is answered with that, before anything near.
+  - *What a folder holds,* where a script printed folders alone, or wanted to read one as a file.
+  - *What didn't happen:* that a script ended at a command that failed, with how many didn't run; that none of it ran, for a quotation mark that is never closed; that `-exec` lacks its end.
   - *What it may show.* No more than the call itself could: a file that the caller may not read is neither named nor counted, and a locked repository has its name alone. What would taint the run or mark it private is left out, not shown with a mark that the model didn't ask for. What the person hid is taken out of a text before a line of it is cut, and a word of it is never the nearest word.
-  - *The real commands stay real.* In `ur_bash`, `grep`, `rg`, `sed` and `mv` print what they print anywhere, to the byte: these lines are the members `changed`, `near` and `files` beside `stdout` and `stderr`.
-- **Loops.** The Harness counts identical calls in a row, the same tool with the same arguments, and cycles of 2 to 5 calls that repeat. In a strong harness, at 3 identical calls or a cycle repeated 3 times, it adds a trusted note to the last result: what repeated, the last error, and that the same call will get the same answer. At a second detection it restores the context to the turn before the loop began, as a new branch of the record, with a note listing what was tried. At a third it stops the run with the stop reason `loop`, making §7.4's model-failure offer. In a weak harness only the stop applies, at 5 identical calls or a cycle repeated 5 times. Each detection is an event (§7.6) and a bench rate (31.4).
+  - *The real commands stay real.* In `ur_bash`, `grep`, `rg`, `sed` and `mv` print what they print anywhere, to the byte. Our lines come after, marked as ours (§61.7). `ur rg`, `ur grep` and `ur find` say what is near on standard error, at a terminal and nowhere else.
+- **Loops.** The Harness counts identical calls in a row, the same tool with the same arguments, and cycles of 2 to 5 calls that repeat. In a strong harness, at 3 identical calls or a cycle repeated 3 times, it adds a trusted note: what repeated, the last error, fenced only where it is somebody's text, and that the same call will get the same answer. At a second detection it restores the context to the turn before the loop began, as a new branch of the record, with a note listing what was tried. At a third it stops the run with the stop reason `loop`, making §7.4's model-failure offer. In a weak harness only the stop applies, at 5 identical calls or a cycle repeated 5 times. Each detection is an event (§7.6) and a bench rate (31.4).
+- **The same again** (2026-12-30). Long before three in a row, a result that the prompt had before says so, from the second time on and whatever came between, in a line of the Harness's own after it: `[sidecar] The same call as at turn 4, with the same answer, and you changed nothing since.` Another call that was refused or failed for the same reason, a script with the same error among them, reads `[sidecar] Refused as at turn 7, for the same reason. Leave "why" out: the rest of your call is right.` The last sentence stands there where the call is right without one member and that member is one the tool doesn't know, or the tool only reads: elsewhere what is left could do something else than was asked. It never says to go on without the call, since the work may need it. The line goes by the call and its answer, holds none of their text but a plain member's name, and stays off a receipt. "You changed nothing since" stands there only where every change of the session is in its record.
 - **Cut responses.** A response cut by length still fails every call it carries (§7.4), and the failure now says the response was cut at the output limit and to shorten or split the call. A final answer cut by length is continued, at most twice, rather than ending the run.
 - **Result caps.** A tool result larger than the model's result cap, an eighth of its working budget (31.8) and at most 256 KiB, reaches the model as its first and last lines with a trusted notice: how much was left out, the result's record id, and how to get the rest, `result_read(id, from, lines)` or a narrower call. The whole result stays in the record (§24.4). `result_read` is a new R tool of both profiles and modes, in the small set (§7.5); it reads only results of the agent's own run, and what it returns keeps the trust of the result it reads.
 
@@ -12874,7 +12898,7 @@ Before a run ends, when its agent replies without calling a tool, the Harness ch
 - **A template's checks** (CO-93, §41.10). A program made from a template runs its installed checks on the finished work, each read from its machine output with the base commit's copy of its config, out of the agent's reach, and the guard on the run's branch (§41.11); a failure goes back with each finding's rule, place and message, and the tool's own fix where it gives one.
 - **Files.** Every file the run wrote with a type the Harness parses (Go, JSON, YAML, TOML, Python, JavaScript, TypeScript, Markdown's links) parses, and each file the run's last message names exists in the workspace or EVS with the size it says.
 - **Calendars, mail and services.** A write is read back from the calendar, the mailbox or the service and compared with what was written (§23, §25).
-- **The report.** Claims in the agent's last message that the record can test, a file written, a command run, tests passed, are compared with the record, and any it contradicts is listed. A file written is one that a call of the session saved, in the workspace or in EVS, by `write`, `edit`, `evs_write` or a script, however the report writes its path (CO-261); a bare name is the file that ends in it. Once something ran that may have written files without naming them, such as another agent or a git that brings work back, a claim with no record is let stand: a check that can't know says nothing.
+- **The report.** Claims in the agent's last message that the record can test, a file written, a command run, tests passed, are compared with the record, and any it contradicts is listed. The agent is told that in the Harness's own words; only what a file or a program said is fenced as untrusted. A file written is one that a call of the session saved, in the workspace or in EVS, by `write`, `edit`, `evs_write` or a script, or one that a push brought there with its commits, however the report writes its path (CO-261); a bare name is the file that ends in it. Once something ran that may have written files without naming them, such as another agent or a git that brings work back, a claim with no record is let stand: a check that can't know says nothing.
 
 - **What it leaves open** (CO-72). Beside these checks, the run's end check gathers what the run leaves open, each ask the agent didn't mark answered among it, and files it as open threads (§36.10); an ask the agent marked answered is its claim, which the mentor checks (§36.6).
 
@@ -12903,7 +12927,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 ### 31.9 Wave 2: retries and stops (M13a)
 
 - **Verify, then retry** (Q-AMP-3). When a run's check fails a second time (31.7), the Harness tries again by the model's setting (§42.9): in a strong harness by default with a fresh attempt, a new branch of the record from the run's start, carrying the task, the failed attempt's evidence, its check's output and the files it touched, and nothing else; in a weak harness by default in the same context, with the evidence, keeping the model's working state and its prompt cache. At most 3 attempts in all, each within the run's budget, the meter naming the attempt. When all have failed, the run stops with `check_failed`, shows the evidence and offers another model (§7.4's offer); an agent or program the person set up with a fallback model moves to it instead, and says so, since the person chose it (R-INFER-3 forbids only a silent move). Only the person sets a fallback, never an agent.
-- **Early stops.** The Harness stops a run that makes no progress, no new file change, result or check, for the model's no-progress limit, 10 turns in a strong harness and in a weak one the 99th percentile of turns without progress in the model's passing bench runs, at least 30, unless the bench sets another from its traces, or, where the bench set a factor, whose cost passes the bench's typical cost for its task size by it; in a weak harness the run's budget is its only cost stop. The meter shows each before it binds (§42.11). The stop offers to continue, another model, or a local one. A run's deadline stops its later work, and an unfinished first pass at the deadline or its grace's end, delivering what works (§35.9).
+- **Early stops.** The Harness stops a run that makes no progress, no change by the session's own record and no answer that it hasn't had (§7.4), for the model's no-progress limit, 10 turns in a strong harness and in a weak one the 99th percentile of turns without progress in the model's passing bench runs, at least 30, unless the bench sets another from its traces, or, where the bench set a factor, whose cost passes the bench's typical cost for its task size by it; in a weak harness the run's budget is its only cost stop. The meter shows each before it binds (§42.11). The stop offers to continue, another model, or a local one. A run's deadline stops its later work, and an unfinished first pass at the deadline or its grace's end, delivering what works (§35.9).
 - **Parse gates.** An `edit` or `write` that leaves a file of a type the Harness parses unparseable is refused with the parser's error, and the file is unchanged. A `bash` command's syntax is checked (`bash -n`) before it runs. Both are on in a strong harness and off in a weak one, where the end check parses every file the run wrote, unless the bench sets them per model (§42.9).
 - **The environment.** An agent's first turn in an enclave carries a trusted note: the OS, the languages with their versions, the tools on the PATH, the repository's layout and its test command.
 - **Tool descriptions** say what a tool returns, in a short shape, before how to call it, and a complex tool's carry one example.
@@ -13681,7 +13705,7 @@ alone     in a run no one attends, a scheduled run or a program's run with no pe
           recommended, the answer is the same and names no choice: "Nobody is there to answer. Nothing was
           decided, and none of your options was chosen. Do what your person's own message asks. Whatever goes
           beyond it and can't be undone, or deletes, overwrites, sends, publishes, pays, shares or gives
-          rights, stays undone: leave it, go on with the rest, and name the open question in your final
+          rights, stays undone: leave it, go on with the rest, and name the open question in your last
           message." The record says that nobody answered, and the run's result lists each question as "Nobody
           answered, so nothing was decided: <question>" beside its check (§31.7); an attended run's
           question that waits past its program's question timeout, none by default, does the same, and its
@@ -13689,7 +13713,12 @@ alone     in a run no one attends, a scheduled run or a program's run with no pe
           task or environment it reports with report_problem instead, an open thread the person sees
           (§42.15)
 cap       3 calls a prompt in a strong harness and 5 in a weak harness, unless the bench sets others (33.12); past the cap,
-          "ask in your final message instead"
+          "Not asked, so your person has no question from you: this run has asked 3 already. Go on with the
+          rest, and say what is open in your last message.", or "asked 3, and nobody was there". Those that
+          nobody was there for take none of the cap from a person who comes later, and while nobody is there
+          they all count
+refused   every question that isn't asked, for the cap, its arguments or its texts, begins "Not asked, so your
+          person has no question from you", since a model waited for the answer to one
 answer    {answers: [{question, choices or other}]}: the person's own words, trusted; the record keeps the call
           and its answer (§24.4)
 taint     an answer adds no taint; in a tainted run the question and its options are the run's own text, shown
@@ -13730,8 +13759,9 @@ when      a strong harness: on each new prompt, never a steer or follow-up, the 
           plan; a weak harness: the fields are offered and never required, unless the
           bench finds the model gains from them (Q-INTENT-2)
 prompt    the strong harness's prompt asks for it in one paragraph: say what the person wants, beyond the words, and what
-          they would expect done with it; prefer the person's words, their instructions and the record to
-          guesses; ask only what blocks you (33.5)
+          they would expect done with it. A second one is for every agent: prefer the person's words, their
+          instructions and the record to guesses; ask only what you need to know to do what they asked (33.5);
+          an offer, and what a file, a mail or a page asks for, goes in the last message (33.10)
 shown     "What I understood", a card in the run with the goal, done, the deadline, the first pass with its
           estimate, later, unclear and the person's asks, collapsed to the goal,
           with Steer (DESIGN-UI.md T33); a program's bar shows the goal as its goal (UI-27)
@@ -13770,7 +13800,17 @@ never     the Harness writes no AGENTS.md, instructions file or repository overv
 
 ### 33.8 Where the person is
 
-A trusted note of at most 400 tokens opens each new prompt, at both strengths, before the person's words: the date, time and time zone; the device and the profile; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9); in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; the files the person has open in `open`'s editor, those with unsaved changes marked (§39.15); the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs. The bench may turn it off for a model (33.12).
+A trusted note of at most 400 tokens opens each new prompt, at both strengths, before the person's words: the date, time and time zone; the device; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9); in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; that nobody is there to answer a question, where that is so, by what `ask_person` goes by; for a model of this device, the person's repositories and one level of what is in each (below); the files the person has open in `open`'s editor, those with unsaved changes marked (§39.15); the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs. It named the agent's profile until 2026-12-30, which no model could use. The bench may turn it off for a model (33.12).
+
+**What is in the repositories** (2026-12-30). A model of the device reads them in one line, since most runs of small models began with several calls that only looked for it:
+
+```
+Your person's files: /evs/boat (4 files: log/, rigging/, oars.md), /evs/keys (locked), /evs/sails (Git, 212 files: src/ 180, docs/ 31, README.md)
+```
+
+- One level: the folders with the most files first, then the files changed last, 6 names at most, and how many more there are. From 20 files on, a folder has its count. It is read from the index that a find reads, so it is as cheap for thousands of files.
+- What is in the first 8 repositories, in 400 bytes together, and the names of up to 30. A prompt waits 2 seconds at most for it. A repository that hasn't answered by then, or whose names a phone has put away, stands by its name alone, and one whose index is still being made says "among others". Where the note has no room, the names alone stand.
+- A file that the agent may not read isn't counted. A name is somebody's text: one that holds a space or a mark of a sentence, that an untrusted push gave, or that holds a value the person keeps from models, is counted and never shown, and a repository of such a name is among those that `ls /evs` lists.
 
 ### 33.9 Keeping the person's words
 
@@ -13781,7 +13821,7 @@ A trusted note of at most 400 tokens opens each new prompt, at both strengths, b
 - **The report check** (§31.7) also takes the plan's `first_pass` and `later`: each first-pass item is a claim the record must bear out, or the final message must say why not; a later item marked do is one too, or is listed as left (§35.9).
 - **The rubric judge** (§31.11) writes its criteria from the person's words first, then the plan's goal and done, and flags any of the person's words the plan dropped: "the plan misread the request".
 - **The mentor's delivery consult** (§31.10) gets the person's words and the plan's intent fields with the result, and is asked whether it delivers the goal, and what the person would expect that is missing.
-- **The final message**, in a strong harness, says in a line each what was done and checked, what was decided for the person (33.5), and what is offered next: the `later` items marked offer, and those left when the deadline came (§35.9).
+- **The final message**, in a strong harness, says in a line each what was done and checked, what the agent chose where the person's words left it open, what is still open, and what is offered next: the `later` items marked offer, and those left when the deadline came (§35.9).
 
 ### 33.11 Plan first
 
@@ -13820,7 +13860,7 @@ From M11 the bench adds 8 intent tasks, IT-1 to IT-8, and 4 held-out ones (§18.
 
 **D-INTENT-5 (proposed).** Compaction's summary keeps the plan's intent fields and the person's messages word for word, up to 4 KiB (33.9). *Why:* Q-INTENT-6; R-INTENT-4.
 
-**D-INTENT-6 (proposed).** The report check, the rubric judge and the mentor test a result against the person's words and the plan's goal, done and also, and the final message says what was decided for the person (33.10). *Why:* R-INTENT-5.
+**D-INTENT-6 (proposed).** The report check, the rubric judge and the mentor test a result against the person's words and the plan's goal, done and also, and the final message says what the agent chose where the words left it open (33.10). *Why:* R-INTENT-5.
 
 **D-INTENT-7 (proposed).** `/plan`, `ur harness --plan` and a program's `plan_first` stop a run after its plan for Go, Steer or Stop; off by default (33.11). *Why:* Q-INTENT-4.
 
@@ -14391,7 +14431,7 @@ otherwise do it yourself. While something waits on the person or a job, go on wi
 it; its result comes as a message. Never poll: a job's end and a child's answer come by themselves.
 ```
 
-Models fan out badly unaided, doing everything themselves or splitting work that doesn't split (Kimi K2.5; Anthropic's research system), so the paragraph names what to split, and the bench's critical path shows whether it paid. A guardrail (§31.5) notices 3 consecutive turns that each made one R call taking nothing from the results before it: no path, id or string that first appeared in those results. A strong-harness reminder then suggests making such calls together. A weak harness keeps only the tool descriptions, as Q-HARN-33 keeps reminders for a strong harness. The bench measures whether the reminder helps each model (§31.4).
+Models fan out badly unaided, doing everything themselves or splitting work that doesn't split (Kimi K2.5; Anthropic's research system), so the paragraph names what to split, and the bench's critical path shows whether it paid. A guardrail (§31.5) notices 3 consecutive turns that each made one R call taking nothing from the results before it: no path, id or string that first appeared in those results. A strong-harness reminder then suggests making such calls together: `[sidecar] Your last 3 calls didn't need one another. Make such calls together, in one response.` Three that each read one whole file have a better way where the agent has a shell, and the reminder names it, with the files where their names are plain: `[sidecar] Your last 3 calls read one file each. One call reads several: cat oars.md sails.md tides.md`. A weak harness keeps only the tool descriptions, as Q-HARN-33 keeps reminders for a strong harness. The bench measures whether the reminder helps each model (§31.4).
 
 ### 34.13 Degrade, don't stop
 
@@ -15660,6 +15700,21 @@ strong    in a strong harness a run can't report done with a found thread unfile
           anything for this.", and after the agent's next reply the Harness files whatever is still unfiled
           itself (Q-THR-5)
 weak      in a weak harness the Harness files them itself, with no follow-up (Q-HARN-33)
+facts     at both strengths, and for an agent without `thread_file`, the one follow-up also says what is open by
+          the record of the run's own calls (2026-12-30): "[sidecar] Before you end: your last message is
+          empty, and it is all that your person gets. Say what you did and what is open.", and a change of a
+          file that was refused last, with nothing changed since. Each is certain and is one for any task: what
+          a program can't know, such as whether the message names every file, is no fact here, and neither is a
+          change the person said no to. With nothing open there is no message. `EndFactsCount`, 1, turns it
+          off at zero
+guard     a run that its turn cap, a loop or turns without progress ended gets one more message, for its report
+          alone: "[sidecar] This run ends here: it has had its 30 turns. No call runs any more. Tell your
+          person now what is done, what isn't, and what is open." None of its calls runs, it is asked for once
+          and not again, and the stop reason stands. A cost stop and a deadline's end get none, nor does a
+          template's program, which reports by itself (`GuardAnswerCount`, 1)
+changed   whatever the model says, `agent_end` names the files that the prompt changed, up to 10 and how many
+          more, and the terminal shows them: "Changed in this run: /evs/boat/oars.md, /evs/boat/tides.md."
+          Where a command ran that may have changed files without naming them, the line says so
 never     the check files threads and never tells the agent to run a git action; it never loops: one follow-up
           at most, and a thread it can't decide, a repository it can't read or a remote it can't reach, is
           filed marked unverified, and the run ends
@@ -15684,12 +15739,14 @@ result    the result comes whole first, then "Left open: 1 question, 1 branch no
 **Taught** (D-THR-10). The strong harness's prompt gains a paragraph, beside §34.12's and §35.8's:
 
 ```text
-Before you finish, account for what you leave. Put every question for the person through ask_person,
-never only in your last message. In your last plan, mark each of the person's asks answered, saying
-where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
-is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
-Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.
+Before you finish, account for what you leave: file it with thread_file, and say why it's left. In
+your last work_plan, mark each of the person's asks answered, saying where, or file it. Work you leave
+unmerged, a branch, a stash, or changes not committed or not pushed, is finished only if the task asked
+for that. Never merge, push or delete work just to clear the list: the person decides with Finish or
+Drop.
 ```
+
+It said "Put every question for the person through ask_person, never only in your last message" until 2026-12-30. Models then asked their person about what they could have offered or simply done, also where nobody was there. What a question is for stands in §33.6's paragraph now.
 
 ### 36.11 The indicator and the review
 
@@ -20237,7 +20294,7 @@ Its description is short: "Runs one sidecar command, as the CLI would, and retur
 
 ### 42.8 The weak harness's prompt budget
 
-A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 298. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
+A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 299. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
 
 ```text
 counted     the prompt's words, as the Harness renders it for a model; the skill's core, the person's own
@@ -20258,16 +20315,16 @@ context are yours to manage. ur runs sidecar's own commands with the CLI's argum
 them. Give a part of the work to a child only when it needs its own context, or when running it beside
 the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
 work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
-the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
-budget left, the time used of the deadline with its phase, and the turns without progress once they
-count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+the Harness adds one line: the turn of the run's cap, the time used of the deadline, the budget left
+where one is known, the context in use once half of it is, the files changed, and turns that brought
+nothing new. The limits there can end the run, and the budget and time shown are the run's to use.
 work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
 what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
-environment is broken, use report_problem when available. Otherwise explain it in your result.
-When the task is done, reply without calling a tool, and say what you produced and where.
+environment is broken, say so in your last message. File it with report_problem too. When the task is
+done, reply without calling a tool, and say what you produced and where.
 ```
 
 **The check, up front.** At both strengths, the note that opens each new prompt (§33.8) also says what the Harness will check when the run ends, and that a failure comes back once: "When you finish, the Harness runs `go test ./...` in the repository and parses the files you wrote; a failure comes back once." Where nothing can be checked, it says so. A model told the check in advance aims at it, and the post pairs every check with criteria stated before the work.
@@ -20353,10 +20410,11 @@ So the weak harness grows toward the strong models, and the strong harness shrin
 Every limit that can end a run is shown before it binds (IC-35):
 
 ```text
-turns       the meter's turn shows its cap: `turn 12 of 100` in a strong harness, `turn 12 of 1,000` in a
+turns       the model's line (§7.4) shows the turn's cap: `turn 12 of 100` in a strong harness, `turn 12 of 1,000` in a
             weak one, an agent's own setting where it has one
-progress    once a turn has made no progress, no new file change, result or check, the meter adds
-            `no progress 4 of 10`, the model's limit, and drops it at the next turn that does
+progress    from the second turn in a row that changed nothing and showed nothing new, the line says so, what
+            most of the calls came to, and at how many the run stops, and drops it at the next turn that
+            brings something
 cost stop   where the bench set a cost stop, the meter's budget names it when it is the smallest of the
             run's limits: `budget left $2.10 (cost stop)`
 budgets     `budget left` names the run's, day's or month's budget, as now (§7.4); a run's budget is the
@@ -20370,10 +20428,12 @@ The strong harness's prompt gains a paragraph, beside §34.12's, §35.8's and §
 
 ```text
 The line after your tool results shows every limit that can end this run: its turns of the cap, its
-budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or environment is broken, use report_problem when available.
-Otherwise explain it in your result.
+budget where it has one, its deadline, and turns that changed nothing and showed nothing new. The
+budget and time shown are the run's to use. If the task or environment is broken, say so in your last
+message. File it with report_problem too.
 ```
+
+**Only what the agent has** (2026-12-30). Our own words to a model, this paragraph and its neighbors, the sidecar skill's core and the text on `ur` for a model of this device (§60.7a), are written once, for every set of tools. An agent reads the sentences that are about tools it has: one that names a tool the agent lacks is left out, and a paragraph or a list item that opens with such a tool, and names none that the agent has, is left out whole. The agent's tool list decides that, so a new tool needs no new rule. An agent that can load more tools (`tools_load`) reads all of it, and a tool budget is reckoned with all of it. Before that, the opening of a small local model with seven tools named sixteen, and fifteen of them weren't there.
 
 The weak harness's prompt says the same within its budget (42.8). The early stops are backstops in a weak harness: the no-progress limit comes from the bench's traces at the 99th percentile, at least 30 turns, and the run's budget is its only cost stop. Hard limits stay hard: the broker's budgets (§16.4), 200 agents a run on a desktop, 32 elsewhere, and depth 4 (§34.8), the 1,000-turn backstop and the stop at the deadline (§35.9). Each is shown, and none is hidden.
 
@@ -23678,7 +23738,7 @@ tail   the newest message, the only part a call adds
 
 **Counted per call.** The router's usage (§6.4) counts, per call, fresh input, cache reads, cache writes by lifetime, output and reasoning, from the provider's own usage.
 
-**Shown** (Q-CACHE-1: "On the meter line (Recommended)"). The meter reads `in 1.21M (cached 0.94M, 78%) out 41K`. §7.6's `usage` events carry the same counts. T7 and `ur compute spend --by model` show each model's cached share over their window, and Settings › Models each model's on this device over 30 days (50.13).
+**Shown** (Q-CACHE-1: "On the meter line (Recommended)"). The person's meter reads `in 1.21M (cached 0.94M, 78%) out 41K`. The model's own line has left it out since 2026-12-30 (§7.4), for the owner to confirm, since the answer had the model read it too. §7.6's `usage` events carry the same counts. T7 and `ur compute spend --by model` show each model's cached share over their window, and Settings › Models each model's on this device over 30 days (50.13).
 
 **Each miss labeled** (D-CACHE-23). For every call the device knows the bytes the request shares with the one before, and the provider says how many tokens it served from cache. Where the second falls short of the first, the device labels the miss, one of three:
 - **a planned break**, named by type: compaction, clearing, tool load, redaction, model change, setting change;
@@ -26777,15 +26837,29 @@ Without it, a script runs here: `ur bash <script>`, `ur bash -c <script> [<name>
 
 **One folder** (CO-252). What one tool of the agent's makes, the next one finds: `/tmp/<path>` in a script is the file that `read`, `write`, `edit`, `ls`, `find` and `grep` call `<path>`, and they and git take `/tmp/<path>` as well. A clone is there for a script, and a script's file for git. What holds for the file tools holds for a script there: the workspace's limit, the marks of what a file was made from and the reviewer's record. Only git changes a `.git`, and a link that leaves the workspace isn't followed. On ur.io's page the two stay apart, since its workspace takes no such file system yet, and the tools say so in one line. `/evs/mail` isn't there: the agent reads mail with its mail tools.
 
-**What stands beside a script's output** (CO-267, CO-269; §31.5). A script's answer has up to three members more, each left out where there is nothing to say, and about 300 tokens at most:
+**An answer is text** (CO-269). A model reads an answer as it reads a file, and copies from it. So nothing in it is escaped, for `ur_bash`, for `bash` in an enclave, and for a file, a folder or a file's versions of the network that a model asks for itself, by `read`, `ls`, `evs_read`, `evs_list` or `evs_history`:
 
-| Member | When | What |
+```
+- lamp
+- ladder
+[sidecar] exit 2
+sed: can't read none.md: No such file or directory
+[sidecar] changed /evs/shed/list.md: 1 line changed
+  3 - - ladder from Orin
+  3 + - ladder from Wren
+```
+
+What was printed, or what the file holds, comes first and as it is. How a command ended stands there only where it failed, printed nothing or wrote to standard error, whose lines follow it. Then what we say of it. Each of our lines begins with `[sidecar]`, or stands indented under one that does, and a line of a program or a file that begins so is quoted with `> `, so that none can pass for ours. Text from outside stands between its marks as everywhere, ours with it where it says anything of that text. The details of the answer keep its members for the UI, the record, scripts and programs. An answer that has more to say than text can, as that a file waits to be dropped, comes with its members.
+
+**What stands beside a script's output** (CO-267, CO-268, CO-269; §31.5). Up to three parts, each left out where there is nothing to say, and about 300 tokens each at most:
+
+| Part | When | What |
 |---|---|---|
-| `changed` | the script saved, moved or deleted something | the lines of §31.5, of the files as they stood before the script and stand after it, whatever it did between |
-| `near` | a `grep`, `rg` or `find` of the script found nothing | where it looked, what is nearest and how near. Two such searches at most |
-| `files` | files of the same name or the same columns were read or listed, a line of a table was printed without its columns, or a file read has older versions | a line for each |
+| `changed` | the script saved, moved or deleted something, under `/evs` or in its own `/tmp`, or meant to and didn't | the lines of §31.5, of the files as they stood before the script and stand after it, whatever it did between. Of `/tmp`, once a run, that the person doesn't see it |
+| `near` | a `grep`, `rg` or `find` of the script found nothing | what this run did to it, or else where it looked, what is nearest and how near. Two such searches at most |
+| `files` | files of the same name or the same columns were read or listed, a line of a table was printed without its columns, a file read has older versions, or folders alone were printed | a line for each |
 
-The commands print what they always do. They are listened to as they read: `grep` and `rg` pass on each line that they looked at and `find` each name, so that a search in vain reads nothing twice. A line that was shown to nobody is only counted, in memory, and gone with the script.
+The commands print what they always do. They are listened to as they read: `grep` and `rg` pass on each line that they looked at and `find` each name, so that a search in vain reads nothing twice. A line that was shown to nobody is only counted, in memory, and gone with the script. What a tool looks up of its own accord neither taints the run nor marks it, and what would is left out.
 
 **When a command needs the person** (found while building). It waits by itself, the script ends there, and what it had printed is kept. A yes runs that one command and not the rest of the script, which nobody was shown.
 
@@ -26914,7 +26988,7 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-HARN-27 | §7 | A run is paid by the harness's plan, with no compute charge, reserve, budget or Gamma, URnetwork charging nothing; a limit that ends a run comes back in its result; every harness ships, its disclosure saying that a run uses the person's own plan, whose terms apply and are the person's to follow. |
 | D-HARN-28 | §7 | Two strengths, a strong harness and a weak harness. A weak harness gives a short prompt that describes the loop, its limits and its one check, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; a strong harness keeps today's rules. Approvals, taint, budgets, profiles and the record are the same in both (7.4). |
 | D-HARN-29 | §7 | A model's strength is measured by the harness bench, both strengths over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; until it is measured, a frontier-class model runs in a weak harness and any other in a strong one, and the bench runs again at each model release and at each Harness release that changes a strength (7.4, §6.3, §42.6). |
-| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn of its cap, the context in use of its window, tokens and cost so far, the budget left, the time elapsed and the turns without progress once they count, in one trusted line that never says what to do (7.4). |
+| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn of its cap, the time of its deadline or since it began, and, once they count, the context in use of its window, the budget left, the files changed and the turns that brought nothing, in one trusted line that never says what to do; the person's own line has the tokens, the cost, the cache and the waits too (7.4). |
 | D-HARN-31 | §7 | `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). |
 | D-HARN-32 | §7 | `ur` with no arguments on a terminal, and `ur harness`, open the console, attached to the daemon's Harness; `--plain` keeps the line renderer, and a stdin that isn't a terminal still speaks MCP (7.11). |
 | D-HARN-33 | §7 | The console shows the session's text, the prompt and the pills, top to bottom, and each of its keys does one thing whatever has focus: Escape goes to the prompt, Ctrl-C clears it, Up and Down move along history, the prompt and the pills (7.11). |

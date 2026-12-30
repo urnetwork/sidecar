@@ -349,14 +349,14 @@ func TestHarnessStrengthStartsFromTheSignedRecord(t *testing.T) {
 	}
 
 	weakSystem, weakTools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, weak, "Name a color.").request)
-	if want := weak.saltLine + "\n" + harnessWeakPrompt + "\n\n" + harnessStrengthTestSkillText; weakSystem != want {
+	if want := testHarnessSystem(weak, harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText); weakSystem != want {
 		t.Fatalf("the weak prompt:\n%s", weakSystem)
 	}
 	if want := []string{"read", AgentToolWorkPlan}; !slices.Equal(weakTools, want) {
 		t.Fatalf("the weak tools: %v", weakTools)
 	}
 	strongSystem, strongTools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, strong, "Name a color.").request)
-	if want := strong.saltLine + "\n" + harnessStrengthTestSkillText + "\n\n" + harnessStrongLimits; strongSystem != want || strings.Contains(strongSystem, "tools_load") {
+	if want := testHarnessSystem(strong, harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits); strongSystem != want || strings.Contains(strongSystem, "tools_load") {
 		t.Fatalf("the strong prompt:\n%s", strongSystem)
 	}
 	if !slices.Contains(strongTools, "find") || !slices.Contains(strongTools, AgentToolWorkPlan) ||
@@ -499,7 +499,7 @@ func TestHarnessStrengthRepinBeforeAdmissionSendsNothing(t *testing.T) {
 		t.Fatalf("the retry was not sent on the replacement pin: %+v", call.Entry)
 	}
 	system, tools := harnessStrengthTestRequest(t, call.Request)
-	if want := agent.saltLine + "\n" + harnessWeakPrompt + "\n\n" + harnessStrengthTestSkillText; system != want {
+	if want := testHarnessSystem(agent, harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText); system != want {
 		t.Fatalf("the retry's prompt:\n%s", system)
 	}
 	if !slices.Equal(tools, []string{"read", AgentToolWorkPlan}) {
@@ -527,7 +527,7 @@ func TestHarnessStrengthSetModelKeepsTheRunStrength(t *testing.T) {
 		t.Fatalf("%d calls", len(calls))
 	}
 	system, tools := harnessStrengthTestRequest(t, calls[0].Request)
-	if want := agent.saltLine + "\n" + harnessStrengthTestSkillText + "\n\n" + harnessStrongLimits; system != want {
+	if want := testHarnessSystem(agent, harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits); system != want {
 		t.Fatalf("the strong prompt after the change:\n%s", system)
 	}
 	if !slices.Contains(tools, "find") || !slices.Contains(tools, AgentToolWorkPlan) || !slices.Contains(tools, HarnessToolAgentWait) {
@@ -712,12 +712,12 @@ func TestHarnessStrengthThroughTheDaemonMethods(t *testing.T) {
 
 	weak := open("weak-agent", harnessStrengthTestWeakModel)
 	strong := open("strong-agent", harnessStrengthTestStrongModel)
-	weakPrompt := weak.saltLine + "\n" + harnessWeakPrompt + "\n\n" + harnessStrengthTestSkillText
+	weakPrompt := testHarnessSystem(weak, harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText)
 	weakTools := []string{"read", AgentToolWorkPlan}
 	if skill, tools := journaledSystem(weak); skill != weakPrompt || !slices.Equal(tools, weakTools) {
 		t.Fatalf("the weak agent's system message:\n%s\n%v", skill, tools)
 	}
-	if skill, tools := journaledSystem(strong); skill != strong.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits ||
+	if skill, tools := journaledSystem(strong); skill != testHarnessSystem(strong, harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits) ||
 		len(tools) != 6 || !slices.Contains(tools, "find") || !slices.Contains(tools, HarnessToolAgentWait) {
 		t.Fatalf("the strong agent's system message:\n%s\n%v", skill, tools)
 	}
@@ -790,7 +790,7 @@ func TestHarnessStrengthReopenTakesTheRecordedStrength(t *testing.T) {
 	if len(calls) != 2 || calls[1].Policy != replacement || calls[1].Entry.HarnessStrength != HarnessStrengthStrong {
 		t.Fatalf("%d provider calls", len(calls))
 	}
-	if system, _ := harnessStrengthTestRequest(t, calls[1].Request); system != again.saltLine+"\n"+harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText {
+	if system, _ := harnessStrengthTestRequest(t, calls[1].Request); system != testHarnessSystem(again, harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText) {
 		t.Fatalf("the reopened run's weak prompt:\n%s", system)
 	}
 	changes := world.journal.entries(agent.Run().Id(), HarnessPiEntryModelChange)
@@ -875,7 +875,7 @@ func TestHarnessStrengthReopenRecoversAnInterruptedTransition(t *testing.T) {
 			t.Fatalf("got %d direct calls after recovering %d transition entries", len(calls), appended)
 		}
 		system, tools := harnessStrengthTestRequest(t, calls[0].Request)
-		if system != again.saltLine+"\n"+harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText || !slices.Equal(tools, agent.toolSet.names) {
+		if system != testHarnessSystem(again, harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText) || !slices.Equal(tools, agent.toolSet.names) {
 			t.Errorf("the recovered call included an interrupted transition after %d entries", appended)
 		}
 	}
@@ -1000,7 +1000,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 	if declared := harnessStrengthTestDeclared(t, settings, started); len(started) < 2 || !slices.Equal(declared, strongTools) {
 		t.Fatalf("the strong start declares %v in %d system messages", declared, len(started))
 	}
-	if skill, ok := harnessSystemSkillText(started[0].Message()); !ok || skill != strong.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits {
+	if skill, ok := harnessSystemSkillText(started[0].Message()); !ok || skill != testHarnessSystem(strong, harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits) {
 		t.Fatalf("the strong start's first system message sets %q", skill)
 	}
 	changes := world.journal.entries(strong.run.Id(), HarnessPiEntryModelChange)
@@ -1012,7 +1012,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 		t.Fatal("the run's first model_change does not follow the last of its system messages")
 	}
 	system, tools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, strong, "Name a color.").request)
-	if system != strong.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits || !slices.Equal(tools, strongTools) {
+	if system != testHarnessSystem(strong, harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits) || !slices.Equal(tools, strongTools) {
 		t.Fatalf("the strong call renders %v:\n%s", tools, system)
 	}
 
@@ -1045,7 +1045,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 	}
 	moved := append(slices.Clone(weakTools), added...)
 	system, tools = harnessStrengthTestRequest(t, harnessStrengthTestRender(t, weak, "Name a shape.").request)
-	if system != weak.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits || !slices.Equal(tools, moved) {
+	if system != testHarnessSystem(weak, harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits) || !slices.Equal(tools, moved) {
 		t.Fatalf("the moved call renders %v:\n%s", tools, system)
 	}
 
@@ -1070,7 +1070,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 			t.Fatalf("the reopened run's system message %q, %s", again.systemNodeId, again.contextStrength())
 		}
 		system, tools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, again, "Name a size.").request)
-		if system != before.saltLine+"\n"+harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits || !slices.Equal(tools, want) {
+		if system != testHarnessSystem(before, harnessStrengthTestSkillText+"\n\n"+harnessStrongLimits) || !slices.Equal(tools, want) {
 			t.Fatalf("the reopened call renders %v:\n%s", tools, system)
 		}
 	}
@@ -1179,7 +1179,7 @@ func (self *harnessAgent) testLegacyTransition(ctx context.Context) error {
 			return harnessSelectionRefusal(selection, "the %s strength's tools do not fit the model: %v", strength, err)
 		}
 		next = toolSet.union(target)
-		sections = []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessStrengthSkillText(strength, skillText))}}
+		sections = []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, next.ownText(harnessStrengthSkillText(strength, skillText)))}}
 		for _, skill := range next.skills {
 			if !slices.Contains(toolSet.skills, skill) {
 				sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
